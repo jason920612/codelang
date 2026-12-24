@@ -1093,6 +1093,25 @@ reject("${broken}" "proof-required.*ScaleLimit")
 string(REPLACE "[relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;"
                "[relation,predicate,side] return relation(predicate,side) == 1 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*GuardExcludesZero")
+# Branch agreement is required when the guard's condition is unknown.
+string(REPLACE "positive == negative) { [positive] return positive;"
+               "positive != negative) { [positive] return positive;" broken "${original}")
+reject("${broken}" "proof-required.*GuardTruth")
+set(whenZero "test < 0 ? negative : test > 0 ? positive : 0")
+foreach(wrong "test < 0 ? positive : test > 0 ? negative : 0"
+              "test < 0 ? negative : test > 0 ? positive : negative")
+  string(REPLACE "${whenZero}" "${wrong}" broken "${original}")
+  reject("${broken}" "proof-required.*GuardTruth")
+endforeach()
+string(REPLACE "2 * relation(predicate,0) - 1"
+               "2 * relation(predicate,1) - 1" broken "${original}")
+reject("${broken}" "proof-required.*ZeroPredicate")
+string(REPLACE "matched == 0 ? 0 : rulesOut == 0 ? 1 : -1"
+               "matched == 0 ? -1 : rulesOut == 0 ? 1 : -1" broken "${original}")
+reject("${broken}" "postcondition.*ZeroPredicate")
+string(REPLACE "rulesOut == 0 ? 1 : -1"
+               "rulesOut == 0 ? -1 : 1" broken "${original}")
+reject("${broken}" "proof-required.*ZeroPredicate")
 string(REPLACE "[side] if (side == -2) { [upperEnd,opposite,prior] return upperEnd == 1"
                "[side] if (side == -2) { [upperEnd,opposite,prior] return upperEnd == 0" broken "${original}")
 reject("${broken}" "proof-required.*OrderBound")

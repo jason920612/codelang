@@ -442,20 +442,34 @@ unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,active
 
     [] return 0;
 }
-// Only unconditional predicates on the same input can certify a factor.
-// For a cell, identical checks both the array slot and the full subscript.
-unverified proc guardedFactor(e,multiplier) uses [op,child,guardedFactor,identical,val,byte,comparisonCode,guardExcludesZero] {
+// Classify the precondition under the hypothesis multiplier == 0.
+// Only inspect the existing tree. A match includes the entire subscript
+// and cannot contain a call. Never evaluate a candidate expression here.
+unverified proc guardedFactor(e,multiplier) uses [op,child,guardedFactor,guardTruth,identical,val,byte,comparisonCode,guardExcludesZero,zeroPredicate] {
     [e] if (!e) { [] return 0; }
     [op,e] var k = op[e];
     [child,e] var a = child[e*8];
     [child,e] var b = child[e*8+1];
-    [k] if (k=="&&") { [guardedFactor,a,multiplier,b] return guardedFactor(a,multiplier) || guardedFactor(b,multiplier); }
+    [k] if (k=="!") { [guardTruth,guardedFactor,a,multiplier] return guardTruth(guardedFactor(a,multiplier),-1,1); }
+    [k] if (k=="&&") { [guardTruth,guardedFactor,a,multiplier,b] return guardTruth(guardedFactor(a,multiplier),guardedFactor(b,multiplier),-1); }
+    [k] if (k=="||") { [guardTruth,guardedFactor,a,multiplier,b] return guardTruth(guardedFactor(a,multiplier),1,guardedFactor(b,multiplier)); }
+    [k] if (k=="?:") {
+        [guardTruth,guardedFactor,a,multiplier,b,child,e] return guardTruth(
+            guardedFactor(a,multiplier),guardedFactor(b,multiplier),guardedFactor(child[e*8+2],multiplier));
+    }
     [k] if (k!="!=" && k!="==" && k!="<" && k!=">" && k!="<=" && k!=">=") { [] return 0; }
+    [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
     [op,a] var literalFirst = op[a]=="num";
     [literalFirst,a,b] var literal = literalFirst ? a : b;
-    [op,literal,identical,literalFirst,b,a,multiplier] if (op[literal]!="num" || !identical(literalFirst ? b : a,multiplier)) { [] return 0; }
-    [guardExcludesZero,comparisonCode,byte,k,literalFirst,val,literal] return
-        guardExcludesZero(comparisonCode(byte(k,0),byte(k,1)),literalFirst,val[literal]);
+    [literalFirst,b,a] var subject = literalFirst ? b : a;
+    [op,subject] while (op[subject]=="neg") { [subject,child] subject = child[subject*8]; }
+    [op,literal,identical,subject,multiplier] var matched = op[literal]=="num" && identical(subject,multiplier);
+    [child,multiplier] var left = child[multiplier*8];
+    [child,multiplier] var right = child[multiplier*8+1];
+    [op,multiplier,identical,a,b,left,right] var paired = op[multiplier]=="-" &&
+        ((identical(a,left) && identical(b,right)) || (identical(a,right) && identical(b,left)));
+    [zeroPredicate,predicate,paired,matched,guardExcludesZero,literalFirst,val,literal] return
+        zeroPredicate(predicate,paired,matched,guardExcludesZero(predicate,literalFirst,val[literal]));
 }
 
 // The left expression contains result. The right side is independent
@@ -524,14 +538,15 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,ide
         [k] if (k=="+") { [isolate,next,term,s,r] return isolate(next,term,s,r); }
     }
     [coefficient] var nz = coefficient!=0;
-    [k] if (k=="*") {
-        // The mentions(common,r) case above already excluded result,
-        // including any occurrence nested inside an array index.
-        [op,common,slot,inputs,s] if ((op[common]=="id" || op[common]=="at") && slot[common]<inputs[s]) {
-            [s,slot,common] var p = s*8+slot[common];
-            [excludesZero,lower,p,upper,guardedFactor,pre,s,common] nz =
-                excludesZero(lower[p],upper[p]) || guardedFactor(pre[s],common);
+    [k,coefficient] if (k=="*" && !coefficient) {
+        // A defined negation has the same zero set as its operand.
+        [common] var basis = common;
+        [op,basis] while (op[basis]=="neg") { [basis,child] basis = child[basis*8]; }
+        [op,basis,slot,inputs,s] if ((op[basis]=="id" || op[basis]=="at") && slot[basis]<inputs[s]) {
+            [s,slot,basis] var p = s*8+slot[basis];
+            [excludesZero,lower,p,upper] nz = excludesZero(lower[p],upper[p]);
         }
+        [nz,guardedFactor,pre,s,basis] nz = nz || guardedFactor(pre[s],basis)<0;
     }
     [cancellation,byte,k,nz] var how = cancellation(byte(k,0),nz);
     [how] if (!how) { [] return 0; }

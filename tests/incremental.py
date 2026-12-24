@@ -595,6 +595,13 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_declarations, "incorrect symbol registration"),
         ("graphFn", "var s = readDeclaration(1);", "var s = readDeclaration(0);",
          check_declarations, "incorrect declaration namespace"),
+        ("guardedFactor", "guardTruth(guardedFactor(a, multiplier), 1, guardedFactor(b, multiplier))",
+         "guardTruth(guardedFactor(a, multiplier), -1, guardedFactor(b, multiplier))",
+         check_contract_import, "incorrect zero hypothesis"),
+        ("guardedFactor", "identical(a, left) && identical(b, right)",
+         "identical(a, left) && identical(a, right)", check_contract_import, "incorrect zero hypothesis"),
+        ("isolate", "guardedFactor(pre[s], basis) < 0", "guardedFactor(pre[s], basis) <= 0",
+         check_contract_import, "incorrect guarded cancellation"),
         ("checkBox", "identical(eq, returned)", "identical(returned, returned)",
          check_contract_import, "incorrect definition shortcut"),
         ("checkPath", "proveUpdate(s);", "proveUpdate(s * 0);",
@@ -1811,6 +1818,30 @@ def verify_uniqueness(work):
         code, log = execute(*warm, ok=False)
         assert not code and reason in log and cache.read_bytes() == stable, log
     assert "cache=unchanged" in emit(changed, [])
+
+    # A guarded solution must also be reconstructed on a cache hit.
+    signed = (ROOT / "examples/net_change.cl").read_text(encoding="utf-8")
+    args[3] = "netChange"
+    warm = [*args, "--incremental", cache]
+    emit(signed, ["perChange", "netChange"])
+    pivot = signed.index("intent NetChange")
+    moved = signed[pivot:] + "\n" + signed[:pivot]
+    assert "cache=unchanged" in emit(moved, [])
+    caller = moved.replace("quantity * (after - before);", "(after - before) * quantity;")
+    emit(caller, ["netChange"])
+    updated = caller.replace("after != before", "after < before || after > before")
+    emit(updated, ["perChange", "netChange"])
+    stable = cache.read_bytes(), cache.stat().st_mtime_ns
+    for broken, reason in [
+        (updated.replace("after < before", "after <= before"), "intent-uniqueness-unproved PerChange"),
+        (updated.replace("after < before", "after <= before", 1), "precondition PerChange"),
+        (updated.replace("(after - before) * quantity;", "(before - after) * quantity;"), "proof-required NetChange")
+    ]:
+        source.write_text(broken, encoding="utf-8")
+        for command in (warm, args):
+            code, log = execute(*command, ok=False)
+            assert not code and reason in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == stable, log
+    assert "cache=unchanged" in emit(updated, [])
 
 
 def verify_product_bounds(work):

@@ -2837,8 +2837,74 @@ def check_identity(bodies):
         "bindUpdate: result-dependent write")
 
 
+FACTOR_FUNCTIONS = ("guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
+                    "comparisonCode", "relation", "orderSign", "cancellation", "exchangeable")
+
+
+def check_factor_rules(functions):
+    """The three signs denote {false}, {false,true} and {true} at zero."""
+    from functools import reduce
+    from prove_runtime import MIN, MAX
+    rule = contract_rule(functions, FACTOR_FUNCTIONS, "factor")
+    truth, bit, full = [-1, 1], [0, 1], [str(MIN), str(MAX)]
+    byte, code = [0, 255], [1, 6, "Predicate"]
+    pred = ["predicate", code]
+
+    def either(*terms):
+        return reduce(lambda a, b: ["||", a, b], terms)
+
+    def choose(condition, yes=1, no=0):
+        return ["?:", condition, yes, no]
+
+    def is_code(n):
+        return ["==", "predicate", n]
+
+    def head(c):
+        return ["==", "head", ord(c)]
+
+    # Comparison codes are bit masks, in order <, =, >. A zero
+    # difference satisfies exactly the predicates with bit 1 set.
+    equal = either(*(is_code(n) for n in range(1, 7) if n & 2))
+    rule("guardTruth", [[n, truth] for n in ("test", "positive", "negative")], truth,
+         choose(["==", "test", 1], "positive", choose(["==", "test", -1], "negative",
+                choose(["==", "positive", "negative"], "positive"))))
+    rule("zeroPredicate", [pred, ["paired", bit], ["matched", bit], ["rulesOut", bit]], truth,
+         choose(["==", "paired", 1], choose(equal, 1, -1),
+                choose(["==", "matched", 0], 0, choose(["==", "rulesOut", 1], -1, 1))), uses=["Relation"])
+    ops = ("<", "==", "<=", ">", "!=", ">=")
+    rel = choose([ops[-1], "cmp", 0])
+    for i in range(5, 0, -1):
+        rel = choose(is_code(i), choose([ops[i-1], "cmp", 0]), rel)
+    rule("relation", [pred, ["cmp", truth]], bit, rel)
+    bare, suffix = ["==", "tail", 0], ["==", "tail", ord("=")]
+    rule("comparisonCode", [["head", byte], ["tail", byte]], code,
+         choose(head("<"), choose(bare, 1, 3), choose(head(">"), choose(bare, 4, 6), choose(head("="), 2, 5))),
+         either(["&&", either(head("<"), head(">")), either(bare, suffix)],
+                ["&&", either(head("="), head("!")), suffix]))
+    rule("orderSign", [["a", full], ["b", full]], truth,
+         choose(["<", "a", "b"], -1, choose(["==", "a", "b"], 0, 1)), width="i64")
+    rule("excludesZero", [["left", full], ["right", full]], bit,
+         choose(["&&", ["<=", "left", 0], [">=", "right", 0]], 0, 1), width="i64")
+
+    def impossible(tests):
+        return choose(either(*(["&&", is_code(n), [op, "threshold", 0]]
+                               for n, op in zip((1, 3, 4, 6), tests))))
+
+    rule("guardExcludesZero", [pred, ["literalFirst", bit], ["threshold", full]], bit,
+         choose(is_code(2), choose(["!=", "threshold", 0]),
+                choose(is_code(5), choose(["==", "threshold", 0]),
+                       choose(["==", "literalFirst", 1], impossible((">=", ">", "<=", "<")),
+                              impossible(("<=", "<", ">=", ">"))))),
+         uses=["CompareEndpoints", "Relation"], width="i64")
+    rule("exchangeable", [["head", byte]], bit, choose(either(head("+"), head("*"))))
+    rule("cancellation", [["head", byte], ["nonzero", bit]], [0, 2],
+         choose(head("-"), 1, choose(either(head("+"), ["&&", head("*"), ["==", "nonzero", 1]]), 2)),
+         uses=["Exchangeable"])
+
+
 def check_exclusion_contracts(functions):
     """Derive the eligible predicates from their three truth bits."""
+    check_factor_rules(functions)
     from prove_runtime import MIN, MAX, require
     specs = {f["fn"]: f for f in functions}
     bit, row, full = [0, 1], [33, 32767], [str(MIN), str(MAX)]
@@ -3388,19 +3454,64 @@ def check_contract_import(procedures):
             ["set", "proof", call("finish")]]
         and reuse[15] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
 
-    guard = strip(bodies["guardedFactor"])
-    require(len(guard) == 10 and guard[0] == skip_if(["!", "e"]) and
-            guard[1:4] == operands("a", "b") and conjunction(guard[4], [
-        ["return", ["||", call("guardedFactor", "a", "multiplier"),
-                    call("guardedFactor", "b", "multiplier")]]]) and
-            guard[5] == skip_other_operators("!=", "==", "<", ">", "<=", ">=") and guard[-4:] == [
-                ["var", "literalFirst", ["==", at("op", "a"), ["text", "num"]]],
-                ["var", "literal", ["?:", "literalFirst", "a", "b"]],
-                ["if", ["||", ["!=", at("op", "literal"), ["text", "num"]],
-                        ["!", call("identical", ["?:", "literalFirst", "b", "a"], "multiplier")]],
-                 [[[], "return", 0]], []],
-                ["return", call("guardExcludesZero", predicate, "literalFirst", at("val", "literal"))]],
-            "unproved factor or different array index")
+    # Check all subexpressions under the SAME zero hypothesis. A logical
+    # operator is a conditional with one or two constant branches.
+    def rec(node):
+        return call("guardedFactor", node, "multiplier")
+
+    def branch(tag, yes, no):
+        return ["if", ["==", "k", ["text", tag]], [["return", call("guardTruth", rec("a"), yes, no)]], []]
+
+    def tag_at(name, kind):
+        return ["==", at("op", name), ["text", kind]]
+
+    def unsigned(name):
+        return ["while", tag_at(name, "neg"), [["set", name, at("child", ["*", name, 8])]]]
+
+    def same_pair(x, y):
+        return ["&&", call("identical", "a", x), call("identical", "b", y)]
+
+    excluded = call("guardExcludesZero", "predicate", "literalFirst", at("val", "literal"))
+    edges = ["*", "multiplier", 8]
+    other = at("child", ["+", ["*", "e", 8], 2])
+    allowed = skip_other_operators("!=", "==", "<", ">", "<=", ">=")[1]
+    require(operations(bodies["guardedFactor"]) == [
+        ["if", ["!", "e"], [["return", 0]], []], *operands("a", "b"),
+        branch("!", -1, 1), branch("&&", rec("b"), -1), branch("||", 1, rec("b")),
+        branch("?:", rec("b"), rec(other)), ["if", allowed, [["return", 0]], []],
+        ["var", "predicate", predicate], ["var", "literalFirst", tag_at("a", "num")],
+        ["var", "literal", ["?:", "literalFirst", "a", "b"]],
+        ["var", "subject", ["?:", "literalFirst", "b", "a"]], unsigned("subject"),
+        ["var", "matched", ["&&", tag_at("literal", "num"), call("identical", "subject", "multiplier")]],
+        ["var", "left", at("child", edges)], ["var", "right", at("child", ["+", edges, 1])],
+        ["var", "paired", ["&&", tag_at("multiplier", "-"),
+                           ["||", same_pair("left", "right"), same_pair("right", "left")]]],
+        ["return", call("zeroPredicate", "predicate", "paired", "matched", excluded)]],
+        "guardedFactor: incorrect zero hypothesis")
+
+    # Use the original operand for cancellation. Stripping negations is
+    # valid only while checking for zero, never for matching both sides.
+    slot = at("slot", "basis")
+    key = ["+", ["*", "b", 8], "j"]
+    opposite = ["-", ["+", ["*", "b", 8], 1], "j"]
+    sub = lambda pos: at("child", pos)
+    common = lambda pos: call("identical", "common", sub(pos))
+    isolate = operations(bodies["isolate"])
+    require(isolate[11:16] == [
+        ["var", "nz", ["!=", "coefficient", 0]],
+        ["if", ["&&", ["==", "k", ["text", "*"]], ["!", "coefficient"]], [
+            ["var", "basis", "common"], unsigned("basis"),
+            ["if", ["&&", ["||", tag_at("basis", "id"), tag_at("basis", "at")], ["<", slot, at("inputs", "s")]], [
+                ["var", "p", ["+", ["*", "s", 8], slot]],
+                ["set", "nz", call("excludesZero", at("lower", "p"), at("upper", "p"))]], []],
+            ["set", "nz", ["||", "nz", ["<", call("guardedFactor", at("pre", "s"), "basis"), 0]]]], []],
+        ["var", "how", call("cancellation", call("byte", "k", 0), "nz")],
+        ["if", ["!", "how"], [["return", 0]], []],
+        ["if", ["&&", ["&&", ["!", "coefficient"], "b"], ["==", at("op", "b"), "k"]], [
+            ["if", common(opposite), [["set", "term", sub(key)]], [
+                ["if", ["&&", ["==", "how", 2], common(key)], [["set", "term", sub(opposite)]], []]]]], []]]
+        and isolate[17:] == [["return", call("isolate", "next", "term", "s", "r")]],
+        "isolate: incorrect guarded cancellation")
 
 
 RANGE_PROCEDURES = ("refine", "inRange")

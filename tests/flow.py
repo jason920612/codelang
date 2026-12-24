@@ -96,11 +96,40 @@ fn caller implements Caller { return [root,x] = root(x); }
     wide(cell_product, ", a[2]: 1..3, i: 0..1", caller="x", forward=",a,i")
     wide(cell_product, ", a[2]: -3..3, i: 0..1", "requires i >= 0 && 1 <= a[i];",
          caller="x", forward=",a,i")
+    # The caller must recover x through a product even when k crosses
+    # zero in the declared range. Both possible arms must exclude zero.
+    both = ", k: -3..3, z: -3..3"
+    for base, premise in [
+        ("k", "k < 0 || k > 0"), ("k", "!(k == 0)"),
+        ("k", "!(k <= 0 && 0 <= k)"), ("k", "z > 0 ? k >= 1 : k <= -1"),
+        ("k", "k == 0 ? k != 0 : z >= 0"), ("k", "z > 0 && k < 0 || z <= 0 && k > 0"),
+        ("(-k)", "k != 0"), ("k", "-k != 0"),
+        ("(k-z)", "k != z"), ("(k-z)", "z > k || k > z"),
+        ("(k-z)", "!(z == k)"), ("(k-z)", "k-z != 0"), ("(k+1)", "0 != k+1")]:
+        wide(f"result * {base} == {base} * x", both, f"requires {premise};", caller="x", forward=",k,z")
+    wide(cell_product, ", a[2]: -3..3, i: 0..1", "requires a[i] < 0 || a[i] > 0;",
+         caller="x", forward=",a,i")
+    wide("result * (a[i]-a[j]) == x * (a[i]-a[j])", ", a[2]: -3..3, i: 0..1, j: 0..1",
+         "requires a[i] != a[j];", caller="x", forward=",a,i,j")
     wide("2 * (7 - result) == 0", value="7")
     # A unique solution alone does not let a caller substitute the RHS.
     wide("2 * (7 - result) == 0", value="7", caller="0", error="proof-required Caller")
 
     ambiguous = "intent-uniqueness-unproved"
+    # Unknown is distinct from false, especially below negation. A zero
+    # multiplier still admits a second answer for at least one valid input.
+    for base, premise in [
+        ("k", "k < 0 || z > 0"), ("k", "!(z == 0)"), ("k", "!(k != 0 && z == 0)"),
+        ("k", "!(k != 0 || z == 0)"), ("k", "z > 0 ? k != 0 : k >= 0"),
+        ("k", "k == 0 ? z != 0 : k > 0"), ("(-k)", "k <= 0"),
+        ("(k-z)", "k >= z"), ("(k-z)", "k != x"), ("(k+z)", "k != z"),
+        ("(k+1)", "k != 0"), ("(k-z)", "k != z || k == 0")]:
+        wide(f"result * {base} == {base} * x", both, f"requires {premise};", error=ambiguous)
+    wide(cell_product, ", a[2]: -3..3, i: 0..1", "requires a[i] < 0 || a[0] > 0;", error=ambiguous)
+    wide("result * (a[i]-a[j]) == x * (a[i]-a[j])", ", a[2]: -3..3, i: 0..1, j: 0..1",
+         "requires a[0] != a[1];", error=ambiguous)
+    wide("result * k == x * k", both, "requires k < 0 || k > 0;", bounds="0..9223372036854775807",
+         error="overflow")
     wide("result * -(0) == -(0) * x", error=ambiguous)
     wide("result * -(factor) == x * -(factor)", ", factor: -1..1", error=ambiguous)
     wide(product, ", factor: -3..3", error=ambiguous)

@@ -82,7 +82,7 @@ def partition(code, dispatch=None):
                    *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES,
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
-                   *audit_native.LITERAL_PROCEDURES, *audit_native.LOAN_FUNCTIONS, *audit_native.STEP_COSTS,
+                   *audit_native.LITERAL_PROCEDURES, *audit_native.LOAN_FUNCTIONS, *audit_native.FACTOR_FUNCTIONS, *audit_native.STEP_COSTS,
                    *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES,
                    *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
                    *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
@@ -93,7 +93,7 @@ def partition(code, dispatch=None):
         symbols.extend("f_" + procedure for procedure in (*audit_native.DISPATCH_FUNCTIONS,
                                                           *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
                                                           *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS,
-                                                          *audit_native.WINDOW_FUNCTIONS, *audit_native.LOAN_FUNCTIONS,
+                                                          *audit_native.WINDOW_FUNCTIONS, *audit_native.LOAN_FUNCTIONS, *audit_native.FACTOR_FUNCTIONS,
                                                           *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))

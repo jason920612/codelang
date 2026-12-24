@@ -154,6 +154,36 @@ proc guardExcludesZero implements GuardExcludesZero {
     [relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;
 }
 
+// Truth of a guard under the hypothesis that the multiplier is zero.
+// -1 means false, 0 is unknown, 1 means true. If the test is unknown,
+// only agreement of both branches can force a value.
+intent GuardTruth(test: -1..1, positive: -1..1, negative: -1..1) -> -1..1 {
+    uses [];
+    ensures result == (test == 1 ? positive : test == -1 ? negative :
+                       positive == negative ? positive : 0);
+}
+proc guardTruth implements GuardTruth {
+    [positive,negative] if (positive == negative) { [positive] return positive; }
+    [test,negative,positive] return test < 0 ? negative : test > 0 ? positive : 0;
+}
+
+// If a-b is zero, either orientation of a comparison of a and b
+// has order zero. Otherwise a matched comparison against a literal
+// uses the checked result of substituting zero. No match gives no fact.
+intent ZeroPredicate(predicate: 1..6 @Predicate, paired: 0..1,
+                     matched: 0..1, rulesOut: 0..1) -> -1..1 {
+    uses [Relation];
+    ensures result == (paired == 1 ?
+        (predicate == 2 || predicate == 3 || predicate == 6 ? 1 : -1) :
+        matched == 0 ? 0 : rulesOut == 1 ? -1 : 1);
+}
+proc zeroPredicate implements ZeroPredicate {
+    [paired] if (paired == 1) {
+        [relation,predicate] return 2 * relation(predicate,0) - 1;
+    }
+    [matched,rulesOut] return matched == 0 ? 0 : rulesOut == 0 ? 1 : -1;
+}
+
 // A negative answer proves uniqueness but supplies no expression to a
 // caller. Only positive indices name a term in the contract. The two
 // sides of && must both hold, so either one may determine the result.
