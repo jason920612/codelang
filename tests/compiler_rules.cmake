@@ -227,6 +227,22 @@ reject("${broken}" "proof-required.*WitnessOffset")
 string(REPLACE "[offset,chosen] offset[0] = chosen;"
                "[offset,chosen] offset[0] = chosen+1;" broken "${original}")
 reject("${broken}" "update-value offset")
+# Equation proofs require current exact facts and a complete support check.
+string(REPLACE "side != 0 || factType == 1"
+               "side == 0 || factType == 1" broken "${original}")
+reject("${broken}" "postcondition.*EquationFact")
+string(REPLACE "[axis,active] if (axis >= active)"
+               "[axis,active] if (axis > active)" broken "${original}")
+reject("${broken}" "proof-required.*EquationColumn")
+string(REPLACE "[span,width] if (span % width != 0)"
+               "[span,width] if (span % width == 0)" broken "${original}")
+reject("${broken}" "proof-required.*ExactSlope")
+string(REPLACE "[base,offset] var value = base+offset;"
+               "[base,offset] var value = base-offset;" broken "${original}")
+reject("${broken}" "proof-required.*ForcedInput")
+string(REPLACE "[leftLo,leftHi,rightLo,rightHi] return leftLo == leftHi && rightLo == rightHi && leftLo == rightLo ? 1 : -1;"
+               "[leftLo,leftHi,rightLo,rightHi] return leftLo == leftHi || rightLo == rightHi && leftLo == rightLo ? 1 : -1;" broken "${original}")
+reject("${broken}" "proof-required.*RootMatch")
 string(REPLACE "if (remaining == 3)"
                "if (remaining == 4)" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")

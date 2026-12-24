@@ -158,6 +158,7 @@ TERM_PROCEDURES = ("interval", "copyVal", "sameValue", "sameTermOperand", "arith
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
 ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
+EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
 
 
 def graph_statements(body):
@@ -846,6 +847,10 @@ def check_edge_index(procedures):
             ["set", "list", ["+", "list", 1]]]], ["return", 0]], "exact: incomplete dependency check")
 
 
+def minor(a, b, c, d):
+    return call("witnessDifference", call("witnessProduct", a, b), call("witnessProduct", c, d))
+
+
 def check_entry_witness(procedures):
     """A proposed offset cannot itself establish the truth of a precondition."""
     from prove_runtime import require
@@ -867,9 +872,6 @@ def check_entry_witness(procedures):
 
     # Each product and difference must propagate the unavailable sentinel.
     # Both bounds checks precede the first update in the two-axis case.
-    def minor(a, b, c, d):
-        return call("witnessDifference", call("witnessProduct", a, b), call("witnessProduct", c, d))
-
     def offset(axis, variable, numerator):
         return [["var", variable, call("witnessOffset", numerator, "divisor")],
                 outside(variable, at("axisMin", axis), at("axisMax", axis))]
@@ -998,6 +1000,120 @@ def check_entry_witness(procedures):
         require(writes == [witness], name + ": extra witness write")
 
 
+def check_equation_projection(procedures):
+    """Only current affine equalities may restrict the symbolic input ranges."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in EQUATION_PROCEDURES}
+    require(bodies.keys() == set(EQUATION_PROCEDURES), "missing equation procedure")
+
+    def occurrences(tree):
+        if not isinstance(tree, list):
+            return 0
+        return int(tree[:2] == ["call", "projectEquations"]) + sum(occurrences(node) for node in tree)
+
+    def equation(row):
+        return call("equationFact", at("choiceKind", row), at("direction", row))
+
+    def advance(name):
+        return ["set", name, ["+", name, 1]]
+
+    # The adjacent witness block is checked separately. The loop must be
+    # outside that branch and visit only the currently reconstructed facts.
+    path = bodies["checkPath"]
+    invoke = call("projectEquations", "factId", "otherId", at("axes"))
+    require(path[21:23] == [
+        ["var", "factId", 1],
+        ["while", ["&&", ["<=", "factId", at("facts")], at("axes")], [
+            ["if", equation("factId"), [
+                ["var", "otherId", "factId"],
+                ["while", ["<=", "otherId", at("facts")], [
+                    ["if", equation("otherId"), [["do", invoke]], []], advance("otherId")]]], []],
+            advance("factId")]]] and occurrences(path) == 1
+        and [p["proc"] for p in procedures if "projectEquations" in p["uses"]] == ["checkPath"],
+        "checkPath: invalid equation premise")
+
+    def combine(op, *terms):
+        result = terms[0]
+        for term in terms[1:]:
+            result = [op, result, term]
+        return result
+
+    def reject(*conditions):
+        return ["if", combine("||", *conditions), [["return", 0]], []]
+
+    def coeff(row, column):
+        return at("delta", ["+", ["*", row, 16], column])
+
+    def invalid(*values):
+        return [["!", call("fitsCoefficient", value)] for value in values]
+
+    def slope(row, column):
+        return ["var", row + column, call("exactSlope", coeff(row, column), "w" + column)]
+
+    def candidate(axis, numerator):
+        row = "r" + axis
+        return ["var", "v" + axis, call("forcedInput", at("origin", row), "w" + axis,
+                                       call("witnessOffset", numerator, "denominator"), at("lo", row), at("hi", row))]
+
+    def tighten(axis):
+        row, value = "r" + axis, "v" + axis
+        return ["do", call("narrow", cell("lo", row), cell("hi", row), value, value)]
+
+    # Require complete support, a live diagonal basis, exact slopes and
+    # the original constants. No values from witness scratch are inputs.
+    same = ["==", "a", "b"]
+    pair = ["!=", "a", "b"]
+    missing = "-9223372036854775808"
+    columns = ["<", "j", 16]
+    project = bodies["projectEquations"]
+    require(project[:19] == [
+        reject(at("opaque", "a"), at("opaque", "b")),
+        ["set", at("steps"), ["+", at("steps"), 33]],
+        ["if", [">", at("steps"), 1000000], [["do", call("error", ["text", "proof-budget"])]], []],
+        ["var", "used", 0], ["var", "x", 0], ["var", "y", 0], ["var", "j", 0],
+        ["while", columns, [
+            ["var", "next", call("equationColumn", "used", "j", "n", coeff("a", "j"), coeff("b", "j"))],
+            reject(["==", "next", 3]),
+            ["if", [">", "next", "used"], [
+                ["if", ["!", "used"], [["set", "x", "j"]], [["set", "y", "j"]]], ["set", "used", "next"]], []],
+            advance("j")]],
+        reject(["!=", "used", ["?:", same, 1, 2]]),
+        ["if", same, [["set", "y", "x"]], []],
+        ["var", "rx", at("axisRow", "x")], ["var", "ry", at("axisRow", "y")],
+        reject(["<", "rx", 33], ["<", "ry", 33], [">", "rx", at("top")], [">", "ry", at("top")]),
+        reject(at("opaque", "rx"), at("opaque", "ry"), ["!=", at("identity", "rx"), "rx"],
+               ["!=", at("identity", "ry"), "ry"]),
+        ["var", "wx", coeff("rx", "x")], ["var", "wy", coeff("ry", "y")],
+        reject(["<=", "wx", 0], ["<=", "wy", 0], *invalid("wx", "wy", at("origin", "rx"), at("origin", "ry"))),
+        ["set", "j", 0],
+        ["while", columns, [
+            reject(["&&", ["!=", "j", "x"], coeff("rx", "j")], ["&&", ["!=", "j", "y"], coeff("ry", "j")]),
+            advance("j")]]], "projectEquations: incomplete affine basis")
+    require(project[19:] == [
+        slope("a", "x"), reject(*invalid("ax")), ["var", "u", at("origin", "a")],
+        ["var", "denominator", "ax"], ["var", "first", ["-", "u"]], ["var", "second", ["-", "u"]],
+        ["if", pair, [
+            slope("a", "y"), slope("b", "x"), slope("b", "y"), reject(*invalid("ay", "bx", "by")),
+            ["var", "v", at("origin", "b")],
+            ["set", "denominator", minor("ax", "by", "ay", "bx")],
+            ["set", "first", minor("ay", "v", "by", "u")],
+            ["set", "second", minor("bx", "u", "ax", "v")]], []],
+        candidate("x", "first"), candidate("y", "second"),
+        reject(["==", "vx", missing], ["==", "vy", missing]),
+        tighten("x"), ["if", pair, [tighten("y")], []], ["return", 1]],
+        "projectEquations: unsupported range restriction")
+
+    live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
+                   ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])
+    roots = call("rootMatch", at("lo", "rootA"), at("hi", "rootA"), at("lo", "rootB"), at("hi", "rootB"))
+    require(bodies["matchCell"][:6] == [
+        reject(call("distinctIndices", "a", "b")), ["var", "side", call("knownOrder", "a", "b", 0)],
+        ["if", ["&&", [">=", "side", -1], ["<=", "side", 1]], [["return", ["==", "side", 0]]], []],
+        ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
+        ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []]],
+        "matchCell: incorrect saved index identity")
+
+
 def audit_compiler(clc):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
@@ -1012,10 +1128,11 @@ def audit_compiler(clc):
         check_term_evidence(procedures)
         check_edge_index(procedures)
         check_entry_witness(procedures)
+        check_equation_projection(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage, "
-          "arithmetic terms, dependency lists and entry witnesses.")
+          "arithmetic terms, dependency lists, entry witnesses and equation projections.")
 
 
 def tree(node):

@@ -182,6 +182,74 @@ fn pair implements Pair {{ return [x,y] = x-y; }}
     invoke(clc, "check", src, error="postcondition")
 
 
+def check_exact_equations():
+    # Finding one valid input does not prove a bound for every input.
+    src = work / "equations.cl"
+    xy = "x: 0..100000, y: 0..100000"
+    pair = "2*x+3*y == 13 && 5*x+7*y == 31"
+
+    def pin(guard, inputs=xy, bounds="2..2", expr="x", deps="x"):
+        return f"""intent Pin({inputs}) -> {bounds} {{
+    uses []; requires {guard}; ensures result == {expr};
+}}
+fn pin implements Pin {{ return [{deps}] = {expr}; }}
+"""
+
+    read = pin(pair, xy + ", a[4]: 0..9", "0..9", "a[y]", "a,y")
+    signed = pin("-3*x+2*y == 29 && 4*x+5*y == 15", "x: -100..-1, y: 4..99",
+                 "-12..-12", "x-y", "x,y")
+    for program, args, expected in [
+        (pin("2*x == 4", "x: 0..100000"), (2,), 2),
+        (pin(pair), (2, 3), 2),
+        (pin(pair, bounds="3..3", expr="y", deps="y"), (2, 3), 3),
+        (signed, (-5, 7), -12),
+        (read, (2, 3, 4, 5, 6, 9), 9),
+    ]:
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict")
+        assert int(invoke(clc, "run", src, "pin", *map(str, args), "--strict")) == expected
+    src.write_text(read.replace("a[4]", "a[3]"))
+    invoke(clc, "check", src, "--strict", error="index-range a")
+
+    # Read 13 other cells first so a[13] is axis 16. Only the second
+    # equation uses it. Both (x,y,a[13]) = (2,0,0) and (1,2,1) satisfy it.
+    prefix = " && ".join(f"a[{i}] >= 0" for i in range(13))
+    for program in [
+        pin("x+y == 2 && 2*x+2*y == 4"),  # (2,0) and (0,2)
+        pin(prefix + " && 2*x+y == 4 && 5*x+3*y-a[13] == 10", xy + ", a[14]: 0..1"),
+        pin("2*x >= 4", "x: 0..100000"),
+        pin("2*x+3*y == 13 && 5*x+7*y >= 31"),  # (2,3) and (5,1)
+    ]:
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error="output-range pin")
+
+    # The origin is still -8 after the first guard narrows the lower bound.
+    src.write_text(pin("x > -4 && 2*x+3*y == 5 && 5*x+7*y == 11",
+                       "x:-8..100, y:-11..1000", "-2..-2"))
+    invoke(clc, "check", src, "--strict")
+    # Both final columns of the affine table may be real array reads.
+    prefix = " && ".join(f"w[{i}] >= 0" for i in range(14))
+    last = pair.replace("x", "w[14]").replace("y", "w[15]")
+    src.write_text(pin(prefix + " && " + last, "w[16]:0..15", expr="w[14]", deps="w"))
+    invoke(clc, "check", src, "--strict")
+    src.write_text(pin(prefix + " && " + last, "w[16]:0..15", expr="w[13]", deps="w"))
+    invoke(clc, "check", src, "--strict", error="output-range pin")
+
+    # The index saved by the guard predates the proof that x is 2.
+    guard = pair + " && w[x] == 9"
+    params = "x:0..8, y:0..8, w[9]:0..10"
+    src.write_text(pin(guard, params, "9..9", "w[2]", "w"))
+    invoke(clc, "check", src, "--strict")
+    changed = f"""intent Edit({params}) -> 0..10 {{
+        uses []; requires {guard}; updates w[2]=4; ensures result==4;
+    }}
+    proc edit implements Edit {{ [w] w[2]=4; [w,x] return w[x]; }}"""
+    src.write_text(changed)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(changed.replace("result==4", "result==9"))
+    invoke(clc, "check", src, "--strict", error="proof-required Edit")
+
+
 def check_division_forms():
     src = work / "division.cl"
     low, high = -(2**63), 2**63-1
@@ -2956,6 +3024,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lifetimes()
     check_diagnostics()
     check_intent()
+    check_exact_equations()
     check_i64()
     check_division_forms()
     check_order()

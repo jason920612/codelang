@@ -779,7 +779,75 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
     }
     [] return 0;
 }
-unverified proc checkPath(f,s,byDefinition) uses [choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,replay,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+// At function entry each registered input row is a unit axis scaled by
+// its original width. Prove a fixed value only from complete equality
+// rows on THIS path. No witness or candidate table is in scope here.
+// a == b is the one-equation case. Otherwise require two independent
+// equations whose union has exactly two nonzero columns.
+unverified proc projectEquations(a,b,n) uses [steps,error,opaque,delta,equationColumn,axisRow,identity,top,origin,fitsCoefficient,exactSlope,witnessProduct,witnessDifference,witnessOffset,forcedInput,lo,hi,narrow] {
+    [opaque,a,b] if (opaque[a] || opaque[b]) { [] return 0; }
+    [steps] steps[0] = steps[0]+33;
+    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [] var used = 0;
+    [] var x = 0;
+    [] var y = 0;
+    [] var j = 0;
+    [j] while (j<16) {
+        [equationColumn,used,j,n,delta,a,b] var next = equationColumn(used,j,n,delta[a*16+j],delta[b*16+j]);
+        [next] if (next==3) { [] return 0; }
+        [next,used] if (next>used) {
+            [used] if (!used) { [j] x = j; } else { [j] y = j; }
+            [next] used = next;
+        }
+        [j] j = j+1;
+    }
+    [used,a,b] if (used!=(a==b ? 1 : 2)) { [] return 0; }
+    [a,b] if (a==b) { [x] y = x; }
+    [axisRow,x] var rx = axisRow[x];
+    [axisRow,y] var ry = axisRow[y];
+    [rx,ry,top] if (rx<33 || ry<33 || rx>top[0] || ry>top[0]) { [] return 0; }
+    [opaque,rx,ry,identity] if (opaque[rx] || opaque[ry] || identity[rx]!=rx || identity[ry]!=ry) { [] return 0; }
+    [delta,rx,x] var wx = delta[rx*16+x];
+    [delta,ry,y] var wy = delta[ry*16+y];
+    [wx,wy,fitsCoefficient,origin,rx,ry] if (wx<=0 || wy<=0 || !fitsCoefficient(wx) || !fitsCoefficient(wy) ||
+        !fitsCoefficient(origin[rx]) || !fitsCoefficient(origin[ry])) { [] return 0; }
+    [] j = 0;
+    [j] while (j<16) {
+        [j,x,y,delta,rx,ry] if ((j!=x && delta[rx*16+j]) || (j!=y && delta[ry*16+j])) { [] return 0; }
+        [j] j = j+1;
+    }
+    [exactSlope,delta,a,x,wx] var ax = exactSlope(delta[a*16+x],wx);
+    [fitsCoefficient,ax] if (!fitsCoefficient(ax)) { [] return 0; }
+    [origin,a] var u = origin[a];
+    [ax] var denominator = ax;
+    [u] var first = -u;
+    [u] var second = -u;
+    [a,b] if (a!=b) {
+        [exactSlope,delta,a,y,wy] var ay = exactSlope(delta[a*16+y],wy);
+        [exactSlope,delta,b,x,wx] var bx = exactSlope(delta[b*16+x],wx);
+        [exactSlope,delta,b,y,wy] var by = exactSlope(delta[b*16+y],wy);
+        [fitsCoefficient,ay,bx,by] if (!fitsCoefficient(ay) || !fitsCoefficient(bx) || !fitsCoefficient(by)) { [] return 0; }
+        [origin,b] var v = origin[b];
+        // Cross multiplication uses the checked product and difference.
+        // MIN propagates through the quotient as an unavailable offset.
+        [witnessDifference,witnessProduct,ax,by,ay,bx] denominator =
+            witnessDifference(witnessProduct(ax,by),witnessProduct(ay,bx));
+        [witnessDifference,witnessProduct,ay,v,by,u] first =
+            witnessDifference(witnessProduct(ay,v),witnessProduct(by,u));
+        [witnessDifference,witnessProduct,bx,u,ax,v] second =
+            witnessDifference(witnessProduct(bx,u),witnessProduct(ax,v));
+    }
+    [forcedInput,origin,rx,wx,witnessOffset,first,denominator,lo,hi] var vx =
+        forcedInput(origin[rx],wx,witnessOffset(first,denominator),lo[rx],hi[rx]);
+    [forcedInput,origin,ry,wy,witnessOffset,second,denominator,lo,hi] var vy =
+        forcedInput(origin[ry],wy,witnessOffset(second,denominator),lo[ry],hi[ry]);
+    [vx,vy] if (vx== -9223372036854775808 || vy== -9223372036854775808) { [] return 0; }
+    [narrow,lo,hi,rx,vx] narrow(lo[rx,1],hi[rx,1],vx,vx);
+    [a,b] if (a!=b) { [narrow,lo,hi,ry,vy] narrow(lo[ry,1],hi[ry,1],vy,vy); }
+    [] return 1;
+}
+
+unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,replay,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [paths,f] paths[f] = paths[f]+1;
     [paths,f] if (paths[f]>1024) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [top] top[0] = 32;
@@ -827,6 +895,21 @@ unverified proc checkPath(f,s,byDefinition) uses [choiceGroups,dataSlot,orderCou
         [top] var scratchStart = top[0];
         [witness,pre,s,entryWitness,axes] witness[0] = (!pre[s] || entryWitness(axes[0],s)) ? 1 : -1;
         [top,scratchStart] top[0] = scratchStart;
+    }
+    // Existence may have been established on an earlier path. A proof
+    // about every input has to be reconstructed on each accepted path.
+    [] var factId = 1;
+    [factId,facts,axes] while (factId<=facts[0] && axes[0]) {
+        [equationFact,choiceKind,direction,factId] if (equationFact(choiceKind[factId],direction[factId])) {
+            [factId] var otherId = factId;
+            [otherId,facts] while (otherId<=facts[0]) {
+                [equationFact,choiceKind,direction,otherId] if (equationFact(choiceKind[otherId],direction[otherId])) {
+                    [projectEquations,factId,otherId,axes] projectEquations(factId,otherId,axes[0]);
+                }
+                [otherId] otherId = otherId+1;
+            }
+        }
+        [factId] factId = factId+1;
     }
     [viewCells,s] if (viewCells[s]) { [corner] corner[0] = 0; }
     [body,f] if (body[f]) {

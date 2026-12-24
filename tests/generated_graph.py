@@ -9,7 +9,8 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index, check_entry_witness,
-                          check_frame_access, check_term_evidence, check_trace_storage, graph_statements, refs)
+                          check_equation_projection, check_frame_access, check_term_evidence,
+                          check_trace_storage, graph_statements, refs)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -1492,6 +1493,7 @@ def check(source, graph, effects):
     check_term_evidence(graph["procedures"])
     check_edge_index(graph["procedures"])
     check_entry_witness(graph["procedures"])
+    check_equation_projection(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
@@ -1585,6 +1587,20 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_entry_witness(changed), name + ": unconfirmed entry witness")
+        for name, needle, replacement in [
+            ("checkPath", ["at", "direction", "otherId"], ["at", "direction", "factId"]),
+            ("checkPath", ["<=", "otherId", ["at", "facts", 0]], ["<=", "otherId", ["at", "replay", 0]]),
+            ("projectEquations", ["at", "axisRow", "y"], ["at", "axisRow", "x"]),
+            ("projectEquations", ["==", "next", 3], [">", "next", 3]),
+            ("projectEquations", ["!=", "j", "y"], ["!=", "j", "x"]),
+            ("projectEquations", ["call", "witnessProduct", "bx", "u"], ["call", "witnessProduct", "ax", "u"]),
+            ("projectEquations", ["call", "witnessOffset", "first", "denominator"],
+             ["call", "witnessOffset", "first", "ax"]),
+            ("projectEquations", ["slice", "lo", "ry", 1], ["slice", "lo", "rx", 1]),
+            ("matchCell", ["at", "identity", "b"], ["at", "identity", "a"]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),

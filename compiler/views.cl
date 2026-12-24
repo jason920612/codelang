@@ -142,10 +142,18 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 }
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,top,add,classifyOffset,lo,hi,facts,checked,refine,clone,sameValue] {
+unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,clone,sameValue] {
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
     [side] if (side>=-1 && side<=1) { [side] return side==0; }
+    // Follow live value identities, never the current binding of a name.
+    // The caller still selects the array owner and write version.
+    [identity,a] var rootA = identity[a];
+    [identity,b] var rootB = identity[b];
+    [rootA,rootB,top] if (rootA>=33 && rootB>=33 && rootA<=top[0] && rootB<=top[0]) {
+        [rootMatch,lo,rootA,hi,rootB] var resolved = rootMatch(lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
+        [resolved] if (resolved>=0) { [resolved] return resolved; }
+    }
     // No allocated value escapes this comparison. A later guard can
     // constrain the two operands separately after their original read.
     [top] var savedTop = top[0];
