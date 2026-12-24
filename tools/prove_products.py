@@ -1,4 +1,4 @@
-"""Integer certificates for the one-sided bounds used by multiplication.
+"""Integer certificates for addition, subtraction and multiplication.
 
 The caller supplies exact affine operands over the same axes, enclosing
 intervals and a checked overflow guard for any end lacking a certificate.
@@ -114,6 +114,43 @@ def _partial():
                 "partial multiple lies between zero and the dividend")
 
 
+def _offset_guards():
+    # Signed arithmetic over mathematical integers. Match the four
+    # selections of HasBound/OffsetRow without negating MIN at runtime.
+    a, b, n = ID, LAST, OFF
+    # k, rule, matched comparison left/right, direction
+    cases = ((1, 2, a, n-b, 1), (1, 3, b, n-a, 1),
+             (-1, 2, a, n+b, 1), (-1, 1, a, b+n, 1), (-1, -1, b, a-n, -1))
+    for k, rule, x, term, direction in cases:
+        result = a+b.times(k)
+        require((x-term).times(direction) == result-n, "affine offset rule " + str(rule))
+        for side, strict in product((-1, 1), (0, 1)):
+            # Orient <=, >=, < and > as an upper bound. Equality uses
+            # both weak directions. A strict step is at least one.
+            step = ONE.times(strict)
+            premise = (x-term).times(side*direction)+step
+            entails((premise,), ((result-n).times(side)+step,), "transfer offset comparison")
+
+    # When k is negative use the other endpoint of b. Check both
+    # corners, including the sign of any unrepresentable result.
+    x, y, a, b = ID, LAST, OFF, LEN
+    low, high = ONE.times(MIN), ONE.times(MAX)
+    box = (low-x, x-high, low-y, y-high)
+    for side, k in product((-1, 1), repeat=2):
+        corner = x+y.times(k)
+        target = a+b.times(k)
+        extrema = ((a-x).times(side), (b-y).times(side*k))
+        entails(extrema, ((target-corner).times(side),), "monotone signed endpoints")
+        limit = high if side == 1 else low
+        overflow = (limit-corner).times(side)+ONE
+        entails((*box, overflow), (ONE-y.times(side*k),), "signed overflow direction")
+        # An endpoint beyond the limit may be clipped only with
+        # evidence for this same side of every feasible result.
+        bound = POS
+        entails(((target-bound).times(side), (bound-limit).times(side)),
+                ((target-limit).times(side),), "independent sum bound")
+
+
 def _quotient_guard():
     # Orient each result as an upper bound. D is the divisor magnitude,
     # Q and R the quotient and remainder magnitudes. When the comparison
@@ -207,6 +244,7 @@ def prove_products():
     _extrema()
     _corners()
     _partial()
+    _offset_guards()
     _quotient_guard()
     _clip()
 

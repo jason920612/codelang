@@ -477,6 +477,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("offsetEvidence", "offsetRow(rule, 1, a, b, u, w)", "offsetRow(rule, 1, a, b, w, u)",
+         check_product_evidence, "incorrect offset evidence"),
+        ("add", "offsetEvidence(a, b, k, 0)", "offsetEvidence(b, a, k, 0)",
+         check_product_evidence, "incorrect sum evidence"),
         ("multiply", "productRadius(lo[d], hi[d])", "productRadius(hi[d], lo[d])",
          check_product_evidence, "incorrect product evidence"),
         ("multipleRange", "v = copyVal(v, 0);", "v = copyVal(v, 1);",
@@ -1591,6 +1595,29 @@ fn crossPairs implements Signed { return [x,d] = d*x; }
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_capacity(work):
+    source, cache = work / "capacity.cl", work / "capacity.clcache"
+    valid = (ROOT / "examples/capacity.cl").read_text(encoding="utf-8")
+    args = [CLC, "emit-c", source, "totalUnits", "--strict"]
+    warm = [*args, "--incremental", cache]
+    source.write_text(valid, encoding="utf-8")
+    original = execute(*args)[0]
+    assert execute(*warm)[0] == original
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    # The old proof must not cover a stricter claim or weakened guard.
+    for invalid, reason in [(valid.replace("result <= capacity", "result < capacity"), "proof-required"),
+                            (valid.replace("<= capacity-stored", "<= capacity"), "overflow")]:
+        source.write_text(invalid, encoding="utf-8")
+        for command in (args, warm):
+            code, log = execute(*command, ok=False)
+            assert not code and reason in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+    source.write_text(valid, encoding="utf-8")
+    code, log = execute(*warm)
+    assert code == original and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {source, cache}
+
+
 def verify_effects(work):
     src, exe, lock = work / "main.cl", work / "main.exe", work / "effects.json"
     program = """buffer data[1];
@@ -1612,7 +1639,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay, verify_product_bounds,
+              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity,
               verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

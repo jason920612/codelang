@@ -2,33 +2,9 @@
 // small boxes participate in the affine engine. Test every endpoint
 // operation before executing it, even in the proof engine itself.
 buffer activeWidth[1];
-// Accept a range bound only for the exact operand pair used to prove it.
-// side=1 seeks a <= limit op b, side=-1 seeks a >= limit op b.
-unverified proc hasBound(a,b,opName,limit,side) uses [termCount,termOp,termA,termB,termValue,lo,hi,equalValue,identity,knownOrder] {
-    [termCount] var i = termCount[0];
-    [i] while (i) {
-        [i] i = i-1;
-        [termA,i] var t = termA[i];
-        [termOp,i,opName,lo,t,limit,hi,equalValue,identity,termB,b] if (termOp[i]==opName && lo[t]==limit && hi[t]==limit && equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b])) {
-            [knownOrder,a,termValue,i] var cmp = knownOrder(a,termValue[i],0);
-            [cmp,side] if (cmp==0 || cmp==-side || cmp==-2*side) { [] return 1; }
-        }
-    }
-    [] return 0;
-}
-unverified proc sumEnd(a,b,k,side,at) uses [lo,hi,additionFits,subtractionFits,sign,hasBound,issue] {
-    [side,hi,a,lo] var x = side>0 ? hi[a] : lo[a];
-    [k,side,hi,b,lo] var y = k==side ? hi[b] : lo[b];
-    [k,additionFits,x,y,subtractionFits] if (k>0 ? additionFits(x,y) : subtractionFits(x,y)) { [k,x,y] return k>0 ? x+y : x-y; }
-    // Independent extrema may be incompatible under an established
-    // inequality. Use the proved limit only for the corresponding end.
-    [side] var limit = side>0 ? 9223372036854775807 : -9223372036854775808;
-    [sign,y,k,side] if (sign(y)*k==side) {
-        [hasBound,a,b,k,limit,side] if (hasBound(a,b,k>0 ? "-" : "+",limit,side)) { [limit] return limit; }
-        [k,hasBound,b,a,limit,side] if (k>0 && hasBound(b,a,"-",limit,side)) { [limit] return limit; }
-    }
-    [issue,at] return issue(at,"overflow","i64 addition or subtraction");
-}
+// Each sum or difference starts with fresh bounds and an intact
+// success flag. Order lookup cannot recurse into arithmetic.
+buffer sumLimits[5];
 // One multiplication at a time. The bound scan only reads previously
 // completed terms and order premises. It cannot reenter multiplication.
 buffer productLimits[5];
@@ -143,7 +119,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [offsetEvidence,guardDirection,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -227,6 +203,20 @@ unverified proc compareValues(a,b,k,at,e) uses [entryOrder,collecting,distinctIn
     [decideRelation,k,first,last] var answer = decideRelation(k,first,last);
     [answer] if (answer!=2) { [answer] return answer; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
+    // A numeric range alone cannot establish that a sum stays below
+    // this exact capacity. Reuse the comparison with its remaining space.
+    [side,orderCount,opaque,a,b] if (side==3 && orderCount[0] && (opaque[a] || opaque[b])) {
+        [formRow,a] var firstRoot = formRow[a];
+        [formRow,b] var lastRoot = formRow[b];
+        [formKind,firstRoot] if (formKind[firstRoot]=="+" || formKind[firstRoot]=="-") {
+            [offsetEvidence,formA,firstRoot,formB,formKind,b] side =
+                offsetEvidence(formA[firstRoot],formB[firstRoot],formKind[firstRoot]=="+" ? 1 : -1,b);
+        }
+        [side,formKind,lastRoot] if (side==3 && (formKind[lastRoot]=="+" || formKind[lastRoot]=="-")) {
+            [guardDirection,offsetEvidence,formA,lastRoot,formB,formKind,a] side =
+                guardDirection(-1,offsetEvidence(formA[lastRoot],formB[lastRoot],formKind[lastRoot]=="+" ? 1 : -1,a));
+        }
+    }
     [side] if (side!=3) {
         [orderAnswer,k,side] answer = orderAnswer(k,side);
         [answer] if (answer!=2) { [answer] return answer; }
@@ -316,7 +306,7 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
     [v,a,b] if (v<=a || v<=b) { [v] return v; }
     [recordOperands,formA,v,formB,a,b,formRow,formKind,k] recordOperands(
         formA[v,1],formB[v,1],v,a,b,formRow[v,1],formKind[v,1],k);
-    [identity,v,opaque,k,lo,hi] if (identity[v]!=v || (!opaque[v] && k!="whole" && k!="%") || lo[v]==hi[v]) { [v] return v; }
+    [identity,v,opaque,k] if (identity[v]!=v || (!opaque[v] && k!="whole" && k!="%")) { [v] return v; }
     // The original operation has already passed the signed endpoint
     // checks. Canonicalize its identity only, never its evaluation.
     [doubleOperand,k,lo,a,hi,b] var twice = doubleOperand(k=="*",lo[a],hi[a],lo[b],hi[b]);
@@ -352,7 +342,9 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
         }
     }
     [termCount] i = termCount[0];
-    [i] if (i<96) {
+    // A newly singleton interval can still be the very same expression
+    // seen earlier on this path. Look it up before skipping insertion.
+    [i,lo,v,hi] if (i<96 && lo[v]!=hi[v]) {
         [storeTerm,termOp,i,termA,termB,termValue,k,a,b,v] storeTerm(termOp[i,1],termA[i,1],termB[i,1],termValue[i,1],k,a,b,v);
         [termCount,nextIndex,i] termCount[0] = nextIndex(i,97);
     }

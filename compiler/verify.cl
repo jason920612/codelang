@@ -98,13 +98,55 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
     }
     [refineOrder,v] return refineOrder(v);
 }
-unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,constVal,sumEnd,interval,opaque,origin,delta,refine] {
+// With no requested row, accumulate numeric bounds for a+k*b. With a requested row,
+// only a comparison against that exact value may answer the query.
+// No new order edges are published and no arithmetic gets replayed.
+unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeLower,mergeUpper] {
+    // Affine operands already carry exact coefficients. For opaque
+    // operands use recorded order endpoints and completed terms only.
+    [wanted,opaque,a,b,orderCount,termCount] var i =
+        (wanted || opaque[a] || opaque[b]) && orderCount[0] ? termCount[0]+2*orderCount[0] : 0;
+    [wanted] if (!wanted) { [beginSum,sumLimits,k,i,knownOrder,a,b] beginSum(sumLimits,k<0 && i ? knownOrder(a,b,0) : 3); }
+    [i] while (i) {
+        [i] i = i-1;
+        [boundRow,termValue,orderLeft,orderRight,termCount,orderCount,i] var term =
+            boundRow(termValue,orderLeft,orderRight,termCount[0],orderCount[0],i);
+        [formRow,term] var root = formRow[term];
+        [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
+            [formA,root] var u = formA[root];
+            [formB,root] var w = formB[root];
+            [hasBound,k,byte,formKind,root,equalValue,identity,w,b,lo,hi,a,u] var rule = hasBound(k,byte(formKind[root],0),
+                equalValue(identity[w],identity[b],lo[w],hi[w],lo[b],hi[b]),
+                equalValue(identity[w],identity[a],lo[w],hi[w],lo[a],hi[a]),
+                equalValue(identity[u],identity[b],lo[u],hi[u],lo[b],hi[b]),
+                equalValue(identity[u],identity[a],lo[u],hi[u],lo[a],hi[a]));
+            [rule] if (rule) {
+                [offsetRow,rule,a,b,u,w] var n = offsetRow(rule,1,a,b,u,w);
+                [wanted,equalValue,identity,n,lo,hi] if (!wanted || equalValue(identity[n],identity[wanted],lo[n],hi[n],lo[wanted],hi[wanted])) {
+                    [offsetRow,rule,a,b,u,w] var x = offsetRow(rule,0,a,b,u,w);
+                    [guardDirection,sign,rule,knownOrder,x,term] var way = guardDirection(sign(rule),knownOrder(x,term,0));
+                    [wanted] if (wanted) {
+                        [way] if (way!=3) { [way] return way; }
+                    } else {
+                        [mergeLower,sumLimits,lo,n,way] mergeLower(sumLimits,lo[n],0,way);
+                        [mergeUpper,sumLimits,hi,n,way] mergeUpper(sumLimits,hi[n],0,way);
+                    }
+                }
+            }
+        }
+    }
+    [] return 3;
+}
+unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,constVal,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
     [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [constVal] return constVal(0); }
     [opaque,a,lo,b,hi] if (opaque[a] && lo[b]==0 && hi[b]==0) { [a] return a; }
     [k,opaque,b,lo,a,hi] if (k>0 && opaque[b] && lo[a]==0 && hi[a]==0) { [b] return b; }
-    [sumEnd,a,b,k,at] var left = sumEnd(a,b,k,-1,at);
-    [sumEnd,a,b,k,at] var right = sumEnd(a,b,k,1,at);
+    [offsetEvidence,a,b,k] offsetEvidence(a,b,k,0);
+    [sumEnd,sumLimits,lo,a,k,b,hi] var left = sumEnd(sumLimits[2,1],lo[a],k>0 ? lo[b] : hi[b],k,-1,sumLimits[3]);
+    [sumEnd,sumLimits,hi,a,k,b,lo] var right = sumEnd(sumLimits[2,1],hi[a],k>0 ? hi[b] : lo[b],k,1,sumLimits[4]);
+    [sumLimits] if (!sumLimits[2]) { [issue,at] issue(at,"overflow","i64 addition or subtraction"); }
     [interval,left,right] var v = interval(left,right,0);
+    [narrow,lo,v,hi,sumLimits] narrow(lo[v,1],hi[v,1],sumLimits[0],sumLimits[1]);
     [opaque,a,b] if (opaque[a] || opaque[b]) { [v] return v; }
     // Coefficients can outgrow the affine budget even when every value
     // is representable. Keep the safe interval without a linear identity.
@@ -122,7 +164,7 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
 // Products and quotients consume both ends immediately. No calls between
 // selecting the extrema and passing the pair to interval may reuse them.
 buffer cornerRange[2];
-unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,lowerProduct,upperProduct,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -160,8 +202,8 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
                 [guardDirection,productSense,lo,d,hi,knownOrder,x,termValue,i] var way =
                     guardDirection(productSense(lo[d],hi[d],1),knownOrder(x,termValue[i],0));
                 [productRadius,lo,d,hi] var radius = productRadius(lo[d],hi[d]);
-                [lowerProduct,productLimits,lo,n,radius,way] lowerProduct(productLimits,lo[n],radius,way);
-                [upperProduct,productLimits,hi,n,radius,way] upperProduct(productLimits,hi[n],radius,way);
+                [mergeLower,productLimits,lo,n,radius,way] mergeLower(productLimits,lo[n],radius,way);
+                [mergeUpper,productLimits,hi,n,radius,way] mergeUpper(productLimits,hi[n],radius,way);
             }
         }
     }

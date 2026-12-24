@@ -158,7 +158,7 @@ TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "trac
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
-PRODUCT_PROCEDURES = ("multiply", "hasBound")
+PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
                    "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
@@ -475,7 +475,6 @@ def check_step_meter(procedures):
 
 
 VALUE_PAIRS = {
-    "hasBound": [(at("termB", "i"), "b")],
     "knownOrder": [("a", "b"), ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "strictlyLess": [("a", at("termValue", "i")), ("b", at("termA", "i"))],
@@ -483,6 +482,7 @@ VALUE_PAIRS = {
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
                        (at("termA", "i"), "b"), (at("termB", "i"), "a")],
     "add": [("a", "b")],
+    "offsetEvidence": [("w", "b"), ("w", "a"), ("u", "b"), ("u", "a"), ("n", "wanted")],
     "multiply": [("d", "b"), ("d", "a"), ("a", "b")],
     "symbolic": [("x", "y")],
     "matchCell": [("x", "y")],
@@ -1296,8 +1296,33 @@ def check_replay(bodies):
             ["return", ["&&", reduced, call("strictlyLess", "originalLeft", "originalRight", "at")]]], []],
         ["if", ["&&", ["&&", equality, reduced], call("distinctIndices", "a", "b")],
          [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
+    # The same derivation may answer a comparison directly, but only
+    # against the opposite operand. Reverse only the right-hand query.
+    def offset_side(root, other, reverse):
+        op = at("formKind", root)
+        is_sum = ["==", op, ["text", "+"]]
+        test = ["||", is_sum, ["==", op, ["text", "-"]]]
+        found = call("offsetEvidence", at("formA", root), at("formB", root), ["?:", is_sum, 1, -1], other)
+        if reverse:
+            test = ["&&", ["==", "side", 3], test]
+            found = call("guardDirection", -1, found)
+        return ["if", test, [["set", "side", found]], []]
+
+    opaque = ["||", at("opaque", "a"), at("opaque", "b")]
+    decided = ["if", ["!=", "answer", 2], [["return", "answer"]], []]
+    require(signed[14:17] == [
+        ["var", "side", call("knownOrder", "a", "b", 0)],
+        ["if", ["&&", ["&&", ["==", "side", 3], at("orderCount")], opaque], [
+            ["var", "firstRoot", at("formRow", "a")], ["var", "lastRoot", at("formRow", "b")],
+            offset_side("firstRoot", "b", False), offset_side("lastRoot", "a", True)], []],
+        ["if", ["!=", "side", 3], [
+            ["set", "answer", call("orderAnswer", "k", "side")], decided,
+            ["if", ["==", "side", 2], [["set", "first", 0]], []],
+            ["if", ["==", "side", -2], [["set", "last", 0]], []],
+            ["set", "answer", call("decideRelation", "k", "first", "last")], decided], []]],
+        "compareValues: wrong offset comparison")
     digit = at("direction", "j")
-    require(signed[16:23] == [
+    require(signed[17:24] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
@@ -1882,6 +1907,72 @@ def check_product_evidence(procedures, functions):
              [0, 32767], ["?:", ["||", positive, negative], "source", 0])
 
     limits = ["limits", full, [5]]
+    def sum_outcome(k, status):
+        # x + k*y is representable unless it crosses the appropriate
+        # extreme. Check the two directions without evaluating -MIN.
+        result = at("safe") if status else ["+" if k == 1 else "-", "x", "y"]
+        for sign in (-1, 1):
+            side = k*sign
+            limit = str(MAX if side > 0 else MIN)
+            overflow = ["&&", [">" if sign > 0 else "<", "y", 0],
+                        [">" if side > 0 else "<", "x", ["-" if k == 1 else "+", limit, "y"]]]
+            ok = ["&&", ["==", "side", side], ["==", "certified", 1]]
+            result = ["?:", overflow, ["?:", ok, at("safe"), 0] if status else limit, result]
+        return result
+
+    def by_sign(status):
+        return ["?:", [">", "k", 0], sum_outcome(1, status), sum_outcome(-1, status)]
+
+    bit = [0, 1]
+    contract("sumEnd", [["safe", bit, [1]], ["x", full], ["y", full], ["k", [-1, 1]], direction,
+                        ["certified", bit]], full, by_sign(False),
+             ["&&", ["!=", "k", 0], ["!=", "side", 0]], updates=["safe", 0, by_sign(True)])
+
+    diff = ["-", "pos", "terms"]
+    index = ["+", 1, ["/", diff, 2]]
+    first = at("firstRows", index)
+    even = ["==", ["%", diff, 2], 0]
+    def live_row(value):
+        return ["&&", [">=", value, 0], ["<=", value, 32767]]
+
+    first_only = ["||", ["==", first, 0], even]
+    second = at("secondRows", index)
+    value = at("values", "pos")
+    active = ["<", "pos", ["+", "terms", ["*", 2, "orders"]]]
+    in_terms = ["<", "pos", "terms"]
+    checked = ["?:", in_terms, live_row(value), ["&&", live_row(first), ["||", first_only, live_row(second)]]]
+    contract("boundRow", [["values", full, [96]], ["firstRows", full, [97]], ["secondRows", full, [97]],
+                          ["terms", [0, 96]], ["orders", [0, 96]], ["pos", [0, 287]]], [0, 32767],
+             ["?:", in_terms, value, ["?:", first_only, first, second]], ["&&", active, checked])
+
+    aligned = ["==", "rightB", 1]
+    flags = [[key, bit] for key in ("rightB", "rightA", "leftB", "leftA")]
+    contract("hasBound", [["k", [-1, 1]], ["head", [0, 255]], *flags], [-1, 3],
+             ["?:", ["==", "k", 1],
+              ["?:", ["!=", "head", 45], 0, ["?:", aligned, 2, ["?:", ["==", "rightA", 1], 3, 0]]],
+              ["?:", ["==", "head", 43], ["?:", aligned, 2, ["?:", ["==", "leftB", 1], 1, 0]],
+               ["?:", ["&&", ["==", "head", 45], ["==", "leftA", 1]], -1, 0]]],
+             ["!=", "k", 0])
+
+    def pick(limit, operand):
+        return ["?:", ["==", "selectBound", 1], limit, operand]
+
+    live = [33, 32767]
+    contract("offsetRow", [["rule", [-1, 3]], ["selectBound", bit], *[[name, live] for name in "abuv"]], live,
+             ["?:", ["==", "rule", -1], pick("v", "b"), ["?:", ["==", "rule", 1], pick("v", "a"),
+              ["?:", ["==", "rule", 2], pick("u", "a"), pick("u", "b")]]], ["!=", "rule", 0])
+
+    def order_is(value):
+        return ["==", "cmp", value]
+
+    def initial_bound(sign, limit):
+        return ["?:", order_is(sign), sign, ["?:", ["||", order_is(2*sign), order_is(0)], 0, str(limit)]]
+
+    contract("beginSum", [limits, ["cmp", [-2, 3]]], [0, 0], 0, updates=[
+        ["limits", 0, initial_bound(1, MIN)], ["limits", 1, initial_bound(-1, MAX)], ["limits", 2, 1],
+        ["limits", 3, ["?:", ["||", ["||", order_is(0), order_is(1)], order_is(2)], 1, 0]],
+        ["limits", 4, ["?:", ["<=", "cmp", 0], 1, 0]]])
+
     partial = ["==", "covered", 2]
     below = ["&&", ["==", "covered", -1], [">=", "bound", 0]]
     above = ["&&", ["==", "covered", 1], [">=", "bound", 0]]
@@ -1919,8 +2010,8 @@ def check_product_evidence(procedures, functions):
                 ["limits", i+3, ["?:", use, 1, at("limits", i+3)]]]
 
     params = [limits, ["n", full], ["radius", [0, str(MAX)]], ["way", [-2, 3]]]
-    contract("lowerProduct", params, [0, 0], 0, updates=fence(False))
-    contract("upperProduct", params, [0, 0], 0, updates=fence(True))
+    contract("mergeLower", params, [0, 0], 0, updates=fence(False))
+    contract("mergeUpper", params, [0, 0], 0, updates=fence(True))
 
     def corner(status):
         # For positive x select MAX/y or MIN/x. A negative x reverses
@@ -1966,16 +2057,67 @@ def check_product_evidence(procedures, functions):
     def stop(condition, value):
         return ["if", condition, [["return", value]], []]
 
-    require(bodies["hasBound"] == [
-        ["var", "i", at("termCount")],
-        ["while", "i", [["set", "i", ["-", "i", 1]], ["var", "t", at("termA", "i")],
-            ["if", ["&&", ["&&", ["&&", ["==", at("termOp", "i"), "opName"],
-                                  ["==", at("lo", "t"), "limit"]], ["==", at("hi", "t"), "limit"]],
-                    value_comparison(at("termB", "i"), "b")],
-             [["var", "cmp", call("knownOrder", "a", at("termValue", "i"), 0)],
-              stop(["||", ["||", ["==", "cmp", 0], ["==", "cmp", ["-", "side"]]],
-                    ["==", "cmp", ["*", -2, "side"]]], 1)], []]]], ["return", 0]],
-            "hasBound: incorrect overflow premise")
+    require({p["proc"] for p in procedures if "sumLimits" in p["uses"]} == {"add", "offsetEvidence"},
+            "unexpected sum scratch access")
+    add = [">", "k", 0]
+    sub = ["<", "k", 0]
+    any_opaque = ["||", at("opaque", "a"), at("opaque", "b")]
+    terms, orders = at("termCount"), at("orderCount")
+    active = ["||", ["||", "wanted", at("opaque", "a")], at("opaque", "b")]
+    size = ["?:", ["&&", active, orders], ["+", terms, ["*", 2, orders]], 0]
+
+    def zero_operand(row, guard):
+        return ["&&", ["&&", guard, ["==", at("lo", row), 0]], ["==", at("hi", row), 0]]
+
+    def sum_corner(name, side, left, right):
+        y = ["?:", add, at(left, "b"), at(right, "b")]
+        end = call("sumEnd", cell("sumLimits", 2), at(left, "a"), y, "k", side, at("sumLimits", 3 if side < 0 else 4))
+        return ["var", name, end]
+
+    def vector(row):
+        return ["slice", "delta", ["*", row, 16], 16]
+
+    head = at("formKind", "root")
+    key = call("hasBound", "k", call("byte", head, 0),
+               *(value_comparison(x, y) for x in ("w", "u") for y in ("b", "a")))
+    rows = ["a", "b", "u", "w"]
+    combine = [
+        ["do", call("mergeLower", "sumLimits", at("lo", "n"), 0, "way")],
+        ["do", call("mergeUpper", "sumLimits", at("hi", "n"), 0, "way")]]
+    query = [
+        ["var", "x", call("offsetRow", "rule", 0, *rows)],
+        ["var", "way", call("guardDirection", call("sign", "rule"), call("knownOrder", "x", "term", 0))],
+        ["if", "wanted", [stop(["!=", "way", 3], "way")], combine]]
+    pairs = [
+        ["var", "n", call("offsetRow", "rule", 1, *rows)],
+        ["if", ["||", ["!", "wanted"], value_comparison("n", "wanted")], query, []]]
+    scan = [["set", "i", ["-", "i", 1]],
+            ["var", "term", call("boundRow", "termValue", "orderLeft", "orderRight", terms, orders, "i")],
+            ["var", "root", at("formRow", "term")],
+            ["if", ["||", ["==", head, ["text", "+"]], ["==", head, ["text", "-"]]], [
+                ["var", "u", at("formA", "root")], ["var", "w", at("formB", "root")],
+                ["var", "rule", key], ["if", "rule", pairs, []]], []]]
+    initial = ["?:", ["&&", sub, "i"], call("knownOrder", "a", "b", 0), 3]
+    require(bodies["offsetEvidence"] == [
+        ["var", "i", size], ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], []],
+        ["while", "i", scan], ["return", 3]], "offsetEvidence: incorrect offset evidence")
+    require(bodies["add"] == [
+        stop(["&&", sub, value_comparison("a", "b")], call("constVal", 0)),
+        stop(zero_operand("b", at("opaque", "a")), "a"),
+        stop(zero_operand("a", ["&&", add, at("opaque", "b")]), "b"),
+        ["do", call("offsetEvidence", "a", "b", "k", 0)], sum_corner("left", -1, "lo", "hi"), sum_corner("right", 1, "hi", "lo"),
+        ["if", ["!", at("sumLimits", 2)], [
+            ["do", call("issue", "at", ["text", "overflow"], ["text", "i64 addition or subtraction"])]], []],
+        ["var", "v", call("interval", "left", "right", 0)],
+        ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), at("sumLimits"), at("sumLimits", 1))],
+        stop(any_opaque, "v"),
+        ["set", at("origin", "v"), call("residualTerm", at("origin", "a"), at("origin", "b"), 0, ["-", "k"], 0)],
+        ["if", ["!", call("fitsCoefficient", at("origin", "v"))], [
+            ["set", at("opaque", "v"), 1], ["return", "v"]], []],
+        ["var", "dropped", call("differenceTerms", vector("v"), vector("a"), vector("b"), ["-", "k"])],
+        ["set", at("opaque", "v"), "dropped"], stop("dropped", "v"),
+        ["return", call("refine", "v", "at")]], "add: incorrect sum evidence")
+
     require({p["proc"] for p in procedures if "productLimits" in p["uses"]} == {"multiply"},
             "unexpected product scratch access")
     require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"divide", "multiply"},
@@ -1985,8 +2127,8 @@ def check_product_evidence(procedures, functions):
     cmp = call("knownOrder", "x", at("termValue", "i"), 0)
     apply = [["var", "n", at("termA", "i")], ["var", "way", call("guardDirection", sign, cmp)],
              ["var", "radius", call("productRadius", at("lo", "d"), at("hi", "d"))],
-             ["do", call("lowerProduct", "productLimits", at("lo", "n"), "radius", "way")],
-             ["do", call("upperProduct", "productLimits", at("hi", "n"), "radius", "way")]]
+             ["do", call("mergeLower", "productLimits", at("lo", "n"), "radius", "way")],
+             ["do", call("mergeUpper", "productLimits", at("hi", "n"), "radius", "way")]]
     scan = [["set", "i", ["-", "i", 1]],
             ["if", ["==", at("termOp", "i"), ["text", "/"]], [
                 ["var", "d", at("termB", "i")], ["var", "x", match], ["if", "x", apply, []]], []]]
@@ -2132,7 +2274,7 @@ def check_term_evidence(procedures):
         stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
         ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b",
                     cell("formRow", "v"), cell("formKind", "v"), "k")],
-        stop(["||", ["||", ["!=", at("identity", "v"), "v"], skip], ["==", *bounds("v")]], "v"),
+        stop(["||", ["!=", at("identity", "v"), "v"], skip], "v"),
         ["var", "twice", call("doubleOperand", product, *bounds("a"), *bounds("b"))],
         ["if", "twice", [["set", "k", ["text", "+"]],
                          ["if", ["==", "twice", 1], [["set", "b", "a"]], [["set", "a", "b"]]]], []],
@@ -2157,7 +2299,7 @@ def check_term_evidence(procedures):
                         ["if", ["&&", ["!", "i"], "direct"],
                          [["set", "direct", 0], ["set", "i", at("termCount")]], []]]],
         ["set", "i", at("termCount")],
-        ["if", ["<", "i", 96], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
+        ["if", ["&&", ["<", "i", 96], ["!=", *bounds("v")]], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
                                ["set", at("termCount"), call("nextIndex", "i", 97)]], []],
         ["return", "v"]], "arithmeticTerm: incorrect term pairing")
 

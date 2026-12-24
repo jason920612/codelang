@@ -794,6 +794,54 @@ fn use implements Use { return [x,keep] = keep(x); }"""
         r = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
         assert r.returncode == 1 and json.loads(r.stdout)["code"] in {"proof-required", "postcondition"}, r
 
+    # Transfer x cmp n-y to the sum and x cmp y+n or y cmp x-n
+    # to the difference. Include exact affine operands, which do not
+    # occupy an entry in the arithmetic table, and a transitive guard.
+    positive = f"0..{high}"
+    for expr, inputs, guard, out in [
+            ("a+b", f"a:{positive}, b:{positive}", "a <= 100-b", "0..100"),
+            ("b+a", f"a:{positive}, b:{positive}", "a < 100-b", "0..99"),
+            ("a+b", f"a:{positive}, b:0..90", "a <= 100-b", "0..100"),
+            ("a+b", f"a:{positive}, b:{positive}, cap:50..100", "a <= cap-b", "0..100"),
+            ("a+b", f"a:{positive}, b:{positive}, t:{positive}", "a <= t && t <= 100-b", "0..100"),
+            ("a+b", f"a:{low}..0, b:{low}..0", "a >= -100-b", "-100..0"),
+            ("a-b", f"a:{positive}, b:{positive}", "a >= b", positive),
+            ("a-b", f"a:{positive}, b:{positive}", "a > b", f"1..{high}"),
+            ("a-b", f"a:{positive}, b:0..{high-100}", "a <= b+100 && a >= b", "0..100"),
+            ("a-b", f"a:{positive}, b:0..{high-100}", "a < 100+b && a >= b", "0..99"),
+            ("a-b", f"a:{positive}, b:{positive}", "b >= a-100 && a >= b", "0..100"),
+            ("a-b", f"a:{positive}, b:{positive}", "b < a-10", f"11..{high}")]:
+        program(expr, inputs, "a,b", guard=f"requires {guard};", bounds=out)
+        invoke(clc, "check", src, "--strict")
+
+    # The relation must hold for this particular c. Neither another
+    # variable with identical bounds nor a stronger predicate is valid.
+    for expr, guard, claim, rejected in [
+            ("a+b", "a <= c-b", "result <= c", False),
+            ("b+a", "a < c-b", "c > result", False),
+            ("a-b", "a <= c+b", "result <= c", False),
+            ("a-b", "b >= a-c", "c >= result", False),
+            ("a-b", "b < a-c", "result > c", False),
+            ("a-b", "b == a-c", "result == c", False),
+            ("a+b", "a <= c-b", "result < c", True),
+            ("a+b", "a <= t-b", "result <= c", True),
+            ("a+b", "a <= c-b", "result <= t", True)]:
+        floor = 0 if "==" in guard else 1
+        inputs = f"a:{positive}, b:0..{high-100}, c:{floor}..100, t:{floor}..100"
+        src.write_text(f"""intent Bound<i64>({inputs}) -> {full} {{
+    uses []; requires {guard}; ensures result == {expr} && {claim};
+}}
+fn value implements Bound {{ return [a,b] = {expr}; }}
+""")
+        if rejected:
+            invoke(clc, "emit-c", src, "value", "--strict", error="proof-required")
+        else:
+            invoke(clc, "check", src, "--strict")
+    for guard in ("a <= 100-b", "a <= 100-c"):
+        program("a+b", f"a:{full}, b:1..{high}, c:1..{high}", "a,b",
+                guard=f"requires {guard};", bounds="0..100")
+        invoke(clc, "check", src, "--strict", error="output-range" if guard.endswith("b") else "overflow")
+
     for expr, guard, a_range, limits in [
         ("a + b", f"a <= {high} - b", full, f"1..{high}"),
         ("a - b", f"a >= {low} + b", full, f"1..{high}"),

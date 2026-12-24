@@ -1289,10 +1289,15 @@ def check_symbolic_rows(procedures, specs, buffers):
         if writes & (form | {"top", "delta"}):
             require(expected.pop((owner, kernel), None) == writes, owner + ": unexpected symbolic row writer")
     require(not expected, "incomplete symbolic row writes")
+    sums = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
+            if "sumLimits" in writes]
+    require(buffers.get("sumLimits") == 5 and sums ==
+            [("offsetEvidence", k) for k in ("beginSum", "mergeLower", "mergeUpper")] +
+            [("add", "sumEnd")] * 2, "incorrect sum scratch writes")
     limits = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
               if "productLimits" in writes]
     require(buffers.get("productLimits") == 5 and limits == [("multiply", k) for k in
-            ["beginProduct", "lowerProduct", "upperProduct", *(4 * ["productEnd"])]], "incorrect product scratch writes")
+            ["beginProduct", "mergeLower", "mergeUpper", *(4 * ["productEnd"])]], "incorrect product scratch writes")
     corners = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
                if "cornerRange" in writes]
     require(buffers.get("cornerRange") == 2 and sorted(corners) == [("divide", "hull"), ("multiply", "hull")],
@@ -1950,7 +1955,8 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
-            ("add", ["at", "identity", "b"], ["at", "identity", "a"]),
+            ("add", value_comparison("a", "b"), value_comparison("b", "b")),
+            ("offsetEvidence", value_comparison("u", "a"), value_comparison("w", "a")),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
@@ -1965,6 +1971,7 @@ def check(source, graph, effects):
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
             ("arithmeticTerm", ["call", "nextIndex", "i", 97], ["call", "nextIndex", "i", 96]),
+            ("arithmeticTerm", ["!=", ["at", "lo", "v"], ["at", "hi", "v"]], 1),
             ("arithmeticTerm", value_comparison(["at", "termA", "i"], "a"),
                                value_comparison(["at", "termA", "i"], "b")),
             ("arithmeticTerm", value_comparison(["at", "termB", "i"], "a"),
@@ -2019,15 +2026,29 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
         for name, needle, replacement in [
-            ("hasBound", ["call", "knownOrder", "a", ["at", "termValue", "i"], 0],
-             ["call", "knownOrder", "b", ["at", "termValue", "i"], 0]),
+            ("offsetEvidence", ["*", 2, ["at", "orderCount", 0]], ["at", "orderCount", 0]),
+            ("offsetEvidence", ["at", "formRow", "term"], "term"),
+            ("offsetEvidence", ["call", "knownOrder", "a", "b", 0], ["call", "knownOrder", "b", "a", 0]),
+            ("offsetEvidence", ["call", "knownOrder", "x", "term", 0], ["call", "knownOrder", "term", "x", 0]),
+            ("offsetEvidence", ["call", "offsetRow", "rule", 1, "a", "b", "u", "w"],
+             ["call", "offsetRow", "rule", 1, "a", "b", "w", "u"]),
+            ("offsetEvidence", ["call", "sign", "rule"], 1),
+            ("offsetEvidence", ["call", "mergeLower", "sumLimits", ["at", "lo", "n"], 0, "way"],
+             ["call", "mergeLower", "sumLimits", ["at", "hi", "n"], 0, "way"]),
+            ("offsetEvidence", value_comparison("n", "wanted"), value_comparison("x", "wanted")),
+            ("add", ["call", "offsetEvidence", "a", "b", "k", 0],
+             ["call", "offsetEvidence", "b", "a", "k", 0]),
+            ("add", ["at", "sumLimits", 4], ["at", "sumLimits", 3]),
+            ("add", ["!", ["at", "sumLimits", 2]], ["!", ["at", "sumLimits", 0]]),
+            ("add", ["?:", [">", "k", 0], ["at", "lo", "b"], ["at", "hi", "b"]],
+             ["?:", [">", "k", 0], ["at", "hi", "b"], ["at", "lo", "b"]]),
             ("multiply", ["?:", "partial", "partial", "a"], ["?:", "partial", "a", "partial"]),
             ("multiply", ["call", "productRadius", ["at", "lo", "d"], ["at", "hi", "d"]],
              ["call", "productRadius", ["at", "hi", "d"], ["at", "lo", "d"]]),
             ("multiply", ["call", "productSense", ["at", "lo", "d"], ["at", "hi", "d"], 1],
              ["call", "productSense", ["at", "lo", "d"], ["at", "hi", "d"], -1]),
-            ("multiply", ["call", "lowerProduct", "productLimits", ["at", "lo", "n"], "radius", "way"],
-             ["call", "lowerProduct", "productLimits", ["at", "lo", "n"], 0, "way"]),
+            ("multiply", ["call", "mergeLower", "productLimits", ["at", "lo", "n"], "radius", "way"],
+             ["call", "mergeLower", "productLimits", ["at", "lo", "n"], 0, "way"]),
             ("multiply", ["call", "hull", "cornerRange", "ll", "lh", "hl", "hh"],
              ["call", "hull", "cornerRange", "ll", "lh", "hl", "hl"]),
             ("multiply", ["at", "cornerRange", 1], ["at", "cornerRange", 0]),
@@ -2056,11 +2077,14 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
-        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("hull", "updates"),
+        for name, field in [("sumEnd", "updates"), ("sumEnd", "ensures"), ("sumEnd", "requires"),
+                            ("boundRow", "ensures"), ("boundRow", "requires"), ("hasBound", "ensures"),
+                            ("offsetRow", "ensures"), ("beginSum", "updates"),
+                            ("productPeak", "ensures"), ("productSpan", "requires"), ("hull", "updates"),
                             ("partialProduct", "ensures"), ("narrow", "updates"),
                             ("beginProduct", "updates"), ("guardDirection", "ensures"),
                             ("productSense", "ensures"), ("productRadius", "ensures"),
-                            ("lowerProduct", "updates"), ("upperProduct", "updates"),
+                            ("mergeLower", "updates"), ("mergeUpper", "updates"),
                             ("productEnd", "updates"), ("productEnd", "ensures"),
                             ("scaleLimit", "ensures"),
                             ("scaleCoordinate", "requires"), ("scaleCoordinate", "updates")]:
@@ -2122,6 +2146,8 @@ def check(source, graph, effects):
             ("compareValues", ["slice", "choiceInfo", ["*", "j", 3], 3], ["slice", "choiceInfo", "j", 3]),
             ("compareValues", ["at", "activeCall", 0], 0),
             ("compareValues", ["!", "e"], ["==", "e", 1]),
+            ("compareValues", ["at", "formA", "firstRoot"], ["at", "formB", "firstRoot"]),
+            ("compareValues", ["at", "formB", "lastRoot"], ["at", "formA", "lastRoot"]),
             ("compareValues", ["==", "inclusive", -2], ["==", "inclusive", 2]),
             ("compareValues", ["?:", ["at", "direction", "j"], ["at", "direction", "j"], "inclusive"],
                               ["at", "direction", "j"]),

@@ -37,6 +37,134 @@ proc productPeak implements ProductPeak {
     [m] return ((m + 1) / 2) * (m / 2);
 }
 
+// For x + k*y, the sign of an overflowing result is the sign of k*y.
+// A lower-limit certificate cannot justify positive overflow, or vice
+// versa. Never execute the overflowing operation on an independent corner.
+intent SumEnd<i64>(safe[1]: 0..1, x: -9223372036854775808..9223372036854775807,
+    y: -9223372036854775808..9223372036854775807, k: -1..1, side: -1..1, certified: 0..1)
+    -> -9223372036854775808..9223372036854775807 {
+    uses [AdditionFits,SubtractionFits];
+    requires k != 0 && side != 0;
+    updates safe[0] = k > 0 ?
+        (y > 0 && x > 9223372036854775807-y ? (side == 1 && certified == 1 ? safe[0] : 0) :
+         y < 0 && x < -9223372036854775808-y ? (side == -1 && certified == 1 ? safe[0] : 0) : safe[0]) :
+        (y > 0 && x < -9223372036854775808+y ? (side == -1 && certified == 1 ? safe[0] : 0) :
+         y < 0 && x > 9223372036854775807+y ? (side == 1 && certified == 1 ? safe[0] : 0) : safe[0]);
+    ensures result == (k > 0 ?
+        (y > 0 && x > 9223372036854775807-y ? 9223372036854775807 :
+         y < 0 && x < -9223372036854775808-y ? -9223372036854775808 : x+y) :
+        (y > 0 && x < -9223372036854775808+y ? -9223372036854775808 :
+         y < 0 && x > 9223372036854775807+y ? 9223372036854775807 : x-y));
+}
+proc sumEnd implements SumEnd {
+    [k] if (k == 1) {
+        [additionFits,x,y] if (additionFits(x,y) == 1) {
+            [safe] safe[0] = safe[0];
+            [x,y] return x+y;
+        }
+    } else {
+        [subtractionFits,x,y] if (subtractionFits(x,y) == 1) {
+            [safe] safe[0] = safe[0];
+            [x,y] return x-y;
+        }
+    }
+    [k,y] if (k > 0 && y > 0 || k < 0 && y < 0) {
+        [safe,side,certified] safe[0] = side > 0 && certified == 1 ? safe[0] : 0;
+        [] return 9223372036854775807;
+    }
+    [safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;
+    [] return -9223372036854775808;
+}
+
+// Visit only completed rows. In addition to the arithmetic table,
+// include the two ends of each recorded order: small affine operands
+// need not have an arithmetic table entry. A retired edge has row zero.
+// Only selected rows need to be in range. The inactive tail is never
+// read. A retired pair must not inspect the second row.
+intent BoundRow<i64>(values[96]: -9223372036854775808..9223372036854775807,
+    firstRows[97]: -9223372036854775808..9223372036854775807,
+    secondRows[97]: -9223372036854775808..9223372036854775807,
+    terms: 0..96, orders: 0..96, pos: 0..287) -> 0..32767 {
+    uses [];
+    requires pos < terms + 2*orders &&
+        (pos < terms ? values[pos] >= 0 && values[pos] <= 32767 :
+         firstRows[1+(pos-terms)/2] >= 0 && firstRows[1+(pos-terms)/2] <= 32767 &&
+         (firstRows[1+(pos-terms)/2] == 0 || (pos-terms)%2 == 0 ||
+          secondRows[1+(pos-terms)/2] >= 0 && secondRows[1+(pos-terms)/2] <= 32767));
+    ensures result == (pos < terms ? values[pos] :
+        firstRows[1+(pos-terms)/2] == 0 || (pos-terms)%2 == 0 ?
+        firstRows[1+(pos-terms)/2] : secondRows[1+(pos-terms)/2]);
+}
+proc boundRow implements BoundRow {
+    [pos,terms] if (pos < terms) { [values,pos] return values[pos]; }
+    [pos,terms] var index = pos-terms;
+    [index,firstRows] var first = firstRows[1+index/2];
+    [index,first] if (index%2 == 0 || first == 0) { [first] return first; }
+    [secondRows,index] return secondRows[1+index/2];
+}
+
+// Target a+k*b. Each match transports a comparison against a completed
+// + (43) or - (45) term. No case negates an operand, including MIN.
+//  2: a cmp n-b or a cmp n+b.   3: b cmp n-a.
+//  1: a cmp b+n.               -1: b cmp a-n (reverse the comparison).
+intent HasBound(k: -1..1, head: 0..255, rightB: 0..1, rightA: 0..1,
+                leftB: 0..1, leftA: 0..1) -> -1..3 {
+    uses [];
+    requires k != 0;
+    ensures result == (k == 1 ?
+        (head != 45 ? 0 : rightB == 1 ? 2 : rightA == 1 ? 3 : 0) :
+        head == 43 ? (rightB == 1 ? 2 : leftB == 1 ? 1 : 0) :
+        head == 45 && leftA == 1 ? -1 : 0);
+}
+proc hasBound implements HasBound {
+    [head] if (head == 45) {
+        [k] if (k < 0) { [leftA] return leftA == 1 ? -1 : 0; }
+        [rightB] if (rightB == 1) { [] return 2; }
+        [rightA] return rightA == 1 ? 3 : 0;
+    }
+    [head,k] if (head != 43 || k > 0) { [] return 0; }
+    [rightB,leftB] return rightB == 1 ? 2 : leftB;
+}
+
+// Rule -1 uses b compared with a-v and reverses the conclusion.
+// Rules 1 and 2 compare a, rule 3 compares b. Pick the untouched
+// endpoint of u+v or u-v as the bound. Never construct a new term.
+intent OffsetRow(rule: -1..3, selectBound: 0..1, a: 33..32767, b: 33..32767,
+                 u: 33..32767, v: 33..32767) -> 33..32767 {
+    uses [];
+    requires rule != 0;
+    ensures result == (rule == -1 ? (selectBound == 1 ? v : b) :
+        rule == 1 ? (selectBound == 1 ? v : a) :
+        rule == 2 ? (selectBound == 1 ? u : a) : (selectBound == 1 ? u : b));
+}
+proc offsetRow implements OffsetRow {
+    [selectBound] if (selectBound == 1) { [rule,u,v] return rule >= 2 ? u : v; }
+    [rule,a,b] return rule < 0 || rule == 3 ? b : a;
+}
+
+// A direct comparison constrains a-b against zero. For addition or
+// unknown order use 3, which supplies no certificate on either side.
+intent BeginSum<i64>(limits[5]: -9223372036854775808..9223372036854775807,
+    cmp: -2..3) -> 0..0 {
+    uses [];
+    updates limits[0] = cmp == 1 ? 1 : cmp == 2 || cmp == 0 ? 0 : -9223372036854775808;
+    updates limits[1] = cmp == -1 ? -1 : cmp == -2 || cmp == 0 ? 0 : 9223372036854775807;
+    updates limits[2] = 1;
+    updates limits[3] = cmp == 0 || cmp == 1 || cmp == 2 ? 1 : 0;
+    updates limits[4] = cmp <= 0 ? 1 : 0;
+    ensures result == 0;
+}
+proc beginSum implements BeginSum {
+    [cmp] var hasLow = cmp >= 0 && cmp < 3 ? 1 : 0;
+    [cmp] var hasHigh = cmp <= 0 ? 1 : 0;
+    [limits,hasLow,cmp] limits[0] = hasLow == 0 ? -9223372036854775808 : cmp == 1 ? 1 : 0;
+    [limits,hasHigh,cmp] limits[1] = hasHigh == 0 ? 9223372036854775807 : cmp == -1 ? -1 : 0;
+    [limits] limits[2] = 1;
+    [limits,hasLow] limits[3] = hasLow;
+    [limits,hasHigh] limits[4] = hasHigh;
+    [] return 0;
+}
+
 // A single contract selects both extrema for products and quotients.
 // Grouping the four corners in pairs preserves ties at both extremes.
 intent Hull<i64>(ends[2]: -9223372036854775808..9223372036854775807,
@@ -113,12 +241,13 @@ proc productRadius implements ProductRadius {
     [] return 0;
 }
 
-// In a non-strict comparison q*d differs from n by at most radius.
+// Pass radius zero for an exact additive bound. In a non-strict
+// quotient comparison q*d differs from n by at most radius.
 // In a strict one the gap from q is at least one, hence the gap from
 // q*d is at least |d|, strictly larger than the entire remainder.
 // At MIN/MAX a strict comparison may be infeasible. Weaken to equality
 // instead of forming a non-representable bound.
-intent LowerProduct<i64>(limits[5]: -9223372036854775808..9223372036854775807,
+intent MergeLower<i64>(limits[5]: -9223372036854775808..9223372036854775807,
     n: -9223372036854775808..9223372036854775807, radius: 0..9223372036854775807, way: -2..3) -> 0..0 {
     uses [WholeEdge,Maximum];
     updates limits[0] = way < 0 || way == 3 ? limits[0] :
@@ -127,7 +256,7 @@ intent LowerProduct<i64>(limits[5]: -9223372036854775808..9223372036854775807,
     updates limits[3] = way >= 0 && way <= 2 ? 1 : limits[3];
     ensures result == 0;
 }
-proc lowerProduct implements LowerProduct {
+proc mergeLower implements MergeLower {
     [limits] var priorEnd = limits[0];
     [limits] var certified = limits[3];
     [way] if (way >= 0 && way != 3) {
@@ -141,7 +270,7 @@ proc lowerProduct implements LowerProduct {
     [] return 0;
 }
 
-intent UpperProduct<i64>(limits[5]: -9223372036854775808..9223372036854775807,
+intent MergeUpper<i64>(limits[5]: -9223372036854775808..9223372036854775807,
     n: -9223372036854775808..9223372036854775807, radius: 0..9223372036854775807, way: -2..3) -> 0..0 {
     uses [WholeEdge,Minimum];
     updates limits[1] = way > 0 ? limits[1] :
@@ -150,7 +279,7 @@ intent UpperProduct<i64>(limits[5]: -9223372036854775808..9223372036854775807,
     updates limits[4] = way <= 0 ? 1 : limits[4];
     ensures result == 0;
 }
-proc upperProduct implements UpperProduct {
+proc mergeUpper implements MergeUpper {
     [limits] var priorEnd = limits[1];
     [limits] var certified = limits[4];
     [way] if (way <= 0) {

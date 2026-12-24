@@ -445,6 +445,61 @@ reject("${broken}" "output-range traceOperand")
 # Arithmetic identity requires the exact operation, operands and path.
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")
+# Check both arithmetic signs, order/term lookup and comparison direction.
+string(REPLACE "[additionFits,x,y] if (additionFits(x,y) == 1)"
+               "[additionFits,x,y] if (additionFits(x,y) == 0)" broken "${original}")
+reject("${broken}" "overflow")
+string(REPLACE "[subtractionFits,x,y] if (subtractionFits(x,y) == 1)"
+               "[subtractionFits,x,y] if (subtractionFits(x,y) == 0)" broken "${original}")
+reject("${broken}" "update-value safe")
+string(REPLACE "[safe,side,certified] safe[0] = side > 0 && certified == 1 ? safe[0] : 0;"
+               "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;" broken "${original}")
+reject("${broken}" "update-value safe")
+string(REPLACE "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;"
+               "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "update-value safe")
+string(REPLACE "[values,pos] return values[pos];"
+               "[values,pos] return values[pos+1];" broken "${original}")
+reject("${broken}" "index-range")
+string(REPLACE "[index,firstRows] var first = firstRows[1+index/2];"
+               "[index,firstRows] var first = firstRows[index/2];" broken "${original}")
+reject("${broken}" "output-range boundRow")
+string(REPLACE "[index,first] if (index%2 == 0 || first == 0)"
+               "[index,first] if (index%2 == 0 && first == 0)" broken "${original}")
+reject("${broken}" "output-range boundRow")
+string(REPLACE "[secondRows,index] return secondRows[1+index/2];"
+               "[secondRows,index] return secondRows[index/2];" broken "${original}")
+reject("${broken}" "output-range boundRow")
+string(REPLACE "[k] if (k < 0) { [leftA] return leftA == 1 ? -1 : 0; }"
+               "[k] if (k < 0) { [leftA] return leftA == 1 ? 1 : 0; }" broken "${original}")
+reject("${broken}" "HasBound")
+string(REPLACE "[rightA] return rightA == 1 ? 3 : 0;"
+               "[rightA] return rightA == 1 ? 2 : 0;" broken "${original}")
+reject("${broken}" "HasBound")
+string(REPLACE "[head,k] if (head != 43 || k > 0)"
+               "[head,k] if (head != 43 && k > 0)" broken "${original}")
+reject("${broken}" "HasBound")
+string(REPLACE "[rule,u,v] return rule >= 2 ? u : v;"
+               "[rule,u,v] return rule >= 2 ? v : u;" broken "${original}")
+reject("${broken}" "OffsetRow")
+string(REPLACE "[rule,a,b] return rule < 0 || rule == 3 ? b : a;"
+               "[rule,a,b] return rule < 0 || rule == 3 ? a : b;" broken "${original}")
+reject("${broken}" "OffsetRow")
+string(REPLACE "var hasLow = cmp >= 0 && cmp < 3 ? 1 : 0;"
+               "var hasLow = cmp >= 0 && cmp <= 3 ? 1 : 0;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "var hasHigh = cmp <= 0 ? 1 : 0;"
+               "var hasHigh = cmp < 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "hasHigh == 0 ? 9223372036854775807 : cmp == -1 ? -1 : 0;"
+               "hasHigh == 0 ? 9223372036854775807 : cmp == -2 ? -1 : 0;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "[index,first] if (index%2 == 0 || first == 0)"
+               "[index,first] if (index%2 == 0 || first >= 0)" broken "${original}")
+reject("${broken}" "BoundRow")
+string(REPLACE "[values,pos] return values[pos];"
+               "[values,pos] return values[pos] == 0 ? 1 : values[pos];" broken "${original}")
+reject("${broken}" "BoundRow")
 # Require independent evidence for every clipped corner and scale operation.
 string(REPLACE "ends[0] = min(min(a,b),min(c,d));"
                "ends[0] = min(min(a,b),min(c,d)==c ? d : c);" broken "${original}")
