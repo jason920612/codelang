@@ -479,7 +479,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_argument_layout, check_contract_import, check_edge_index, check_frame_access, check_graph_expression, check_literal_layout,
+    from audit_native import (check_argument_layout, check_contract_import, check_declarations, check_edge_index,
+                              check_frame_access, check_graph_expression, check_literal_layout,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation,
                               check_term_evidence)
@@ -546,6 +547,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_contract_import, "incorrect replay prefix"),
         ("identical", "val[a], val[b], slot[a], slot[b]", "val[a], val[b], slot[a], slot[a]",
          check_contract_import, "incorrect structural comparison"),
+        ("readDeclaration", "intentLine[id, 1]", "intentLine[0 * id, 1]",
+         check_declarations, "incorrect symbol registration"),
+        ("readBuffer", "bufLine[b, 1]", "bufLine[0 * b, 1]",
+         check_declarations, "incorrect symbol registration"),
+        ("graphFn", "var s = readDeclaration(1);", "var s = readDeclaration(0);",
+         check_declarations, "incorrect declaration namespace"),
         ("checkBox", "identical(eq, returned)", "identical(returned, returned)",
          check_contract_import, "incorrect definition shortcut"),
         ("checkPath", "proveUpdate(s);", "proveUpdate(s * 0);",
@@ -1192,7 +1199,10 @@ unverified proc main() uses [top,num,data] {
     assert Path(leaf["symbol"]["intentLocation"]["file"]).resolve() == contract.resolve()
     assert [d["name"] for d in leaf["dependents"]] == ["top"]
     assert [d["name"] for d in context("top")["dependencies"]] == ["leaf"]
-    assert [d["name"] for d in context("data")["dependents"]] == ["main"]
+    buf = context("data")
+    assert [d["name"] for d in buf["dependents"]] == ["main"]
+    assert Path(buf["symbol"]["location"]["file"]).resolve() == contract.resolve()
+    assert buf["symbol"]["location"]["line"] == 2
     assert [d["kind"] for d in context("main")["dependencies"]] == ["fn", "builtin", "buffer"]
     # Top calls Leaf, and the first file contains both Top and raw main.
     # Use definition order within each group, independent of proof order.
@@ -1215,6 +1225,9 @@ unverified proc main() uses [top,num,data] {
     assert execute(out)[0] == b"8"
     stable = [f.read_bytes() for f in (out, cache, pack)]
     for file, text, error in [
+            (contract, public.splitlines()[0] + "\n\n\n" + public, "api.cl:4: duplicate Leaf"),
+            (contract, public.splitlines()[0] + "\n\n\n" + impl, "api.cl:4: duplicate leaf"),
+            (contract, public + "\n\n\nbuffer data[4];", "api.cl:5: duplicate data"),
             (src, impl.replace("[x]", "[]"), "leaf.cl:2: missing-dependency"),
             (src, impl.replace("x;", "0;"), "unused-dependency"),
             (contract, public.replace("ensures", "requires x < 10; ensures"), "main.cl:2: precondition"),

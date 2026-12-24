@@ -1001,9 +1001,9 @@ TOKEN_READERS = {
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "take": (0, 1), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
-    "primary": (1, 0), "parseExpr": (3, 2), "newFn": (1, 0), "readBuffer": (1, 0),
+    "primary": (1, 0), "parseExpr": (3, 2), "readDeclaration": (1, 0), "readBuffer": (1, 0),
     "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
-    "newSpec": (1, 0), "readParams": (1, 0), "readIntent": (2, 0),
+    "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
     "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (2, 0), "manifest": (1, 1), "loadProgram": (0, 4),
@@ -1224,6 +1224,64 @@ def check_unit_storage(procedures, buffers):
         "incorrect normalized unit output")
 
 
+def check_registration(functions):
+    """The two maps, count and location must all observe the same prior key."""
+    from functools import reduce
+    rule = contract_rule(functions, ("registerSymbol",), "symbol registration")
+    cells = (("forward", 1024, "id"), ("reverse", 65535, "key"),
+             ("total", 1024, "id"), ("location", 129048577, "at"))
+    fresh = ["==", at("forward"), 0]
+    ready = reduce(lambda x, y: ["&&", x, y], (
+        ["==", "id", ["+", at("total"), 1]], ["<=", at("forward"), at("total")],
+        ["==", at("reverse"), 0], ["==", at("location"), 0]))
+    inputs = [[name, [0, limit], [1]] for name, limit, _ in cells]
+    inputs.extend([["key", [1, 65535]], ["id", [1, 1024]], ["at", [1, 129048577]]])
+    writes = [[name, 0, ["?:", fresh, value, at(name)]] for name, _, value in cells]
+    rule("registerSymbol", inputs, [0, 1024], ["?:", fresh, "id", 0], pre=ready, writes=writes)
+
+
+def check_declarations(procedures):
+    """Bind each reservation to the right namespace, name token and source row."""
+    from prove_runtime import require
+    declarations = {p["proc"]: p for p in procedures if p["proc"] in ("readDeclaration", "readBuffer")}
+    require(len(declarations) == 2 and declarations["readDeclaration"]["args"] == ["isIntent"]
+            and not declarations["readBuffer"]["args"], "missing declaration reader")
+
+    def reservation(row, used, capacity):
+        return [["var", row, call("nextIndex", used, capacity)],
+                ["if", ["!", row], [["do", call("error", ["text", "limit"])]], []],
+                ["var", "at", call("row", "currentToken")], ["var", "name", call("ident")]]
+
+    def register(prefix, count, row):
+        return call("registerSymbol", cell(prefix + "Index", "name"), cell(prefix + "Name", row),
+                    count, cell(prefix + "Line", row), "name", row, "at")
+
+    duplicate = [["do", call("issue", "at", ["text", "duplicate"], "name")]]
+    reject = ["if", ["!", "inserted"], duplicate, []]
+    used = ["?:", "isIntent", at("ns"), at("nf")]
+    require(operations(declarations["readDeclaration"]["body"]) == reservation("id", used, 1025) + [
+        ["var", "inserted", 0],
+        ["if", "isIntent", [["set", "inserted", register("intent", "ns", "id")]],
+         [["set", "inserted", register("fn", "nf", "id")]]],
+        reject, ["return", "inserted"]], "readDeclaration: incorrect symbol registration")
+    reserved = call("builtin", "name", call("len", "name"), "builtinNames")
+    require(operations(declarations["readBuffer"]["body"])[:7] == reservation("b", at("nb"), 513) + [
+        ["if", [">=", reserved, 0], duplicate, []],
+        ["var", "inserted", register("buf", "nb", "b")], reject], "readBuffer: incorrect symbol registration")
+
+    clients = {"readIntent": ["s"], "readFn": ["f"], "graphFn": ["f", "s"],
+               "graphProcs": ["f"], "readProcs": ["f"]}
+    for proc in procedures:
+        name = proc["proc"]
+        if "readDeclaration" in proc["uses"] or name in clients:
+            sites = [s[1:] for s in graph_statements(proc["body"]) if "readDeclaration" in s[0]]
+            require(name in clients and sites == [
+                ["var", key, call("readDeclaration", int(key == "s"))] for key in clients[name]],
+                name + ": incorrect declaration namespace")
+        if "registerSymbol" in proc["uses"]:
+            require(name in declarations, name + ": unexpected symbol registration")
+
+
 def check_cursor_contracts(functions):
     """Pin the cursor and node contracts used by the two parser front ends."""
     from prove_runtime import require
@@ -1359,7 +1417,7 @@ def check_token_storage(procedures, buffers):
         statements = list(graph_statements(next(p["body"] for p in procedures if p["proc"] == name)))
         require(len(loops) == 1 and loops[0][:2] == [reserve, reject]
                 and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "f"] ==
-                    [["var", "f", call("newFn")]]
+                    [["var", "f", call("readDeclaration", 0)]]
                 and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "i"] == [reserve],
                 name + ": incorrect dataflow node allocation")
 
@@ -4544,6 +4602,8 @@ def audit_compiler(clc):
         check_exclusion_contracts(parsed["functions"])
         check_literal_layout(procedures)
         check_cursor_contracts(parsed["functions"])
+        check_registration(parsed["functions"])
+        check_declarations(procedures)
         check_unit_contracts(parsed["functions"])
         check_unit_storage(procedures, dict(parsed["buffers"]))
         check_token_storage(procedures, dict(parsed["buffers"]))

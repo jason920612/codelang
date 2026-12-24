@@ -62,15 +62,6 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
     [readOperands,k,name,at,depth] return readOperands(k,name,at,depth,depth-1,1);
 }
 buffer intentIndex[65536];
-unverified proc newSpec() uses [ns,nextIndex,error,intentLine,row,intentName,ident,registerSymbol,intentIndex,issue,currentToken] {
-    [ns,nextIndex] var s = nextIndex(ns[0],1025);
-    [s] if (!s) { [error] error("limit"); }
-    [intentLine,s,row,currentToken] intentLine[s] = row(currentToken);
-    [ident] var name = ident();
-    [registerSymbol,intentIndex,name,intentName,s,ns] var inserted = registerSymbol(intentIndex[name,1],intentName[s,1],ns,name,s);
-    [inserted] if (!inserted) { [issue,intentLine,s,name] issue(intentLine[s],"duplicate",name); }
-    [s] return s;
-}
 unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
     [wire] if (wire[0]) { [need] need("["); }
     [integer] var lowBound = integer();
@@ -112,8 +103,8 @@ unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,e
     }
     [] return 0;
 }
-unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,readParams,need,bounds,uses,edges,take,pre,expr,post,multiResult,currentToken] {
-    [newSpec] var s = newSpec();
+unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,readDeclaration,readParams,need,bounds,uses,edges,take,pre,expr,post,multiResult,currentToken] {
+    [readDeclaration] var s = readDeclaration(1);
     [take] if (take("<")) {
         [wide,s,take] wide[s] = take("i64");
         [wide,s] if (!wide[s]) { [need] need("i32"); }
@@ -136,11 +127,11 @@ unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,
     [need] need(";");
     [need] return need("}");
 }
-unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeLine,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer,currentToken] {
+unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,readDeclaration,error,exempt,contract,ident,node,nodeLine,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer,currentToken] {
     [take] var skip = take("unverified");
     [skip,take] var seqForm = !skip && take("proc");
     [seqForm] if (!seqForm) { [need] need("fn"); }
-    [newFn] var f = newFn();
+    [readDeclaration] var f = readDeclaration(0);
     [exempt,f,skip] exempt[f] = skip;
     [need] need("implements");
     [contract,f,ident] contract[f] = ident();
@@ -170,11 +161,11 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
     }
     [need] return need("}");
 }
-unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeLine,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer,currentToken] {
+unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,declaredUnit,body,quoted,graphBlock,need,field,readDeclaration,error,comma,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeLine,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer,currentToken] {
     [need] need("{"); [field] field("fn");
-    [newFn] var f = newFn();
+    [readDeclaration] var f = readDeclaration(0);
     [comma] comma("intent");
-    [newSpec] var s = newSpec();
+    [readDeclaration] var s = readDeclaration(1);
     [contract,f,intentName,s] contract[f] = intentName[s];
     [need] need(",");
     [tokenText,currentToken] if (tokenText(currentToken[0])=="arithmetic") {

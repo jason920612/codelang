@@ -1,13 +1,14 @@
 // Interned names are nonzero, stable handles for one compilation.
 // Borrow just the forward cell selected by the name and the next row
-// of the reverse table. A duplicate leaves both maps and the size intact.
+// of the reverse and location tables. Duplicate keys leave all four cells intact.
 intent RegisterSymbol(forward[1]: 0..1024, reverse[1]: 0..65535, total[1]: 0..1024,
-                      key: 1..65535, id: 1..1024) -> 0..1024 {
+                      location[1]: 0..129048577, key: 1..65535, id: 1..1024, at: 1..129048577) -> 0..1024 {
     uses [];
-    requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0;
+    requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0 && location[0] == 0;
     updates forward[0] = forward[0] == 0 ? id : forward[0];
     updates reverse[0] = forward[0] == 0 ? key : reverse[0];
     updates total[0] = forward[0] == 0 ? id : total[0];
+    updates location[0] = forward[0] == 0 ? at : location[0];
     ensures result == (forward[0] == 0 ? id : 0);
 }
 proc registerSymbol implements RegisterSymbol {
@@ -15,7 +16,8 @@ proc registerSymbol implements RegisterSymbol {
     [forward,prior,id] forward[0] = prior == 0 ? id : prior;
     [reverse,prior,key] reverse[0] = prior == 0 ? key : 0;
     [total,prior,id] total[0] = prior == 0 ? id : total[0];
-    [prior,forward,total,reverse,key] assert prior != 0 || (forward[0] == total[0] && reverse[0] == key);
+    [location,prior,at] location[0] = prior == 0 ? at : 0;
+    [prior,forward,total,reverse,key,location,at] assert prior != 0 || (forward[0] == total[0] && reverse[0] == key && location[0] == at);
     [prior,id] return prior == 0 ? id : 0;
 }
 

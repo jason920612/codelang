@@ -22,11 +22,11 @@ buffer bufIndex[65536];
 unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,natural,currentToken] {
     [nb,nextIndex] var b = nextIndex(nb[0],513);
     [b] if (!b) { [error] error("limit"); }
-    [bufLine,b,row,currentToken] bufLine[b] = row(currentToken);
+    [row,currentToken] var at = row(currentToken);
     [ident] var name = ident();
-    [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,bufLine,b,name] issue(bufLine[b],"duplicate",name); }
-    [registerSymbol,bufIndex,name,bufName,b,nb] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,name,b);
-    [inserted] if (!inserted) { [issue,bufLine,b,name] issue(bufLine[b],"duplicate",name); }
+    [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
+    [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
+    [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
     [need,wire] need(wire[0] ? "," : "[");
     [size,b,natural] size[b] = natural();
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
@@ -89,7 +89,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     }
     [start] return start;
 }
-unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,len,builtinNames,error,row,need,newFn,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
+unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
     [peek,currentToken] while (peek(currentToken,"$string")) {
         [take] if (take("buffer")) {
             [readBuffer] readBuffer();
@@ -97,7 +97,7 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ide
         } else {
             [need] need("unverified");
             [need] need("proc");
-            [newFn] var f = newFn();
+            [readDeclaration] var f = readDeclaration(0);
             [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
             [need] need("(");
             [take] if (!take(")")) {

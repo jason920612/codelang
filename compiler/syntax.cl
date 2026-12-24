@@ -338,14 +338,23 @@ buffer local[65600];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
 buffer fnIndex[65536];
-unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol,fnIndex,issue,fnName,currentToken] {
-    [nextIndex,nf] var f = nextIndex(nf[0],1025);
-    [f] if (!f) { [error] error("limit"); }
-    [fnLine,f,row,currentToken] fnLine[f] = row(currentToken);
+// Read the identifier once, before publishing any part of its row.
+// Intent and implementation names are allowed to coincide.
+unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,currentToken,ident,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
+    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
+    [id] if (!id) { [error] error("limit"); }
+    [row,currentToken] var at = row(currentToken);
     [ident] var name = ident();
-    [registerSymbol,fnIndex,name,fnName,f,nf] var inserted = registerSymbol(fnIndex[name,1],fnName[f,1],nf,name,f);
-    [inserted] if (!inserted) { [issue,fnLine,f,name] issue(fnLine[f],"duplicate",name); }
-    [f] return f;
+    [] var inserted = 0;
+    [isIntent] if (isIntent) {
+        [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] inserted =
+            registerSymbol(intentIndex[name,1],intentName[id,1],ns,intentLine[id,1],name,id,at);
+    } else {
+        [registerSymbol,fnIndex,name,fnName,id,nf,fnLine,at] inserted =
+            registerSymbol(fnIndex[name,1],fnName[id,1],nf,fnLine[id,1],name,id,at);
+    }
+    [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
+    [inserted] return inserted;
 }
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.

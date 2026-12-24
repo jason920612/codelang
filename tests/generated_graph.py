@@ -10,7 +10,7 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
-                          check_cursor_contracts, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
+                          check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
@@ -1646,13 +1646,17 @@ def check_order_mutations(procedures, specs, buffers):
 
 def check_symbol_writes(procedures, specs, buffers):
     """A one-cell proof cannot tell which row of a global table the caller selected."""
-    tables = {"newFn": ("fnIndex", "fnName", "nf"),
-              "newSpec": ("intentIndex", "intentName", "ns"),
-              "readBuffer": ("bufIndex", "bufName", "nb")}
-    writers = {**tables, "link": ("impl", "spec"), "requireEdge": ("seen",)}
+    check_declarations(procedures)
+    tables = {"fn": ("fnIndex", "fnName", "nf", "fnLine"),
+              "intent": ("intentIndex", "intentName", "ns", "intentLine"),
+              "buf": ("bufIndex", "bufName", "nb", "bufLine")}
+    registrations = {"fn": "readDeclaration", "intent": "readDeclaration", "buf": "readBuffer"}
+    symbol_rows = {name for group in tables.values() for name in group}
+    writers = {"link": ("impl", "spec"), "requireEdge": ("seen",)}
     protected = {name for group in writers.values() for name in group}
-    for index, names, count in tables.values():
-        require([buffers.get(b) for b in (index, names, count)] == [65536, 513 if count == "nb" else 1025, 1],
+    for index, names, count, lines in tables.values():
+        capacity = 513 if count == "nb" else 1025
+        require([buffers.get(b) for b in (index, names, count, lines)] == [65536, capacity, 1, capacity],
                 f"{index}: wrong table sizes")
     require(buffers.get("impl") == buffers.get("spec") == 1025, "wrong definition table sizes")
     require(buffers.get("edge") == buffers.get("seen") == 65536, "wrong edge table sizes")
@@ -1771,7 +1775,11 @@ def check_symbol_writes(procedures, specs, buffers):
         # check_edge_index checks the complete bodies of both writers.
         if writes & edge_tables.keys():
             require(caller in ("has", "edges"), f"{caller}: unexpected dependency index writer")
-        if writes & protected or callee in ("registerSymbol", "linkDefinition", "recordDependency"):
+        if writes & symbol_rows or callee == "registerSymbol":
+            namespace = next((key for key, columns in tables.items() if writes == set(columns)), None)
+            require(callee == "registerSymbol" and registrations.pop(namespace, None) == caller,
+                    f"{caller}: unexpected symbol table writer")
+        if writes & protected or callee in ("linkDefinition", "recordDependency"):
             require(caller in writers and stmt[1] == "var" and caller not in sites
                     and writes == set(writers[caller]),
                     f"{caller}: unexpected symbol table writer")
@@ -1786,7 +1794,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
     require(not link_writers and not cursor_writers, "missing flow update")
-    require(sites.keys() == writers.keys(), "missing or extra symbol table writer")
+    require(not registrations and sites.keys() == writers.keys(), "missing or extra symbol table writer")
 
     definitions = {p["proc"]: p for p in procedures}
     for caller, stmt in sites.items():
@@ -1804,7 +1812,7 @@ def check_symbol_writes(procedures, specs, buffers):
             expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
                         ["at", "edge", slot], name, target]
             error_code = "missing-dependency"
-        elif caller == "link":
+        else:  # link
             require(len(body) >= 2 and len(call) == 8, "link must pair each function with its intent")
             fn, spec = call[4:6]
             require(translation.identifier(fn) and translation.identifier(spec) and fn != spec,
@@ -1819,14 +1827,6 @@ def check_symbol_writes(procedures, specs, buffers):
             expected = ["call", "linkDefinition", ["slice", "impl", spec, 1],
                         ["slice", "spec", fn, 1], fn, spec, requested, ["at", "intentName", spec]]
             origins = {spec: ["at", "intentIndex", requested]}
-        else:
-            index, names, count = tables[caller]
-            key, row = call[-2:]
-            require(translation.identifier(key) and translation.identifier(row) and key != row,
-                    f"{caller}: expected separate key and row")
-            expected = ["call", "registerSymbol", ["slice", index, key, 1],
-                        ["slice", names, row, 1], count, key, row]
-            origins = {key: ["call", "ident"], row: ["call", "nextIndex", ["at", count, 0], 513 if count == "nb" else 1025]}
         require(call == expected and stmt in body, f"{caller}: wrong symbol table cells")
         pos = body.index(stmt)
         before = body[:pos]
@@ -1861,6 +1861,7 @@ def check(source, graph, effects):
     check_exclusion_contracts(graph["functions"])
     check_literal_layout(graph["procedures"])
     check_cursor_contracts(graph["functions"])
+    check_registration(graph["functions"])
     check_unit_contracts(graph["functions"])
     check_unit_storage(graph["procedures"], buffers)
     check_token_storage(graph["procedures"], buffers)
@@ -2636,12 +2637,27 @@ def check(source, graph, effects):
         check_order_mutations(graph["procedures"], specs, buffers)
         check_projection_mutations(graph["procedures"], specs, buffers)
         # The same dependencies and writable buffers can designate a different cell.
-        procedures = json.loads(json.dumps(graph["procedures"]))
-        body = next(p["body"] for p in procedures if p["proc"] == "newFn")
-        register = next(s[3] for s in body if s[1] == "var" and isinstance(s[3], list)
-                        and s[3][:2] == ["call", "registerSymbol"])
-        register[2][2] = register[-1]
-        rejects(lambda: check_symbol_writes(procedures, specs, buffers), "reverse row used as symbol key")
+        for namespace, offset, replacement in (("fn", 2, "id"), ("intent", 5, 0), ("buf", 3, 0)):
+            procedures = json.loads(json.dumps(graph["procedures"]))
+            reader = "readBuffer" if namespace == "buf" else "readDeclaration"
+            body = next(p["body"] for p in procedures if p["proc"] == reader)
+            register = next(s[3] for s in graph_statements(body) if s[1] in ("var", "set")
+                            and isinstance(s[3], list) and s[3][:2] == ["call", "registerSymbol"]
+                            and s[3][2][1] == namespace + "Index")
+            register[offset][2] = replacement
+            rejects(lambda: check_symbol_writes(procedures, specs, buffers), namespace + ": incorrect registration cell")
+        changed = json.loads(json.dumps(graph["functions"]))
+        registration = next(f for f in changed if f["fn"] == "registerSymbol")
+        registration["updates"][-1][2][-1] = "at"
+        rejects(lambda: check_registration(changed), "duplicate may change location")
+        for reader, key in (("readIntent", "s"), ("readFn", "f"), ("readProcs", "f"),
+                            ("graphFn", "f"), ("graphFn", "s"), ("graphProcs", "f")):
+            procedures = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in procedures if p["proc"] == reader)
+            assignment = next(s for s in graph_statements(body) if s[1:3] == ["var", key]
+                              and "readDeclaration" in s[0])
+            assignment[3][-1] = 1 - assignment[3][-1]
+            rejects(lambda: check_declarations(procedures), reader + ": swapped declaration namespace")
         procedures = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in procedures if p["proc"] == "requireEdge")
         marker = next(s[3] for s in body if s[1] == "var" and s[3][:2] == ["call", "recordDependency"])

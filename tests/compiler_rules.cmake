@@ -56,6 +56,18 @@ reject("${broken}" "update-value")
 string(REPLACE "        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;"
   "        word[0] / 64 * 64 + position : position * 64 + word[0] % 63;" broken "${original}")
 reject("${broken}" "update-value word")
+# A duplicate must leave the reserved row empty, including its location.
+string(REPLACE "location[0] = prior == 0 ? at : 0;"
+  "location[0] = prior == 0 ? at : at;" broken "${original}")
+reject("${broken}" "update-value location")
+string(REPLACE "location[0] = prior == 0 ? at : 0;"
+  "location[0] = prior == 0 ? at - 1 : 0;" broken "${original}")
+reject("${broken}" "assertion proof required|update-value location")
+string(REPLACE "reverse[0] == 0 && location[0] == 0;" "reverse[0] == 0;" broken "${original}")
+reject("${broken}" "update-value location")
+string(REPLACE "total[0] = prior == 0 ? id : total[0];"
+  "total[0] = prior == 0 ? id : total[0] + 1;" broken "${original}")
+reject("${broken}" "update-value total")
 string(REPLACE "[pos,visible] if (pos >= visible)"
   "[pos,visible] if (pos > visible)" broken "${original}")
 reject("${broken}" "proof-required LocalIndex")

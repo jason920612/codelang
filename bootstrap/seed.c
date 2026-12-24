@@ -3649,21 +3649,24 @@ static long long f_entrySlot(long long v0) {
 static V z_entrySlot(V v0){
 if(v0<1048576LL||v0>1049599LL) cl_stop("argument-range");
 return f_entrySlot(v0);}
-static long long f_registerSymbol(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4) {
-long long v5=v0[(0LL)];
-v0[(0LL)]=((v5 == (0LL)) ? v4 : v5);
-v1[(0LL)]=((v5 == (0LL)) ? v3 : (0LL));
-v2[(0LL)]=((v5 == (0LL)) ? v4 : v2[(0LL)]);
-return ((v5 == (0LL)) ? v4 : (0LL));
+static long long f_registerSymbol(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5, long long v6) {
+long long v7=v0[(0LL)];
+v0[(0LL)]=((v7 == (0LL)) ? v5 : v7);
+v1[(0LL)]=((v7 == (0LL)) ? v4 : (0LL));
+v2[(0LL)]=((v7 == (0LL)) ? v5 : v2[(0LL)]);
+v3[(0LL)]=((v7 == (0LL)) ? v6 : (0LL));
+return ((v7 == (0LL)) ? v5 : (0LL));
 }
-static V z_registerSymbol(V v0[1],V v1[1],V v2[1],V v3,V v4){
+static V z_registerSymbol(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5,V v6){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1024LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>1024LL) cl_stop("argument-range");
-if(v3<1LL||v3>65535LL) cl_stop("argument-range");
-if(v4<1LL||v4>1024LL) cl_stop("argument-range");
-if(!((((v4 == (v2[(0LL)] + (1LL))) && (v0[(0LL)] <= v2[(0LL)])) && (v1[(0LL)] == (0LL))))) cl_stop("precondition");
-return f_registerSymbol(v0,v1,v2,v3,v4);}
+for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>129048577LL) cl_stop("argument-range");
+if(v4<1LL||v4>65535LL) cl_stop("argument-range");
+if(v5<1LL||v5>1024LL) cl_stop("argument-range");
+if(v6<1LL||v6>129048577LL) cl_stop("argument-range");
+if(!(((((v5 == (v2[(0LL)] + (1LL))) && (v0[(0LL)] <= v2[(0LL)])) && (v1[(0LL)] == (0LL))) && (v3[(0LL)] == (0LL))))) cl_stop("precondition");
+return f_registerSymbol(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_linkDefinition(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
 long long v6=v0[(0LL)];
 v0[(0LL)]=((v6 == (0LL)) ? v2 : v6);
@@ -4258,7 +4261,7 @@ static V z_readOperands(V v_k,V v_name,V v_at,V v_depth,V v_level,V v_json);
 static V z_primary(V v_depth,V v_level);
 static V z_parseExpr(V v_p,V v_depth,V v_level);
 static V z_expr(void);
-static V z_newFn(void);
+static V z_readDeclaration(V v_isIntent);
 static V z_readBuffer(void);
 static V z_procBlock(V v_depth,V v_safe);
 static V z_readProcs(void);
@@ -4281,7 +4284,6 @@ static V z_quoted(void);
 static V z_field(V v_key);
 static V z_comma(V v_key);
 static V z_graphExpr(V v_depth);
-static V z_newSpec(void);
 static V z_bounds(V v_s,V v_p);
 static V z_readParams(V v_s);
 static V z_readIntent(void);
@@ -4890,37 +4892,41 @@ static V z_expr(void){V t[3];cl_enter();
 return cl_leave((t[0]=(1LL),t[1]=(0LL),t[2]=(0LL),z_parseExpr(t[0],t[1],t[2])));
 }
 }
-static V z_newFn(void){V t[4];static V l[2];cl_enter();
+static V z_readDeclaration(V v_isIntent){V t[6];static V l[2];cl_enter();
 {
-V v_f=(t[0]=AT(b_nf,(0LL)),t[1]=(1025LL),z_nextIndex(t[0],t[1]));
-if((!v_f)){
+V v_id=(t[0]=(v_isIntent?AT(b_ns,(0LL)):AT(b_nf,(0LL))),t[1]=(1025LL),z_nextIndex(t[0],t[1]));
+if((!v_id)){
 (t[0]=cl_literal(&l[0],"limit"),z_error(t[0]));
 }
-t[0]=CL_INDEX(b_fnLine,v_f);
-b_fnLine[t[0]]=(z_row(b_currentToken));
+V v_at=(z_row(b_currentToken));
 V v_name=(z_ident());
-V v_inserted=(t[0]=cl_index(v_name,sizeof(b_fnIndex)/sizeof(b_fnIndex[0])-1+1),t[1]=cl_index(v_f,sizeof(b_fnName)/sizeof(b_fnName[0])-1+1),t[2]=v_name,t[3]=v_f,z_registerSymbol(b_fnIndex+t[0],b_fnName+t[1],b_nf,t[2],t[3]));
+V v_inserted=(0LL);
+if(v_isIntent){
+v_inserted=(t[0]=cl_index(v_name,sizeof(b_intentIndex)/sizeof(b_intentIndex[0])-1+1),t[1]=cl_index(v_id,sizeof(b_intentName)/sizeof(b_intentName[0])-1+1),t[2]=cl_index(v_id,sizeof(b_intentLine)/sizeof(b_intentLine[0])-1+1),t[3]=v_name,t[4]=v_id,t[5]=v_at,z_registerSymbol(b_intentIndex+t[0],b_intentName+t[1],b_ns,b_intentLine+t[2],t[3],t[4],t[5]));
+}
+else {
+v_inserted=(t[0]=cl_index(v_name,sizeof(b_fnIndex)/sizeof(b_fnIndex[0])-1+1),t[1]=cl_index(v_id,sizeof(b_fnName)/sizeof(b_fnName[0])-1+1),t[2]=cl_index(v_id,sizeof(b_fnLine)/sizeof(b_fnLine[0])-1+1),t[3]=v_name,t[4]=v_id,t[5]=v_at,z_registerSymbol(b_fnIndex+t[0],b_fnName+t[1],b_nf,b_fnLine+t[2],t[3],t[4],t[5]));
+}
 if((!v_inserted)){
-(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[1],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[1],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
-return cl_leave(v_f);
+return cl_leave(v_inserted);
 }
 }
-static V z_readBuffer(void){V t[4];static V l[7];cl_enter();
+static V z_readBuffer(void){V t[6];static V l[7];cl_enter();
 {
 V v_b=(t[0]=AT(b_nb,(0LL)),t[1]=(513LL),z_nextIndex(t[0],t[1]));
 if((!v_b)){
 (t[0]=cl_literal(&l[0],"limit"),z_error(t[0]));
 }
-t[0]=CL_INDEX(b_bufLine,v_b);
-b_bufLine[t[0]]=(z_row(b_currentToken));
+V v_at=(z_row(b_currentToken));
 V v_name=(z_ident());
 if((t[0]=(t[0]=v_name,t[1]=(t[1]=v_name,z_len(t[1])),z_builtin(t[0],t[1],b_builtinNames)),t[1]=(0LL),t[0]>=t[1])){
-(t[0]=AT(b_bufLine,v_b),t[1]=cl_literal(&l[1],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[1],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
-V v_inserted=(t[0]=cl_index(v_name,sizeof(b_bufIndex)/sizeof(b_bufIndex[0])-1+1),t[1]=cl_index(v_b,sizeof(b_bufName)/sizeof(b_bufName[0])-1+1),t[2]=v_name,t[3]=v_b,z_registerSymbol(b_bufIndex+t[0],b_bufName+t[1],b_nb,t[2],t[3]));
+V v_inserted=(t[0]=cl_index(v_name,sizeof(b_bufIndex)/sizeof(b_bufIndex[0])-1+1),t[1]=cl_index(v_b,sizeof(b_bufName)/sizeof(b_bufName[0])-1+1),t[2]=cl_index(v_b,sizeof(b_bufLine)/sizeof(b_bufLine[0])-1+1),t[3]=v_name,t[4]=v_b,t[5]=v_at,z_registerSymbol(b_bufIndex+t[0],b_bufName+t[1],b_nb,b_bufLine+t[2],t[3],t[4],t[5]));
 if((!v_inserted)){
-(t[0]=AT(b_bufLine,v_b),t[1]=cl_literal(&l[2],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[2],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
 (t[0]=(AT(b_wire,(0LL))?cl_literal(&l[3],","):cl_literal(&l[4],"[")),z_need(t[0]));
 t[0]=CL_INDEX(b_size,v_b);
@@ -5040,7 +5046,7 @@ if((t[0]=cl_literal(&l[1],"buffer"),z_take(t[0]))){
 else {
 (t[0]=cl_literal(&l[3],"unverified"),z_need(t[0]));
 (t[0]=cl_literal(&l[4],"proc"),z_need(t[0]));
-V v_f=(z_newFn());
+V v_f=(t[0]=(0LL),z_readDeclaration(t[0]));
 if((t[0]=(t[0]=AT(b_fnName,v_f),t[1]=(t[1]=AT(b_fnName,v_f),z_len(t[1])),z_builtin(t[0],t[1],b_builtinNames)),t[1]=(0LL),t[0]>=t[1])){
 (t[0]=cl_literal(&l[5],"reserved"),z_error(t[0]));
 }
@@ -5791,22 +5797,6 @@ if(((t[0]=(t[0]=v_k,z_len(t[0])),t[1]=(2LL),t[0]>t[1])||(((!(t[0]=(t[0]=v_k,t[1]
 return cl_leave((t[0]=v_k,t[1]=v_name,t[2]=v_at,t[3]=v_depth,t[4]=(t[4]=v_depth,t[5]=(1LL),cl_sub(t[4],t[5])),t[5]=(1LL),z_readOperands(t[0],t[1],t[2],t[3],t[4],t[5])));
 }
 }
-static V z_newSpec(void){V t[4];static V l[2];cl_enter();
-{
-V v_s=(t[0]=AT(b_ns,(0LL)),t[1]=(1025LL),z_nextIndex(t[0],t[1]));
-if((!v_s)){
-(t[0]=cl_literal(&l[0],"limit"),z_error(t[0]));
-}
-t[0]=CL_INDEX(b_intentLine,v_s);
-b_intentLine[t[0]]=(z_row(b_currentToken));
-V v_name=(z_ident());
-V v_inserted=(t[0]=cl_index(v_name,sizeof(b_intentIndex)/sizeof(b_intentIndex[0])-1+1),t[1]=cl_index(v_s,sizeof(b_intentName)/sizeof(b_intentName[0])-1+1),t[2]=v_name,t[3]=v_s,z_registerSymbol(b_intentIndex+t[0],b_intentName+t[1],b_ns,t[2],t[3]));
-if((!v_inserted)){
-(t[0]=AT(b_intentLine,v_s),t[1]=cl_literal(&l[1],"duplicate"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
-}
-return cl_leave(v_s);
-}
-}
 static V z_bounds(V v_s,V v_p){V t[2];static V l[5];cl_enter();
 {
 if(AT(b_wire,(0LL))){
@@ -5883,7 +5873,7 @@ return cl_leave((0LL));
 }
 static V z_readIntent(void){V t[2];static V l[14];cl_enter();
 {
-V v_s=(z_newSpec());
+V v_s=(t[0]=(1LL),z_readDeclaration(t[0]));
 if((t[0]=cl_literal(&l[0],"<"),z_take(t[0]))){
 t[0]=CL_INDEX(b_wide,v_s);
 b_wide[t[0]]=(t[1]=cl_literal(&l[1],"i64"),z_take(t[1]));
@@ -5928,7 +5918,7 @@ V v_seqForm=((!v_skip)&&(t[0]=cl_literal(&l[1],"proc"),z_take(t[0])));
 if((!v_seqForm)){
 (t[0]=cl_literal(&l[2],"fn"),z_need(t[0]));
 }
-V v_f=(z_newFn());
+V v_f=(t[0]=(0LL),z_readDeclaration(t[0]));
 t[0]=CL_INDEX(b_exempt,v_f);
 b_exempt[t[0]]=v_skip;
 (t[0]=cl_literal(&l[3],"implements"),z_need(t[0]));
@@ -5995,9 +5985,9 @@ static V z_graphFn(void){V t[4];static V l[54];cl_enter();
 {
 (t[0]=cl_literal(&l[0],"{"),z_need(t[0]));
 (t[0]=cl_literal(&l[1],"fn"),z_field(t[0]));
-V v_f=(z_newFn());
+V v_f=(t[0]=(0LL),z_readDeclaration(t[0]));
 (t[0]=cl_literal(&l[2],"intent"),z_comma(t[0]));
-V v_s=(z_newSpec());
+V v_s=(t[0]=(1LL),z_readDeclaration(t[0]));
 t[0]=CL_INDEX(b_contract,v_f);
 b_contract[t[0]]=AT(b_intentName,v_s);
 (t[0]=cl_literal(&l[3],","),z_need(t[0]));
@@ -11654,7 +11644,7 @@ while(v_again){
 (t[0]=cl_literal(&l[9],"unverified"),z_field(t[0]));
 (t[0]=cl_literal(&l[10],"true"),z_need(t[0]));
 (t[0]=cl_literal(&l[11],"proc"),z_comma(t[0]));
-V v_f=(z_newFn());
+V v_f=(t[0]=(0LL),z_readDeclaration(t[0]));
 if((t[0]=(t[0]=AT(b_fnName,v_f),t[1]=(t[1]=AT(b_fnName,v_f),z_len(t[1])),z_builtin(t[0],t[1],b_builtinNames)),t[1]=(0LL),t[0]>=t[1])){
 (t[0]=cl_literal(&l[12],"reserved"),z_error(t[0]));
 }

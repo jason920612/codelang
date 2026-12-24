@@ -3269,6 +3269,19 @@ fn safe implements Safe {
 
 def check_name_binding():
     src, graph = work / "names.cl", work / "names.json"
+    # Check all four published cells at the first and final available rows.
+    register = [clc, "run", root / "compiler/core.cl", "registerSymbol"]
+    for id_, key, pos in ((1, 1, 1), (512, 53, 2000003), (1024, 65535, 129048577)):
+        values = ["0", "0", str(id_ - 1), "0", str(key), str(id_), str(pos)]
+        out = invoke(*register, *values, "--strict")
+        assert list(map(int, out.split())) == [id_, id_, key, id_, pos]
+        if id_ > 1:
+            values[0] = "1"
+            out = invoke(*register, *values, "--strict")
+            assert list(map(int, out.split())) == [0, 1, 0, id_ - 1, 0]
+        values[3] = "1"
+        invoke(*register, *values, "--strict", error="precondition")
+
     # The same spelling can denote an intent and a callable or a buffer.
     # In source, identity implements intent 2 despite being function 1.
     program = """intent Twice(x: 0..4) -> 0..8 { uses [cell]; ensures result == x+x; }

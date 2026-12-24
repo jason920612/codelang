@@ -46,7 +46,7 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,ident,builtin,len,builtinNames,error,row,comma,newFn,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
+unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,ident,builtin,len,builtinNames,error,row,comma,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
     [field] field("buffers"); [need] need("[");
     [take] if (!take("]")) {
         [] var more = 1;
@@ -61,7 +61,7 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
     [] var again = 1;
     [again] while (again) {
         [need] need("{"); [field] field("unverified"); [need] need("true"); [comma] comma("proc");
-        [newFn] var f = newFn();
+        [readDeclaration] var f = readDeclaration(0);
         [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
         [comma] comma("args"); [need] need("[");
         [take] if (!take("]")) {
