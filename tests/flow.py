@@ -3664,6 +3664,52 @@ fn product implements Product { return [a,b] = a * b; }
     ir.write_text(json.dumps(data))
     invoke(clc, "check", ir, error="unit")
 
+    # The marker can adapt to an expected type. A plain integer of
+    # the same value cannot. Check both operand orders and both readers.
+    typed = """intent Label(flag: 0..1, x: 0..5 @Item) -> 0..5 @Item {
+    uses []; ensures result == (flag == 1 ? x : 0);
+}
+fn label implements Label { return [flag,x] = flag == 1 ? x : 0; }
+"""
+    src.write_text(typed)
+    ir.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for condition, expected in (("0", b"0"), ("1", b"4")):
+        assert invoke(clc, "run", ir, "label", condition, "4", "--strict").strip() == expected
+    for expr in ("flag == 1 ? x : flag", "flag == 1 ? flag : x", "flag + x", "x % flag"):
+        src.write_text(typed.replace("= flag == 1 ? x : 0;", f"= {expr};"))
+        invoke(clc, "emit-c", src, "label", "--strict", error="unit-mismatch")
+    data = json.loads(ir.read_bytes())
+    data["functions"][0]["nodes"][0]["expr"][-1] = "flag"
+    ir.write_text(json.dumps(data))
+    invoke(clc, "emit-c", ir, "label", "--strict", error="unit-mismatch")
+
+    # Cancellation precedes the 16-factor limit. Division must invert
+    # every factor on the right, including an initial reciprocal.
+    def product(left, op, right, unit, error=None):
+        src.write_text(f"""intent Mix(a: 1..1 @{left}, b: 1..1 @{right}) -> 1..1{unit} {{
+    uses []; ensures result == 1;
+}}
+fn mix implements Mix {{ return [a,b] = a {op} b; }}
+""")
+        if error:
+            invoke(clc, "emit-c", src, "mix", "--strict", error=error)
+            return
+        ir.write_bytes(invoke(clc, "graph", src, "--strict"))
+        assert invoke(clc, "run", ir, "mix", "1", "1", "--strict").strip() == b"1"
+        src.write_bytes(invoke(clc, "source", ir, "--strict"))
+        assert invoke(clc, "graph", src, "--strict") == ir.read_bytes()
+
+    full = "*".join(["A"] * 16)
+    reciprocal = "1" + "/A" * 16
+    product("1/A/B", "/", "1/B/C", " @C/A")
+    product("A/B", "/", "A/B", "")
+    product(full, "*", reciprocal, "")
+    product(full, "/", "A", " @" + "*".join(["A"] * 15))
+    product("*".join(["A"] * 15), "*", "B", " @" + "*".join(["A"] * 15 + ["B"]))
+    product(full, "*", "B", "", "unit-limit")
+    product(full, "*", full, "", "unit-limit")
+    product(reciprocal, "/", full, "", "unit-limit")
+
 
 def check_lengths():
     src = work / "length.cl"

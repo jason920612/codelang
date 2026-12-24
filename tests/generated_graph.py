@@ -14,7 +14,8 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_propagation, check_step_meter, check_term_evidence,
-                          check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
+                          check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
+                          check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
 import translation
 
@@ -1827,6 +1828,8 @@ def check(source, graph, effects):
     check_exclusion_contracts(graph["functions"])
     check_literal_layout(graph["procedures"])
     check_cursor_contracts(graph["functions"])
+    check_unit_contracts(graph["functions"])
+    check_unit_storage(graph["procedures"], buffers)
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
     check_definition_storage(buffers)
@@ -1917,6 +1920,38 @@ def check(source, graph, effects):
             altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
             return [altered if p is owner else p for p in graph["procedures"]]
 
+        for name, field in [("concreteUnit", "ensures"), ("unitRule", "ensures"), ("addPower", "updates"),
+                            ("factorCopies", "requires"), ("countFactors", "ensures")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
+        changed = json.loads(json.dumps(graph["functions"]))
+        plan = next(f for f in changed if f["fn"] == "unitRule")["ensures"][1]
+        # Looks identical on representative IDs 1 and 2. The rule must not
+        # be allowed to inspect a particular interned name.
+        plan[2] = ["?:", ["==", "left", 51], 0, plan[2]]
+        rejects(lambda: check_unit_contracts(changed), "special-cased unit handle")
+        for name, needle, replacement in [
+            ("unitPair", ["==", "tag", -1], ["==", "tag", -2]),
+            ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
+            ("measure", [[], "return", 65536], [[], "return", 0]),
+            ("measure", ["?:", ["==", "k", ["text", "*"]], 1, -1], ["?:", ["==", "k", ["text", "*"]], -1, 1]),
+            ("measureBlock", ["at", "lhs", "i"], ["at", "rhs", "i"]),
+            ("checkUnits", ["call", "concreteUnit", "u"], "u"),
+            ("bindUpdate", ["at", "indexUnit", ["+", 8192, "p"]], ["at", "paramUnit", "p"]),
+            ("resolve", ["call", "checkUnits", "f", "s"], ["call", "checkUnits", "f", "f"]),
+            ("bindLength", ["at", "indexUnit", "i"], ["at", "indexUnit", 0]),
+            ("bindReference", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
+            ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
+            ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
+            ("parseFactors", ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"], "scaleBy"),
+            ("dimension", ["call", "parseFactors", ["call", "quoted"], 1, "at"],
+             ["call", "parseFactors", ["call", "quoted"], -1, "at"]),
+            ("canonicalUnit", ["<", "total", 0], ["<=", "total", 0]),
+            ("canonicalUnit", ["call", "factorCopies", ["at", "exponent", "j"], "side"],
+             ["call", "factorCopies", ["at", "exponent", "j"], 1]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_unit_storage(changed, buffers), name + ": incorrect unit processing")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "edgeMode",
                      "env", "flowMemory", "entryMemory", "reachableMode"):

@@ -17,6 +17,7 @@ project [
     "radix.cl",
     "addresses.cl",
     "symbols.cl",
+    "unit_rules.cl",
     "syntax.cl",
     "procedures.cl",
     "functions.cl",

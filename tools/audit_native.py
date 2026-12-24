@@ -766,6 +766,218 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
+UNIT_FUNCTIONS = ("concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_PROCEDURES = ("unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
+                   "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindReference")
+
+
+def check_unit_contracts(functions):
+    """Reduce comparisons of nominal handles to equality classes, independent of interning order."""
+    from prove_runtime import require
+
+    specs = {f["fn"]: f for f in functions if f["fn"] in UNIT_FUNCTIONS}
+    require(specs.keys() == set(UNIT_FUNCTIONS), "missing unit contract")
+
+    def contract(name, args, result, *, pre=None, writes=None, uses=()):
+        spec = specs[name]
+        require(spec.get("unverified") is False and spec["inputs"] == args and spec["output"] == result
+                and spec.get("requires") == pre and spec.get("updates") == writes
+                and spec["uses"] == list(uses) and spec.get("ensures"), name + ": incorrect unit interface")
+        return spec["ensures"]
+
+    literal = 65536
+    tag, sign, power = [0, literal], [-1, 1], [-32, 32]
+    concrete = contract("concreteUnit", [["tag", tag]], [0, 65535])
+    require(concrete == ["==", "result", ["?:", ["==", "tag", literal], 0, "tag"]],
+            "incorrect unit marker")
+    decision = contract("unitRule", [["left", tag], ["right", tag], ["mode", sign]],
+                        [-2, literal], uses=("ConcreteUnit",))
+    require(decision[:1] == ["&&"] and decision[1][:2] == ["==", "result"], "missing unit decision")
+
+    # Equality with zero, the marker, or the other operand cannot distinguish
+    # a renaming of the nonzero unit IDs. Forbid all other observations,
+    # including comparisons to a particular name and arithmetic on names.
+    def evaluate(expr, args):
+        if not isinstance(expr, list):
+            require(expr in ("left", "right", 0, literal, -1, -2), "unsupported unit result")
+            return args.get(expr, expr)
+        require(len(expr) == 4 and expr[0] == "?:", "unsupported unit expression")
+        return evaluate(expr[2] if predicate(expr[1], args) else expr[3], args)
+
+    def predicate(expr, args):
+        op, a, b = expr
+        if op == "||":
+            return predicate(a, args) or predicate(b, args)
+        require(op == "==" and (a == "mode" and b in (-1, 0, 1) or
+                a in ("left", "right") and b in ("left", "right", 0, literal)), "unsupported unit predicate")
+        return args[a] == args.get(b, b)
+
+    for a in (0, 1, 2, literal):
+        for b in (0, 1, 2, literal):
+            x, y = a % literal, b % literal
+            expected = (b if a == literal else a if b in (a, literal) else -1,
+                        -2 if x and y else x or y,
+                        x if not y else 0 if x == y else -2)
+            for mode, result in zip((0, 1, -1), expected):
+                require(evaluate(decision[1][2], dict(left=a, right=b, mode=mode)) == result,
+                        "inconsistent unit decision")
+
+    change = ["+", at("power"), "change"]
+    valid = ["&&", ["&&", ["!=", "change", 0], [">=", change, -32]], ["<=", change, 32]]
+    add = contract("addPower", [["power", power, [1]], ["change", sign]], power,
+                   pre=valid, writes=["power", 0, change])
+    copies = contract("factorCopies", [["power", power], ["side", sign]], [0, 32],
+                      pre=["!=", "side", 0])
+    size = contract("countFactors", [["prior", [0, 16]], ["power", power]], [-1, 16], uses=("FactorCopies",))
+    negative = ["<", "power", 0]
+    total = ["+", "prior", ["?:", negative, ["-", "power"], "power"]]
+    require(add == ["==", "result", change]
+            and copies == ["==", "result", ["?:", ["==", "side", 1],
+                ["?:", [">", "power", 0], "power", 0], ["?:", negative, ["-", "power"], 0]]]
+            and size == ["==", "result", ["?:", [">", total, 16], -1, total]],
+            "incorrect signed factor contract")
+
+
+def check_unit_storage(procedures, buffers):
+    """Bind unit decisions to the selected types, source positions and signed factor rows."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in UNIT_PROCEDURES}
+    require(bodies.keys() == set(UNIT_PROCEDURES) and buffers.get("atoms") == buffers.get("exponent") == 32
+            and buffers.get("atomCount") == 1, "missing unit processor or factor storage")
+
+    def guard(condition, *actions):
+        return ["if", condition, list(actions), []]
+
+    def do(name, *args):
+        return ["do", call(name, *args)]
+
+    def text(s):
+        return ["text", s]
+
+    def kind(k):
+        return ["==", "k", text(k)]
+
+    def pair(a, b, mode=0, pos="at"):
+        return call("unitPair", a, b, mode, pos)
+
+    def measure(node):
+        return call("measure", node, "f")
+
+    require(bodies["unitPair"] == [
+        ["var", "tag", call("unitRule", "a", "b", "mode")],
+        guard(["==", "tag", -1], do("issue", "at", text("unit-mismatch"), ["?:", "b", "b", "a"])),
+        guard(["!=", "tag", -2], ["return", "tag"]), ["set", at("atomCount"), 0],
+        guard(call("concreteUnit", "a"), do("parseFactors", "a", 1, "at")),
+        do("parseFactors", "b", "mode", "at"), ["return", call("canonicalUnit", "at")]],
+        "incorrect unit normalization or rejection")
+
+    step = ["set", "j", ["+", "j", 1]]
+    args = ["*", "e", 8]
+    slot = at("target", "e")
+    out = at("outUnit", at("spec", "f"))
+    param = at("paramUnit", ["+", ["*", "s", 8], "j"])
+    value = at("varUnit", slot)
+    require(bodies["measure"] == [
+        ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")], guard(kind("num"), ["return", 65536]),
+        guard(kind("id"), guard(["==", at("val", "e"), text("result")], ["return", out]),
+              ["var", "idx", at("slot", "e")], guard(["<", "idx", at("arity", "f")],
+                  ["return", at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"])]),
+              guard(slot, ["return", value]),
+              ["return", at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]),
+        guard(kind("call"), ["var", "s", at("spec", slot)], ["var", "j", 0],
+              ["while", ["<", "j", at("count", "e")], [
+                  ["var", "argExpr", at("child", ["+", args, "j"])],
+                  ["do", pair(param, measure("argExpr"), pos=at("loc", "argExpr"))], step]],
+              ["return", at("outUnit", "s")]),
+        ["var", "a", measure(at("child", args))],
+        guard(["||", kind("at"), kind("slice")], ["do", pair(at("indexUnit", slot), "a")], ["return", value]),
+        guard(["||", kind("neg"), kind("!")], ["return", "a"]),
+        ["var", "b", measure(at("child", ["+", args, 1]))],
+        guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),
+        guard(["||", kind("*"), kind("/")], ["return", pair("a", "b", ["?:", kind("*"), 1, -1])]),
+        ["var", "merged", pair("a", "b")],
+        guard(["||", ["||", kind("+"), kind("-")], kind("%")], ["return", call("concreteUnit", "merged")]),
+        ["return", 0]], "incorrect expression unit")
+
+    require(bodies["measureBlock"] == [["while", "i", [
+        ["var", "k", at("action", "i")], ["var", "u", measure(at("rhs", "i"))],
+        ["var", "at", at("stLine", "i")],
+        guard(kind("var"), ["do", pair(at("varUnit", "i"), "u")]),
+        guard(kind("set"), ["do", pair(measure(at("lhs", "i")), "u")]),
+        guard(kind("return"), ["do", pair(out, "u")]),
+        guard(kind("while"), ["do", measure(at("invExpr", "i"))], ["do", measure(at("rankExpr", "i"))]),
+        *(guard(at(branch, "i"), do("measureBlock", at(branch, "i"), "f")) for branch in ("yes", "no")),
+        ["set", "i", at("after", "i")]]], ["return", 0]], "incorrect statement unit")
+    line, declared = at("nodeLine", "i"), at("declaredUnit", "i")
+    require(bodies["checkUnits"] == [
+        guard(at("pre", "s"), ["do", measure(at("pre", "s"))]), ["do", measure(at("post", "s"))],
+        guard(at("body", "f"), ["return", call("measureBlock", at("body", "f"), "f")]),
+        ["var", "j", 0], ["while", ["<", "j", at("nodeCount", "f")], [
+            ["var", "i", at("order", ["+", ["*", "f", 32], "j"])], ["var", "u", measure(at("nodeExpr", "i"))],
+            ["if", ["==", at("nodeName", "i"), text("result")],
+             [["do", pair(at("outUnit", "s"), "u", pos=line)]],
+             [guard(declared, ["set", "u", pair(declared, "u", pos=line)]),
+              ["set", at("nodeUnit", "i"), call("concreteUnit", "u")]]], step]], ["return", 0]],
+        "incorrect contract or dataflow unit")
+    require(bodies["bindUpdate"][2][2][-3:-1] == [
+        ["do", pair(at("indexUnit", ["+", 8192, "p"]), measure(at("updateIndex", "u")))],
+        ["do", pair(at("paramUnit", "p"), measure(at("updateValue", "u")))]],
+        "incorrect update units")
+    reject = do("issue", "at", text("index-unit"), "name")
+    require(guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], reject)
+            in next((op[2] for op in bodies["bindReference"] if op[:2] == ["if", "expected"]), [])
+            and bodies["bindLength"][-3] == guard(["&&", at("paramUnit", "p"),
+                ["!=", at("paramUnit", "p"), at("indexUnit", "i")]], reject),
+            "incorrect index unit")
+    require(any(op[0] == "while" and op[2][-2:] == [
+        do("checkUnits", "f", "s"), ["set", "f", ["+", "f", 1]]] for op in bodies["resolve"]),
+        "unit checks skipped during resolution")
+
+    # A shift must move each name and its exponent together. Multiplication
+    # by the sign of the right operand applies to every factor, including 1/x.
+    atom, power = at("atoms", "j"), at("exponent", "j")
+    count = at("atomCount")
+    more = ["<", "j", count]
+    require(bodies["factor"] == [
+        ["var", "j", 0], ["while", ["&&", more, call("precedes", atom, "name")], [step]],
+        guard(["&&", more, ["==", atom, "name"]], do("addPower", cell("exponent", "j"), "k"), ["return", 0]),
+        ["var", "n", count], guard([">=", "n", 32], do("issue", "at", text("unit-limit"), text("too many factors"))),
+        ["set", count, ["+", "n", 1]], ["while", [">", "n", "j"], [
+            *[["set", at(field, "n"), at(field, ["-", "n", 1])] for field in ("atoms", "exponent")],
+            ["set", "n", ["-", "n", 1]]]], ["set", atom, "name"], ["set", power, "k"], ["return", 0]],
+        "incorrect signed factor insertion")
+    factors = bodies["parseFactors"]
+    sign = ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"]
+    limit = do("issue", "at", text("unit-limit"), text("unit"))
+    require(factors[2] == ["var", "k", "scaleBy"] and factors[4] == guard(
+        ["&&", ["==", call("byte", "text", "j"), 47], ["==", "j", 1]],
+        ["set", "k", ["-", "scaleBy"]], ["set", "j", 2]) and factors[-2][2][-2:] == [
+            ["set", "k", sign], step] and factors[-2][2][4:6] == [
+            guard(["||", [">", ["-", "j", "start"], 63], [">", "n", 16]], limit),
+            do("factor", call("part", "text", "start", ["-", "j", "start"]), "k", "at")],
+            "incorrect unit factor scale")
+    source = bodies["dimension"]
+    require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("quoted"), 1, "at")]
+            and source[2][3][-1][2][-3:] == [guard([">", "n", 16], limit),
+                ["set", "k", ["?:", ["==", call("pop"), text("*")], 1, -1]],
+                do("factor", call("ident"), "k", "at")], "incorrect declared unit scale")
+
+    negative = ["<", "side", 0]
+    require(bodies["canonicalUnit"] == [
+        ["var", "j", 0], ["var", "total", 0], ["while", more, [
+            ["set", "total", call("countFactors", "total", power)], guard(["<", "total", 0], limit), step]],
+        guard(["!", "total"], ["return", 0]), do("capture"), ["var", "side", 1], ["var", "written", 0],
+        ["while", [">=", "side", -1], [
+            ["set", "j", 0], ["while", more, [
+                ["var", "times", call("factorCopies", power, "side")],
+                ["while", [">", "times", 0], [
+                    guard(["&&", negative, ["!", "written"]], do("put", text("1"))),
+                    guard(["||", negative, "written"], do("put", ["?:", negative, text("/"), text("*")])),
+                    do("put", atom), ["set", "written", 1], ["set", "times", ["-", "times", 1]]]], step]],
+            ["set", "side", ["-", "side", 2]]]], ["return", call("finish")]],
+        "incorrect normalized unit output")
+
+
 def check_cursor_contracts(functions):
     """Pin the cursor and node contracts used by the two parser front ends."""
     from prove_runtime import require
@@ -3640,6 +3852,8 @@ def audit_compiler(clc):
         check_exclusion_contracts(parsed["functions"])
         check_literal_layout(procedures)
         check_cursor_contracts(parsed["functions"])
+        check_unit_contracts(parsed["functions"])
+        check_unit_storage(procedures, dict(parsed["buffers"]))
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)
         check_frame_access(procedures)
@@ -3671,7 +3885,7 @@ def audit_compiler(clc):
                 strict += 1
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
+    print("Checked compiler dispatch, nominal units, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
           "entry witnesses, equation projections, "
           "expression construction, write histories and step charges.")

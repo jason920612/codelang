@@ -18,15 +18,21 @@ unverified proc showUnit(u,json) uses [put,quote] {
     }
     [] return 0;
 }
-unverified proc sameUnit(a,b,at) uses [issue] {
-    [a] if (a=="$literal") { [b] return b; }
-    [b,a] if (b!="$literal" && a!=b) { [issue,at,b,a] issue(at,"unit-mismatch",b ? b : a); }
-    [a] return a;
+// Only normalized names reach the text parser. The checked rule handles
+// literals, compatible names and cancellation before any text is copied.
+unverified proc unitPair(a,b,mode,at) uses [unitRule,issue,atomCount,concreteUnit,parseFactors,canonicalUnit] {
+    [unitRule,a,b,mode] var tag = unitRule(a,b,mode);
+    [tag] if (tag==-1) { [issue,at,b,a] issue(at,"unit-mismatch",b ? b : a); }
+    [tag] if (tag!=-2) { [tag] return tag; }
+    [atomCount] atomCount[0] = 0;
+    [concreteUnit,a] if (concreteUnit(a)) { [parseFactors,a,at] parseFactors(a,1,at); }
+    [parseFactors,b,mode,at] parseFactors(b,mode,at);
+    [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,sameUnit,measure,count,combineUnits] {
+unverified proc measure(e,f) uses [op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
-    [k] if (k=="num") { [] return "$literal"; }
+    [k] if (k=="num") { [] return 65536; }
     [k] if (k=="id") {
         [val,e] if (val[e]=="result") { [outUnit,spec,f] return outUnit[spec[f]]; }
         [slot,e] var idx = slot[e];
@@ -39,38 +45,37 @@ unverified proc measure(e,f) uses [op,loc,val,outUnit,spec,slot,arity,paramUnit,
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [child,e,j] var argExpr = child[e*8+j];
-            [sameUnit,paramUnit,s,j,measure,argExpr,f,loc] sameUnit(paramUnit[s*8+j],measure(argExpr,f),loc[argExpr]);
+            [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
         [outUnit,s] return outUnit[s];
     }
     [measure,child,e,f] var a = measure(child[e*8],f);
     [k] if (k=="at" || k=="slice") {
-        [sameUnit,indexUnit,target,e,a,at] sameUnit(indexUnit[target[e]],a,at);
+        [unitPair,indexUnit,target,e,a,at] unitPair(indexUnit[target[e]],a,0,at);
         [varUnit,target,e] return varUnit[target[e]];
     }
     [k] if (k=="neg" || k=="!") { [a] return a; }
     [measure,child,e,f] var b = measure(child[e*8+1],f);
     [k] if (k=="?:") {
-        [sameUnit,b,measure,child,e,f,at] var u = sameUnit(b,measure(child[e*8+2],f),at);
-        [u] return u;
+        [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
     }
     [k] if (k=="*" || k=="/") {
-        [combineUnits,a,b,k,at] return combineUnits(a=="$literal" ? 0 : a,b=="$literal" ? 0 : b,k=="*" ? 1 : -1,at);
+        [unitPair,a,b,k,at] return unitPair(a,b,k=="*" ? 1 : -1,at);
     }
-    [sameUnit,a,b,at] var merged = sameUnit(a,b,at);
-    [k,merged] if ((k=="+" || k=="-" || k=="%") && merged!="$literal") { [merged] return merged; }
+    [unitPair,a,b,at] var merged = unitPair(a,b,0,at);
+    [k] if (k=="+" || k=="-" || k=="%") { [concreteUnit,merged] return concreteUnit(merged); }
     [] return 0;
 }
 
-unverified proc measureBlock(i,f) uses [action,measure,rhs,stLine,sameUnit,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
+unverified proc measureBlock(i,f) uses [action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [measure,rhs,i,f] var u = measure(rhs[i],f);
         [stLine,i] var at = stLine[i];
-        [k] if (k=="var") { [sameUnit,varUnit,i,u,at] sameUnit(varUnit[i],u,at); }
-        [k] if (k=="set") { [sameUnit,measure,lhs,i,f,u,at] sameUnit(measure(lhs[i],f),u,at); }
-        [k] if (k=="return") { [sameUnit,outUnit,spec,f,u,at] sameUnit(outUnit[spec[f]],u,at); }
+        [k] if (k=="var") { [unitPair,varUnit,i,u,at] unitPair(varUnit[i],u,0,at); }
+        [k] if (k=="set") { [unitPair,measure,lhs,i,f,u,at] unitPair(measure(lhs[i],f),u,0,at); }
+        [k] if (k=="return") { [unitPair,outUnit,spec,f,u,at] unitPair(outUnit[spec[f]],u,0,at); }
         [k] if (k=="while") { [measure,invExpr,i,f] measure(invExpr[i],f); [measure,rankExpr,i,f] measure(rankExpr[i],f); }
         [yes,i] if (yes[i]) { [measureBlock,yes,i,f] measureBlock(yes[i],f); }
         [no,i] if (no[i]) { [measureBlock,no,i,f] measureBlock(no[i],f); }
@@ -78,7 +83,7 @@ unverified proc measureBlock(i,f) uses [action,measure,rhs,stLine,sameUnit,varUn
     }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,sameUnit,outUnit,nodeLine,declaredUnit,nodeUnit] {
+unverified proc checkUnits(f,s) uses [pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
     [pre,s] if (pre[s]) { [measure,pre,s,f] measure(pre[s],f); }
     [measure,post,s,f] measure(post[s],f);
     [body,f] if (body[f]) { [measureBlock,body,f] return measureBlock(body[f],f); }
@@ -86,10 +91,10 @@ unverified proc checkUnits(f,s) uses [pre,post,measure,body,measureBlock,nodeCou
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
         [measure,nodeExpr,i,f] var u = measure(nodeExpr[i],f);
-        [nodeName,i] if (nodeName[i]=="result") { [sameUnit,outUnit,s,u,nodeLine,i] sameUnit(outUnit[s],u,nodeLine[i]); }
+        [nodeName,i] if (nodeName[i]=="result") { [unitPair,outUnit,s,u,nodeLine,i] unitPair(outUnit[s],u,0,nodeLine[i]); }
         else {
-            [declaredUnit,i] if (declaredUnit[i]) { [sameUnit,declaredUnit,i,u,nodeLine] u = sameUnit(declaredUnit[i],u,nodeLine[i]); }
-            [nodeUnit,i,u] nodeUnit[i] = u=="$literal" ? 0 : u;
+            [declaredUnit,i] if (declaredUnit[i]) { [unitPair,declaredUnit,i,u,nodeLine] u = unitPair(declaredUnit[i],u,0,nodeLine[i]); }
+            [nodeUnit,i,concreteUnit,u] nodeUnit[i] = concreteUnit(u);
         }
         [j] j = j+1;
     }
@@ -102,11 +107,11 @@ unverified proc checkUnits(f,s) uses [pre,post,measure,body,measureBlock,nodeCou
 buffer atoms[32];
 buffer exponent[32];
 buffer atomCount[1];
-unverified proc factor(name,k,at) uses [atomCount,atoms,precedes,issue,exponent] {
+unverified proc factor(name,k,at) uses [atomCount,atoms,precedes,issue,exponent,addPower] {
     [] var j = 0;
     [j,atomCount,precedes,atoms,name] while (j<atomCount[0] && precedes(atoms[j],name)) { [j] j = j+1; }
     [j,atomCount,atoms,name] if (j<atomCount[0] && atoms[j]==name) {
-        [exponent,j,k] exponent[j] = exponent[j]+k;
+        [addPower,exponent,j,k] addPower(exponent[j,1],k);
         [] return 0;
     }
     [atomCount] var n = atomCount[0];
@@ -142,14 +147,14 @@ unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,alpha,digit,part,
     }
     [] return 0;
 }
-unverified proc canonicalUnit(at) uses [atomCount,abs,exponent,issue,capture,put,atoms,finish] {
+unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,capture,put,atoms,finish,factorCopies] {
     [] var j = 0;
     [] var total = 0;
     [j,atomCount] while (j<atomCount[0]) {
-        [total,abs,exponent,j] total = total+abs(exponent[j]);
+        [countFactors,total,exponent,j] total = countFactors(total,exponent[j]);
+        [total] if (total<0) { [issue,at] issue(at,"unit-limit","unit"); }
         [j] j = j+1;
     }
-    [total] if (total>16) { [issue,at] issue(at,"unit-limit","unit"); }
     [total] if (!total) { [] return 0; }
     [capture] capture();
     [] var side = 1;
@@ -157,7 +162,7 @@ unverified proc canonicalUnit(at) uses [atomCount,abs,exponent,issue,capture,put
     [side] while (side>=-1) {
         [] j = 0;
         [j,atomCount] while (j<atomCount[0]) {
-            [side,exponent,j] var times = side*exponent[j];
+            [factorCopies,side,exponent,j] var times = factorCopies(exponent[j],side);
             [times] while (times>0) {
                 [side,written] if (side<0 && !written) { [put] put("1"); }
                 [side,written] if (side<0 || written) { [put,side] put(side<0 ? "/" : "*"); }
@@ -190,12 +195,4 @@ unverified proc dimension() uses [row,atomCount,wire,parseFactors,quoted,take,ne
     [canonicalUnit,at] var u = canonicalUnit(at);
     [u] if (!u) { [issue,at] issue(at,"unit","reduces to scalar"); }
     [u] return u;
-}
-unverified proc combineUnits(a,b,k,at) uses [atomCount,parseFactors,canonicalUnit] {
-    [b] if (!b) { [a] return a; }
-    [a,k] if (!a && k==1) { [b] return b; }
-    [atomCount] atomCount[0] = 0;
-    [a] if (a) { [parseFactors,a,at] parseFactors(a,1,at); }
-    [parseFactors,b,k,at] parseFactors(b,k,at);
-    [canonicalUnit,at] return canonicalUnit(at);
 }
