@@ -56,6 +56,27 @@ reject("${broken}" "update-value")
 string(REPLACE "        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;"
   "        word[0] / 64 * 64 + position : position * 64 + word[0] % 63;" broken "${original}")
 reject("${broken}" "update-value word")
+# Exact order links require all sixteen coefficients, both exact flags
+# and the original direction. An equality query cannot use a strict gap.
+string(REPLACE "[baseY,baseZ] if (baseY == baseZ) { [prefix] return prefix; }"
+  "[baseY,baseZ] if (baseY == baseZ) { [] return 0; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FollowAffine")
+string(REPLACE "[equalityOnly] if (equalityOnly == 1) { [] return 3; }\n    [followRange,prefix,baseY,baseZ]"
+  "[equalityOnly] if (equalityOnly == 0) { [] return 3; }\n    [followRange,prefix,baseY,baseZ]" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FollowAffine")
+string(REPLACE "return followRange(prefix,baseY,baseY,baseZ,baseZ);"
+  "return followRange(prefix,baseZ,baseZ,baseY,baseY);" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FollowAffine")
+string(REPLACE "[baseA,baseB] if (baseA != baseB) { [] return 0; }"
+  "[baseA,baseB] if (baseA > baseB) { [] return 0; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SameIndex")
+string(REPLACE "[a,b] if (a[15] != b[15]) { [] return 0; }"
+  "[a,b] if (a[14] != b[14]) { [] return 0; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SameIndex")
+string(REPLACE "[unknownA,unknownB] if (unknownA != 0 || unknownB != 0)"
+  "[unknownA,unknownB] if (unknownA != 0 && unknownB != 0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SameIndex")
+
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
 string(REPLACE "first < 0 || last < first || first > limit"

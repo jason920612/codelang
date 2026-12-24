@@ -314,9 +314,8 @@ fn nextWalk implements NextWalk {
     return [reverse,fromB,equalityOnly,tail] = reverse == 1 || fromB == 0 || equalityOnly == 1 && tail == 0 ? 2 : 1;
 }
 
-// Non-singleton roots can enter a walk only at an identical endpoint.
-// Keep the match after the first incident edge. Singletons must also
-// allow equal integers carried by different rows.
+// Fast identity test for reverse walks. The caller also checks exact
+// affine aliases and permits singletons with different identities.
 intent OrderTouch(id: 1..32767, x: 1..32767, y: 1..32767) -> 0..1 {
     uses [];
     ensures result == (id == x || id == y ? 1 : 0);
@@ -403,6 +402,24 @@ proc followRange implements FollowRange {
     [prefix,hiY,loZ] if (prefix == -1 && hiY != -9223372036854775808 && hiY-1 == loZ) { [] return -2; }
     [prefix,loY,hiZ] if (prefix == 1 && loY != 9223372036854775807 && loY+1 == hiZ) { [] return 2; }
     [] return 3;
+}
+
+// With equal coefficients, the order between two forms is entirely
+// determined by their origins. Equal origins preserve the whole prefix.
+// A strict prefix can absorb one opposing integer step, but never two.
+intent FollowAffine<i64>(prefix: -2..2,
+    baseY: -9223372036854775808..9223372036854775807,
+    baseZ: -9223372036854775808..9223372036854775807, equalityOnly: 0..1) -> -2..3 {
+    uses [FollowRange];
+    ensures result == (baseY == baseZ ? prefix : equalityOnly == 1 ? 3 :
+        prefix <= 0 && baseY < baseZ ? -1 : prefix >= 0 && baseY > baseZ ? 1 :
+        prefix == -1 && baseY > -9223372036854775808 && baseY-1 == baseZ ? -2 :
+        prefix == 1 && baseY < 9223372036854775807 && baseY+1 == baseZ ? 2 : 3);
+}
+proc followAffine implements FollowAffine {
+    [baseY,baseZ] if (baseY == baseZ) { [prefix] return prefix; }
+    [equalityOnly] if (equalityOnly == 1) { [] return 3; }
+    [followRange,prefix,baseY,baseZ] return followRange(prefix,baseY,baseY,baseZ,baseZ);
 }
 
 // Preserve a decisive graph answer. Reverse only actual evidence,

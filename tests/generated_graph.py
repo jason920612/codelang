@@ -1544,6 +1544,7 @@ def check_order_borrows(procedures, specs, buffers):
             "enqueue: queue bounds disagree with the backing tables")
     sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
              ("knownOrder", "orderEndpoint", {"orderSide"}),
+             ("refineOrder", "orderEndpoint", {"orderSide"}),
              ("refineOrder", "applyOrder", {"lo", "hi"})] + [
              ("propagateEntry", "applyOrder", {"lo", "hi"})] * 3
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
@@ -1577,15 +1578,17 @@ def check_order_borrows(procedures, specs, buffers):
                 ["at", "lo", source], ["at", "hi", source], *args]
 
     def matches(row):
-        return ["&&", "x", ["==", ["at", "identity", "v"], ["at", "identity", row]]]
+        return ["==", ["at", "identity", "v"], ["at", "identity", row]]
 
     right = ["at", "orderRight", "j"]
     refine = [["var", "x", ["at", "orderLeft", "j"]], ["var", "y", right],
               ["var", "side", ["at", "orderDir", "j"]],
-              ["if", matches("y"), [["set", "y", "x"], ["set", "x", right], ["set", "side", ["-", "side"]]], []],
-              ["if", matches("x"), [["do", bounds("applyOrder", "v", "y", "side")]], []],
+              ["if", "x", [
+                  ["var", "other", ["call", "orderEndpoint", ["slice", "orderSide", 0, 1], "y", "x", ["-", "side"],
+                                    matches("y"), matches("x")]],
+                  ["if", "other", [["do", bounds("applyOrder", "v", "other", ["at", "orderSide", 0])]], []]], []],
               ["set", "j", ["+", "j", 1]]]
-    require(project(bodies["refineOrder"], {"v", "x", "y", "j", "side"}) ==
+    require(project(bodies["refineOrder"], {"v", "x", "y", "j", "side", "other"}) ==
             [["var", "j", 1], ["while", ["<=", "j", count], refine]],
             "refineOrder: wrong target, peer or orientation")
 
@@ -1601,6 +1604,7 @@ def check_order_mutations(procedures, specs, buffers):
         ("knownOrder", "orderEndpoint", 2, 1),
         ("knownOrder", "enqueue", 2, ["+", "j", 1]),
         ("knownOrder", "enqueue", 4, "tail"),
+        ("refineOrder", "orderEndpoint", 2, 1),
         ("refineOrder", "applyOrder", 3, "y"),
         ("refineOrder", "applyOrder", 4, "v"),
         ("propagateEntry", "applyOrder", 5, "x"),
@@ -1993,6 +1997,14 @@ def check(source, graph, effects):
         for needle, replacement in [
             (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
             (["%", "probe", 2], 0),
+            (["call", "followAffine", 0, ["at", "origin", "a"], ["at", "origin", "b"], "equalityOnly"], 0),
+            (["call", "followAffine", "joined", ["at", "origin", "dest"], ["at", "origin", "goal"], "equalityOnly"],
+             ["call", "followAffine", "side", ["at", "origin", "goal"], ["at", "origin", "dest"], "equalityOnly"]),
+            (["slice", "delta", ["*", "dest", 16], 16], ["slice", "delta", ["*", "goal", 16], 16]),
+            (["slice", "delta", ["*", "stepLeft", 16], 16], ["slice", "delta", ["*", "base", 16], 16]),
+            (["||", ["||", ["at", "opaque", "a"], ["at", "opaque", "b"]], "equalityOnly"], 1),
+            (["call", "sameIndex", 0, ["at", "opaque", "from"], ["at", "opaque", "x"], ["at", "origin", "from"],
+              ["at", "origin", "x"], ["slice", "delta", ["*", "from", 16], 16], ["slice", "delta", ["*", "x", 16], 16]], 1),
             (["at", "formA", "source"], ["at", "formB", "source"]),
             (["?:", "flip", "a", "b"], ["?:", "flip", "b", "a"]),
             (["||", ["==", ["at", "formKind", "source"], ["text", "+"]],
@@ -2024,6 +2036,8 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_window_rules(changed), name + ": altered window rule")
         for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
+                            ("sameIndex", "inputs"), ("sameIndex", "ensures"),
+                            ("followAffine", "uses"), ("followAffine", "ensures"), ("followAffine", "inputs"),
                             ("stepOrder", "inputs"), ("stepOrder", "ensures"), ("unitStep", "ensures"),
                             ("adjacentRow", "ensures"), ("adjacentOrder", "ensures"),
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
@@ -2560,6 +2574,8 @@ def check(source, graph, effects):
             ("compareReads", ["<", "alignment", 0], ["==", "alignment", 0]),
             ("compareReads", ["at", "readHead", "y"], ["at", "readHead", "x"]),
             ("refineOrder", ["!", "side"], "side"),
+            ("refineOrder", ["-", "side"], "side"),
+            ("refineOrder", ["at", "orderSide", 0], ["at", "orderSide", "j"]),
             ("refineOrder", ["at", "identity", "peer"], ["at", "identity", "fixed"]),
             ("refineOrder", ["at", "disjointRight", "pos"], ["at", "disjointLeft", "pos"]),
             ("refineOrder", ["call", "chargeSteps", "steps", "pos"], ["call", "chargeSteps", "steps", 1]),

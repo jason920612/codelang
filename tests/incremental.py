@@ -517,6 +517,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_windows, "incorrect window proof"),
         ("readCell", "proveWindow(e, frame)", "proveWindow(e, 0 * frame)",
          check_windows, "incorrect window binding"),
+        ("knownOrder", "followAffine(joined, origin[dest], origin[goal], equalityOnly)",
+         "followAffine(joined, origin[goal], origin[dest], equalityOnly)", check_order_search, "incorrect order search"),
+        ("knownOrder", "delta[(dest * 16), 16], delta[(goal * 16), 16]",
+         "delta[(dest * 16), 16], delta[(dest * 16), 16]", check_order_search, "incorrect order search"),
+        ("refineOrder", "orderEndpoint(orderSide[0, 1], y, x, -(side),",
+         "orderEndpoint(orderSide[0, 1], y, x, side,", check_contract_import, "invalid endpoint exclusion"),
         ("knownOrder", "var base = (flip ? a : b);", "var base = (flip ? b : a);",
          check_order_search, "incorrect order search"),
         ("knownOrder", 'stepOrder((formKind[source] == "-"),', 'stepOrder((formKind[source] == "+"),',
@@ -1797,6 +1803,28 @@ def verify_withdrawal(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_affine_orders(work):
+    src, cache = work / "fits.cl", work / "fits.clcache"
+    code = (ROOT / "examples/fits.cl").read_text(encoding="utf-8")
+    src.write_text(code)
+    cold = [CLC, "emit-c", src, "fits", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    original, log = execute(*warm)
+    assert original == execute(*cold)[0] and "verified=1 proof_hits=0" in log, log
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for expression in ("header + payload + 1", "2 * header + payload", "payload - header"):
+        src.write_text(code.replace("header + payload;", expression + ";"))
+        bad, log = execute(*warm, ok=False)
+        assert not bad and "proof-required Fits" in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == before, log
+    src.write_text(code)
+    restored, log = execute(*warm)
+    assert restored == original and "proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    src.write_text(code.replace("header + payload;", "2 * header + payload - header;"))
+    changed, log = execute(*warm)
+    assert changed == execute(*cold)[0] and "verified=1 proof_hits=0 emitted=1" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_step_order(work):
     src, cache = work / "step.cl", work / "step.clcache"
     code = (ROOT / "examples/count_wide.cl").read_text(encoding="utf-8")
@@ -1944,6 +1972,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
               verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_step_order,
+              verify_affine_orders,
               verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,

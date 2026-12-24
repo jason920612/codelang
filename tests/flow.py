@@ -936,6 +936,66 @@ proc drain implements Drain {{
     invoke(clc, "check", src, error="loop-decreases")
 
 
+def check_affine_orders():
+    src, graph = work / "fits.cl", work / "fits.json"
+    code = (root / "examples/fits.cl").read_text(encoding="utf-8")
+    src.write_text(code)
+    data = json.loads(invoke(clc, "graph", src, "--strict"))
+    needed = data["functions"][0]["body"][0]
+    assert needed[-1] == ["+", "header", "payload"]
+    for expr, node, good in [
+            ("header + payload", ["+", "header", "payload"], True),
+            ("payload + header", ["+", "payload", "header"], True),
+            ("2 * header + payload - header", ["-", ["+", ["*", 2, "header"], "payload"], "header"], True),
+            ("2 * header + payload", ["+", ["*", 2, "header"], "payload"], False),
+            ("header + payload + 1", ["+", ["+", "header", "payload"], 1], False),
+            ("payload - header", ["-", "payload", "header"], False)]:
+        src.write_text(code.replace("header + payload;", expr + ";"))
+        needed[-1] = node
+        graph.write_text(json.dumps(data))
+        for path in (src, graph):
+            if good:
+                assert b"3 symbolic paths" in invoke(clc, "check", path, "--strict")
+            else:
+                invoke(clc, "emit-c", path, "fits", "--strict", error="proof-required Fits")
+
+    # Rebuilt affine values do not need a vacant arithmetic term slot.
+    fill = "\n".join(f"[available] assert available / {j} <= 9223372036854775807;" for j in range(2, 98))
+    src.write_text(code.replace("[payload,header] var", fill + "\n[payload,header] var"))
+    assert b"3 symbolic paths" in invoke(clc, "check", src, "--strict")
+    src.write_text(code)
+    (work / "fits.c").write_bytes(invoke(clc, "emit-c", src, "fits", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "fits.c", "/Fefits.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "fits.c", "-o", "fits.exe")
+    for value in (-(1 << 63), -1, 0, 2047, 2048, 2049, (1 << 63)-1):
+        args = str(value), "1024", "1024"
+        assert int(invoke(clc, "run", src, "fits", *args, "--strict")) == (value >= 2048)
+        assert int(invoke(work / "fits.exe", *args)) == (value >= 2048)
+
+    # The prefix can absorb one opposing step only when it is strict.
+    # A different coefficient, an independent variable or an opaque
+    # product cannot supply a missing equality.
+    template = """intent Gap<i64>(room: -9223372036854775808..9223372036854775807,
+                x: 0..32, y: 0..32, z: 0..32) -> 0..0 {
+    uses []; requires GUARD; ensures result == 0;
+}
+proc gap implements Gap { [DEPS] assert CLAIM; [] return 0; }
+"""
+    for guard, claim, good in [
+            ("room >= x+y", "y+x <= room", True), ("room >= x+y", "y+x < room", False),
+            ("room > x+y", "y+x+1 <= room", True), ("room > x+y", "y+x+2 <= room", False),
+            ("x+y > room", "room <= y+x-1", True), ("x+y > room", "room <= y+x-2", False),
+            ("x+y == room", "2*x+y-x == room", True), ("room <= x+y", "room < y+x+1", True),
+            ("room > x+y", "room >= 1+2*x+y-x", True), ("room >= x+y", "room >= y+z", False),
+            ("room == x+y", "room == 2*x+y", False), ("room > x+y", "room >= x*y", False),
+            ("room == x*y", "room == z*y", False), ("room > x*y", "room > x*z", False)]:
+        deps = ",".join(name for name in ("room", "x", "y", "z") if name in claim)
+        src.write_text(template.replace("GUARD", guard).replace("DEPS", deps).replace("CLAIM", claim))
+        invoke(clc, "emit-c", src, "gap", "--strict", error=None if good else "assertion proof required")
+
+
 def check_integer_steps():
     src, graph = work / "step.cl", work / "step.json"
     high = (1 << 63) - 1
@@ -4931,6 +4991,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_multiples()
     check_i64()
     check_integer_steps()
+    check_affine_orders()
     check_correlated_products()
     check_partial_products()
     check_division_forms()

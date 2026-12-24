@@ -860,7 +860,7 @@ def check_windows(procedures):
         "readCell: incorrect window binding")
 
 
-LOOKUP_FUNCTIONS = ("stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
+LOOKUP_FUNCTIONS = ("followAffine", "sameIndex", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
                     "orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
@@ -876,6 +876,12 @@ def check_lookup_rules(functions):
     fixed = ["&&", ["&&", ["==", "loA", "hiA"], ["==", "loB", "hiB"]], ["==", "loA", "loB"]]
     rule("equalValue", [["idA", row], ["idB", row]] + [[k, full] for k in ("loA", "hiA", "loB", "hiB")],
          bit, ["?:", ["||", ["==", "idA", "idB"], fixed], 1, 0], width="i64")
+    exact = ["&&", ["&&", ["==", "unknownA", 0], ["==", "unknownB", 0]], ["==", "baseA", "baseB"]]
+    for axis in range(16):
+        exact = ["&&", exact, ["==", at("a", axis), at("b", axis)]]
+    rule("sameIndex", [[k, bit] for k in ("common", "unknownA", "unknownB")] +
+         [["baseA", full], ["baseB", full], ["a", full, [16]], ["b", full, [16]]], bit,
+         ["?:", ["||", ["==", "common", 1], exact], 1, 0], width="i64")
     rule("orderTouch", [[k, row] for k in ("id", "x", "y")], bit,
          ["?:", ["||", ["==", "id", "x"], ["==", "id", "y"]], 1, 0])
 
@@ -921,7 +927,7 @@ def check_lookup_rules(functions):
 
     # Generate mirrored clauses from the same sign convention. Test
     # strict evidence first and never shift a signed endpoint past its limit.
-    chain, bridge = 3, 3
+    chain, bridge, affine = 3, 3, 3
     for direction, cmp, weak, y, z, shift, limit, guard in (
             (1, ">", ">=", "loY", "hiZ", "+", full[1], "<"),
             (-1, "<", "<=", "hiY", "loZ", "-", full[0], ">")):
@@ -931,11 +937,18 @@ def check_lookup_rules(functions):
         adjacent = ["&&", ["&&", ["==", "prefix", direction], [guard, y, limit]], ["==", [shift, y, 1], z]]
         touching = ["&&", [weak, "prefix", 0], ["==", y, z]]
         bridge = ["?:", ["||", touching, adjacent], 2 * direction, bridge]
+        unit = ["&&", ["&&", ["==", "prefix", direction], [guard, "baseY", limit]],
+                ["==", [shift, "baseY", 1], "baseZ"]]
+        affine = ["?:", unit, 2 * direction, affine]
     rule("composeOrder", [["prefix", sign], ["suffix", sign]], evidence,
          ["?:", ["==", "prefix", 0], "suffix", ["?:", ["==", "suffix", 0], "prefix", chain]])
     for direction, cmp, weak, y, z in ((1, ">", ">=", "loY", "hiZ"), (-1, "<", "<=", "hiY", "loZ")):
         gap = ["||", ["&&", ["==", "prefix", direction], [weak, y, z]], ["&&", [weak, "prefix", 0], [cmp, y, z]]]
         bridge = ["?:", gap, direction, bridge]
+        affine = ["?:", ["&&", [weak, "prefix", 0], [cmp, "baseY", "baseZ"]], direction, affine]
+    rule("followAffine", [["prefix", sign], ["baseY", full], ["baseZ", full], ["equalityOnly", bit]],
+         evidence, ["?:", ["==", "baseY", "baseZ"], "prefix", ["?:", ["==", "equalityOnly", 1], 3, affine]],
+         uses=["FollowRange"], width="i64")
     rule("followRange", [["prefix", sign]] + [[k, full] for k in ("loY", "hiY", "loZ", "hiZ")],
          evidence, bridge, width="i64")
 
@@ -1031,6 +1044,19 @@ def check_order_search(procedures):
     def stop(condition, result):
         return ["if", condition, [["return", result]], []]
 
+    def exact(a, b, slopes=False):
+        origins = [0, 0] if slopes else [at("origin", a), at("origin", b)]
+        terms = [["slice", "delta", ["*", row, 16], 16] for row in (a, b)]
+        return call("sameIndex", 0, at("opaque", a), at("opaque", b), *origins, *terms)
+
+    def link(row):
+        enabled = ["&&", "linkForms", ["!", at("opaque", row)]]
+        return ["&&", enabled, ["||", exact(row, "x"), exact(row, "y")]]
+
+    def endpoint(row):
+        enabled = ["&&", "linkForms", ["!", at("opaque", "from")]]
+        return ["||", value_comparison("from", row), ["&&", enabled, exact("from", row)]]
+
     # The forward and reverse scans share one stamp. The first visit
     # records the edge's own orientation, never a prefix or composed sign.
     seen = at("orderSeen", "j")
@@ -1042,8 +1068,11 @@ def check_order_search(procedures):
                for end, (name, bound) in enumerate((("leftLo", "lo"), ("leftHi", "hi")))]
     inferred = call("followRange", "joined", at("lo", "dest"), at("hi", "dest"), "goalLo", "goalHi")
     gap = ["set", "inclusive", call("mergeRange", "inclusive", inferred, "reverse")]
+    affine = call("followAffine", "joined", at("origin", "dest"), at("origin", "goal"), "equalityOnly")
+    related = ["&&", ["&&", "linkForms", ["!", "atGoal"]], exact("dest", "goal", True)]
     joined = [["var", "atGoal", value_comparison("dest", "goal")],
               ["set", "inclusive", call("mergeOrder", "inclusive", seen, "side", "joined", "reverse", "atGoal")],
+              ["if", related, [["set", "inclusive", call("mergeRange", "inclusive", affine, "reverse")]], []],
               ["if", ["!", "equalityOnly"], [gap], []],
               stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive"),
               ["if", ["&&", ["!", "equalityOnly"], ["!", "reverse"]], tighten, []],
@@ -1051,9 +1080,9 @@ def check_order_search(procedures):
               ["set", "remaining", ["-", "remaining", 1]]]
     touch = call("orderTouch", at("identity", "b"), at("identity", "x"), at("identity", "y"))
     first = ["&&", ["&&", ["!", "head"], ["!", "reverse"]], ["!", "fromB"]]
-    visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", touch]], []],
+    visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", ["||", touch, link("b")]]], []],
              ["var", "dest", call("orderEndpoint", cell("orderSide"), "x", "y", at("orderDir", "j"),
-                                  value_comparison("from", "x"), value_comparison("from", "y"))],
+                                  endpoint("x"), endpoint("y"))],
              ["if", "dest", [["var", "side", at("orderSide")],
                              ["var", "joined", call("composeOrder", "prefix", "side")],
                              ["if", ["!=", "joined", 3], joined, []]], []]]
@@ -1082,8 +1111,8 @@ def check_order_search(procedures):
     kind = at("formKind", "source")
     minus = ["==", kind, ["text", "-"]]
     live = ["||", ["<", "probe", 2], ["!=", "source", at("formRow", "value")]]
-    step = call("stepOrder", minus, value_comparison("stepLeft", "base"),
-                value_comparison("stepRight", "base"), "flip",
+    operands = [["||", value_comparison(k, "base"), exact(k, "base")] for k in ("stepLeft", "stepRight")]
+    step = call("stepOrder", minus, *operands, "flip",
                 *[at(bound, key) for key in ("stepLeft", "stepRight") for bound in ("lo", "hi")])
     inspect = [["var", "flip", ["%", "probe", 2]],
                ["var", "value", ["?:", "flip", "b", "a"]],
@@ -1095,8 +1124,10 @@ def check_order_search(procedures):
                ["set", "probe", ["+", "probe", 1]]]
     expected = [["var", "inclusive", call("initialOrder", *value_comparison("a", "b")[2:], "equalityOnly")],
                 stop(["!=", "inclusive", 3], "inclusive"),
+                stop(exact("a", "b", True), call("followAffine", 0, at("origin", "a"), at("origin", "b"), "equalityOnly")),
                 ["var", "probe", 0],
                 ["while", ["&&", ["!", "equalityOnly"], ["<", "probe", 4]], inspect],
+                ["var", "linkForms", ["||", ["||", at("opaque", "a"), at("opaque", "b")], "equalityOnly"]],
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
                 ["var", "fromB", ["==", at("lo", "b"), at("hi", "b")]],
                 ["var", "reverse", 0],
@@ -2430,11 +2461,10 @@ def check_exclusions(bodies):
     require(operations(bodies["refineOrder"]) == [
         ["var", "j", 1], ["while", ["<=", "j", at("orderCount")], [
             ["var", "x", at("orderLeft", "j")], ["var", "y", other], ["var", "side", at("orderDir", "j")],
-            guard(conjunction("x", ["==", root("v"), root("y")]),
-                  ["set", "y", "x"], ["set", "x", other], ["set", "side", ["-", "side"]]),
-            guard(conjunction("x", ["==", root("v"), root("x")]),
-                  ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
-                              at("lo", "y"), at("hi", "y"), "side")]),
+            guard("x", ["var", "other", call("orderEndpoint", cell("orderSide"), "y", "x", ["-", "side"],
+                                              ["==", root("v"), root("y")], ["==", root("v"), root("x")])],
+                  guard("other", ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
+                                             at("lo", "other"), at("hi", "other"), at("orderSide"))])),
             pin, ["set", "j", ["+", "j", 1]]]], ["return", "v"]],
         "refineOrder: invalid endpoint exclusion")
 
