@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "702edc8e77fd3be2378a66b0b32542db093f8133e9558261ebcbbb1eb6930464"
+AUDITED_GRAPH = "b36e01b1756c0d5e763d1202f954e03bedafa47c3ec6c2d48f7d3f8d9d134bb3"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -32,6 +32,8 @@ typedef int va_list;
 typedef int wchar_t;
 typedef unsigned long DWORD;
 typedef void *HANDLE;
+typedef void *COMPRESSOR_HANDLE;
+typedef void *DECOMPRESSOR_HANDLE;
 typedef struct { DWORD cbData; unsigned char *pbData; } DATA_BLOB;
 """
 

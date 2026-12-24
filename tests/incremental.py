@@ -24,12 +24,14 @@ def verify_store_protocol(work):
     exe = work / "protocol.exe"
     path = work / "record.clcache"
     execute(GCC, "-std=c11", "-I", ROOT / "bootstrap", ROOT / "tests/cache_protocol.c",
-            "-lcrypt32", "-o", exe)
+            "-lcrypt32", "-lcabinet", "-o", exe)
     execute(exe, "rows")
     path.write_bytes(b"unrelated file")
     execute(exe, "unknown", path)
     assert path.read_bytes() == b"unrelated file"
     path.unlink()
+    execute(exe, "snapshot", path)
+    assert not path.exists()
     execute(exe, "empty", path)
     assert not path.exists()
     execute(exe, "first", path)

@@ -155,7 +155,7 @@ def comparison(branch):
 def handoff(stmts):
     check(stmts[:3], """
         DATA_BLOB plain={(DWORD)store.used,store.next},sealed={0};
-        if (!CryptProtectData(&plain,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&sealed)) return 0;
+        if (!cache_seal(plain,&sealed)) return 0;
     """, "API input span or failure")
     status = stmts[3]
     require(isinstance(status, c.Decl) and status.init is not None, "replacement status")

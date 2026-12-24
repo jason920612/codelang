@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <wincrypt.h>
+#include <compressapi.h>
 
 // At most 512 contract/proof pairs and 512 C bodies. A check-only run
 // may carry over all C bodies from a different, previously emitted graph.
@@ -92,6 +93,49 @@ static void cache_close(void) {
     free(store.next);
     if (store.old.pbData) LocalFree(store.old.pbData);
 }
+// Group zero is reserved for a compressed snapshot. Its four-byte length
+// and the payload are protected together. Only changed snapshots reach here.
+static int cache_seal(DATA_BLOB plain,DATA_BLOB *sealed) {
+    unsigned char *packed=NULL;
+    if (plain.cbData>=4096 && plain.cbData<=CACHE_BYTES) {
+        packed=malloc(plain.cbData);
+        COMPRESSOR_HANDLE encoder=NULL;
+        if (packed && CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,NULL,&encoder)) {
+            size_t written=0;
+            int ok=Compress(encoder,plain.pbData,plain.cbData,packed+5,plain.cbData-5,&written);
+            CloseCompressor(encoder);
+            if (ok && written>0 && written<plain.cbData-5) {
+                packed[0]=0;
+                memcpy(packed+1,&plain.cbData,4);
+                plain.pbData=packed;
+                plain.cbData=(DWORD)(written+5);
+            }
+        }
+    }
+    int saved=CryptProtectData(&plain,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,sealed);
+    free(packed);
+    return saved;
+}
+static int cache_expand(void) {
+    if (!store.old.pbData || !store.old.cbData || store.old.cbData>CACHE_BYTES) return 0;
+    if (store.old.pbData[0]!=0) return 1;
+    if (store.old.cbData<=5) return 0;
+    DWORD expected=0;
+    memcpy(&expected,store.old.pbData+1,4);
+    if (expected<4096 || expected>CACHE_BYTES || expected<=store.old.cbData) return 0;
+    unsigned char *bytes=LocalAlloc(LMEM_FIXED,expected);
+    if (!bytes) return 0;
+    DECOMPRESSOR_HANDLE decoder=NULL;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,NULL,&decoder)) { LocalFree(bytes); return 0; }
+    size_t actual=0;
+    int ok=Decompress(decoder,store.old.pbData+5,store.old.cbData-5,bytes,expected,&actual);
+    CloseDecompressor(decoder);
+    if (!ok || actual!=expected) { LocalFree(bytes); return 0; }
+    LocalFree(store.old.pbData);
+    store.old.pbData=bytes;
+    store.old.cbData=expected;
+    return 1;
+}
 static V z_cacheOpen(V path) {
     const char *file=cl_ptr(path);
     size_t n=strlen(file);
@@ -120,7 +164,7 @@ static V z_cacheOpen(V path) {
             CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&loaded);
         free(sealed.pbData);
         if (ok) store.old=loaded;
-        if (!ok || !cache_parse()) {
+        if (!ok || !cache_expand() || !cache_parse()) {
             fprintf(stderr,"cache: stale or damaged, rebuilding\n");
             store.count=0;
             store.old.cbData=0;
@@ -268,7 +312,7 @@ static V z_cacheCommit(void) {
         if (paired==store.written) return 2;
     }
     DATA_BLOB plain={(DWORD)store.used,store.next},sealed={0};
-    if (!CryptProtectData(&plain,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&sealed)) return 0;
+    if (!cache_seal(plain,&sealed)) return 0;
     int ok=sealed.pbData && sealed.cbData && sealed.cbData<CACHE_BYTES+4096 && cache_replace(sealed);
     if (sealed.pbData) LocalFree(sealed.pbData);
     return ok;

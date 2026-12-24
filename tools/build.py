@@ -254,7 +254,7 @@ def run(args):
     options = ["-DCLC_LOCAL_CACHE"] if compiler else []
     # A checked chain may keep 512 frames of 1024 int64 cells live.
     link_flags = ["-Wl,--stack,8388608"] if os.name == "nt" else []
-    libraries = ["-lcrypt32"] if compiler else []
+    libraries = ["-lcrypt32", "-lcabinet"] if compiler else []
     stamp = [options, str(cc_file), digest(cc_file.read_bytes()),
              digest(Path(__file__).read_bytes()), digest(clc.read_bytes()),
              digest((RUNTIME / "cl_runtime.h").read_bytes()),

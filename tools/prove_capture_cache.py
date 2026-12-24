@@ -11,6 +11,11 @@ from functools import lru_cache
 from pycparser import c_ast as c, c_parser
 
 TRANSFER_ASSUMPTIONS = {
+    "cache_seal": ["bounded readable snapshot and disjoint empty output",
+                   "standard allocation and memcpy, Windows compression respects supplied spans",
+                   "Windows protection borrows input and returns a LocalFree-owned result on success"],
+    "cache_expand": ["owned Windows input before row indexing, standard memcpy and LocalAlloc",
+                     "Windows lossless decoder respects supplied spans and reports initialized length"],
     "z_cacheOpen": ["zero-initialized private store", "immutable cl_ptr path",
                     "standard file and allocation operations", "Windows returns a readable owned span on success"],
     "z_cacheGet": ["sequential store", "cl_ptr and cl_take_capture preconditions",
@@ -48,6 +53,7 @@ def rules(source):
 def statements(source):
     f = rules("typedef int CacheEntry; typedef int FILE; typedef unsigned long DWORD;"
               "typedef int wchar_t; typedef void *HANDLE;"
+              "typedef void *COMPRESSOR_HANDLE; typedef void *DECOMPRESSOR_HANDLE;"
               "void rule(void) {" + source + "}")[-1]
     return tuple(map(shape, f.body.block_items))
 
@@ -297,6 +303,83 @@ def open_bounds(capacity):
              POS - ONE.times(255)), "cache group range")
 
 
+def snapshot_bounds():
+    """Bound both five-byte header accesses and the two disjoint API spans."""
+    from prove_runtime import ONE, LEN as original, N as written, POS as packed, entails
+    header, minimum, capacity = ONE.times(5), ONE.times(4096), ONE.times(2*1024*1024)
+    dword = ONE.times(2**32 - 1)
+    compress = (minimum - original, original - capacity)
+    available = original - header
+    entails(compress, (header - original, ONE - available, available - dword,
+                       header + available - original), "snapshot destination span")
+    selected = compress + (ONE - written, written + ONE - available)
+    total = written + header
+    entails(selected, (header + ONE - total, total + ONE - original, total - dword),
+            "smaller complete snapshot fits DWORD")
+
+    # Reading the marker needs one byte. Reading the unaligned DWORD needs
+    # four more. The decoder sees only the nonempty suffix of the input.
+    marker = (ONE - packed, packed - capacity)
+    prefix = marker + (header + ONE - packed,)
+    body_size = packed - header
+    entails(prefix, (ONE + ONE.times(4) - packed, ONE - body_size, body_size - dword,
+                         header + body_size - packed), "snapshot source span")
+    expand = prefix + (minimum - original, original - capacity, packed + ONE - original)
+    entails(expand, (ONE - original, original - dword, original - ONE.times(2**31 - 1),
+                     body_size + header + ONE - original), "snapshot allocation and cursor span")
+
+
+def check_snapshot(functions):
+    seal = body(functions, "cache_seal", "int cache_seal(DATA_BLOB plain,DATA_BLOB *sealed)")
+    check(seal[:2], """
+        unsigned char *packed=NULL;
+        if (plain.cbData>=4096 && plain.cbData<=CACHE_BYTES) {
+            packed=malloc(plain.cbData);
+            COMPRESSOR_HANDLE encoder=NULL;
+            if (packed && CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,NULL,&encoder)) {
+                size_t written=0;
+                int ok=Compress(encoder,plain.pbData,plain.cbData,packed+5,plain.cbData-5,&written);
+                CloseCompressor(encoder);
+                if (ok && written>0 && written<plain.cbData-5) {
+                    packed[0]=0;
+                    memcpy(packed+1,&plain.cbData,4);
+                    plain.pbData=packed;
+                    plain.cbData=(DWORD)(written+5);
+                }
+            }
+        }
+    """, "bounded optional compression")
+    check(seal[2:], """
+        int saved=CryptProtectData(&plain,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,sealed);
+        free(packed);
+        return saved;
+    """, "protect before releasing temporary storage")
+    expand = body(functions, "cache_expand", "int cache_expand(void)")
+    check(expand[:6], """
+        if (!store.old.pbData || !store.old.cbData || store.old.cbData>CACHE_BYTES) return 0;
+        if (store.old.pbData[0]!=0) return 1;
+        if (store.old.cbData<=5) return 0;
+        DWORD expected=0;
+        memcpy(&expected,store.old.pbData+1,4);
+        if (expected<4096 || expected>CACHE_BYTES || expected<=store.old.cbData) return 0;
+    """, "snapshot length before allocation")
+    check(expand[6:], """
+        unsigned char *bytes=LocalAlloc(LMEM_FIXED,expected);
+        if (!bytes) return 0;
+        DECOMPRESSOR_HANDLE decoder=NULL;
+        if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF,NULL,&decoder)) { LocalFree(bytes); return 0; }
+        size_t actual=0;
+        int ok=Decompress(decoder,store.old.pbData+5,store.old.cbData-5,bytes,expected,&actual);
+        CloseDecompressor(decoder);
+        if (!ok || actual!=expected) { LocalFree(bytes); return 0; }
+        LocalFree(store.old.pbData);
+        store.old.pbData=bytes;
+        store.old.cbData=expected;
+        return 1;
+    """, "exact expansion and ownership transfer")
+    snapshot_bounds()
+
+
 def check_open(functions, capacity):
     opening = body(functions, "z_cacheOpen", "V z_cacheOpen(V path)")
     check(opening[:6], """
@@ -340,7 +423,7 @@ def check_open(functions, capacity):
             CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&loaded);
         free(sealed.pbData);
         if (ok) store.old=loaded;
-        if (!ok || !cache_parse()) {
+        if (!ok || !cache_expand() || !cache_parse()) {
             fprintf(stderr,"cache: stale or damaged, rebuilding\n");
             store.count=0;
             store.old.cbData=0;
@@ -359,6 +442,7 @@ def check_cache_protocol(functions, capacity):
     from prove_cache_file import FILE_ASSUMPTIONS, prove_files
     from prove_cache_rows import ROW_ASSUMPTIONS, prove_rows
 
+    check_snapshot(functions)
     check_open(functions, capacity)
     check_lookup(functions)
     check_transfer(functions)
@@ -368,7 +452,8 @@ def check_cache_protocol(functions, capacity):
     prove_commit(functions)
     proofs = {**TRANSFER_ASSUMPTIONS, **ROW_ASSUMPTIONS, **FILE_ASSUMPTIONS, **COMMIT_ASSUMPTIONS}
     require(set(proofs) == {"cache_image", "cache_order", "cache_parse", "cache_close", "cache_append",
-                            "cache_replace", "z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"},
+                            "cache_replace", "cache_seal", "cache_expand",
+                            "z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"},
             "incomplete cache rule set")
     private = set(proofs) | {"store", "cache_tag"}
     for name, fn in functions.items():

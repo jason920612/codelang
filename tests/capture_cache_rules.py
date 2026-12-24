@@ -78,6 +78,27 @@ def check_cache_mutations(ast):
     loading(lambda b: setattr(b[13].cond, "op", "&&"), "adoption and rollback")
     loading(lambda b: b[13].iftrue.block_items.pop(1), "adoption and rollback")
     loading(lambda b: b[13].iftrue.block_items.pop(2), "adoption and rollback")
+    loading(lambda b: setattr(b[13].cond, "left", b[13].cond.left.left), "adoption and rollback")
+
+    def encoding(mutate):
+        change("cache_seal", lambda b: mutate(b[1].iftrue.block_items[2].iftrue.block_items),
+               "bounded optional compression")
+
+    encoding(lambda b: setattr(b[1].init.args.exprs[3].right, "value", "4"))
+    encoding(lambda b: setattr(b[1].init.args.exprs[4], "op", "+"))
+    encoding(lambda b: b.pop(2))
+    encoding(lambda b: setattr(b[3].cond, "right", c.Constant("int", "1")))
+    encoding(lambda b: setattr(b[3].iftrue.block_items[1].args.exprs[2], "value", "8"))
+    change("cache_seal", lambda b: setattr(b[2].init.args.exprs[2].expr.field, "name", "old"),
+           "protect before releasing")
+    change("cache_seal", lambda b: b.insert(2, b.pop(3)), "protect before releasing")
+    change("cache_expand", lambda b: b.pop(0), "snapshot length")
+    change("cache_expand", lambda b: setattr(b[2].cond.right, "value", "3"), "snapshot length")
+    change("cache_expand", lambda b: setattr(b[5].cond, "left", b[5].cond.left.left), "snapshot length")
+    change("cache_expand", lambda b: setattr(b[11].init.args.exprs[2], "op", "+"), "exact expansion")
+    change("cache_expand", lambda b: setattr(b[13], "cond", b[13].cond.left), "exact expansion")
+    change("cache_expand", lambda b: b.insert(13, b.pop(14)), "exact expansion")
+    change("cache_expand", lambda b: b[13].iftrue.block_items.pop(0), "exact expansion")
     change(get, lambda b: setattr(b[0], "cond", b[0].cond.left), "key transfer")
     change(put, lambda b: setattr(b[0], "cond", b[0].cond.left), "record pairing")
     change(get, lambda b: b.pop(1), "key transfer")

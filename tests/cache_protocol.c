@@ -48,6 +48,41 @@ static int rows(void) {
     return parse(bytes,used) ? 10 : 0;
 }
 
+/* Use one valid row at the threshold and at maximum capacity. Exercise
+   the Windows APIs in memory and verify the exact bytes before indexing. */
+static int snapshot(DWORD n,int compressed) {
+    unsigned char *raw=store.next;
+    memcpy(raw,"\2a\0k\0",5);
+    memset(raw+5,'v',n-6);
+    raw[n-1]=0;
+    DATA_BLOB plain={n,raw},sealed={0};
+    if (!cache_seal(plain,&sealed)) return 1;
+    int ok=CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&store.old);
+    LocalFree(sealed.pbData);
+    if (!ok || !store.old.cbData || (store.old.pbData[0]==0)!=compressed) return 2;
+    if (compressed) {
+        DATA_BLOB saved=store.old;
+        if (saved.cbData<=5 || saved.cbData>=n) return 3;
+        for (DWORD i=0;i<=5;i++) {
+            store.old.cbData=i;
+            if (cache_expand()) return 4;
+        }
+        store.old=saved;
+        DWORD bad[]={0,4095,saved.cbData,CACHE_BYTES+1,n==4096 ? n+1 : n-1};
+        for (size_t i=0;i<sizeof bad/sizeof bad[0];i++) {
+            memcpy(saved.pbData+1,&bad[i],4);
+            if (cache_expand() || store.old.pbData!=saved.pbData || store.old.cbData!=saved.cbData) return 5;
+        }
+        memcpy(saved.pbData+1,&n,4);
+    }
+    if (!cache_expand() || store.old.cbData!=n || memcmp(store.old.pbData,raw,n)) return 6;
+    if (!cache_parse() || store.count!=1 || strcmp(store.rows[0].name,"a")) return 7;
+    store.count=0;
+    LocalFree(store.old.pbData);
+    store.old=(DATA_BLOB){0};
+    return 0;
+}
+
 int main(int argc,char **argv) {
     if (argc==2 && !strcmp(argv[1],"rows")) return rows();
     if (argc!=3) return 11;
@@ -55,6 +90,14 @@ int main(int argc,char **argv) {
     if (!strcmp(argv[1],"unknown"))
         return opened || store.next || z_cacheCommit() ? 12 : 0;
     if (!opened || !store.next) return 13;
+    if (!strcmp(argv[1],"snapshot")) {
+        int status=snapshot(4095,0);
+        if (status) return 20+status;
+        status=snapshot(4096,1);
+        if (status) return 30+status;
+        status=snapshot(CACHE_BYTES,1);
+        return status ? 40+status : 0;
+    }
     V a=cl_s("a"), b=cl_s("b"), k=cl_s("key"), v=cl_s("value");
     if (!strcmp(argv[1],"empty")) {
         z_cachePut(1,a,k,0);
