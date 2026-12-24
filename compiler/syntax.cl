@@ -225,16 +225,16 @@ unverified proc showEdges(list,json) uses [put,edge,quote] {
 
 // Shared expression graph. Nodes have up to eight ordered operand edges.
 buffer eTop[1];
-buffer op[32768];
-buffer val[32768];
-buffer loc[32768];
-buffer count[32768];
-buffer child[262144];
-buffer height[32768];
-buffer slot[32768];
-buffer target[32768];
+buffer op[65536];
+buffer val[65536];
+buffer loc[65536];
+buffer count[65536];
+buffer child[524288];
+buffer height[65536];
+buffer slot[65536];
+buffer target[65536];
 unverified proc make(k,v,at) uses [issue,nextIndex,eTop,op,val,loc,height] {
-    [nextIndex,eTop] var e = nextIndex(eTop[0],32768);
+    [nextIndex,eTop] var e = nextIndex(eTop[0],65536);
     [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
     [eTop,e] eTop[0] = e;
     [op,e,k] op[e] = k;

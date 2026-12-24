@@ -228,6 +228,95 @@ def check_value_arguments(procedures):
                 f"{name}: incorrect symbolic value arguments")
 
 
+ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput")
+
+
+def check_argument_layout(procedures):
+    """Verify prefix selection, decoding and the order of post-call array reads."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in ARGUMENT_PROCEDURES}
+    require(bodies.keys() == set(ARGUMENT_PROCEDURES), "missing entry procedure")
+    arity = at("arity", "f")
+    row = ["*", "s", 8]
+    declaration = ["var", "s", at("spec", "f")]
+    width = at("extent", ["+", 8192, "p"])
+    arg = at("env", call("argumentSlot", 0, "j"))
+
+    def offset(header, count):
+        return call("entryOffset", header, count, ["slice", "extent", ["+", 8192, row], 8])
+
+    def loop(index, end, *body):
+        return ["while", ["<", index, end], [*body, ["set", index, ["+", index, 1]]]]
+
+    def branch(condition, yes, no=None):
+        return ["if", condition, yes, no or []]
+
+    def action(name, *args):
+        return ["do", call(name, *args)]
+
+    def put(text):
+        return action("put", ["text", text])
+
+    def num(value):
+        return action("num", value)
+
+    slot = ["var", "p", ["+", row, "j"]]
+    cell_address = call("entryCell", "base", "width", "idx")
+    invalid = ["||", ["<", "x", at("lower", "p")], [">", "x", at("upper", "p")]]
+    reject = action("issue", at("fnLine", "f"), ["text", "argument-range"], at("parameter", "p"))
+    read = loop("idx", "width", ["var", "x", call("number", call("arg", ["+", "offset", "idx"]))],
+                branch(invalid, [reject]), ["var", "address", cell_address],
+                ["set", at("flowMemory", "address"), "x"])
+    load = branch("width", [["set", arg, "base"], ["var", "idx", 0], read,
+                            ["set", "base", call("entryEnd", "base", "width")]],
+                  [["set", arg, call("number", call("arg", "offset"))]])
+    output = loop("idx", "width", ["var", "current", cell_address], put(" "), num(at("flowMemory", "current")))
+    updates = branch(at("updateCount", "p"), [["set", "base", arg], ["var", "width", width],
+                                              ["var", "idx", 0], output])
+    require(bodies["runPure"] == [
+        declaration, branch(["!=", "argc", offset(4, arity)], [["return", 2]]),
+        ["var", "j", 0], ["var", "base", 524288],
+        loop("j", arity, slot, ["var", "width", width], ["var", "offset", offset(4, "j")], load),
+        ["set", at("steps"), 0], num(call("invoke", "f")), ["set", "j", 0],
+        loop("j", arity, slot, updates), ["return", call("put", ["text", "\n"])]],
+        "runPure: incorrect argument layout")
+
+    # Both argv references must use the same index. All three variable
+    # references must address the same scalar or array element.
+    value = [num("i"), branch("width", [put("[j]")])]
+    index = [num("offset"), branch("width", [put("+j")])]
+    require(bodies["emitInput"] == [
+        ["var", "width", width], put("    long long v"), num("i"),
+        branch("width", [put("["), num("width"), put("];\n    for(int j=0; j<"), num("width"),
+                         put("; ++j) {\n")], [put(";\n")]),
+        put("    errno=0;\n    v"), *value, put("=strtoll(argv["), *index,
+        put("],&end,10);\n    if (errno || end==argv["), *index, put("] || *end || v"), *value,
+        put("<"), action("emitLiteral", at("lower", "p")), put(" || v"), *value,
+        put(">"), action("emitLiteral", at("upper", "p")), put(") return 2;\n"),
+        branch("width", [put("    }\n")]), ["return", 0]], "emitInput: incorrect argument decoding")
+
+    reset = ["set", "i", 0]
+    pre = at("pre", "s")
+    show = branch(at("updateCount", "p"), [
+        put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
+        put("[j])<0) return 2;\n")])
+    write_back = [put(');\n    if (printf("%lld",result)<0) return 2;\n'), reset,
+                  loop("i", arity, ["var", "p", ["+", row, "i"]], show),
+                  ["return", call("put", ["text", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n"])]]
+    require(bodies["emitPure"][3:] == [
+        declaration, put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
+        put(") return 2;\n"), branch(arity, [put("    char *end;\n")]), reset,
+        loop("i", arity, action("emitInput", "i", ["+", row, "i"], offset(1, "i"))),
+        branch(pre, [put("    if (!("), action("showExpr", pre, 2), put(")) return 2;\n")]),
+        ["var", "writes", at("writeCount", "s")],
+        action("put", ["?:", "writes", ["text", "    long long result = f_"],
+                       ["text", '    return printf("%lld\\n",f_']]),
+        action("put", at("fnName", "f")), put("("), reset,
+        loop("i", arity, branch("i", [put(",")]), put("v"), num("i")), branch("writes", write_back),
+        ["return", call("put", ["text", "))<0 || fflush(stdout) ? 2 : 0;\n}\n"])]],
+        "emitPure: incorrect argument layout")
+
+
 def check_frame_access(procedures):
     """Bind each concrete access to its frame, parameter or local declaration."""
     from prove_runtime import require
@@ -471,9 +560,9 @@ def check_contract_import(procedures):
         return ["!=", at("op", arm), ["text", op]]
 
     left, right = at("slot", "l"), at("slot", "r")
-    scratch = "pendingArms"
-    expand = [stop([">=", "amount", 8]), ["set", at(scratch, "pos"), "l"],
-              ["set", at(scratch, "amount"), "r"], advance("amount")]
+    nodes, scratch = "pendingNodes", "pendingArms"
+    expand = [stop([">=", "amount", 8]), ["set", at(nodes, "pos"), "l"],
+              ["set", at(nodes, "amount"), "r"], advance("amount")]
     leaf = [stop(["||", ["||", wrong_op("arm", "=="), wrong_op("l", "id")], wrong_op("r", "id")]),
             stop(["||", [">", left, 39], [">", right, 39]]),
             ["if", ["<", "resultSlot", 0], [["set", "resultSlot", call("max", left, right)]], []],
@@ -482,12 +571,12 @@ def check_contract_import(procedures):
             ["if", [">=", "frame", 0], [["set", "inputId", row("parameterId")], stop(["<", "inputId", 33])], []],
             ["set", at(scratch, "pos"), "inputId"], advance("pos")]
     arm = ["*", "arm", 8]
-    scan = [["var", "arm", at(scratch, "pos")], ["var", "l", at("child", arm)],
+    scan = [["var", "arm", at(nodes, "pos")], ["var", "l", at("child", arm)],
             ["var", "r", at("child", ["+", arm, 1])],
             ["if", ["==", at("op", "arm"), ["text", "||"]], expand, leaf]]
     target = at("choiceTarget", 0)
     require(operations(bodies["collectChoices"]) == [
-        ["set", at(scratch, 0), "x"], ["set", at(scratch, 1), "y"], ["var", "amount", 2], ["var", "pos", 0],
+        ["set", at(nodes, 0), "x"], ["set", at(nodes, 1), "y"], ["var", "amount", 2], ["var", "pos", 0],
         ["while", ["<", "pos", "amount"], scan],
         ["if", [">=", "frame", 0], [["set", target, row("resultSlot")]], []], ["return", "amount"]],
         "misbound contract alternatives")
@@ -1190,6 +1279,7 @@ def audit_compiler(clc):
         procedures = json.loads(graph)["procedures"]
         check_dispatch_tables(procedures)
         check_frame_access(procedures)
+        check_argument_layout(procedures)
         check_contract_import(procedures)
         check_trace_storage(procedures)
         check_value_arguments(procedures)
@@ -1199,7 +1289,7 @@ def audit_compiler(clc):
         check_equation_projection(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage, "
+    print("Checked compiler dispatch, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses and equation projections.")
 
 

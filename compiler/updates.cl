@@ -98,7 +98,7 @@ unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentNam
 // statement. Its arguments are pure and are all read before the writes.
 buffer writeRoot[1];
 buffer loopDepth[1];
-buffer writeSite[32768];
+buffer writeSite[65536];
 buffer callWrite[65536];
 unverified proc requireWrite(e) uses [target,accessState,slot,updateCount,writeAccess,loopDepth,issue,loc,val] {
     [target,e] var d = target[e];

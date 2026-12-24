@@ -439,6 +439,10 @@ reject("${broken}" "postcondition|proof-required")
 string(REPLACE "[baseFrame,position] = baseFrame + position;"
                "[baseFrame,position] = baseFrame + (position == 63 ? 0 : position);" broken "${original}")
 reject("${broken}" "proof-required.*FrameSlot")
+string(REPLACE "width == 0 ? 1 : width;" "width == 0 ? 2 : width;" broken "${original}")
+reject("${broken}" "postcondition.*InputWidth")
+string(REPLACE "inputWidth(widths[7])" "inputWidth(widths[6])" broken "${original}")
+reject("${broken}" "proof-required.*EntryOffset")
 string(REPLACE "[frameSlot,baseFrame,position] = frameSlot(baseFrame,position);"
                "[frameSlot,baseFrame,position] = frameSlot(baseFrame,7 - position);" broken "${original}")
 reject("${broken}" "proof-required.*ArgumentSlot")

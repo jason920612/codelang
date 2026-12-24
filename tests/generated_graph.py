@@ -8,7 +8,8 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index, check_entry_witness,
+from audit_native import (BUILTINS, check_argument_layout, check_contract_import, check_dispatch_tables,
+                          check_edge_index, check_entry_witness,
                           check_equation_projection, check_frame_access, check_term_evidence,
                           check_trace_storage, check_value_arguments, graph_statements, refs, value_comparison)
 import translation
@@ -1484,10 +1485,14 @@ def check(source, graph, effects):
             "C buffers differ from declarations")
     require(len(buffers) == len(effects["buffers"]) and buffers == dict(effects["buffers"]),
             "C buffers differ from effects")
+    for name in ("op", "val", "loc", "count", "height", "slot", "target", "evalValue", "parentEdge", "writeSite"):
+        require(buffers.get(name) == 65536, name + ": incomplete expression storage")
+    require(buffers.get("child") == 8 * 65536, "incomplete operand storage")
     specs, access = tables(graph, effects)
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph["procedures"])
     check_frame_access(graph["procedures"])
+    check_argument_layout(graph["procedures"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"])
     check_value_arguments(graph["procedures"])
@@ -1573,6 +1578,14 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_edge_index(changed), name + ": incorrect dependency list")
+        for name, needle, replacement in [
+            ("runPure", ["+", "offset", "idx"], "offset"),
+            ("runPure", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
+            ("emitPure", ["at", "writeCount", "s"], ["at", "writeCount", "f"]),
+            ("emitInput", ["at", "lower", "p"], ["at", "upper", "p"]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_argument_layout(changed), name + ": invalid argument selection")
         pre = ["at", "pre", "s"]
         evaluated = ["call", "evaluateGuard", pre]
         accepted = ["at", "evalValue", pre]
@@ -1672,7 +1685,7 @@ def check(source, graph, effects):
             rejects(lambda: check_contract_import(changed), "importBounds: incorrect affine " + change)
         changed = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in changed if p["proc"] == "collectChoices")
-        arm = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "pendingArms", "amount"]])
+        arm = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "pendingNodes", "amount"]])
         arm[3] = "l"
         rejects(lambda: check_contract_import(changed), "collectChoices: duplicated first alternative")
         changed = json.loads(json.dumps(graph["procedures"]))

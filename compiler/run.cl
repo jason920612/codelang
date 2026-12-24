@@ -1,6 +1,6 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
-buffer evalValue[32768];
+buffer evalValue[65536];
 unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
@@ -35,31 +35,29 @@ unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,le
     [k] if (k=="&&" || k=="||") { [y] return y!=0; }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
-unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,argumentCount,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,flowMemory,steps,num,invoke,put,updateCount] {
+unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,flowMemory,steps,num,invoke,put,updateCount] {
     [spec,f] var s = spec[f];
-    [argc,argumentCount,s] if (argc!=argumentCount(s)+4) { [] return 2; }
+    [argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[8192+s*8,8])) { [] return 2; }
     [] var j = 0;
-    [] var offset = 4;
     // Entry arrays occupy the region after all 512 local frames.
     [] var base = 524288;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
         [extent,p] var width = extent[8192+p];
+        [entryOffset,j,extent,s] var offset = entryOffset(4,j,extent[8192+s*8,8]);
         [width] if (width) {
             [env,argumentSlot,j,base] env[argumentSlot(0,j)] = base;
             [] var idx = 0;
             [idx,width] while (idx<width) {
-                [number,arg,offset] var x = number(arg(offset));
+                [number,arg,offset,idx] var x = number(arg(offset+idx));
                 [x,lower,p,upper] if (x<lower[p] || x>upper[p]) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]); }
                 [entryCell,base,width,idx] var address = entryCell(base,width,idx);
                 [flowMemory,address,x] flowMemory[address] = x;
                 [idx] idx = idx+1;
-                [offset] offset = offset+1;
             }
             [entryEnd,base,width] base = entryEnd(base,width);
         } else {
             [env,argumentSlot,j,number,arg,offset] env[argumentSlot(0,j)] = number(arg(offset));
-            [offset] offset = offset+1;
         }
         [j] j = j+1;
     }
@@ -178,7 +176,7 @@ unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLi
     [rhs,stepId,f] return rhs[stepId[f]];
 }
 
-buffer parentEdge[32768];
+buffer parentEdge[65536];
 unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,enterNode,parentEdge,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
     [] var j = 1;
     [j,pureCount] while (j<=pureCount[0]) {

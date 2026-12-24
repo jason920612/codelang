@@ -122,7 +122,7 @@ proc choiceRange implements ChoiceRange {
     [factKind,first,last] return factKind != 2 || first == last ? 1 : 0;
 }
 
-intent SameChoice(savedNode: 1..32767, nextNode: 1..32767, savedKind: 0..3, nextKind: 0..3,
+intent SameChoice(savedNode: 1..65535, nextNode: 1..65535, savedKind: 0..3, nextKind: 0..3,
                   savedLo: -1..7, nextLo: -1..7, savedHi: -1..7, nextHi: -1..7) -> 0..1 {
     uses [];
     ensures result == (savedNode == nextNode && savedKind == nextKind &&
@@ -210,8 +210,8 @@ proc viewAddress implements ViewAddress {
 
 // A proof choice and its replay metadata must refer to the same slot.
 // An inconsistent interval leaves all four arrays unchanged.
-intent StartChoice(choices[33]: -1..7, nodes[33]: 0..32767, starts[33]: -1..7, ends[33]: -1..7,
-                   position: 1..32, expressionId: 1..32767, first: -1..7, last: -1..7) -> 0..1 {
+intent StartChoice(choices[33]: -1..7, nodes[33]: 0..65535, starts[33]: -1..7, ends[33]: -1..7,
+                   position: 1..32, expressionId: 1..65535, first: -1..7, last: -1..7) -> 0..1 {
     uses [];
     updates choices[position] = (first <= last ? first : choices[position]);
     updates nodes[position] = (first <= last ? expressionId : nodes[position]);
@@ -262,13 +262,13 @@ proc moveCoordinate implements MoveCoordinate {
 
 // A concrete candidate has just one source expression per physical cell.
 // Re-reading an alias must preserve the established source, not replace it.
-intent ClaimCell(sources[1024]: 0..32767, address: 0..1023, expressionId: 1..32767) -> 1..32767 {
+intent ClaimCell(sources[1024]: 0..65535, address: 0..1023, expressionId: 1..65535) -> 1..65535 {
     uses [];
     updates sources[address] = (sources[address] == 0 ? expressionId : sources[address]);
     ensures result == (sources[address] == 0 ? expressionId : sources[address]);
 }
 proc claimCell implements ClaimCell {
-    [sources,address] var selected: 0..32767 = sources[address];
+    [sources,address] var selected: 0..65535 = sources[address];
     [selected] if (selected == 0) { [expressionId] selected = expressionId; }
     [sources,address,selected] sources[address] = selected;
     [selected] return selected;

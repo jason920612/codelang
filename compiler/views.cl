@@ -243,13 +243,3 @@ unverified proc compareReads(a,b,k,at,e) uses [choiceCount,groupRow,groupOffset,
     }
     [answer] return answer;
 }
-unverified proc argumentCount(s) uses [inputs,extent] {
-    [] var j = 0;
-    [] var n = 0;
-    [j,inputs,s] while (j<inputs[s]) {
-        [extent,s,j] var width = extent[8192+s*8+j];
-        [n,width] n = n+(width ? width : 1);
-        [j] j = j+1;
-    }
-    [n] return n;
-}

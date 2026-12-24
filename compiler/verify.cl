@@ -228,26 +228,28 @@ unverified proc arbitrary(a,b) uses [smallBox,interval,axes,opaque,delta] {
     }
     [v] return v;
 }
-// The prefix holds bound input identities and the suffix holds pending
-// clauses. Accept only a disjunction of scalar identifier equalities.
+// Keep pending expressions separate from bound input identities. Even
+// after a failed scan the full row slice must fit the symbolic domain.
+// Accept only a disjunction of scalar identifier equalities.
 // A known target is mandatory for importing a guarantee. A query may
 // infer its target from its first equality but must use it throughout.
 // A negative frame collects parameter positions before verification.
 // This walk never evaluates an expression or reads an array cell.
 buffer choiceTarget[1];
-unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingArms,child,op,choiceInput,slot,max,identity,env,choiceTarget] {
-    [pendingArms,x] pendingArms[0] = x;
-    [pendingArms,y] pendingArms[1] = y;
+buffer pendingNodes[8];
+unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingArms,child,op,choiceInput,slot,max,identity,env,choiceTarget] {
+    [pendingNodes,x] pendingNodes[0] = x;
+    [pendingNodes,y] pendingNodes[1] = y;
     [] var amount = 2;
     [] var pos = 0;
     [pos,amount] while (pos<amount) {
-        [pendingArms,pos] var arm = pendingArms[pos];
+        [pendingNodes,pos] var arm = pendingNodes[pos];
         [child,arm] var l = child[arm*8];
         [child,arm] var r = child[arm*8+1];
         [op,arm] if (op[arm]=="||") {
             [amount] if (amount>=8) { [] return 0; }
-            [pendingArms,pos,l] pendingArms[pos] = l;
-            [pendingArms,amount,r] pendingArms[amount] = r;
+            [pendingNodes,pos,l] pendingNodes[pos] = l;
+            [pendingNodes,amount,r] pendingNodes[amount] = r;
             [amount] amount = amount+1;
         } else {
             [op,arm,l,r] if (op[arm]!="==" || op[l]!="id" || op[r]!="id") { [] return 0; }

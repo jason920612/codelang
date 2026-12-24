@@ -1065,6 +1065,32 @@ proc pass implements Pass { [n] var a[n @Slot]: 0..100 @Item = 0; [pick,a] retur
     invoke(clc, "check", src, error="array-length")
 
 
+def check_entry_arguments():
+    # Eight parameters consume twelve arguments. Give each position
+    # its own hexadecimal digit so even a permutation changes the result.
+    src, exe = work / "packed.cl", work / "packed.exe"
+    packed = "0"
+    for digit in "a[0] a[1] b c[0] c[1] c[2] d e f g[0] h[0] h[1]".split():
+        packed = f"({packed}*16+{digit})"
+    src.write_text(f"""intent Pack<i64>(a[2]:0..15, b:0..15, c[3]:0..15, d:0..15,
+    e:0..15, f:0..15, g[1]:0..15, h[2]:0..15) -> 0..{2**48-1} {{
+    uses []; ensures result == {packed};
+}}
+fn pack implements Pack {{ return [a,b,c,d,e,f,g,h] = {packed}; }}
+""")
+    (work / "packed.c").write_bytes(invoke(clc, "emit-c", src, "pack", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "packed.c", "/Fepacked.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "packed.c", "-o", "packed.exe")
+    args = list(map(str, range(1, 13)))
+    for command, flags in [([clc, "run", src, "pack"], ["--strict"]), ([exe], [])]:
+        assert int(invoke(*command, *args, *flags)) == 0x123456789ABC
+        for invalid in (args[:-1], args + ["13"]):
+            p = subprocess.run([*command, *invalid, *flags], cwd=work, capture_output=True, timeout=10)
+            assert p.returncode == 2 and not p.stdout, p
+
+
 def check_slices():
     src, graph = work / "slices.cl", work / "slices.json"
     # The two views overlap in exactly one cell. The second offset is
@@ -2375,6 +2401,50 @@ def check_dependency_lists():
     invoke(clc, "check", src)
 
 
+def check_expression_capacity():
+    src, graph = work / "expressions.cl", work / "expressions.json"
+
+    # A balanced sum of n zeros has 2*n-1 nodes. Adding x and the
+    # postcondition brings each identity to 2*n+4, well below the
+    # per-path proof limit even when all eight share one syntax table.
+    def zeros(n):
+        if n == 1:
+            return "0"
+        return f"({zeros(n//2)}+{zeros(n-n//2)})"
+
+    # 7*8192 + 8182 + 9 = 65535. The final addition is allocated last
+    # in source order. Its right child calls another high-index tree.
+    trees = [zeros(4094)] * 7 + [zeros(4089)]
+    program = "".join(
+        f"intent I{i}(x:0..10) -> 0..10 {{ uses []; ensures result == x; }}\n"
+        f"fn f{i} implements I{i} {{ return [x] = x+{tree}; }}\n"
+        for i, tree in enumerate(trees)
+    ) + """intent Last(x:0..10) -> 0..20 { uses [I7]; ensures result == x+x; }
+fn last implements Last { return [x,f7] = x + f7(x); }
+"""
+    src.write_text(program)
+    assert b"VERIFIED last implements Last" in invoke(clc, "check", src, "--strict")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for path in (src, graph):
+        assert int(invoke(clc, "run", path, "last", "7", "--strict")) == 14
+
+    # A single unary negation adds one node without changing the result.
+    src.write_text(program.replace("x + f7(x)", "x - -f7(x)"))
+    invoke(clc, "check", src, "--strict", error="limit expressions")
+
+    # An abandoned three-arm query must not leave a large expression ID
+    # among the symbolic rows consumed by the next two-arm query.
+    src.write_text(program.split("intent I5(")[0] + """
+intent Probe(x:0..1, y:0..1, z:0..1) -> 0..1 {
+    uses [];
+    requires (x>=0 || y>=0 || z>=0) && (z==x || z==y);
+    ensures result==z;
+}
+fn probe implements Probe { return [z] = z; }
+""")
+    assert int(invoke(clc, "run", src, "probe", "0", "1", "1", "--strict")) == 1
+
+
 def check_tables():
     def forward(i, target):
         return (f"intent I{i}(v: 0..1) -> 0..1 {{ uses [I{target}]; ensures result == v; }} "
@@ -3075,6 +3145,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_contract_orders()
     check_candidate_sets()
     check_views()
+    check_entry_arguments()
     check_slices()
     check_disjoint_slices()
     check_array_preconditions()
@@ -3089,5 +3160,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check_dimensions()
     check_name_binding()
     check_dependency_lists()
+    check_expression_capacity()
     check_tables()
     check_depth_and_roundtrip()

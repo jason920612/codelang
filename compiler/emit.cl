@@ -182,20 +182,21 @@ unverified proc showC(f,concurrent) uses [updateCount,extent,spec,emitWaves,body
     }
     [put] put("    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
 }
-unverified proc emitPure(f) uses [writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,argumentCount,emitInput,pre,showExpr,fnName] {
+unverified proc emitPure(f) uses [writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [emitUnit,schedule,i] emitUnit(schedule[i]);
         [i] i = i+1;
     }
-    [put] put("int main(int argc,char **argv) {\n    if (argc!="); [num,argumentCount,spec,f] num(argumentCount(spec[f])+1); [put] put(") return 2;\n");
-    [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
     [spec,f] var s = spec[f];
-    [] var offset = 1;
+    [put] put("int main(int argc,char **argv) {\n    if (argc!=");
+    [num,entryOffset,arity,f,extent,s] num(entryOffset(1,arity[f],extent[8192+s*8,8]));
+    [put] put(") return 2;\n");
+    [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
-        [emitInput,i,s,offset] offset = emitInput(i,s*8+i,offset);
+        [emitInput,i,s,entryOffset,extent] emitInput(i,s*8+i,entryOffset(1,i,extent[8192+s*8,8]));
         [i] i = i+1;
     }
     [pre,s] if (pre[s]) { [put] put("    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return 2;\n"); }
@@ -294,5 +295,5 @@ unverified proc emitInput(i,p,offset) uses [extent,put,num,lower,upper,emitLiter
     [width] if (width) { [put] put("[j]"); }
     [put] put(">"); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") return 2;\n");
     [width] if (width) { [put] put("    }\n"); }
-    [offset,width] return offset+(width ? width : 1);
+    [] return 0;
 }

@@ -157,7 +157,7 @@ proc guardExcludesZero implements GuardExcludesZero {
 // A negative answer proves uniqueness but supplies no expression to a
 // caller. Only positive indices name a term in the contract. The two
 // sides of && must both hold, so either one may determine the result.
-intent Conjoined(left: -1..32767, right: -1..32767) -> -1..32767 {
+intent Conjoined(left: -1..65535, right: -1..65535) -> -1..65535 {
     uses [];
     ensures result == (left > 0 ? left : right > 0 ? right : left == -1 || right == -1 ? -1 : 0);
 }
@@ -170,7 +170,7 @@ proc conjoined implements Conjoined {
 // Map a callee's proof result to the information visible to its caller.
 // -1 permits only the checked result range. Zero permits unconditional
 // guarantees. A positive row is a proven expression on the entry state.
-intent CallEvidence(skipped: 0..1, solved: -1..32767) -> -1..32767 {
+intent CallEvidence(skipped: 0..1, solved: -1..65535) -> -1..65535 {
     uses [];
     ensures result == (skipped == 1 ? -1 : solved > 0 ? solved : 0);
 }
@@ -364,9 +364,9 @@ proc squareSide implements SquareSide {
 // Only a literal equality of result with the entire opposite operand
 // can use the by-definition shortcut. A nested solution still requires
 // the original arithmetic checks. A non-identifier has slot -1.
-intent DirectPost(left: 1..32767, right: 1..32767,
+intent DirectPost(left: 1..65535, right: 1..65535,
                   leftSlot: -1..63, rightSlot: -1..63, ret: 0..63,
-                  solved: -1..32767) -> 0..1 {
+                  solved: -1..65535) -> 0..1 {
     uses [];
     ensures result == (leftSlot == ret && right == solved ||
                        rightSlot == ret && left == solved ? 1 : 0);
