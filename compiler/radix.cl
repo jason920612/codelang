@@ -84,3 +84,81 @@ proc recordRead implements RecordRead {
     [position] return position + 1;
 }
 
+// Keep the division itself for recomposition. Only digit extraction may
+// look through it to a strictly older owner of exactly the same value.
+// No search, chain of rewrites or additional table is needed.
+intent DigitForm(direct: 33..32767, owner: 33..32767, directId: 33..32767,
+                 ownerId: 33..32767, divided: 0..1) -> 33..32767 {
+    uses [];
+    ensures result == (divided == 1 && owner < direct && directId == owner &&
+                       ownerId == owner ? owner : direct) && result <= direct;
+}
+proc digitForm implements DigitForm {
+    [divided,owner,direct,directId,ownerId] if (divided == 0 || owner >= direct ||
+        directId != owner || ownerId != owner) { [direct] return direct; }
+    [owner] return owner;
+}
+
+// The caller proves which operand equals the divisor. Either order is
+// allowed in a product. A zero result means no cancellation is justified.
+intent RemainingFactor(leftId: 33..32767, rightId: 33..32767,
+                       rightMatches: 0..1, leftMatches: 0..1) -> 0..32767 {
+    uses [];
+    ensures result == (rightMatches == 1 ? leftId : leftMatches == 1 ? rightId : 0);
+}
+proc remainingFactor implements RemainingFactor {
+    [rightMatches] if (rightMatches == 1) { [leftId] return leftId; }
+    [leftMatches,rightId] return leftMatches == 0 ? 0 : rightId;
+}
+
+// A matched quotient times its own divisor is the whole part. Unlike
+// ordinary multiplication, the selected row denotes the quotient itself.
+intent QuotientPair(leftId: 33..32767, rightId: 33..32767, leftQuotient: 0..1,
+                    rightQuotient: 0..1, leftMatches: 0..1, rightMatches: 0..1) -> 0..32767 {
+    uses [];
+    ensures result == (leftQuotient == 1 && leftMatches == 1 ? leftId :
+                       rightQuotient == 1 && rightMatches == 1 ? rightId : 0);
+}
+proc quotientPair implements QuotientPair {
+    [leftQuotient,leftMatches] if (leftQuotient == 1 && leftMatches == 1) { [leftId] return leftId; }
+    [rightQuotient,rightMatches,rightId] return rightQuotient == 0 || rightMatches == 0 ? 0 : rightId;
+}
+
+// After checking the actual division, (x - x%d) / d has the same
+// quotient as x / d, and (x - x%d) % d is zero. Only use an earlier
+// dividend with a matching divisor. Zero denotes the exact remainder.
+intent DivisionSource(current: 33..32767, original: -1024..32767, whole: 0..1,
+                      sameDivisor: 0..1, modulo: 0..1) -> 0..32767 {
+    uses [];
+    ensures result == (whole == 1 && sameDivisor == 1 && original >= 33 && original < current ?
+                       (modulo == 1 ? 0 : original) : current) && result <= current;
+}
+proc divisionSource implements DivisionSource {
+    [whole,sameDivisor,original,current] if (whole == 0 || sameDivisor == 0 ||
+        original < 33 || original >= current) { [current] return current; }
+    [modulo,original] return modulo == 0 ? original : 0;
+}
+
+// Cancel one operand of an already checked sum or difference. Order
+// matters for subtraction. In particular z-(a-b) recovers b only for
+// z==a. There is no cancellation rule for z-(a+b) or (a-b)-z.
+intent ReverseSum(firstId: 33..32767, secondId: 33..32767, innerAdd: 0..1,
+                  outerAdd: 0..1, reversed: 0..1, matchFirst: 0..1, matchSecond: 0..1) -> 0..32767 {
+    uses [];
+    ensures result == (innerAdd == 1 ?
+        (outerAdd == 1 || reversed == 1 ? 0 : matchSecond == 1 ? firstId : matchFirst == 1 ? secondId : 0) :
+        outerAdd == 1 ? (matchSecond == 1 ? firstId : 0) :
+        reversed == 1 && matchFirst == 1 ? secondId : 0);
+}
+proc reverseSum implements ReverseSum {
+    [innerAdd] if (innerAdd == 1) {
+        [reversed,outerAdd] if (reversed == 1 || outerAdd == 1) { [] return 0; }
+        [matchSecond] if (matchSecond == 1) { [firstId] return firstId; }
+        [matchFirst,secondId] return matchFirst == 0 ? 0 : secondId;
+    }
+    [outerAdd] if (outerAdd == 0) {
+        [reversed,matchFirst,secondId] return reversed == 0 || matchFirst == 0 ? 0 : secondId;
+    }
+    [matchSecond,firstId] return matchSecond == 0 ? 0 : firstId;
+}
+

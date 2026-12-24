@@ -1666,8 +1666,9 @@ def check(source, graph, effects):
             rejects(lambda: check_literal_layout(changed), name + ": invalid literal storage")
         for name, needle, replacement in [
             ("lex", [">=", "n", 1048575], [">", "n", 1048575]),
-            ("lex", ["call", "tokenHeader", "lineNo", "category"], ["call", "tokenHeader", "lineNo", 0]),
-            ("lex", ["call", "tokenHeader", "lineNo", 0], ["call", "tokenHeader", "lineNo", 3]),
+            ("lex", ["call", "encodeToken", "lineNo", "category", "spelling"],
+             ["call", "encodeToken", "lineNo", 0, "spelling"]),
+            ("lex", ["call", "encodeToken", "lineNo", 0, 0], ["call", "encodeToken", "lineNo", 3, 0]),
             ("peek", ["text", "$string"], ["text", ""]),
             ("pop", ["+", "i", 1], "i"),
             ("readPure", ["+", ["at", "cursor", 0], 1], ["at", "cursor", 0]),
@@ -1756,8 +1757,6 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("add", ["at", "identity", "b"], ["at", "identity", "a"]),
             ("distinctIndices", value_comparison("b", "y"), value_comparison("b", "x")),
-            ("rejoinParts", value_comparison("a", ["at", "formA", "other"]),
-             value_comparison("a", ["at", "formB", "other"])),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
@@ -1775,8 +1774,35 @@ def check(source, graph, effects):
             ("sameTermOperand", ["at", "proofStart", 0], 0),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
+            ("rejoinParts", ["call", "sameTermOperand", "a", ["at", "formA", "other"]],
+             ["call", "sameTermOperand", "a", ["at", "formB", "other"]]),
+            ("rejoinParts", ["call", "sameTermOperand", "second", "outside"],
+             ["call", "sameTermOperand", "first", "outside"]),
+            ("rejoinParts", ["?:", "side", "a", "b"], ["?:", "side", "b", "a"]),
+            ("rejoinParts", ["call", "sameTermOperand", ["at", "formB", "pair"], ["at", "formB", "other"]], 1),
+            ("divide", ["==", "safety", -2], ["==", "safety", -1]),
+            ("divide", ["call", "excludesZero", ["at", "lo", "y"], ["at", "hi", "y"]], 1),
+            ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
+            ("symbolic", ["call", "sameTermOperand", ["at", "formB", "leftForm"], "y"], 1),
+            ("symbolic", ["call", "sameTermOperand", ["at", "formB", "source"], "y"], 1),
+            ("symbolic", ["call", "clone", ["at", "formB", "inner"]], ["call", "clone", ["at", "formA", "inner"]]),
+            ("symbolic", ["call", "checked", "joined", "at"], "joined"),
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow"],
              ["call", "sameTermOperand", "product", "product"]),
+            ("unpackDigit", ["at", "identity", "direct"], ["at", "identity", "owner"]),
+            ("unpackDigit", ["at", "identity", "valueId"], ["at", "identity", "savedForm"]),
+            ("unpackDigit", ["==", ["at", "formKind", "savedForm"], ["text", "%"]],
+             ["==", ["at", "formKind", "direct"], ["text", "%"]]),
+            ("unpackDigit", ["call", "sameTermOperand", "a", "y"], ["call", "sameTermOperand", "a", "x"]),
+            ("unpackDigit", ["at", "hi", "digitRow"], ["at", "lo", "digitRow"]),
+            ("unpackDigit", ["call", "remainderBound", ["at", "hi", "y"]],
+             ["call", "remainderBound", ["at", "lo", "y"]]),
+            ("unpackDigit", ["call", "clone", "otherFactor"], ["call", "clone", "digitRow"]),
+            ("unpackDigit", ["call", "add", ["call", "constVal", 0], "r", -1, "at"],
+             ["call", "add", ["call", "constVal", 0], "r", 1, "at"]),
+            ("unpackDigit", ["?:", ["==", "k", ["text", "+"]], 2, 1],
+             ["?:", ["==", "k", ["text", "-"]], 2, 1]),
+            ("unpackDigit", ["-", "attempts", 1], ["-", "attempts", 0]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")

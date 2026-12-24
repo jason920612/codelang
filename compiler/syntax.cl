@@ -13,7 +13,7 @@ unverified proc issue(at,code,detail) uses [diagnostics,diagnosticError,warn,fil
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
-unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,packToken,tokenHeader,decode,part,alpha,digit] {
+unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,alpha,digit] {
     [] var i = 0;
     [] var lineIndex = 1;
     [sourcePosition,file,lineIndex] var lineNo = sourcePosition(file,lineIndex);
@@ -63,12 +63,12 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,p
                     }
                     [part,src,a,i] spelling = part(src,a,i-a);
                 }
-                [tokens,n,packToken,tokenHeader,lineNo,category,spelling] tokens[n] = packToken(tokenHeader(lineNo,category),spelling);
+                [tokens,n,encodeToken,lineNo,category,spelling] tokens[n] = encodeToken(lineNo,category,spelling);
                 [n] n = n+1;
             }
         }
     }
-    [tokens,n,packToken,tokenHeader,lineNo] tokens[n] = packToken(tokenHeader(lineNo,0),0);
+    [tokens,n,encodeToken,lineNo] tokens[n] = encodeToken(lineNo,0,0);
     [n] return n;
 }
 unverified proc row() uses [tokenPosition,tokens,cursor] { [tokenPosition,tokens,cursor] return tokenPosition(tokens[cursor[0]]); }

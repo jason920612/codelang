@@ -566,22 +566,15 @@ buffer formKind[32768];
 buffer formA[32768];
 buffer formB[32768];
 
-// For (x / y) * y, return the operation containing the matching pair.
-// Either order of multiplication is legal. The divisor must be the
-// very same symbolic value, not merely one with similar bounds.
-unverified proc quotientPair(a,b) uses [formRow,formKind,equalValue,identity,lo,hi,formB] {
-    [formRow,a] var left = formRow[a];
-    [formKind,left,equalValue,identity,lo,hi,formB,b] if (formKind[left]=="/" && equalValue(identity[formB[left]],identity[b],lo[formB[left]],hi[formB[left]],lo[b],hi[b])) { [left] return left; }
-    [formRow,b] var right = formRow[b];
-    [formKind,right,equalValue,identity,lo,hi,formB,a] if (formKind[right]=="/" && equalValue(identity[formB[right]],identity[a],lo[formB[right]],hi[formB[right]],lo[a],hi[a])) { [right] return right; }
-    [] return 0;
-}
-
-// Recover a factor or a residual from a checked product with an optional
-// signed offset. Do not infer a match from the expression's spelling:
-// a variable may have been assigned a different value since the product.
-unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,equalValue,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision] {
-    [formRow,x] var root = formRow[x];
+// Recover a factor or residual from a checked product. A successful
+// division can return a clone of an earlier operand. Its original form
+// remains available by identity for the next digit, independently of the
+// direct quotient or remainder relation needed for recomposition.
+unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision,remainingFactor] {
+    [formRow,x] var direct = formRow[x];
+    [identity,x] var owner = identity[x];
+    [digitForm,direct,owner,identity,formKind] var root = digitForm(direct,owner,identity[direct],identity[owner],
+        formKind[direct]=="/" || formKind[direct]=="%");
     [formKind,root] var k = formKind[root];
     [k] if (k!="*" && k!="+" && k!="-") { [] return 0; }
     [k,x,formA,root] var product = k=="*" ? x : formA[root];
@@ -596,11 +589,16 @@ unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,eq
     }
     [k] var attempts = k=="+" ? 2 : 1;
     [attempts] while (attempts) {
-        [formRow,product] var pair = formRow[product];
+        [formRow,product] var savedForm = formRow[product];
+        [identity,product] var valueId = identity[product];
+        [digitForm,savedForm,valueId,identity,formKind] var pair = digitForm(savedForm,valueId,identity[savedForm],identity[valueId],
+            formKind[savedForm]=="/" || formKind[savedForm]=="%");
         [formKind,pair] if (formKind[pair]=="*") {
             [formA,pair] var a = formA[pair];
             [formB,pair] var b = formB[pair];
-            [equalValue,identity,lo,hi,b,y,a] var otherFactor = equalValue(identity[b],identity[y],lo[b],hi[b],lo[y],hi[y]) ? a : equalValue(identity[a],identity[y],lo[a],hi[a],lo[y],hi[y]) ? b : 0;
+            [sameTermOperand,b,y] var rightMatches = sameTermOperand(b,y);
+            [remainingFactor,a,b,rightMatches,sameTermOperand,y] var otherFactor =
+                remainingFactor(a,b,rightMatches,!rightMatches && sameTermOperand(a,y));
             [otherFactor] if (otherFactor) {
                 [min,remainderBound,lo,y,hi] var limit = min(remainderBound(lo[y]),remainderBound(hi[y]));
                 [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
@@ -650,20 +648,37 @@ unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,
     [arithmeticTerm,v,residue,dividend,divisor] return arithmeticTerm(v,residue ? "%" : "whole",dividend,divisor);
 }
 
-// Subtraction recovers the complementary part. Reconstruct the dividend
-// by addition only if both parts use the same dividend and divisor.
-unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,equalValue,identity,lo,hi,refine,clone,multipleRange] {
+// Both operands have already been checked. Recover a saved operand
+// before forming independent extrema that might overflow. Addition
+// also rejoins a whole part and remainder of the very same division.
+unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTermOperand,refine,clone,multipleRange,reverseSum] {
     [formRow,a] var pair = formRow[a];
     [formRow,b] var other = formRow[b];
+    [] var side = 0;
+    [side] while (side<2) {
+        [side,other,pair] var inner = side ? other : pair;
+        [side,a,b] var outside = side ? a : b;
+        [formKind,inner] var sum = formKind[inner]=="+";
+        [sum,side,k,formKind,inner] if (sum ? !side && k=="-" :
+                (formKind[inner]=="-" || formKind[inner]=="neg") && (side || k=="+")) {
+            [formA,inner] var first = formA[inner];
+            [formB,inner] var second = formB[inner];
+            [sum,k,sameTermOperand,second,outside] var hitB = (sum || k=="+") && sameTermOperand(second,outside);
+            [hitB,k,sameTermOperand,first,outside] var hitA = !hitB && k=="-" && sameTermOperand(first,outside);
+            [reverseSum,first,second,sum,k,side,hitA,hitB] var recovered = reverseSum(first,second,sum,k=="+",side,hitA,hitB);
+            [recovered] if (recovered) { [refine,clone,recovered,at] return refine(clone(recovered),at); }
+        }
+        [side] side = side+1;
+    }
     [k] if (k=="-") {
-        [formKind,other,equalValue,identity,lo,hi,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && equalValue(identity[a],identity[formA[other]],lo[a],hi[a],lo[formA[other]],hi[formA[other]])) {
+        [formKind,other,sameTermOperand,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && sameTermOperand(a,formA[other])) {
             [multipleRange,other,a,b,at] return multipleRange(other,a,b,at);
         }
         [] return 0;
     }
     [formKind,pair] if (formKind[pair]=="%") { [other] pair = other; [formRow,a] other = formRow[a]; }
-    [formKind,pair,other,equalValue,identity,lo,hi,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
-            equalValue(identity[formA[pair]],identity[formA[other]],lo[formA[pair]],hi[formA[pair]],lo[formA[other]],hi[formA[other]]) && equalValue(identity[formB[pair]],identity[formB[other]],lo[formB[pair]],hi[formB[pair]],lo[formB[other]],hi[formB[other]])) {
+    [formKind,pair,other,sameTermOperand,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
+            sameTermOperand(formA[pair],formA[other]) && sameTermOperand(formB[pair],formB[other])) {
         [refine,clone,formA,pair,at] return refine(clone(formA[pair]),at);
     }
     [] return 0;
@@ -693,7 +708,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [mode] if (mode==1) { [y] return y; }
     [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
 }
-unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -736,6 +751,10 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
     }
     [k] if (k=="!") { [constVal,lo,x] return constVal(!lo[x]); }
     [k] if (k=="neg") {
+        [formRow,x] var inner = formRow[x];
+        [formKind,inner] if (formKind[inner]=="neg") {
+            [checked,refine,clone,formB,inner,at] return checked(refine(clone(formB[inner]),at),at);
+        }
         [constVal] var zero = constVal(0);
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
@@ -748,11 +767,28 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
         [checked,arithmeticTerm,add,x,y,k,at] return checked(arithmeticTerm(add(x,y,k=="+" ? 1 : -1,at),k,x,y),at);
     }
     [k] if (k=="*") {
-        [quotientPair,x,y] var pair = quotientPair(x,y);
+        [formRow,x] var leftForm = formRow[x];
+        [formRow,y] var rightForm = formRow[y];
+        [formKind,leftForm] var leftQuotient = formKind[leftForm]=="/";
+        [formKind,rightForm] var rightQuotient = formKind[rightForm]=="/";
+        [leftQuotient,sameTermOperand,formB,leftForm,y] var matchedLeft = leftQuotient && sameTermOperand(formB[leftForm],y);
+        [quotientPair,leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,formB,x] var pair =
+            quotientPair(leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,
+                !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x));
         [pair] if (pair) { [checked,multipleRange,pair,x,y,at] return checked(multipleRange(pair,x,y,at),at); }
         [checked,arithmeticTerm,multiply,x,y,at,k] return checked(arithmeticTerm(multiply(x,y,at),k,x,y),at);
     }
-    [k] if (k=="/" || k=="%") { [checked,arithmeticTerm,divide,e,x,y,k,at] return checked(arithmeticTerm(divide(e,x,y),k,x,y),at); }
+    [k] if (k=="/" || k=="%") {
+        // Check the operation as written before using any whole-part law.
+        [divide,e,x,y] var value = divide(e,x,y);
+        [formRow,x] var source = formRow[x];
+        [formKind,source] var whole = formKind[source]=="whole";
+        [divisionSource,x,formA,source,whole,sameTermOperand,formB,y,k] var original =
+            divisionSource(x,formA[source],whole,whole && sameTermOperand(formB[source],y),k=="%");
+        [original] if (!original) { [constVal] return constVal(0); }
+        [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
+        [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
+    }
     [constVal,compareReads,x,y,k,at,e] return constVal(compareReads(x,y,k,at,e));
 }
 // The implementation has produced a legal result on this path. Substitute

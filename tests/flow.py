@@ -307,9 +307,9 @@ def check_division_forms():
     low, high = -(2**63), 2**63-1
     full = f"{low}..{high}"
 
-    def prove(inputs, expr, claim, bounds=full, deps="x,y", error=None):
+    def prove(inputs, expr, claim, bounds=full, deps="x,y", error=None, guard=""):
         src.write_text(f"""intent D<i64>({inputs}) -> {bounds} {{
-    uses []; ensures result == ({claim});
+    uses []; {guard} ensures result == ({claim});
 }}
 fn d implements D {{ return [{deps}] = {expr}; }}
 """)
@@ -321,8 +321,49 @@ fn d implements D {{ return [{deps}] = {expr}; }}
         pair = f"x: {full}, y: {divisor}"
         for expr, claim in (("x/y*y + x%y", "x"), ("x%y + y*(x/y)", "x"),
                             ("x-x%y + x%y", "x"), ("x-(x/y)*y", "x%y"),
-                            ("x-x%y", "x/y*y")):
+                            ("x-x%y", "x/y*y"), ("x/y*y/y", "x/y"), ("(x-x%y)%y", "0")):
             prove(pair, expr, claim)
+    for expr, claim in [("x/y*y/z", "x/y"), ("(x-x%y)%z", "0")]:
+        prove("x: -100..100, y: 2..8, z: 2..8", expr, claim, deps="x,y,z", error="proof-required")
+
+    # Recomputing the same divisor or proving equality permits extraction.
+    # Matching ranges and a one-sided bound still allow different divisors.
+    prove("x: 0..10, y: 1..7", "x/(y+1)*(1+y)+x%(y+1)", "x")
+    for expr, claim in [("(x*(y+1)+z)/(y+1)", "x"), ("(x*(y+1)+z)%(1+y)", "z")]:
+        prove("x: 0..10, y: 1..7, z: 0..1", expr, claim, deps="x,y,z")
+    for expr, claim in [("(x*y+1)/z", "x"), ("(x*y+1)%z", "1")]:
+        inputs = "x: 0..10, y: 2..8, z: 2..8"
+        prove(inputs, expr, claim, deps="x,y,z", guard="requires y == z;")
+        prove(inputs, expr, claim, deps="x,y,z", guard="requires y <= z;", error="proof-required")
+
+    # A recovered quotient or remainder can itself be a packed pair.
+    bits = "x: 0..10, y: 0..1, z: 0..1"
+    for expr, claim in [("((x*2+y)*2+z)/2/2", "x"), ("((x*2+y)*2+z)/2%2", "y"),
+                        ("(x*4+(y*2+z))%4/2", "y"), ("(x*4+(y*2+z))%4%2", "z"),
+                        ("((x*(-2)-y)*(-2)+z)/(-2)%(-2)", "-y")]:
+        prove(bits, expr, claim, deps="x,y,z")
+    prove(bits, "((x*2+y)*2+z)/2%2", "z", deps="x,y,z", error="proof-required")
+    prove("x: 0..10, y: 0..2, z: 0..1", "((x*2+y)*2+z)/2/2", "x",
+          deps="x,y,z", error="proof-required")
+
+    # Verify the bootstrap token format end to end over all three fields.
+    text = (root / "compiler/bookkeeping.cl").read_text(encoding="utf-8")
+    start = text.index("intent TokenHeader(")
+    end = text.index("\n}", text.index("fn tokenPosition implements TokenPosition", start)) + 2
+    src.write_text(text[start:end] + """
+intent TokenRoundTrip<i64>(p: 1..129048577, k: 0..4, t: 0..65535) -> 524288..67658620665855 {
+    uses [TokenHeader,PackToken,TokenPosition,TokenKind,TokenText];
+    ensures result == (p*8+k)*65536+t;
+}
+proc tokenRoundTrip implements TokenRoundTrip {
+    [packToken,tokenHeader,p,k,t] var word = packToken(tokenHeader(p,k),t);
+    [tokenText,word,t] assert tokenText(word) == t;
+    [tokenPosition,word,p] assert tokenPosition(word) == p;
+    [tokenKind,word,k] assert tokenKind(word) == k;
+    [word] return word;
+}
+""")
+    invoke(clc, "check", src, "--strict")
 
     # A fixed quotient may leave a tighter affine fact than truncation.
     for divisor, expr, claim, bounds in [
@@ -437,6 +478,44 @@ fn value implements Value {{ return [{deps}] = {expr}; }}
     invoke(clc, "check", src, error="range")
     program(f"{low} / 0")
     invoke(clc, "check", src, error="division-by-zero")
+
+    # The outer operation restores an operand even where independent
+    # endpoint arithmetic would overflow. The inner operation must fit.
+    for expr, start, stop, probe, claim in [
+            ("(x+y)-y", low, high-1, high-1, "x"),
+            ("(x+y)-x", low, high-1, low, "y"),
+            ("(x-y)+y", low+1, high, low+1, "x"),
+            ("y+(x-y)", low+1, high, high, "x"),
+            ("x-(x-y)", low+1, high, low+1, "y")]:
+        limits = f"{start}..{stop}"
+        program(expr, f"x: {limits}, y: 0..1", "x,y", claim=claim,
+                bounds=limits if claim == "x" else "0..1")
+        actual = int(invoke(clc, "run", src, "value", str(probe), "1", "--strict"))
+        assert actual == (probe if claim == "x" else 1), expr
+        program(expr, f"x: {full}, y: 0..1", "x,y", claim=claim)
+        invoke(clc, "check", src, "--strict", error="overflow")
+
+    program("-(-x)", f"x: {low+1}..{high}", "x", claim="x")
+    assert int(invoke(clc, "run", src, "value", str(high), "--strict")) == high
+    program("-(-x)", f"x: {full}", "x", claim="x")
+    invoke(clc, "check", src, "--strict", error="overflow")
+    program("y-(x-y)", f"x: 0..{high-1}, y: 0..1", "x,y", claim="x")
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
+    # An assignment can preserve a value or replace it with another
+    # value of the same range. The variable's spelling does not decide.
+    for replacement in ("y", "z"):
+        src.write_text(f"""intent Restore<i64>(x: 0..{high-1}, y: 0..1, z: 0..1) -> {full} {{
+    uses []; ensures result == x;
+}}
+proc restore implements Restore {{
+    [y] var offset = y;
+    [x,offset] var sum = x + offset;
+    [{replacement}] offset = {replacement};
+    [sum,offset] return sum - offset;
+}}
+""")
+        invoke(clc, "check", src, "--strict", error="proof-required" if replacement == "z" else None)
 
     # The smallest divisor magnitude controls identity, while the largest
     # controls the general bound. Neither requires taking abs(INT64_MIN).

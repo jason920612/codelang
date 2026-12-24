@@ -74,6 +74,33 @@ string(REPLACE "[word] = word / 65536 / 8;" "[word] = word / 65536 / 9;" broken 
 reject("${broken}" "output-range tokenPosition")
 string(REPLACE "[signs,value] return signs % 2 == 1 ? -value : value;" "[signs,value] return signs % 2 == 0 ? -value : value;" broken "${original}")
 reject("${broken}" "proof-required SignedCoefficient")
+# The operands must denote the same value, with the correct direction.
+string(REPLACE "directId != owner || ownerId != owner"
+               "directId != direct || ownerId != owner" broken "${original}")
+reject("${broken}" "proof-required DigitForm")
+string(REPLACE "[rightMatches] if (rightMatches == 1)"
+               "[rightMatches] if (rightMatches == 0)" broken "${original}")
+reject("${broken}" "postcondition RemainingFactor")
+string(REPLACE "[leftQuotient,leftMatches] if (leftQuotient == 1 && leftMatches == 1)"
+               "[leftQuotient,leftMatches] if (leftQuotient == 1 || leftMatches == 1)" broken "${original}")
+reject("${broken}" "proof-required QuotientPair")
+string(REPLACE "[modulo,original] return modulo == 0 ? original : 0;"
+               "[modulo,original] return modulo == 1 ? original : 0;" broken "${original}")
+reject("${broken}" "proof-required DivisionSource")
+string(REPLACE "[reversed,matchFirst,secondId] return reversed == 0"
+               "[reversed,matchFirst,secondId] return reversed == 1" broken "${original}")
+reject("${broken}" "proof-required ReverseSum")
+# Even changing a reader and its own contract in lockstep must not
+# silently change the interpretation of an encoded token.
+string(REPLACE "[word] = word / 65536 % 8;" "[word] = word / 65536 % 7;" broken "${original}")
+string(REPLACE "ensures result == (word / 65536) % 8;"
+               "ensures result == (word / 65536) % 7;" broken "${broken}")
+reject("${broken}" "assertion proof required")
+string(REPLACE "[word] = word / 65536 / 8;"
+               "[word] = word / 65536 / 8 == 1 ? 2 : word / 65536 / 8;" broken "${original}")
+string(REPLACE "ensures result == word / 65536 / 8;"
+               "ensures result == (word / 65536 / 8 == 1 ? 2 : word / 65536 / 8);" broken "${broken}")
+reject("${broken}" "assertion proof required")
 string(REPLACE "subscript >= width" "subscript > width" broken "${original}")
 reject("${broken}" "assertion.*proof required")
 string(REPLACE "if (prior == 2)" "if (prior == 1)" broken "${original}")

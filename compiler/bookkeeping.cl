@@ -214,3 +214,20 @@ fn tokenPosition implements TokenPosition {
     return [word] = word / 65536 / 8;
 }
 
+// Check the actual readers, not just the two independent multiplications.
+// Both ordinary tokens and the EOF sentinel go through this contract.
+intent EncodeToken<i64>(position: 1..129048577, category: 0..4,
+                        spelling: 0..65535) -> 524288..67658620665855 {
+    uses [TokenHeader,PackToken,TokenPosition,TokenKind,TokenText];
+    ensures result == (position * 8 + category) * 65536 + spelling &&
+            result / 65536 / 8 == position && (result / 65536) % 8 == category &&
+            result % 65536 == spelling;
+}
+proc encodeToken implements EncodeToken {
+    [packToken,tokenHeader,position,category,spelling] var word = packToken(tokenHeader(position,category),spelling);
+    [tokenPosition,word,position] assert tokenPosition(word) == position;
+    [tokenKind,word,category] assert tokenKind(word) == category;
+    [tokenText,word,spelling] assert tokenText(word) == spelling;
+    [word] return word;
+}
+

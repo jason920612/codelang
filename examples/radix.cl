@@ -9,6 +9,19 @@ fn location implements Location {
     return [page,offset] = page * 1000 + offset;
 }
 
+// The day starts at zero. The two different bases must preserve all
+// three fields, including the last minute of the last allowed day.
+intent MinuteIndex<i64>(day: 0..99999999, hour: 0..23, minute: 0..59) -> 0..143999999999 {
+    uses [];
+    ensures result == (day * 24 + hour) * 60 + minute &&
+            result / 60 / 24 == day && result / 60 % 24 == hour &&
+            result % 60 == minute;
+}
+fn minuteIndex implements MinuteIndex {
+    let hours [day,hour] = day * 24 + hour;
+    return [hours,minute] = hours * 60 + minute;
+}
+
 // The same signed division is used by the interpreter and C11 output.
 // Carry the remainder with the sign of the dividend.
 intent Rebuild<i64>(value: -9223372036854775808..9223372036854775807,
