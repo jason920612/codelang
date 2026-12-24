@@ -482,7 +482,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     from audit_native import (check_argument_layout, check_contract_import, check_declarations, check_edge_index,
                               check_frame_access, check_graph_expression, check_literal_layout,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
-                              check_copy_sources, check_order_search, check_product_evidence, check_propagation,
+                              check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
@@ -511,6 +511,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_edge_index, "incorrect local frame peak"),
         ("effectRecord", "num(peakCells[f]);", "num(peakCells[0 * f]);",
          check_edge_index, "incorrect frame peak"),
+        ("proveWindow", "windowPrefix(lo[extra], hi[extra])", "windowPrefix(lo[extra], hi[0 * extra])",
+         check_windows, "incorrect window proof"),
+        ("proveWindow", "windowRoom(lo[room], hi[room], needed)", "windowRoom(hi[room], lo[room], needed)",
+         check_windows, "incorrect window proof"),
+        ("readCell", "proveWindow(e, frame)", "proveWindow(e, 0 * frame)",
+         check_windows, "incorrect window binding"),
         ("knownOrder", "var base = (flip ? a : b);", "var base = (flip ? b : a);",
          check_order_search, "incorrect order search"),
         ("knownOrder", 'stepOrder((formKind[source] == "-"),', 'stepOrder((formKind[source] == "+"),',

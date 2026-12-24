@@ -772,6 +772,94 @@ def check_peak_rules(functions):
          uses=["IncludePeak"])
 
 
+WINDOW_FUNCTIONS = ("sliceLimit", "windowSource", "windowPrefix", "windowNeed", "windowRoom")
+WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore")
+
+
+def check_window_rules(functions):
+    from functools import reduce
+
+    rule = contract_rule(functions, WINDOW_FUNCTIONS, "window")
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    ends = [["lowEnd", full], ["highEnd", full]]
+    width = ["width", [1, 1024]]
+    bit = [0, 1]
+    valid = ["<=", "lowEnd", "highEnd"]
+    rule("sliceLimit", [["available", [0, 1048576]], width], [-1, 1048575],
+         ["?:", ["<", "available", "width"], -1, ["-", "available", "width"]])
+    source = reduce(lambda a, b: ["&&", a, b], [
+        [">=", "first", 0], ["<=", "first", "last"], ["<=", "first", "limit"],
+        [">=", "least", 0], ["<=", "least", "most"], ["<=", "most", "capacityLimit"]])
+    rule("windowSource", [[k, full] for k in ("first", "last", "least", "most")] +
+         [["capacityLimit", [1, 1024]], ["limit", [-1, 1023]]], bit, ["?:", source, 1, 0], width="i64")
+    rule("windowPrefix", ends, [-1, 1024],
+         ["?:", ["&&", ["&&", ["<=", 0, "lowEnd"], valid], ["<=", "highEnd", 1024]], "highEnd", -1], width="i64")
+    rule("windowNeed", [width, ["prefix", [0, 1024]]], [1, 2048], ["+", "width", "prefix"])
+    rule("windowRoom", ends + [["needed", [1, 2048]]], bit,
+         ["?:", ["&&", valid, [">=", "lowEnd", "needed"]], 1, 0], width="i64")
+
+
+def check_windows(procedures):
+    """A proof must cover the actual start in its own frame, before shifting it."""
+    from prove_runtime import require
+
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in WINDOW_PROCEDURES}
+    require(bodies.keys() == set(WINDOW_PROCEDURES) and
+            {p["proc"] for p in procedures if "proveWindow" in p["uses"]} ==
+            {"readCell", "symbolicCall", "checkStore"}, "incorrect window callers")
+
+    def guard(condition, *actions):
+        return ["if", condition, list(actions), []]
+
+    def ends(row):
+        return at("lo", row), at("hi", row)
+
+    line, base = at("loc", "e"), ["*", "e", 8]
+    capacity = at("extent", "d")
+    done = ["return", "start"]
+    fail = ["do", call("issue", line, "code", at("val", "e"))]
+    last = call("add", "start", call("constVal", ["-", "width", 1]), 1, line)
+    proof = guard("physical", ["var", "last", ["?:", ["==", "width", 1], "start", last]],
+                  guard(call("compareValues", "last", "n", 1, line, 0), done))
+    source = call("windowSource", *ends("start"), *ends("n"), capacity, "limit")
+    fallback = ["&&", ["&&", at("orderCount"), ["||", at("opaque", "start"), at("opaque", "n")]], source]
+    left, right = at("formA", "root"), at("formB", "root")
+    first = ["==", "j", 1]
+    candidate = [
+        ["var", "base", ["?:", ["!", "j"], "start", ["?:", first, left, right]]],
+        ["var", "extra", ["?:", first, right, left]],
+        ["var", "prefix", ["?:", "j", call("windowPrefix", *ends("extra")), 0]],
+        guard(["&&", [">=", "prefix", 0], [">=", at("lo", "base"), 0]],
+              ["var", "needed", call("windowNeed", "width", "prefix")],
+              ["var", "room", call("add", "n", "base", -1, line)],
+              guard(["<", at("lo", "room"), "needed"],
+                    ["set", "room", call("arithmeticTerm", "room", ["text", "-"], "n", "base")]),
+              guard(call("windowRoom", *ends("room"), "needed"),
+                    ["do", call("narrow", cell("lo", "start"), cell("hi", "start"), 0, "limit")], done)),
+        ["set", "j", ["+", "j", 1]]]
+    require(bodies["proveWindow"] == [
+        guard(["==", at("op", "e"), ["text", "id"]], ["return", 0]),
+        ["var", "d", at("target", "e")], ["var", "slice", ["==", at("op", "e"), ["text", "slice"]]],
+        ["var", "code", ["?:", "slice", ["text", "slice-range"], ["text", "index-range"]]],
+        ["var", "width", ["?:", "slice", at("val", at("child", ["+", base, 1])), 1]],
+        ["var", "start", call("symbolic", at("child", base), "frame")],
+        ["var", "limit", call("sliceLimit", capacity, "width")],
+        ["var", "physical", call("inRange", "start", 0, "limit")],
+        guard(["!", at("lengthName", "d")], guard(["!", "physical"], fail), done),
+        ["var", "n", at("env", ["+", "frame", at("lengthSlot", "d")])], proof,
+        guard(fallback, ["var", "root", at("formRow", "start")],
+              ["var", "tries", ["?:", ["==", at("formKind", "root"), ["text", "+"]], 3, 1]],
+              ["var", "j", 0], ["while", ["<", "j", "tries"], candidate]), fail, ["return", 0]],
+        "proveWindow: incorrect window proof")
+    shift = call("shiftIndex", ["+", "frame", at("slot", "e")], "x", line)
+    require(bodies["symbolic"][8:10] == [
+        guard(["==", "k", ["text", "at"]], ["return", call("readCell", "e", "frame")]),
+        ["var", "x", call("symbolic", at("child", base), "frame")]] and
+        bodies["readCell"][:3] == [["var", "x", call("proveWindow", "e", "frame")],
+            ["var", "d", call("symbolicView", "e", "frame")], guard("frame", ["set", "x", shift])],
+        "readCell: incorrect window binding")
+
+
 LOOKUP_FUNCTIONS = ("stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
                     "orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
@@ -1802,7 +1890,7 @@ def check_write_history(procedures):
     require(direct[:2] == [["var", "l", at("lhs", "i")], ["var", "d", ["?:", "l", at("target", "l"), "i"]]]
             and direct[3] == ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
                 [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [
-                    ["var", "x", call("proveIndex", "l", call("symbolic", at("child", ["*", "l", 8]), 0))],
+                    ["var", "x", call("proveWindow", "l", 0)],
                     *publish("x", "v")]]]], "checkStore: incorrect direct store")
 
     # Resolve every index and value before recording any callee write.
@@ -2499,7 +2587,7 @@ def check_contract_import(procedures):
             binding[:2] == ["if", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])] and
             strip(binding[2]) == [
                 ["set", at("env", dest), call("symbolicView", child, "frame")],
-                ["set", at("viewStart", dest), call("bindStart", child, "frame")]],
+                ["set", at("viewStart", dest), call("proveWindow", child, "frame")]],
             "incorrect symbolic view argument")
     value, guard, assign = strip(binding[3])
     require(value == ["var", "v", call("symbolic", child, "frame")] and
@@ -3887,7 +3975,7 @@ def check_term_evidence(procedures):
                 ["var", "zero", zero],
                 ["return", checked(call("arithmeticTerm", call("add", "zero", "x", -1, "at"), "k", "zero", "x"))]]
     base = ["*", "e", 8]
-    require(bodies["symbolic"][8] == ["var", "x", call("symbolic", at("child", base), "frame")] and
+    require(bodies["symbolic"][9] == ["var", "x", call("symbolic", at("child", base), "frame")] and
             bodies["symbolic"][13:] == [
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame")],
@@ -4678,6 +4766,8 @@ def audit_compiler(clc):
         check_step_meter(procedures)
         check_order_search(procedures)
         check_lookup_rules(parsed["functions"])
+        check_window_rules(parsed["functions"])
+        check_windows(procedures)
         check_peak_rules(parsed["functions"])
         check_definition_rules(parsed["functions"])
         check_snapshot_lookup(procedures)
@@ -4700,7 +4790,7 @@ def audit_compiler(clc):
     print("Checked compiler dispatch, nominal units, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
           "entry witnesses, scaled ranges, versioned read hints, equation projections, "
-          "expression construction, write histories and step charges.")
+          "expression construction, array window bounds, write histories and step charges.")
     print(f"Compiler graph: {strict} strict definitions, {allows} allows definitions, "
           f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")
 

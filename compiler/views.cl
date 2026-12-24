@@ -97,21 +97,55 @@ unverified proc symbolicView(e,frame) uses [op,target,env,slot,lengthName,refine
 // array owner and the pre-call start separately, so two read-only views
 // of the same buffer can overlap without inventing distinct cells.
 buffer viewStart[8192];
-unverified proc bindStart(e,frame) uses [op,child,target,val,symbolic,inRange,sliceLimit,extent,issue,loc,lengthName,add,constVal,compareValues,env,lengthSlot] {
-    [op,e] if (op[e]!="slice") { [] return 0; }
+// Whole views are checked by symbolicView. A cell is a window of width
+// one. Evaluate the start once, before any view shift or write.
+unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,constVal,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
+    [op,e] if (op[e]=="id") { [] return 0; }
     [target,e] var d = target[e];
-    [val,child,e] var width = val[child[e*8+1]];
+    [op,e] var slice = op[e]=="slice";
+    [slice] var code = slice ? "slice-range" : "index-range";
+    [slice,val,child,e] var width = slice ? val[child[e*8+1]] : 1;
     [symbolic,child,e,frame] var start = symbolic(child[e*8],frame);
-    [inRange,start,sliceLimit,extent,d,width] if (!inRange(start,0,sliceLimit(extent[d],width))) {
-        [issue,loc,e,val] issue(loc[e],"slice-range",val[e]);
+    [sliceLimit,extent,d,width] var limit = sliceLimit(extent[d],width);
+    [inRange,start,limit] var physical = inRange(start,0,limit);
+    [lengthName,d] if (!lengthName[d]) {
+        [physical] if (!physical) { [issue,loc,e,code,val] issue(loc[e],code,val[e]); }
+        [start] return start;
     }
-    [lengthName,d] if (lengthName[d]) {
-        [add,start,constVal,width,loc,e] var last = add(start,constVal(width-1),1,loc[e]);
-        [compareValues,last,env,frame,lengthSlot,d,loc,e] if (!compareValues(last,env[frame+lengthSlot[d]],1,loc[e],0)) {
-            [issue,loc,e,val] issue(loc[e],"slice-range",val[e]);
+    [env,frame,lengthSlot,d] var n = env[frame+lengthSlot[d]];
+    [physical] if (physical) {
+        [width,start,add,constVal,loc,e] var last = width==1 ? start : add(start,constVal(width-1),1,loc[e]);
+        [compareValues,last,n,loc,e] if (compareValues(last,n,1,loc[e],0)) { [start] return start; }
+    }
+    // For non-affine starts the path may instead bound n-base. Try the
+    // original row, then each side of one saved sum. Never split a path.
+    [orderCount,opaque,start,n,windowSource,lo,hi,extent,d,limit] if (orderCount[0] && (opaque[start] || opaque[n]) &&
+        windowSource(lo[start],hi[start],lo[n],hi[n],extent[d],limit)) {
+        [formRow,start] var root = formRow[start];
+        [formKind,root] var tries = formKind[root]=="+" ? 3 : 1;
+        [] var j = 0;
+        [j,tries] while (j<tries) {
+            [j,start,formA,root,formB] var base = !j ? start : j==1 ? formA[root] : formB[root];
+            [j,formB,root,formA] var extra = j==1 ? formB[root] : formA[root];
+            [j,windowPrefix,lo,extra,hi] var prefix = j ? windowPrefix(lo[extra],hi[extra]) : 0;
+            [prefix,lo,base] if (prefix>=0 && lo[base]>=0) {
+                [windowNeed,width,prefix] var needed = windowNeed(width,prefix);
+                [add,n,base,loc,e] var room = add(n,base,-1,loc[e]);
+                [lo,room,needed] if (lo[room]<needed) {
+                    [arithmeticTerm,room,n,base] room = arithmeticTerm(room,"-",n,base);
+                }
+                [windowRoom,lo,room,hi,needed] if (windowRoom(lo[room],hi[room],needed)) {
+                    // start + width <= n <= capacity. Record the consequence
+                    // before any relative read can shift the original start.
+                    [narrow,lo,start,hi,limit] narrow(lo[start,1],hi[start,1],0,limit);
+                    [start] return start;
+                }
+            }
+            [j] j = j+1;
         }
     }
-    [start] return start;
+    [issue,loc,e,code,val] issue(loc[e],code,val[e]);
+    [] return 0;
 }
 unverified proc shiftIndex(j,x,at) uses [viewStart,arithmeticTerm,add] {
     [viewStart,j] var start = viewStart[j];

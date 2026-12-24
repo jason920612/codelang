@@ -1960,6 +1960,65 @@ proc relay implements Relay { [data,i,j,put] return put(data[i%2,3],j); }
     invoke(clc, "check", src, "--strict", error="update-index")
 
 
+def check_window_proofs():
+    src = work / "windows.cl"
+    graph = work / "windows.json"
+    source = (root / "examples/windows.cl").read_text(encoding="utf-8")
+    # The square can exceed physical capacity. The branch proves that
+    # both the store and the two-cell slice fit the actual length.
+    src.write_text(source)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    (work / "windows.c").write_bytes(invoke(clc, "emit-c", graph, "pick", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "windows.c", "/Fewindows.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "windows.c", "-o", "windows.exe")
+    for n, x in [(0, 0), (1, 0), (2, 0), (5, 2), (6, 2), (8, 2), (8, 7)]:
+        args = str(n), str(x), "9"
+        expected = 9 if x*x + 2 <= n else 0
+        assert int(invoke(clc, "run", graph, "pick", *args, "--strict")) == expected
+        assert int(invoke(work / "windows.exe", *args)) == expected
+
+    for guard in ("i+1 < n", "n >= 2+i", "n-i >= 2"):
+        src.write_text(source.replace("i+2 <= n", guard).replace("x*x+2 <= n", guard.replace("i", "x*x")))
+        invoke(clc, "check", src, "--strict")
+    for old, new in [("data[i+1]", "data[1+i]"), ("i+2 <= n", "i <= n-2")]:
+        src.write_text(source.replace(old, new))
+        invoke(clc, "check", src, "--strict")
+
+    # Isolate each access from unrelated value or alias obligations.
+    template = """intent Cell<i64>(n: 0..8, x: 0..7, k: 0..2) -> 0..9 {
+    uses []; ensures result == 0;
+}
+proc cell implements Cell {
+    [n] var data[n]: 0..9 = 0;
+    [x] var i = x/2;
+    [i,n] if (i+2 <= n) { BODY }
+    [] return 0;
+}
+"""
+    helper = source[:source.index("intent Pick")]
+    for body, bad in [("[data,i] return data[i+1];", "index-range"),
+                      ("[data,i] data[i+1] = 0;", "index-range"),
+                      ("[data] seal data; [last,data,i] return last(data[i,2]);", "slice-range")]:
+        program = template.replace("BODY", body)
+        if bad == "slice-range":
+            program = helper + program.replace("uses []", "uses [Last]")
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict")
+        for guard in ("i+1 <= n", "n-i >= 1", "i <= n-1", "i+2 >= n", "i+2 != n", "i+2 <= n || n == 0"):
+            src.write_text(program.replace("i+2 <= n", guard))
+            invoke(clc, "emit-c", src, "cell", "--strict", error=bad)
+        for offset in ("i-1", "i+2", "i+k"):
+            changed = body.replace("data[i+1]", "data[" + offset + "]").replace("data[i,2]", "data[" + offset + ",2]")
+            if "k" in offset:
+                changed = changed.replace("data,i]", "data,i,k]")
+            src.write_text(program.replace(body, changed))
+            invoke(clc, "emit-c", src, "cell", "--strict", error=bad)
+
+
 def check_disjoint_slices():
     src, graph = work / "disjoint.cl", work / "disjoint.json"
     # The two views have different widths and either may come first.
@@ -4884,6 +4943,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_views()
     check_entry_arguments()
     check_slices()
+    check_window_proofs()
     check_disjoint_slices()
     check_array_preconditions()
     check_read_hints()

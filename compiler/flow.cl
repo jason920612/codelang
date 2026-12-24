@@ -211,16 +211,8 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc proveIndex(e,x) uses [inRange,extent,target,issue,loc,val,lengthName,lengthSlot,env,compareValues] {
-    [target,e] var d = target[e];
-    [inRange,x,extent,d] if (!inRange(x,0,extent[d]-1)) { [issue,loc,e,val] issue(loc[e],"index-range",val[e]); }
-    [lengthName,d] if (lengthName[d]) {
-        [compareValues,x,env,lengthSlot,d,loc,e] if (!compareValues(x,env[lengthSlot[d]],1,loc[e],0)) { [issue,loc,e,val] issue(loc[e],"index-range",val[e]); }
-    }
-    [x] return x;
-}
-unverified proc readCell(e,x,frame) uses [savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveIndex,symbolicView,storedCell,lastStore,loc] {
-    [proveIndex,e,x] proveIndex(e,x);
+unverified proc readCell(e,frame) uses [savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,symbolicView,storedCell,lastStore,loc] {
+    [proveWindow,e,frame] var x = proveWindow(e,frame);
     [symbolicView,e,frame] var d = symbolicView(e,frame);
     [frame] if (frame) { [shiftIndex,frame,slot,e,x,loc] x = shiftIndex(frame+slot[e],x,loc[e]); }
     [axes] var axis = axes[0];
@@ -348,7 +340,7 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
     }
     [] return 0;
 }
-unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveIndex,symbolic,child,recordWrite,parameter,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,stores] {
+unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,parameter,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,stores] {
     [lhs,i] var l = lhs[i];
     [l,target,i] var d = l ? target[l] : i;
     [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
@@ -359,7 +351,7 @@ unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLin
     else {
         [l] if (!l) { [lastStore,d] lastStore[d] = 0; }
         else {
-            [proveIndex,l,symbolic,child] var x = proveIndex(l,symbolic(child[l*8],0));
+            [proveWindow,l] var x = proveWindow(l,0);
             [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
             [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
             [id] if (!id) { [error] error("proof-budget"); }

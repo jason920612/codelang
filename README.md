@@ -100,12 +100,12 @@ python -B tools/audit_native.py --compiler .\build\clc.exe
 python -B tools/audit_native.py --cc gcc
 ```
 
-第一條命令要求 83 個純函數和 220 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+第一條命令要求 84 個純函數和 223 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
 | 範圍 | 目前檢查方式 |
 |---|---|
 | [核心函數](compiler/contracts.cl) | 八個函數均有契約，涵蓋識別字、運算優先順序、回傳位置、暫存峰值、來源位置、證明重用和步數預算 |
-| [核心程序](compiler/checked.cl) | `nextIndex` 限定表格分配範圍，`cellAddress` 與 `viewAddress` 驗證直譯器的區域陣列與借入陣列位址，防止跨越呼叫框或輸入區。`changeAccess`、`mergeAccess` 和 `reserveCells` 驗證狀態轉移、分支合流及空間分配。`pushFrame` 與 `nextOperand` 分別驗證呼叫框位置與運算元的求值次序。`choiceSite`、`recordChoice` 和 `advance` 證明呼叫位置與運算式的編碼、重播條件、可繼續的最右分支與下一個選項。`resetPath` 清空每條路徑獨有的計數。`affineFact` 排除不能作為仿射前提的分支編號。`requireWrite` 驗證寫入權限並記下外借陣列的寫入次數，`classifyOffset` 判斷索引差值。`sliceLimit` 驗證切片起點的上限。`sliceGap` 依兩個起點的差值範圍判斷區段是否相交。`storeRow` 為每次寫入與每次迴圈歸納分配新版本，容量已滿時保留原有紀錄。`moveCoordinate`、`claimCell` 與 `sameSnapshot` 檢查候選值的調整、同一位置的讀值一致性與陣列版本。`mergeUse` 證明同一語句內重複讀寫保留兩種存取 |
+| [核心程序](compiler/checked.cl) | `nextIndex` 限定表格分配範圍。`windowSource`、`windowPrefix`、`windowNeed` 和 `windowRoom` 檢查動態陣列的長度與起點、位移上界、需要的格數及剩餘空間。`cellAddress` 與 `viewAddress` 驗證直譯器的區域陣列與借入陣列位址，防止跨越呼叫框或輸入區。`changeAccess`、`mergeAccess` 和 `reserveCells` 驗證狀態轉移、分支合流及空間分配。`pushFrame` 與 `nextOperand` 分別驗證呼叫框位置與運算元的求值次序。`choiceSite`、`recordChoice` 和 `advance` 證明呼叫位置與運算式的編碼、重播條件、可繼續的最右分支與下一個選項。`resetPath` 清空每條路徑獨有的計數。`affineFact` 排除不能作為仿射前提的分支編號。`requireWrite` 驗證寫入權限並記下外借陣列的寫入次數，`classifyOffset` 判斷索引差值。`sliceLimit` 驗證切片起點的上限。`sliceGap` 依兩個起點的差值範圍判斷區段是否相交。`storeRow` 為每次寫入與每次迴圈歸納分配新版本，容量已滿時保留原有紀錄。`moveCoordinate`、`claimCell` 與 `sameSnapshot` 檢查候選值的調整、同一位置的讀值一致性與陣列版本。`mergeUse` 證明同一語句內重複讀寫保留兩種存取 |
 | [數值核心](compiler/numbers.cl) | 十七項 i64 契約涵蓋極值、呼叫時的輸入範圍檢查、比較、符號、絕對值、餘數界、仿射區間、JSON 整數表示、加減乘的可表示條件、逐位讀取十進位數字、消元時的乘積與差、整數偏移和候選座標寫入 |
 | [比較核心](compiler/order.cl) 與 [區間收窄](compiler/projection.cl) | 46 項契約涵蓋運算元與結果的大小關係、整數單位步長、搜尋起點與端點比對、方向選擇、區間相接、反向搜尋條件、相等比較的分支合併、不等值的成對登記與比對、端點排除、入口的非嚴格比較、空區間判斷、候選座標的推導與調整、排除衝突位置、等式篩選、有效座標計數、整數係數、固定值與索引比對，以及比較真值、共用運算元與方向、跨呼叫的嚴格及非嚴格大小關係、雙向走訪的結果合併及佇列寫入、區間收窄、仿射前提對端點的限制、算式登記與共用、加倍判斷及額外查詢的步數預算 |
 | [仿射運算](compiler/affine.cl) | 九項契約涵蓋係數歸零、區間初始化、獨立座標配置、入口座標登記、索引相等、16 個係數的加減與超限判斷，以及倍率限制和逐項安全縮放 |
@@ -121,7 +121,7 @@ python -B tools/audit_native.py --cc gcc
 | [陣列位址](compiler/addresses.cl) | 十三項契約涵蓋文字編號的儲存位置、有效字面值、可寫切片重疊、切片合法起點、動態檢查的位元順序、暫存容量及位置、入口陣列界限與實體索引，以及本地或借入陣列位址 |
 | [名稱與依賴](compiler/symbols.cl) | 三十三項契約驗證內建名稱表初始化、依名稱查詢參數個數、區域名稱與緩衝區、函數及內建操作的衝突判斷、算術運算子對應的 C 函數選擇、區域名稱的登記與查找、陣列參數的界限與單位、資料流節點的配置與行號、前置節點與執行層級、名稱、編號與來源位置的一致登記、意圖與實作的唯一連結、重複依賴的目標一致性、依賴清單的登記、索引與區間判斷，以及變數圖的計數器重設、宣告登記、清單追加、呼叫去重、父子位置、名稱篩選、參數對應、區域宣告編號、讀寫權限及運算元位置 |
 | [單位規則](compiler/unit_rules.cl) | 五項契約涵蓋整數常數的型別、單位相容性、乘除與相消、指數更新及約分後的因子數量 |
-| 自舉編譯器其餘部分 | 212 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
+| 自舉編譯器其餘部分 | 211 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對 7,075 條陳述式、函數呼叫、暫存索引、文字位置與 258 個緩衝區 |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
 | [早期手寫 C 純函數編譯器](src/) | 63 個豁免函數，僅供獨立交叉比對。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
@@ -594,6 +594,15 @@ proc swapAt implements SwapAt {
 ```
 
 第一條加總最後兩格，得到 `53`。第二條回傳原值 `8` 和更新後的整個陣列 `2 5 10 8 20 33`。第三條可查到呼叫讀取 `data` 和 `start`，寫入 `data`。
+
+[windows.cl](examples/windows.cl) 的起點是 `i = x*x`。當 `i+2 <= n` 成立，`data[i+1]` 的寫入和 `data[i,2]` 的借用都能通過驗證。只知道 `i < n` 能保證第一格，第二格仍可能越界。取 `x = 2` 時，實際長度為 6 就剛好能放下這兩格，長度為 5 時則跳過存取。
+
+```powershell
+.\build\clc.exe run examples/windows.cl pick 6 2 9 --strict
+.\build\clc.exe run examples/windows.cl pick 5 2 9 --strict
+```
+
+兩次分別回傳 `9` 和 `0`。
 
 - 切片只能直接傳給有契約的陣列參數。長度須為 1 到 1,024 的整數字面值，等於參數長度。起點可使用表達式，單位要符合底層陣列的索引單位。程式圖記為 `["slice","data","start",2]`。
 - 編譯器先證明 `0 <= start` 且 `start <= 實際長度 - 切片長度`。例如實際長度是 `n` 的區域陣列可用 `requires start + 2 <= n;` 和非負的起點範圍。證明不了時回報 `slice-range`。

@@ -56,6 +56,27 @@ reject("${broken}" "update-value")
 string(REPLACE "        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;"
   "        word[0] / 64 * 64 + position : position * 64 + word[0] % 63;" broken "${original}")
 reject("${broken}" "update-value word")
+# A length proof must include the whole offset and width. Reject a
+# negative starting point and a claim based on the largest possible room.
+string(REPLACE "first < 0 || last < first || first > limit"
+  "first < -1 || last < first || first > limit" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowSource")
+string(REPLACE "most < least || most > capacityLimit"
+  "most < least || most >= capacityLimit" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowSource")
+string(REPLACE "[highEnd] return highEnd;"
+  "[lowEnd] return lowEnd;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowPrefix")
+string(REPLACE "return [prefix,width] = prefix + width;"
+  "return [width] = width;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowNeed")
+string(REPLACE "[needed,lowEnd] return needed > lowEnd ? 0 : 1;"
+  "[needed,lowEnd] return needed >= lowEnd ? 0 : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowRoom")
+string(REPLACE "[needed,lowEnd] return needed > lowEnd ? 0 : 1;"
+  "[needed,highEnd] return needed > highEnd ? 0 : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WindowRoom")
+
 # Rank comparisons must reject a reversed sign, an inexact unit step,
 # subtraction with exchanged operands, or a weak premise treated as strict.
 string(REPLACE "return minus != reverse ? -1 : 1;"

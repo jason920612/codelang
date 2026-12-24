@@ -75,6 +75,7 @@ def partition(code, dispatch=None):
         audited = (*audit_native.DISPATCH_PROCEDURES, *audit_native.DISPATCH_FUNCTIONS,
                    *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
                    *audit_native.DEFINITION_FUNCTIONS, *audit_native.FRAME_PROCEDURES,
+                   *audit_native.WINDOW_FUNCTIONS, *audit_native.WINDOW_PROCEDURES,
                    *audit_native.RANGE_PROCEDURES, *audit_native.RANGE_FUNCTIONS,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
                    *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
@@ -92,6 +93,7 @@ def partition(code, dispatch=None):
         symbols.extend("f_" + procedure for procedure in (*audit_native.DISPATCH_FUNCTIONS,
                                                           *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
                                                           *audit_native.DEFINITION_FUNCTIONS,
+                                                          *audit_native.WINDOW_FUNCTIONS,
                                                           *audit_native.TOKEN_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           "node", "callMask", "traceCall", "registerSymbol"))

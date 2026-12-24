@@ -38,6 +38,55 @@ proc sliceLimit implements SliceLimit {
     [lastStart] return lastStart;
 }
 
+// Before subtracting an index from a length, both must be nonnegative
+// and their intervals nonempty. The length cannot exceed the allocation.
+intent WindowSource<i64>(first: -9223372036854775808..9223372036854775807,
+                       last: -9223372036854775808..9223372036854775807,
+                       least: -9223372036854775808..9223372036854775807,
+                       most: -9223372036854775808..9223372036854775807,
+                       capacityLimit: 1..1024, limit: -1..1023) -> 0..1 {
+    uses [];
+    ensures result == (first >= 0 && first <= last && first <= limit &&
+                       least >= 0 && least <= most && most <= capacityLimit ? 1 : 0);
+}
+proc windowSource implements WindowSource {
+    [first,last,limit] if (first < 0 || last < first || first > limit) { [] return 0; }
+    [least,most,capacityLimit] return least < 0 || most < least || most > capacityLimit ? 0 : 1;
+}
+
+// For start = base + offset use the greatest possible offset. A
+// negative or unbounded offset cannot certify a shorter window.
+intent WindowPrefix<i64>(lowEnd: -9223372036854775808..9223372036854775807,
+                         highEnd: -9223372036854775808..9223372036854775807) -> -1..1024 {
+    uses [];
+    ensures result == (0 <= lowEnd && lowEnd <= highEnd && highEnd <= 1024 ? highEnd : -1);
+}
+proc windowPrefix implements WindowPrefix {
+    [lowEnd,highEnd] if (lowEnd < 0 || highEnd < lowEnd || highEnd > 1024) { [] return -1; }
+    [highEnd] return highEnd;
+}
+
+// The lower bound on length - base must cover both the offset
+// and the entire window.
+intent WindowNeed(width: 1..1024, prefix: 0..1024) -> 1..2048 {
+    uses [];
+    ensures result == width + prefix;
+}
+fn windowNeed implements WindowNeed {
+    return [prefix,width] = prefix + width;
+}
+
+intent WindowRoom<i64>(lowEnd: -9223372036854775808..9223372036854775807,
+                       highEnd: -9223372036854775808..9223372036854775807,
+                       needed: 1..2048) -> 0..1 {
+    uses [];
+    ensures result == (lowEnd <= highEnd && lowEnd >= needed ? 1 : 0);
+}
+proc windowRoom implements WindowRoom {
+    [lowEnd,highEnd] if (highEnd < lowEnd) { [] return 0; }
+    [needed,lowEnd] return needed > lowEnd ? 0 : 1;
+}
+
 // Access states: 1 mutable, 2 sealed, 3 released. Zero reports an illegal
 // transition. Releasing is permitted from either live state.
 intent ChangeAccess(prior: 1..3 @Access, sealing: 0..1) -> 0..3 @Access {

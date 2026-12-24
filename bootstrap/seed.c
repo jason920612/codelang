@@ -364,6 +364,41 @@ static V z_sliceLimit(V v0,V v1){
 if(v0<0LL||v0>1048576LL) cl_stop("argument-range");
 if(v1<1LL||v1>1024LL) cl_stop("argument-range");
 return f_sliceLimit(v0,v1);}
+static long long f_windowSource(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+if((((v0 < (0LL)) || (v1 < v0)) || (v0 > v5))){
+return (0LL);
+}
+return ((((v2 < (0LL)) || (v3 < v2)) || (v3 > v4)) ? (0LL) : (1LL));
+}
+static V z_windowSource(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v4<1LL||v4>1024LL) cl_stop("argument-range");
+if(v5<-1LL||v5>1023LL) cl_stop("argument-range");
+return f_windowSource(v0,v1,v2,v3,v4,v5);}
+static long long f_windowPrefix(long long v0, long long v1) {
+if((((v0 < (0LL)) || (v1 < v0)) || (v1 > (1024LL)))){
+return (-1LL);
+}
+return v1;
+}
+static V z_windowPrefix(V v0,V v1){
+return f_windowPrefix(v0,v1);}
+static long long f_windowNeed(long long v0, long long v1) {
+    long long v2 = (v1 + v0);
+    return v2;
+}
+static V z_windowNeed(V v0,V v1){
+if(v0<1LL||v0>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
+return f_windowNeed(v0,v1);}
+static long long f_windowRoom(long long v0, long long v1, long long v2) {
+if((v1 < v0)){
+return (0LL);
+}
+return ((v2 > v0) ? (0LL) : (1LL));
+}
+static V z_windowRoom(V v0,V v1,V v2){
+if(v2<1LL||v2>2048LL) cl_stop("argument-range");
+return f_windowRoom(v0,v1,v2);}
 static long long f_changeAccess(long long v0, long long v1) {
 if((v0 == (3LL))){
 return (0LL);
@@ -4405,8 +4440,7 @@ static V z_showProof(V v_i,V v_json);
 static V z_checkFlowNames(V v_i);
 static V z_bindFlow(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_tail);
 static V z_bindLength(V v_f,V v_i);
-static V z_proveIndex(V v_e,V v_x);
-static V z_readCell(V v_e,V v_x,V v_frame);
+static V z_readCell(V v_e,V v_frame);
 static V z_resolveRead(V v_v,V v_at);
 static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback);
 static V z_savedValue(V v_v,V v_at);
@@ -4422,7 +4456,7 @@ static V z_showView(V v_p,V v_mode);
 static V z_bindReference(V v_e,V v_f,V v_ctx,V v_expected);
 static V z_bindCall(V v_e,V v_f,V v_ctx);
 static V z_symbolicView(V v_e,V v_frame);
-static V z_bindStart(V v_e,V v_frame);
+static V z_proveWindow(V v_e,V v_frame);
 static V z_shiftIndex(V v_j,V v_x,V v_at);
 static V z_distinctIndices(V v_a,V v_b);
 static V z_matchCell(V v_a,V v_b,V v_at);
@@ -7532,7 +7566,7 @@ if(AT(b_extent,(t[0]=(t[0]=(8192LL),t[1]=(t[1]=v_s,t[2]=(8LL),cl_mul(t[1],t[2]))
 t[0]=CL_INDEX(b_env,(t[0]=v_base,t[1]=v_j,cl_add(t[0],t[1])));
 b_env[t[0]]=(t[1]=AT(b_child,(t[1]=(t[1]=v_e,t[2]=(8LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),t[2]=v_frame,z_symbolicView(t[1],t[2]));
 t[0]=CL_INDEX(b_viewStart,(t[0]=v_base,t[1]=v_j,cl_add(t[0],t[1])));
-b_viewStart[t[0]]=(t[1]=AT(b_child,(t[1]=(t[1]=v_e,t[2]=(8LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),t[2]=v_frame,z_bindStart(t[1],t[2]));
+b_viewStart[t[0]]=(t[1]=AT(b_child,(t[1]=(t[1]=v_e,t[2]=(8LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),t[2]=v_frame,z_proveWindow(t[1],t[2]));
 }
 else {
 V v_v=(t[0]=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),t[1]=v_frame,z_symbolic(t[0],t[1]));
@@ -7783,10 +7817,10 @@ return cl_leave((t[0]=(1LL),z_constVal(t[0])));
 }
 }
 }
-V v_x=(t[0]=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1]))),t[1]=v_frame,z_symbolic(t[0],t[1]));
 if((t[0]=v_k,t[1]=cl_literal(&l[6],"at"),t[0]==t[1])){
-return cl_leave((t[0]=v_e,t[1]=v_x,t[2]=v_frame,z_readCell(t[0],t[1],t[2])));
+return cl_leave((t[0]=v_e,t[1]=v_frame,z_readCell(t[0],t[1])));
 }
+V v_x=(t[0]=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1]))),t[1]=v_frame,z_symbolic(t[0],t[1]));
 if((t[0]=v_k,t[1]=cl_literal(&l[7],"\077:"),t[0]==t[1])){
 return cl_leave((t[0]=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(AT(b_lo,v_x)?(1LL):(2LL)),cl_add(t[0],t[1]))),t[1]=v_frame,z_symbolic(t[0],t[1])));
 }
@@ -8919,23 +8953,9 @@ b_extent[t[0]]=AT(b_upper,v_p);
 return cl_leave((0LL));
 }
 }
-static V z_proveIndex(V v_e,V v_x){V t[5];static V l[2];cl_enter();
+static V z_readCell(V v_e,V v_frame){V t[5];cl_enter();
 {
-V v_d=AT(b_target,v_e);
-if((!(t[0]=v_x,t[1]=(0LL),t[2]=(t[2]=AT(b_extent,v_d),t[3]=(1LL),cl_sub(t[2],t[3])),z_inRange(t[0],t[1],t[2])))){
-(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[0],"index-range"),t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
-}
-if(AT(b_lengthName,v_d)){
-if((!(t[0]=v_x,t[1]=AT(b_env,AT(b_lengthSlot,v_d)),t[2]=(1LL),t[3]=AT(b_loc,v_e),t[4]=(0LL),z_compareValues(t[0],t[1],t[2],t[3],t[4])))){
-(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[1],"index-range"),t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
-}
-}
-return cl_leave(v_x);
-}
-}
-static V z_readCell(V v_e,V v_x,V v_frame){V t[5];cl_enter();
-{
-(t[0]=v_e,t[1]=v_x,z_proveIndex(t[0],t[1]));
+V v_x=(t[0]=v_e,t[1]=v_frame,z_proveWindow(t[0],t[1]));
 V v_d=(t[0]=v_e,t[1]=v_frame,z_symbolicView(t[0],t[1]));
 if(v_frame){
 v_x=(t[0]=(t[0]=v_frame,t[1]=AT(b_slot,v_e),cl_add(t[0],t[1])),t[1]=v_x,t[2]=AT(b_loc,v_e),z_shiftIndex(t[0],t[1],t[2]));
@@ -9096,7 +9116,7 @@ t[0]=CL_INDEX(b_lastStore,v_d);
 b_lastStore[t[0]]=(0LL);
 }
 else {
-V v_x=(t[0]=v_l,t[1]=(t[1]=AT(b_child,(t[1]=v_l,t[2]=(8LL),cl_mul(t[1],t[2]))),t[2]=(0LL),z_symbolic(t[1],t[2])),z_proveIndex(t[0],t[1]));
+V v_x=(t[0]=v_l,t[1]=(0LL),z_proveWindow(t[0],t[1]));
 V v_position=(t[0]=AT(b_spec,AT(b_currentFn,(0LL))),t[1]=v_d,z_writePosition(t[0],t[1]));
 V v_id=(t[0]=cl_index((1LL),sizeof(b_regionCount)/sizeof(b_regionCount[0])-1+1),t[1]=(32767LL),z_storeRow(b_regionCount+t[0],t[1]));
 if((!v_id)){
@@ -9431,24 +9451,55 @@ if(((t[0]=AT(b_lo,v_width),t[1]=AT(b_extent,v_d),t[0]!=t[1])||(t[0]=AT(b_hi,v_wi
 return cl_leave(v_d);
 }
 }
-static V z_bindStart(V v_e,V v_frame){V t[5];static V l[3];cl_enter();
+static V z_proveWindow(V v_e,V v_frame){V t[6];static V l[6];cl_enter();
 {
-if((t[0]=AT(b_op,v_e),t[1]=cl_literal(&l[0],"slice"),t[0]!=t[1])){
+if((t[0]=AT(b_op,v_e),t[1]=cl_literal(&l[0],"id"),t[0]==t[1])){
 return cl_leave((0LL));
 }
 V v_d=AT(b_target,v_e);
-V v_width=AT(b_val,AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1]))));
+V v_slice=(t[0]=AT(b_op,v_e),t[1]=cl_literal(&l[1],"slice"),t[0]==t[1]);
+V v_code=(v_slice?cl_literal(&l[2],"slice-range"):cl_literal(&l[3],"index-range"));
+V v_width=(v_slice?AT(b_val,AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1])))):(1LL));
 V v_start=(t[0]=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1]))),t[1]=v_frame,z_symbolic(t[0],t[1]));
-if((!(t[0]=v_start,t[1]=(0LL),t[2]=(t[2]=AT(b_extent,v_d),t[3]=v_width,z_sliceLimit(t[2],t[3])),z_inRange(t[0],t[1],t[2])))){
-(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[1],"slice-range"),t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
-}
-if(AT(b_lengthName,v_d)){
-V v_last=(t[0]=v_start,t[1]=(t[1]=(t[1]=v_width,t[2]=(1LL),cl_sub(t[1],t[2])),z_constVal(t[1])),t[2]=(1LL),t[3]=AT(b_loc,v_e),z_add(t[0],t[1],t[2],t[3]));
-if((!(t[0]=v_last,t[1]=AT(b_env,(t[1]=v_frame,t[2]=AT(b_lengthSlot,v_d),cl_add(t[1],t[2]))),t[2]=(1LL),t[3]=AT(b_loc,v_e),t[4]=(0LL),z_compareValues(t[0],t[1],t[2],t[3],t[4])))){
-(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[2],"slice-range"),t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
-}
+V v_limit=(t[0]=AT(b_extent,v_d),t[1]=v_width,z_sliceLimit(t[0],t[1]));
+V v_physical=(t[0]=v_start,t[1]=(0LL),t[2]=v_limit,z_inRange(t[0],t[1],t[2]));
+if((!AT(b_lengthName,v_d))){
+if((!v_physical)){
+(t[0]=AT(b_loc,v_e),t[1]=v_code,t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
 }
 return cl_leave(v_start);
+}
+V v_n=AT(b_env,(t[0]=v_frame,t[1]=AT(b_lengthSlot,v_d),cl_add(t[0],t[1])));
+if(v_physical){
+V v_last=((t[0]=v_width,t[1]=(1LL),t[0]==t[1])?v_start:(t[0]=v_start,t[1]=(t[1]=(t[1]=v_width,t[2]=(1LL),cl_sub(t[1],t[2])),z_constVal(t[1])),t[2]=(1LL),t[3]=AT(b_loc,v_e),z_add(t[0],t[1],t[2],t[3])));
+if((t[0]=v_last,t[1]=v_n,t[2]=(1LL),t[3]=AT(b_loc,v_e),t[4]=(0LL),z_compareValues(t[0],t[1],t[2],t[3],t[4]))){
+return cl_leave(v_start);
+}
+}
+if(((AT(b_orderCount,(0LL))&&(AT(b_opaque,v_start)||AT(b_opaque,v_n)))&&(t[0]=AT(b_lo,v_start),t[1]=AT(b_hi,v_start),t[2]=AT(b_lo,v_n),t[3]=AT(b_hi,v_n),t[4]=AT(b_extent,v_d),t[5]=v_limit,z_windowSource(t[0],t[1],t[2],t[3],t[4],t[5])))){
+V v_root=AT(b_formRow,v_start);
+V v_tries=((t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[4],"+"),t[0]==t[1])?(3LL):(1LL));
+V v_j=(0LL);
+while((t[0]=v_j,t[1]=v_tries,t[0]<t[1])){
+V v_base=((!v_j)?v_start:((t[0]=v_j,t[1]=(1LL),t[0]==t[1])?AT(b_formA,v_root):AT(b_formB,v_root)));
+V v_extra=((t[0]=v_j,t[1]=(1LL),t[0]==t[1])?AT(b_formB,v_root):AT(b_formA,v_root));
+V v_prefix=(v_j?(t[0]=AT(b_lo,v_extra),t[1]=AT(b_hi,v_extra),z_windowPrefix(t[0],t[1])):(0LL));
+if(((t[0]=v_prefix,t[1]=(0LL),t[0]>=t[1])&&(t[0]=AT(b_lo,v_base),t[1]=(0LL),t[0]>=t[1]))){
+V v_needed=(t[0]=v_width,t[1]=v_prefix,z_windowNeed(t[0],t[1]));
+V v_room=(t[0]=v_n,t[1]=v_base,t[2]=(-1LL),t[3]=AT(b_loc,v_e),z_add(t[0],t[1],t[2],t[3]));
+if((t[0]=AT(b_lo,v_room),t[1]=v_needed,t[0]<t[1])){
+v_room=(t[0]=v_room,t[1]=cl_literal(&l[5],"-"),t[2]=v_n,t[3]=v_base,z_arithmeticTerm(t[0],t[1],t[2],t[3]));
+}
+if((t[0]=AT(b_lo,v_room),t[1]=AT(b_hi,v_room),t[2]=v_needed,z_windowRoom(t[0],t[1],t[2]))){
+(t[0]=cl_index(v_start,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_start,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(0LL),t[3]=v_limit,z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
+return cl_leave(v_start);
+}
+}
+v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+}
+(t[0]=AT(b_loc,v_e),t[1]=v_code,t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
+return cl_leave((0LL));
 }
 }
 static V z_shiftIndex(V v_j,V v_x,V v_at){V t[4];static V l[1];cl_enter();

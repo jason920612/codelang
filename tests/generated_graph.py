@@ -16,7 +16,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
                           check_lookup_rules, check_peak_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
-                          check_value_arguments, check_write_history, graph_statements,
+                          check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
                           choice_record, refs, value_comparison)
 import translation
 
@@ -1887,6 +1887,8 @@ def check(source, graph, effects):
     check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
+    check_windows(graph["procedures"])
+    check_window_rules(graph["functions"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_symbolic_rows(graph["procedures"], specs, buffers)
     check_copy_sources(graph["procedures"])
@@ -1961,6 +1963,22 @@ def check(source, graph, effects):
             altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
             return [altered if p is owner else p for p in graph["procedures"]]
 
+        for name, needle, replacement in [
+            ("readCell", ["call", "proveWindow", "e", "frame"], ["call", "proveWindow", "e", 0]),
+            ("symbolic", ["call", "readCell", "e", "frame"], ["call", "readCell", "e", 0]),
+            ("proveWindow", ["+", "frame", ["at", "lengthSlot", "d"]], ["at", "lengthSlot", "d"]),
+            ("proveWindow", ["call", "sliceLimit", ["at", "extent", "d"], "width"], 1023),
+            ("proveWindow", ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], 0],
+                            ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], "e"]),
+            ("proveWindow", ["call", "windowPrefix", ["at", "lo", "extra"], ["at", "hi", "extra"]], 0),
+            ("proveWindow", ["call", "windowNeed", "width", "prefix"], "width"),
+            ("proveWindow", ["call", "add", "n", "base", -1, ["at", "loc", "e"]],
+                            ["call", "add", "base", "n", -1, ["at", "loc", "e"]]),
+            ("proveWindow", ["call", "windowRoom", ["at", "lo", "room"], ["at", "hi", "room"], "needed"], 1),
+            ("proveWindow", ["slice", "hi", "start", 1], ["slice", "hi", "base", 1]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_windows(changed), name + ": incorrect window proof")
         for needle, replacement in [
             (["at", "readCount", 1], ["at", "readCount", 0]),
             (["at", "readHint", "bucket"], ["at", "readHint", 0]),
@@ -2001,6 +2019,10 @@ def check(source, graph, effects):
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
+        for name, field in [("sliceLimit", "ensures"), ("windowPrefix", "inputs"), ("windowNeed", "ensures"),
+                            ("windowSource", "ensures"), ("windowRoom", "ensures"), ("windowRoom", "output")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_window_rules(changed), name + ": altered window rule")
         for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
                             ("stepOrder", "inputs"), ("stepOrder", "ensures"), ("unitStep", "ensures"),
                             ("adjacentRow", "ensures"), ("adjacentOrder", "ensures"),
