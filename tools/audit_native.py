@@ -736,7 +736,8 @@ def check_argument_layout(procedures):
 
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "planUpdates", "applyUpdate",
-                      "findStore", "proveUpdate", "storedCell", "havocBlock", "distinctIndices")
+                      "findStore", "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
+                      "bindFlow", "bindWriteCall", "bindBranches", "proveLoop")
 
 
 def check_write_history(procedures):
@@ -747,7 +748,10 @@ def check_write_history(procedures):
     for resource, owners in (
         ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
         ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
-        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock"}),
+        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "applyUpdate", "proveLoop"}),
+        ("storeRow", {"checkStore", "applyUpdate", "proveLoop"}),
+        ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
+        ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
         ("historyFirst", {"storedCell", "findStore"}), ("historyPrevious", {"storedCell", "findStore"}),
         ("historySecond", {"storedCell", "proveUpdate"}),
@@ -793,10 +797,11 @@ def check_write_history(procedures):
             and init[2] == advance("j") and path[15] == action("proveUpdate", "s"),
             "checkPath: incorrect write initialization or exit")
 
-    def publish(k, x, v):
+    def publish(x, v):
         return [
             ["var", "position", call("writePosition", at("spec", at("currentFn")), "d")],
-            ["var", "id", call("storeRow", "i", k)],
+            ["var", "id", call("storeRow", cell("regionCount", 1), 32767)],
+            ["if", ["!", "id"], [action("error", ["text", "proof-budget"])], []],
             ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"),
                                cell("stores", "id"), "position", "id", x, v)],
             fail(["!", "ok"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", 8192]))]
@@ -806,7 +811,7 @@ def check_write_history(procedures):
             and direct[3] == ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
                 [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [
                     ["var", "x", call("proveIndex", "l", call("symbolic", at("child", ["*", "l", 8]), 0))],
-                    *publish(0, "x", "v")]]]], "checkStore: incorrect direct store")
+                    *publish("x", "v")]]]], "checkStore: incorrect direct store")
 
     # Resolve every index and value before recording any callee write.
     line, key, value = at("updateLine", "u"), at("plannedKey", "k"), at("plannedValue", "k")
@@ -826,7 +831,7 @@ def check_write_history(procedures):
             ["var", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
             fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", at("env", ["+", "base", "j"]), "d"]],
                  at("loc", "e"), "update-context", ["text", "borrow"]),
-            *publish("k", key, value)), done], "applyUpdate: incorrect forwarded write")
+            *publish(key, value)), done], "applyUpdate: incorrect forwarded write")
 
     def scan(i, match):
         return ["while", [">", i, 0], [["if", match, [["return", i]], []],
@@ -858,6 +863,77 @@ def check_write_history(procedures):
     require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("planUpdates", "s", 0),
             ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
     check_region_history(bodies)
+    check_loop_writes(bodies)
+
+
+def check_loop_writes(bodies):
+    """Trace direct and forwarded writes from binding through every loop turn."""
+    from prove_runtime import require
+
+    def when(test, *body):
+        return ["if", test, list(body), []]
+
+    def leave(condition, value):
+        return when(condition, ["return", value])
+
+    def permission(expr):
+        borrowed = [">=", "d", 8192]
+        count = ["?:", borrowed, at("updateCount", ["-", "d", 8192]), 0]
+        status = ["?:", borrowed, 0, at("accessState", at("slot", expr))]
+        return [["var", "d", at("target", expr)],
+                ["var", "allowed", call("requireWrite", "loanCount", "d", count, status)],
+                when(["!", "allowed"], ["do", call("issue", at("loc", expr), ["text", "read-only"], at("val", expr))])]
+
+    bind = bodies["bindFlow"][1][2]
+    scalar = ["==", at("op", "l"), ["text", "id"]]
+    require(bind[5] == ["var", "l", at("lhs", "i")] and bind[6][:2] == ["if", "l"] and
+            len(bind[6][2]) == 1 and bind[6][2][0][:2] == ["if", scalar] and bind[6][2][0][3] == [
+                ["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], *permission("l")],
+            "bindFlow: wrong direct write permission")
+    forward = bodies["bindWriteCall"][4]
+    arg = ["+", ["*", "e", 8], "j"]
+    require(forward[:2] == ["while", ["<", "j", at("inputs", "s")]] and
+            forward[2][0] == ["var", "p", ["+", ["*", "s", 8], "j"]] and
+            forward[2][1][:2] == ["if", at("updateCount", "p")] and
+            forward[2][1][2][:4] == [["var", "argNode", at("child", arg)], *permission("argNode")] and
+            forward[2][1][2][-1] == ["set", at("callWrite", ["+", ["*", "i", 8], "j"]), "d"] and
+            forward[2][2:] == [["set", "j", ["+", "j", 1]]],
+            "bindWriteCall: wrong forwarded write permission")
+    parent = bodies["bindBranches"]
+    body = at("yes", "i")
+    require(parent[3:6] == [["var", "prior", at("loanCount")],
+            ["var", "left", call("bindFlow", "f", body, "n", ["+", "depth", 1], "used", "resume")],
+            ["set", at("loopKind", "i"), call("loopPlan", "prior", at("loanCount"), "left")]],
+            "bindBranches: incomplete loop write summary")
+
+    def evaluate(table):
+        return call("symbolic", at(table, "i"), 0)
+
+    def fail(test, code, detail):
+        return when(test, ["do", call("issue", "at", ["text", code], ["text", detail])])
+
+    invalid = ["!", at("lo", evaluate("invExpr"))]
+    budget = call("error", ["text", "proof-budget"])
+    induction = when(["!", "mode"], leave(call("emptyLoop", at("rhs", "i")), 0),
+                     ["var", "stamp", call("storeRow", cell("regionCount", 2), 8191)],
+                     when(["!", "stamp"], ["do", budget]),
+                     ["set", at("epoch"), ["+", at("epoch"), 1]],
+                     ["do", call("havocBlock", body, at("scopeAt", "i"), "stamp")],
+                     ["set", at("corner"), 0], leave(invalid, -1))
+    step = [["var", "turn", call("loopTurn", "mode", "completed", at("lo", evaluate("rhs")))],
+            leave(["!", "turn"], 0),
+            fail(["<", "turn", 0], "update-loop", "more than 16 iterations"),
+            ["var", "before", evaluate("rankExpr")],
+            fail(["<", at("lo", "before"), 0], "loop-decreases", "negative"),
+            ["var", "out", call("proveBlock", body)], leave("out", "out"),
+            fail(invalid, "loop-invariant", "step"),
+            ["var", "next", evaluate("rankExpr")],
+            fail(["!", call("compareValues", "next", "before", 1, "at", 0)], "loop-decreases", "step"),
+            leave(["==", "turn", 1], -1), ["set", "completed", ["+", "completed", 1]]]
+    require(bodies["proveLoop"] == [["var", "at", at("stLine", "i")],
+            fail(invalid, "loop-invariant", "entry"), ["var", "mode", at("loopKind", "i")], induction,
+            ["var", "completed", 0], ["while", ["<=", "completed", 16], step], ["return", budget]],
+            "proveLoop: incorrect loop proof or write budget")
 
 
 def check_region_history(bodies):
@@ -896,7 +972,7 @@ def check_region_history(bodies):
              ["set", "left", bound("varLo", "low")], ["set", "right", bound("varHi", "high")]),
         ["var", "span", call("projectWrite", "left", "right", "width", "relative")],
         ["do", call("maskWrite", cell("lastStore", "d"), cell("regionHistory", at("regionCount")),
-                    "regionCount", "site", "span")]]
+                    cell("regionCount", 0), "site", "span")]]
     tag = at("havocTag", "d")
     scalar = when(["!=", tag, at("epoch")], ["set", tag, at("epoch")],
                   ["set", at("env", slot), call("interval", at("varLo", "d"), at("varHi", "d"), 1)])
@@ -2131,17 +2207,14 @@ def check_flow_links(bodies):
             ["set", "point", ["-", "point", 1]]]]], "resolve: wrong annotation chain")
     after, yes, no = at("after", "i"), at("yes", "i"), at("no", "i")
     bind = bodies["bindFlow"][1][2]
-    loop = at("loopDepth")
     kind = ["var", "k", at("action", "i")]
     require(bind[2] == kind and bind[-4:] == [
         ["var", "resume", call("planFlow", cell("statementAfter", "i"), "i", live(after), "tail", tag("while"))],
         ["if", "branch", [
-            ["if", tag("while"), [["set", loop, ["+", loop, 1]]], []],
-            ["set", "exits", call("bindBranches", "f", "i", "n", "depth", "used", "resume")],
-            ["if", tag("while"), [["set", loop, ["-", loop, 1]]], []]], []],
+            ["set", "exits", call("bindBranches", "f", "i", "n", "depth", "used", "resume")]], []],
         ["if", tag("return"), [["set", "exits", 1]], []], ["set", "i", after]],
         "bindFlow: wrong flow continuation")
-    for index, name, branch in ((3, "left", yes), (7, "right", no)):
+    for index, name, branch in ((4, "left", yes), (8, "right", no)):
         require(bodies["bindBranches"][index] == ["var", name,
             call("bindFlow", "f", branch, "n", ["+", "depth", 1], "used", "resume")],
             "bindBranches: wrong branch continuation")

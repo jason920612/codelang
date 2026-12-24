@@ -1883,6 +1883,132 @@ proc versions implements Versions {
     invoke(clc, "check", src, "--strict", error="assertion")
 
 
+def check_loop_updates():
+    src, graph = work / "rotate.cl", work / "rotate.json"
+    rotate = (root / "examples/rotate.cl").read_text()
+    src.write_text(rotate)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    roundtrip = work / "rotated.cl"
+    roundtrip.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert json.loads(invoke(clc, "graph", roundtrip, "--strict")) == json.loads(graph.read_bytes())
+    (work / "rotate.c").write_bytes(invoke(clc, "emit-c", graph, "rotate", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "rotate.c", "/Ferotate.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "rotate.c", "-o", "rotate.exe")
+    for cells in [(11, 22, 33, 44), (-(1 << 63), 0, -10, (1 << 63) - 1)]:
+        args = list(map(str, cells))
+        expected = [cells[-1], cells[-1], *cells[:-1]]
+        for command in [(clc, "run", src, "rotate"), (clc, "run", graph, "rotate"), (work / "rotate.exe",)]:
+            assert list(map(int, invoke(*command, *args).split())) == expected
+
+    # The same number of writes in the wrong order destroys the entry values.
+    wrong = rotate.replace("data[i] = data[i-1]", "data[4-i] = data[3-i]")
+    for program, error in [
+        (wrong, "update-value"),
+        (rotate.replace("i > 0", "i > 1"), "update-required"),
+        (rotate.replace("data[i] = data[i-1]", "data[3] = data[i-1]"), "update-index"),
+        (rotate.replace("i >= 0", "i > 0"), "loop-invariant"),
+        (rotate.replace("decreases [i] i;", "decreases [i] 3-i;"), "loop-decreases"),
+        (rotate.replace("i = i-1;", "i = i == 1 ? i : i-1;"), "loop-decreases"),
+        (rotate.replace("data[i-1]", "data[i-2]"), "index-range"),
+    ]:
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+        invoke(clc, "emit-c", src, "rotate", error=error)
+    bad = json.loads(graph.read_bytes())
+    bad["functions"][0]["body"][2][4][0][3][2] = "i"
+    graph.write_text(json.dumps(bad))
+    invoke(clc, "check", graph, "--strict", error="update-value")
+
+    # Each dynamic store (including a forwarded one) needs a fresh row,
+    # even when both nested loops visit a single syntactic assignment.
+    nested = """intent Put(x[1]: 0..4, value: 0..4) -> 0..4 {
+    uses []; updates x[0] = value; ensures result == x[0];
+}
+proc putOne implements Put {
+    [x] var old = x[0];
+    [x,value] x[0] = value;
+    [old] return old;
+}
+intent Fill(a[4]: 0..4) -> 0..4 {
+    uses [Put];
+    updates a[0] = 1; updates a[1] = 2; updates a[2] = 3; updates a[3] = 4;
+    ensures result == a[3];
+}
+proc fill implements Fill {
+    [a] var last = a[3];
+    [] var k: 0..2 = 0;
+    [k] while (k < 2) invariant [k] k <= 2; decreases [k] 2-k; {
+        [] var j: 0..2 = 0;
+        [j] while (j < 2) invariant [j] j <= 2; decreases [j] 2-j; {
+            [k,j] var i: 0..3 = k*2+j;
+            [a,i,putOne] var prior = putOne(a[i,1],i+1);
+            [i] if (i == 3) { [prior,last] assert prior == last; }
+            [a,i] assert a[i] == i+1;
+            [j] j = j+1;
+        }
+        [k] k = k+1;
+    }
+    [last] return last;
+}
+"""
+    src.write_text(nested)
+    assert invoke(clc, "run", src, "fill", "2", "4", "1", "3", "--strict").split() == b"3 1 2 3 4".split()
+    src.write_text(nested.replace("a[i,1]", "a[0,1]"))
+    invoke(clc, "check", src, "--strict", error="assertion")
+
+    # An inner induction may be visited twice by an exact outer loop.
+    # The dynamic subscript masks the whole local array. Reusing the
+    # inner statement number as its version would equate different reads.
+    mixed = """intent Mixed(data[2]: 0..1, n: 0..1000000000) -> 0..1 {
+    uses []; updates data[0] = 0; updates data[1] = 1; ensures result == 1;
+}
+proc mixed implements Mixed {
+    [] var tmp[2]: 0..1 = 0;
+    [] var saved: 0..1 = 0;
+    [] var i: 0..2 = 0;
+    [i] while (i < 2) invariant [i] i <= 2; decreases [i] 2-i; {
+        [] var j: 0..1000000000 = 0;
+        [j,n] while (j < n) invariant [j,n] j <= n; decreases [j,n] n-j; {
+            [tmp,i,j] tmp[j%2] = i;
+            [j] j = j+1;
+        }
+        [i] if (i == 1) { [saved,tmp] assert saved <= 1 && tmp[0] <= 1; }
+        [tmp] saved = tmp[0];
+        [data,i] data[i] = i;
+        [i] i = i+1;
+    }
+    [data] return data[1];
+}
+"""
+    src.write_text(mixed)
+    assert invoke(clc, "run", src, "mixed", "1", "0", "1", "--strict").strip() == b"1 0 1"
+    src.write_text(mixed.replace("saved <= 1 && tmp[0] <= 1", "saved == tmp[0]"))
+    invoke(clc, "check", src, "--strict", error="assertion")
+
+    # The sixteenth body is legal. The seventeenth must fail even when
+    # the caller's only promised write was already completed.
+    limit = """intent Late(data[1]: 0..1) -> 0..1 {
+    uses []; updates data[0] = 1; ensures result == 1;
+}
+proc late implements Late {
+    [] var i: 0..17 = 0;
+    [i] while (i < 16) invariant [i] i <= 17; decreases [i] 17-i; {
+        [i] if (i == 0) { [data] data[0] = 1; }
+        [i] i = i+1;
+    }
+    [data] return data[0];
+}
+"""
+    src.write_text(limit)
+    assert invoke(clc, "run", src, "late", "0", "--strict").strip() == b"1 1"
+    src.write_text(limit.replace("i < 16", "i < 17"))
+    invoke(clc, "check", src, "--strict", error="update-loop")
+    src.write_text(limit.replace("i == 0", "i <= 1"))
+    invoke(clc, "check", src, "--strict", error="update-multiple")
+
+
 def check_updates():
     src, graph = work / "update.cl", work / "update.json"
     replace = """intent Replace(data[4]: 0..100, i: 0..3, v: 0..100) -> 0..100 {
@@ -2000,6 +2126,9 @@ int main(void) {
     relay = "[replace,data,i,old] return " + call + ";"
     site = "[replace,buf,i,v] var prior"
     loop = "[i] var n = i; [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; "
+    # This returning loop may call a writer once. Its guard follows from the contract.
+    src.write_text(replace + reflect.replace(relay, loop + "{ " + relay + " } [old] return old;"))
+    invoke(clc, "check", src, "--strict")
     # A write through a call in the loop invalidates the initial zeroes.
     stale = """intent Stale(n: 0..1) -> 0..100 { uses [Replace]; ensures result == 0; }
 proc stale implements Stale {
@@ -2032,8 +2161,7 @@ proc stale implements Stale {
         (replace + local.replace(site, "[buf] seal buf; " + site), "read-only"),
         (replace.replace("v: 0..100)", "v: 0..100, other[4]: 0..100)")
          + local.replace("buf,i,v)", "buf,i,v,buf)").replace("buf,i,1)", "buf,i,1,buf)"), "update-alias"),
-        (replace.replace(write, loop + "{ " + write + " [n] n = n - 1; }"), "update-loop"),
-        (replace + reflect.replace(relay, loop + "{ " + relay + " } [old] return old;"), "update-loop"),
+        (replace.replace(write, loop + "{ " + write + " [n] n = n - 1; }"), "update-required"),
         (replace + stale, "proof-required"),
         (snapshots.replace("if (i == j)", "if (i != j)"), "assertion"),
         (snapshots.replace("[x,y] assert x == y", "[a,j,y] assert a[j] == y"), "assertion"),
@@ -4026,6 +4154,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_disjoint_slices()
     check_array_preconditions()
     check_updates()
+    check_loop_updates()
     check_loop_history()
     check_array_regions()
     check_multi_updates()

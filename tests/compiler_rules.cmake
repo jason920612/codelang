@@ -15,6 +15,9 @@ unverified proc main() uses [num,identity] {
 }
 ]=])
 function(reject text expected)
+  if("${text}" STREQUAL "${original}")
+    message(FATAL_ERROR "No change to the original core for rejection case ${expected}")
+  endif()
   file(WRITE "${sample}" "${text}")
   foreach(compiler "${START}" "${FIRST}" "${CLC}")
     execute_process(COMMAND "${compiler}" emit-c "${sample}" main ${ARGN}
@@ -196,8 +199,8 @@ reject("${broken}" "update-value saved")
 string(REPLACE "digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1"
                "digitCell[0] = pivot == 32 ? digitCell[0] : digitCell[0] + 1" broken "${original}")
 reject("${broken}" "update-value digitCell")
-string(REPLACE "stateCode != 1 ? 0 : 1" "stateCode == 1 ? 0 : 1" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "descriptor >= 8192 && declared > 0 ? 1 : 0" "descriptor >= 8192 && declared > 1 ? 1 : 0" broken "${original}")
+reject("${broken}" "update-value tally")
 string(REPLACE "rightEnd < 0 ? 0" "rightEnd <= 0 ? 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "[progress,pivot] progress[1] = pivot;"
@@ -215,8 +218,39 @@ reject("${broken}" "update-index saved")
 string(REPLACE "[saved,last] saved[2] = last;"
                "" broken "${original}")
 reject("${broken}" "update-required saved")
-string(REPLACE "statement*16+ordinal-15" "statement*16-ordinal" broken "${original}")
-reject("${broken}" "proof-required|postcondition")
+string(REPLACE "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 0 : cursorCell[0]+1"
+               "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 1 : cursorCell[0]+1" broken "${original}")
+reject("${broken}" "update-value cursorCell|proof-required StoreRow")
+string(REPLACE "[cursorCell,next] cursorCell[0] = next == 0 ? cursorCell[0] : next;"
+               "[cursorCell,next] cursorCell[0] = next == 0 ? 0 : next;" broken "${original}")
+reject("${broken}" "update-value cursorCell")
+string(REPLACE "[regions] regions[1] = 0;"
+               "[regions] regions[1] = 1;" broken "${original}")
+reject("${broken}" "update-value regions")
+string(REPLACE "[regions] regions[2] = 0;"
+               "[regions] regions[2] = 1;" broken "${original}")
+reject("${broken}" "update-value regions")
+string(REPLACE "[tally,borrowed] tally[0] = tally[0] + borrowed;"
+               "[tally,borrowed] tally[0] = tally[0] + (1-borrowed);" broken "${original}")
+reject("${broken}" "update-value tally")
+string(REPLACE "descriptor < 8192 && stateCode == 1 ? 1 : borrowed"
+               "descriptor < 8192 && stateCode != 1 ? 1 : borrowed" broken "${original}")
+reject("${broken}" "proof-required WriteAccess")
+string(REPLACE "return afterBody > before ? 2 : 0;"
+               "return afterBody >= before ? 2 : 0;" broken "${original}")
+reject("${broken}" "postcondition LoopPlan")
+string(REPLACE "[exits] if (exits == 1) { [] return 1; }"
+               "[exits] if (exits == 0) { [] return 1; }" broken "${original}")
+reject("${broken}" "proof-required LoopPlan")
+string(REPLACE "[condition] if (condition == 0) { [] return 0; }"
+               "[condition] if (condition == 1) { [] return 0; }" broken "${original}")
+reject("${broken}" "postcondition LoopTurn")
+string(REPLACE "[mode] if (mode < 2) { [] return 1; }"
+               "[mode] if (mode <= 2) { [] return 1; }" broken "${original}")
+reject("${broken}" "proof-required LoopTurn")
+string(REPLACE "return completed < 16 ? 2 : -1;"
+               "return completed <= 16 ? 2 : -1;" broken "${original}")
+reject("${broken}" "proof-required LoopTurn")
 string(REPLACE "viewBase % 1024 + width > 1024" "viewBase % 1024 + width >= 1024" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "digitCell[0] < saved[2] && saved[2] <= 7"
@@ -537,8 +571,8 @@ reject("${broken}" "overflow i64 multiplication")
 string(REPLACE "span[15] / width[15] * distance[15];\n}\n\n// Only exact equality"
   "span[14] / width[15] * distance[15];\n}\n\n// Only exact equality" broken "${original}")
 reject("${broken}" "proof-required EntryValue")
-string(REPLACE "residualTerm(a[15],b[15],0,k,0)"
-               "residualTerm(a[15],b[15],0,-k,0)" broken "${original}")
+string(REPLACE "residualTerm(a[axis],b[axis],0,k,0)"
+               "residualTerm(a[axis],b[axis],0,-k,0)" broken "${original}")
 reject("${broken}" "update-value.*dst")
 string(REPLACE "abs(base) > cap"
                "abs(base) >= cap" broken "${original}")
@@ -557,7 +591,8 @@ string(REPLACE "signA > 0 || signB > 0" "signA > 0 && signB > 0" broken "${origi
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "if (width > available)" "if (width >= available)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "[terms] terms[15] = 0;" "" broken "${original}")
+string(REPLACE "[terms,axis] terms[axis] = 0;"
+               "[axis] if (axis < 15) { [terms,axis] terms[axis] = 0; }" broken "${original}")
 reject("${broken}" "update-required")
 string(REPLACE "[originCell,a] originCell[0] = a;" "[originCell,b] originCell[0] = b;" broken "${original}")
 reject("${broken}" "update-value")
@@ -593,7 +628,8 @@ string(REPLACE "if (lowGap >= widthA)" "if (lowGap >= widthA-1)" broken "${origi
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "if (highGap <= -widthB)" "if (highGap <= 1-widthB)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "[dst,src] dst[15] = src[15];" "[dst,src] dst[15] = src[14];" broken "${original}")
+string(REPLACE "[dst,src,axis] dst[axis] = src[axis];"
+               "[dst,src,axis] dst[axis] = src[axis == 15 ? 14 : axis];" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "[base,oldBase] base[0] = oldBase[0];" "[base,oldLeft] base[0] = oldLeft[0];" broken "${original}")
 reject("${broken}" "update-value")
@@ -612,7 +648,8 @@ string(REPLACE "coefficient < 0 ? -originalSign : originalSign" "coefficient < 0
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "return [value,ka,a,kb,b] = value - ka*a - kb*b" "return [value,ka,a,kb,b] = value - ka*a + kb*b" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "residualTerm(v[15],a[15],b[15],ka,kb)" "residualTerm(v[15],a[15],b[14],ka,kb)" broken "${original}")
+string(REPLACE "residualTerm(v[axis],a[axis],b[axis],ka,kb)"
+               "residualTerm(v[axis],a[axis],b[axis == 15 ? 14 : axis],ka,kb)" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "+ negativePart(terms[15])" "+ negativePart(terms[14])" broken "${original}")
 reject("${broken}" "postcondition|proof-required")

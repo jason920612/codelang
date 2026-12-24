@@ -52,22 +52,14 @@ intent ResidualTerms<i64>(dst[16]: -54043195528445952..54043195528445952, v[16]:
     ensures result == 0;
 }
 proc residualTerms implements ResidualTerms {
-    [dst,residualTerm,v,a,b,ka,kb] dst[0] = residualTerm(v[0],a[0],b[0],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[1] = residualTerm(v[1],a[1],b[1],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[2] = residualTerm(v[2],a[2],b[2],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[3] = residualTerm(v[3],a[3],b[3],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[4] = residualTerm(v[4],a[4],b[4],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[5] = residualTerm(v[5],a[5],b[5],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[6] = residualTerm(v[6],a[6],b[6],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[7] = residualTerm(v[7],a[7],b[7],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[8] = residualTerm(v[8],a[8],b[8],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[9] = residualTerm(v[9],a[9],b[9],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[10] = residualTerm(v[10],a[10],b[10],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[11] = residualTerm(v[11],a[11],b[11],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[12] = residualTerm(v[12],a[12],b[12],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[13] = residualTerm(v[13],a[13],b[13],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[14] = residualTerm(v[14],a[14],b[14],ka,kb);
-    [dst,residualTerm,v,a,b,ka,kb] dst[15] = residualTerm(v[15],a[15],b[15],ka,kb);
+    [] var axis: 0..16 = 0;
+    [axis] while (axis < 16)
+        invariant [axis] axis <= 16;
+        decreases [axis] 16-axis;
+    {
+        [dst,residualTerm,v,axis,a,b,ka,kb] dst[axis] = residualTerm(v[axis],a[axis],b[axis],ka,kb);
+        [axis] axis = axis+1;
+    }
     [] return 0;
 }
 

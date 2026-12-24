@@ -1,3 +1,29 @@
+// A normal loop uses induction. A returning body cannot reach a
+// back edge. If a borrowed output can change on a back edge we
+// must enumerate the steps and check each declared write instead.
+intent LoopPlan(before: 0..65535, afterBody: 0..65535, exits: 0..1) -> 0..2 {
+    uses [];
+    requires before <= afterBody;
+    ensures result == (exits == 1 ? 1 : before == afterBody ? 0 : 2);
+}
+proc loopPlan implements LoopPlan {
+    [exits] if (exits == 1) { [] return 1; }
+    [afterBody,before] return afterBody > before ? 2 : 0;
+}
+
+// 0 exits, 1 proves a single induction or return step, 2 repeats.
+// Test the guard at the limit. A seventeenth iteration is never
+// assumed impossible just because the proof has no budget left.
+intent LoopTurn(mode: 0..2, completed: 0..16, condition: 0..1) -> -1..2 {
+    uses [];
+    ensures result == (condition == 0 ? 0 : mode != 2 ? 1 : completed == 16 ? -1 : 2);
+}
+proc loopTurn implements LoopTurn {
+    [condition] if (condition == 0) { [] return 0; }
+    [mode] if (mode < 2) { [] return 1; }
+    [completed] return completed < 16 ? 2 : -1;
+}
+
 // The loop head must cover every iteration, not just the first one.
 // Bounds come from a declaration, not the most recent assignment.
 // Zero means hide the entire owner. Otherwise the two fields encode

@@ -22,22 +22,14 @@ intent CopyTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
     ensures result == 0;
 }
 proc copyTerms implements CopyTerms {
-    [dst,src] dst[0] = src[0];
-    [dst,src] dst[1] = src[1];
-    [dst,src] dst[2] = src[2];
-    [dst,src] dst[3] = src[3];
-    [dst,src] dst[4] = src[4];
-    [dst,src] dst[5] = src[5];
-    [dst,src] dst[6] = src[6];
-    [dst,src] dst[7] = src[7];
-    [dst,src] dst[8] = src[8];
-    [dst,src] dst[9] = src[9];
-    [dst,src] dst[10] = src[10];
-    [dst,src] dst[11] = src[11];
-    [dst,src] dst[12] = src[12];
-    [dst,src] dst[13] = src[13];
-    [dst,src] dst[14] = src[14];
-    [dst,src] dst[15] = src[15];
+    [] var axis: 0..16 = 0;
+    [axis] while (axis < 16)
+        invariant [axis] axis <= 16;
+        decreases [axis] 16-axis;
+    {
+        [dst,src,axis] dst[axis] = src[axis];
+        [axis] axis = axis+1;
+    }
     [] return 0;
 }
 

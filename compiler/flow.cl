@@ -112,7 +112,7 @@ unverified proc checkFlowNames(i) uses [variable,globalName,issue,varLine,yes,no
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[8192];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,writeRoot,loopDepth,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -129,7 +129,12 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,ex
                 [target,l,extent] if (!target[l] || extent[target[l]]) { [issue,at,val,l] issue(at,"immutable",val[l]); }
             } else {
                 [bind,l,f,deps,i] bind(l,f,-1-deps[i]);
-                [requireWrite,l] requireWrite(l);
+                [target,l] var d = target[l];
+                [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
+                    loanCount,d,d>=8192 ? updateCount[d-8192] : 0,d>=8192 ? 0 : accessState[slot[l]]);
+                [allowed] if (!allowed) {
+                    [issue,loc,l,val] issue(loc[l],"read-only",val[l]);
+                }
             }
         }
         [lengthName,i] if (lengthName[i]) { [bindLength,f,i] bindLength(f,i); }
@@ -175,9 +180,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,ex
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");
         [branch] if (branch) {
-            [k] if (k=="while") { [loopDepth] loopDepth[0] = loopDepth[0]+1; }
             [bindBranches,f,i,n,depth,used,resume] exits = bindBranches(f,i,n,depth,used,resume);
-            [k] if (k=="while") { [loopDepth] loopDepth[0] = loopDepth[0]-1; }
         }
         [k] if (k=="return") { [] exits = 1; }
         [after,i] i = after[i];
@@ -185,11 +188,11 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,ex
     [exits] return exits;
 }
 
-// A path executes each static assignment at most once. Store its proof row
-// and link it to earlier writes to the same declaration. Skip disjoint writes,
+// A path appends one immutable record per dynamic write, linked to
+// earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
 buffer lastStore[12296];
-buffer stores[131057];
+buffer stores[32768];
 buffer axes[1];
 buffer havocTag[8192];
 buffer epoch[1];
@@ -229,7 +232,7 @@ unverified proc readCell(e,x,frame) uses [savedValue,shiftIndex,slot,collecting,
     [savedValue,v,loc,e] return savedValue(v,loc[e]);
 }
 // Recheck an earlier read against its own store chain. Each statement
-// executes at most once on this path. A newer write must not participate.
+// execution gets its own version. A newer write must not participate.
 unverified proc resolveRead(v,at) uses [formA,readCount,readSlot,identity,readHead,storedCell,readOwner,readIndex] {
     [readCount] if (!readCount[0]) { [v] return v; }
     // A stored value can itself be an unresolved read. Every such source
@@ -247,9 +250,10 @@ unverified proc resolveRead(v,at) uses [formA,readCount,readSlot,identity,readHe
 // actual store executed when proving a step. The table belongs to one
 // proof path. An unbounded base or full table hides the entire array under
 // a distinct version for this loop. Never recycle a live row.
-buffer regionCount[1];
+// Cursors for region records, ordinary stores and whole-array masks.
+buffer regionCount[3];
 buffer regionHistory[8192];
-buffer bodyReturns[8192];
+buffer loopKind[8192];
 
 unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,clone,constVal,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
@@ -327,7 +331,7 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
                     }
                     [projectWrite,left,right,width,relative] var span = projectWrite(left,right,width,relative);
                     [maskWrite,lastStore,d,regionHistory,regionCount,site,span] maskWrite(
-                        lastStore[d,1],regionHistory[regionCount[0],1],regionCount,site,span);
+                        lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {
                     [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {
                         [havocTag,d,epoch] havocTag[d] = epoch[0];
@@ -343,7 +347,7 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
     }
     [] return 0;
 }
-unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveIndex,symbolic,child,recordWrite,parameter,writePosition,spec,currentFn,storeRow,remainingWrites,stores] {
+unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveIndex,symbolic,child,recordWrite,parameter,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,stores] {
     [lhs,i] var l = lhs[i];
     [l,target,i] var d = l ? target[l] : i;
     [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
@@ -356,7 +360,8 @@ unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLin
         else {
             [proveIndex,l,symbolic,child] var x = proveIndex(l,symbolic(child[l*8],0));
             [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
-            [storeRow,i] var id = storeRow(i,0);
+            [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
+            [id] if (!id) { [error] error("proof-budget"); }
             [recordWrite,remainingWrites,lastStore,d,stores,id,position,x,v] var ok = recordWrite(
                 remainingWrites,lastStore[d,1],stores[id,1],position,id,x,v);
             [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }
@@ -383,25 +388,37 @@ unverified proc emptyLoop(e) uses [op,child,symbolic,comparisonCode,byte,orderSi
 }
 // A positive row is a function return. Zero falls through, -1 closes an
 // induction obligation, with no path from that step directly to the tail.
-unverified proc proveLoop(i) uses [emptyLoop,bodyReturns,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
+unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,emptyLoop,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
     [stLine,i] var at = stLine[i];
     [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
-    [bodyReturns,i] if (!bodyReturns[i]) {
+    [loopKind,i] var mode = loopKind[i];
+    [mode] if (!mode) {
         [emptyLoop,rhs,i] if (emptyLoop(rhs[i])) { [] return 0; }
+        // A nested induction can be reached again from a repeated outer
+        // body. A whole-array mask must then have a different identity.
+        [storeRow,regionCount] var stamp = storeRow(regionCount[2,1],8191);
+        [stamp] if (!stamp) { [error] error("proof-budget"); }
         [epoch] epoch[0] = epoch[0]+1;
-        [havocBlock,yes,i,scopeAt] havocBlock(yes[i],scopeAt[i],i);
+        [havocBlock,yes,i,scopeAt,stamp] havocBlock(yes[i],scopeAt[i],stamp);
         [corner] corner[0] = 0;
         [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [] return -1; }
     }
-    [lo,symbolic,rhs,i] if (!lo[symbolic(rhs[i],0)]) { [] return 0; }
-    [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0);
-    [lo,before] if (lo[before]<0) { [issue,at] issue(at,"loop-decreases","negative"); }
-    [proveBlock,yes,i] var out = proveBlock(yes[i]);
-    [out] if (out) { [out] return out; }
-    [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [issue,at] issue(at,"loop-invariant","step"); }
-    [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0);
-    [compareValues,next,before,at] if (!compareValues(next,before,1,at,0)) { [issue,at] issue(at,"loop-decreases","step"); }
-    [] return -1;
+    [] var completed = 0;
+    [completed] while (completed<=16) {
+        [loopTurn,mode,completed,lo,symbolic,rhs,i] var turn = loopTurn(mode,completed,lo[symbolic(rhs[i],0)]);
+        [turn] if (!turn) { [] return 0; }
+        [turn] if (turn<0) { [issue,at] issue(at,"update-loop","more than 16 iterations"); }
+        [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0);
+        [lo,before] if (lo[before]<0) { [issue,at] issue(at,"loop-decreases","negative"); }
+        [proveBlock,yes,i] var out = proveBlock(yes[i]);
+        [out] if (out) { [out] return out; }
+        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [issue,at] issue(at,"loop-invariant","step"); }
+        [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0);
+        [compareValues,next,before,at] if (!compareValues(next,before,1,at,0)) { [issue,at] issue(at,"loop-decreases","step"); }
+        [turn] if (turn==1) { [] return -1; }
+        [completed] completed = completed+1;
+    }
+    [error] return error("proof-budget");
 }
 unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {
@@ -449,15 +466,16 @@ unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,
     [accessState,j,next] accessState[j] = next;
     [] return 0;
 }
-unverified proc bindBranches(f,i,n,depth,used,resume) uses [bodyReturns,mergeAccess,arity,entryState,accessState,bindFlow,yes,leftState,no,issue,stLine,local] {
+unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,leftState,no,issue,stLine,local] {
     [depth] var base = depth*64;
     [arity,f] var j = arity[f];
     [j,n] while (j<n) {
         [entryState,base,j,accessState] entryState[base+j] = accessState[j];
         [j] j = j+1;
     }
+    [loanCount] var prior = loanCount[0];
     [bindFlow,f,yes,i,n,depth,used,resume] var left = bindFlow(f,yes[i],n,depth+1,used,resume);
-    [bodyReturns,i,left] bodyReturns[i] = left;
+    [loopPlan,loopKind,i,prior,loanCount,left] loopKind[i] = loopPlan(prior,loanCount[0],left);
     [arity,f] j = arity[f];
     [j,n] while (j<n) {
         [leftState,base,j,accessState] leftState[base+j] = accessState[j];

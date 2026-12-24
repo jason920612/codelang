@@ -245,9 +245,38 @@ def compare_flow(items, statements, slots, calls, limits):
     return total
 
 
+def check_vector_loop(spec):
+    """Independently enumerate the signed row kernels used in the compiler."""
+    name = spec["fn"]
+    if name not in {"clearTerms", "copyTerms", "residualTerms", "differenceTerms"}:
+        return
+    init, loop, result = spec["body"]
+    require(init[1:] == ["var", "axis", [0, 0, 16], 0] and result[1] == "return" and
+            loop[1:4] == ["while", ["<", "axis", 16],
+                          [["axis"], ["<=", "axis", 16], ["axis"], ["-", 16, "axis"]]],
+            f"{name}: invalid vector iteration range")
+    store, advance = loop[4]
+    require(advance[1:] == ["set", "axis", ["+", "axis", 1]] and
+            store[1] == "set" and store[2][0] == "at", f"{name}: invalid vector step")
+
+    def substitute(expr, index):
+        if not isinstance(expr, list):
+            return index if expr == "axis" else expr
+        if expr[:2] == ["call", "residualTerm"]:
+            v, a, b, ka, kb = [substitute(x, index) for x in expr[2:]]
+            first = ["-", v, ["*", ka, a]]
+            return first if kb == 0 else ["-", first, ["*", kb, b]]
+        return [substitute(x, index) for x in expr]
+
+    dest, value = store[2:]
+    require([[dest[1], substitute(dest[2], j), substitute(value, j)] for j in range(16)] == spec["updates"],
+            f"{name}: loop disagrees with an entry-state update")
+
+
 def compare_checked(function, spec, specs, effect, peaks, reserved=()):
     """Check the same source, effects and emitted C relationships in both backends."""
     name = spec["fn"]
+    check_vector_loop(spec)
     audit = translation.contracted(function, spec, specs, reserved)
     children = audit.executable | audit.proofs
     require(not spec["unverified"] and not effect["unverified"]
@@ -1499,11 +1528,16 @@ def check_symbol_writes(procedures, specs, buffers):
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 513,
             "wrong statement table sizes")
-    history = {"stores": 131057, "regionHistory": 8192, "regionCount": 1, "remainingWrites": 9}
+    history = {"stores": 32768, "regionHistory": 8192, "regionCount": 3, "remainingWrites": 9,
+               "loanCount": 1, "loopKind": 8192}
     require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
     store = {"remainingWrites", "lastStore", "stores"}
     history_writers = {("checkStore", "recordWrite"): store, ("applyUpdate", "recordWrite"): store,
                        ("havocBlock", "maskWrite"): {"regionCount", "lastStore", "regionHistory"}}
+    cursors = {("checkStore", "storeRow"), ("applyUpdate", "storeRow"), ("proveLoop", "storeRow"),
+               ("checkPath", "resetPath"), ("havocBlock", "maskWrite")}
+    loan_writers = {("bindFlow", "requireWrite"), ("bindWriteCall", "requireWrite"),
+                    ("bindBranches", None)}
     link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
     cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
@@ -1514,6 +1548,13 @@ def check_symbol_writes(procedures, specs, buffers):
         if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
             require(history_writers.pop((caller, callee), None) == writes,
                     f"{caller}: unexpected write history targets")
+        if "regionCount" in writes:
+            require((caller, callee) in cursors, f"{caller}: unexpected history reservation")
+            cursors.remove((caller, callee))
+        if writes & {"loanCount", "loopKind"}:
+            expected = {"loanCount"} if callee else {"loopKind"}
+            require((caller, callee) in loan_writers and writes == expected, f"{caller}: unexpected loop write")
+            loan_writers.remove((caller, callee))
         if "statementAfter" in writes:
             require((caller, callee) in link_writers and writes == {"statementAfter"},
                     f"{caller}: unexpected flow link write")
@@ -1555,6 +1596,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     and writes == set(writers[caller]),
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
+    require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
     require(not link_writers and not cursor_writers, "missing flow update")
@@ -1814,9 +1856,21 @@ def check(source, graph, effects):
             ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
             ("checkStore", ["slice", "stores", "id", 1], ["slice", "stores", "i", 1]),
-            ("checkStore", ["call", "storeRow", "i", 0], ["call", "storeRow", "i", 1]),
+            ("checkStore", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 0, 1]),
             ("applyUpdate", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
-            ("applyUpdate", ["call", "storeRow", "i", "k"], ["call", "storeRow", "i", 0]),
+            ("applyUpdate", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 2, 1]),
+            ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
+            ("bindWriteCall", ["at", "updateCount", ["-", "d", 8192]], ["at", "updateCount", "p"]),
+            ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
+                             ["call", "loopPlan", "prior", "prior", "left"]),
+            ("proveLoop", ["slice", "regionCount", 2, 1], ["slice", "regionCount", 1, 1]),
+            ("proveLoop", ["at", "loopKind", "i"], ["at", "loopKind", 0]),
+            ("proveLoop", ["<=", "completed", 16], ["<", "completed", 16]),
+            ("proveLoop", ["==", "turn", 1], ["==", "turn", 2]),
+            ("proveLoop", ["<", "turn", 0], ["<", "turn", -1]),
+            ("proveLoop", ["call", "compareValues", "next", "before", 1, "at", 0],
+                          ["call", "compareValues", "before", "next", 1, "at", 0]),
+            ("proveLoop", ["call", "proveBlock", ["at", "yes", "i"]], ["call", "proveBlock", ["at", "no", "i"]]),
             ("havocBlock", ["at", "updateIndex", "u"], ["at", "updateIndex", "k"]),
             ("havocBlock", ["at", "varHi", "src"], ["at", "varLo", "src"]),
             ("havocBlock", ["at", "high", ["at", "slot", "key"]], ["at", "low", ["at", "slot", "key"]]),

@@ -438,8 +438,9 @@ class ContractGraph:
         self.check(not self.proofs, "call in contract")
         if "body" in contract:
             self.check(self.block(contract["body"], scope), "missing return")
-            # Count direct and forwarded sites. Paths through correlated
-            # branches require the verifier to establish the exact count.
+            # Count possible direct and forwarded writes. A repeated site
+            # covers at most the full 16-clause quota. The proof checks
+            # exact indices, values and counts on each path.
             required = Counter(c[0] for c in clauses)
             self.check(not (required - self.written) and (self.branched or self.written == required),
                        "wrong number of writes to borrowed arrays")
@@ -466,13 +467,12 @@ class ContractGraph:
                    f"invalid or shadowed name {name}")
         scope[name] = binding
 
-    def array(self, scope, name, write=False, loop=False):
+    def array(self, scope, name, write=False):
         self.check(identifier(name) and isinstance(scope.get(name), View), f"expected array {name}")
         view = scope[name]
         self.check(view.access != "released", f"released array {name}")
         if write:
-            self.check(view.access == "write" and not (loop and name in self.inputs),
-                       f"forbidden write to {name}")
+            self.check(view.access == "write", f"forbidden write to {name}")
         return view
 
     def integer_unit(self, expr, scope):
@@ -523,7 +523,7 @@ class ContractGraph:
                 continue
             writing = param[0] in updates
             arg, offset = array_argument(arg, size)
-            view = self.array(scope, arg, writing, loop)
+            view = self.array(scope, arg, writing)
             lo, hi = map(int, param[1][:2])
             if offset is None:
                 self.check(view.length == size, f"wrong array length for {arg}")
@@ -539,7 +539,7 @@ class ContractGraph:
             if writing:
                 self.check((view.lower, view.upper) == (lo, hi), f"wrong write range for {arg}")
                 if arg in self.inputs:
-                    self.written[arg] += updates[param[0]]
+                    self.written[arg] += 16 if loop else updates[param[0]]
             views[i] = Borrow(arg, offset, size, view.length, writing)
             reads.add(arg)
         alias_pairs(views)
@@ -570,9 +570,9 @@ class ContractGraph:
                 reads = self.expr(rhs, scope, allow_update=isinstance(dest, str), loop=loop)
                 if isinstance(dest, list):
                     self.check(dest[0] == "at", "expected indexed store")
-                    self.array(scope, dest[1], True, loop)
+                    self.array(scope, dest[1], True)
                     if dest[1] in self.inputs:
-                        self.written[dest[1]] += 1
+                        self.written[dest[1]] += 16 if loop else 1
                     reads.update(self.expr(dest, scope))
                 else:
                     self.check(dest in scope and not isinstance(scope[dest], View) and dest not in self.inputs,

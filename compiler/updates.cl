@@ -95,18 +95,10 @@ unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentNam
 // A stateful call must be the sole root on the right of a scalar
 // statement. Its arguments are pure and are all read before the writes.
 buffer writeRoot[1];
-buffer loopDepth[1];
+buffer loanCount[1];
 buffer writeSite[65536];
 buffer callWrite[65536];
-unverified proc requireWrite(e) uses [target,accessState,slot,updateCount,writeAccess,loopDepth,issue,loc,val] {
-    [target,e] var d = target[e];
-    [d,accessState,slot,e] var status = d>=8192 ? 0 : accessState[slot[e]];
-    [writeAccess,d,updateCount,status,loopDepth] var allowed = writeAccess(d>=8192,d>=8192 && updateCount[d-8192]!=0,status,loopDepth[0]!=0);
-    [allowed] if (!allowed) { [issue,loc,e,val] issue(loc[e],"read-only",val[e]); }
-    [allowed] if (allowed<0) { [issue,loc,e,val] issue(loc[e],"update-loop",val[e]); }
-    [d] return d;
-}
-unverified proc bindWriteCall(e,s) uses [op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,callWrite,writeSite] {
+unverified proc bindWriteCall(e,s) uses [loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,callWrite,writeSite] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [writeRoot] var i = writeRoot[0];
     [i,rhs,e] if (!i || rhs[i]!=e) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
@@ -115,7 +107,12 @@ unverified proc bindWriteCall(e,s) uses [op,writeCount,writeRoot,rhs,issue,loc,v
         [s,j] var p = s*8+j;
         [updateCount,p] if (updateCount[p]) {
             [child,e,j] var argNode = child[e*8+j];
-            [requireWrite,argNode] var d = requireWrite(argNode);
+            [target,argNode] var d = target[argNode];
+            [requireWrite,loanCount,d,updateCount,accessState,slot,argNode] var allowed = requireWrite(
+                loanCount,d,d>=8192 ? updateCount[d-8192] : 0,d>=8192 ? 0 : accessState[slot[argNode]]);
+            [allowed] if (!allowed) {
+                [issue,loc,argNode,val] issue(loc[argNode],"read-only",val[argNode]);
+            }
             [varLo,d,p,varHi] if (varLo[d]!=varLo[8192+p] || varHi[d]!=varHi[8192+p]) {
                 [issue,loc,e,val,argNode] issue(loc[e],"array-range",val[argNode]);
             }
@@ -199,7 +196,7 @@ unverified proc planUpdates(s,base) uses [shiftIndex,updateSize,updateParam,symb
     }
     [] return 0;
 }
-unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,callWrite,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,remainingWrites,lastStore,stores,stLine,parameter] {
+unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,callWrite,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,lastStore,stores,stLine,parameter] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     [writeSite,e] var i = writeSite[e];
     [planUpdates,s,base] planUpdates(s,base);
@@ -209,7 +206,8 @@ unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,upd
         [callWrite,i,j] var d = callWrite[i*8+j];
         [i,d,env,base,j] if (!i || !d || env[base+j]!=d) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
         [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
-        [storeRow,i,k] var id = storeRow(i,k);
+        [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
+        [id] if (!id) { [error] error("proof-budget"); }
         [recordWrite,remainingWrites,lastStore,d,stores,id,position,plannedKey,k,plannedValue] var ok = recordWrite(
             remainingWrites,lastStore[d,1],stores[id,1],position,id,plannedKey[k],plannedValue[k]);
         [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }

@@ -21,22 +21,14 @@ intent ClearTerms<i64>(terms[16]: -9223372036854775808..9223372036854775807) -> 
     ensures result == 0;
 }
 proc clearTerms implements ClearTerms {
-    [terms] terms[0] = 0;
-    [terms] terms[1] = 0;
-    [terms] terms[2] = 0;
-    [terms] terms[3] = 0;
-    [terms] terms[4] = 0;
-    [terms] terms[5] = 0;
-    [terms] terms[6] = 0;
-    [terms] terms[7] = 0;
-    [terms] terms[8] = 0;
-    [terms] terms[9] = 0;
-    [terms] terms[10] = 0;
-    [terms] terms[11] = 0;
-    [terms] terms[12] = 0;
-    [terms] terms[13] = 0;
-    [terms] terms[14] = 0;
-    [terms] terms[15] = 0;
+    [] var axis: 0..16 = 0;
+    [axis] while (axis < 16)
+        invariant [axis] axis <= 16;
+        decreases [axis] 16-axis;
+    {
+        [terms,axis] terms[axis] = 0;
+        [axis] axis = axis+1;
+    }
     [] return 0;
 }
 
@@ -209,22 +201,14 @@ intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
         ((a[15] - k*b[15]) / 18014398509481985) * ((a[15] - k*b[15]) / 18014398509481985) == 0 ? 0 : 1);
 }
 proc differenceTerms implements DifferenceTerms {
-    [dst,residualTerm,a,b,k] dst[0] = residualTerm(a[0],b[0],0,k,0);
-    [dst,residualTerm,a,b,k] dst[1] = residualTerm(a[1],b[1],0,k,0);
-    [dst,residualTerm,a,b,k] dst[2] = residualTerm(a[2],b[2],0,k,0);
-    [dst,residualTerm,a,b,k] dst[3] = residualTerm(a[3],b[3],0,k,0);
-    [dst,residualTerm,a,b,k] dst[4] = residualTerm(a[4],b[4],0,k,0);
-    [dst,residualTerm,a,b,k] dst[5] = residualTerm(a[5],b[5],0,k,0);
-    [dst,residualTerm,a,b,k] dst[6] = residualTerm(a[6],b[6],0,k,0);
-    [dst,residualTerm,a,b,k] dst[7] = residualTerm(a[7],b[7],0,k,0);
-    [dst,residualTerm,a,b,k] dst[8] = residualTerm(a[8],b[8],0,k,0);
-    [dst,residualTerm,a,b,k] dst[9] = residualTerm(a[9],b[9],0,k,0);
-    [dst,residualTerm,a,b,k] dst[10] = residualTerm(a[10],b[10],0,k,0);
-    [dst,residualTerm,a,b,k] dst[11] = residualTerm(a[11],b[11],0,k,0);
-    [dst,residualTerm,a,b,k] dst[12] = residualTerm(a[12],b[12],0,k,0);
-    [dst,residualTerm,a,b,k] dst[13] = residualTerm(a[13],b[13],0,k,0);
-    [dst,residualTerm,a,b,k] dst[14] = residualTerm(a[14],b[14],0,k,0);
-    [dst,residualTerm,a,b,k] dst[15] = residualTerm(a[15],b[15],0,k,0);
+    [] var axis: 0..16 = 0;
+    [axis] while (axis < 16)
+        invariant [axis] axis <= 16;
+        decreases [axis] 16-axis;
+    {
+        [dst,residualTerm,a,axis,b,k] dst[axis] = residualTerm(a[axis],b[axis],0,k,0);
+        [axis] axis = axis+1;
+    }
     [excessBit,dst] return excessBit(dst[0]) +
         excessBit(dst[1]) +
         excessBit(dst[2]) +

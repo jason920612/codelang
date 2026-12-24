@@ -180,18 +180,21 @@ proc advance implements Advance {
     [pivot] return pivot > 0 ? 1 : 0;
 }
 
-// A writable loan must be named by the caller's own update contract.
-// A loop may mutate local storage, but may not repeat an external write.
-// Return 1 for permission, 0 for read-only, and -1 for a loop violation.
-intent WriteAccess(borrowed: 0..1, named: 0..1, stateCode: 0..3, inLoop: 0..1) -> -1..1 {
+// Only a declared output may be written through a borrowed view.
+// Each site increments the tally once, even inside an inner branch.
+// A local write needs live mutable access and never affects this tally.
+intent WriteAccess(tally[1]: 0..65535, descriptor: 1..12295,
+                   declared: 0..16, stateCode: 0..3) -> 0..1 {
     uses [];
-    ensures result == (borrowed == 0 ? (stateCode == 1 ? 1 : 0) :
-                       named == 0 ? 0 : inLoop == 1 ? -1 : 1);
+    requires tally[0] < 65535;
+    updates tally[0] = descriptor >= 8192 && declared != 0 ? tally[0] + 1 : tally[0];
+    ensures result == (descriptor < 8192 ? (stateCode == 1 ? 1 : 0) :
+                       declared == 0 ? 0 : 1);
 }
-proc writeAccess implements WriteAccess {
-    [borrowed] if (borrowed == 0) { [stateCode] return stateCode != 1 ? 0 : 1; }
-    [named] if (named == 0) { [] return 0; }
-    [inLoop] return inLoop == 0 ? 1 : -1;
+proc requireWrite implements WriteAccess {
+    [descriptor,declared] var borrowed = descriptor >= 8192 && declared > 0 ? 1 : 0;
+    [tally,borrowed] tally[0] = tally[0] + borrowed;
+    [descriptor,stateCode,borrowed] return descriptor < 8192 && stateCode == 1 ? 1 : borrowed;
 }
 
 // A difference interval proves equality only at [0,0]. A possible
@@ -210,7 +213,7 @@ fn classifyOffset implements ClassifyOffset {
 // Every path starts with empty scratch tables. Prefix replay lives
 // outside those tables and is consumed only as each choice reappears.
 intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[3]: 0..96,
-                 groups[1]: 0..32, reads[1]: 0..1024, regions[1]: 0..8191,
+                 groups[1]: 0..32, reads[1]: 0..1024, regions[3]: 0..32767,
                  separations[1]: 0..32, coordinates[1]: 0..16) -> 0..0 {
     uses [];
     updates rows[0] = 32;
@@ -222,6 +225,8 @@ intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[3]: 0..96,
     updates groups[0] = 0;
     updates reads[0] = 0;
     updates regions[0] = 0;
+    updates regions[1] = 0;
+    updates regions[2] = 0;
     updates separations[0] = 0;
     updates coordinates[0] = 0;
     ensures result == 0;
@@ -236,6 +241,8 @@ proc resetPath implements ResetPath {
     [groups] groups[0] = 0;
     [reads] reads[0] = 0;
     [regions] regions[0] = 0;
+    [regions] regions[1] = 0;
+    [regions] regions[2] = 0;
     [separations] separations[0] = 0;
     [coordinates] coordinates[0] = 0;
     [] return 0;
@@ -297,18 +304,20 @@ proc claimCell implements ClaimCell {
     [selected] return selected;
 }
 
-// A statement owns a block of 16 rows, one per contract clause.
-intent StoreRow(statement: 1..8191, ordinal: 0..15) -> 1..131056 {
+// A new execution of one statement needs a fresh history version.
+// A failed reservation must leave the cursor unchanged.
+intent StoreRow(cursorCell[1]: 0..32767, rowLimit: 1..32767) -> 0..32767 {
     uses [];
-    ensures result == (statement-1)*16+ordinal+1;
+    updates cursorCell[0] = cursorCell[0] < rowLimit ? cursorCell[0]+1 : cursorCell[0];
+    ensures result == (cursorCell[0] >= rowLimit ? 0 : cursorCell[0]+1);
 }
 proc storeRow implements StoreRow {
-    [statement,ordinal] var rowIndex: 1..131056 = statement*16+ordinal-15;
-    [statement,rowIndex] assert rowIndex > (statement-1)*16 && rowIndex <= statement*16;
-    [rowIndex] return rowIndex;
+    [cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 0 : cursorCell[0]+1;
+    [cursorCell,next] cursorCell[0] = next == 0 ? cursorCell[0] : next;
+    [next] return next;
 }
 
-// Positive versions are store sites. Negative versions name loop heads.
+// Positive versions are individual stores. Negative versions name loop heads.
 // Owner and version must both agree before relating two reads.
 intent SameSnapshot(ownerA: 1..12295, versionA: -1000000..131056, ownerB: 1..12295, versionB: -1000000..131056) -> 0..1 {
     uses [];
