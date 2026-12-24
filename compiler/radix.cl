@@ -118,18 +118,83 @@ proc readSlot implements ReadSlot {
     [backlink] return -backlink - 1;
 }
 
+// A hint is only an address to try. Index 64 means no hint. Mixing
+// the array owner keeps adjacent arrays with equal indices apart.
+intent ReadBucket<i64>(owner: 1..16391, minimum: -9223372036854775808..9223372036854775807,
+                        maximum: -9223372036854775808..9223372036854775807) -> 0..64 {
+    uses [];
+    ensures result == (minimum == maximum && minimum >= 0 && minimum <= 1023 ? (owner*17 + minimum) % 64 : 64);
+}
+proc readBucket implements ReadBucket {
+    [minimum,maximum] if (minimum != maximum || minimum < 0 || minimum > 1023) { [] return 64; }
+    [minimum,owner] return (owner*17 + minimum) % 64;
+}
+
+// A slot in a later, possibly symbolic, suffix must never preempt the
+// original search. The hint may be stale or belong to a different path.
+intent ReadCandidate(hint: 0..1024, fixed: 0..1024, bucket: 0..64) -> 0..1023 {
+    uses [];
+    ensures result == (bucket < 64 && hint > 0 && hint <= fixed ? hint-1 : 0);
+}
+proc readCandidate implements ReadCandidate {
+    [bucket,hint,fixed] return bucket == 64 || hint == 0 || hint > fixed ? 0 : hint-1;
+}
+
+// A zero start always performs the original scan. A hint is usable
+// only with the same array, version, and an equal singleton index.
+intent ReadStart<i64>(position: 1..1023, ownerA: 1..16391, versionA: -1000000..131056,
+    ownerB: 1..16391, versionB: -1000000..131056, wanted: 0..1023,
+    minimum: -9223372036854775808..9223372036854775807,
+    maximum: -9223372036854775808..9223372036854775807) -> 0..1023 {
+    uses [SameSnapshot];
+    ensures result == (ownerA == ownerB && versionA == versionB &&
+        minimum == wanted && maximum == wanted ? position : 0);
+}
+proc readStart implements ReadStart {
+    [minimum,maximum,wanted] if (minimum != wanted || maximum != wanted) { [] return 0; }
+    [sameSnapshot,ownerA,versionA,ownerB,versionB,position] return
+        sameSnapshot(ownerA,versionA,ownerB,versionB) == 1 ? position : 0;
+}
+
+// Publish the snapshot only after both links and the fixed prefix
+// have been prepared. No other read may run between the two calls.
+intent PublishRead(owners[1]: 0..16391, indices[1]: 0..32767, versions[1]: -1000000..131056,
+    active[1]: 0..1024, owner: 1..16391, index: 33..32767, version: -1000000..131056,
+    nextCount: 1..1024) -> 0..0 {
+    uses [];
+    requires nextCount == active[0]+1;
+    updates owners[0] = owner;
+    updates indices[0] = index;
+    updates versions[0] = version;
+    updates active[0] = nextCount;
+    ensures result == 0;
+}
+proc publishRead implements PublishRead {
+    [owners,owner] owners[0] = owner;
+    [indices,index] indices[0] = index;
+    [versions,version] versions[0] = version;
+    [active,nextCount] active[0] = nextCount;
+    [] return 0;
+}
+
 intent RecordRead(forward[1]: 0..32767, backlink[1]: -1024..32767,
-                  position: 0..1023, rowId: 33..32767) -> 1..1024 {
+                  position: 0..1023, rowId: 33..32767, fixed[1]: 0..1024,
+                  hint[1]: 0..1024, bucket: 0..64) -> 1..1024 {
     uses [ReadSlot];
-    requires backlink[0] == 0;
+    requires backlink[0] == 0 && fixed[0] <= position;
     updates forward[0] = rowId;
     updates backlink[0] = -1 - position;
+    updates fixed[0] = fixed[0] == position && bucket < 64 ? position+1 : fixed[0];
+    updates hint[0] = fixed[0] == position && bucket < 64 ? position+1 : hint[0];
     ensures result == position + 1;
 }
 proc recordRead implements RecordRead {
     [forward,rowId] forward[0] = rowId;
     [backlink,position] backlink[0] = -position - 1;
     [readSlot,backlink,position] assert readSlot(backlink[0],position+1) == position;
+    [fixed,position,bucket] var publish = fixed[0] == position && bucket < 64 ? 1 : 0;
+    [fixed,publish,position] fixed[0] = publish == 1 ? position+1 : fixed[0];
+    [hint,publish,position] hint[0] = publish == 1 ? position+1 : hint[0];
     [position] return position + 1;
 }
 

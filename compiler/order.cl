@@ -209,6 +209,17 @@ proc equalValue implements SameValue {
     [loA,loB] return loA != loB ? 0 : 1;
 }
 
+// Non-singleton roots can enter a walk only at an identical endpoint.
+// Keep the match after the first incident edge. Singletons must also
+// allow equal integers carried by different rows.
+intent OrderTouch(id: 1..32767, x: 1..32767, y: 1..32767) -> 0..1 {
+    uses [];
+    ensures result == (id == x || id == y ? 1 : 0);
+}
+fn orderTouch implements OrderTouch {
+    return [id,x,y] = id != x && id != y ? 0 : 1;
+}
+
 // X < Y gives an upper bound for X, X > Y gives a lower bound.
 // At a strict extreme, no representable tighter endpoint exists.
 // Keep the prior endpoint and let the path checker handle infeasibility.

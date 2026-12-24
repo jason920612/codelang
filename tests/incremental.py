@@ -677,6 +677,35 @@ proc pair implements Pair {{
         (program.replace(guard, f"({guard}) || (x == 0 && y == 0)"), "assertion")])
 
 
+def verify_read_hints(work):
+    # Fill all 1,024 snapshot slots, then read the final cell often
+    # enough that a fresh full scan on every read would exceed the budget.
+    src, cache = work / "hints.cl", work / "hints.clcache"
+    args = [CLC, "check", src, "--strict"]
+    warm = [*args, "--incremental", cache]
+    prefix = """intent Tail(a[1024]: 0..99) -> 0..99 { uses []; ensures result == a[1023]; }
+proc tail implements Tail {
+    [a] var v = a[0];
+""" + "".join(f"    [a] v = a[{i}];\n" for i in range(1, 1024))
+    suffix = "    [v] return v;\n}\n"
+    repeated = "    [a] v = a[1023];\n" * 512
+    src.write_text(prefix + repeated + suffix)
+    cold = execute(*args)[0]
+    assert b"1 symbolic path" in cold
+    assert execute(*warm)[0] == cold
+    before = cache.read_bytes()
+    assert "verified=0 proof_hits=1" in execute(*warm)[1]
+    # The two positions map to the same bucket. Neither a cached proof
+    # nor a hint from the final read can certify the changed body.
+    src.write_text(prefix + repeated + "    [a] v = a[959];\n" + suffix)
+    for command in (args, warm):
+        out, log = execute(*command, ok=False)
+        assert not out and "proof-required Tail" in log and cache.read_bytes() == before, log
+    src.write_text(prefix + repeated + suffix)
+    out, log = execute(*warm)
+    assert out == cold and "verified=0 proof_hits=1" in log and cache.read_bytes() == before
+
+
 def verify_path_replay(work):
     # Each arm has a different solution. Changing only the last constant
     # moves the second solution from (3, 4) to (6, 2).
@@ -1757,7 +1786,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay, verify_equality_paths, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

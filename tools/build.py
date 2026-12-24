@@ -73,7 +73,8 @@ def partition(code, dispatch=None):
         raise ValueError("missing generated entry")
     if dispatch is not None:
         audited = (*audit_native.DISPATCH_PROCEDURES, *audit_native.DISPATCH_FUNCTIONS,
-                   *audit_native.FRAME_PROCEDURES, *audit_native.RANGE_PROCEDURES, *audit_native.RANGE_FUNCTIONS,
+                   *audit_native.LOOKUP_FUNCTIONS, *audit_native.FRAME_PROCEDURES,
+                   *audit_native.RANGE_PROCEDURES, *audit_native.RANGE_FUNCTIONS,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
                    *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
                    *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,
@@ -88,6 +89,7 @@ def partition(code, dispatch=None):
         symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
         # The checked bodies and their raw boundary guards are separate definitions.
         symbols.extend("f_" + procedure for procedure in (*audit_native.DISPATCH_FUNCTIONS,
+                                                          *audit_native.LOOKUP_FUNCTIONS,
                                                           *audit_native.TOKEN_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           "node", "callMask", "traceCall"))

@@ -325,7 +325,9 @@ def check_definition_storage(buffers):
         rows * 64: "local",
         frames * 64: "env edge edgeMode edgeIndex seen",
         frames * 1024: "flowMemory",
-        1024: "entryMemory",
+        1024: "entryMemory readOwner readHead readIndex readValue",
+        2: "readCount",
+        65: "readHint",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
     }
@@ -666,6 +668,102 @@ def check_propagation(procedures):
             "propagateEntry: incorrect entry projection")
 
 
+LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "readBucket", "readCandidate", "readStart",
+                    "sameSnapshot", "readSlot", "recordRead", "publishRead", "resetPath")
+
+
+def check_lookup_rules(functions):
+    """Both shortcuts require positive evidence from the current path."""
+    from prove_runtime import require
+    specs = {f["fn"]: f for f in functions if f["fn"] in LOOKUP_FUNCTIONS}
+    require(specs.keys() == set(LOOKUP_FUNCTIONS), "missing lookup rule")
+
+    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width="i32"):
+        spec = specs[name]
+        require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
+                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
+                and spec["output"] == output and spec.get("requires") == pre
+                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                name + ": incorrect lookup contract")
+
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    row, bit = [1, 32767], [0, 1]
+    fixed = ["&&", ["&&", ["==", "loA", "hiA"], ["==", "loB", "hiB"]], ["==", "loA", "loB"]]
+    rule("equalValue", [["idA", row], ["idB", row]] + [[k, full] for k in ("loA", "hiA", "loB", "hiB")],
+         bit, ["?:", ["||", ["==", "idA", "idB"], fixed], 1, 0], width="i64")
+    rule("orderTouch", [[k, row] for k in ("id", "x", "y")], bit,
+         ["?:", ["||", ["==", "id", "x"], ["==", "id", "y"]], 1, 0])
+
+    size, index, bucket = [0, 1024], [0, 1023], [0, 64]
+    owner, version = [1, 16391], [-1000000, 131056]
+    limits = [["minimum", full], ["maximum", full]]
+    literal = ["&&", ["&&", ["==", "minimum", "maximum"], [">=", "minimum", 0]], ["<=", "minimum", 1023]]
+    rule("readBucket", [["owner", owner], *limits], bucket,
+         ["?:", literal, ["%", ["+", ["*", "owner", 17], "minimum"], 64], 64], width="i64")
+    valid = ["&&", ["&&", ["<", "bucket", 64], [">", "hint", 0]], ["<=", "hint", "fixed"]]
+    rule("readCandidate", [["hint", size], ["fixed", size], ["bucket", bucket]], index,
+         ["?:", valid, ["-", "hint", 1], 0])
+    pair = [["ownerA", owner], ["versionA", version], ["ownerB", owner], ["versionB", version]]
+    match = ["&&", ["==", "ownerA", "ownerB"], ["==", "versionA", "versionB"]]
+    rule("sameSnapshot", pair, bit, ["?:", match, 1, 0])
+    exact = ["&&", ["&&", match, ["==", "minimum", "wanted"]], ["==", "maximum", "wanted"]]
+    rule("readStart", [["position", [1, 1023]], *pair, ["wanted", index], *limits], index,
+         ["?:", exact, "position", 0], uses=["SameSnapshot"], width="i64")
+
+    backlink = [-1024, 32767]
+    rule("readSlot", [["backlink", backlink], ["active", size]], [-1, 1023],
+         ["?:", ["&&", [">=", "backlink", ["-", "active"]], ["<", "backlink", 0]], ["-", -1, "backlink"], -1])
+    extend = ["&&", ["==", at("fixed"), "position"], ["<", "bucket", 64]]
+    next_count = ["+", "position", 1]
+    rule("recordRead", [["forward", [0, 32767], [1]], ["backlink", backlink, [1]], ["position", index],
+                        ["rowId", [33, 32767]], ["fixed", size, [1]], ["hint", size, [1]], ["bucket", bucket]],
+         [1, 1024], next_count, ["&&", ["==", at("backlink"), 0], ["<=", at("fixed"), "position"]],
+         [["forward", 0, "rowId"], ["backlink", 0, ["-", -1, "position"]],
+          *[[k, 0, ["?:", extend, next_count, at(k)]] for k in ("fixed", "hint")]], ["ReadSlot"])
+    rule("publishRead", [["owners", [0, 16391], [1]], ["indices", [0, 32767], [1]], ["versions", version, [1]],
+                         ["active", size, [1]], ["owner", owner], ["index", [33, 32767]], ["version", version],
+                         ["nextCount", [1, 1024]]], [0, 0], 0, ["==", "nextCount", ["+", at("active"), 1]],
+         [["owners", 0, "owner"], ["indices", 0, "index"], ["versions", 0, "version"], ["active", 0, "nextCount"]])
+    reset = [["rows", [0, 32767], [1]], ["terms", [0, 84192], [2]], ["orders", [0, 96], [3]],
+             ["groups", [0, 32], [1]], ["reads", size, [2]], ["regions", [0, 32767], [3]],
+             ["separations", [0, 32], [1]], ["coordinates", [0, 16], [1]]]
+    rule("resetPath", reset, [0, 0], 0,
+         writes=[[k, j, 32 if k == "rows" else 0] for k, _, (n,) in reset for j in range(n)])
+
+
+def check_snapshot_lookup(procedures):
+    """A hint changes only where the normal versioned read search begins."""
+    from prove_runtime import require
+    owners = {p["proc"]: p for p in procedures if {"readHint", "readValue", "snapshotCell"}.intersection(p["uses"])}
+    require(owners.keys() == {"snapshotCell", "proveUnique", "storedCell"} and
+            all(p["proc"] == "snapshotCell" or not {"readHint", "readValue"}.intersection(p["uses"])
+                for p in owners.values()), "unexpected read hint access")
+    saved = at("readIndex", "j")
+    snapshot = [at("readOwner", "j"), at("readHead", "j"), "d", "head"]
+    start = call("readStart", "j", *snapshot, at("lo", "x"), at("lo", saved), at("hi", saved))
+    value = call("checked", call("refine", call("copyVal", at("readValue", "j"), 0), "at"), "at")
+    bounds = [at("varLo", "d"), at("varHi", "d")]
+    expected = [
+        ["var", "bucket", call("readBucket", "d", at("lo", "x"), at("hi", "x"))],
+        ["var", "j", call("readCandidate", at("readHint", "bucket"), at("readCount", 1), "bucket")],
+        ["if", "j", [["set", "j", start]], []],
+        ["while", ["<", "j", at("readCount")], [
+            *debit(1),
+            ["if", call("sameSnapshot", *snapshot), [
+                ["if", ["==", call("matchCell", "x", saved, "at"), 1], [["return", value]], []]], []],
+            ["set", "j", ["+", "j", 1]]]],
+        ["if", [">=", "j", 1024], [["return", call("interval", *bounds, 0)]], []],
+        ["var", "v", call("interval", *bounds, ["<=", "head", 0])],
+        ["var", "active", call("recordRead", cell("readValue", "j"), cell("formA", "v"), "j", "v",
+                               cell("readCount", 1), cell("readHint", "bucket"), "bucket")],
+        ["do", call("publishRead", cell("readOwner", "j"), cell("readIndex", "j"), cell("readHead", "j"),
+                    cell("readCount"), "d", "x", "head", "active")],
+        ["return", "v"]]
+    proc = owners["snapshotCell"]
+    require(proc["args"] == ["d", "x", "head", "at"] and operations(proc["body"]) == expected,
+            "snapshotCell: incorrect read lookup")
+
+
 def check_order_search(procedures):
     """Bind the checked sign/queue operations to the exact search using them."""
     from prove_runtime import require
@@ -691,7 +789,10 @@ def check_order_search(procedures):
               stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive"),
               ["if", ["!", "equalityOnly"], gap, []], ["set", "tail", enqueue],
               ["set", "remaining", ["-", "remaining", 1]]]
-    visit = [["var", "y", at("orderRight", "j")], ["var", "side", at("orderDir", "j")],
+    touch = call("orderTouch", at("identity", "b"), at("identity", "x"), at("identity", "y"))
+    first = ["&&", ["&&", ["!", "head"], ["!", "reverse"]], ["!", "fromB"]]
+    visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", touch]], []],
+             ["var", "side", at("orderDir", "j")],
              ["var", "dest", 0],
              ["if", value_comparison("from", "x"), [["set", "dest", "y"]],
               [["if", value_comparison("from", "y"),
@@ -716,12 +817,13 @@ def check_order_search(procedures):
               ["var", "goalHi", ["?:", "reverse", "leftHi", at("hi", "b")]],
               ["var", "head", 0], ["var", "tail", 0], ["var", "remaining", 0],
               ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
-              stop(["&&", "equalityOnly", ["!", "tail"]], 3),
+              stop(["&&", "equalityOnly", ["!", "tail"]], 3), stop(["!", "fromB"], "inclusive"),
               ["set", "reverse", ["+", "reverse", 1]]]
     expected = [stop(value_comparison("a", "b"), 0),
                 ["if", ["!", "equalityOnly"], [stop(["<", at("hi", "a"), at("lo", "b")], -1),
                                                 stop([">", at("lo", "a"), at("hi", "b")], 1)], []],
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
+                ["var", "fromB", ["==", at("lo", "b"), at("hi", "b")]],
                 ["var", "inclusive", 3], ["var", "reverse", 0],
                 ["while", ["&&", ["<", "reverse", 2], count], search], ["return", "inclusive"]]
     require([operations(p["body"]) for p in procedures if p["proc"] == "knownOrder"] == [expected],
@@ -4194,6 +4296,8 @@ def audit_compiler(clc):
         check_write_history(procedures)
         check_step_meter(procedures)
         check_order_search(procedures)
+        check_lookup_rules(parsed["functions"])
+        check_snapshot_lookup(procedures)
         check_propagation(procedures)
         check_copy_sources(procedures)
         strict = exempt = statements = allows = 0
@@ -4212,7 +4316,7 @@ def audit_compiler(clc):
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, nominal units, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
-          "entry witnesses, scaled ranges, equation projections, "
+          "entry witnesses, scaled ranges, versioned read hints, equation projections, "
           "expression construction, write histories and step charges.")
     print(f"Compiler graph: {strict} strict definitions, {allows} allows definitions, "
           f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")

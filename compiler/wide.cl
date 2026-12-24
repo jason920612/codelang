@@ -24,7 +24,7 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [orderTouch,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 0; }
     [equalityOnly] if (!equalityOnly) {
         [hi,a,lo,b] if (hi[a]<lo[b]) { [] return -1; }
@@ -35,6 +35,9 @@ unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followR
     // these bounds local to the query and invert the answer on return.
     [lo,a] var leftLo = lo[a];
     [hi,a] var leftHi = hi[a];
+    // A fixed value may join a different identity. Otherwise a reverse
+    // walk must start at one of the endpoints visited in the first pass.
+    [lo,b,hi] var fromB = lo[b]==hi[b];
     [] var inclusive = 3;
     [] var reverse = 0;
     [reverse,orderCount] while (reverse<2 && orderCount[0]) {
@@ -61,6 +64,9 @@ unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followR
                 }
                 [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
+                    [head,reverse,fromB] if (!head && !reverse && !fromB) {
+                        [orderTouch,identity,b,x,y] fromB = orderTouch(identity[b],identity[x],identity[y]);
+                    }
                     [orderDir,j] var side = orderDir[j];
                     [] var dest = 0;
                     [equalValue,identity,lo,hi,from,x] if (equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x])) { [y] dest = y; }
@@ -98,6 +104,7 @@ unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followR
         // against A, including equal singleton intervals. With no match
         // there can be no such last edge. Numeric gaps still need both walks.
         [equalityOnly,tail] if (equalityOnly && !tail) { [] return 3; }
+        [fromB] if (!fromB) { [inclusive] return inclusive; }
         [reverse] reverse = reverse+1;
     }
     [inclusive] return inclusive;

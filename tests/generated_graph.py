@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
-                          check_step_meter, check_term_evidence,
+                          check_lookup_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1396,7 +1396,7 @@ def check_symbolic_rows(procedures, specs, buffers):
         ("compareReads", "resetForm"): form,
         ("arithmeticTerm", "recordOperands"): form, ("importBounds", "recordOperands"): form,
         ("importBounds", "storeChoices"): {"formKind", "formA", "formB", "choiceRows"},
-        ("snapshotCell", "recordRead"): {"formA", "readValue"},
+        ("snapshotCell", "recordRead"): {"formA", "readValue", "readCount", "readHint"},
         ("interval", "clearTerms"): {"delta"}, ("interval", "arbitrary"): {"delta", "axes", "opaque"},
         ("copyVal", "copyTerms"): {"delta"}, ("add", "differenceTerms"): {"delta"},
         ("multiply", "scaleCoordinate"): {"delta"}, ("multiply", "clearTerms"): {"delta"},
@@ -1408,6 +1408,13 @@ def check_symbolic_rows(procedures, specs, buffers):
         if writes & (form | {"top", "delta"}):
             require(expected.pop((owner, kernel), None) == writes, owner + ": unexpected symbolic row writer")
     require(not expected, "incomplete symbolic row writes")
+    tracked = {"readCount", "readOwner", "readIndex", "readValue", "readHead", "readHint"}
+    writers = [(owner, kernel, writes & tracked)
+               for owner, _, kernel, writes in graph_writes(procedures, specs, buffers) if writes & tracked]
+    require(sorted(writers) == [
+        ("checkPath", "resetPath", {"readCount"}),
+        ("snapshotCell", "publishRead", {"readCount", "readOwner", "readIndex", "readHead"}),
+        ("snapshotCell", "recordRead", {"readCount", "readValue", "readHint"})], "unexpected snapshot writer")
     sums = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
             if "sumLimits" in writes]
     require(buffers.get("sumLimits") == 5 and sums ==
@@ -1860,6 +1867,8 @@ def check(source, graph, effects):
     check_range_rules(graph["functions"])
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
+    check_lookup_rules(graph["functions"])
+    check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
@@ -1936,6 +1945,29 @@ def check(source, graph, effects):
             altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
             return [altered if p is owner else p for p in graph["procedures"]]
 
+        for needle, replacement in [
+            (["at", "readCount", 1], ["at", "readCount", 0]),
+            (["at", "readHint", "bucket"], ["at", "readHint", 0]),
+            (["at", "hi", ["at", "readIndex", "j"]], ["at", "hi", "x"]),
+            (["slice", "readHead", "j", 1], ["slice", "readIndex", "j", 1]),
+            (["slice", "readHint", "bucket", 1], ["slice", "readHint", 0, 1]),
+            (["slice", "readCount", 0, 1], ["slice", "readCount", 1, 1]),
+            (["call", "matchCell", "x", ["at", "readIndex", "j"], "at"], 1),
+        ]:
+            changed = mutate_body("snapshotCell", needle, replacement)
+            rejects(lambda: check_snapshot_lookup(changed), "snapshotCell: invalid read evidence")
+        for needle, replacement in [
+            (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
+            (["call", "orderTouch", ["at", "identity", "b"], ["at", "identity", "x"], ["at", "identity", "y"]],
+             ["call", "orderTouch", ["at", "identity", "a"], ["at", "identity", "x"], ["at", "identity", "y"]]),
+        ]:
+            changed = mutate_body("knownOrder", needle, replacement)
+            rejects(lambda: check_order_search(changed), "knownOrder: skipped a reachable reverse walk")
+        for name, field in [("orderTouch", "ensures"), ("equalValue", "ensures"), ("readBucket", "ensures"),
+                            ("readCandidate", "inputs"), ("readStart", "ensures"), ("sameSnapshot", "ensures"),
+                            ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
         for name, field in [("concreteUnit", "ensures"), ("unitRule", "ensures"), ("addPower", "updates"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

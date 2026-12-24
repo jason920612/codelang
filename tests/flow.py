@@ -2265,6 +2265,40 @@ proc late implements Late {
     invoke(clc, "check", src, "--strict", error="update-multiple")
 
 
+def check_read_hints():
+    src, graph = work / "read-hints.cl", work / "read-hints.json"
+    # The two positions differ by 64, and adjacent owners mix 17 slots
+    # apart. A hint cannot substitute one position or owner for another.
+    program = """intent Pick(a[66]:0..99, b[66]:0..99, i:0..65) -> 0..99 {
+    uses []; ensures result == a[1];
+}
+proc pick implements Pick {
+    [a] var pad = a[0];
+    [a] var saved = a[1];
+    [a] var other = a[65];
+    [a] var first = a[18];
+    [b] var second = b[1];
+    [a,saved] assert a[1] == saved;
+    [a,first] assert a[18] == first;
+    [b,second] assert b[1] == second;
+    [a,i] var dynamic = a[i];
+    [a,other] assert a[65] == other;
+    [i] if (i == 1) { [dynamic,saved] assert dynamic == saved; }
+    [a] return a[1];
+}
+"""
+    src.write_text(program)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for path in (src, graph):
+        for index in (1, 65):
+            data = [*range(66), *reversed(range(66)), index]
+            assert int(invoke(clc, "run", path, "pick", *map(str, data), "--strict")) == 1
+    for wrong in ("a[65]", "b[1]", "a[i]"):
+        args = "a,i" if wrong == "a[i]" else wrong[0]
+        src.write_text(program.replace("[a] return a[1];", f"[{args}] return {wrong};"))
+        invoke(clc, "emit-c", src, "pick", "--strict", error="proof-required")
+
+
 def check_updates():
     src, graph = work / "update.cl", work / "update.json"
     replace = """intent Replace(data[4]: 0..100, i: 0..3, v: 0..100) -> 0..100 {
@@ -4718,6 +4752,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_slices()
     check_disjoint_slices()
     check_array_preconditions()
+    check_read_hints()
     check_updates()
     check_loop_updates()
     check_loop_history()
