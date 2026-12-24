@@ -1,6 +1,6 @@
 // Graph v2 represents an ordered block as an array of statements. The
 // 'unverified' tag is mandatory on each exported procedure.
-unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,quoted,action,variable,ident,graphExpr,op,lhs,rhs,yes,graphBlock,no] {
+unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,quoted,action,variable,ident,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("[");
     [] var first = 0;
@@ -14,13 +14,13 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
         [stTop,i] stTop[0] = i;
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] first = i; }
         [i] tail = i;
-        [stLine,i,row] stLine[i] = row();
+        [stLine,i,row,currentToken] stLine[i] = row(currentToken);
         [deps,i,edges] deps[i] = edges();
         [need] need(",");
         [quoted] var k = quoted();
         [action,i,k] action[i] = k;
         [need] need(",");
-        [k] if (k=="var") { [varLine,i,row] varLine[i] = row(); [variable,i,ident] variable[i] = ident(); [need] need(","); [safe] if (safe) { [readRange,i] readRange(i); } }
+        [k] if (k=="var") { [varLine,i,row,currentToken] varLine[i] = row(currentToken); [variable,i,ident] variable[i] = ident(); [need] need(","); [safe] if (safe) { [readRange,i] readRange(i); } }
         [k] if (k=="set") {
             [graphExpr] var l = graphExpr(1);
             [op,l] if (op[l]!="id" && op[l]!="at") { [error] error("assignment"); }
@@ -46,7 +46,7 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,ident,builtin,len,builtinNames,error,row,comma,newFn,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek] {
+unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,ident,builtin,len,builtinNames,error,row,comma,newFn,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
     [field] field("buffers"); [need] need("[");
     [take] if (!take("]")) {
         [] var more = 1;
@@ -68,7 +68,7 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
             [] var argsLeft = 1;
             [argsLeft] while (argsLeft) {
                 [arity,f] if (arity[f]>=8) { [error] error("arity"); }
-                [row] var at = row();
+                [row,currentToken] var at = row(currentToken);
                 [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
                 [ident] var key = ident();
                 [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
@@ -84,7 +84,7 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
         [take] again = take(",");
     }
     [need] need("]"); [need] need("}");
-    [peek] if (peek()) { [error] error("trailing-data"); }
+    [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
     [] return 0;
 }
 unverified proc indent(n) uses [put] {

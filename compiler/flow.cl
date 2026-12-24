@@ -20,11 +20,11 @@ buffer rankExpr[8192];
 buffer scopeAt[8192];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [dimension,tokenKind,tokens,cursor,lengthName,readUnit,indexUnit,varUnit,ident,typed,wire,take,need,natural,extent,error,varLo,varHi,integer] {
+unverified proc readRange(i) uses [dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,ident,typed,wire,take,need,natural,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0];
     [json,take] if (json || take("[")) {
         [json] if (json) { [need] need("["); }
-        [tokenKind,tokens,cursor,json] if (tokenKind(tokens[cursor[0]])==(json ? 3 : 1)) { [lengthName,i,ident] lengthName[i] = ident(); }
+        [tokenKind,json,currentToken] if (tokenKind(currentToken[0])==(json ? 3 : 1)) { [lengthName,i,ident] lengthName[i] = ident(); }
         else {
             [extent,i,natural] extent[i] = natural();
             [extent,i,json] if (extent[i]>1024 || (!json && !extent[i])) { [error] error("array-size"); }
@@ -51,16 +51,16 @@ unverified proc readRange(i) uses [dimension,tokenKind,tokens,cursor,lengthName,
 }
 buffer invLine[8192];
 buffer rankLine[8192];
-unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,take,error,invDeps,edges,invExpr,graphExpr,expr,rankDeps,rankExpr] {
+unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,take,error,invDeps,edges,invExpr,graphExpr,expr,rankDeps,rankExpr,currentToken] {
     [wire] var json = wire[0];
-    [invLine,i,row] invLine[i] = row();
+    [invLine,i,row,currentToken] invLine[i] = row(currentToken);
     [json] if (json) { [need] need("["); }
     else { [take] if (!take("invariant")) { [error] error("loop-invariant"); } }
     [invDeps,i,edges] invDeps[i] = edges();
     [json] if (json) { [need] need(","); }
     [invExpr,i,json,graphExpr,expr] invExpr[i] = json ? graphExpr(1) : expr();
     [need,json] need(json ? "," : ";");
-    [rankLine,i,row] rankLine[i] = row();
+    [rankLine,i,row,currentToken] rankLine[i] = row(currentToken);
     [json,take] if (!json && !take("decreases")) { [error] error("loop-decreases"); }
     [rankDeps,i,edges] rankDeps[i] = edges();
     [json] if (json) { [need] need(","); }

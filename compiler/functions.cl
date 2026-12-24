@@ -30,20 +30,20 @@ buffer preLine[513];
 buffer postLine[513];
 buffer nodeIdLine[16416];
 
-unverified proc quoted() uses [tokenKind,tokens,cursor,error,pop] {
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])!=3) { [error] error("graph-string"); }
+unverified proc quoted() uses [tokenKind,error,pop,currentToken] {
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])!=3) { [error] error("graph-string"); }
     [pop] return pop();
 }
-unverified proc field(key) uses [quoted,issue,row,need] {
-    [quoted,key] if (quoted()!=key) { [issue,row,key] issue(row(),"expected-field",key); }
+unverified proc field(key) uses [quoted,issue,row,need,currentToken] {
+    [quoted,key] if (quoted()!=key) { [issue,row,key,currentToken] issue(row(currentToken),"expected-field",key); }
     [need] need(":");
     [] return 0;
 }
 unverified proc comma(key) uses [need,field] { [need] need(","); [field,key] return field(key); }
-unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,tokens,cursor,make,ident,take,wire,integer,tokenText,alpha,quoted,need,prec,len,byte] {
-    [row] var at = row();
+unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,make,ident,take,wire,integer,tokenText,alpha,quoted,need,prec,len,byte,currentToken] {
+    [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
-    [tokenKind,tokens,cursor,alpha,byte,tokenText] if (tokenKind(tokens[cursor[0]])==3 && alpha(byte(tokenText(tokens[cursor[0]]),0))) { [make,ident,at] return make("id",ident(),at); }
+    [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,ident,at] return make("id",ident(),at); }
     [take] if (!take("[")) { [make,integer,at] return make("num",integer(),at); }
     [quoted] var k = quoted();
     [] var name = 0;
@@ -62,10 +62,10 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,to
     [readOperands,k,name,at,depth] return readOperands(k,name,at,depth,depth-1,1);
 }
 buffer intentIndex[65536];
-unverified proc newSpec() uses [ns,nextIndex,error,intentLine,row,intentName,ident,registerSymbol,intentIndex,issue] {
+unverified proc newSpec() uses [ns,nextIndex,error,intentLine,row,intentName,ident,registerSymbol,intentIndex,issue,currentToken] {
     [ns,nextIndex] var s = nextIndex(ns[0],513);
     [s] if (!s) { [error] error("limit"); }
-    [intentLine,s,row] intentLine[s] = row();
+    [intentLine,s,row,currentToken] intentLine[s] = row(currentToken);
     [ident] var name = ident();
     [registerSymbol,intentIndex,name,intentName,s,ns] var inserted = registerSymbol(intentIndex[name,1],intentName[s,1],ns,name,s);
     [inserted] if (!inserted) { [issue,intentLine,s,name] issue(intentLine[s],"duplicate",name); }
@@ -89,7 +89,7 @@ unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,inte
     }
     [] return 0;
 }
-unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,error,parameter,ident,bounds] {
+unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,error,parameter,ident,bounds,currentToken] {
     [wire] var json = wire[0];
     [json] var end = json ? "]" : ")";
     [need,json] need(json ? "[" : "(");
@@ -100,7 +100,7 @@ unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,e
             [s,inputs] var p = s*8+inputs[s];
             [inputs,s] inputs[s] = inputs[s]+1;
             [json] if (json) { [need] need("["); }
-            [argLine,p,row] argLine[p] = row();
+            [argLine,p,row,currentToken] argLine[p] = row(currentToken);
             [parameter,p,ident] parameter[p] = ident();
             [json] if (!json) { [readView,s,p] readView(s,p); }
             [need,json] need(json ? "," : ":");
@@ -112,7 +112,7 @@ unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,e
     }
     [] return 0;
 }
-unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,readParams,need,bounds,uses,edges,take,pre,expr,post,multiResult] {
+unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,readParams,need,bounds,uses,edges,take,pre,expr,post,multiResult,currentToken] {
     [newSpec] var s = newSpec();
     [take] if (take("<")) {
         [wide,s,take] wide[s] = take("i64");
@@ -126,24 +126,24 @@ unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,
     [need] need("uses");
     [uses,s,edges] uses[s] = edges();
     [need] need(";");
-    [preLine,s,row] preLine[s] = row();
+    [preLine,s,row,currentToken] preLine[s] = row(currentToken);
     [take] if (take("requires")) { [pre,s,expr] pre[s] = expr(); [need] need(";"); }
     [readUpdate,s] readUpdate(s);
-    [postLine,s,row] postLine[s] = row();
+    [postLine,s,row,currentToken] postLine[s] = row(currentToken);
     [multiResult,s,take] multiResult[s] = take("allows");
     [multiResult,s] if (!multiResult[s]) { [need] need("ensures"); }
     [post,s,expr] post[s] = expr();
     [need] need(";");
     [need] return need("}");
 }
-unverified proc node(f) uses [nodeCount,error,nodeLine,row] {
+unverified proc node(f) uses [nodeCount,error,nodeLine,row,currentToken] {
     [nodeCount,f] if (nodeCount[f]>=32) { [error] error("limit"); }
     [f,nodeCount] var i = f*32+nodeCount[f];
     [nodeCount,f] nodeCount[f] = nodeCount[f]+1;
-    [nodeLine,i,row] nodeLine[i] = row();
+    [nodeLine,i,row,currentToken] nodeLine[i] = row(currentToken);
     [i] return i;
 }
-unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer] {
+unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer,currentToken] {
     [take] var skip = take("unverified");
     [skip,take] var seqForm = !skip && take("proc");
     [seqForm] if (!seqForm) { [need] need("fn"); }
@@ -161,29 +161,29 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
     [] var last = 0;
     [last] while (!last) {
         [node,f] var i = node(f);
-        [nodeIdLine,i,row] nodeIdLine[i] = row();
+        [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken);
         [take] last = take("return");
         [last] if (last) { [nodeName,i] nodeName[i] = "result"; }
-        else { [need] need("let"); [nodeIdLine,i,row] nodeIdLine[i] = row(); [nodeName,i,ident] nodeName[i] = ident(); [declaredUnit,i,readUnit] declaredUnit[i] = readUnit(); }
+        else { [need] need("let"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident(); [declaredUnit,i,readUnit] declaredUnit[i] = readUnit(); }
         [nodeDeps,i,edges] nodeDeps[i] = edges();
         [need] need("=");
         [nodeExpr,i,expr] nodeExpr[i] = expr();
         [need] need(";");
     }
     [take] if (take("proof")) {
-        [need] need("{"); [need] need("split"); [splitLine,f,row] splitLine[f] = row(); [split,f,ident] split[f] = ident();
+        [need] need("{"); [need] need("split"); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident();
         [need] need("at"); [cut,f,integer] cut[f] = integer(); [need] need(";"); [need] need("}");
     }
     [need] return need("}");
 }
-unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,tokens,cursor,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer] {
+unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer,currentToken] {
     [need] need("{"); [field] field("fn");
     [newFn] var f = newFn();
     [comma] comma("intent");
     [newSpec] var s = newSpec();
     [contract,f,intentName,s] contract[f] = intentName[s];
     [need] need(",");
-    [tokenText,tokens,cursor] if (tokenText(tokens[cursor[0]])=="arithmetic") {
+    [tokenText,currentToken] if (tokenText(currentToken[0])=="arithmetic") {
         [field] field("arithmetic");
         [quoted] if (quoted()!="i64") { [error] error("arithmetic"); }
         [wide,s] wide[s] = 1;
@@ -195,12 +195,12 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
     [comma] comma("uses"); [uses,s,edges] uses[s] = edges();
     [comma] comma("inputs"); [readParams,s] readParams(s);
     [comma] comma("output"); [bounds,s] bounds(s,0);
-    [need] need(","); [preLine,s,row] preLine[s] = row(); [field] field("requires");
+    [need] need(","); [preLine,s,row,currentToken] preLine[s] = row(currentToken); [field] field("requires");
     [take] if (!take("null")) { [pre,s,graphExpr] pre[s] = graphExpr(1); }
     [need] need(",");
-    [tokenText,tokens,cursor] if (tokenText(tokens[cursor[0]])=="updates") { [readUpdate,s] readUpdate(s); [need] need(","); }
-    [postLine,s,row] postLine[s] = row();
-    [multiResult,s,tokenText,tokens,cursor] multiResult[s] = tokenText(tokens[cursor[0]])=="allows";
+    [tokenText,currentToken] if (tokenText(currentToken[0])=="updates") { [readUpdate,s] readUpdate(s); [need] need(","); }
+    [postLine,s,row,currentToken] postLine[s] = row(currentToken);
+    [multiResult,s,tokenText,currentToken] multiResult[s] = tokenText(currentToken[0])=="allows";
     [field,multiResult,s] field(multiResult[s] ? "allows" : "ensures");
     [post,s,graphExpr] post[s] = graphExpr(1);
     [need] need(","); [quoted] var form = quoted(); [need] need(":");
@@ -216,9 +216,9 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
     [] var more = 1;
     [more] while (more) {
         [node,f] var i = node(f);
-        [need] need("{"); [field] field("id"); [nodeIdLine,i,row] nodeIdLine[i] = row(); [nodeName,i,ident] nodeName[i] = ident();
+        [need] need("{"); [field] field("id"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident();
         [need] need(",");
-        [tokenText,tokens,cursor] if (tokenText(tokens[cursor[0]])=="unit") {
+        [tokenText,currentToken] if (tokenText(currentToken[0])=="unit") {
             [nodeName,i] if (nodeName[i]=="result") { [error] error("unit-on-result"); }
             [field] field("unit"); [declaredUnit,i,dimension] declaredUnit[i] = dimension(); [need] need(",");
         }
@@ -230,12 +230,12 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
     [nodeName,f,nodeCount] if (nodeName[f*32+nodeCount[f]-1]!="result") { [error] error("missing-return"); }
     [need] need("]");
     [take] if (take(",")) {
-        [field] field("split"); [need] need("["); [splitLine,f,row] splitLine[f] = row(); [split,f,ident] split[f] = ident(); [need] need(",");
+        [field] field("split"); [need] need("["); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident(); [need] need(",");
         [cut,f,integer] cut[f] = integer(); [need] need("]");
     }
     [need] return need("}");
 }
-unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tokenText,tokens,cursor,readIntent,readFn] {
+unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tokenText,tokens,nextToken,cursor,readIntent,readFn,currentToken] {
     [wire] if (wire[0]) {
         [field] field("functions"); [need] need("[");
         [take] if (!take("]")) {
@@ -245,10 +245,10 @@ unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tokenTe
         }
         [wire] if (wire[0]==1) {
             [need] need("}");
-            [peek] if (peek()) { [error] error("trailing-data"); }
+            [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
         } else { [need] need(","); }
     } else {
-        [peek,tokenText,tokens,cursor] while (peek() && peek()!="buffer" && !(peek()=="unverified" && tokenText(tokens[cursor[0]+1])=="proc")) {
+        [peek,tokenText,tokens,nextToken,cursor,currentToken] while (peek(currentToken,"$string") && peek(currentToken,"$string")!="buffer" && !(peek(currentToken,"$string")=="unverified" && tokenText(tokens[nextToken(cursor,currentToken)])=="proc")) {
             [take] if (take("intent")) { [readIntent] readIntent(); } else { [readFn] readFn(); }
         }
     }

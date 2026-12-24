@@ -19,10 +19,10 @@ buffer varLine[8192];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
-unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,natural] {
+unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,natural,currentToken] {
     [nb,nextIndex] var b = nextIndex(nb[0],513);
     [b] if (!b) { [error] error("limit"); }
-    [bufLine,b,row] bufLine[b] = row();
+    [bufLine,b,row,currentToken] bufLine[b] = row(currentToken);
     [ident] var name = ident();
     [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,bufLine,b,name] issue(bufLine[b],"duplicate",name); }
     [registerSymbol,bufIndex,name,bufName,b,nb] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,name,b);
@@ -32,7 +32,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,ident,op,lhs] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,ident,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -43,9 +43,9 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,c
         [stTop,i] stTop[0] = i;
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] start = i; }
         [i] tail = i;
-        [stLine,i,row] stLine[i] = row();
+        [stLine,i,row,currentToken] stLine[i] = row(currentToken);
         [deps,i,edges] deps[i] = edges();
-        [peek] var k = peek();
+        [peek,currentToken] var k = peek(currentToken,"$string");
         [k] if (k=="if" || k=="while") {
             [action,i,pop] action[i] = pop();
             [need] need("(");
@@ -57,14 +57,14 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,c
         } else {
             [take] if (take("var")) {
                 [action,i] action[i] = "var";
-                [varLine,i,row] varLine[i] = row();
+                [varLine,i,row,currentToken] varLine[i] = row(currentToken);
                 [variable,i,ident] variable[i] = ident();
                 [safe] if (safe) { [readRange,i] readRange(i); }
                 [need] need("=");
                 [rhs,i,expr] rhs[i] = expr();
             } else {
-                [k,safe,tokenKind,tokens,cursor] var transfer = safe && (k=="seal" || k=="release") && tokenKind(tokens[cursor[0]+1])==1;
-                [safe,k,tokenText,tokens,cursor] var proofStep = safe && k=="assert" && tokenText(tokens[cursor[0]+1])!="=" && tokenText(tokens[cursor[0]+1])!="[";
+                [k,safe,tokenKind,tokens,nextToken,cursor,currentToken] var transfer = safe && (k=="seal" || k=="release") && tokenKind(tokens[nextToken(cursor,currentToken)])==1;
+                [safe,k,tokenText,tokens,nextToken,cursor,currentToken] var proofStep = safe && k=="assert" && tokenText(tokens[nextToken(cursor,currentToken)])!="=" && tokenText(tokens[nextToken(cursor,currentToken)])!="[";
                 [transfer,k,proofStep] if (transfer || k=="return" || proofStep) {
                     [action,i,pop] action[i] = pop();
                     [rhs,i,expr] rhs[i] = expr();
@@ -87,8 +87,8 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,c
     }
     [start] return start;
 }
-unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,len,builtinNames,error,row,need,newFn,fnName,arity,argLine,addLocal,uses,edges,body,procBlock] {
-    [peek] while (peek()) {
+unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,len,builtinNames,error,row,need,newFn,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
+    [peek,currentToken] while (peek(currentToken,"$string")) {
         [take] if (take("buffer")) {
             [readBuffer] readBuffer();
             [need] need(";");
@@ -102,7 +102,7 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ide
                 [] var more = 1;
                 [more] while (more) {
                     [arity,f] if (arity[f]>=8) { [error] error("arity"); }
-                    [row] var at = row();
+                    [row,currentToken] var at = row(currentToken);
                     [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
                     [ident] var key = ident();
                     [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);

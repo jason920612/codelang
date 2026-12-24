@@ -2,6 +2,7 @@
 // Token kinds: identifier, integer, quoted string, punctuation.
 buffer tokens[1048576];
 buffer cursor[1];
+buffer currentToken[1];
 buffer files[65];
 buffer tails[65];
 buffer fileCount[1];
@@ -71,29 +72,23 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
     [tokens,n,encodeToken,lineNo] tokens[n] = encodeToken(lineNo,0,0);
     [n] return n;
 }
-unverified proc row() uses [tokenPosition,tokens,cursor] { [tokenPosition,tokens,cursor] return tokenPosition(tokens[cursor[0]]); }
-unverified proc peek() uses [tokenKind,tokens,cursor,tokenText] {
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==3) { [] return "$string"; }
-    [tokenText,tokens,cursor] return tokenText(tokens[cursor[0]]);
+unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
+unverified proc pop() uses [cursor,currentToken,nextToken,error,setToken,tokens] {
+    [nextToken,cursor,currentToken] var next = nextToken(cursor,currentToken);
+    [next,cursor] if (next==cursor[0]) { [error] error("unexpected-eof"); }
+    [setToken,cursor,currentToken,next,tokens] return setToken(cursor,currentToken,next,tokens[next]);
 }
-unverified proc error(code) uses [issue,row,tokenText,tokens,cursor] { [issue,row,code,tokenText,tokens,cursor] return issue(row(),code,tokenText(tokens[cursor[0]])); }
-unverified proc pop() uses [cursor,tokenKind,tokens,error,tokenText] {
-    [cursor] var i = cursor[0];
-    [tokenKind,tokens,i] if (!tokenKind(tokens[i])) { [error] error("unexpected-eof"); }
-    [cursor,i] cursor[0] = i+1;
-    [tokenText,tokens,i] return tokenText(tokens[i]);
-}
-unverified proc take(s) uses [peek,pop] {
-    [peek,s] if (peek()!=s) { [] return 0; }
+unverified proc take(s) uses [peek,pop,currentToken] {
+    [peek,s,currentToken] if (peek(currentToken,"$string")!=s) { [] return 0; }
     [pop] pop();
     [] return 1;
 }
-unverified proc need(s) uses [take,issue,row] {
-    [take,s] if (!take(s)) { [issue,row,s] issue(row(),"expected",s); }
+unverified proc need(s) uses [take,issue,row,currentToken] {
+    [take,s] if (!take(s)) { [issue,row,s,currentToken] issue(row(currentToken),"expected",s); }
     [] return 0;
 }
 buffer wire[1];
-unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,tokens,cursor,pop] {
+unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,pop,currentToken] {
     [wire] if (wire[0]) {
         [quoted] var id = quoted();
         [alpha,byte,id,len] if (!alpha(byte(id,0)) || len(id)>63) { [error] error("identifier"); }
@@ -104,7 +99,7 @@ unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,t
         }
         [id] return id;
     }
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])!=1) { [error] error("expected-name"); }
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])!=1) { [error] error("expected-name"); }
     [pop] return pop();
 }
 // Accumulate non-positive digits to include the minimum integer.
@@ -124,16 +119,16 @@ unverified proc decimalValue(raw,neg,json,quotedNum) uses [decimalStep,quoteInte
     [json,x,quotedNum,quoteInteger] if (json && quoteInteger(x)!=quotedNum) { [error] error("range"); }
     [neg,x] return neg ? x : -x;
 }
-unverified proc signedNumber(neg) uses [tokenKind,tokens,cursor,error,decimalValue,pop,wire,tokenText] {
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])!=2) { [error] error("expected-integer"); }
-    [decimalValue,tokenText,tokens,cursor,neg,wire] var x = decimalValue(tokenText(tokens[cursor[0]]),neg,wire[0],0);
+unverified proc signedNumber(neg) uses [tokenKind,error,decimalValue,pop,wire,tokenText,currentToken] {
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])!=2) { [error] error("expected-integer"); }
+    [decimalValue,tokenText,neg,wire,currentToken] var x = decimalValue(tokenText(currentToken[0]),neg,wire[0],0);
     [pop] pop();
     [x] return x;
 }
 unverified proc natural() uses [signedNumber] { [signedNumber] return signedNumber(0); }
-unverified proc integer() uses [wire,tokenKind,tokens,cursor,pop,tokenText,decimalValue,byte,signedNumber,take] {
-    [wire,tokenKind,tokens,cursor] if (wire[0] && tokenKind(tokens[cursor[0]])==3) {
-        [tokenText,tokens,cursor] var raw = tokenText(tokens[cursor[0]]);
+unverified proc integer() uses [wire,tokenKind,pop,tokenText,decimalValue,byte,signedNumber,take,currentToken] {
+    [wire,tokenKind,currentToken] if (wire[0] && tokenKind(currentToken[0])==3) {
+        [tokenText,currentToken] var raw = tokenText(currentToken[0]);
         [decimalValue,raw,byte] var x = decimalValue(raw,byte(raw,0)==45,1,1);
         [pop] pop();
         [x] return x;
@@ -174,7 +169,7 @@ unverified proc has(list,name,owner) uses [edgeWindow,edge,indexEdge,edgeIndex,o
     [slotId,edge,name] if (slotId && edge[slotId]!=name) { [error] error("internal-edge"); }
     [slotId] return slotId;
 }
-unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdge,edgeIndex,edgeWindow,issue,row,edge] {
+unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken] {
     [need] need("[");
     [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
     [base] if (!base) { [error] error("limit"); }
@@ -187,7 +182,7 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdg
         [more] while (more) {
             [ident] var name = ident();
             [declareEdge,edgeIndex,name,edge,i,base] i = declareEdge(edgeIndex[name,1],edge[i,1],base,i,name);
-            [i] if (i<0) { [issue,row,name] issue(row(),"duplicate",name); }
+            [i] if (i<0) { [issue,row,name,currentToken] issue(row(currentToken),"duplicate",name); }
             [i] if (!i) { [error] error("limit"); }
             [take] more = take(",");
         }
@@ -251,10 +246,10 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
-unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append] {
+unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
     [k] var indexed = k=="at" || k=="slice";
     [json,indexed] var close = json || indexed ? "]" : ")";
-    [json,take,peek,close] var more = json ? take(",") : peek()!=close;
+    [json,take,peek,close,currentToken] var more = json ? take(",") : peek(currentToken,"$string")!=close;
     [] var n = 0;
     [more] while (more) {
         [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
@@ -284,8 +279,8 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,g
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,tokens,cursor,natural,signedNumber,pop,ident] {
-    [row] var at = row();
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,natural,signedNumber,pop,ident,currentToken] {
+    [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
         [need] need(")");
@@ -296,33 +291,33 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
         [append,make,at,inner] return append(make("!",0,at),inner);
     }
     [take] if (take("-")) {
-        [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==2) { [make,signedNumber,at] return make("num",signedNumber(1),at); }
+        [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,signedNumber,at] return make("num",signedNumber(1),at); }
         [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
         [append,make,at,inner] return append(make("neg",0,at),inner);
     }
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==2) { [make,natural,at] return make("num",natural(),at); }
-    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==3) { [make,pop,at] return make("text",pop(),at); }
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,natural,at] return make("num",natural(),at); }
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,pop,at] return make("text",pop(),at); }
     [ident] var name = ident();
     [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }
     [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
     [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,pop,parseExpr,append,make,need] {
-    [level] if (level>=64) { [issue,row] issue(row(),"limit","expression height"); }
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,pop,parseExpr,append,make,need,currentToken] {
+    [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
     [primary,depth,level] var x = primary(depth,level);
-    [peek] var look = peek();
+    [peek,currentToken] var look = peek(currentToken,"$string");
     [prec,byte,look] var strength = prec(byte(look,0),byte(look,1));
     [strength,p] while (strength>=p) {
-        [row] var at = row();
+        [row,currentToken] var at = row(currentToken);
         [pop] var k = pop();
         [parseExpr,strength,depth,level] var y = parseExpr(strength+1,depth+1,level+1);
         [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
-        [peek] look = peek();
+        [peek,currentToken] look = peek(currentToken,"$string");
         [prec,byte,look] strength = prec(byte(look,0),byte(look,1));
     }
     [p,look] if (p==1 && look=="?") {
-        [row] var at = row();
+        [row,currentToken] var at = row(currentToken);
         [pop] pop();
         [parseExpr,depth,level] var whenTrue = parseExpr(1,depth+1,level+1);
         [need] need(":");
@@ -343,10 +338,10 @@ buffer local[32832];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
 buffer fnIndex[65536];
-unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol,fnIndex,issue,fnName] {
+unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol,fnIndex,issue,fnName,currentToken] {
     [nextIndex,nf] var f = nextIndex(nf[0],513);
     [f] if (!f) { [error] error("limit"); }
-    [fnLine,f,row] fnLine[f] = row();
+    [fnLine,f,row,currentToken] fnLine[f] = row(currentToken);
     [ident] var name = ident();
     [registerSymbol,fnIndex,name,fnName,f,nf] var inserted = registerSymbol(fnIndex[name,1],fnName[f,1],nf,name,f);
     [inserted] if (!inserted) { [issue,fnLine,f,name] issue(fnLine[f],"duplicate",name); }

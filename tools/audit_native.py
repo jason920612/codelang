@@ -341,7 +341,7 @@ def check_expression_storage(procedures, buffers):
     def strength(name):
         return call("prec", call("byte", name, 0), call("byte", name, 1))
 
-    top, position = at("eTop"), ["var", "at", call("row")]
+    top, position = at("eTop"), ["var", "at", call("row", "currentToken")]
     full = text("too many arguments")
     tall = text("expression height")
     check("make", "k v at", [
@@ -369,7 +369,7 @@ def check_expression_storage(procedures, buffers):
     check("readOperands", "k name at depth level json", [
         ["var", "indexed", ["||", tag("at"), tag("slice")]],
         ["var", "close", ["?:", ["||", "json", "indexed"], text("]"), text(")")]],
-        ["var", "more", ["?:", "json", take(","), ["!=", call("peek"), "close"]]],
+        ["var", "more", ["?:", "json", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
         ["var", "n", 0],
         ["while", "more", [
             guard([">=", "n", 8], fail("at", "arity", full)),
@@ -401,7 +401,7 @@ def check_expression_storage(procedures, buffers):
             node = call("append", node, child)
         return node
 
-    token = at("tokens", at("cursor"))
+    token = at("currentToken")
     kind = call("tokenKind", token)
     inner = ["var", "inner", call("parseExpr", 8, depth, level)]
     check("primary", "depth level", [
@@ -418,14 +418,14 @@ def check_expression_storage(procedures, buffers):
         leaf("id", "name")])
     check("expr", "", [["return", call("parseExpr", 1, 0, 0)]])
     check("parseExpr", "p depth level", [
-        guard([">=", "level", 64], fail(call("row"), "limit", tall)),
+        guard([">=", "level", 64], fail(call("row", "currentToken"), "limit", tall)),
         guard([">", "depth", 128], ["do", call("error", text("limit"))]),
-        ["var", "x", call("primary", "depth", "level")], ["var", "look", call("peek")],
+        ["var", "x", call("primary", "depth", "level")], ["var", "look", call("peek", "currentToken", ["text", "$string"])],
         ["var", "strength", strength("look")],
         ["while", [">=", "strength", "p"], [
             position, ["var", "k", call("pop")],
             ["var", "y", call("parseExpr", ["+", "strength", 1], depth, level)],
-            ["set", "x", operator("k", "x", "y")], ["set", "look", call("peek")],
+            ["set", "x", operator("k", "x", "y")], ["set", "look", call("peek", "currentToken", ["text", "$string"])],
             ["set", "strength", strength("look")]]],
         guard(["&&", ["==", "p", 1], ["==", "look", text("?")]],
               position, ["do", call("pop")], ["var", "whenTrue", subexpr], need(":"),
@@ -725,14 +725,55 @@ TOKEN_READERS = {
     "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
     "readPure": ["tokenText"], "readRange": ["tokenKind"],
 }
-TOKEN_PROCEDURES = ("lex", "row", "peek", "pop", *TOKEN_READERS)
+TOKEN_QUERIES = {
+    # Counts of row and peek at direct callers, including nested calls.
+    "error": (1, 0), "take": (0, 1), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
+    "primary": (1, 0), "parseExpr": (3, 2), "newFn": (1, 0), "readBuffer": (1, 0),
+    "procBlock": (2, 1), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
+    "newSpec": (1, 0), "readParams": (1, 0), "readIntent": (2, 0), "node": (1, 0),
+    "readFn": (3, 0), "graphFn": (4, 0), "readPure": (0, 4), "readProof": (2, 0),
+    "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
+    "memberPath": (2, 0), "manifest": (1, 1), "loadProgram": (0, 4),
+}
+TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUERIES)))
+TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
+
+
+def check_cursor_contracts(functions):
+    """Pin the proved interface used by the parser, including both writes."""
+    from prove_runtime import require
+
+    specs = {f["fn"]: f for f in functions if f["fn"] in TOKEN_FUNCTIONS}
+    require(set(specs) == set(TOKEN_FUNCTIONS), "missing token cursor contracts")
+
+    def contract(name, inputs, output, uses, result, updates=None):
+        f = specs[name]
+        require(f.get("unverified") is False and f.get("arithmetic") == "i64"
+                and f["inputs"] == inputs and f["output"] == output and f["uses"] == uses
+                and f.get("requires") is None and f.get("updates") == updates
+                and f.get("ensures") == ["==", "result", result], name + ": incorrect cursor contract")
+
+    index, word = [0, 1048575], [524288, 67658620665855]
+    pos, cur = ["position", index, [1]], ["current", word, [1]]
+    header = ["/", at("current"), 65536]
+    kind, spelling = ["%", header, 8], ["%", at("current"), 65536]
+    stop = ["||", ["==", kind, 0], ["==", at("position"), index[1]]]
+    contract("nextToken", [pos, cur], index, ["TokenKind"],
+             ["?:", stop, at("position"), ["+", at("position"), 1]])
+    contract("setToken", [pos, ["current", [0, word[1]], [1]], ["index", index], ["word", word]],
+             [0, 65535], [], spelling, [["position", 0, "index"], ["current", 0, "word"]])
+    contract("row", [cur], [1, 129048577], ["TokenPosition"], ["/", header, 8])
+    contract("peek", [cur, ["marker", [1, 65535]]], [0, 65535], ["TokenKind", "TokenText"],
+             ["?:", ["==", kind, 3], "marker", spelling])
 
 
 def check_token_storage(procedures, buffers):
-    """Check the boundary between the scanner and the proven packing functions."""
+    """Bind the one-word cursor to the packed table at every transfer."""
     from prove_runtime import require
-    require(buffers.get("tokens") == 1048576, "incorrect token capacity")
-    bodies = {p["proc"]: operations(p["body"]) for p in procedures if "tokens" in p["uses"]}
+    require(buffers.get("tokens") == 1048576 and buffers.get("tails") == 65 and
+            buffers.get("cursor") == buffers.get("currentToken") == 1, "incorrect token capacity")
+    tables = {"cursor", "tokens", "currentToken", "tails"}
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if tables.intersection(p["uses"])}
     require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
     limit = ["do", call("issue", "lineNo", ["text", "limit"], ["text", "tokens"])]
 
@@ -763,40 +804,75 @@ def check_token_storage(procedures, buffers):
         ["category", 1], ["category", 2], ["spelling", call("part", "src", "a", ["-", "i", "a"])],
         store("category", "spelling")[1:], ["n", ["+", "n", 1]], store(0, 0)[1:]],
         "unexpected token write")
-    current = at("tokens", at("cursor"))
-    require(bodies["row"] == [["return", call("tokenPosition", current)]] and
-            bodies["peek"] == [
-                ["if", ["==", call("tokenKind", current), 3], [["return", ["text", "$string"]]], []],
-                ["return", call("tokenText", current)]] and
-            bodies["pop"] == [
-                ["var", "i", at("cursor")],
-                ["if", ["!", call("tokenKind", at("tokens", "i"))],
-                 [["do", call("error", ["text", "unexpected-eof"])]], []],
-                ["set", at("cursor"), ["+", "i", 1]], ["return", call("tokenText", at("tokens", "i"))]],
-            "incorrect token decoder or cursor")
+    current = at("currentToken")
+    ahead = call("nextToken", "cursor", "currentToken")
+    row = call("row", "currentToken")
+    peek = call("peek", "currentToken", ["text", "$string"])
 
-    # Every other read decodes one word at the cursor or the next slot.
-    # Raw table arguments, slices and unwrapped loads are forbidden.
+    def select(index):
+        return call("setToken", "cursor", "currentToken", index, at("tokens", index))
+
+    require(bodies["pop"] == [
+        ["var", "next", ahead],
+        ["if", ["==", "next", at("cursor")], [["do", call("error", ["text", "unexpected-eof"])]], []],
+        ["return", select("next")]], "incorrect token advance or EOF check")
+    require(bodies["take"] == [
+        ["if", ["!=", peek, "s"], [["return", 0]], []],
+        ["do", call("pop")], ["return", 1]], "incorrect token match or consumption")
+
+    # A member can overwrite the manifest tokens. Reload the first word
+    # after scanning, and reload the saved word before parsing each tail.
+    load = bodies["loadProgram"]
+    require(load[2:4] == [["do", call("lex", "input", 0, 0)], ["do", select(0)]]
+            and load[5][:2] == ["if", call("take", ["text", "project"])], "missing first token")
+    members = load[5][2]
+    require(members[1:4] == [["var", "next", 0], ["var", "total", 0], ["var", "i", 1]]
+            and members[4][:2] == ["while", ["<=", "i", at("fileCount")]], "incorrect member loop")
+    scan = members[4][2]
+    require(scan[3:6] == [["var", "end", call("lex", "src", "next", "i")],
+                          ["do", select("next")], ["set", "next", ["+", "end", 1]]]
+            and scan[7:9] == [["do", call("readPure")], ["set", at("tails", "i"), at("cursor")]]
+            and scan[-1] == ["set", "i", ["+", "i", 1]]
+            and load[5][3][-1] == ["set", at("tails"), at("cursor")], "incorrect member cursor")
+    require(load[10][2][0][3] == [
+        ["var", "j", ["!=", at("fileCount"), 0]],
+        ["while", ["<=", "j", at("fileCount")], [
+            ["do", select(at("tails", "j"))], ["do", call("readProcs")],
+            ["set", "j", ["+", "j", 1]]]]], "incorrect tail restoration")
+
+    # Every table use is a complete, checked operation. Do not descend
+    # into one after matching it: its operand tree is compared in full.
     def accesses(node):
         if isinstance(node, list):
             if node[:1] == ["text"]:
                 return
-            if node[:2] == ["at", "tokens"]:
-                yield node
-                return
-            if node[:1] == ["call"] and node[1] in ("tokenKind", "tokenText"):
+            if (node[:1] == ["at"] and node[1] in tables or
+                    node[:1] == ["call"] and node[1] in (*TOKEN_FUNCTIONS, "tokenKind", "tokenText", "lex")):
                 yield node
                 return
             for part in node:
                 yield from accesses(part)
         else:
-            require(node != "tokens", "raw token table access")
+            require(node not in tables, "raw token table access")
 
-    require(list(accesses(lex)) == [at("tokens", "n")] * 2, "unexpected scanner token access")
-    for name, fields in TOKEN_READERS.items():
-        word = at("tokens", ["+", at("cursor"), 1]) if name in ("procBlock", "readPure") else current
-        require(list(accesses(bodies[name])) == [call(field, word) for field in fields],
-                name + ": incorrect token access")
+    special = {
+        "lex": [at("tokens", "n")] * 2,
+        "pop": [ahead, at("cursor"), select("next")],
+        "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
+                        select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
+                        select(at("tails", "j"))],
+    }
+    for proc in procedures:
+        name = proc["proc"]
+        # A caller missing from the table list could still substitute
+        # a different buffer for the cursor or call lex with another base.
+        refs = list(accesses(bodies[name] if name in bodies else operations(proc["body"])))
+        lines, looks = TOKEN_QUERIES.get(name, (0, 0))
+        require(refs.count(row) == lines and refs.count(peek) == looks, name + ": incorrect cursor query")
+        fields = TOKEN_READERS.get(name, ())
+        word = at("tokens", ahead) if name in ("procBlock", "readPure") else current
+        expected = special.get(name, [call(field, word) for field in fields])
+        require([r for r in refs if r != row and r != peek] == expected, name + ": incorrect token access")
 
 
 def check_coefficient(procedures):
@@ -2855,7 +2931,7 @@ def check_edge_index(procedures):
             ["while", "more", [
                 ["var", "name", call("ident")],
                 ["set", "i", call("declareEdge", cell("edgeIndex", "name"), cell("edge", "i"), "base", "i", "name")],
-                guard(["<", "i", 0], ["do", call("issue", call("row"), ["text", "duplicate"], "name")]),
+                guard(["<", "i", 0], ["do", call("issue", call("row", "currentToken"), ["text", "duplicate"], "name")]),
                 guard(["!", "i"], fail("limit")), ["set", "more", take(",")]]],
             need("]")], []],
         ["set", at("edgeTop"), "i"], ["return", "base"]], "edges: wrong declaration position")
@@ -3463,6 +3539,7 @@ def audit_compiler(clc):
         check_dispatch_tables(parsed)
         check_exclusion_contracts(parsed["functions"])
         check_literal_layout(procedures)
+        check_cursor_contracts(parsed["functions"])
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)
         check_frame_access(procedures)

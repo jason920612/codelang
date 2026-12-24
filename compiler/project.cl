@@ -3,17 +3,17 @@
 // Extra project requirements apply even to a direct invocation of clc.
 // Slots: strict mode, reviewed contract file, reviewed effects file.
 buffer projectPolicy[3];
-unverified proc memberPath(root,name,baseline) uses [len,part,issue,row,byte,capture,put,finish] {
+unverified proc memberPath(root,name,baseline) uses [len,part,issue,row,byte,capture,put,finish,currentToken] {
     [len,name] var n = len(name);
     [baseline] var suffix = baseline ? ".json" : ".cl";
     [len,suffix] var width = len(suffix);
-    [n,width,part,name,suffix] if (n<=width || part(name,n-width,width)!=suffix) { [issue,row,name] issue(row(),"source-path",name); }
+    [n,width,part,name,suffix] if (n<=width || part(name,n-width,width)!=suffix) { [issue,row,name,currentToken] issue(row(currentToken),"source-path",name); }
     [] var i = 0;
     [] var start = 0;
     [i,n] while (i<n) {
         [byte,name,i] var c = byte(name,i);
         [c,i,start] if (c<32 || c==58 || c==92 || (i==start && (c==47 || c==46))) {
-            [issue,row,name] issue(row(),"source-path",name);
+            [issue,row,name,currentToken] issue(row(currentToken),"source-path",name);
         }
         [c] if (c==47) { [i] start = i+1; }
         [i] i = i+1;
@@ -23,7 +23,7 @@ unverified proc memberPath(root,name,baseline) uses [len,part,issue,row,byte,cap
     [capture] capture(); [put,part,root,prefix] put(part(root,0,prefix)); [put,name] put(name);
     [finish] return finish();
 }
-unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPath,quoted,files,issue,row,take,peek] {
+unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPath,quoted,files,issue,row,take,peek,currentToken] {
     [need] need("[");
     [] var more = 1;
     [more] while (more) {
@@ -32,7 +32,7 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
         [memberPath,root,quoted] var path = memberPath(root,quoted(),0);
         [] var j = 1;
         [j,i] while (j<i) {
-            [files,j,path] if (files[j]==path) { [issue,row,path] issue(row(),"duplicate-source",path); }
+            [files,j,path] if (files[j]==path) { [issue,row,path,currentToken] issue(row(currentToken),"duplicate-source",path); }
             [j] j = j+1;
         }
         [files,i,path] files[i] = path;
@@ -40,7 +40,7 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
         [take] more = take(",");
     }
     [need] need("]"); [need] need(";");
-    [peek] while (peek()) {
+    [peek,currentToken] while (peek(currentToken,"$string")) {
         [] var fieldIndex = 0;
         [take] if (!take("strict")) {
             [take] if (take("contracts")) { [] fieldIndex = 1; }
@@ -58,10 +58,11 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,len,issue,sourcePosition,cursor,peek,error,readPure,tails,field,wire,natural,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs] {
+unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,len,issue,sourcePosition,cursor,setToken,tokens,peek,error,readPure,tails,field,wire,natural,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs,currentToken] {
     [files,root] files[0] = root;
     [read,root] var input = read(root);
     [lex,input] lex(input,0,0);
+    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
     [] var seq = 0;
     [take] if (take("project")) {
         [manifest,root] manifest(root);
@@ -72,12 +73,13 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
             [read,files,i] var src = read(files[i]);
             [total,len,src] total = total+len(src);
             [total] if (total>1048576) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","project bytes"); }
-            [cursor,next] cursor[0] = next;
-            [lex,src,next,i] next = lex(src,next,i)+1;
-            [peek] if (peek()=="project" || peek()=="{") { [error] error("expected-source"); }
+            [lex,src,next,i] var end = lex(src,next,i);
+            [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
+            [end] next = end+1;
+            [peek,currentToken] if (peek(currentToken,"$string")=="project" || peek(currentToken,"$string")=="{") { [error] error("expected-source"); }
             [readPure] readPure();
             [tails,i,cursor] tails[i] = cursor[0];
-            [peek] if (peek()) { [] seq = 1; }
+            [peek,currentToken] if (peek(currentToken,"$string")) { [] seq = 1; }
             [i] i = i+1;
         }
     } else {
@@ -88,7 +90,7 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
             [need] need(",");
         }
         [readPure] readPure();
-        [wire,peek] seq = wire[0]==2 || peek()!=0;
+        [wire,peek,currentToken] seq = wire[0]==2 || peek(currentToken,"$string")!=0;
         [tails,cursor] tails[0] = cursor[0];
     }
     [ns,nf,seq] if (!ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
@@ -100,7 +102,7 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
         else {
             [fileCount] var j = fileCount[0]!=0;
             [j,fileCount] while (j<=fileCount[0]) {
-                [cursor,tails,j] cursor[0] = tails[j];
+                [setToken,cursor,currentToken,tails,j,tokens] setToken(cursor,currentToken,tails[j],tokens[tails[j]]);
                 [readProcs] readProcs();
                 [j] j = j+1;
             }

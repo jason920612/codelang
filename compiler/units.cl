@@ -171,8 +171,8 @@ unverified proc canonicalUnit(at) uses [atomCount,abs,exponent,issue,capture,put
     }
     [finish] return finish();
 }
-unverified proc dimension() uses [row,atomCount,wire,parseFactors,quoted,take,need,factor,ident,peek,pop,issue,canonicalUnit] {
-    [row] var at = row();
+unverified proc dimension() uses [row,atomCount,wire,parseFactors,quoted,take,need,factor,ident,peek,pop,issue,canonicalUnit,currentToken] {
+    [row,currentToken] var at = row(currentToken);
     [atomCount] atomCount[0] = 0;
     [wire] if (wire[0]) { [parseFactors,quoted,at] parseFactors(quoted(),1,at); }
     else {
@@ -180,7 +180,7 @@ unverified proc dimension() uses [row,atomCount,wire,parseFactors,quoted,take,ne
         [take] if (take("1")) { [need] need("/"); [] k = -1; }
         [factor,ident,k,at] factor(ident(),k,at);
         [] var n = 1;
-        [peek] while (peek()=="*" || peek()=="/") {
+        [peek,currentToken] while (peek(currentToken,"$string")=="*" || peek(currentToken,"$string")=="/") {
             [n] n = n+1;
             [n] if (n>16) { [issue,at] issue(at,"unit-limit","unit"); }
             [pop] k = pop()=="*" ? 1 : -1;

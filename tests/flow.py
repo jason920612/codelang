@@ -3736,6 +3736,43 @@ fn outer implements Outer {
                 assert int(invoke(clc, "run", input_file, entry, str(n), "--strict")) == actual
 
 
+def check_token_cursor():
+    # Empty members have their own EOF. The next two tails must resume
+    # with the right first token even after overwriting the manifest.
+    project = work / "cursor.clproj"
+    project.write_text('project ["empty.cl","first.cl","last.cl"];')
+    (work / "empty.cl").write_text("")
+    first = work / "first.cl"
+    first.write_text('unverified proc first() uses [put] { [put] put(""); [put] put("unverified"); [] return 0; }')
+    last = work / "last.cl"
+    last.write_text('\n\nunverified proc last() uses [put,first] { [first] first(); [put] put("proc"); [] return 0; }')
+    emitted = invoke(clc, "graph", project)
+    left, right = json.loads(emitted)["procedures"]
+    assert (left["proc"], right["proc"]) == ("first", "last")
+    assert [s[2][-1] for s in left["body"][:2]] == [["text", ""], ["text", "unverified"]]
+    assert right["body"][1][2][-1] == ["text", "proc"]
+    graph = work / "cursor.json"
+    graph.write_bytes(emitted)
+    assert invoke(clc, "graph", graph) == emitted
+    last.write_text("\n\nunverified proc last() uses [] { [] return")
+    invoke(clc, "emit-c", project, "last", error="last.cl:3: expected-name")
+    first.write_text("unverified proc first() uses [] { [] return 0;")
+    last.write_text("unverified proc last() uses [] { [] return 1; }")
+    invoke(clc, "emit-c", project, "last", error="first.cl:1: expected [")
+
+    def read(name, *values):
+        return list(map(int, invoke(clc, "run", root / "compiler/core.cl", name,
+                                    *map(str, values), "--strict").split()))
+
+    assert read("nextToken", 25, 524288) == [25]  # non-final member EOF
+    assert read("nextToken", 1048574, 589824) == [1048575]
+    assert read("nextToken", 1048575, 589824) == [1048575]
+    assert read("setToken", 12, 524331, 13, 720896) == [43, 13, 720896]
+    assert read("peek", 720896, 77) == [77]  # quoted empty string
+    assert read("peek", 524288, 77) == [0]
+    assert read("row", 67658620665855) == [129048577]
+
+
 def check_capacity():
     src = work / "large.cl"
     limit = 1024 * 1024
@@ -4417,6 +4454,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_multi_updates()
     check_buffer_calls()
     check_parallel()
+    check_token_cursor()
     check_capacity()
     check_assertions()
     check_proof_continuations()

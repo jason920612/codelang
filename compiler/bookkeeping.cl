@@ -231,3 +231,49 @@ proc encodeToken implements EncodeToken {
     [word] return word;
 }
 
+// The parser holds one current token. Lookahead stops at this member's
+// sentinel, including the final slot in the physical table.
+intent NextToken<i64>(position[1]: 0..1048575, current[1]: 524288..67658620665855) -> 0..1048575 {
+    uses [TokenKind];
+    ensures result == ((current[0] / 65536) % 8 == 0 || position[0] == 1048575 ?
+                       position[0] : position[0] + 1);
+}
+proc nextToken implements NextToken {
+    [tokenKind,current] if (tokenKind(current[0]) == 0) { [position] return position[0]; }
+    [position] if (position[0] == 1048575) { [position] return position[0]; }
+    [position] return position[0] + 1;
+}
+
+// Initially the current slot is zero. On a pop, the result must describe
+// the word before the cursor moves, including a quoted empty string.
+intent SetToken<i64>(position[1]: 0..1048575, current[1]: 0..67658620665855,
+                    index: 0..1048575, word: 524288..67658620665855) -> 0..65535 {
+    uses [];
+    updates position[0] = index;
+    updates current[0] = word;
+    ensures result == current[0] % 65536;
+}
+proc setToken implements SetToken {
+    [current] var previous: 0..65535 = current[0] % 65536;
+    [position,index] position[0] = index;
+    [current,word] current[0] = word;
+    [previous] return previous;
+}
+
+intent Row<i64>(current[1]: 524288..67658620665855) -> 1..129048577 {
+    uses [TokenPosition];
+    ensures result == current[0] / 65536 / 8;
+}
+proc row implements Row {
+    [tokenPosition,current] return tokenPosition(current[0]);
+}
+
+// Quoted strings are never syntax, even if their spelling is a keyword.
+intent Peek<i64>(current[1]: 524288..67658620665855, marker: 1..65535) -> 0..65535 {
+    uses [TokenKind,TokenText];
+    ensures result == ((current[0] / 65536) % 8 == 3 ? marker : current[0] % 65536);
+}
+proc peek implements Peek {
+    [tokenKind,current] if (tokenKind(current[0]) == 3) { [marker] return marker; }
+    [tokenText,current] return tokenText(current[0]);
+}

@@ -10,7 +10,7 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
-                          check_dispatch_tables, check_exclusion_contracts,
+                          check_cursor_contracts, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_propagation, check_step_meter, check_term_evidence,
@@ -1223,7 +1223,7 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("primary", ["call", "parseExpr", 1, ["+", "depth", 1], "level"],
          ["call", "parseExpr", 1, ["+", "depth", 1], ["+", "level", 1]]),
         ("parseExpr", ["call", "make", ["text", "?:"], 0, "at"],
-         ["call", "make", ["text", "?:"], 0, ["call", "row"]]),
+         ["call", "make", ["text", "?:"], 0, ["call", "row", "currentToken"]]),
         ("graphExpr", ["-", "depth", 1], "depth"),
         ("expr", ["call", "parseExpr", 1, 0, 0], ["call", "parseExpr", 1, 0, 1]),
     ]:
@@ -1810,6 +1810,7 @@ def check(source, graph, effects):
     check_dispatch_tables(graph)
     check_exclusion_contracts(graph["functions"])
     check_literal_layout(graph["procedures"])
+    check_cursor_contracts(graph["functions"])
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
     check_frame_access(graph["procedures"])
@@ -1882,6 +1883,10 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph)
+        for name, field in (("nextToken", "ensures"), ("setToken", "updates"), ("setToken", "ensures"),
+                            ("peek", "ensures"), ("row", "ensures")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
                             ("samePair", "ensures"), ("excludePoint", "updates"), ("excludePoint", "requires")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -1937,9 +1942,16 @@ def check(source, graph, effects):
             ("lex", ["call", "encodeToken", "lineNo", "category", "spelling"],
              ["call", "encodeToken", "lineNo", 0, "spelling"]),
             ("lex", ["call", "encodeToken", "lineNo", 0, 0], ["call", "encodeToken", "lineNo", 3, 0]),
-            ("peek", ["text", "$string"], ["text", ""]),
-            ("pop", ["+", "i", 1], "i"),
-            ("readPure", ["+", ["at", "cursor", 0], 1], ["at", "cursor", 0]),
+            ("take", ["text", "$string"], ["text", ""]),
+            ("need", ["call", "row", "currentToken"], ["call", "row", "cursor"]),
+            ("pop", ["==", "next", ["at", "cursor", 0]], ["<", "next", ["at", "cursor", 0]]),
+            ("pop", ["at", "tokens", "next"], ["at", "tokens", ["at", "cursor", 0]]),
+            ("readPure", ["call", "nextToken", "cursor", "currentToken"], ["+", ["at", "cursor", 0], 1]),
+            ("quoted", ["at", "currentToken", 0], ["at", "tokens", ["at", "cursor", 0]]),
+            ("loadProgram", ["at", "tokens", 0], ["at", "tokens", 1]),
+            ("loadProgram", ["at", "tokens", "next"], ["at", "tokens", "end"]),
+            ("loadProgram", ["at", "tokens", ["at", "tails", "j"]], ["at", "tokens", "j"]),
+            ("loadProgram", ["+", "end", 1], "end"),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_token_storage(changed, buffers), name + ": incorrect packed token access")

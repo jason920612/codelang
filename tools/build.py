@@ -80,11 +80,13 @@ def partition(code, dispatch=None):
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES,
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
                    *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
-                   *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES, "isolate")
+                   *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES,
+                   *audit_native.TOKEN_FUNCTIONS, "isolate")
         # Several checks share the same entry and frame procedures.
         symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
         # The checked bodies and their raw boundary guards are separate definitions.
-        symbols.extend("f_" + procedure for procedure in audit_native.DISPATCH_FUNCTIONS)
+        symbols.extend("f_" + procedure for procedure in (*audit_native.DISPATCH_FUNCTIONS,
+                                                          *audit_native.TOKEN_FUNCTIONS))
         for name in symbols:
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)
