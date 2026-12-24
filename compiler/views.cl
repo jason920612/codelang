@@ -25,18 +25,46 @@ unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
     }
     [] return 0;
 }
-unverified proc bindReference(e,f,ctx,expected) uses [orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child] {
+// Every named expression checks its direct statement edge once. Calls
+// additionally require the callee's intent. An array argument must name
+// storage even if its contents happen to be scalar constants.
+unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
     [expected,k] if (expected && k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
-    [ctx,flowScope,arity,f] var n = ctx < -1 ? flowScope[0] : arity[f];
-    [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+    [ctx,k,name] if (ctx==-1 && k=="id" && name=="result") {
+        [slot,e,retSlot,arity,f,nodeCount] slot[e] = retSlot(arity[f],nodeCount[f]);
+        [] return 0;
+    }
+    [] var g = 0;
+    [k] if (k=="call") {
+        [ctx] if (ctx==0 || ctx==-1) { [issue,at,name] issue(at,"contract",name); }
+        [fnIndex,name] g = fnIndex[name];
+        [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
+    } else {
+        [referenceScope,ctx,arity,f,nodeCount,flowScope,k,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],k=="id" && !expected);
+        [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+    }
     [ctx] if (ctx && ctx!=-1) {
-        [requireEdge,ctx,nodeDeps,name,at,slot,e] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,ctx<0 ? 1 : slot[e]+2,0);
+        [requireEdge,ctx,nodeDeps,name,at,referenceMark,g,slot,e] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
+    }
+    [g] if (g) {
+        [requireEdge,uses,spec,f,intentName,g,at] requireEdge(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
+        [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
+        [target,e,g] target[e] = g;
+        [] var j = 0;
+        [j,arity,g] while (j<arity[g]) {
+            [child,e,j] var argNode = child[e*8+j];
+            [spec,g,j] var param = 8192+spec[g]*8+j;
+            [extent,param] if (extent[param]) { [bindName,argNode,f,ctx,param] bindName(argNode,f,ctx,param); }
+            else { [bind,argNode,f,ctx] if (bind(argNode,f,ctx)) { [issue,at,name] issue(at,"type",name); } }
+            [j] j = j+1;
+        }
+        [bindWriteCall,e,spec,g] return bindWriteCall(e,spec[g]);
     }
     [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
-    [declSlot,slot,e] var d = declSlot[slot[e]];
+    [referenceView,ctx,arity,f,slot,e,declSlot] var d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
     [target,e,d] target[e] = d;
     [d,accessState,slot,e] if (d && d<8192 && accessState[slot[e]]==3) { [issue,at,name] issue(at,"released",name); }
     [expected] if (expected) {
@@ -52,27 +80,6 @@ unverified proc bindReference(e,f,ctx,expected) uses [orderedUse,lengthName,loca
     }
     [] return 0;
 }
-unverified proc bindCall(e,f,ctx) uses [bindWriteCall,val,loc,issue,fnIndex,requireEdge,nodeDeps,uses,spec,intentName,arity,count,target,child,extent,bindReference,bind] {
-    [val,e] var name = val[e];
-    [loc,e] var at = loc[e];
-    [ctx] if (ctx==0 || ctx==-1) { [issue,at,name] issue(at,"contract",name); }
-    [fnIndex,name] var g = fnIndex[name];
-    [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
-    [requireEdge,nodeDeps,ctx,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1,0);
-    [requireEdge,uses,spec,f,intentName,g,at] requireEdge(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
-    [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
-    [target,e,g] target[e] = g;
-    [] var j = 0;
-    [j,arity,g] while (j<arity[g]) {
-        [child,e,j] var argNode = child[e*8+j];
-        [spec,g,j] var d = 8192+spec[g]*8+j;
-        [extent,d] if (extent[d]) { [bindReference,argNode,f,ctx,d] bindReference(argNode,f,ctx,d); }
-        else { [bind,argNode,f,ctx] if (bind(argNode,f,ctx)) { [issue,at,name] issue(at,"type",name); } }
-        [j] j = j+1;
-    }
-    [bindWriteCall,e,spec,g] return bindWriteCall(e,spec[g]);
-}
-
 // A snapshot belongs to one array on one symbolic path. Head zero is
 // the original input. Positive heads capture the first unresolved store.
 // Negative heads name fresh, mutually independent loop-entry states.

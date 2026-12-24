@@ -1,3 +1,97 @@
+// Infix operators share the precedence table used by the source parser.
+// 0 is invalid, 1 conditional, 2 binary logic, 3 comparison, 4 arithmetic,
+// 5 logical negation, 6 minus (width distinguishes its two meanings).
+intent OperatorClass(a: 0..255, b: 0..255) -> 0..6 {
+    uses [Precedence];
+    ensures result == (a == 63 && b == 58 ? 1 :
+        a == 38 && b == 38 || a == 124 && b == 124 ? 2 :
+        (a == 60 || a == 62) && (b == 0 || b == 61) || (a == 33 || a == 61) && b == 61 ? 3 :
+        (a == 43 || a == 42 || a == 47 || a == 37) && b == 0 ? 4 :
+        a == 33 && b == 0 ? 5 : a == 45 && b == 0 ? 6 : 0);
+}
+fn operatorClass implements OperatorClass {
+    let priority [prec,a,b] = prec(a,b);
+    return [priority,a,b] = priority == 0 ? (a == 33 && b == 0 ? 5 : a == 63 && b == 58 ? 1 : 0) :
+        priority <= 3 ? 2 : priority <= 5 ? 3 : a == 45 ? 6 : 4;
+}
+
+// Named forms are call (7), array access (8) and slice (9).
+// Only source brackets can change an access to a slice. Graph tags are exact.
+// 0 rejects, 1 preserves the tag, 2 selects negation, 3 selects a slice.
+intent OperandShape(family: 0..9, width: 0..8, graphInput: 0..1) -> 0..3 {
+    uses [];
+    ensures result == (family == 7 ? 1 : family == 6 && width == 1 ? 2 :
+        family == 8 && graphInput == 0 && width == 2 ? 3 :
+        family == 1 && width == 3 || (family == 5 || family == 8) && width == 1 ||
+        (family >= 2 && family <= 4 || family == 6 || family == 9) && width == 2 ? 1 : 0);
+}
+proc operandShape implements OperandShape {
+    [family] if (family == 7) { [] return 1; }
+    [width] if (width == 1) {
+        [family] return family == 6 ? 2 : family == 5 || family == 8 ? 1 : 0;
+    }
+    [width] if (width == 2) {
+        [family] if (family == 8) { [graphInput] return graphInput == 0 ? 3 : 0; }
+        [family] return family == 2 || family == 3 || family == 4 || family == 6 || family == 9 ? 1 : 0;
+    }
+    [width,family] return width == 3 && family == 1 ? 1 : 0;
+}
+
+// Read the operand types from left to right, integer 0 and boolean 1.
+// The condition is the high bit. Branches must have the same type.
+// The type checker also validates width on nodes built by the source parser.
+intent OperatorType(family: 0..6, width: 0..8, flags: 0..255) -> -1..1 {
+    uses [OperandShape];
+    ensures result == (family == 1 && width == 3 && flags == 4 ? 0 :
+        family == 1 && width == 3 && flags == 7 ? 1 :
+        family == 2 && width == 2 && flags == 3 ? 1 :
+        family == 3 && width == 2 && flags == 0 ? 1 :
+        family == 4 && width == 2 && flags == 0 ? 0 :
+        family == 5 && width == 1 && flags == 1 ? 1 :
+        family == 6 && (width == 1 || width == 2) && flags == 0 ? 0 : -1);
+}
+proc operatorType implements OperatorType {
+    [operandShape,family,width] if (operandShape(family,width,1) == 0) { [] return -1; }
+    [family] if (family == 1) { [flags] return flags == 7 ? 1 : flags == 4 ? 0 : -1; }
+    [family] if (family == 2) { [flags] return flags == 3 ? 1 : -1; }
+    [family] if (family == 5) { [flags] return flags == 1 ? 1 : -1; }
+    [flags,family] return flags != 0 ? -1 : family == 3 ? 1 : 0;
+}
+
+// A block can see only the active scalar and array declarations. A pure
+// let may name another let, including a forward reference, but no let can
+// supply a view or subscript target. Neither contract sees the let slots.
+intent ReferenceScope(ctx: -65536..32799, params: 0..8, nodes: 1..32,
+                      active: 0..64, bare: 0..1) -> 0..64 {
+    uses [];
+    ensures result == (ctx < -1 ? active : ctx > 0 && bare == 1 ? params + nodes - 1 : params);
+}
+proc referenceScope implements ReferenceScope {
+    [ctx] if (ctx < -1) { [active] return active; }
+    [ctx,bare] if (ctx <= 0 || bare == 0) { [params] return params; }
+    [params,nodes] return params + (nodes - 1);
+}
+
+// Zero means unused in the edge table. Calls and statement-local names
+// use marker 1. Pure reads use slot + 2. A miss still checks the edge
+// before the binder diagnoses the unknown name.
+intent ReferenceMark(ctx: -65536..32799, invoked: 0..1, position: -1..63) -> 1..65 {
+    uses [];
+    ensures result == (ctx > 0 && invoked == 0 ? position + 2 : 1);
+}
+fn referenceMark implements ReferenceMark {
+    return [ctx,invoked,position] = invoked == 1 || ctx <= 0 ? 1 : 2 + position;
+}
+
+// Pure let slots never inherit an array descriptor left by another function.
+intent ReferenceView(ctx: -65536..32799, params: 0..8, position: 0..63, descriptor: 0..16391) -> 0..16391 {
+    uses [];
+    ensures result == (ctx > 0 && position >= params ? 0 : descriptor);
+}
+fn referenceView implements ReferenceView {
+    return [ctx,position,params,descriptor] = position < params || ctx <= 0 ? descriptor : 0;
+}
+
 // Interned names are nonzero, stable handles for one compilation.
 // Borrow just the forward cell selected by the name and the next row
 // of the reverse and location tables. Duplicate keys leave all four cells intact.

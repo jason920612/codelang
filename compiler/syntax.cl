@@ -243,8 +243,10 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
-unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [k] var indexed = k=="at" || k=="slice";
+unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
+    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" ? 9 : operatorClass(byte(k,0),byte(k,1));
+    [family] if (!family) { [error] error("operator"); }
+    [family] var indexed = family>=8;
     [json,indexed] var close = json || indexed ? "]" : ")";
     [json,take,peek,close,currentToken] var more = json ? take(",") : peek(currentToken,"$string")!=close;
     [] var n = 0;
@@ -256,10 +258,10 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,g
         [take] more = take(",");
     }
     [need,close] need(close);
-    [k,n] if (k=="-" && n==1) { [] k = "neg"; }
-    [json,indexed,n] if (!json && indexed && n==2) { [] k = "slice"; }
-    [k] var expected = k=="!" || k=="neg" || k=="at" ? 1 : k=="?:" ? 3 : 2;
-    [k,n,expected] if (k!="call" && n!=expected) { [issue,at,k] issue(at,"arity",k); }
+    [operandShape,family,n,json] var shape = operandShape(family,n,json);
+    [shape] if (!shape) { [issue,at,k] issue(at,"arity",k); }
+    [shape] if (shape==2) { [] k = "neg"; }
+    [shape] if (shape==3) { [] k = "slice"; }
     [k] if (k=="slice") {
         [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
         [op,width,val] if (op[width]!="num" || val[width]<1 || val[width]>1024) {

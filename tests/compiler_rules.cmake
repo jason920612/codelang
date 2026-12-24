@@ -39,6 +39,25 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Unary/binary minus, explicit slice tags, operand types and direct edges.
+string(REPLACE "priority <= 3 ? 2 : priority <= 5 ? 3"
+               "priority <= 4 ? 2 : priority <= 5 ? 3" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperatorClass")
+string(REPLACE "family == 6 ? 2 : family == 5"
+               "family == 6 ? 1 : family == 5" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperandShape")
+string(REPLACE "graphInput == 0 ? 3 : 0" "graphInput == 1 ? 3 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperandShape")
+string(REPLACE "flags == 7 ? 1 : flags == 4" "flags == 7 ? 1 : flags == 5" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperatorType")
+string(REPLACE "flags == 3 ? 1 : -1" "flags != 0 ? 1 : -1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperatorType")
+string(REPLACE "ctx <= 0 || bare == 0" "ctx < 0 || bare == 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ReferenceScope")
+string(REPLACE "invoked == 1 || ctx <= 0" "invoked == 0 || ctx <= 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ReferenceMark")
+string(REPLACE "position < params || ctx <= 0" "position <= params || ctx <= 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ReferenceView")
 # Word, operator and literal classification must hold for every raw byte.
 string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
                "[c,alpha,digit] = alpha(c) == 1 ? 0 : digit(c)" broken "${original}")

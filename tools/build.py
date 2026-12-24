@@ -84,7 +84,7 @@ def partition(code, dispatch=None):
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
                    *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
                    *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES,
-                   *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
+                   *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
                    *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                    "node", "callMask", "traceCall", "isolate", "registerSymbol")
         # Several checks share the same entry and frame procedures.
@@ -94,7 +94,7 @@ def partition(code, dispatch=None):
                                                           *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
                                                           *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS,
                                                           *audit_native.WINDOW_FUNCTIONS,
-                                                          *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
+                                                          *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           "node", "callMask", "traceCall", "registerSymbol"))
         for name in symbols:

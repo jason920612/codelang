@@ -1240,6 +1240,9 @@ def check_expression_mutations(procedures, buffers, mutate_body):
          ["call", "showNumber", ["at", "lower", "p"], 0]),
         ("append", ["at", "height", "a"], ["at", "height", "e"]),
         ("append", ["call", "childEdge", "e", "n"], ["call", "childEdge", "a", "n"]),
+        ("readOperands", ["call", "operandShape", "family", "n", "json"], 1),
+        ("readOperands", ["call", "operatorClass", ["call", "byte", "k", 0], ["call", "byte", "k", 1]], 4),
+        ("readOperands", ["==", "shape", 3], ["==", "shape", 2]),
         ("readOperands", ["call", "pendingSlot", "level", "j"],
          ["call", "pendingSlot", "level", ["-", ["-", "n", 1], "j"]]),
         ("readOperands", ["call", "append", "e", "a"], ["call", "append", "a", "e"]),
@@ -1687,7 +1690,7 @@ def check_symbol_writes(procedures, specs, buffers):
     pair = {"disjointCount", "disjointLeft", "disjointRight"}
     exclusions_by_site = {("checkPath", "resetPath"): {"disjointCount"},
                           ("compareReads", "recordDistinct"): pair, ("compareValues", "recordDistinct"): pair,
-                          **{(p, None): {"orderedUse"} for p in ("bind", "bindReference", "bindFlow")}}
+                          **{(p, None): {"orderedUse"} for p in ("bind", "bindName", "bindFlow")}}
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 1025,
@@ -1971,7 +1974,11 @@ def check(source, graph, effects):
                             ("alpha", "ensures"), ("digit", "ensures"), ("wordByte", "uses"),
                             ("wordMode", "ensures"), ("documentMode", "ensures"), ("scanKind", "ensures"),
                             ("symbolWidth", "inputs"), ("symbolWidth", "ensures"),
-                            ("literalWidth", "inputs"), ("literalWidth", "ensures")):
+                            ("literalWidth", "inputs"), ("literalWidth", "ensures"),
+                            ("operatorClass", "uses"), ("operatorClass", "ensures"), ("prec", "ensures"),
+                            ("operandShape", "inputs"), ("operandShape", "ensures"), ("operatorType", "ensures"),
+                            ("operatorType", "uses"), ("referenceScope", "ensures"), ("retSlot", "ensures"),
+                            ("referenceMark", "ensures"), ("referenceView", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
@@ -2099,7 +2106,7 @@ def check(source, graph, effects):
             ("bindUpdate", ["at", "indexUnit", ["+", 8192, "p"]], ["at", "paramUnit", "p"]),
             ("resolve", ["call", "checkUnits", "f", "s"], ["call", "checkUnits", "f", "f"]),
             ("bindLength", ["at", "indexUnit", "i"], ["at", "indexUnit", 0]),
-            ("bindReference", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
+            ("bindName", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
             ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
             ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
             ("parseFactors", ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"], "scaleBy"),
@@ -2248,10 +2255,20 @@ def check(source, graph, effects):
             ("traceNodes", ["at", "splitSlot", "f"], ["at", "splitSlot", 0]),
             ("link", ["slice", "varHi", "d", 1], ["slice", "varHi", "p", 1]),
             ("link", ["slice", "local", ["*", "f", 64], 64], ["slice", "local", 0, 64]),
-            ("bind", ["+", ["at", "slot", "e"], 2], ["+", ["at", "slot", "e"], 1]),
-            ("bindReference", ["+", ["at", "slot", "e"], 2], 1),
-            ("bindCall", ["call", "requireEdge", ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], ["at", "nodeDeps", "ctx"]], "name", "at", 1, 0],
-             ["call", "requireEdge", ["at", "nodeDeps", "ctx"], "name", "at", 1, 0]),
+            ("bind", ["call", "operatorType", "family", "j", "bits"], ["call", "operatorType", "family", "bits", "j"]),
+            ("bind", ["*", "bits", 2], ["*", "bits", 1]),
+            ("bind", ["<", "category", 0], [">", "category", 0]),
+            ("bind", ["call", "bindName", "e", "f", "ctx", 0], ["call", "bindName", "e", "f", 0, 0]),
+            ("bindName", ["call", "retSlot", ["at", "arity", "f"], ["at", "nodeCount", "f"]], 0),
+            ("bindName", ["at", "flowScope", 0], ["at", "arity", "f"]),
+            ("bindName", ["!", "expected"], "expected"),
+            ("bindName", ["call", "referenceMark", "ctx", ["!=", "g", 0], ["at", "slot", "e"]], 1),
+            ("bindName", ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], ["at", "nodeDeps", "ctx"]], ["at", "nodeDeps", "ctx"]),
+            ("bindName", ["at", "intentName", ["at", "spec", "g"]], ["at", "intentName", ["at", "spec", "f"]]),
+            ("bindName", ["call", "bindName", "argNode", "f", "ctx", "param"], ["call", "bindName", "argNode", "f", "ctx", 0]),
+            ("bindName", ["call", "bindWriteCall", "e", ["at", "spec", "g"]], 0),
+            ("bindName", ["at", "declSlot", ["at", "slot", "e"]], ["at", "declSlot", 0]),
+            ("bindName", ["at", "accessState", ["at", "slot", "e"]], 0),
             ("readProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("graphProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("checkProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),

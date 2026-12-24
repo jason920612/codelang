@@ -36,7 +36,7 @@ unverified proc field(key) uses [readWord,issue,row,need,currentToken] {
     [] return 0;
 }
 unverified proc comma(key) uses [need,field] { [need] need(","); [field,key] return field(key); }
-unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,make,readWord,take,wire,integer,tokenText,alpha,need,prec,len,byte,currentToken] {
+unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,make,readWord,take,wire,integer,tokenText,alpha,need,len,byte,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
     [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(1),at); }
@@ -53,7 +53,7 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
         [need] need(",");
         [readWord] name = readWord(1);
     } else {
-        [len,k,prec,byte] if (len(k)>2 || (!prec(byte(k,0),byte(k,1)) && k!="!" && k!="?:")) { [error] error("operator"); }
+        [len,k] if (len(k)>2) { [error] error("operator"); }
     }
     [readOperands,k,name,at,depth] return readOperands(k,name,at,depth,depth-1,1);
 }
@@ -286,7 +286,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
 buffer orderedUse[1025];
-unverified proc bind(e,f,ctx) uses [orderedUse,local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
+unverified proc bind(e,f,ctx) uses [orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
@@ -298,36 +298,18 @@ unverified proc bind(e,f,ctx) uses [orderedUse,local,nameSlots,wide,spec,bindRef
         [orderedUse,f] orderedUse[f] = 1;
     }
     [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
-    [ctx,k] if ((ctx < -1 && k=="id") || k=="at") { [bindReference,e,f,ctx] return bindReference(e,f,ctx,0); }
-    [k] if (k=="call") { [bindCall,e,f,ctx] return bindCall(e,f,ctx); }
+    [k] if (k=="id" || k=="at" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
     [k] if (k=="text") { [issue,at] issue(at,"type","pure integer expression required"); }
-    [k] if (k=="id") {
-        [ctx,v] if (ctx==-1 && v=="result") {
-            [slot,e,arity,f,nodeCount] slot[e] = arity[f]+nodeCount[f]-1;
-            [] return 0;
-        }
-        [arity,f] var n = arity[f];
-        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; }
-        [slot,e,localIndex,local,f,n,v,nameSlots] slot[e] = localIndex(local[f*64,64],n,v,nameSlots[v/2]);
-        [ctx] if (ctx>0) { [requireEdge,nodeDeps,ctx,v,at,slot,e] requireEdge(nodeDeps[ctx],v,at,slot[e]+2,0); }
-        [slot,e] if (slot[e]<0) { [issue,at,v] issue(at,"unknown-value",v); }
-        [slot,e,arity,f,declSlot] if (slot[e]<arity[f] && declSlot[slot[e]]) { [issue,at,v] issue(at,"type",v); }
-        [] return 0;
-    }
     [] var j = 0;
     [] var bits = 0;
     [j,count,e] while (j<count[e]) {
         [bits,bind,child,e,j,f,ctx] bits = bits*2+bind(child[e*8+j],f,ctx);
         [j] j = j+1;
     }
-    [k] if (k=="?:") {
-        [bits] if (bits!=4 && bits!=7) { [issue,at,k] issue(at,"type",k); }
-        [bits] return bits==7;
-    }
-    [k] var logic = k=="!" || k=="&&" || k=="||";
-    [bits,logic,j] if (bits!=(logic ? (j==1 ? 1 : 3) : 0)) { [issue,at,k] issue(at,"type",k); }
-    [prec,byte,k] var strength = prec(byte(k,0),byte(k,1));
-    [logic,strength] return logic || strength==4 || strength==5;
+    [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
+    [operatorType,family,j,bits] var category = operatorType(family,j,bits);
+    [category] if (category<0) { [issue,at,k] issue(at,"type",k); }
+    [category] return category;
 }
 // Bind once, then follow the recorded slots in declared dependency order.
 // A shared predecessor has already published its wave and order position.

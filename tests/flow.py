@@ -550,6 +550,63 @@ proc saved implements Saved {
         assert int(invoke(work / "digits.exe", *args)) == dividend
 
 
+def check_operator_binding():
+    src, graph = work / "binding.cl", work / "binding.json"
+    # A descriptor remains in the same numeric slot before a pure let.
+    # The let is a forward reference, never a view into the older frame.
+    program = """intent Head(buf[1]: 0..4) -> 0..4 { uses []; ensures result == buf[0]; }
+fn head implements Head { return [buf] = buf[0]; }
+intent Previous(x: 0..4) -> 0..4 { uses [Head]; ensures result == x; }
+proc previous implements Previous {
+    [] var t[1]: 0..4 = 0;
+    [x,t] t[0] = x;
+    [head,t] return head(t);
+}
+intent Next(x: 0..4) -> 0..4 { uses [Previous]; ensures result == x; }
+fn next implements Next {
+    let first [last] = last;
+    let last [x,previous] = previous(x);
+    return [first,x] = ((x == 0 ? first == 0 : !(x == 0)) && x >= 0) ? first : -(x) - 1;
+}
+"""
+    src.write_text(program)
+    wire = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(wire)
+    for path in src, graph:
+        assert invoke(clc, "graph", path, "--strict") == wire
+        for x in (0, 4):
+            assert int(invoke(clc, "run", path, "next", str(x), "--strict")) == x
+    for old, new, error in [
+        ("first == 0", "first", "type"), ("!(x == 0)", "!(x)", "type"),
+        ("x == 0 ?", "x ?", "type"), ("&& x >= 0", "&& x", "type"),
+        ("-(x) - 1", "-(x == 0) - 1", "type"), ("-(x) - 1", "x - (x == 0)", "type"),
+        ("[last] = last", "[] = last", "missing-dependency"),
+        ("[x,previous]", "[x]", "missing-dependency"),
+        ("uses [Previous]", "uses []", "missing-dependency"),
+        ("[last] = last", "[last] = last[0]", "unknown-value"),
+        ("[last] = last", "[last] = last + first", "missing-dependency"),
+        ("[x,previous] = previous(x)", "[x,previous] = previous(x == 0)", "type"),
+        ("[x,previous] = previous(x)", "[x,previous] = previous(x,x)", "arity"),
+        ("uses [Previous]; ensures result == x", "uses [Previous]; ensures result == first", "unknown-value"),
+    ]:
+        assert old in program
+        src.write_text(program.replace(old, new))
+        invoke(clc, "emit-c", src, "next", "--strict", error=error)
+    for expr, error in [
+        (["?", "x", 1, 0], "operator"), (["?:x", "x", 1, 0], "operator"),
+        (["-", "x", "x", "x"], "arity"), (["!"], "arity"), (["+", "x"], "arity"),
+        (["at", "x", 0, 1], "arity"), (["slice", "x", 0], "arity"),
+        (["?:", ["==", "x", 0], "x"], "arity"), (["?:", "x", "x", "x"], "type"),
+        (["==", ["<", "x", 0], 1], "type"), (["!", "x"], "type"),
+        (["||", ["==", "x", 0], "x"], "type"),
+    ]:
+        doc = json.loads(wire)
+        target = next(f for f in doc["functions"] if f["fn"] == "next")["nodes"][-1]
+        target.update(depends=["x"], expr=expr)
+        graph.write_text(json.dumps(doc))
+        invoke(clc, "emit-c", graph, "next", "--strict", error=error)
+
+
 def check_lexing():
     src, graph = work / "lex.cl", work / "lex.json"
     # Source retains comments and a separate unary minus. Graph tokens
@@ -5081,6 +5138,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_expression_identity()
     check_exact_equations()
     check_multiples()
+    check_operator_binding()
     check_lexing()
     check_i64()
     check_integer_steps()

@@ -236,14 +236,14 @@ FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "step
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
-                       "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindReference", "bindFlow")
+                       "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
-                   "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
+                   "bind", "bindName", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "accessList", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
@@ -420,10 +420,12 @@ def check_expression_storage(procedures, buffers):
     depth, level = ["+", "depth", 1], ["+", "level", 1]
     subexpr = call("parseExpr", 1, depth, level)
     pending = cell("pendingArgs", "p")
-    unary = ["||", ["||", tag("!"), tag("neg")], tag("at")]
+    family = ["?:", tag("call"), 7, ["?:", tag("at"), 8, ["?:", tag("slice"), 9,
+              call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]
     width = at("val", "width")
     check("readOperands", "k name at depth level json", [
-        ["var", "indexed", ["||", tag("at"), tag("slice")]],
+        ["var", "family", family], guard(["!", "family"], ["do", call("error", text("operator"))]),
+        ["var", "indexed", [">=", "family", 8]],
         ["var", "close", ["?:", ["||", "json", "indexed"], text("]"), text(")")]],
         ["var", "more", ["?:", "json", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
         ["var", "n", 0],
@@ -434,10 +436,10 @@ def check_expression_storage(procedures, buffers):
             ["set", "n", call("saveOperand", pending, "n", "a", top)],
             ["set", "more", take(",")]]],
         ["do", call("need", "close")],
-        guard(["&&", tag("-"), ["==", "n", 1]], ["set", "k", text("neg")]),
-        guard(["&&", ["&&", ["!", "json"], "indexed"], ["==", "n", 2]], ["set", "k", text("slice")]),
-        ["var", "expected", ["?:", unary, 1, ["?:", tag("?:"), 3, 2]]],
-        guard(["&&", ["!=", "k", text("call")], ["!=", "n", "expected"]], fail("at", "arity", "k")),
+        ["var", "shape", call("operandShape", "family", "n", "json")],
+        guard(["!", "shape"], fail("at", "arity", "k")),
+        guard(["==", "shape", 2], ["set", "k", text("neg")]),
+        guard(["==", "shape", 3], ["set", "k", text("slice")]),
         guard(tag("slice"), ["var", "width", at("pendingArgs", call("pendingSlot", "level", 1))],
               guard(["||", ["||", ["!=", at("op", "width"), text("num")], ["<", width, 1]], [">", width, 1024]],
                     fail("at", "slice-length", "name"))),
@@ -487,8 +489,7 @@ def check_expression_storage(procedures, buffers):
               position, ["do", call("pop")], ["var", "whenTrue", subexpr], need(":"),
               ["var", "whenFalse", subexpr], ["set", "x", operator(text("?:"), "x", "whenTrue", "whenFalse")]),
         ["return", "x"]])
-    invalid = ["||", [">", call("len", "k"), 2],
-               ["&&", ["&&", ["!", strength("k")], ["!=", "k", text("!")]], ["!=", "k", text("?:")]]]
+    invalid = [">", call("len", "k"), 2]
     check("graphExpr", "depth", [
         position, guard([">", "depth", 64], fail("at", "limit", tall)),
         guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
@@ -1308,7 +1309,7 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 UNIT_FUNCTIONS = ("concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
-                   "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindReference")
+                   "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
 
 def check_unit_contracts(functions):
@@ -1465,7 +1466,7 @@ def check_unit_storage(procedures, buffers):
         "incorrect update units")
     reject = do("issue", "at", text("index-unit"), "name")
     require(guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], reject)
-            in next((op[2] for op in bodies["bindReference"] if op[:2] == ["if", "expected"]), [])
+            in next((op[2] for op in bodies["bindName"] if op[:2] == ["if", "expected"]), [])
             and bodies["bindLength"][-3] == guard(["&&", at("paramUnit", "p"),
                 ["!=", at("paramUnit", "p"), at("indexUnit", "i")]], reject),
             "incorrect index unit")
@@ -1585,6 +1586,73 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "wordMode", "scanKind", "document
                  "symbolWidth", "literalWidth")
 
 
+BINDING_FUNCTIONS = ("operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
+                     "referenceView", "prec", "retSlot")
+
+
+def check_binding_rules(functions):
+    """Pin the parser and binder to the same numeric signatures and name ranges."""
+    from functools import reduce
+    rule = contract_rule(functions, BINDING_FUNCTIONS, "binding")
+    byte, bit, count = [0, 255], [0, 1], [0, 8]
+    chars = [["a", byte], ["b", byte]]
+
+    def either(*parts):
+        return reduce(lambda a, b: ["||", a, b], parts)
+
+    def both(*parts):
+        return reduce(lambda a, b: ["&&", a, b], parts)
+
+    def cases(items, default):
+        for condition, value in reversed(items):
+            default = ["?:", condition, value, default]
+        return default
+
+    def pair(head, tail="\0"):
+        return both(*(either(*[["==", key, ord(c)] for c in options])
+                      for key, options in zip("ab", (head, tail))))
+
+    less, equal = pair("<>", "\0="), pair("!=", "=")
+    rule("prec", chars, [0, 7], cases([(pair("|", "|"), 2), (pair("&", "&"), 3),
+         (pair("=!", "="), 4), (less, 5), (pair("+-"), 6), (pair("*/%"), 7)], 0))
+    rule("operatorClass", chars, [0, 6], cases([(pair("?", ":"), 1),
+         (either(pair("&", "&"), pair("|", "|")), 2), (either(less, equal), 3),
+         (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6)], 0), uses=["Precedence"])
+
+    def tag(n):
+        return ["==", "family", n]
+
+    def width(n):
+        return ["==", "width", n]
+
+    binary = either(both([">=", "family", 2], ["<=", "family", 4]), tag(6), tag(9))
+    normal = either(both(tag(1), width(3)), both(either(tag(5), tag(8)), width(1)), both(binary, width(2)))
+    rule("operandShape", [["family", [0, 9]], ["width", count], ["graphInput", bit]], [0, 3],
+         cases([(tag(7), 1), (both(tag(6), width(1)), 2),
+                (both(tag(8), ["==", "graphInput", 0], width(2)), 3), (normal, 1)], 0))
+    signatures = [(1, 3, 4, 0), (1, 3, 7, 1), (2, 2, 3, 1), (3, 2, 0, 1),
+                  (4, 2, 0, 0), (5, 1, 1, 1), (6, None, 0, 0)]
+    types = [(both(tag(k), width(n) if n else either(width(1), width(2)), ["==", "flags", mask]), result)
+             for k, n, mask, result in signatures]
+    rule("operatorType", [["family", [0, 6]], ["width", count], ["flags", byte]], [-1, 1],
+         cases(types, -1), uses=["OperandShape"])
+
+    ctx, params, nodes = ["ctx", [-65536, 32799]], ["params", count], ["nodes", [1, 32]]
+    total = ["+", "params", "nodes"]
+    from prove_runtime import require
+    result = next(f for f in functions if f["fn"] == "retSlot")
+    require(result.get("unverified") is False and result["inputs"] == [params, nodes] and
+            result["output"] == [0, 39] and not result["uses"] and result.get("requires") is None and
+            result["ensures"] == ["==", ["+", "result", 1], total], "retSlot: incorrect binding contract")
+    body = [">", "ctx", 0]
+    rule("referenceScope", [ctx, params, nodes, ["active", [0, 64]], ["bare", bit]], [0, 64],
+         ["?:", ["<", "ctx", -1], "active", ["?:", both(body, ["==", "bare", 1]), ["-", total, 1], "params"]])
+    rule("referenceMark", [ctx, ["invoked", bit], ["position", [-1, 63]]], [1, 65],
+         ["?:", both(body, ["==", "invoked", 0]), ["+", "position", 2], 1])
+    rule("referenceView", [ctx, params, ["position", [0, 63]], ["descriptor", [0, 16391]]], [0, 16391],
+         ["?:", both(body, [">=", "position", "params"]), 0, "descriptor"])
+
+
 def check_lex_rules(functions):
     """Describe accepted bytes independently of token storage and text IDs."""
     from functools import reduce
@@ -1636,6 +1704,7 @@ def check_cursor_contracts(functions):
     """Pin the cursor and node contracts used by the two parser front ends."""
     from prove_runtime import require
 
+    check_binding_rules(functions)
     check_lex_rules(functions)
     specs = {f["fn"]: f for f in functions if f["fn"] in TOKEN_FUNCTIONS}
     require(set(specs) == set(TOKEN_FUNCTIONS), "missing token cursor contracts")
@@ -2642,7 +2711,7 @@ def check_exclusions(bodies):
     subscript = at("op", at("child", ["*", "e", 8]))
     require(operations(bodies["bind"])[4] == guard(conjunction(
                 *[["!=", "k", ["text", op]] for op in eligible]), mark)
-            and operations(bodies["bindReference"])[-2][3][1] == guard(
+            and operations(bodies["bindName"])[-2][3][1] == guard(
                 conjunction(kind("at"), ["||", ["!=", subscript, ["text", "num"]], at("lengthName", "d")]), mark)
             and operations(bodies["bindFlow"])[1][2][3] == guard(["||", kind("set"), kind("while")], mark),
             "incorrect sign eligibility")
@@ -2700,7 +2769,7 @@ def check_exclusions(bodies):
     for name, body in bodies.items():
         writes = [s[2] for s in graph_statements(body) if s[1] == "set" and isinstance(s[2], list)
                   and s[2][1] in (*pairs, "orderedUse")]
-        require(writes == ([mark[1]] if name in ("bind", "bindFlow", "bindReference") else []),
+        require(writes == ([mark[1]] if name in ("bind", "bindFlow", "bindName") else []),
                 name + ": unexpected exclusion write")
         calls = [s for s in graph_statements(body) if "recordDistinct" in s[0]]
         require(len(calls) == int(name in ("compareValues", "compareReads")),
@@ -4515,23 +4584,80 @@ def check_scope_index(bodies):
 
     deps = at("nodeDeps", "ctx")
     edge_list = ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], deps]
-    reference = ["+", slot, 2]
-    require(sequence("bind", ["var", "n", arity],
-        guard([">", "ctx", 0], ["set", "n", ["-", ["+", "n", count], 1]]),
-        ["set", slot, lookup("v")],
-        guard([">", "ctx", 0], ["do", call("requireEdge", deps, "v", "at", reference, 0)]),
-        miss(slot, "v"), guard(["&&", ["<", slot, arity], at("declSlot", slot)], issue("at", "type", "v"))),
-        "bind: wrong local dependency")
-    require(sequence("bindReference", ["var", "n", ["?:", ["<", "ctx", -1], at("flowScope"), arity]],
-        ["set", slot, lookup("name")],
-        guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("requireEdge", edge_list, "name", "at",
-            ["?:", ["<", "ctx", 0], 1, reference], 0)]), miss(slot, "name"),
-        ["var", "d", at("declSlot", slot)], ["set", at("target", "e"), "d"]),
-        "bindReference: wrong view dependency")
+    def tagged(kind):
+        return ["==", "k", ["text", kind]]
+
+    base = ["*", "e", 8]
+    arg = at("child", ["+", base, "j"])
+    name = ["var", "name", at("val", "e")]
+    family = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
+    binder = bodies["bind"]
+    names = ["||", ["||", tagged("id"), tagged("at")], tagged("call")]
+    literal = ["||", ["<", "v", -(1 << 31)], [">", "v", (1 << 31) - 1]]
+    header = ["var", "k", at("op", "e")]
+    line = ["var", "at", at("loc", "e")]
+    # The remaining position (orderedUse) is pinned by check_exclusions.
+    require(binder[:4] == [header, ["var", "v", at("val", "e")], line,
+        ["if", tagged("num"), [
+            guard(["&&", ["!", at("wide", at("spec", "f"))], literal], issue("at", "range", ["text", "i32"])),
+            ["return", 0]], []]] and binder[5:] == [
+        guard(tagged("slice"), issue("at", "slice-context", "v")),
+        guard(names, ["return", call("bindName", "e", "f", "ctx", 0)]),
+        guard(tagged("text"), issue("at", "type", ["text", "pure integer expression required"])),
+        ["var", "j", 0], ["var", "bits", 0],
+        ["while", ["<", "j", at("count", "e")], [
+            ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance]],
+        ["var", "family", ["?:", tagged("neg"), 6, family]],
+        ["var", "category", call("operatorType", "family", "j", "bits")],
+        guard(["<", "category", 0], issue("at", "type", "k")), ["return", "category"]],
+        "bind: incorrect operator typing")
+
     callee = at("spec", "g")
-    require(sequence("bindCall", ["do", call("requireEdge", edge_list, "name", "at", 1, 0)],
-                     ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee),
-                                 "at", callee, 1)]), "bindCall: incorrect call marker")
+    bare = ["&&", tagged("id"), ["!", "expected"]]
+    scope = call("referenceScope", "ctx", arity, count, at("flowScope"), bare)
+    marker = call("referenceMark", "ctx", ["!=", "g", 0], slot)
+    destination = at("target", "e")
+    wrong_type = issue("at", "type", "name")
+    index = call("bind", at("child", base), "f", "ctx")
+    array = at("extent", "d")
+    expected = at("extent", "expected")
+    invalid = ["&&", ["&&", "expected", ["!=", "k", ["text", "id"]]], ["!=", "k", ["text", "slice"]]]
+    result = ["&&", ["&&", ["==", "ctx", -1], tagged("id")], ["==", "name", ["text", "result"]]]
+    closed = ["&&", ["&&", "d", ["<", "d", 8192]], ["==", at("accessState", slot), 3]]
+    width = at("val", at("child", ["+", base, 1]))
+    incompatible = ["||", ["<", at("varLo", "d"), at("varLo", "expected")],
+                    [">", at("varHi", "d"), at("varHi", "expected")]]
+    runtime = ["||", ["!=", at("op", at("child", base)), ["text", "num"]], at("lengthName", "d")]
+    require(bodies["bindName"] == [header, name, line,
+        guard(invalid, issue("at", "array-argument", ["text", "name required"])),
+        ["if", result, [["set", slot, call("retSlot", arity, count)], ["return", 0]], []],
+        ["var", "g", 0],
+        ["if", tagged("call"), [
+            guard(["||", ["==", "ctx", 0], ["==", "ctx", -1]], issue("at", "contract", "name")),
+            ["set", "g", at("fnIndex", "name")], guard(["!", "g"], issue("at", "unknown-function", "name"))],
+            [["var", "n", scope], ["set", slot, lookup("name")]]],
+        guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("requireEdge", edge_list, "name", "at", marker, 0)]),
+        ["if", "g", [
+            ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee), "at", callee, 1)],
+            guard(["!=", at("count", "e"), at("arity", "g")], issue("at", "arity", "name")),
+            ["set", destination, "g"], ["var", "j", 0],
+            ["while", ["<", "j", at("arity", "g")], [
+                ["var", "argNode", arg], ["var", "param", ["+", ["+", 8192, ["*", callee, 8]], "j"]],
+                ["if", at("extent", "param"), [["do", call("bindName", "argNode", "f", "ctx", "param")]],
+                 [guard(call("bind", "argNode", "f", "ctx"), wrong_type)]], advance]],
+            ["return", call("bindWriteCall", "e", callee)]], []],
+        miss(slot, "name"), ["var", "d", call("referenceView", "ctx", arity, slot, at("declSlot", slot))],
+        ["set", destination, "d"], guard(closed, issue("at", "released", "name")),
+        ["if", "expected", [
+            ["var", "width", ["?:", tagged("slice"), width, array]],
+            guard(["||", [">", "width", array], ["!=", "width", expected]], issue("at", "array-length", "name")),
+            guard(["&&", tagged("slice"), index], wrong_type),
+            guard(incompatible, issue("at", "array-range", "name")),
+            guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], issue("at", "index-unit", "name"))],
+            [guard(["!=", tagged("at"), ["!=", array, 0]], wrong_type),
+             guard(["&&", tagged("at"), runtime], ["set", at("orderedUse", "f"), 1]),
+             guard(["&&", tagged("at"), index], wrong_type)]], ["return", 0]],
+        "bindName: incorrect reference or dependency")
     check_node_order(bodies, sequence, guard, issue)
     check_call_peaks(bodies, sequence, guard, issue)
 
