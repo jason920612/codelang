@@ -42,6 +42,24 @@ proc resetForm implements ResetForm {
     [] return 0;
 }
 
+// A new expression owns its identity as well as its root. Copies
+// inherit an older identity, so only fresh rows use this operation.
+intent StartForm(rootCell[1]: 0..32767, opCell[1]: 0..65535,
+                 leftCell[1]: -1024..32767, rightCell[1]: 0..32767,
+                 ids[1]: 0..32767, rowId: 33..32767) -> 0..0 {
+    uses [ResetForm];
+    updates rootCell[0] = rowId;
+    updates opCell[0] = 0;
+    updates leftCell[0] = 0;
+    updates rightCell[0] = 0;
+    updates ids[0] = rowId;
+    ensures result == 0;
+}
+proc startForm implements StartForm {
+    [ids,rowId] ids[0] = rowId;
+    [resetForm,rootCell,opCell,leftCell,rightCell,rowId] return resetForm(rootCell,opCell,leftCell,rightCell,rowId);
+}
+
 // Copies use the input snapshot. A vector must preserve the value of
 // every axis, including trailing zeroes, across path replay and cloning.
 intent CopyTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,

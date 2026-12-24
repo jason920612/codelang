@@ -1093,6 +1093,28 @@ reject("${broken}" "proof-required.*ScaleLimit")
 string(REPLACE "[relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;"
                "[relation,predicate,side] return relation(predicate,side) == 1 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*GuardExcludesZero")
+# Only non-singleton inputs may claim a new independent coordinate.
+string(REPLACE "var endValue = mode == 2 ? a : b"
+               "var endValue = mode == 1 ? a : b" broken "${original}")
+reject("${broken}" "update-value.*upperCell")
+string(REPLACE "return mode == 1 && a != endValue"
+               "return mode == 1 || a != endValue" broken "${original}")
+reject("${broken}" "proof-required.*InitInterval")
+string(REPLACE "return mode == 1 && a != endValue"
+               "return mode == 0 && a != endValue" broken "${original}")
+reject("${broken}" "proof-required.*InitInterval")
+string(REPLACE "[originCell,a] originCell[0] = a;"
+               "[originCell,endValue] originCell[0] = endValue;" broken "${original}")
+reject("${broken}" "update-value.*originCell")
+string(REPLACE "a != endValue || smallBox(a,endValue) == 0"
+               "a != endValue && smallBox(a,endValue) == 0" broken "${original}")
+reject("${broken}" "update-value.*flags")
+string(REPLACE "[ids,rowId] ids[0] = rowId;"
+               "[ids,rowId] ids[0] = rowId-1;" broken "${original}")
+reject("${broken}" "update-value.*ids")
+string(REPLACE "return resetForm(rootCell,opCell,leftCell,rightCell,rowId);"
+               "return resetForm(rootCell,opCell,leftCell,rightCell,33+rowId%10);" broken "${original}")
+reject("${broken}" "update-value.*rootCell")
 # Keep the operand order and the unknown branch when pruning a guard.
 string(REPLACE "direct == 0 || position >= total"
                "direct == 1 || position >= total" broken "${original}")
@@ -1100,11 +1122,11 @@ reject("${broken}" "proof-required.*GuardInput")
 string(REPLACE "direct == 0 || position >= total"
                "direct == 0 || position > total" broken "${original}")
 reject("${broken}" "index-range.*lowInput")
-string(REPLACE "family == 5 ? 1 : 0"
-               "family == 3 ? 1 : 0" broken "${original}")
+string(REPLACE "head == 33 && tail == 0) { [width] return width == 1"
+               "head == 33 && tail == 0) { [width] return width == 2" broken "${original}")
 reject("${broken}" "proof-required.*GuardKind")
-string(REPLACE "head == 38 ? 2 : 3"
-               "head == 38 ? 3 : 2" broken "${original}")
+string(REPLACE "head == 38 && tail == 38) { [width] return width == 2 ? 2"
+               "head == 38 && tail == 38) { [width] return width == 2 ? 3" broken "${original}")
 reject("${broken}" "proof-required.*GuardKind")
 string(REPLACE "kind == 4 && test <= 0 ? operands[2]"
                "kind == 4 && test < 0 ? operands[2]" broken "${original}")

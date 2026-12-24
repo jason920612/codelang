@@ -248,7 +248,7 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[8192];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,constVal,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
@@ -270,7 +270,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,history
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
         [historyPrevious,entry] i = historyPrevious(entry);
     }
-    [i,d] if (!i && d<8192) { [constVal] return constVal(0); }
+    [i,d] if (!i && d<8192) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
 }
 

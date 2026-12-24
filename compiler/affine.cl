@@ -32,26 +32,29 @@ proc clearTerms implements ClearTerms {
     [] return 0;
 }
 
+// Mode 0 carries computed bounds, 1 introduces an independent input,
+// and 2 constructs a constant from a single expression. Only a
+// non-singleton input needs the separate coordinate allocation step.
 intent InitInterval<i64>(lowerCell[1]: -9223372036854775808..9223372036854775807,
     upperCell[1]: -9223372036854775808..9223372036854775807,
     originCell[1]: -9223372036854775808..9223372036854775807,
-    flags[1]: 0..1, ids[1]: 0..32767, rowId: 33..32767,
-    a: -9223372036854775808..9223372036854775807, b: -9223372036854775808..9223372036854775807) -> 33..32767 {
+    flags[1]: 0..1, a: -9223372036854775808..9223372036854775807,
+    b: -9223372036854775808..9223372036854775807, mode: 0..2) -> 0..1 {
     uses [AffineBox];
+    requires (mode != 2 || b == 0) && (mode != 1 || a <= b);
     updates lowerCell[0] = a;
-    updates upperCell[0] = b;
+    updates upperCell[0] = mode == 2 ? a : b;
     updates originCell[0] = a;
-    updates flags[0] = (a == b && a >= -9007199254740992 && b <= 9007199254740992 ? 0 : 1);
-    updates ids[0] = rowId;
-    ensures result == rowId;
+    updates flags[0] = ((mode == 2 || a == b) && a >= -9007199254740992 && a <= 9007199254740992 ? 0 : 1);
+    ensures result == (mode == 1 && a < b ? 1 : 0);
 }
 proc initInterval implements InitInterval {
+    [mode,a,b] var endValue = mode == 2 ? a : b;
     [lowerCell,a] lowerCell[0] = a;
-    [upperCell,b] upperCell[0] = b;
+    [upperCell,endValue] upperCell[0] = endValue;
     [originCell,a] originCell[0] = a;
-    [flags,a,b,smallBox] flags[0] = a != b || smallBox(a,b) == 0 ? 1 : 0;
-    [ids,rowId] ids[0] = rowId;
-    [rowId] return rowId;
+    [flags,a,endValue,smallBox] flags[0] = a != endValue || smallBox(a,endValue) == 0 ? 1 : 0;
+    [mode,a,endValue] return mode == 1 && a != endValue ? 1 : 0;
 }
 
 // A fresh independent interval can use one of the sixteen affine

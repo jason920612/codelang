@@ -137,7 +137,7 @@ unverified proc bindWriteCall(e,s) uses [loanCount,accessState,slot,op,writeCoun
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCount,viewStart,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,shiftIndex,constVal] {
+unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCount,viewStart,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,shiftIndex,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -163,9 +163,9 @@ unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCo
                     [n,w] if (n==1 && w==1) {
                         [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e);
                     } else {
-                        [compareReads,shiftIndex,base,i,constVal,n,at,y,e,j,w,x] apart =
-                            compareReads(shiftIndex(base+i,constVal(n),at),y,"<=",at,e) ||
-                            compareReads(shiftIndex(base+j,constVal(w),at),x,"<=",at,e);
+                        [compareReads,shiftIndex,base,i,interval,n,at,y,e,j,w,x] apart =
+                            compareReads(shiftIndex(base+i,interval(n,0,2),at),y,"<=",at,e) ||
+                            compareReads(shiftIndex(base+j,interval(w,0,2),at),x,"<=",at,e);
                     }
                 }
                 [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }

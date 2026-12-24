@@ -32,19 +32,21 @@ buffer witness[1];
 buffer low[8];
 buffer high[8];
 
-unverified proc interval(a,b,fresh) uses [arbitrary,axes,storeRow,resetForm,formRow,formKind,formA,formB,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
+// Each call evaluates its bounds once. Mode 2 takes the single value
+// in a, mode 1 requests an independent input, and 0 keeps both bounds.
+unverified proc interval(a,b,mode) uses [arbitrary,axes,storeRow,startForm,formRow,formKind,formA,formB,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
     [storeRow,top] var v = storeRow(top,32767);
     [v] if (!v) { [error] error("proof-budget"); }
-    [resetForm,formRow,formKind,formA,formB,v] resetForm(formRow[v,1],formKind[v,1],formA[v,1],formB[v,1],v);
+    [startForm,formRow,v,formKind,formA,formB,identity] startForm(
+        formRow[v,1],formKind[v,1],formA[v,1],formB[v,1],identity[v,1],v);
     [clearTerms,delta,v] clearTerms(delta[v*16,16]);
-    [initInterval,lo,hi,origin,opaque,identity,v,a,b] initInterval(
-        lo[v,1],hi[v,1],origin[v,1],opaque[v,1],identity[v,1],v,a,b);
+    [initInterval,lo,v,hi,origin,opaque,a,b,mode] var fresh = initInterval(
+        lo[v,1],hi[v,1],origin[v,1],opaque[v,1],a,b,mode);
     [fresh] if (fresh) {
         [arbitrary,axes,opaque,v,delta,a,b] arbitrary(axes,opaque[v,1],delta[v*16+axes[0]%16,1],a,b);
     }
     [v] return v;
 }
-unverified proc constVal(x) uses [interval] { [interval,x] return interval(x,x,0); }
 // A zero destination requests a fresh row. A fact goes into its reserved
 // slot. Both write all fields directly without constructing a zero value.
 unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formRow,formKind,formA,formB,copyTag,copyRange,copyTerms,lo,hi,origin,opaque,delta,identity] {
@@ -136,8 +138,8 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacent
     }
     [best] return best;
 }
-unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,constVal,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
-    [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [constVal] return constVal(0); }
+unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
+    [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [interval] return interval(0,0,2); }
     [opaque,a,lo,b,hi] if (opaque[a] && lo[b]==0 && hi[b]==0) { [a] return a; }
     [k,opaque,b,lo,a,hi] if (k>0 && opaque[b] && lo[a]==0 && hi[a]==0) { [b] return b; }
     [offsetEvidence,a,b,k] offsetEvidence(a,b,k,0);
@@ -389,7 +391,7 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
 // verified child are unconditional premises. Keep the original order
 // even if signed endpoints cannot be subtracted. Shift only the affine
 // copy, so <= never becomes a strict edge between the original values.
-unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
+unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,interval,facts,copyVal,sign] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -433,7 +435,7 @@ unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,active
     [add,a,b,at] var v = add(a,b,-1,at);
     [opaque,v,facts] if (opaque[v] || facts[0]>=32) { [] return 0; }
     [sign,bound] var side = sign(bound);
-    [bound] if (bound==-2 || bound==2) { [add,v,constVal,side,at] v = add(v,constVal(side),1,at); }
+    [bound] if (bound==-2 || bound==2) { [add,v,interval,side,at] v = add(v,interval(side,0,2),1,at); }
     [opaque,v] if (opaque[v]) { [] return 0; }
     [facts] var j = facts[0]+1;
     [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,side] recordChoice(
@@ -673,7 +675,7 @@ buffer formB[32768];
 // division can return a copy of an earlier operand. Its original form
 // remains available by identity for the next digit, independently of the
 // direct quotient or remainder relation needed for recomposition.
-unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,copyVal,add,sameTermOperand,doubleDivision,remainingFactor] {
+unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,interval,refine,copyVal,add,sameTermOperand,doubleDivision,remainingFactor] {
     [formRow,x] var direct = formRow[x];
     [identity,x] var owner = identity[x];
     [digitForm,direct,owner,identity,formKind] var root = digitForm(direct,owner,identity[direct],identity[owner],
@@ -687,7 +689,7 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
     [k,lo,y,hi] if (k=="+" && lo[y]==2 && hi[y]==2) {
         [doubleDivision,lo,y,hi,sameTermOperand,product,digitRow,modulo] var partId =
             doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow),modulo,product);
-        [partId] if (partId<0) { [constVal] return constVal(0); }
+        [partId] if (partId<0) { [interval] return interval(0,0,2); }
         [partId] if (partId) { [refine,copyVal,partId,at] return refine(copyVal(partId,0),at); }
     }
     [k] var attempts = k=="+" ? 2 : 1;
@@ -707,9 +709,9 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
                 [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
                         residualFits(lo[product],hi[product],lo[digitRow],hi[digitRow],limit,k=="-")) {
                     [modulo] if (!modulo) { [refine,copyVal,otherFactor,at] return refine(copyVal(otherFactor,0),at); }
-                    [digitRow] if (!digitRow) { [constVal] return constVal(0); }
+                    [digitRow] if (!digitRow) { [interval] return interval(0,0,2); }
                     [refine,copyVal,digitRow,at] var r = refine(copyVal(digitRow,0),at);
-                    [k,add,constVal,r,at] return k=="-" ? add(constVal(0),r,-1,at) : r;
+                    [k,add,interval,r,at] return k=="-" ? add(interval(0,0,2),r,-1,at) : r;
                 }
             }
         }
@@ -787,21 +789,21 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
     [] return 0;
 }
 
-unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,constVal,op,child,identical,hull,cornerRange] {
+unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,hull,cornerRange] {
     [excludesZero,lo,y,hi,knownOrder,x] var same = excludesZero(lo[y],hi[y]) && knownOrder(x,y,0)==0;
     [divisionSafety,lo,x,hi,y,same,activeWidth] var safety = divisionSafety(lo[x],hi[x],lo[y],hi[y],same,activeWidth[0]);
     [safety] if (safety== -1) { [issue,loc,e] issue(loc[e],"division-by-zero","divisor may be zero"); }
     [safety] if (safety== -2) { [issue,loc,e] issue(loc[e],"overflow","division"); }
     [op,e] var modulo = op[e]=="%";
-    [safety] if (safety==1) { [constVal,modulo] return constVal(!modulo); }
-    [safety] if (safety==2) { [constVal,modulo,lo,x,y] return constVal(modulo ? lo[x]%lo[y] : lo[x]/lo[y]); }
+    [safety] if (safety==1) { [interval,modulo] return interval(!modulo,0,2); }
+    [safety] if (safety==2) { [interval,modulo,lo,x,y] return interval(modulo ? lo[x]%lo[y] : lo[x]/lo[y],0,2); }
     [unpackDigit,x,y,modulo,loc,e] var exactRow = unpackDigit(x,y,modulo,loc[e]);
     [exactRow] if (exactRow) { [exactRow] return exactRow; }
     [child,e] var a = child[e*8];
     [child,e] var b = child[e*8+1];
     [op,a,b,identical,child] var square = op[a]=="*" && op[b]=="id" && identical(child[a*8],b) && identical(child[a*8+1],b);
     [divisionMode,lo,x,hi,y,modulo,square] var mode = divisionMode(lo[x],hi[x],lo[y],hi[y],modulo,square);
-    [mode] if (mode==3) { [modulo,x,constVal] return modulo ? x : constVal(0); }
+    [mode] if (mode==3) { [modulo,x,interval] return modulo ? x : interval(0,0,2); }
     [mode] if (mode==4) { [interval,remainderRange,lo,x,y,hi] return interval(
         remainderRange(lo[x],lo[y],hi[y],0),remainderRange(hi[x],lo[y],hi[y],1),0); }
     [mode] if (mode==5) { [x] return x; }
@@ -809,12 +811,12 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
     [op,e] var k = op[e];
-    [k] if (k=="num") { [constVal,val,e] return constVal(val[e]); }
+    [k] if (k=="num") { [interval,val,e] return interval(val[e],0,2); }
     [k] if (k=="id") { [savedValue,checked,refine,copyVal,env,frame,slot,e,at] return savedValue(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
@@ -824,7 +826,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         [amount,choiceTarget] if (amount && choiceTarget[0]>=33) {
             [choiceTarget] var targetRow = choiceTarget[0];
             [containsRow,pendingArms,amount,targetRow] if (containsRow(pendingArms[0,4],amount,targetRow) ||
-                containsRow(pendingArms[4,4],amount-4,targetRow)) { [constVal] return constVal(1); }
+                containsRow(pendingArms[4,4],amount-4,targetRow)) { [interval] return interval(1,0,2); }
             [formKind,targetRow] if (formKind[targetRow]=="choice") {
                 [formA,targetRow] var tag = formA[targetRow];
                 [formB,targetRow] var payload = formB[targetRow];
@@ -839,7 +841,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
                         containsRow(pendingArms[0,4],amount,candidate) || containsRow(pendingArms[4,4],amount-4,candidate);
                     [covered] covered = covered+1;
                 }
-                [matched] if (matched) { [constVal] return constVal(1); }
+                [matched] if (matched) { [interval] return interval(1,0,2); }
             }
         }
     }
@@ -850,13 +852,13 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         [k,lo,x] if ((k=="&&")!=lo[x]) { [x] return x; }
         [symbolic,child,e,frame] return symbolic(child[e*8+1],frame);
     }
-    [k] if (k=="!") { [constVal,lo,x] return constVal(!lo[x]); }
+    [k] if (k=="!") { [interval,lo,x] return interval(!lo[x],0,2); }
     [k] if (k=="neg") {
         [formRow,x] var inner = formRow[x];
         [formKind,inner] if (formKind[inner]=="neg") {
             [checked,refine,copyVal,formB,inner,at] return checked(refine(copyVal(formB[inner],0),at),at);
         }
-        [constVal] var zero = constVal(0);
+        [interval] var zero = interval(0,0,2);
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame);
@@ -897,11 +899,11 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         [formKind,source] var whole = formKind[source]=="whole";
         [divisionSource,x,formA,source,whole,sameTermOperand,formB,y,k] var original =
             divisionSource(x,formA[source],whole,whole && sameTermOperand(formB[source],y),k=="%");
-        [original] if (!original) { [constVal] return constVal(0); }
+        [original] if (!original) { [interval] return interval(0,0,2); }
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
     }
-    [constVal,compareReads,x,y,k,at,e] return constVal(compareReads(x,y,k,at,e));
+    [interval,compareReads,x,y,k,at,e] return interval(compareReads(x,y,k,at,e),0,2);
 }
 // The implementation has produced a legal result on this path. Substitute
 // an independent arbitrary result, keeping the very same inputs and path

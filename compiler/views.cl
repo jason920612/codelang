@@ -106,7 +106,7 @@ unverified proc symbolicView(e,frame) uses [op,target,env,slot,lengthName,refine
 buffer viewStart[8192];
 // Whole views are checked by symbolicView. A cell is a window of width
 // one. Evaluate the start once, before any view shift or write.
-unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,constVal,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
+unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
     [op,e] if (op[e]=="id") { [] return 0; }
     [target,e] var d = target[e];
     [op,e] var slice = op[e]=="slice";
@@ -121,7 +121,7 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     }
     [env,frame,lengthSlot,d] var n = env[frame+lengthSlot[d]];
     [physical] if (physical) {
-        [width,start,add,constVal,loc,e] var last = width==1 ? start : add(start,constVal(width-1),1,loc[e]);
+        [width,start,add,interval,loc,e] var last = width==1 ? start : add(start,interval(width-1,0,2),1,loc[e]);
         [compareValues,last,n,loc,e] if (compareValues(last,n,1,loc[e],0)) { [start] return start; }
     }
     // For non-affine starts the path may instead bound n-base. Try the

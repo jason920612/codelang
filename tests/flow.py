@@ -1846,6 +1846,17 @@ proc repeated implements Repeated {
     for source, slot in [(32, 0), (0, 1), (34, 1), (33, 33)]:
         core("reserveCopy", [33, source, slot], [0, 33])
     core("resetForm", [8888, 65535, -1024, 32767, 33], [0, 33, 0, 0, 0])
+    core("startForm", [8888, 65535, -1024, 32767, 33, 32767], [0, 32767, 0, 0, 0, 32767])
+    # The same singleton may arrive as a literal or as the last value of
+    # a narrowed input. Neither may consume an independent coordinate.
+    for x in (-(1 << 63), -(1 << 53), 0, 1 << 53, (1 << 63) - 1):
+        opaque = int(abs(x) > 1 << 53)
+        for end, mode in ((0, 2), (x, 1)):
+            core("initInterval", [8, 9, -2, 1 - opaque, x, end, mode], [0, x, x, x, opaque])
+    core("initInterval", [8, 9, -2, 0, -3, 7, 0], [0, -3, 7, -3, 1])
+    core("initInterval", [8, 9, -2, 0, -3, 7, 1], [1, -3, 7, -3, 1])
+    core("initInterval", [0, 0, 0, 0, 1, 0, 1])  # Empty input.
+    core("initInterval", [0, 0, 0, 0, 1, 1, 2])  # Unexpected second bound.
     core("recordOperands", [0, 0, 71, 33, 70, 33, 0, 65535], [71, 33, 70, 71, 65535])
     core("recordOperands", [0, 70, 71, 33, 70, 33, 0, 65535])  # Stale right operand.
     core("recordOperands", [0, 0, 71, 33, 71, 33, 0, 65535])  # Self reference.

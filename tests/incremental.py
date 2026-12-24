@@ -494,7 +494,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
                               check_frame_access, check_graph_expression, check_literal_layout, check_token_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
-                              check_term_evidence)
+                              check_interval_calls, check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -512,6 +512,14 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_product_evidence, "incorrect product evidence"),
         ("multipleRange", "v = copyVal(v, 0);", "v = copyVal(v, 1);",
          check_copy_sources, "incorrect copy source or destination"),
+        ("symbolic", "interval(val[e], 0, 2)", "interval(val[e], 0, 0)",
+         check_interval_calls, "incorrect interval source"),
+        ("proveLoans", "interval(w, 0, 2)", "interval(w, 0, 1)",
+         check_interval_calls, "incorrect interval source"),
+        ("interval", "identity[v, 1], v);", "identity[v, 1], v - 1);",
+         check_term_evidence, "stale symbolic row"),
+        ("interval", "a, b, mode);", "b, a, mode);",
+         check_term_evidence, "stale symbolic row"),
         ("copyVal", "reserveCopy(top, a, requested)", "reserveCopy(top, requested, a)",
          check_term_evidence, "mixed symbolic rows"),
         ("sortFn", "includePeak(f, peakCells[f], peakCells[g])", "includePeak(g, peakCells[f], peakCells[g])",

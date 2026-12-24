@@ -171,7 +171,7 @@ proc guardExcludesZero implements GuardExcludesZero {
 // The guard walker consumes only typed Boolean nodes. Codes 1..4
 // denote !, &&, ||, ?: and 5 dispatches the six integer comparisons.
 intent GuardKind(head: 0..255, tail: 0..255, width: 0..8) -> 0..5 {
-    uses [OperatorClass];
+    uses [];
     ensures result == (head == 33 && tail == 0 && width == 1 ? 1 :
         head == 38 && tail == 38 && width == 2 ? 2 :
         head == 124 && tail == 124 && width == 2 ? 3 :
@@ -180,12 +180,13 @@ intent GuardKind(head: 0..255, tail: 0..255, width: 0..8) -> 0..5 {
         (head == 33 || head == 61) && tail == 61) ? 5 : 0);
 }
 proc guardKind implements GuardKind {
-    [operatorClass,head,tail] var family = operatorClass(head,tail);
-    [width] if (width == 1) { [family] return family == 5 ? 1 : 0; }
-    [width] if (width == 3) { [family] return family == 1 ? 4 : 0; }
+    [head,tail] if (head == 33 && tail == 0) { [width] return width == 1 ? 1 : 0; }
+    [head,tail] if (head == 38 && tail == 38) { [width] return width == 2 ? 2 : 0; }
+    [head,tail] if (head == 124 && tail == 124) { [width] return width == 2 ? 3 : 0; }
+    [head,tail] if (head == 63 && tail == 58) { [width] return width == 3 ? 4 : 0; }
     [width] if (width != 2) { [] return 0; }
-    [family] if (family == 2) { [head] return head == 38 ? 2 : 3; }
-    [family] return family == 3 ? 5 : 0;
+    [head,tail] return (head == 60 || head == 62) && (tail == 0 || tail == 61) ||
+        (head == 33 || head == 61) && tail == 61 ? 5 : 0;
 }
 
 // Zero is the absent or irrelevant edge. Every recursive descent

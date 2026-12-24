@@ -948,7 +948,7 @@ def check_windows(procedures):
     capacity = at("extent", "d")
     done = ["return", "start"]
     fail = ["do", call("issue", line, "code", at("val", "e"))]
-    last = call("add", "start", call("constVal", ["-", "width", 1]), 1, line)
+    last = call("add", "start", constant_row(["-", "width", 1]), 1, line)
     proof = guard("physical", ["var", "last", ["?:", ["==", "width", 1], "start", last]],
                   guard(call("compareValues", "last", "n", 1, line, 0), done))
     source = call("windowSource", *ends("start"), *ends("n"), capacity, "limit")
@@ -2613,7 +2613,7 @@ def check_region_history(bodies):
             when(["==", "match", 1], ["return", refined("second")]),
             when(["<", "match", 0], ["return", ["?:", "fallback", "fallback", snapshot]]),
             ["set", "i", call("historyPrevious", "entry")]]],
-        when(["&&", ["!", "i"], ["<", "d", 8192]], ["return", call("constVal", 0)]),
+        when(["&&", ["!", "i"], ["<", "d", 8192]], ["return", constant_row(0)]),
         ["return", snapshot]], "storedCell: incorrect history lookup")
 
     def pair(x, y):
@@ -2885,8 +2885,7 @@ def check_factor_rules(functions):
     for i, symbol, count in ((4, "?:", 3), (3, "||", 2), (2, "&&", 2), (1, "!", 1)):
         tail = ord(symbol[1]) if len(symbol) > 1 else 0
         dispatch = choose(both(head(symbol[0]), ["==", "tail", tail], ["==", "width", count]), i, dispatch)
-    rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch,
-         uses=["OperatorClass"])
+    rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch)
 
     # The first child is required. Only a decisive truth can drop a live edge.
     pos = [["==", "position", i] for i in range(3)]
@@ -3296,7 +3295,7 @@ def check_contract_import(procedures):
                 skip_if(["||", at("opaque", "v"), full]),
                 ["var", "side", call("sign", "bound")]] and
             shift[:2] == ["if", ["||", ["==", "bound", -2], ["==", "bound", 2]]] and
-            strip(shift[2]) == [["set", "v", call("add", "v", call("constVal", "side"), 1, "at")]]
+            strip(shift[2]) == [["set", "v", call("add", "v", constant_row("side"), 1, "at")]]
             and not shift[3] and bounds[20:] == [
                 skip_if(at("opaque", "v")), ["var", "j", ["+", at("facts", 0), 1]],
                 choice_record("j", "side", "side", 2),
@@ -3439,7 +3438,7 @@ def check_contract_import(procedures):
             *header("targetRow", "options"), ["var", "covered", 0], ["var", "matched", 1],
             ["while", ["&&", ["<", "covered", "options"], "matched"], check], stop("matched", result)], []]
 
-    one = call("constVal", 1)
+    one = constant_row(1)
     check = [["var", "targetRow", target], stop(contains("targetRow"), one), covers(contains("candidate"), one)]
     offset = ["*", "e", 8]
     query = call("collectChoices", at("child", offset), at("child", ["+", offset, 1]), "frame", -1)
@@ -4394,7 +4393,7 @@ def check_product_evidence(procedures, functions):
         ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], adjacent],
         ["while", "i", scan], ["return", "best"]], "offsetEvidence: incorrect offset evidence")
     require(bodies["add"] == [
-        stop(["&&", sub, value_comparison("a", "b")], call("constVal", 0)),
+        stop(["&&", sub, value_comparison("a", "b")], constant_row(0)),
         stop(zero_operand("b", at("opaque", "a")), "a"),
         stop(zero_operand("a", ["&&", add, at("opaque", "b")]), "b"),
         ["do", call("offsetEvidence", "a", "b", "k", 0)], sum_corner("left", -1, "lo", "hi"), sum_corner("right", 1, "hi", "lo"),
@@ -4498,6 +4497,116 @@ def check_copy_sources(procedures):
                 owner + ": incorrect copy source or destination")
 
 
+INTERVAL_FUNCTIONS = ("storeRow", "startForm", "resetForm", "clearTerms", "initInterval", "smallBox", "arbitrary")
+
+
+def check_interval_rules(functions):
+    """Verify the row allocator, identity, bounds, and coordinate contracts together."""
+    from prove_runtime import MIN, MAX
+    rule = contract_rule(functions, INTERVAL_FUNCTIONS, "interval")
+    zero, bit, full = [0, 0], [0, 1], [str(MIN), str(MAX)]
+    row, live = [0, 32767], [33, 32767]
+    limit = 1 << 53
+
+    def inside(condition, left, right):
+        return ["&&", ["&&", condition, [">=", left, str(-limit)]], ["<=", right, str(limit)]]
+
+    cursor = at("cursorCell")
+    successor = ["+", cursor, 1]
+    rule("storeRow", [["cursorCell", row, [1]], ["rowLimit", [1, 32767]]], row,
+         ["?:", [">=", cursor, "rowLimit"], 0, successor],
+         writes=["cursorCell", 0, ["?:", ["<", cursor, "rowLimit"], successor, cursor]])
+    form = [["rootCell", row, [1]], ["opCell", [0, 65535], [1]],
+            ["leftCell", [-1024, 32767], [1]], ["rightCell", row, [1]]]
+    clear = [[name, 0, 0] for name, *_ in form[1:]]
+    rule("resetForm", [*form, ["expressionId", live]], zero, 0,
+         writes=[["rootCell", 0, "expressionId"], *clear])
+    rule("startForm", [*form, ["ids", row, [1]], ["rowId", live]], zero, 0,
+         writes=[["rootCell", 0, "rowId"], *clear, ["ids", 0, "rowId"]], uses=["ResetForm"])
+    rule("clearTerms", [["terms", full, [16]]], zero, 0, writes=[["terms", i, 0] for i in range(16)], width="i64")
+
+    ends = [["a", full], ["b", full]]
+    rule("smallBox", ends, bit, ["?:", ["&&", [">=", "a", str(-limit)], ["<=", "b", str(limit)]], 1, 0],
+         width="i64")
+    constant = ["==", "mode", 2]
+    exact = inside(["||", constant, ["==", "a", "b"]], "a", "a")
+    rule("initInterval", [["lowerCell", full, [1]], ["upperCell", full, [1]], ["originCell", full, [1]],
+                          ["flags", bit, [1]], *ends, ["mode", [0, 2]]], bit,
+         ["?:", ["&&", ["==", "mode", 1], ["<", "a", "b"]], 1, 0],
+         ["&&", ["||", ["!=", "mode", 2], ["==", "b", 0]], ["||", ["!=", "mode", 1], ["<=", "a", "b"]]],
+         [["lowerCell", 0, "a"], ["upperCell", 0, ["?:", constant, "a", "b"]],
+          ["originCell", 0, "a"], ["flags", 0, ["?:", exact, 0, 1]]], uses=["AffineBox"], width="i64")
+
+    count = at("countCell")
+    space = ["<", count, 16]
+    allocate = inside(["&&", space, ["!=", "left", "right"]], "left", "right")
+    representable = inside(["||", space, ["==", "left", "right"]], "left", "right")
+    rule("arbitrary", [["countCell", [0, 16], [1]], ["flags", bit, [1]], ["coefficient", full, [1]],
+                       ["left", full], ["right", full]], zero, 0, ["<=", "left", "right"],
+         [["countCell", 0, ["?:", allocate, ["+", count, 1], count]],
+          ["coefficient", 0, ["?:", allocate, ["-", "right", "left"], 0]],
+          ["flags", 0, ["?:", representable, 0, 1]]], uses=["AffineBox"], width="i64")
+
+
+def constant_row(value):
+    return call("interval", value, 0, 2)
+
+
+def interval_sources():
+    point = constant_row
+    zero = point(0)
+    corners = call("interval", at("cornerRange"), at("cornerRange", 1), 0)
+    computed = call("interval", "left", "right", 0)
+    output = call("interval", at("outLo", "s"), at("outHi", "s"), 1)
+    var = at("varLo", "d"), at("varHi", "d")
+    x, y = at("lo", "x"), at("lo", "y")
+    rem = [call("remainderRange", at(t, "x"), y, at("hi", "y"), i) for i, t in enumerate(("lo", "hi"))]
+    return {
+        "interval": ("a b mode", []),
+        "compareValues": ("a b k at e", [zero]),
+        "add": ("a b k at", [zero, computed]),
+        "multiply": ("a b at partial", [corners]),
+        "importBounds": ("e frame resultSlot", [point("side")]),
+        "symbolicCall": ("e frame", [output]),
+        "unpackDigit": ("x y modulo at", [zero] * 3),
+        "multipleRange": ("pair a b at", [computed]),
+        "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
+                             zero, call("interval", *rem, 0), corners]),
+        "symbolic": ("e frame", [point(at("val", "e")), point(1), point(1), point(["!", x]), zero, zero,
+                                 point(call("compareReads", "x", "y", "k", "at", "e"))]),
+        "proveUnique": ("f s actual", [output]),
+        "checkPath": ("f s byDefinition", [call("interval", at("low", "j"), at("high", "j"), 1)]),
+        "storedCell": ("d x i at fallback", [zero]),
+        "havocBlock": ("i n site", [call("interval", *var, 1)]),
+        "proveWindow": ("e frame", [point(["-", "width", 1])]),
+        "snapshotCell": ("d x head at", [call("interval", *var, 0), call("interval", *var, ["<=", "head", 0])]),
+        "proveLoans": ("e s base", [point("n"), point("w")]),
+    }
+
+
+def check_interval_calls(procedures):
+    """Every row constructor must receive the correct kind and endpoints, including nested uses."""
+    from prove_runtime import require
+
+    def rows(value):
+        if not isinstance(value, list):
+            return
+        if value[:2] == ["call", "interval"]:
+            yield value
+        for part in value:
+            yield from rows(part)
+
+    expected = interval_sources()
+    for proc in procedures:
+        name = proc["proc"]
+        if name in expected or "interval" in proc["uses"]:
+            require(name in expected, name + ": unexpected interval caller")
+            args, calls = expected.pop(name)
+            require(proc["args"] == args.split() and list(rows(proc["body"])) == calls,
+                    name + ": incorrect interval source")
+    require(not expected, "missing interval source")
+
+
 def reset_form(row, root):
     return ["do", call("resetForm", *(cell(name, row) for name in ("formRow", "formKind", "formA", "formB")), root)]
 
@@ -4526,13 +4635,15 @@ def check_term_evidence(procedures):
 
     # Row numbers are local to one path. A new interval must discard all
     # old evidence and a clone must inherit all fields from the same row.
-    fresh = [cell(t, "v") for t in ("lo", "hi", "origin", "opaque", "identity")]
+    fresh = [cell(t, "v") for t in ("lo", "hi", "origin", "opaque")]
+    form = [cell(t, "v") for t in ("formRow", "formKind", "formA", "formB", "identity")]
     def reject_empty(row):
         return ["if", ["!", row], [["do", call("error", ["text", "proof-budget"])]], []]
 
     require(bodies["interval"] == [
-        ["var", "v", call("storeRow", "top", 32767)], reject_empty("v"), reset_form("v", "v"),
-        ["do", call("clearTerms", terms("v"))], ["do", call("initInterval", *fresh, "v", "a", "b")],
+        ["var", "v", call("storeRow", "top", 32767)], reject_empty("v"),
+        ["do", call("startForm", *form, "v")], ["do", call("clearTerms", terms("v"))],
+        ["var", "fresh", call("initInterval", *fresh, "a", "b", "mode")],
         ["if", "fresh", [["do", call("arbitrary", "axes", cell("opaque", "v"),
             cell("delta", ["+", ["*", "v", 16], ["%", at("axes"), 16]]), "a", "b")]], []], ["return", "v"]],
         "interval: stale symbolic row")
@@ -4613,7 +4724,7 @@ def check_term_evidence(procedures):
 
     args = next(p["args"] for p in procedures if p["proc"] == "unpackDigit")
     unpack = bodies["unpackDigit"]
-    zero = call("constVal", 0)
+    zero = constant_row(0)
     minus = ["==", "k", ["text", "-"]]
     require(args == ["x", "y", "modulo", "at"] and
             unpack[:8] == digit_source("x", "direct", "owner", "root") + [
@@ -4693,8 +4804,8 @@ def check_term_evidence(procedures):
         ["var", "safety", call("divisionSafety", *bounds("x"), *bounds("y"), "same", at("activeWidth"))],
         reject(-1, "division-by-zero", "divisor may be zero"), reject(-2, "overflow", "division"),
         ["var", "modulo", ["==", at("op", "e"), ["text", "%"]]],
-        stop(["==", "safety", 1], call("constVal", ["!", "modulo"])),
-        stop(["==", "safety", 2], call("constVal", ["?:", "modulo", ["%", x0, y0], ["/", x0, y0]])),
+        stop(["==", "safety", 1], constant_row(["!", "modulo"])),
+        stop(["==", "safety", 2], constant_row(["?:", "modulo", ["%", x0, y0], ["/", x0, y0]])),
         ["var", "exactRow", call("unpackDigit", "x", "y", "modulo", at("loc", "e"))],
         stop("exactRow", "exactRow")], "divide: missing or incorrect division guard")
 
@@ -4711,7 +4822,7 @@ def check_term_evidence(procedures):
         ["var", "a", at("child", base)], ["var", "b", at("child", ["+", base, 1])],
         ["var", "square", square],
         ["var", "mode", call("divisionMode", *bounds("x"), *bounds("y"), "modulo", "square")],
-        stop(["==", "mode", 3], ["?:", "modulo", "x", call("constVal", 0)]),
+        stop(["==", "mode", 3], ["?:", "modulo", "x", constant_row(0)]),
         stop(["==", "mode", 4], call("interval", call("remainderRange", x0, *bounds("y"), 0),
                                      call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)),
         stop(["==", "mode", 5], "x"), stop(["==", "mode", 1], "y"),
@@ -4764,7 +4875,7 @@ def check_term_evidence(procedures):
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame")],
         ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
-        ["return", call("constVal", call("compareReads", "x", "y", "k", "at", "e"))]],
+        ["return", constant_row(call("compareReads", "x", "y", "k", "at", "e"))]],
         "symbolic: inconsistent arithmetic evidence")
 
 
@@ -5597,6 +5708,8 @@ def audit_compiler(clc):
         check_trace_storage(procedures, parsed["functions"])
         check_product_evidence(procedures, parsed["functions"])
         check_value_arguments(procedures)
+        check_interval_rules(parsed["functions"])
+        check_interval_calls(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)
         check_partition_rules(parsed["functions"])

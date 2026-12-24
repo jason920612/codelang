@@ -182,7 +182,7 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -223,7 +223,7 @@ unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,
                     orderSlope(headCode,match,max(lo[common],lo[otherCopy]),min(hi[common],hi[otherCopy]));
                 // A guard may have narrowed a factor after both products.
                 [slope,operation,orderCount] if (!slope && operation=="*" && orderCount[0]) {
-                    [knownOrder,common,constVal] var certified = knownOrder(common,constVal(0),0);
+                    [knownOrder,common,interval] var certified = knownOrder(common,interval(0,0,2),0);
                     [certified] if (certified==1 || certified== -1) { [certified] slope = certified; }
                 }
                 [slope] if (slope) {

@@ -13,7 +13,8 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
-                          check_partition_rules, check_propagation, check_range_flow, check_range_rules,
+                          check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
+                          check_range_flow, check_range_rules,
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
@@ -1476,7 +1477,7 @@ def check_symbolic_rows(procedures, specs, buffers):
             "inconsistent symbolic row capacities")
     expected = {
         ("interval", "storeRow"): {"top"}, ("copyVal", "reserveCopy"): {"top"},
-        ("interval", "resetForm"): form, ("copyVal", "resetForm"): form,
+        ("interval", "startForm"): form | {"identity"}, ("copyVal", "resetForm"): form,
         ("compareReads", "resetForm"): form,
         ("arithmeticTerm", "recordOperands"): form, ("importBounds", "recordOperands"): form,
         ("importBounds", "storeChoices"): {"formKind", "formA", "formB", "choiceRows"},
@@ -1574,7 +1575,7 @@ def check_order_projection(procedures, specs, buffers):
                                   endpoint("min", "hi"))]], "wrong multiplier bounds")
     guard = projection[-2]
     require(guard[1:3] == ["if", ["&&", ["&&", ["!", "slope"], is_op("*")], count]]
-            and guard[3][0][1:] == ["var", "certified", call("knownOrder", "common", call("constVal", 0), 0)]
+            and guard[3][0][1:] == ["var", "certified", call("knownOrder", "common", call("interval", 0, 0, 2), 0)]
             and guard[3][1][1:3] == ["if", ["||", ["==", "certified", 1], ["==", "certified", -1]]]
             and strip(guard[3][1][3]) == [["set", "slope", "certified"]],
             "unproved multiplier sign")
@@ -1955,6 +1956,8 @@ def check(source, graph, effects):
     check_trace_storage(graph["procedures"], graph["functions"])
     check_expression_storage(graph["procedures"], buffers)
     check_value_arguments(graph["procedures"])
+    check_interval_rules(graph["functions"])
+    check_interval_calls(graph["procedures"])
     check_term_evidence(graph["procedures"])
     check_product_evidence(graph["procedures"], graph["functions"])
     check_edge_index(graph["procedures"])
@@ -2508,8 +2511,32 @@ def check(source, graph, effects):
                             ("lowerEnvelope", "uses"), ("projectionFactor", "requires"), ("projectFact", "updates")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_range_rules(changed), name + ": missing range rule")
+        for name in ("interval", "proveLoans", "symbolic"):
+            changed = [dict(p, args=list(reversed(p["args"]))) if p["proc"] == name else p
+                       for p in graph["procedures"]]
+            rejects(lambda: check_interval_calls(changed), name + ": swapped interval arguments")
+        for name, field in (("startForm", "updates"), ("startForm", "uses"), ("resetForm", "updates"),
+                            ("clearTerms", "updates"), ("storeRow", "ensures"), ("smallBox", "ensures"),
+                            ("initInterval", "requires"), ("initInterval", "ensures"),
+                            ("initInterval", "updates"), ("arbitrary", "updates")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
+        for name, needle, replacement in [
+            ("symbolic", ["call", "interval", ["at", "val", "e"], 0, 2],
+             ["call", "interval", ["at", "val", "e"], 0, 0]),
+            ("proveLoans", ["call", "interval", "w", 0, 2], ["call", "interval", "n", 0, 2]),
+            ("storedCell", ["call", "interval", 0, 0, 2], ["call", "interval", 1, 0, 2]),
+            ("proveUnique", ["call", "interval", ["at", "outLo", "s"], ["at", "outHi", "s"], 1],
+             ["call", "interval", ["at", "outLo", "s"], 0, 2]),
+            ("multipleRange", ["call", "interval", "left", "right", 0], ["call", "interval", "left", "right", 1]),
+            ("snapshotCell", ["call", "interval", ["at", "varLo", "d"], ["at", "varHi", "d"], ["<=", "head", 0]],
+             ["call", "interval", ["at", "varLo", "d"], ["at", "varHi", "d"], 0]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_interval_calls(changed), name + ": wrong interval source")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
+            ("interval", ["slice", "hi", "v", 1], ["slice", "hi", 1, 1]),
             ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
             ("arithmeticTerm", ["call", "nextIndex", "i", 97], ["call", "nextIndex", "i", 96]),
             ("arithmeticTerm", ["!=", ["at", "lo", "v"], ["at", "hi", "v"]], 1),
@@ -2558,8 +2585,8 @@ def check(source, graph, effects):
             ("unpackDigit", ["call", "remainderBound", ["at", "hi", "y"]],
              ["call", "remainderBound", ["at", "lo", "y"]]),
             ("unpackDigit", ["call", "copyVal", "otherFactor", 0], ["call", "copyVal", "digitRow", 0]),
-            ("unpackDigit", ["call", "add", ["call", "constVal", 0], "r", -1, "at"],
-             ["call", "add", ["call", "constVal", 0], "r", 1, "at"]),
+            ("unpackDigit", ["call", "add", ["call", "interval", 0, 0, 2], "r", -1, "at"],
+             ["call", "add", ["call", "interval", 0, 0, 2], "r", 1, "at"]),
             ("unpackDigit", ["?:", ["==", "k", ["text", "+"]], 2, 1],
              ["?:", ["==", "k", ["text", "-"]], 2, 1]),
             ("unpackDigit", ["-", "attempts", 1], ["-", "attempts", 0]),
