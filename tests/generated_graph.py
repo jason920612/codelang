@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_contract_import, check_dispatch_tables,
                           check_edge_index, check_entry_witness, check_literal_layout,
-                          check_equation_projection, check_frame_access, check_term_evidence,
+                          check_equation_projection, check_frame_access, check_step_meter, check_term_evidence,
                           check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           refs, value_comparison)
 import translation
@@ -1452,6 +1452,14 @@ def check_symbol_writes(procedures, specs, buffers):
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if "proofStart" in writes:
+            require(caller == "verifyOne" and callee is None and
+                    stmt[1:] == ["set", ["at", "proofStart", 0], ["at", "steps", 0]],
+                    f"{caller}: unexpected proof start writer")
+        if "steps" in writes:
+            require(callee == "chargeSteps" or (caller, callee) == ("reuseProof", "restoreProof") or
+                    (caller == "runPure" and stmt[1:] == ["set", ["at", "steps", 0], 0]),
+                    f"{caller}: unchecked step counter write")
         if "witness" in writes:
             require(caller in ("checkPath", "verifyOne") and callee is None and stmt[2] == ["at", "witness", 0],
                     f"{caller}: unexpected witness writer")
@@ -1541,6 +1549,7 @@ def check(source, graph, effects):
     check_term_evidence(graph["procedures"])
     check_edge_index(graph["procedures"])
     check_entry_witness(graph["procedures"])
+    check_step_meter(graph["procedures"])
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
@@ -1661,9 +1670,18 @@ def check(source, graph, effects):
             ("entryWitness", ["call", "separateIndices", "n"], ["call", "separateIndices", 0]),
             ("checkPath", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
+            ("verifyOne", ["at", "steps", 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_entry_witness(changed), name + ": unconfirmed entry witness")
+        for name, needle, replacement in [
+            ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
+             ["call", "chargeSteps", "steps", 0]),
+            ("propagateEntry", ["!", "sweepCharged"], ["!", "charged"]),
+            ("invoke", ["text", "runtime-budget"], ["text", "proof-budget"]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_step_meter(changed), name + ": missing or incorrect step charge")
         for name, needle, replacement in [
             ("checkPath", ["at", "direction", "otherId"], ["at", "direction", "factId"]),
             ("checkPath", ["<=", "otherId", ["at", "facts", 0]], ["<=", "otherId", ["at", "replay", 0]]),
@@ -1697,6 +1715,7 @@ def check(source, graph, effects):
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
+            ("sameTermOperand", ["at", "proofStart", 0], 0),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow"],
@@ -1751,6 +1770,15 @@ def check(source, graph, effects):
         arm = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "pendingNodes", "amount"]])
         arm[3] = "l"
         rejects(lambda: check_contract_import(changed), "collectChoices: duplicated first alternative")
+        for needle, replacement in [
+            (["call", "choicePeer", "a", "b", "second"], ["call", "choicePeer", "a", "b", "first"]),
+            ([">", "second", "first"], ["<", "second", "first"]),
+            (["at", "identity", ["at", "env", ["+", "frame", ["at", "slot", "l"]]]], ["at", "slot", "l"]),
+        ]:
+            changed = mutate_body("collectChoices", needle, replacement)
+            rejects(lambda: check_contract_import(changed), "collectChoices: invalid common row")
+        changed = mutate_body("reuseProof", ["at", "proofStart", 0], 0)
+        rejects(lambda: check_contract_import(changed), "reuseProof: charged previous proofs twice")
         changed = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in changed if p["proc"] == "reducedFormula")
         body[2][2][2][1] = "||"

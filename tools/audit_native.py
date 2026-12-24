@@ -187,6 +187,58 @@ def call(name, *args):
     return ["call", name, *args]
 
 
+# Every cold proof debit must use the same one-cell meter as a restored
+# cost. Keep the two propagation passes separate and in traversal order.
+STEP_COSTS = {
+    "projectFact": [1], "symbolic": [1], "proveUnique": [17], "projectEquations": [33],
+    "knownOrder": [at("orderCount")], "compareValues": [1],
+    "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")]],
+    "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
+    "pinEquations": [["+", "n", 1]],
+    "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
+    "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]]],
+    "invoke": [1],
+}
+
+
+def debit(cost, variable="charged", reason="proof-budget"):
+    return [["var", variable, call("chargeSteps", "steps", cost)],
+            ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
+
+
+def check_step_meter(procedures):
+    from prove_runtime import require
+
+    # The compiler enforces exact statement dependencies. The other four
+    # readers have their individual accesses checked with the corresponding
+    # entry, term, reuse and interpreter rules below.
+    other = {"verifyOne": 1, "reuseProof": 2, "sameTermOperand": 3, "runPure": 1}
+    clients = {p["proc"]: p for p in procedures if {"steps", "proofStart"} & set(p["uses"])}
+    require(clients.keys() == STEP_COSTS.keys() | other.keys(), "unexpected step meter client")
+    for name, proc in clients.items():
+        sites = [s for s in graph_statements(proc["body"]) if "steps" in s[0] or "proofStart" in s[0]]
+        if name in other:
+            require(len(sites) == other[name], name + ": unexpected meter access")
+            continue
+        costs = STEP_COSTS[name]
+        require(len(sites) == len(costs), name + ": missing or repeated step charge")
+        reason = "runtime-budget" if name == "invoke" else "proof-budget"
+        for stmt, cost in zip(sites, costs):
+            require(stmt[1:] == ["var", stmt[2], call("chargeSteps", "steps", cost)],
+                    name + ": incorrect step charge")
+
+        def guard(block):
+            for i, stmt in enumerate(block):
+                if stmt[1] in ("if", "while"):
+                    for branch in stmt[3:]:
+                        guard(branch)
+                elif "steps" in stmt[0]:
+                    require(i + 1 < len(block) and operations(block[i:i+2]) == debit(stmt[3][-1], stmt[2], reason),
+                            name + ": unchecked step charge")
+
+        guard(proc["body"])
+
+
 VALUE_PAIRS = {
     "hasBound": [(at("termB", "i"), "b")],
     "knownOrder": [("a", "b"), ("from", "x"), ("from", "y"), ("dest", "goal")],
@@ -713,22 +765,40 @@ def check_contract_import(procedures):
     nodes, scratch = "pendingNodes", "pendingArms"
     expand = [stop([">=", "amount", 8]), ["set", at(nodes, "pos"), "l"],
               ["set", at(nodes, "amount"), "r"], advance("amount")]
+    # In query mode [0,pos) is already consumed, so its node slots can
+    # hold the second column. Both columns refer to the same equalities.
+    # A rejected anchor (zero) can never re-enter the intersection.
+    col_a, col_b = at(scratch, "pos"), at(nodes, "pos")
+    querying = ["<", "resultSlot", 0]
+    peers = [stop(["||", ["||", ["<", "frame", 0], [">", left, 63]], [">", right, 63]]),
+             ["var", "a", row(left)], ["var", "b", row(right)],
+             ["if", ["!", "pos"], [["set", "first", "a"], ["set", "second", "b"]], []],
+             ["set", col_a, call("choicePeer", "a", "b", "first")],
+             ["set", col_b, call("choicePeer", "a", "b", "second")],
+             ["if", ["!", col_a], [["set", "first", 0]], []],
+             ["if", ["!", col_b], [["set", "second", 0]], []],
+             stop(["&&", ["!", "first"], ["!", "second"]])]
+    inputs = [stop(["||", [">", left, 39], [">", right, 39]]),
+              ["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
+              stop(["<", "parameterId", 0]), ["var", "inputId", "parameterId"],
+              ["if", [">=", "frame", 0], [["set", "inputId", row("parameterId")], stop(["<", "inputId", 33])], []],
+              ["set", col_a, "inputId"]]
     leaf = [stop(["||", ["||", wrong_op("arm", "=="), wrong_op("l", "id")], wrong_op("r", "id")]),
-            stop(["||", [">", left, 39], [">", right, 39]]),
-            ["if", ["<", "resultSlot", 0], [["set", "resultSlot", call("max", left, right)]], []],
-            ["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
-            stop(["<", "parameterId", 0]), ["var", "inputId", "parameterId"],
-            ["if", [">=", "frame", 0], [["set", "inputId", row("parameterId")], stop(["<", "inputId", 33])], []],
-            ["set", at(scratch, "pos"), "inputId"], advance("pos")]
+            ["if", querying, peers, inputs], advance("pos")]
     arm = ["*", "arm", 8]
     scan = [["var", "arm", at(nodes, "pos")], ["var", "l", at("child", arm)],
             ["var", "r", at("child", ["+", arm, 1])],
             ["if", ["==", at("op", "arm"), ["text", "||"]], expand, leaf]]
     target = at("choiceTarget", 0)
+    publish = [["if", [">", "second", "first"], [
+        ["set", "first", "second"], ["set", "pos", 0],
+        ["while", ["<", "pos", "amount"], [["set", col_a, col_b], advance("pos")]]], []],
+        ["set", target, "first"]]
     require(operations(bodies["collectChoices"]) == [
         ["set", at(nodes, 0), "x"], ["set", at(nodes, 1), "y"], ["var", "amount", 2], ["var", "pos", 0],
+        ["var", "first", 0], ["var", "second", 0],
         ["while", ["<", "pos", "amount"], scan],
-        ["if", [">=", "frame", 0], [["set", target, row("resultSlot")]], []], ["return", "amount"]],
+        ["if", querying, publish, []], ["return", "amount"]],
         "misbound contract alternatives")
 
     # A structural extremum proof may use only unconditional comparisons
@@ -838,8 +908,7 @@ def check_contract_import(procedures):
     sources = [at("origin", "i"), at("origin", "diff")]
     multiple = call("zeroMultiple", "scale", *sources, coefficients("i"), coefficients("diff"))
     attempt = [
-        ["set", at("steps"), ["+", at("steps"), 17]],
-        ["if", [">", at("steps"), 1000000], [["do", call("error", ["text", "proof-budget"])]], []],
+        *debit(17),
         ["var", "scale", call("ratioStep", 0, *sources)], ["var", "j", 0],
         ["while", ["&&", ["<", "j", 16], ["!", "scale"]], [
             ["set", "scale", call("ratioStep", 0, slope("i"), slope("diff"))],
@@ -916,8 +985,8 @@ def check_contract_import(procedures):
         ["if", ["<", "decision", 0], [["do", call("error", ["text", "proof-budget"])]], []]]
         and reuse[14][:2] == ["if", ["!", "decision"]] and not reuse[14][3]
         and reuse[14][2][3:] == [
-            ["var", "before", at("steps", 0)], ["do", call("verifyOne", "f", "s")], ["do", call("capture")],
-            ["do", call("num", call("packProof", at("paths", "f"), "before", at("steps", 0)))],
+            ["do", call("verifyOne", "f", "s")], ["do", call("capture")],
+            ["do", call("num", call("packProof", at("paths", "f"), at("proofStart"), at("steps")))],
             ["set", "proof", call("finish")]]
         and reuse[15] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
 
@@ -1034,7 +1103,7 @@ def check_term_evidence(procedures):
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameIndex", 0, a, b, 0, 0, terms("a"), terms("b"))],
              ["==", at("origin", "a"), at("origin", "b")]),
-        stop(["!", call("probeLimit", at("termCount", 1), at("steps"), at("orderCount", 2))]),
+        stop(["!", call("probeLimit", at("termCount", 1), at("proofStart"), at("steps"), at("orderCount", 2))]),
         ["var", "before", at("steps")], ["var", "side", call("knownOrder", "a", "b", 1)],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
         stop(["==", "side", 0], 1),
@@ -1234,8 +1303,7 @@ def check_entry_witness(procedures):
     division = call("divisionSafety", "x", "x", "y", "y", 0, at("activeWidth"))
     checks.append(["&&", either(kind("/"), kind("%")), ["<", division, 0]])
     require(bodies["evaluateGuard"] == [
-        ["set", at("steps"), ["+", at("steps"), 1]],
-        ["if", [">", at("steps"), 1000000], fail("proof-budget"), []],
+        *debit(1),
         ["var", "k", at("op", "e")], ["if", either(kind("call"), kind("text")), fail("contract"), []],
         ["var", "resumeAt", 0], ["var", "more", 1],
         ["while", "more", [
@@ -1295,7 +1363,11 @@ def check_entry_witness(procedures):
             ["set", at("top"), "scratchStart"]], []]], "checkPath: incorrect witness status")
     verify = bodies["verifyOne"]
     reason = ["?:", witness, ["text", "domain-unproved"], ["text", "empty-domain"]]
-    require(verify[:2] == [["set", at("activeWidth"), at("wide", "s")], ["set", witness, 0]]
+    start = at("proofStart")
+    require(verify[0] == ["set", start, at("steps")] and
+            [s[2] for s in graph_statements(raw["verifyOne"]) if s[1] == "set" and s[2] == start] == [start],
+            "verifyOne: missing or repeated proof start")
+    require(verify[1:3] == [["set", at("activeWidth"), at("wide", "s")], ["set", witness, 0]]
             and verify[-3:] == [["do", call("checkBox", "f")],
                                 ["if", pending, [["do", call("issue", at("intentLine", "s"), reason,
                                                             at("intentName", "s"))]], []],
@@ -1374,8 +1446,7 @@ def check_equation_projection(procedures):
     project = bodies["projectEquations"]
     require(project[:19] == [
         reject(at("opaque", "a"), at("opaque", "b")),
-        ["set", at("steps"), ["+", at("steps"), 33]],
-        ["if", [">", at("steps"), 1000000], [["do", call("error", ["text", "proof-budget"])]], []],
+        *debit(33),
         ["var", "used", 0], ["var", "x", 0], ["var", "y", 0], ["var", "j", 0],
         ["while", columns, [
             ["var", "next", call("equationColumn", "used", "j", "n", coeff("a", "j"), coeff("b", "j"))],
@@ -1439,11 +1510,12 @@ def audit_compiler(clc):
         check_entry_witness(procedures)
         check_equation_projection(procedures)
         check_write_history(procedures)
+        check_step_meter(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
-          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections "
-          "and write histories.")
+          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections, "
+          "write histories and step charges.")
 
 
 def tree(node):

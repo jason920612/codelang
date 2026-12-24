@@ -20,6 +20,9 @@ buffer top[1];
 buffer facts[1];
 buffer direction[33];
 buffer steps[1];
+// The opening balance is shared by optional search and cache accounting.
+// A verified call imports contracts only and never starts a nested proof.
+buffer proofStart[1];
 buffer env[32768];
 buffer nextFrame[1];
 buffer paths[513];
@@ -55,10 +58,10 @@ unverified proc clone(a) uses [copyVal,constVal] { [copyVal,a,constVal] return c
 // All three input slices are read-only. The private residual vector is
 // completely overwritten before either envelope is computed.
 buffer residualRow[16];
-unverified proc projectFact(v,a,b,ka,kb) uses [affineFact,steps,error,choiceKind,residualTerm,origin,residualTerms,residualRow,delta,lowerEnvelope,upperEnvelope,premiseSign,direction,projectRange,lo,hi] {
+unverified proc projectFact(v,a,b,ka,kb) uses [affineFact,chargeSteps,steps,error,choiceKind,residualTerm,origin,residualTerms,residualRow,delta,lowerEnvelope,upperEnvelope,premiseSign,direction,projectRange,lo,hi] {
     [kb] if (kb) {
-        [steps] steps[0] = steps[0]+1;
-        [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+        [chargeSteps,steps] var charged = chargeSteps(steps,1);
+        [charged] if (!charged) { [error] error("proof-budget"); }
     }
     [affineFact,choiceKind,a,b] if (!affineFact(choiceKind[a]) || !affineFact(choiceKind[b])) { [] return 0; }
     [residualTerm,origin,v,a,b,ka,kb] var base = residualTerm(origin[v],origin[a],origin[b],ka,kb);
@@ -231,17 +234,20 @@ unverified proc arbitrary(a,b) uses [smallBox,interval,axes,opaque,delta] {
 // Keep pending expressions separate from bound input identities. Even
 // after a failed scan the full row slice must fit the symbolic domain.
 // Accept only a disjunction of scalar identifier equalities.
-// A known target is mandatory for importing a guarantee. A query may
-// infer its target from its first equality but must use it throughout.
+// Imports have a known result slot. A query starts with both symbolic
+// endpoints of its first equality, then eliminates any endpoint absent
+// from a later arm. Slot numbers carry no information about value order.
 // A negative frame collects parameter positions before verification.
 // This walk never evaluates an expression or reads an array cell.
 buffer choiceTarget[1];
 buffer pendingNodes[8];
-unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingArms,child,op,choiceInput,slot,max,identity,env,choiceTarget] {
+unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingArms,child,op,choiceInput,choicePeer,slot,identity,env,choiceTarget] {
     [pendingNodes,x] pendingNodes[0] = x;
     [pendingNodes,y] pendingNodes[1] = y;
     [] var amount = 2;
     [] var pos = 0;
+    [] var first = 0;
+    [] var second = 0;
     [pos,amount] while (pos<amount) {
         [pendingNodes,pos] var arm = pendingNodes[pos];
         [child,arm] var l = child[arm*8];
@@ -253,21 +259,44 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
             [amount] amount = amount+1;
         } else {
             [op,arm,l,r] if (op[arm]!="==" || op[l]!="id" || op[r]!="id") { [] return 0; }
-            [slot,l,r] if (slot[l]>39 || slot[r]>39) { [] return 0; }
-            [resultSlot] if (resultSlot<0) { [max,slot,l,r] resultSlot = max(slot[l],slot[r]); }
-            [choiceInput,slot,l,r,resultSlot] var parameterId = choiceInput(slot[l],slot[r],resultSlot);
-            [parameterId] if (parameterId<0) { [] return 0; }
-            [parameterId] var inputId = parameterId;
-            [frame] if (frame>=0) {
-                [identity,env,frame,parameterId] inputId = identity[env[frame+parameterId]];
-                [inputId] if (inputId<33) { [] return 0; }
+            [resultSlot] if (resultSlot<0) {
+                [frame,slot,l,r] if (frame<0 || slot[l]>63 || slot[r]>63) { [] return 0; }
+                [identity,env,frame,slot,l] var a = identity[env[frame+slot[l]]];
+                [identity,env,frame,slot,r] var b = identity[env[frame+slot[r]]];
+                [pos] if (!pos) { [a] first = a; [b] second = b; }
+                // The expanded prefix no longer contains pending nodes.
+                // Reuse its slots for the second column of peer rows.
+                [pendingArms,pos,choicePeer,a,b,first] pendingArms[pos] = choicePeer(a,b,first);
+                [pendingNodes,pos,choicePeer,a,b,second] pendingNodes[pos] = choicePeer(a,b,second);
+                [pendingArms,pos] if (!pendingArms[pos]) { [] first = 0; }
+                [pendingNodes,pos] if (!pendingNodes[pos]) { [] second = 0; }
+                [first,second] if (!first && !second) { [] return 0; }
+            } else {
+                [slot,l,r] if (slot[l]>39 || slot[r]>39) { [] return 0; }
+                [choiceInput,slot,l,r,resultSlot] var parameterId = choiceInput(slot[l],slot[r],resultSlot);
+                [parameterId] if (parameterId<0) { [] return 0; }
+                [parameterId] var inputId = parameterId;
+                [frame] if (frame>=0) {
+                    [identity,env,frame,parameterId] inputId = identity[env[frame+parameterId]];
+                    [inputId] if (inputId<33) { [] return 0; }
+                }
+                [pendingArms,pos,inputId] pendingArms[pos] = inputId;
             }
-            [pendingArms,pos,inputId] pendingArms[pos] = inputId;
             [pos] pos = pos+1;
         }
     }
-    [frame] if (frame>=0) {
-        [choiceTarget,identity,env,frame,resultSlot] choiceTarget[0] = identity[env[frame+resultSlot]];
+    [resultSlot] if (resultSlot<0) {
+        // If both survive, every pair was identical up to orientation.
+        // An imported choice always follows its inputs in symbolic order.
+        [second,first] if (second>first) {
+            [second] first = second;
+            [] pos = 0;
+            [pos,amount] while (pos<amount) {
+                [pendingArms,pos,pendingNodes] pendingArms[pos] = pendingNodes[pos];
+                [pos] pos = pos+1;
+            }
+        }
+        [choiceTarget,first] choiceTarget[0] = first;
     }
     [amount] return amount;
 }
@@ -646,9 +675,9 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [mode] if (mode==1) { [y] return y; }
     [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
 }
-unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
-    [steps] steps[0] = steps[0]+1;
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+    [chargeSteps,steps] var charged = chargeSteps(steps,1);
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
     [op,e] var k = op[e];
     [k] if (k=="num") { [constVal,val,e] return constVal(val[e]); }
@@ -712,7 +741,7 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
 // an independent arbitrary result, keeping the very same inputs and path
 // facts. Every path satisfying the postcondition must force equality.
 // A definition independent of result or a singleton range already does.
-unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,arbitrary,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
+unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,chargeSteps,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,arbitrary,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
     [multiResult,s,outLo,outHi,solution,f] if (multiResult[s] || outLo[s]==outHi[s] || solution[f]) { [] return 0; }
     [retSlot,arity,f,nodeCount] var idx = retSlot(arity[f],nodeCount[f]);
     [arbitrary,outLo,s,outHi] var other = arbitrary(outLo[s],outHi[s]);
@@ -763,8 +792,8 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
             [] var i = 1;
             [i,facts] while (i<=facts[0]) {
                 [equationFact,choiceKind,direction,i] if (equationFact(choiceKind[i],direction[i])) {
-                    [steps] steps[0] = steps[0]+17;
-                    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+                    [chargeSteps,steps] var charged = chargeSteps(steps,17);
+                    [charged] if (!charged) { [error] error("proof-budget"); }
                     [ratioStep,origin,i,diff] var scale = ratioStep(0,origin[i],origin[diff]);
                     [] var j = 0;
                     [j,scale] while (j<16 && !scale) {
@@ -788,10 +817,10 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
 // rows on THIS path. No witness or candidate table is in scope here.
 // a == b is the one-equation case. Otherwise require two independent
 // equations whose union has exactly two nonzero columns.
-unverified proc projectEquations(a,b,n) uses [steps,error,opaque,delta,equationColumn,axisRow,identity,top,origin,fitsCoefficient,exactSlope,witnessProduct,witnessDifference,witnessOffset,forcedInput,lo,hi,narrow] {
+unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,delta,equationColumn,axisRow,identity,top,origin,fitsCoefficient,exactSlope,witnessProduct,witnessDifference,witnessOffset,forcedInput,lo,hi,narrow] {
     [opaque,a,b] if (opaque[a] || opaque[b]) { [] return 0; }
-    [steps] steps[0] = steps[0]+33;
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [chargeSteps,steps] var charged = chargeSteps(steps,33);
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [] var used = 0;
     [] var x = 0;
     [] var y = 0;
@@ -1006,7 +1035,8 @@ unverified proc verify() uses [resultSides,extremeCount,pendingArms,commonExtrem
     [currentFn] currentFn[0] = 0;
     [] return 0;
 }
-unverified proc verifyOne(f,s) uses [activeWidth,wide,extent,witness,arity,low,lower,high,upper,split,parameter,cut,issue,fnLine,checkBox,intentLine,intentName] {
+unverified proc verifyOne(f,s) uses [proofStart,steps,activeWidth,wide,extent,witness,arity,low,lower,high,upper,split,parameter,cut,issue,fnLine,checkBox,intentLine,intentName] {
+    [proofStart,steps] proofStart[0] = steps[0];
     [activeWidth,wide,s] activeWidth[0] = wide[s];
     [witness] witness[0] = 0;
     [] var idx = -1;

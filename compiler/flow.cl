@@ -262,13 +262,13 @@ unverified proc maskWrite(d,e,site,relative,width) uses [op,child,val,literalOff
     [] return 0;
 }
 
-unverified proc storedCell(d,x,i,at,fallback) uses [regionFirst,regionLimit,regionPrior,outsideRegion,lo,hi,matchCell,snapshotCell,storeKey,storeValue,checked,refine,clone,priorStore,constVal,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [regionFirst,regionLimit,regionPrior,outsideRegion,lo,hi,matchCell,snapshotCell,storeKey,storeValue,checked,refine,clone,priorStore,constVal,chargeSteps,steps,error] {
     // A saved read may reach a masked region through newer concrete
     // stores. Only refine its old index if we reach such a region.
     [fallback] var revisit = fallback!=0;
     [i] while (i!=0 && i> -8192) {
-        [steps] steps[0] = steps[0]+1;
-        [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+        [chargeSteps,steps] var charged = chargeSteps(steps,1);
+        [charged] if (!charged) { [error] error("proof-budget"); }
         [i] if (i<0) {
             [revisit] if (revisit) {
                 [checked,refine,clone,x,at] x = checked(refine(clone(x),at),at);

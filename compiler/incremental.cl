@@ -10,7 +10,7 @@ buffer emitted[1];
 
 // Contract and proof records always move together. A caller depends only
 // on the contracts it actually imports, never on their internal proofs.
-unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showGraph,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof] {
+unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showGraph,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
     [fnName,f] var name = fnName[f];
     [capture] capture();
     [showContract,f,s] showContract(f,s,0);
@@ -36,10 +36,9 @@ unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,int
     [decision] if (decision<0) { [error] error("proof-budget"); }
     [decision] if (!decision) {
         [warn] warn("verify "); [warn,name] warn(name); [warn] warn("\n");
-        [steps] var before = steps[0];
         [verifyOne,f,s] verifyOne(f,s);
         [capture] capture();
-        [num,packProof,paths,f,before,steps] num(packProof(paths[f],before,steps[0]));
+        [num,packProof,paths,f,proofStart,steps] num(packProof(paths[f],proofStart[0],steps[0]));
         [finish] proof = finish();
     }
     [cachePut,name,proof] return cachePut(2,name,0,proof);
@@ -58,7 +57,9 @@ unverified proc bodyKey(f) uses [showView,spec,updateCount,capture,pureCount,num
             [quote,local,f,j] quote(local[f*64+j]);
             [spec,f,j] var p = spec[f]*8+j;
             [updateCount,p] if (updateCount[p]) { [put] put("!"); }
-            [showView,p] showView(p,1);
+            // Only the width affects the C layout. Index units remain
+            // in the contract and proof keys. Keep names in slot order.
+            [showView,p] showView(p,2);
             [j] j = j+1;
         }
         // Mode 2 omits proof-only clauses and keeps the array layout.

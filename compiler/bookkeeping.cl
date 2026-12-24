@@ -72,6 +72,19 @@ proc pushEffect implements PushEffect {
     [tail] return tail + 1;
 }
 
+// A rejected charge leaves the counter at its last valid value. Fresh
+// proof work, interpreter steps and restored proofs use the same bound.
+intent ChargeSteps(meter[1]: 0..1000000, cost: 0..1000000) -> 0..1 {
+    uses [RemainingSteps];
+    updates meter[0] = meter[0] + cost <= 1000000 ? meter[0] + cost : meter[0];
+    ensures result == (meter[0] + cost <= 1000000 ? 1 : 0);
+}
+proc chargeSteps implements ChargeSteps {
+    [withinBudget,meter,cost] var accepted = withinBudget(meter[0],cost);
+    [accepted,meter,cost] meter[0] = accepted == 1 ? meter[0] + cost : meter[0];
+    [accepted] return accepted;
+}
+
 // The radix exceeds the full step budget by one. A proof records only
 // its own cost, independent of the order of unrelated functions.
 intent PackProof(totalPaths: 1..1024, start: 0..1000000, end: 0..1000000) -> 1000001..1025001024 {

@@ -193,6 +193,20 @@ proc choiceInput implements ChoiceInput {
     [position] return position;
 }
 
+// A query compares symbolic rows, not parameter numbers. The same row
+// must occur in every equality. Zero rejects a missing endpoint, a
+// reserved path-fact row or an already eliminated candidate.
+intent ChoicePeer(left: 0..32767, right: 0..32767, anchor: 0..32767) -> 0..32767 {
+    uses [];
+    ensures result == (left >= 33 && right >= 33 && anchor == left ? right :
+        left >= 33 && right >= 33 && anchor == right ? left : 0);
+}
+proc choicePeer implements ChoicePeer {
+    [left,right] if (left < 33 || right < 33) { [] return 0; }
+    [anchor,left] if (anchor == left) { [right] return right; }
+    [anchor,right,left] return anchor == right ? left : 0;
+}
+
 // Both alternatives name existing input rows. A proof step may only
 // descend to one of them and always moves to an earlier row.
 intent ChoiceRow(current: 33..32767, left: 33..32767, right: 33..32767,

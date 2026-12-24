@@ -13,12 +13,14 @@ unverified proc readView(s,p) uses [wire,take,need,extent,natural,viewCells,erro
     [indexUnit,d,readUnit] indexUnit[d] = readUnit();
     [need] return need("]");
 }
-unverified proc showView(p,json) uses [extent,put,num,showUnit,indexUnit] {
+// Source (0) and contract JSON (1) retain units. The C body key (2)
+// needs only an array's width. Scalars have no suffix in any mode.
+unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
     [p] var d = 8192+p;
     [extent,d] if (extent[d]) {
-        [put,json] put(json ? ",[" : "[");
+        [put,mode] put(mode ? ",[" : "[");
         [num,extent,d] num(extent[d]);
-        [showUnit,indexUnit,d,json] showUnit(indexUnit[d],json);
+        [mode] if (mode!=2) { [showUnit,indexUnit,d,mode] showUnit(indexUnit[d],mode); }
         [put] put("]");
     }
     [] return 0;
@@ -174,11 +176,11 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
     [top,savedTop] top[0] = savedTop;
     [match] return match;
 }
-unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,steps,error,readOwner,readIndex,checked,refine,clone,readValue,arbitrary,varLo,varHi,interval] {
+unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,clone,readValue,arbitrary,varLo,varHi,interval] {
     [] var j = 0;
     [j,readCount] while (j<readCount[0]) {
-        [steps] steps[0] = steps[0]+1;
-        [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+        [chargeSteps,steps] var charged = chargeSteps(steps,1);
+        [charged] if (!charged) { [error] error("proof-budget"); }
         [sameSnapshot,readOwner,j,d,readHead,head] if (sameSnapshot(readOwner[j],readHead[j],d,head)) {
             [matchCell,x,readIndex,j,at] if (matchCell(x,readIndex[j],at)==1) {
                 [checked,refine,clone,readValue,j,at] return checked(refine(clone(readValue[j]),at),at);

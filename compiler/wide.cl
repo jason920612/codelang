@@ -58,7 +58,7 @@ buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
 buffer orderForward[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 0; }
     [equalityOnly] if (!equalityOnly) {
         [hi,a,lo,b] if (hi[a]<lo[b]) { [] return -1; }
@@ -83,8 +83,8 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
             [head,orderQueue,root] var from = head ? orderQueue[head] : root;
             [head,orderSide] var prefix = head ? orderSide[head] : 0;
             [head,reverse] if (head || reverse) {
-                [steps,orderCount] steps[0] = steps[0]+orderCount[0];
-                [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+                [chargeSteps,steps,orderCount] var charged = chargeSteps(steps,orderCount[0]);
+                [charged] if (!charged) { [error] error("proof-budget"); }
             }
             [orderCount] var j = orderCount[0];
             [j] while (j) {
@@ -157,7 +157,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -170,8 +170,8 @@ unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,e
         [formRow,b] var rightForm = formRow[b];
         [formKind,leftForm] var operation = formKind[leftForm];
         [operation,formKind,rightForm] if ((operation=="+" || operation=="-" || operation=="*") && operation==formKind[rightForm]) {
-            [steps] steps[0] = steps[0]+1;
-            [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+            [chargeSteps,steps] var charged = chargeSteps(steps,1);
+            [charged] if (!charged) { [error] error("proof-budget"); }
             [decideRelation,k,orderSign,lo,a,hi,b] var prior = decideRelation(k,orderSign(lo[a],hi[b]),orderSign(hi[a],lo[b]));
             [prior] if (prior!=2) { [prior] return prior; }
             [orderAnswer,k,knownOrder,a,b] var established = orderAnswer(k,knownOrder(a,b,0));
@@ -294,14 +294,14 @@ buffer termValue[64];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
+unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,proofStart,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
     [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
     [opaque,a,b] var linear = !opaque[a] && !opaque[b];
     // When every coefficient agrees the difference is constant.
     [linear,a,b,sameIndex,opaque,delta] if (linear && sameIndex(
         0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
-    [probeLimit,termCount,steps,orderCount] if (!probeLimit(termCount[1],steps[0],orderCount[2])) { [] return 0; }
+    [probeLimit,termCount,proofStart,steps,orderCount] if (!probeLimit(termCount[1],proofStart[0],steps[0],orderCount[2])) { [] return 0; }
     [steps] var before = steps[0];
     [knownOrder,a,b] var side = knownOrder(a,b,1);
     [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
@@ -357,7 +357,7 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
 // names its original row. Intersect their bounds once, before replaying
 // the order edges. Keep the initial affine coordinates untouched: a guard
 // can narrow a parameter but cannot change its origin or coefficients.
-unverified proc propagateEntry(n,at) uses [orderCount,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
+unverified proc propagateEntry(n,at) uses [orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
     [n] if (!n) { [] return 0; }
     [] var i = 1;
     [] var edgesLeft = 0;
@@ -377,8 +377,8 @@ unverified proc propagateEntry(n,at) uses [orderCount,steps,error,orderLeft,orde
     }
     // The affine residuals depend on coefficients, never on mutable bounds.
     // Project them once. Only the order constraints can change afterwards.
-    [steps,edgesLeft,orderCount] steps[0] = steps[0]+2*edgesLeft*orderCount[0];
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [chargeSteps,steps,edgesLeft,orderCount] var charged = chargeSteps(steps,2*edgesLeft*orderCount[0]);
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [] i = 1;
     [i,orderCount] while (i<=orderCount[0]) {
         [orderLeft,i] if (orderLeft[i]) {
@@ -393,8 +393,8 @@ unverified proc propagateEntry(n,at) uses [orderCount,steps,error,orderLeft,orde
     [] var backwards = 1;
     [edgesLeft,changed] while (edgesLeft && changed) {
         [edgesLeft] edgesLeft = edgesLeft-1;
-        [steps,orderCount] steps[0] = steps[0]+2*orderCount[0];
-        [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+        [chargeSteps,steps,orderCount] var sweepCharged = chargeSteps(steps,2*orderCount[0]);
+        [sweepCharged] if (!sweepCharged) { [error] error("proof-budget"); }
         [] changed = 0;
         [orderCount] i = orderCount[0];
         [i] while (i) {

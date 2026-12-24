@@ -177,7 +177,7 @@ unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLi
 }
 
 buffer parentEdge[65536];
-unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,enterNode,parentEdge,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
+unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,enterNode,parentEdge,chargeSteps,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
     [] var j = 1;
     [j,pureCount] while (j<=pureCount[0]) {
         [body,j] if (body[j]) { [planFlow,body,j] planFlow(body[j],0); }
@@ -191,8 +191,8 @@ unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,e
     [e] while (e) {
         [completeNode] if (!completeNode) {
             [resumeAt] if (!resumeAt) {
-                [steps] steps[0] = steps[0]+1;
-                [steps] if (steps[0]>1000000) { [error] error("runtime-budget"); }
+                [chargeSteps,steps] var charged = chargeSteps(steps,1);
+                [charged] if (!charged) { [error] error("runtime-budget"); }
             }
             [op,e] var k = op[e];
             [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;

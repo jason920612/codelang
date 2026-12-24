@@ -185,9 +185,17 @@ reject("${broken}" "update-value ids")
 string(REPLACE "[secondRows,b] secondRows[0] = b;"
                "[secondRows,a] secondRows[0] = a;" broken "${original}")
 reject("${broken}" "update-value secondRows")
-string(REPLACE "consumed > 981376"
-               "consumed > 981377" broken "${original}")
+string(REPLACE "consumed - start > 981376"
+               "consumed - start > 981377" broken "${original}")
 reject("${broken}" "proof-required.*ProbeLimit")
+string(REPLACE "consumed - start > 981376"
+               "consumed > 981376" broken "${original}")
+reject("${broken}" "proof-required.*ProbeLimit")
+string(REPLACE "anchor == right ? left : 0;" "anchor == right ? left : right;" broken "${original}")
+reject("${broken}" "postcondition|proof-required.*ChoicePeer")
+string(REPLACE "accepted == 1 ? meter[0] + cost : meter[0];"
+               "accepted == 1 ? meter[0] + cost : 0;" broken "${original}")
+reject("${broken}" "update-value meter")
 string(REPLACE "[used,work,premises] used[0] = used[0] + work + 1 + premises;"
                "[used,work,premises] used[0] = used[0] + work + 0 + premises;" broken "${original}")
 reject("${broken}" "update-value used")

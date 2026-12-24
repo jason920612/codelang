@@ -39,9 +39,9 @@ unverified proc sampleCell(e) uses [argumentSlot,claimCell,target,slot,env,viewA
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
-    [steps] steps[0] = steps[0]+1;
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+    [chargeSteps,steps] var charged = chargeSteps(steps,1);
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
     [k] if (k=="call" || k=="text") { [error] error("contract"); }
     [] var resumeAt = 0;
@@ -124,9 +124,9 @@ unverified proc entryValue(i,n) uses [origin,axisRow,delta,axisOffset] {
 // k = +1 or -1 keeps the single-coordinate sum/difference shortcut.
 // If neither eliminates enough terms, k = 0 keeps both original rows.
 // All offsets refer to the same lower corner, even for negative inputs.
-unverified proc pinEquations(a,b,k,n) uses [steps,error,origin,delta,axisMin,axisMax,axisRow,axisOffset,witnessProduct,witnessDifference,witnessOffset,pinCoordinate] {
-    [steps,n] steps[0] = steps[0]+n+1;
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+unverified proc pinEquations(a,b,k,n) uses [chargeSteps,steps,error,origin,delta,axisMin,axisMax,axisRow,axisOffset,witnessProduct,witnessDifference,witnessOffset,pinCoordinate] {
+    [chargeSteps,steps,n] var charged = chargeSteps(steps,n+1);
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [origin,a,k,b] var u = origin[a]+k*origin[b];
     [origin,b] var v = origin[b];
     [] var x = -1;
@@ -195,7 +195,7 @@ unverified proc pinEquations(a,b,k,n) uses [steps,error,origin,delta,axisMin,axi
 // This only proposes another witness, never a premise for the body.
 buffer excluded[121];
 buffer projected[16];
-unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
+unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,chargeSteps,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
     [] var changed = 0;
     [] var j = 0;
     [j,n] while (j<n) {
@@ -208,8 +208,8 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
             [linked] linked = linked-1;
         }
         [width,axisMin,j,axisMax] if (width && axisMin[j]<axisMax[j]) {
-            [steps,n] steps[0] = steps[0]+n*(n+n+1)+121;
-            [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+            [chargeSteps,steps,n] var charged = chargeSteps(steps,n*(n+n+1)+121);
+            [charged] if (!charged) { [error] error("proof-budget"); }
             [] var a = 0;
             [a,n] while (a<n) {
                 [axisKey,a] var indexRow = axisKey[a];
@@ -257,7 +257,7 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -298,8 +298,8 @@ unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axi
         }
         [a] a = a+1;
     }
-    [steps,facts,n] steps[0] = steps[0]+facts[0]*(4*n+1);
-    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [chargeSteps,steps,facts,n] var charged = chargeSteps(steps,facts[0]*(4*n+1));
+    [charged] if (!charged) { [error] error("proof-budget"); }
     [] var i = 1;
     [i,facts] while (i<=facts[0]) {
         [affineFact,choiceKind,i] if (affineFact(choiceKind[i])) {

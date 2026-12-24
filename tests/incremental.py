@@ -40,6 +40,62 @@ def verify_store_protocol(work):
     assert set(work.iterdir()) == {exe, path}
 
 
+def verify_choice_order(work):
+    src, cache = work / "order.cl", work / "order.clcache"
+    flags = ["--incremental", cache]
+    check = [CLC, "check", src]
+    emit = [CLC, "emit-c", src, "goal"]
+    contract = """intent Choice(x:0..10, y:0..10) -> 0..10 {
+    uses []; allows result == x || result == y;
+}
+fn choose implements Choice { return [x,y] = x > y ? x : y; }
+intent Goal(x:0..10, y:0..10) -> 1..1 { uses [Choice]; ensures result == 1; }
+"""
+
+    def one_path():
+        out, log = execute(*check, *flags)
+        assert out == execute(*check)[0] and b"goal implements Goal (1 symbolic path)" in out, (out, log)
+
+    def reject(text, reason):
+        stable = cache.read_bytes()
+        src.write_text(text)
+        for options in (flags, []):
+            out, log = execute(*check, *options, ok=False)
+            assert not out and reason in log and cache.read_bytes() == stable, log
+
+    # Moving a below its users leaves the proof graph unchanged. Guessing
+    # the common operand from slot order used to exhaust the path budget.
+    names = [f"t{i}" for i in range(9)]
+    a = "let a [x] = x;\n"
+    choices = "".join(f"let {t} [choose,a,y] = choose(a,y);\n" for t in names)
+    penalties = " + ".join(f"(({t} == a || {t} == y) ? 0 : 1)" for t in names)
+    body = contract + "fn goal implements Goal {\n"
+    result = f"return [a,y,{','.join(names)}] = 1 + {penalties};\n}}"
+    src.write_text(body + a + choices + result)
+    first, _ = execute(*emit, *flags)
+    one_path()
+    moved = body + choices + a + result
+    src.write_text(moved)
+    code, log = execute(*emit, *flags)
+    assert "verified=0 proof_hits=2 emitted=1 code_hits=1" in log and "emit goal" in log, log
+    one_path()
+    assert first != code == execute(*emit)[0]
+    reject(moved.replace("t0 == y", "t0 == a"), "output-range goal")
+
+    # The last three locals occupy slots 61..63. A saved copy is the
+    # same symbolic choice only until its binding changes.
+    locals_ = "".join(f"[] var pad{i} = 0;\n" for i in range(59))
+    late = contract + "proc goal implements Goal {\n" + locals_ + """[choose,x,y] var selected = choose(x,y);
+    [selected] var saved = selected;
+    [y] var other = y;
+    [x,selected,saved,other] assert x == selected || saved == other;
+    [] return 1;
+}"""
+    src.write_text(late)
+    one_path()
+    reject(late.replace("[x,selected", "[x] saved = x; [x,selected"), "assertion")
+
+
 def verify_cache(work):
     source = work / "program.cl"
     cache = work / "latest.clcache"
@@ -208,15 +264,22 @@ proc keep implements Keep {
     emit(views, [], [], "relay")
     emit(views.replace("[4 @Slot]", "[5 @Slot]"), symbols, symbols, "relay")
 
+    # Equal-width parameters still bind a named reference to different C slots.
+    for params, expected in (("x:0..9,y:0..9", b"3"), ("y:0..9,x:0..9", b"7")):
+        pair = f"""intent Select({params}) -> 0..9 {{ uses []; ensures result == x; }}
+fn select implements Select {{ return [x] = x; }}"""
+        emit(pair, ["select"], ["select"], "select")
+        assert execute(CLC, "run", source, "select", "3", "7")[0].strip() == expected
+
     # Only the entry guard changes in C. The direct caller must prove it
     # again from the cell it wrote, while its own public contract is stable.
-    guarded = """intent Fetch(a[2]: 0..9, i: 0..2) -> 0..9 {
+    guarded = """intent Fetch(a[2 @Slot]: 0..9, i: 0..2 @Slot) -> 0..9 {
     uses []; requires i < 2 && a[i] <= 9; ensures result == a[i];
 }
 fn fetch implements Fetch { return [a,i] = a[i]; }
 intent Load() -> 5..5 { uses [Fetch]; ensures result == 5; }
 proc load implements Load {
-    [] var data[2]: 0..9 = 0;
+    [] var data[2 @Slot]: 0..9 = 0;
     [data] data[1] = 5;
     [fetch,data] return fetch(data,1);
 }
@@ -231,6 +294,9 @@ fn wrap implements Wrap { return [load] = load(); }"""
     out, log = execute(CLC, "emit-c", source, "fetch", "--incremental", cache, ok=False)
     assert not out and "precondition" in log and cache.read_bytes() == before, log
     assert "cache=unchanged" in emit(tightened, [], [], "fetch")
+    # Renaming the index unit affects Fetch and its direct caller only.
+    # The local array and the parameter keep their original C layout.
+    emit(tightened.replace("@Slot", "@Cell"), ["fetch", "load"], [], "fetch")
 
     # Moving the write changes relay's C signature even though its body
     # and both array lengths stay identical.
@@ -665,8 +731,10 @@ proc congruent implements Congruent {
 
 
 def verify_native(work):
+    work = work.absolute()
     src, out = work / "source.cl", work / "demo.exe"
-    args = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, src]
+    args = [sys.executable, ROOT / "tools/build.py", "--clc", Path(shutil.which(CLC) or CLC).absolute(),
+            "--cc", Path(shutil.which(GCC) or GCC).absolute(), src]
     def build(text, entry="checkout", ok=True):
         src.write_text(text, encoding="utf-8")
         return execute(*args, entry, "-o", out, ok=ok)[1]
@@ -803,9 +871,19 @@ unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
         assert {p.name for p in work.iterdir()} == {"source.cl","demo.exe","demo.exe.clcache","demo.exe.clpack"}
     out.unlink()
     assert "native compiled=0 reused=4 linked=1" in build(text, "main")
+    expected = execute(out)[0]
     pack = work / "demo.exe.clpack"
     pack.write_bytes(pack.read_bytes()[:-8])
-    assert "native compiled=4 reused=0 linked=1" in build(text, "main")
+    # Recompile every unit from a directory containing an unrelated runtime.
+    # Returning to the original directory must reuse the same correct program.
+    shadow = work / "cl_runtime.h"
+    shadow.write_text("#error unexpected runtime from working directory\n", encoding="ascii")
+    cold = subprocess.run([*args, "main", "-o", out], cwd=work, capture_output=True, timeout=30)
+    assert cold.returncode == 0 and b"native compiled=4 reused=0 linked=1" in cold.stderr, cold.stderr
+    assert execute(out)[0] == expected
+    shadow.unlink()
+    assert "native compiled=0 reused=4 linked=0" in build(text, "main")
+    assert execute(out)[0] == expected
     assert len(list(work.iterdir())) == 4
 
 
@@ -1197,6 +1275,54 @@ def verify_large_output(work):
     assert cache.read_bytes() == before and set(work.iterdir()) == {src, cache, lock}
 
 
+def verify_step_budget(work):
+    src, cache = work / "steps.cl", work / "steps.clcache"
+    args = [CLC, "check", src, "--strict"]
+    warm = [*args, "--incremental", cache]
+
+    def pad(index, width):
+        params = ", ".join(f"x{i}: 0..1" for i in range(width))
+        names = ",".join(f"x{i}" for i in range(width))
+        value = " + ".join(f"(x{i} == 0 ? 0 : 0)" for i in range(width))
+        return (f"intent Pad{index}({params}) -> 0..0 {{ uses []; ensures result == 0; }}\n"
+                f"fn pad{index} implements Pad{index} {{ return [{names}] = {value}; }}\n")
+
+    # 49 * 19,968 + 3,392 = 981,824 steps. The final inequality leaves
+    # less than the worst case for a search, but enough for this proof.
+    padding = "".join(pad(i, 8) for i in range(49)) + pad(49, 6)
+    goal = """intent Goal(x: 0..100, y: 0..100) -> 0..0 {
+    uses []; requires x == y; ensures result == 0;
+}
+proc goal implements Goal {
+    [x,y] assert (x+1) % 7 == (y+1) % 7;
+    [] return 0;
+}
+"""
+    src.write_text(goal + padding)
+    assert "verified=51 proof_hits=0" in execute(*warm)[1]
+    before = cache.read_bytes()
+    src.write_text(padding + goal)
+    out, log = execute(*warm)
+    assert "verified=0 proof_hits=51" in log and "cache=unchanged" in log, log
+    assert out == execute(*args)[0] and cache.read_bytes() == before
+
+    # Recompute the last proof after earlier hits. Its cost is local.
+    src.write_text(padding + goal.replace("+1", "+2"))
+    out, log = execute(*warm)
+    assert "verified=1 proof_hits=50" in log and "verify goal" in log, log
+    assert out == execute(*args)[0]
+    before = cache.read_bytes()
+
+    # A single new proof at the start pushes a later hit over budget.
+    # The same sum must fail during fresh verification as well.
+    src.write_text(pad(50, 8) + src.read_text())
+    for command in (warm, args):
+        out, log = execute(*command, ok=False)
+        assert not out and "proof-budget" in log and cache.read_bytes() == before, log
+        if command is warm:
+            assert [s for s in log.splitlines() if s.startswith("verify ")] == ["verify pad50"], log
+
+
 def verify_capacity(work):
     # The last hit can restore all 1,024 paths and exactly one million
     # steps. A changed import discards even an unaffordable old proof.
@@ -1298,9 +1424,10 @@ unverified proc main() uses [data] { [data] return data[0]; }
         assert stable == {p: p.read_bytes() for p in work.iterdir()}
 
 
-for check in (verify_store_protocol, verify_cache, verify_module_reuse, verify_choice_reuse, verify_entry_witness, verify_path_replay,
+for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
+              verify_entry_witness, verify_path_replay,
               verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
-              verify_effects, verify_capacity, verify_large_output):
+              verify_effects, verify_step_budget, verify_capacity, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
         check(Path(directory))
