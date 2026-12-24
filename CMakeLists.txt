@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.43.0 LANGUAGES C)
+project(codelang VERSION 1.44.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -12,7 +12,7 @@ compiler_sources("${COMPILER_SOURCE}" COMPILER_MEMBERS)
 set(CORE src/diagnostic.c src/parse.c src/resolve.c src/proof.c src/emit.c)
 set(NATIVE_RECORD "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/native.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${NATIVE_RECORD}" tools/audit_native.py tools/prove_runtime.py tools/prove_intern.py
+  "${NATIVE_RECORD}" tools/audit_native.py tools/prove_runtime.py tools/prove_intern.py tools/prove_products.py
   tools/prove_stream.py tools/prove_capture.py tools/prove_strings.py tools/prove_capture_cache.py
   tools/prove_cache_file.py tools/prove_cache_rows.py tools/prove_cache_commit.py)
 file(READ "${NATIVE_RECORD}" native_graph)
@@ -67,7 +67,7 @@ function(compiler_generation target previous source)
   if(AUDIT_NATIVE AND target STREQUAL "clc-first")
     # Check dispatch and frame accesses once per compiler before GCC.
     set(dispatch_check COMMAND ${AUDIT_NATIVE} --compiler "${producer}")
-    set(dispatch_inputs tools/audit_native.py tools/prove_runtime.py)
+    set(dispatch_inputs tools/audit_native.py tools/prove_runtime.py tools/prove_products.py)
   endif()
   if(WIN32 AND CL_INCREMENTAL AND previous STREQUAL "clc-host")
     set(snapshot "${CMAKE_CURRENT_BINARY_DIR}/compiler.clcache")

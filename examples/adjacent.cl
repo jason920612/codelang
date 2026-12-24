@@ -6,5 +6,4 @@ intent AdjacentProduct(x: -46340..46340) -> 0..2147441940 {
 
 fn adjacentProduct implements AdjacentProduct {
     return [x] = x * (x - 1);
-    proof { split x at 1; }
 }

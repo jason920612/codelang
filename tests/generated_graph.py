@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_dispatch_tables,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
-                          check_equation_projection, check_frame_access, check_step_meter, check_term_evidence,
+                          check_equation_projection, check_frame_access, check_product_evidence, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           refs, value_comparison)
 import translation
@@ -1589,6 +1589,7 @@ def check(source, graph, effects):
     check_expression_storage(graph["procedures"], buffers)
     check_value_arguments(graph["procedures"])
     check_term_evidence(graph["procedures"])
+    check_product_evidence(graph["procedures"], graph["functions"])
     check_edge_index(graph["procedures"])
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
@@ -1809,6 +1810,28 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
+        for name, needle, replacement in [
+            ("hull", ["call", "min", "c", "d"], ["call", "min", "c", "b"]),
+            ("hasBound", ["call", "knownOrder", "a", ["at", "termValue", "i"], 0],
+             ["call", "knownOrder", "b", ["at", "termValue", "i"], 0]),
+            ("productEnd", ["==", "side", "covered"], ["!=", "side", "covered"]),
+            ("productEnd", ["call", "productFits", "x", "y"], ["call", "productFits", "x", "x"]),
+            ("multiply", ["!", ["at", "opaque", "b"]], ["!", ["at", "opaque", "a"]]),
+            ("multiply", ["call", "productSpan", ["at", "origin", "a"], ["at", "origin", "b"], "covered"],
+             ["call", "productSpan", ["at", "lo", "a"], ["at", "lo", "b"], "covered"]),
+            ("multiply", ["<", "bound", 0], [">", "bound", 0]),
+            ("multiply", [[], "set", "covered", -1], [[], "set", "covered", 1]),
+            ("multiply", ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "lo", "b"], "at", "covered"],
+             ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "hi", "b"], "at", "covered"]),
+            ("multiply", ["slice", "hi", "v", 1], ["slice", "hi", "a", 1]),
+            ("multiply", ["call", "scaleLimit", "k", ["at", "origin", "a"]],
+             ["call", "scaleLimit", "k", ["at", "origin", "b"]]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
+        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("productClip", "updates")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")
         for name, needle, replacement in [
             ("traceBindings", ["call", "traceParameterCell", "f", "j", ["at", "arity", "f"]],
              ["call", "traceParameterCell", "f", 0, ["at", "arity", "f"]]),

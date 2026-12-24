@@ -665,6 +665,58 @@ proc drain implements Drain {{
     invoke(clc, "check", src, error="loop-decreases")
 
 
+def check_correlated_products():
+    src, graph = work / "product.cl", work / "product.json"
+
+    def check(inputs, a, b, lo, hi, *, deps="x", width="", error=None):
+        src.write_text(f"""intent Product{width}({inputs}) -> {lo}..{hi} {{
+    uses []; ensures result == ({b}) * ({a});
+}}
+fn product implements Product {{ return [{deps}] = ({a}) * ({b}); }}
+""")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # Compute the exact range independently. The contract reverses the factors.
+    axes = "x: -2..2, y: -2..2"
+    for slope, shift in ((1, -5), (1, 4), (-1, -4), (-1, 5)):
+        a = "2*x+y"
+        b = f"{shift}+y+x*2" if slope == 1 else f"{shift}-y-x*2"
+        values = [t * (shift + slope*t) for t in range(-6, 7)]  # every attainable 2*x+y
+        lo, hi = min(values), max(values)
+        check(axes, a, b, lo, hi, deps="x,y")
+        check(axes, a, b, lo + (slope == 1), hi - (slope == -1),
+              deps="x,y", error="output-range")
+
+    # Neither equal intervals nor matching just one coefficient is sufficient.
+    check("x: 0..5, y: 0..5", "x", "5-y", 0, 6, deps="x,y", error="output-range")
+    check("x: -5..5, y: -5..5", "x%3", "y%3", 0, 4, deps="x,y", error="output-range")
+    for lo, hi in ((0, 4), (-4, 0)):
+        check(axes, "x+y", "x-y", lo, hi, deps="x,y", error="output-range")
+    check("x: 0..1", "(x+2147483647)-2147483647", "1-x", 0, 0, error="overflow")
+
+    # At the i64 threshold the next integer overflows even at a real midpoint.
+    for limit in (6_074_000_999, 6_074_001_000):
+        peak = limit**2 // 4
+        inputs = f"x: 0..{limit}"
+        error = "overflow" if peak >= 2**63 else None
+        check(inputs, "x", f"{limit}-x", 0, min(peak, 2**63-1), width="<i64>", error=error)
+        check(inputs, f"x-{limit}", "x", max(-peak, -2**63), 0, width="<i64>", error=error)
+    # A safe upper bound does not excuse underflow at the other end.
+    check("x: -3037000500..0", "x", "1-x", -2**63, 0, width="<i64>", error="overflow")
+
+    limit = 6_000_000_000
+    check(f"x: 0..{limit}", "x", f"{limit}-x", 0, limit**2 // 4, width="<i64>")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    (work / "product.c").write_bytes(invoke(clc, "emit-c", graph, "product", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "product.c", "/Feproduct.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "product.c", "-o", "product.exe")
+    for x in (0, limit // 2 - 1, limit // 2, limit):
+        answer = int(invoke(clc, "run", src, "product", str(x), "--strict"))
+        assert answer == int(invoke(work / "product.exe", str(x))) == x * (limit - x)
+
+
 def check_order_reductions():
     src, graph = work / "scaled.cl", work / "scaled.json"
     scaled = (root / "examples/scaled_order.cl").read_text(encoding="utf-8")
@@ -3515,6 +3567,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_exact_equations()
     check_multiples()
     check_i64()
+    check_correlated_products()
     check_division_forms()
     check_order()
     check_order_reductions()

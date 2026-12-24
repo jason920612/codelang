@@ -157,6 +157,7 @@ TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "trac
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
+PRODUCT_PROCEDURES = ("multiply", "productEnd", "hull", "hasBound")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
 ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
@@ -1432,6 +1433,102 @@ def check_trace_storage(procedures, functions):
         require([args[-2:] for args in calls(owner, "traceEmit")] == roots, owner + ": incorrect site expression")
 
 
+def check_product_evidence(procedures, functions):
+    """Bind the integer certificate to checked contracts and their concrete operands."""
+    from prove_runtime import MIN, MAX, require
+    from prove_products import LIMIT, PEAK, prove_products
+    prove_products()
+    specs = {f["fn"]: f for f in functions}
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in PRODUCT_PROCEDURES}
+    require(bodies.keys() == set(PRODUCT_PROCEDURES), "missing product procedure")
+
+    def contract(name, inputs, output, answer, pre=None, updates=None):
+        f = specs.get(name)
+        require(f and f.get("unverified") is False and f["inputs"] == inputs and f["output"] == output
+                and f.get("requires") == pre and f.get("updates") == updates and f.get("ensures") == ["==", "result", answer],
+                name + ": incorrect product contract")
+
+    def magnitude(op):
+        x = [op, "first", "second"]
+        return ["?:", ["<", x, 0], ["-", x], x]
+
+    def clip(name, op, edge):
+        current = at(name)
+        applicable = ["&&", [op, "side", 0], [">=", "bound", 0]]
+        return [name, 0, ["?:", ["&&", applicable, [op, current, edge]], edge, current]]
+
+    axis = [str(-(1 << 54)), str(1 << 54)]
+    span = [0, str(1 << 55)]
+    direction, peak = ["side", [-1, 1]], [-1, str(PEAK)]
+    full = [str(MIN), str(MAX)]
+    contract("productSpan", [["first", axis], ["second", axis], direction], span,
+             ["?:", ["<", "side", 0], magnitude("-"), magnitude("+")], ["!=", "side", 0])
+    contract("productPeak", [["m", span]], peak,
+             ["?:", [">", "m", LIMIT], -1, ["*", ["/", "m", 2], ["/", ["+", "m", 1], 2]]])
+    contract("productClip", [["lowerCell", full, [1]], ["upperCell", full, [1]], direction, ["bound", peak]],
+             [0, 0], 0, updates=[clip("lowerCell", "<", ["-", "bound"]), clip("upperCell", ">", "bound")])
+
+    def stop(condition, value):
+        return ["if", condition, [["return", value]], []]
+
+    def end(op):
+        return call(op, call(op, "a", "b"), call(op, "c", "d"))
+
+    require(bodies["hull"] == [["return", call("interval", end("min"), end("max"))]],
+            "hull: missing product corner")
+    require(bodies["hasBound"] == [
+        ["var", "i", at("termCount")],
+        ["while", "i", [["set", "i", ["-", "i", 1]], ["var", "t", at("termA", "i")],
+            ["if", ["&&", ["&&", ["&&", ["==", at("termOp", "i"), "opName"],
+                                  ["==", at("lo", "t"), "limit"]], ["==", at("hi", "t"), "limit"]],
+                    value_comparison(at("termB", "i"), "b")],
+             [["var", "cmp", call("knownOrder", "a", at("termValue", "i"), 0)],
+              stop(["||", ["||", ["==", "cmp", 0], ["==", "cmp", ["-", "side"]]],
+                    ["==", "cmp", ["*", -2, "side"]]], 1)], []]]], ["return", 0]],
+            "hasBound: incorrect overflow premise")
+    guard = []
+    for action, a, b in (("var", "a", "b"), ("set", "b", "a")):
+        guard.extend([[action, "sense", call("productSense", at("lo", b), at("hi", b), "side")],
+                      stop(["&&", "sense", call("hasBound", a, b, ["text", "/"], "limit", "sense")], "limit")])
+    require(bodies["productEnd"] == [
+        stop(call("productFits", "x", "y"), ["*", "x", "y"]),
+        ["var", "side", ["*", call("sign", "x"), call("sign", "y")]],
+        ["var", "limit", ["?:", [">", "side", 0], str(MAX), str(MIN)]],
+        stop(["==", "side", "covered"], "limit"), *guard,
+        ["return", call("issue", "at", ["text", "overflow"], ["text", "i64 multiplication"])]],
+        "productEnd: wrong overflow direction")
+
+    terms = [["slice", "delta", ["*", row, 16], 16] for row in ("a", "b")]
+    left, right = at("opaque", "a"), at("opaque", "b")
+    variable = ["!=", "k", at("hi", "b")]
+    pair = ["&&", ["&&", ["&&", variable, ["!=", at("lo", "a"), at("hi", "a")]], ["!", left]], ["!", right]]
+    corners = [call("productEnd", "a", "b", at(x, "a"), at(y, "b"), "at", "covered")
+               for x in ("lo", "hi") for y in ("lo", "hi")]
+    source, target = [at("delta", ["+", ["*", row, 16], "j"]) for row in ("a", "v")]
+    advance = ["set", "j", ["+", "j", 1]]
+    require(bodies["multiply"] == [
+        ["if", ["==", at("lo", "a"), at("hi", "a")],
+         [["var", "swap", "a"], ["set", "a", "b"], ["set", "b", "swap"]], []],
+        ["var", "k", at("lo", "b")], stop(["&&", ["==", "k", 1], ["==", at("hi", "b"), 1]], "a"),
+        ["var", "covered", 0], ["var", "bound", -1],
+        ["if", pair, [
+            ["if", call("sameIndex", 0, left, right, 0, 0, *terms), [["set", "covered", -1]],
+             [["if", call("zeroMultiple", -1, 0, 0, *terms), [["set", "covered", 1]], []]]],
+            ["if", "covered", [
+                ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))],
+                ["if", ["<", "bound", 0], [["set", "covered", 0]], []]], []]], []],
+        ["var", "v", call("hull", *corners)],
+        ["if", "covered", [["do", call("productClip", cell("lo", "v"), cell("hi", "v"), "covered", "bound")]], []],
+        ["set", at("lo", "v"), call("productFloor", at("lo", "v"), value_comparison("a", "b"))],
+        stop(["||", ["||", variable, left], right], "v"),
+        ["var", "cap", call("scaleLimit", "k", at("origin", "a"))], stop(["<", "cap", 0], "v"),
+        ["var", "j", 0], ["while", ["<", "j", 16], [stop([">", call("abs", source), "cap"], "v"), advance]],
+        ["set", at("opaque", "v"), 0], ["set", at("origin", "v"), ["*", at("origin", "a"), "k"]],
+        ["set", "j", 0], ["while", ["<", "j", 16], [["set", target, ["*", source, "k"]], advance]],
+        ["return", call("refine", "v", "at")]],
+        "multiply: incorrect product evidence")
+
+
 def check_term_evidence(procedures):
     """Check the evidence passed from unverified traversal to the term rules."""
     from prove_runtime import require
@@ -2005,6 +2102,7 @@ def audit_compiler(clc):
         check_argument_layout(procedures)
         check_contract_import(procedures)
         check_trace_storage(procedures, parsed["functions"])
+        check_product_evidence(procedures, parsed["functions"])
         check_value_arguments(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)
@@ -2015,7 +2113,7 @@ def audit_compiler(clc):
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
-          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections, "
+          "symbolic comparisons, arithmetic terms, product bounds, dependency lists, entry witnesses, equation projections, "
           "expression construction, write histories and step charges.")
 
 

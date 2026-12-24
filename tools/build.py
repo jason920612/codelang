@@ -74,7 +74,8 @@ def partition(code, dispatch=None):
     if dispatch is not None:
         audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
-                   *audit_native.TERM_PROCEDURES, *audit_native.VALUE_PAIRS, *audit_native.EDGE_PROCEDURES,
+                   *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
+                   *audit_native.VALUE_PAIRS, *audit_native.EDGE_PROCEDURES,
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES,
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
                    *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
@@ -115,6 +116,20 @@ def unpack(path):
             return manifest, objects
     except (OSError, zipfile.BadZipFile, ValueError, KeyError, RuntimeError):
         return {}, {}
+
+
+def save_pack(tmp, pack, state, units, objects):
+    """Publish the checked manifest and its corresponding objects together."""
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("manifest", json.dumps(state))
+        for name in units:
+            z.writestr(name, objects[name])
+    if payload.tell() > LIMIT:
+        print("native cache over 8 MiB, skipping save", file=sys.stderr)
+        return
+    (tmp / "objects").write_bytes(payload.getvalue())
+    os.replace(tmp / "objects", pack)
 
 
 def staging_directory(parent):
@@ -206,7 +221,7 @@ def run(args):
     # was started through a launcher symlink in another directory.
     inputs = {args.source.resolve(), clc.resolve(), cc_file, Path(sys.executable),
               Path(__file__), Path(audit_native.__file__), audit_native.RECORD,
-              TOOLS / "prove_runtime.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
+              TOOLS / "prove_runtime.py", TOOLS / "prove_products.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
               TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
               TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
               TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py"}
@@ -252,6 +267,8 @@ def run(args):
             # New readers or writers of flowMemory change the effect lock
             # even if none of the known frame procedures was edited.
             dispatch["effects"] = digest(effects.read_bytes())
+            dispatch["contracts"] = digest(contract.read_bytes())
+            dispatch["products"] = digest((TOOLS / "prove_products.py").read_bytes())
             dispatch["checker"] = digest((TOOLS / "audit_native.py").read_bytes())
             dispatch["rules"] = digest((TOOLS / "prove_runtime.py").read_bytes())
             if old.get("dispatch") != dispatch or old.get("stamp") != stamp:
@@ -293,6 +310,12 @@ def run(args):
     dirty = [k for k in units if k not in objects or
              prior.get(k) != [hashes[k], digest(objects[k])]]
     if not dirty and set(prior) == set(units) and out.is_file() and digest(out.read_bytes()) == old.get("exe"):
+        # A changed checker or specification can require a fresh audit
+        # without changing any C unit. Publish its accepted fingerprints
+        # once, without invoking GCC or replacing the existing executable.
+        if compiler_source and old.get("dispatch") != dispatch:
+            with staging_directory(out.parent) as directory:
+                save_pack(Path(directory), pack, dict(old, dispatch=dispatch), units, objects)
         print(f"native compiled=0 reused={len(units)} linked=0", file=sys.stderr)
         return
     # GCC reads C from stdin. At most nine object files exist during a link.
@@ -317,16 +340,7 @@ def run(args):
                  "units": {k: [hashes[k], digest(objects[k])] for k in units}}
         if compiler_source:
             state["dispatch"] = dispatch
-        payload = io.BytesIO()
-        with zipfile.ZipFile(payload, "w", zipfile.ZIP_STORED) as z:
-            z.writestr("manifest", json.dumps(state))
-            for name in units:
-                z.writestr(name, objects[name])
-        if payload.tell() <= LIMIT:
-            (tmp / "objects").write_bytes(payload.getvalue())
-            os.replace(tmp / "objects", pack)
-        else:
-            print("native cache over 8 MiB, skipping save", file=sys.stderr)
+        save_pack(tmp, pack, state, units, objects)
         os.replace(program, out)
     print(f"native compiled={len(dirty)} reused={len(units)-len(dirty)} linked=1", file=sys.stderr)
 

@@ -119,11 +119,31 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
 unverified proc hull(a,b,c,d) uses [interval,min,max] {
     [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)));
 }
-unverified proc multiply(a,b,at) uses [lo,hi,opaque,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
+unverified proc multiply(a,b,at) uses [lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
-    [hull,productEnd,lo,hi,a,b,at] var v = hull(productEnd(a,b,lo[a],lo[b],at),productEnd(a,b,lo[a],hi[b],at),productEnd(a,b,hi[a],lo[b],at),productEnd(a,b,hi[a],hi[b],at));
+    // Only exact rows share affine coordinates. Compare all sixteen axes
+    // before treating either the difference (-1) or sum (+1) as fixed.
+    [] var covered = 0;
+    [] var bound = -1;
+    [k,hi,b,lo,a,opaque] if (k!=hi[b] && lo[a]!=hi[a] && !opaque[a] && !opaque[b]) {
+        [sameIndex,opaque,a,b,delta] if (sameIndex(0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) {
+            [] covered = -1;
+        } else {
+            [zeroMultiple,delta,a,b] if (zeroMultiple(-1,0,0,delta[a*16,16],delta[b*16,16])) { [] covered = 1; }
+        }
+        [covered] if (covered) {
+            [productPeak,productSpan,origin,a,b,covered] bound = productPeak(productSpan(origin[a],origin[b],covered));
+            [bound] if (bound<0) { [] covered = 0; }
+        }
+    }
+    [hull,productEnd,lo,hi,a,b,at,covered] var v = hull(
+        productEnd(a,b,lo[a],lo[b],at,covered),productEnd(a,b,lo[a],hi[b],at,covered),
+        productEnd(a,b,hi[a],lo[b],at,covered),productEnd(a,b,hi[a],hi[b],at,covered));
+    [covered] if (covered) {
+        [productClip,lo,hi,v,covered,bound] productClip(lo[v,1],hi[v,1],covered,bound);
+    }
     [lo,v,productFloor,equalValue,identity,hi,a,b] lo[v] = productFloor(lo[v],equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]));
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);

@@ -892,7 +892,7 @@ unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
 
 def verify_cc_identity(work):
     # Exercise output collisions only on local copies of the build inputs.
-    for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py",
+    for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py", "tools/prove_products.py",
                  "tools/prove_stream.py", "tools/prove_capture.py", "tools/prove_strings.py",
                  "tools/prove_capture_cache.py",
                  "tools/prove_cache_file.py", "tools/prove_cache_rows.py", "tools/prove_cache_commit.py",
@@ -942,6 +942,7 @@ def verify_cc_identity(work):
                          (work / "bootstrap/cl_runtime.h", ""), (driver, ".clpack"),
                          (work / "bootstrap/native.json", ".clcache"),
                          (work / "tools/prove_runtime.py", ".clcache"),
+                         (work / "tools/prove_products.py", ".clpack"),
                          (work / "tools/prove_stream.py", ".clpack"),
                          (work / "tools/prove_capture.py", ".clcache"),
                          (work / "tools/prove_strings.py", ".clpack"),
@@ -957,6 +958,37 @@ def verify_cc_identity(work):
     target.write_bytes(b"existing program")
     os.link(target, work / "probe.exe.clpack")
     reject(target, "output and caches must be distinct")
+    verify_checker_update(work, translator)
+
+
+def verify_checker_update(work, translator):
+    # Only compiler builds run the second audit. A changed checker must
+    # be applied exactly once even when the generated C is identical.
+    shutil.copytree(ROOT / "compiler", work / "compiler")
+    exe = work / "bin/compiler.exe"
+    cache, pack = Path(str(exe) + ".clcache"), Path(str(exe) + ".clpack")
+    command = [sys.executable, work / "tools/build.py", "--clc", translator, "--cc", GCC,
+               work / "compiler/compiler.cl", "main", "-o", exe]
+    checker = work / "tools/prove_products.py"
+    original = checker.read_bytes()
+    audited = b"Checked compiler dispatch"
+    assert audited in execute(*command)[0]
+
+    def snapshot():
+        return [(f.read_bytes(), f.stat().st_mtime_ns) for f in (exe, cache, pack)]
+
+    before = snapshot()
+    checker.write_bytes(original.replace(b"6_074_000_999", b"6_074_001_000"))
+    assert "largest span" in execute(*command, ok=False)[1]
+    assert snapshot() == before
+    checker.write_bytes(original + b"\n# Checker revision with identical output.\n")
+    out, log = execute(*command)
+    assert audited in out and "native compiled=0 reused=9 linked=0" in log, log
+    after = snapshot()
+    assert after[:2] == before[:2] and after[2][0] != before[2][0]
+    out, log = execute(*command)
+    assert audited not in out and "native compiled=0 reused=9 linked=0" in log, log
+    assert snapshot() == after and set(exe.parent.iterdir()) == {exe, cache, pack}
 
 
 def verify_project(work):
@@ -1459,6 +1491,30 @@ def verify_uniqueness(work):
     assert "cache=unchanged" in emit(changed, [])
 
 
+def verify_product_bounds(work):
+    source, cache = work / "pairs.cl", work / "pairs.clcache"
+    program = (ROOT / "examples/cross_pairs.cl").read_text(encoding="utf-8")
+    args = [CLC, "emit-c", source, "crossPairs", "--strict"]
+    warm = [*args, "--incremental", cache]
+    source.write_text(program, encoding="utf-8")
+    expected = execute(*args)[0]
+    assert execute(*warm)[0] == expected
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    # Keep the declared names and the contract intact. Halving the slope
+    # loses the fixed sum and overflows at the right endpoint.
+    for change, reason in [("6000000000 - left / 2", "overflow"),
+                           ("6000000000 - left + 1", "output-range")]:
+        source.write_text(program.replace("= 6000000000 - left;", "= " + change + ";"), encoding="utf-8")
+        for command in (warm, args):
+            code, log = execute(*command, ok=False)
+            assert not code and reason in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+    source.write_text(program, encoding="utf-8")
+    code, log = execute(*warm)
+    assert code == expected and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {source, cache}
+
+
 def verify_effects(work):
     src, exe, lock = work / "main.cl", work / "main.exe", work / "effects.json"
     program = """buffer data[1];
@@ -1480,7 +1536,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay,
+              verify_entry_witness, verify_path_replay, verify_product_bounds,
               verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):
