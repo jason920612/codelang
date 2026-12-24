@@ -276,3 +276,118 @@ proc applyBound implements ApplyBound {
     [right,limit,sense] right[0] = limit != 54043195528445953 && sense <= 0 && limit < right[0] ? limit : right[0];
     [] return 0;
 }
+
+// Visit slots in descending order. For two strict premises the
+// product of their directions chooses one pair of orientations.
+// If either premise is an equality, all four orientations are useful.
+intent ProjectionFactor(position: 1..4, signs: -1..1, second: 0..1) -> -1..1 {
+    uses [];
+    requires signs == 0 || position <= 2;
+    ensures result == (second == 0 || signs == 1 ?
+        (position == 2 || position == 4 ? 1 : -1) :
+        (position == 1 || position == 4 ? 1 : -1));
+}
+proc projectionFactor implements ProjectionFactor {
+    [position] var first = position == 1 || position == 3 ? -1 : 1;
+    [second,signs,position,first] return second == 1 && signs != 1 && position <= 2 ? -first : first;
+}
+
+// Every term equals its negative part plus its positive part. Thus
+// lower + upper = 2*base + sum(terms). Compute only the lower envelope.
+// The contract uses the integer indicator for x < 0 from NegativePart.
+// The same two factors govern the constant, residual row and signs.
+intent ProjectFact<i64>(left[1]: -9223372036854775808..9223372036854775807,
+    right[1]: -9223372036854775808..9223372036854775807,
+    terms[16]: -54043195528445952..54043195528445952,
+    base: -54043195528445952..54043195528445952, ka: -1..1, kb: -1..1, sideA: -1..1, sideB: -1..1) -> 0..0 {
+    uses [LowerEnvelope,PremiseSign,ProjectRange];
+    updates left[0] = ka*sideA >= 0 && kb*sideB >= 0 && (base
+        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
+        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
+        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
+        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
+        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
+        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
+        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
+        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
+        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
+        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
+        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
+        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
+        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
+        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
+        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
+        + terms[15]*((54043195528445952 - terms[15])/54043195528445953) + ka*sideA + kb*sideB) > left[0] ?
+        (base
+        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
+        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
+        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
+        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
+        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
+        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
+        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
+        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
+        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
+        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
+        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
+        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
+        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
+        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
+        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
+        + terms[15]*((54043195528445952 - terms[15])/54043195528445953) + ka*sideA + kb*sideB) : left[0];
+    updates right[0] = ka*sideA <= 0 && kb*sideB <= 0 && ((base + base
+        + terms[0] + terms[1] + terms[2] + terms[3]
+        + terms[4] + terms[5] + terms[6] + terms[7]
+        + terms[8] + terms[9] + terms[10] + terms[11]
+        + terms[12] + terms[13] + terms[14] + terms[15]) - (base
+        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
+        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
+        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
+        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
+        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
+        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
+        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
+        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
+        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
+        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
+        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
+        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
+        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
+        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
+        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
+        + terms[15]*((54043195528445952 - terms[15])/54043195528445953)) + ka*sideA + kb*sideB) < right[0] ?
+        ((base + base
+        + terms[0] + terms[1] + terms[2] + terms[3]
+        + terms[4] + terms[5] + terms[6] + terms[7]
+        + terms[8] + terms[9] + terms[10] + terms[11]
+        + terms[12] + terms[13] + terms[14] + terms[15]) - (base
+        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
+        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
+        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
+        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
+        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
+        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
+        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
+        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
+        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
+        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
+        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
+        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
+        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
+        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
+        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
+        + terms[15]*((54043195528445952 - terms[15])/54043195528445953)) + ka*sideA + kb*sideB) : right[0];
+    ensures result == 0;
+}
+proc projectFact implements ProjectFact {
+    [lowerEnvelope,terms,base] var lowerBound = lowerEnvelope(terms,base);
+    [base,terms,lowerBound] var upperBound = (base + base
+        + terms[0] + terms[1] + terms[2] + terms[3]
+        + terms[4] + terms[5] + terms[6] + terms[7]
+        + terms[8] + terms[9] + terms[10] + terms[11]
+        + terms[12] + terms[13] + terms[14] + terms[15]) - lowerBound;
+    [premiseSign,ka,sideA] var da = premiseSign(ka,sideA);
+    [premiseSign,kb,sideB] var db = premiseSign(kb,sideB);
+    [projectRange,left,right,lowerBound,upperBound,da,db] return projectRange(
+        left,right,lowerBound,upperBound,da,db);
+}

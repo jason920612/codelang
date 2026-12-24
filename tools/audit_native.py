@@ -282,7 +282,7 @@ def call(name, *args):
 # Every cold proof debit must use the same one-cell meter as a restored
 # cost. Keep the two propagation passes separate and in traversal order.
 STEP_COSTS = {
-    "inRange": [17, ["?:", "signs", 2, 4]], "symbolic": [1], "projectEquations": [33],
+    "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [33],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
@@ -2359,13 +2359,14 @@ def check_contract_import(procedures):
             "unproved factor or different array index")
 
 
-RANGE_PROCEDURES = ("refine", "inRange", "projectFact")
+RANGE_PROCEDURES = ("refine", "inRange")
 
 
 def check_range_flow(procedures):
     """Only project affine rows, with the source, orientation and budget of each projection fixed."""
     from prove_runtime import require
-    clients = {p["proc"] for p in procedures if "projectFact" in p["uses"]}
+    projection = {"projectFact", "residualRow", "residualTerms"}
+    clients = {p["proc"] for p in procedures if projection.intersection(p["uses"])}
     raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
     require(clients == {"inRange", "refine"} and raw.keys() == set(RANGE_PROCEDURES),
             "unexpected range projection clients")
@@ -2386,21 +2387,18 @@ def check_range_flow(procedures):
     def affine(row, block):
         return ["if", call("affineFact", at("choiceKind", row)), block, []]
 
-    def project(ka, kb):
-        a, b = ("a", "b") if kb else ("j", "j")
-        return ["do", call("projectFact", "v", a, b, ka, kb)]
-
     endpoints = [cell(t, "v") for t in ("lo", "hi")]
-    rows = ("v", "a", "b")
-    body("projectFact", "v a b ka kb", [
-        ["var", "base", call("residualTerm", *(at("origin", r) for r in rows), "ka", "kb")],
-        ["do", call("residualTerms", "residualRow", *(terms(r) for r in rows), "ka", "kb")],
-        ["var", "lowerBound", call("lowerEnvelope", "residualRow", "base")],
-        ["var", "upperBound", call("upperEnvelope", "residualRow", "base")],
-        ["var", "da", call("premiseSign", "ka", at("direction", "a"))],
-        ["var", "db", call("premiseSign", "kb", at("direction", "b"))],
-        ["do", call("projectRange", *endpoints, "lowerBound", "upperBound", "da", "db")],
-        ["return", 0]])
+
+    def project(ka, kb):
+        # The same rows and multipliers must supply the whole residual
+        # vector, the origin and both signed premises. No intervening use.
+        a, b = ("a", "b") if kb else ("j", "j")
+        rows = ("v", a, b)
+        base = call("residualTerm", *(at("origin", r) for r in rows), ka, kb)
+        return [
+            ["do", call("residualTerms", "residualRow", *(terms(r) for r in rows), ka, kb)],
+            ["do", call("projectFact", *endpoints, "residualRow", base, ka, kb,
+                        at("direction", a), at("direction", b))]]
 
     def check_limit(value):
         message = call("issue", "at", ["text", "proof-required"], ["text", "coefficient limit"])
@@ -2414,7 +2412,7 @@ def check_range_flow(procedures):
         ["var", "b", call("upperEnvelope", terms("v"), at("origin", "v"))],
         ["do", call("narrow", *endpoints, "a", "b")], ["set", "j", 1],
         ["while", ["<=", "j", at("facts")], [
-            affine("j", [project(1, 0), project(-1, 0)]), advance("j")]], finish])
+            affine("j", [*project(1, 0), *project(-1, 0)]), advance("j")]], finish])
 
     state = call("rangeState", at("lo", "v"), at("hi", "v"), "left", "right")
     refresh = ["set", "verdict", state]
@@ -2434,9 +2432,11 @@ def check_range_flow(procedures):
             refresh], []]]
     pairs = [
         ["var", "signs", call("premiseSign", at("direction", "a"), at("direction", "b"))],
-        *debit(["?:", "signs", 2, 4], "paid"),
-        ["if", [">=", "signs", 0], [project(1, 1), project(-1, -1)], []],
-        ["if", ["<=", "signs", 0], [project(1, -1), project(-1, 1)], []], refresh]
+        ["var", "remaining", ["?:", "signs", 2, 4]], *debit("remaining", "paid"),
+        ["while", "remaining", [
+            ["var", "ka", call("projectionFactor", "remaining", "signs", 0)],
+            ["var", "kb", call("projectionFactor", "remaining", "signs", 1)],
+            *project("ka", "kb"), ["set", "remaining", ["-", "remaining", 1]]]], refresh]
     more = ["!", "verdict"]
     probe = [
         *debit(17), ["var", "j", call("firstAxis", terms("a"))],
@@ -2450,7 +2450,9 @@ def check_range_flow(procedures):
 
 
 RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
-                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "premiseSign", "projectRange")
+                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "premiseSign", "projectRange",
+                   "projectBound", "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
+                   "projectionFactor", "projectFact")
 
 
 def check_range_rules(functions):
@@ -2532,11 +2534,59 @@ def check_range_rules(functions):
          choose(["||", ["==", "factKind", 0], ["==", "factKind", 2]]), width="i32")
     rule("premiseSign", [["coefficient", sign], ["originalSign", sign]], sign,
          ["*", "coefficient", "originalSign"], width="i32")
-    residual = [str(-51*m), str(51*m)]
+    r = 3*m
+    residual = [str(-17*r), str(17*r)]
+    # Even treating the lower envelope as independent, the upper
+    # difference is in [-18,18] - [-17,1] in units of r.
+    difference = [str(-19*r), str(35*r)]
     writes = [update(name, op, ["&&", [op+"=", "signA", 0], [op+"=", "signB", 0]],
                      ["+", ["+", bound, "signA"], "signB"]) for name, op, bound in sides]
-    rule("projectRange", cells + [["lowR", residual], ["highR", residual], ["signA", sign], ["signB", sign]],
+    rule("projectRange", cells + [["lowR", residual], ["highR", difference], ["signA", sign], ["signB", sign]],
          [0, 0], 0, writes=writes, uses=["ProjectBound"])
+
+    def candidate(op):
+        limit = ["+", ["+", "residual", "signA"], "signB"]
+        valid = ["&&", [op+"=", "signA", 0], [op+"=", "signB", 0]]
+        return choose(["&&", valid, [op, limit, "prior"]], limit, "prior")
+
+    rule("projectBound", [["prior", full], ["residual", difference], ["signA", sign], ["signB", sign],
+                          ["upperEnd", bit]], full, choose(["==", "upperEnd", 1], candidate("<"), candidate(">")))
+
+    def subtract(v, a, b):
+        return ["-", ["-", v, ["*", "ka", a]], ["*", "kb", b]]
+
+    factors = [["ka", sign], ["kb", sign]]
+    component = [str(-r), str(r)]
+    rule("residualTerm", [[n, coef] for n in ("value", "a", "b")] + factors, component,
+         subtract("value", "a", "b"))
+    vectors = [[n, coef, [16]] for n in ("v", "a", "b")]
+    rule("residualTerms", [["dst", component, [16]], *vectors, *factors], [0, 0], 0,
+         writes=[["dst", j, subtract(at("v", j), at("a", j), at("b", j))] for j in range(16)],
+         uses=["ResidualTerm"])
+    same = ["||", ["==", "second", 0], ["==", "signs", 1]]
+    slots = ["||", ["==", "signs", 0], ["<=", "position", 2]]
+    rule("projectionFactor", [["position", [1, 4]], ["signs", sign], ["second", bit]], sign,
+         choose(same, choose(["||", ["==", "position", 2], ["==", "position", 4]], 1, -1),
+                choose(["||", ["==", "position", 1], ["==", "position", 4]], 1, -1)), slots, width="i32")
+
+    def negative(x):
+        return ["*", x, ["/", ["-", str(r), x], str(r+1)]]
+
+    rule("negativePart", [["x", component]], [str(-r), 0], negative("x"))
+    values = [["terms", component, [16]], ["base", component]]
+    low, total = "base", ["+", "base", "base"]
+    for j in range(16):
+        x = at("terms", j)
+        low = ["+", low, negative(x)]
+        total = ["+", total, x]
+    rule("lowerEnvelope", values, [str(-17*r), str(r)], low, uses=["NegativePart"])
+    # Each coordinate contributes x = min(0,x) + max(0,x).
+    limits = {"left": low, "right": ["-", total, low]}
+    da, db = ["*", "ka", "sideA"], ["*", "kb", "sideB"]
+    writes = [update(name, op, ["&&", [op+"=", da, 0], [op+"=", db, 0]], ["+", ["+", limits[name], da], db])
+              for name, op, _ in sides]
+    rule("projectFact", cells + values + factors + [["sideA", sign], ["sideB", sign]], [0, 0], 0,
+         writes=writes, uses=["LowerEnvelope", "PremiseSign", "ProjectRange"])
 
 
 def check_trace_membership(functions):

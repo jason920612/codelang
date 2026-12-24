@@ -913,6 +913,16 @@ string(REPLACE "[right,min,maximum] right[0] = min(right[0],maximum);" "[right,m
 reject("${broken}" "update-value")
 string(REPLACE "projectBound(right[0],highR,signA,signB,1)" "projectBound(right[0],highR,signA,signB,0)" broken "${original}")
 reject("${broken}" "update-value")
+string(REPLACE "var first = position == 1 || position == 3 ? -1 : 1;" "var first = position == 1 || position == 4 ? -1 : 1;" broken "${original}")
+reject("${broken}" "proof-required ProjectionFactor")
+string(REPLACE "return second == 1 && signs != 1 && position <= 2 ? -first : first;" "return second == 1 && signs != 1 && position < 2 ? -first : first;" broken "${original}")
+reject("${broken}" "proof-required ProjectionFactor")
+string(REPLACE "var upperBound = (base + base" "var upperBound = (base + 0" broken "${original}")
+reject("${broken}" "update-value right")
+string(REPLACE " + terms[15]) - lowerBound;" " + terms[14]) - lowerBound;" broken "${original}")
+reject("${broken}" "update-value right")
+string(REPLACE "var db = premiseSign(kb,sideB);" "var db = premiseSign(-kb,sideB);" broken "${original}")
+reject("${broken}" "update-value right")
 # The projection must preserve every coordinate, scale and sign. No
 # dependency list or reviewed contract should change in these mutations.
 string(REPLACE "x < -18014398509481984 || x > 18014398509481984" "x < -18014398509481984 || x >= 18014398509481984" broken "${original}")
@@ -1125,10 +1135,16 @@ foreach(compiler "${START}" "${FIRST}" "${CLC}")
 endforeach()
 file(REMOVE "${sample}")
 
-# Exercise the projection kernels independently of the project locks.
+# Exercise the projection kernels with their strict dependencies and
+# without the project locks. Reuse the sample file for every invocation.
+file(WRITE "${sample}" "")
+foreach(unit checked numbers projection transfers residuals)
+  file(READ "${ROOT}/compiler/${unit}.cl" content)
+  file(APPEND "${sample}" "${content}\n")
+endforeach()
 function(check_residual name expected)
   foreach(compiler "${START}" "${FIRST}" "${CLC}")
-    execute_process(COMMAND "${compiler}" run "${ROOT}/compiler/residuals.cl" "${name}" ${ARGN} --strict
+    execute_process(COMMAND "${compiler}" run "${sample}" "${name}" ${ARGN} --strict
       RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 10)
     if(NOT rc STREQUAL "0" OR NOT "${out}" STREQUAL "${expected}")
       message(FATAL_ERROR "${compiler} ${name} expected ${expected}, got ${out} / ${err}")
@@ -1162,6 +1178,10 @@ check_residual(residualTerms "${last_axis}" ${negative} -${residual}
   ${zeros} ${coefficient} ${zeros} -${coefficient} ${zeros} ${coefficient} 1 -1)
 check_residual(lowerEnvelope -10 ${zeros} -17 7)
 check_residual(upperEnvelope 10 ${zeros} 17 -7)
+check_residual(projectFact "0 -10 7" -100 100 ${zeros} -17 7 1 -1 0 0)
+check_residual(projectFact "0 -8 100" -100 100 ${zeros} -17 7 1 -1 1 -1)
+check_residual(projectFact "0 -100 5" -100 100 ${zeros} -17 7 1 -1 -1 1)
+check_residual(projectFact "0 -100 100" -100 100 ${zeros} -17 7 1 -1 1 1)
 
 # Each parameter spans exactly 2^54. Two strict integer comparisons
 # give a gap of two, including when the premises have opposite signs.

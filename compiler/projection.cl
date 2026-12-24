@@ -10,6 +10,10 @@
 // = 918734323983581184. A strict integer premise contributes one
 // extra unit, so the corrected endpoint has magnitude at most
 // 918734323983581186, even before intersecting with the prior bound.
+// ProjectFact also proves safety with independent interval estimates.
+// In units of 3 * 2^54, the doubled base plus all terms is in [-18,18]
+// and the lower envelope is in [-17,1]. Accept their full difference
+// [-19,35] here, with room for both signs in the local candidate.
 //
 // For an upper endpoint, a negative integer is at most -1 and zero
 // contributes 0. A positive term supplies no upper bound. For a lower
@@ -17,7 +21,7 @@
 // unchanged. Two zero signs allow both ends to tighten.
 intent ProjectBound<i64>(
     prior: -9223372036854775808..9223372036854775807,
-    residual: -918734323983581184..918734323983581184,
+    residual: -1026820715040473088..1891511843495608320,
     signA: -1..1, signB: -1..1, upperEnd: 0..1
 ) -> -9223372036854775808..9223372036854775807 {
     uses [];
@@ -29,7 +33,7 @@ proc projectBound implements ProjectBound {
     [signA,signB,upperEnd] if (upperEnd == 1 ? signA > 0 || signB > 0 : signA < 0 || signB < 0) {
         [prior] return prior;
     }
-    [residual,signA,signB] var candidate: -918734323983581186..918734323983581186 = residual + signA + signB;
+    [residual,signA,signB] var candidate: -1026820715040473090..1891511843495608322 = residual + signA + signB;
     [upperEnd,prior,candidate] if (upperEnd == 1 ? prior > candidate : prior < candidate) {
         [candidate] return candidate;
     }

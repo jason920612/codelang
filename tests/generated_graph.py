@@ -2215,18 +2215,26 @@ def check(source, graph, effects):
             ("inRange", ["slice", "delta", ["*", "small", 16], 16], ["slice", "delta", ["*", "large", 16], 16]),
             ("inRange", ["call", "affineFact", ["at", "choiceKind", "b"]], 1),
             ("inRange", ["call", "fitsCoefficient", "scale"], 1),
-            ("inRange", [">=", "signs", 0], [">", "signs", 0]),
+            ("inRange", ["call", "projectionFactor", "remaining", "signs", 1],
+             ["call", "projectionFactor", "remaining", "signs", 0]),
+            ("inRange", ["-", "remaining", 1], ["-", "remaining", 2]),
+            ("inRange", ["call", "chargeSteps", "steps", "remaining"], ["call", "chargeSteps", "steps", 1]),
             ("inRange", ["?:", "signs", 2, 4], 2),
             ("inRange", ["?:", "inverse", "a", "v"], ["?:", "inverse", "v", "a"]),
             ("inRange", ["==", "verdict", 1], "verdict"),
             ("refine", ["call", "affineFact", ["at", "choiceKind", "j"]], 1),
-            ("projectFact", ["at", "direction", "b"], ["at", "direction", "a"]),
+            ("inRange", ["slice", "delta", ["*", "b", 16], 16], ["slice", "delta", ["*", "a", 16], 16]),
+            ("inRange", ["at", "origin", "b"], ["at", "origin", "a"]),
+            ("refine", ["call", "residualTerm", ["at", "origin", "v"], ["at", "origin", "j"],
+                        ["at", "origin", "j"], -1, 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
         for name, field in (("zeroMultiple", "requires"), ("firstAxis", "ensures"), ("rangeState", "ensures"),
                             ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
-                            ("premiseSign", "ensures"), ("projectRange", "updates")):
+                            ("premiseSign", "ensures"), ("projectRange", "updates"), ("projectBound", "inputs"),
+                            ("residualTerms", "updates"), ("residualTerm", "ensures"), ("negativePart", "output"),
+                            ("lowerEnvelope", "uses"), ("projectionFactor", "requires"), ("projectFact", "updates")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_range_rules(changed), name + ": missing range rule")
         for name, needle, replacement in [

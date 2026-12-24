@@ -1212,7 +1212,7 @@ return v5;
 return v0;
 }
 static V z_projectBound(V v0,V v1,V v2,V v3,V v4){
-if(v1<-918734323983581184LL||v1>918734323983581184LL) cl_stop("argument-range");
+if(v1<-1026820715040473088LL||v1>1891511843495608320LL) cl_stop("argument-range");
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
@@ -1594,7 +1594,7 @@ return (0LL);
 }
 static V z_projectRange(V v0[1],V v1[1],V v2,V v3,V v4,V v5){
 if(v2<-918734323983581184LL||v2>918734323983581184LL) cl_stop("argument-range");
-if(v3<-918734323983581184LL||v3>918734323983581184LL) cl_stop("argument-range");
+if(v3<-1026820715040473088LL||v3>1891511843495608320LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(v5<-1LL||v5>1LL) cl_stop("argument-range");
 return f_projectRange(v0,v1,v2,v3,v4,v5);}
@@ -1759,6 +1759,31 @@ if(v3<-18014398509481984LL||v3>18014398509481984LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(!((v3 != (0LL)))) cl_stop("precondition");
 return f_applyBound(v0,v1,v2,v3,v4);}
+static long long f_projectionFactor(long long v0, long long v1, long long v2) {
+long long v3=(((v0 == (1LL)) || (v0 == (3LL))) ? (-1LL) : (1LL));
+return ((((v2 == (1LL)) && (v1 != (1LL))) && (v0 <= (2LL))) ? -(v3) : v3);
+}
+static V z_projectionFactor(V v0,V v1,V v2){
+if(v0<1LL||v0>4LL) cl_stop("argument-range");
+if(v1<-1LL||v1>1LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(!(((v1 == (0LL)) || (v0 <= (2LL))))) cl_stop("precondition");
+return f_projectionFactor(v0,v1,v2);}
+static long long f_projectFact(long long v0[1], long long v1[1], const long long v2[16], long long v3, long long v4, long long v5, long long v6, long long v7) {
+long long v8=f_lowerEnvelope(v2, v3);
+long long v9=((((((((((((((((((v3 + v3) + v2[(0LL)]) + v2[(1LL)]) + v2[(2LL)]) + v2[(3LL)]) + v2[(4LL)]) + v2[(5LL)]) + v2[(6LL)]) + v2[(7LL)]) + v2[(8LL)]) + v2[(9LL)]) + v2[(10LL)]) + v2[(11LL)]) + v2[(12LL)]) + v2[(13LL)]) + v2[(14LL)]) + v2[(15LL)]) - v8);
+long long v10=f_premiseSign(v4, v6);
+long long v11=f_premiseSign(v5, v7);
+return f_projectRange(v0, v1, v8, v9, v10, v11);
+}
+static V z_projectFact(V v0[1],V v1[1],const V v2[16],V v3,V v4,V v5,V v6,V v7){
+for(int j=0;j<16;++j) if(v2[j]<-54043195528445952LL||v2[j]>54043195528445952LL) cl_stop("argument-range");
+if(v3<-54043195528445952LL||v3>54043195528445952LL) cl_stop("argument-range");
+if(v4<-1LL||v4>1LL) cl_stop("argument-range");
+if(v5<-1LL||v5>1LL) cl_stop("argument-range");
+if(v6<-1LL||v6>1LL) cl_stop("argument-range");
+if(v7<-1LL||v7>1LL) cl_stop("argument-range");
+return f_projectFact(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_productFloor(long long v0, long long v1) {
 if((v1 == (0LL))){
 return v0;
@@ -4091,7 +4116,6 @@ static V z_propagateEntry(V v_n,V v_at);
 static V z_interval(V v_a,V v_b,V v_fresh);
 static V z_constVal(V v_x);
 static V z_copyVal(V v_a,V v_requested);
-static V z_projectFact(V v_v,V v_a,V v_b,V v_ka,V v_kb);
 static V z_refine(V v_v,V v_at);
 static V z_offsetEvidence(V v_a,V v_b,V v_k,V v_wanted);
 static V z_add(V v_a,V v_b,V v_k,V v_at);
@@ -6684,19 +6708,7 @@ if((!v_b)){
 return cl_leave(v_b);
 }
 }
-static V z_projectFact(V v_v,V v_a,V v_b,V v_ka,V v_kb){V t[6];cl_enter();
-{
-V v_base=(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=AT(b_origin,v_b),t[3]=v_ka,t[4]=v_kb,z_residualTerm(t[0],t[1],t[2],t[3],t[4]));
-(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_a,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=v_ka,t[4]=v_kb,z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));
-V v_lowerBound=(t[0]=v_base,z_lowerEnvelope(b_residualRow,t[0]));
-V v_upperBound=(t[0]=v_base,z_upperEnvelope(b_residualRow,t[0]));
-V v_da=(t[0]=v_ka,t[1]=AT(b_direction,v_a),z_premiseSign(t[0],t[1]));
-V v_db=(t[0]=v_kb,t[1]=AT(b_direction,v_b),z_premiseSign(t[0],t[1]));
-(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=v_lowerBound,t[3]=v_upperBound,t[4]=v_da,t[5]=v_db,z_projectRange(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4],t[5]));
-return cl_leave((0LL));
-}
-}
-static V z_refine(V v_v,V v_at){V t[5];static V l[4];cl_enter();
+static V z_refine(V v_v,V v_at){V t[7];static V l[4];cl_enter();
 {
 if(AT(b_opaque,v_v)){
 return cl_leave((t[0]=v_v,z_refineOrder(t[0])));
@@ -6717,8 +6729,10 @@ V v_b=(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/si
 v_j=(1LL);
 while((t[0]=v_j,t[1]=AT(b_facts,(0LL)),t[0]<=t[1])){
 if((t[0]=AT(b_choiceKind,v_j),z_affineFact(t[0]))){
-(t[0]=v_v,t[1]=v_j,t[2]=v_j,t[3]=(1LL),t[4]=(0LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
-(t[0]=v_v,t[1]=v_j,t[2]=v_j,t[3]=(-1LL),t[4]=(0LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
+(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_j,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_j,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=(1LL),t[4]=(0LL),z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));
+(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_origin,v_v),t[3]=AT(b_origin,v_j),t[4]=AT(b_origin,v_j),t[5]=(1LL),t[6]=(0LL),z_residualTerm(t[2],t[3],t[4],t[5],t[6])),t[3]=(1LL),t[4]=(0LL),t[5]=AT(b_direction,v_j),t[6]=AT(b_direction,v_j),z_projectFact(b_lo+t[0],b_hi+t[1],b_residualRow,t[2],t[3],t[4],t[5],t[6]));
+(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_j,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_j,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=(-1LL),t[4]=(0LL),z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));
+(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_origin,v_v),t[3]=AT(b_origin,v_j),t[4]=AT(b_origin,v_j),t[5]=(-1LL),t[6]=(0LL),z_residualTerm(t[2],t[3],t[4],t[5],t[6])),t[3]=(-1LL),t[4]=(0LL),t[5]=AT(b_direction,v_j),t[6]=AT(b_direction,v_j),z_projectFact(b_lo+t[0],b_hi+t[1],b_residualRow,t[2],t[3],t[4],t[5],t[6]));
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
@@ -6878,7 +6892,7 @@ b_opaque[t[0]]=(0LL);
 return cl_leave((t[0]=v_v,t[1]=v_at,z_refine(t[0],t[1])));
 }
 }
-static V z_inRange(V v_v,V v_left,V v_right){V t[6];static V l[2];cl_enter();
+static V z_inRange(V v_v,V v_left,V v_right){V t[7];static V l[2];cl_enter();
 {
 V v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeState(t[0],t[1],t[2],t[3]));
 V v_a=(1LL);
@@ -6904,17 +6918,17 @@ V v_b=(t[0]=v_a,t[1]=(1LL),cl_add(t[0],t[1]));
 while(((!v_verdict)&&(t[0]=v_b,t[1]=AT(b_facts,(0LL)),t[0]<=t[1]))){
 if((t[0]=AT(b_choiceKind,v_b),z_affineFact(t[0]))){
 V v_signs=(t[0]=AT(b_direction,v_a),t[1]=AT(b_direction,v_b),z_premiseSign(t[0],t[1]));
-V v_paid=(t[0]=(v_signs?(2LL):(4LL)),z_chargeSteps(b_steps,t[0]));
+V v_remaining=(v_signs?(2LL):(4LL));
+V v_paid=(t[0]=v_remaining,z_chargeSteps(b_steps,t[0]));
 if((!v_paid)){
 (t[0]=cl_literal(&l[1],"proof-budget"),z_error(t[0]));
 }
-if((t[0]=v_signs,t[1]=(0LL),t[0]>=t[1])){
-(t[0]=v_v,t[1]=v_a,t[2]=v_b,t[3]=(1LL),t[4]=(1LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
-(t[0]=v_v,t[1]=v_a,t[2]=v_b,t[3]=(-1LL),t[4]=(-1LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
-}
-if((t[0]=v_signs,t[1]=(0LL),t[0]<=t[1])){
-(t[0]=v_v,t[1]=v_a,t[2]=v_b,t[3]=(1LL),t[4]=(-1LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
-(t[0]=v_v,t[1]=v_a,t[2]=v_b,t[3]=(-1LL),t[4]=(1LL),z_projectFact(t[0],t[1],t[2],t[3],t[4]));
+while(v_remaining){
+V v_ka=(t[0]=v_remaining,t[1]=v_signs,t[2]=(0LL),z_projectionFactor(t[0],t[1],t[2]));
+V v_kb=(t[0]=v_remaining,t[1]=v_signs,t[2]=(1LL),z_projectionFactor(t[0],t[1],t[2]));
+(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_a,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=v_ka,t[4]=v_kb,z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));
+(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_origin,v_v),t[3]=AT(b_origin,v_a),t[4]=AT(b_origin,v_b),t[5]=v_ka,t[6]=v_kb,z_residualTerm(t[2],t[3],t[4],t[5],t[6])),t[3]=v_ka,t[4]=v_kb,t[5]=AT(b_direction,v_a),t[6]=AT(b_direction,v_b),z_projectFact(b_lo+t[0],b_hi+t[1],b_residualRow,t[2],t[3],t[4],t[5],t[6]));
+v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
 }
 v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeState(t[0],t[1],t[2],t[3]));
 }

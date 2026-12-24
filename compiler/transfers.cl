@@ -130,7 +130,7 @@ proc narrow implements Narrow {
 // A positive and a negative premise together supply neither bound.
 intent ProjectRange<i64>(left[1]: -9223372036854775808..9223372036854775807,
     right[1]: -9223372036854775808..9223372036854775807,
-    lowR: -918734323983581184..918734323983581184, highR: -918734323983581184..918734323983581184,
+    lowR: -918734323983581184..918734323983581184, highR: -1026820715040473088..1891511843495608320,
     signA: -1..1, signB: -1..1) -> 0..0 {
     uses [ProjectBound];
     updates left[0] = (signA >= 0 && signB >= 0 && lowR + signA + signB > left[0] ?

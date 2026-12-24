@@ -56,23 +56,10 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
     [copyTerms,delta,b,a] copyTerms(delta[b*16,16],delta[a*16,16]);
     [b] return b;
 }
-// Decompose V = residual + ka*A + kb*B. With a single premise A,
-// pass A twice and set kb=0. Never read an unused or opaque fact row.
-// All three input slices are read-only. The private residual vector is
-// completely overwritten before either envelope is computed.
+// Private scratch shared by the two nonrecursive callers. Each use
+// overwrites all sixteen entries before passing the row to ProjectFact.
 buffer residualRow[16];
-unverified proc projectFact(v,a,b,ka,kb) uses [residualTerm,origin,residualTerms,residualRow,delta,lowerEnvelope,upperEnvelope,premiseSign,direction,projectRange,lo,hi] {
-    [residualTerm,origin,v,a,b,ka,kb] var base = residualTerm(origin[v],origin[a],origin[b],ka,kb);
-    [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
-        residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
-    [lowerEnvelope,residualRow,base] var lowerBound = lowerEnvelope(residualRow,base);
-    [upperEnvelope,residualRow,base] var upperBound = upperEnvelope(residualRow,base);
-    [premiseSign,ka,direction,a] var da = premiseSign(ka,direction[a]);
-    [premiseSign,kb,direction,b] var db = premiseSign(kb,direction[b]);
-    [projectRange,lo,hi,v,lowerBound,upperBound,da,db] projectRange(lo[v,1],hi[v,1],lowerBound,upperBound,da,db);
-    [] return 0;
-}
-unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,fitsCoefficient,origin,delta,issue,lowerEnvelope,upperEnvelope,narrow,facts,projectFact] {
+unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,fitsCoefficient,origin,delta,issue,lowerEnvelope,upperEnvelope,narrow,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
     [opaque,v] if (opaque[v]) { [refineOrder,v] return refineOrder(v); }
     [fitsCoefficient,origin,v] if (!fitsCoefficient(origin[v])) { [issue,at] issue(at,"proof-required","coefficient limit"); }
     [] var j = 0;
@@ -86,8 +73,16 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
     [] j = 1;
     [j,facts] while (j<=facts[0]) {
         [affineFact,choiceKind,j] if (affineFact(choiceKind[j])) {
-            [projectFact,v,j] projectFact(v,j,j,1,0);
-            [projectFact,v,j] projectFact(v,j,j,-1,0);
+            [residualTerms,residualRow,delta,v,j] residualTerms(
+                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],1,0);
+            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,direction] projectFact(
+                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],1,0),
+                1,0,direction[j],direction[j]);
+            [residualTerms,residualRow,delta,v,j] residualTerms(
+                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],-1,0);
+            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,direction] projectFact(
+                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],-1,0),
+                -1,0,direction[j],direction[j]);
         }
         [j] j = j+1;
     }
@@ -238,7 +233,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
 // A single affine fact may bound a scaled copy of its linear part.
 // The first nonzero fact axis proposes the orientation and the ratio. A
 // match requires all 16 axes, with the constants handled separately.
-unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,abs,ratioStep,fitsCoefficient,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,premiseSign,projectFact] {
+unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,abs,ratioStep,fitsCoefficient,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,premiseSign,projectionFactor,residualTerms,residualRow,projectFact,residualTerm] {
     [rangeState,lo,v,hi,left,right] var verdict = rangeState(lo[v],hi[v],left,right);
     [] var a = 1;
     [verdict,opaque,v,a,facts] while (!verdict && !opaque[v] && a<=facts[0]) {
@@ -267,15 +262,18 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
             [verdict,b,facts] while (!verdict && b<=facts[0]) {
                 [affineFact,choiceKind,b] if (affineFact(choiceKind[b])) {
                     [premiseSign,direction,a,b] var signs = premiseSign(direction[a],direction[b]);
-                    [chargeSteps,steps,signs] var paid = chargeSteps(steps,signs ? 2 : 4);
+                    [signs] var remaining = signs ? 2 : 4;
+                    [chargeSteps,steps,remaining] var paid = chargeSteps(steps,remaining);
                     [paid] if (!paid) { [error] error("proof-budget"); }
-                    [signs] if (signs>=0) {
-                        [projectFact,v,a,b] projectFact(v,a,b,1,1);
-                        [projectFact,v,a,b] projectFact(v,a,b,-1,-1);
-                    }
-                    [signs] if (signs<=0) {
-                        [projectFact,v,a,b] projectFact(v,a,b,1,-1);
-                        [projectFact,v,a,b] projectFact(v,a,b,-1,1);
+                    [remaining] while (remaining) {
+                        [projectionFactor,remaining,signs] var ka = projectionFactor(remaining,signs,0);
+                        [projectionFactor,remaining,signs] var kb = projectionFactor(remaining,signs,1);
+                        [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
+                            residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
+                        [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction] projectFact(
+                            lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[a],origin[b],ka,kb),
+                            ka,kb,direction[a],direction[b]);
+                        [remaining] remaining = remaining-1;
                     }
                     [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
                 }
