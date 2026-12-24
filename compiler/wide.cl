@@ -182,7 +182,7 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e,demand) uses [demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -295,6 +295,18 @@ unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,
     [entryOrder,k,collecting,diff,first,last] var inclusive = entryOrder(k,collecting[0],diff!=0,first,last);
     [inclusive] if (inclusive==-2) { [] first = 0; }
     [inclusive] if (inclusive==2) { [] last = 0; }
+    // Both endpoints refer to the original interval. The encoded
+    // inclusive edge at zero already stands for both accepted signs.
+    [demand] if (demand) {
+        [first] var priorFirst = first;
+        [relation,k,first] var leftTruth = relation(k,first);
+        [relation,k,last] var rightTruth = relation(k,last);
+        [relation,k] var atZero = relation(k,0);
+        [demandEnd,first,last,demand,leftTruth,atZero,rightTruth] first =
+            demandEnd(first,last,demand>0,leftTruth,atZero,rightTruth);
+        [demandEnd,last,priorFirst,demand,rightTruth,atZero,leftTruth] last =
+            demandEnd(last,priorFirst,demand>0,rightTruth,atZero,leftTruth);
+    }
     [facts] var j = facts[0]+1;
     [j] if (j>32) { [issue,at] issue(at,"budget","conditions"); }
     // A two-way choice has its own replay kind. Its nonzero arm

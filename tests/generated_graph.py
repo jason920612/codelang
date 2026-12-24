@@ -2049,6 +2049,8 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("guardKind", "ensures"), ("guardKind", "uses"),
+                            ("demandLeft", "ensures"), ("demandLeft", "uses"),
+                            ("demandEnd", "ensures"), ("demandEnd", "inputs"),
                             ("guardChild", "ensures"), ("guardChild", "requires"),
                             ("traceOperand", "ensures"), ("traceOperand", "requires"),
                             ("guardBranch", "ensures"), ("guardBranch", "uses"),
@@ -2075,8 +2077,8 @@ def check(source, graph, effects):
             ("symbolic", ["call", "readCell", "e", "frame"], ["call", "readCell", "e", 0]),
             ("proveWindow", ["+", "frame", ["at", "lengthSlot", "d"]], ["at", "lengthSlot", "d"]),
             ("proveWindow", ["call", "sliceLimit", ["at", "extent", "d"], "width"], 1023),
-            ("proveWindow", ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], 0],
-                            ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], "e"]),
+            ("proveWindow", ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], 0, 0],
+                            ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], "e", 0]),
             ("proveWindow", ["call", "windowPrefix", ["at", "lo", "extra"], ["at", "hi", "extra"]], 0),
             ("proveWindow", ["call", "windowNeed", "width", "prefix"], "width"),
             ("proveWindow", ["call", "add", "n", "base", -1, ["at", "loc", "e"]],
@@ -2218,7 +2220,7 @@ def check(source, graph, effects):
             ("checkBox", ["at", "after", "head"], 0),
             ("checkBox", ["at", "writeCount", ["at", "spec", "f"]], 0),
             ("checkBox", ["call", "identical", "eq", "returned"], ["call", "identical", "eq", "eq"]),
-            ("proveBlock", ["call", "symbolic", ["at", "rhs", "i"], 0], "i"),
+            ("proveBlock", ["call", "symbolic", ["at", "rhs", "i"], 0, 0], "i"),
             ("checkPath", ["call", "proveUpdate", "s"], 0),
             ("checkPath", ["call", "inRange", "out", ["at", "outLo", "s"], ["at", "outHi", "s"]], 1),
             ("identical", [">=", "a", "first"], [">", "a", "first"]),
@@ -2396,8 +2398,8 @@ def check(source, graph, effects):
             ("proveLoop", ["<=", "completed", 16], ["<", "completed", 16]),
             ("proveLoop", ["==", "turn", 1], ["==", "turn", 2]),
             ("proveLoop", ["<", "turn", 0], ["<", "turn", -1]),
-            ("proveLoop", ["call", "compareValues", "next", "before", 1, "at", 0],
-                          ["call", "compareValues", "before", "next", 1, "at", 0]),
+            ("proveLoop", ["call", "compareValues", "next", "before", 1, "at", 0, 0],
+                          ["call", "compareValues", "before", "next", 1, "at", 0, 0]),
             ("proveLoop", ["call", "proveBlock", ["at", "yes", "i"]], ["call", "proveBlock", ["at", "no", "i"]]),
             ("havocBlock", ["at", "updateIndex", "u"], ["at", "updateIndex", "k"]),
             ("havocBlock", ["at", "varHi", "src"], ["at", "varLo", "src"]),
@@ -2783,6 +2785,15 @@ def check(source, graph, effects):
             ("compareValues", ["call", "distinctIndices", "a", "b"], ["call", "distinctIndices", "a", "a"]),
             ("compareValues", ["||", ["==", "k", 2], ["==", "k", 5]], ["||", ["==", "k", 2], ["==", "k", 4]]),
             ("compareReads", ["at", "activeCall", 0], 0),
+            ("symbolicCall", ["call", "symbolic", ["at", "pre", "s"], "base", 0],
+                             ["call", "symbolic", ["at", "pre", "s"], "base", 1]),
+            ("checkPath", ["call", "symbolic", ["at", "post", "s"], 0, 0],
+                          ["call", "symbolic", ["at", "post", "s"], 0, 1]),
+            ("symbolic", ["at", "op", "e"], ["at", "op", 0]),
+            ("symbolic", ["call", "symbolic", ["at", "child", ["+", ["*", "e", 8], 1]], "frame", "demand"], 0),
+            ("compareValues", ["call", "relation", "k", "first"], 1),
+            ("compareValues", ["call", "demandEnd", "last", "priorFirst", [">", "demand", 0],
+                               "rightTruth", "atZero", "leftTruth"], "last"),
             ("importBounds", ["at", "activeCall", 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
@@ -2822,7 +2833,7 @@ def check(source, graph, effects):
         changed = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in changed if p["proc"] == "symbolicCall")
         scalar = next(s for s in graph_statements(body) if s[1:3] == ["var", "v"])
-        scalar[3][-1] = "base"
+        scalar[3][-2] = "base"
         rejects(lambda: check_contract_import(changed), "symbolicCall: argument read from callee")
         changed = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in changed if p["proc"] == "compareReads")

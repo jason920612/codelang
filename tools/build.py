@@ -77,7 +77,7 @@ def partition(code, dispatch=None):
                    *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS, *audit_native.FRAME_PROCEDURES,
                    *audit_native.WINDOW_FUNCTIONS, *audit_native.WINDOW_PROCEDURES,
                    *audit_native.RANGE_PROCEDURES, *audit_native.RANGE_FUNCTIONS,
-                   *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
+                   *audit_native.CONTRACT_PROCEDURES, *audit_native.DEMAND_CALLERS, *audit_native.TRACE_PROCEDURES,
                    *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
                    *audit_native.INTERVAL_FUNCTIONS, *audit_native.interval_sources(),
                    *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,

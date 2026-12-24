@@ -1115,6 +1115,28 @@ reject("${broken}" "update-value.*ids")
 string(REPLACE "return resetForm(rootCell,opCell,leftCell,rightCell,rowId);"
                "return resetForm(rootCell,opCell,leftCell,rightCell,33+rowId%10);" broken "${original}")
 reject("${broken}" "update-value.*rootCell")
+# A rejected entry may be skipped only when it ends the entire guard.
+string(REPLACE "return -demand;"
+               "return demand;" broken "${original}")
+reject("${broken}" "proof-required.*DemandLeft")
+string(REPLACE "kind == 2 && demand > 0 || kind == 3 && demand < 0"
+               "kind == 2 && demand < 0 || kind == 3 && demand < 0" broken "${original}")
+reject("${broken}" "proof-required.*DemandLeft")
+string(REPLACE "kind == 2 && demand > 0 || kind == 3 && demand < 0"
+               "kind == 2 && demand > 0 || kind == 3 && demand > 0" broken "${original}")
+reject("${broken}" "proof-required.*DemandLeft")
+string(REPLACE "[atEdge,truth] if (atEdge == truth)"
+               "[atEdge,truth] if (atEdge != truth)" broken "${original}")
+reject("${broken}" "proof-required.*DemandEnd")
+string(REPLACE "atZero == truth && (nearSign <"
+               "atZero != truth && (nearSign <" broken "${original}")
+reject("${broken}" "proof-required.*DemandEnd")
+string(REPLACE "nearSign < 0 && other > 0 || nearSign > 0 && other < 0"
+               "nearSign < 0 && other >= 0 || nearSign > 0 && other < 0" broken "${original}")
+reject("${broken}" "proof-required.*DemandEnd")
+string(REPLACE "atOther == truth ? other : nearSign;"
+               "atOther == truth ? nearSign : other;" broken "${original}")
+reject("${broken}" "proof-required.*DemandEnd")
 # Keep the operand order and the unknown branch when pruning a guard.
 string(REPLACE "direct == 0 || position >= total"
                "direct == 1 || position >= total" broken "${original}")

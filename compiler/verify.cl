@@ -424,8 +424,8 @@ unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,active
     [left,right,facts,orderCount] if ((!left && !right) || (facts[0]>=32 && orderCount[1]>=32)) { [] return 0; }
     [contractOrder,comparisonCode,byte,k] var bound = contractOrder(comparisonCode(byte(k,0),byte(k,1)));
     [bound] if (bound==3) { [] return 0; }
-    [symbolic,x,frame] var a = symbolic(x,frame);
-    [symbolic,y,frame] var b = symbolic(y,frame);
+    [symbolic,x,frame] var a = symbolic(x,frame,0);
+    [symbolic,y,frame] var b = symbolic(y,frame,0);
     [loc,e] var at = loc[e];
     [orderCount] if (orderCount[1]<32) {
         [addOrder,orderCount,orderLeft,orderRight,orderDir,a,b,bound]
@@ -629,7 +629,7 @@ unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoan
             [env,base,j,symbolicView,child,e,frame] env[base+j] = symbolicView(child[e*8+j],frame);
             [viewStart,base,j,proveWindow,child,e,frame] viewStart[base+j] = proveWindow(child[e*8+j],frame);
         } else {
-            [symbolic,child,e,j,frame] var v = symbolic(child[e*8+j],frame);
+            [symbolic,child,e,j,frame] var v = symbolic(child[e*8+j],frame,0);
             [inRange,v,lower,s,j,upper] if (!inRange(v,lower[s*8+j],upper[s*8+j])) { [issue,loc,e,fnName,f] issue(loc[e],"argument-range",fnName[f]); }
             [env,base,j,v] env[base+j] = v;
         }
@@ -640,11 +640,11 @@ unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoan
     [activeCall,e] activeCall[0] = e;
     [activeWidth] var callerWidth = activeWidth[0];
     [activeWidth,wide,s] activeWidth[0] = wide[s];
-    [pre,s,lo,symbolic,base] if (pre[s] && !lo[symbolic(pre[s],base)]) { [issue,loc,e,contract,f] issue(loc[e],"precondition",contract[f]); }
+    [pre,s,lo,symbolic,base] if (pre[s] && !lo[symbolic(pre[s],base,0)]) { [issue,loc,e,contract,f] issue(loc[e],"precondition",contract[f]); }
     [] var out = 0;
     [callEvidence,exempt,f,solution] var eq = callEvidence(exempt[f],solution[f]);
     [eq] if (eq>0) {
-        [symbolic,eq,base] out = symbolic(eq,base);
+        [symbolic,eq,base] out = symbolic(eq,base,0);
         [narrow,lo,hi,out,outLo,s,outHi] narrow(lo[out,1],hi[out,1],outLo[s],outHi[s]);
     }
     else {
@@ -811,7 +811,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -846,11 +846,14 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         }
     }
     [k] if (k=="at") { [readCell,e,frame] return readCell(e,frame); }
-    [symbolic,child,e,frame] var x = symbolic(child[e*8],frame);
-    [k] if (k=="?:") { [symbolic,child,e,lo,x,frame] return symbolic(child[e*8+(lo[x] ? 1 : 2)],frame); }
+    // Only a terminal rejection of the entry guard can discard a sign.
+    // Evaluate both sides of arithmetic and the test of ?: without a demand.
+    [symbolic,child,e,frame,demand,demandLeft,guardKind,byte,k,count] var x = symbolic(child[e*8],frame,
+        demand ? demandLeft(guardKind(byte(k,0),byte(k,1),count[e]),demand) : 0);
+    [k] if (k=="?:") { [symbolic,child,e,lo,x,frame,demand] return symbolic(child[e*8+(lo[x] ? 1 : 2)],frame,demand); }
     [k] if (k=="&&" || k=="||") {
         [k,lo,x] if ((k=="&&")!=lo[x]) { [x] return x; }
-        [symbolic,child,e,frame] return symbolic(child[e*8+1],frame);
+        [symbolic,child,e,frame,demand] return symbolic(child[e*8+1],frame,demand);
     }
     [k] if (k=="!") { [interval,lo,x] return interval(!lo[x],0,2); }
     [k] if (k=="neg") {
@@ -861,7 +864,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         [interval] var zero = interval(0,0,2);
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
-    [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame);
+    [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame,0);
     [k] if (k=="+" || k=="-") {
         [k,equalValue,identity,lo,hi,x,y] if (k=="+" || (!equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]) && (lo[y]!=0 || hi[y]!=0))) {
             [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at);
@@ -903,7 +906,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
     }
-    [interval,compareReads,x,y,k,at,e] return interval(compareReads(x,y,k,at,e),0,2);
+    [interval,compareReads,x,y,k,at,e,demand] return interval(compareReads(x,y,k,at,e,demand),0,2);
 }
 // The implementation has produced a legal result on this path. Substitute
 // an independent arbitrary result, keeping the very same inputs and path
@@ -914,7 +917,7 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
     [retSlot,arity,f,nodeCount] var idx = retSlot(arity[f],nodeCount[f]);
     [interval,outLo,s,outHi] var other = interval(outLo[s],outHi[s],1);
     [env,idx,other] env[idx] = other;
-    [lo,symbolic,post,s] var accepts = lo[symbolic(post[s],0)];
+    [lo,symbolic,post,s] var accepts = lo[symbolic(post[s],0,0)];
     [env,idx,actual] env[idx] = actual;
     [accepts] if (accepts) {
         [loc,post,s] var at = loc[post[s]];
@@ -1052,7 +1055,7 @@ unverified proc checkPath(f,s,byDefinition) uses [storeRow,equationFact,projectE
     }
     [pre,s] if (pre[s]) {
         [collecting] collecting[0] = 1;
-        [lo,symbolic,pre,s] var accepts = lo[symbolic(pre[s],0)];
+        [lo,symbolic,pre,s] var accepts = lo[symbolic(pre[s],0,1)];
         [collecting] collecting[0] = 0;
         [accepts] if (!accepts) { [] return 0; }
         [propagateEntry,axes,intentLine,s] if (propagateEntry(axes[0],intentLine[s])) { [] return 0; }
@@ -1087,13 +1090,13 @@ unverified proc checkPath(f,s,byDefinition) uses [storeRow,equationFact,projectE
     [body,f,nodeCount] j = body[f] ? nodeCount[f] : 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var n = order[f*32+j];
-        [env,dataSlot,arity,f,n,nodeCount,symbolic,nodeExpr] env[dataSlot(0,arity[f],f,n,nodeCount[f])] = symbolic(nodeExpr[n],0);
+        [env,dataSlot,arity,f,n,nodeCount,symbolic,nodeExpr] env[dataSlot(0,arity[f],f,n,nodeCount[f])] = symbolic(nodeExpr[n],0,0);
         [j] j = j+1;
     }
     [proveUpdate,s] proveUpdate(s);
     [env,retSlot,arity,f,nodeCount] var out = env[retSlot(arity[f],nodeCount[f])];
     [inRange,out,outLo,s,outHi] if (!inRange(out,outLo[s],outHi[s])) { [issue,fnLine,f,fnName] issue(fnLine[f],"output-range",fnName[f]); }
-    [exempt,f,byDefinition,lo,symbolic,post,s] if (!exempt[f] && !byDefinition && !lo[symbolic(post[s],0)]) {
+    [exempt,f,byDefinition,lo,symbolic,post,s] if (!exempt[f] && !byDefinition && !lo[symbolic(post[s],0,0)]) {
         [corner] if (corner[0]) {
             [warn] warn("counterexample: "); [warn,fnName,f] warn(fnName[f]); [warn] warn("(");
             [] j = 0;

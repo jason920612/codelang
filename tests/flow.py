@@ -236,6 +236,50 @@ fn pair implements Pair {{ return [x,y] = x-y; }}
     invoke(clc, "check", src, error="postcondition")
 
 
+def check_guard_demands():
+    src, graph = work / "gate.cl", work / "gate.json"
+    template = """intent Gate(PARAMS) -> 0..1 {
+    uses []; requires GUARD; ensures result == 1;
+}
+fn gate implements Gate { return [] = 1; }
+"""
+
+    def gate(guard, params="x:-1..1,y:-1..1"):
+        return template.replace("PARAMS", params).replace("GUARD", guard)
+
+    # Enumerating rejected prefixes exceeded the path budget. All 256
+    # combinations of zero and positive values must still reach the body.
+    guard = " && ".join(f"v[{i}] " + (">= 0" if i < 8 else "== 0") for i in range(10))
+    batch = gate(guard, "v[10]: -1..1")
+    src.write_text(batch)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for file in (src, graph):
+        assert b"(256 symbolic paths)" in invoke(clc, "check", file, "--strict")
+    src.write_text(batch.replace("[] = 1", "[v] = v[0] > 0 && v[7] > 0 ? 0 : 1"))
+    invoke(clc, "check", src, "--strict", error="proof-required Gate")
+
+    src.write_text(gate("!(x != 0 || y != 1)"))
+    assert b"(1 symbolic path)" in invoke(clc, "check", src, "--strict")
+    # The left operand or condition may still enable a failing operation.
+    for guard in ("x != 0 || 1/x == 0", "!(x == 0 && 1/x == 1)", "x == 0 ? 1/x == 0 : x > 0"):
+        src.write_text(gate(guard))
+        invoke(clc, "check", src, "--strict", error="division-by-zero")
+    src.write_text(gate("i < 0 || v[i] == 1", "i:0..2,v[2]:0..1"))
+    invoke(clc, "check", src, "--strict", error="index-range v")
+    src.write_text(gate("x > 0 && x < 0"))
+    invoke(clc, "check", src, "--strict", error="empty-domain Gate")
+
+    # The caller must prove the callee's premise for every input.
+    src.write_text(gate("x > 0") + """intent Pass(x:-1..1,y:-1..1) -> 0..1 {
+    uses [Gate]; ensures result == 1;
+}
+fn pass implements Pass { return [gate,x,y] = gate(x,y); }
+""")
+    invoke(clc, "check", src, "--strict", error="precondition Gate")
+    src.write_text(gate("x > 0").replace("result == 1", "result == (y == 0 ? 1 : 0)"))
+    invoke(clc, "check", src, "--strict", error="proof-required Gate")
+
+
 def check_expression_identity():
     src, graph = work / "identity.cl", work / "identity.json"
 
@@ -427,7 +471,7 @@ def check_partial_products():
         (negative, [(minimum, minimum, minimum), (maximum, -2, -2), (-17, -5, -4), (minimum, -2, 0)]),
     ]:
         for expr in ("(total / parts) * takeCount", "takeCount * (total / parts)"):
-            assert b"2 symbolic paths" in verify(program.replace("(total / parts) * takeCount", expr))
+            assert b"(1 symbolic path)" in verify(program.replace("(total / parts) * takeCount", expr))
             for x, d, m in cases:
                 q = abs(x) // abs(d)
                 expected = (-q if (x < 0) != (d < 0) else q) * m
@@ -5245,6 +5289,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lifetimes()
     check_diagnostics()
     check_intent()
+    check_guard_demands()
     check_expression_identity()
     check_exact_equations()
     check_multiples()

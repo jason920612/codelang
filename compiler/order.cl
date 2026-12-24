@@ -17,6 +17,36 @@ proc mergeSigns implements MergeSigns {
     [] return 1;
 }
 
+// A demand names the truth needed to enter a function. Zero keeps
+// both outcomes. A discarded outcome must also end evaluation of the
+// whole guard so that a later unsafe operation cannot be hidden.
+intent DemandLeft(kind: 0..5, demand: -1..1) -> -1..1 {
+    uses [];
+    ensures result == (kind == 1 ? -demand : kind == 2 && demand == 1 ? 1 :
+                       kind == 3 && demand == -1 ? -1 : 0);
+}
+proc demandLeft implements DemandLeft {
+    [kind] if (kind == 1) { [demand] return -demand; }
+    [kind,demand] if (kind == 2 && demand > 0 || kind == 3 && demand < 0) { [demand] return demand; }
+    [] return 0;
+}
+
+// Advance each endpoint to the closest permitted comparison sign.
+// The only possible interior sign is zero. Keep the original edge
+// when no sign qualifies and let ordinary evaluation reject the path.
+intent DemandEnd(nearSign: -1..1, other: -1..1, truth: 0..1, atEdge: 0..1,
+                 atZero: 0..1, atOther: 0..1) -> -1..1 {
+    uses [];
+    ensures result == (atEdge == truth ? nearSign :
+        atZero == truth && (nearSign == -1 && other == 1 || nearSign == 1 && other == -1) ? 0 :
+        atOther == truth ? other : nearSign);
+}
+proc demandEnd implements DemandEnd {
+    [atEdge,truth] if (atEdge == truth) { [nearSign] return nearSign; }
+    [atZero,truth,nearSign,other] if (atZero == truth && (nearSign < 0 && other > 0 || nearSign > 0 && other < 0)) { [] return 0; }
+    [atOther,truth,other,nearSign] return atOther == truth ? other : nearSign;
+}
+
 // Append two live symbolic rows at the same position. Earlier pairs
 // remain intact, even when the last available slot is filled.
 intent RecordDistinct(used[1]: 0..32, leftRows[32]: 0..32767,

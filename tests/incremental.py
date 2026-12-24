@@ -614,6 +614,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "identical(a, left) && identical(a, right)", check_contract_import, "incorrect zero hypothesis"),
         ("isolate", "guardedFactor(pre[s], basis) < 0", "guardedFactor(pre[s], basis) <= 0",
          check_contract_import, "incorrect guarded cancellation"),
+        ("symbolicCall", "symbolic(pre[s], base, 0)", "symbolic(pre[s], base, 1)",
+         check_contract_import, "incorrect guard demand"),
+        ("symbolic", "count[e]), demand) : 0", "count[e]), demand) : 1",
+         check_contract_import, "incorrect guard demand"),
+        ("compareValues", "demandEnd(last, priorFirst, (demand > 0)",
+         "demandEnd(last, priorFirst, (demand < 0)", check_contract_import, "wrong comparison choice"),
         ("checkBox", "identical(eq, returned)", "identical(returned, returned)",
          check_contract_import, "incorrect definition shortcut"),
         ("checkPath", "proveUpdate(s);", "proveUpdate(s * 0);",
@@ -1742,7 +1748,8 @@ proc goal implements Goal {
 
     load_paths(5100)
     out, log = execute(*warm)
-    assert b"66 symbolic paths" in out and out == execute(*args)[0], log
+    # The entry equality has one viable sign. Six binary choices remain.
+    assert b"64 symbolic paths" in out and out == execute(*args)[0], log
     assert "verified=0 proof_hits=1" in execute(*warm)[1]
     before = cache.read_bytes()
     load_paths(5200)

@@ -112,7 +112,7 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     [op,e] var slice = op[e]=="slice";
     [slice] var code = slice ? "slice-range" : "index-range";
     [slice,val,child,e] var width = slice ? val[child[e*8+1]] : 1;
-    [symbolic,child,e,frame] var start = symbolic(child[e*8],frame);
+    [symbolic,child,e,frame] var start = symbolic(child[e*8],frame,0);
     [sliceLimit,extent,d,width] var limit = sliceLimit(extent[d],width);
     [inRange,start,limit] var physical = inRange(start,0,limit);
     [lengthName,d] if (!lengthName[d]) {
@@ -122,7 +122,7 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     [env,frame,lengthSlot,d] var n = env[frame+lengthSlot[d]];
     [physical] if (physical) {
         [width,start,add,interval,loc,e] var last = width==1 ? start : add(start,interval(width-1,0,2),1,loc[e]);
-        [compareValues,last,n,loc,e] if (compareValues(last,n,1,loc[e],0)) { [start] return start; }
+        [compareValues,last,n,loc,e] if (compareValues(last,n,1,loc[e],0,0)) { [start] return start; }
     }
     // For non-affine starts the path may instead bound n-base. Try the
     // original row, then each side of one saved sum. Never split a path.
@@ -239,7 +239,7 @@ unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readSta
 }
 // Read identities retain a direct link to the version at the original
 // read. A copy remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
     [resolveRead,a,at] a = resolveRead(a,at);
     [resolveRead,b,at] b = resolveRead(b,at);
     [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
@@ -280,7 +280,7 @@ unverified proc compareReads(a,b,k,at,e) uses [recordDistinct,resetForm,formRow,
             [pos] pos = pos+1;
         }
     }
-    [compareValues,a,b,predicate,at,e] var answer = compareValues(a,b,predicate,at,e);
+    [compareValues,a,b,predicate,at,e,demand] var answer = compareValues(a,b,predicate,at,e,demand);
     [disjointCount] var j = disjointCount[0];
     [alignment,j,answer,relation,predicate] if (alignment<0 && j<32 && answer!=relation(predicate,0)) {
         [recordDistinct,disjointCount,disjointLeft,disjointRight,readIndex,x,y] recordDistinct(

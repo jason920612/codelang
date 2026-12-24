@@ -950,7 +950,7 @@ def check_windows(procedures):
     fail = ["do", call("issue", line, "code", at("val", "e"))]
     last = call("add", "start", constant_row(["-", "width", 1]), 1, line)
     proof = guard("physical", ["var", "last", ["?:", ["==", "width", 1], "start", last]],
-                  guard(call("compareValues", "last", "n", 1, line, 0), done))
+                  guard(call("compareValues", "last", "n", 1, line, 0, 0), done))
     source = call("windowSource", *ends("start"), *ends("n"), capacity, "limit")
     fallback = ["&&", ["&&", at("orderCount"), ["||", at("opaque", "start"), at("opaque", "n")]], source]
     left, right = at("formA", "root"), at("formB", "root")
@@ -972,7 +972,7 @@ def check_windows(procedures):
         ["var", "d", at("target", "e")], ["var", "slice", ["==", at("op", "e"), ["text", "slice"]]],
         ["var", "code", ["?:", "slice", ["text", "slice-range"], ["text", "index-range"]]],
         ["var", "width", ["?:", "slice", at("val", at("child", ["+", base, 1])), 1]],
-        ["var", "start", call("symbolic", at("child", base), "frame")],
+        ["var", "start", call("symbolic", at("child", base), "frame", 0)],
         ["var", "limit", call("sliceLimit", capacity, "width")],
         ["var", "physical", call("inRange", "start", 0, "limit")],
         guard(["!", at("lengthName", "d")], guard(["!", "physical"], fail), done),
@@ -984,7 +984,7 @@ def check_windows(procedures):
     shift = call("shiftIndex", ["+", "frame", at("slot", "e")], "x", line)
     require(bodies["symbolic"][8:10] == [
         guard(["==", "k", ["text", "at"]], ["return", call("readCell", "e", "frame")]),
-        ["var", "x", call("symbolic", at("child", base), "frame")]] and
+        ["var", "x", symbolic_left()]] and
         bodies["readCell"][:3] == [["var", "x", call("proveWindow", "e", "frame")],
             ["var", "d", call("symbolicView", "e", "frame")], guard("frame", ["set", "x", shift])],
         "readCell: incorrect window binding")
@@ -2423,9 +2423,9 @@ def check_write_history(procedures):
     done = ["return", 0]
     empty = ["if", ["!", total], [done], []]
     require(bodies["planUpdates"] == [["var", "k", 0], loop("k", total, *header,
-        ["var", "x", call("symbolic", at("updateIndex", "u"), "base")],
+        ["var", "x", call("symbolic", at("updateIndex", "u"), "base", 0)],
         fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
-        ["var", "v", call("symbolic", at("updateValue", "u"), "base")],
+        ["var", "v", call("symbolic", at("updateValue", "u"), "base", 0)],
         fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
         ["set", key, ["?:", "base", call("shiftIndex", ["-", ["+", "base", "p"], start], "x", line), "x"]],
         ["set", value, "v"]), done], "planUpdates: incorrect entry expression or offset")
@@ -2443,7 +2443,7 @@ def check_write_history(procedures):
 
     require(bodies["findStore"] == [["var", "id", "head"],
         scan("id", ["==", call("matchCell", call("historyFirst", at("stores", "id")), "x", at("loc", "a")), 1]),
-        scan("head", call("compareReads", call("historyFirst", at("stores", "head")), "x", ["text", "=="], at("loc", "a"), "a")),
+        scan("head", call("compareReads", call("historyFirst", at("stores", "head")), "x", ["text", "=="], at("loc", "a"), "a", 0)),
         done], "findStore: incorrect history match")
     finish = call("finishWrites", cell("lastStore", ["+", 8192, "paramId"]),
                   cell("updateHead", "j"), at("remainingWrites", "j"))
@@ -2454,7 +2454,7 @@ def check_write_history(procedures):
     other = at("plannedKey", "h")
     shared = ["==", at("updateParam", ["+", base, "h"]), "owner"]
     unknown = ["!=", call("matchCell", key, other, line), 0]
-    apart = call("compareReads", key, other, ["text", "!="], line, "keyExpr")
+    apart = call("compareReads", key, other, ["text", "!="], line, "keyExpr", 0)
     distinct = loop("k", total, ["var", "owner", at("updateParam", clause)],
                     ["var", "keyExpr", at("updateIndex", clause)], ["var", "h", 0],
                     loop("h", "k", fail(["&&", ["&&", shared, unknown], ["!", apart]],
@@ -2462,7 +2462,7 @@ def check_write_history(procedures):
     match = loop("k", total, *header, ["var", "a", at("updateIndex", "u")], ["var", "b", at("updateValue", "u")],
                  ["var", "id", call("findStore", at("updateHead", ["-", "p", start]), key, "a")],
                  fail(["!", "id"], at("loc", "a"), "update-index", name),
-                 fail(["!", call("compareReads", call("historySecond", at("stores", "id")), value, ["text", "=="], at("loc", "b"), "b")],
+                 fail(["!", call("compareReads", call("historySecond", at("stores", "id")), value, ["text", "=="], at("loc", "b"), "b", 0)],
                       at("loc", "b"), "update-value", name))
     require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("planUpdates", "s", 0),
             ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
@@ -2511,7 +2511,7 @@ def check_loop_writes(bodies):
             "bindBranches: incomplete loop write summary")
 
     def evaluate(table):
-        return call("symbolic", at(table, "i"), 0)
+        return call("symbolic", at(table, "i"), 0, 0)
 
     def fail(test, code, detail):
         return when(test, ["do", call("issue", "at", ["text", code], ["text", detail])])
@@ -2532,7 +2532,7 @@ def check_loop_writes(bodies):
             ["var", "out", call("proveBlock", body)], leave("out", "out"),
             fail(invalid, "loop-invariant", "step"),
             ["var", "next", evaluate("rankExpr")],
-            fail(["!", call("compareValues", "next", "before", 1, "at", 0)], "loop-decreases", "step"),
+            fail(["!", call("compareValues", "next", "before", 1, "at", 0, 0)], "loop-decreases", "step"),
             leave(["==", "turn", 1], -1), ["set", "completed", ["+", "completed", 1]]]
     require(bodies["proveLoop"] == [["var", "at", at("stLine", "i")],
             fail(invalid, "loop-invariant", "entry"), ["var", "mode", at("loopKind", "i")], induction,
@@ -2681,7 +2681,7 @@ def check_frame_access(procedures):
         require(actual == expected, f"{name}: incorrect frame or slot")
     copy = ["set", env(arg("frame", "j")), at("evalValue", at("child", call("childEdge", "e", "j")))]
     require(copy in [s[1:] for s in graph_statements(bodies["invoke"])], "wrong argument source")
-    assignment = ["set", env(data(0)), call("symbolic", at("nodeExpr", "n"), 0)]
+    assignment = ["set", env(data(0)), call("symbolic", at("nodeExpr", "n"), 0, 0)]
     require(assignment in [s[1:] for s in graph_statements(bodies["checkPath"])], "wrong proof slot")
 
     # A valid numeric index can still select the wrong owner. Check both
@@ -2795,7 +2795,7 @@ def check_identity(bodies):
     require(block[0][:2] == ["while", "i"] and loop[0] == ["var", "k", at("action", "i")]
             and loop[1][:2] == ["if", ["==", "k", ["text", "while"]]]
             and gate[:2] == ["if", ["&&", ["!=", "k", ["text", "seal"]], ["!=", "k", ["text", "release"]]]]
-            and gate[2][:2] == [["var", "v", call("symbolic", at("rhs", "i"), 0)],
+            and gate[2][:2] == [["var", "v", call("symbolic", at("rhs", "i"), 0, 0)],
                                ["if", ["==", "k", ["text", "return"]], [["return", "v"]], []]],
             "proveBlock: unchecked return expression")
     path = operations(bodies["checkPath"])
@@ -2804,14 +2804,14 @@ def check_identity(bodies):
         return ["do", call("issue", at("fnLine", "f"), ["text", code], at("fnName", "f"))]
 
     gate = ["&&", ["!", at("exempt", "f")], ["!", "byDefinition"]]
-    postcheck = ["!", at("lo", call("symbolic", at("post", "s"), 0))]
+    postcheck = ["!", at("lo", call("symbolic", at("post", "s"), 0, 0))]
     require(path[-9:-3] == [
         ["if", body, [["var", "flowOut", call("proveBlock", body)], stop(["<", "flowOut", 0]),
                       ["if", ["!", "flowOut"], [problem("missing-return")], []],
                       ["set", at("env", arity), "flowOut"]], []],
         ["set", "j", ["?:", body, count, 0]], ["while", ["<", "j", count], [
             ["var", "n", at("order", ["+", ["*", "f", 32], "j"])],
-            ["set", at("env", call("dataSlot", 0, arity, "f", "n", count)), call("symbolic", at("nodeExpr", "n"), 0)],
+            ["set", at("env", call("dataSlot", 0, arity, "f", "n", count)), call("symbolic", at("nodeExpr", "n"), 0, 0)],
             ["set", "j", ["+", "j", 1]]]],
         ["do", call("proveUpdate", "s")], ["var", "out", at("env", call("retSlot", arity, count))],
         ["if", ["!", call("inRange", "out", at("outLo", "s"), at("outHi", "s"))], [problem("output-range")], []]]
@@ -2845,7 +2845,8 @@ def check_identity(bodies):
         "bindUpdate: result-dependent write")
 
 
-FACTOR_FUNCTIONS = ("guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
+FACTOR_FUNCTIONS = ("demandLeft", "demandEnd",
+                    "guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
                     "guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
                     "comparisonCode", "relation", "orderSign", "cancellation", "exchangeable")
 
@@ -2887,6 +2888,14 @@ def check_factor_rules(functions):
         dispatch = choose(both(head(symbol[0]), ["==", "tail", tail], ["==", "width", count]), i, dispatch)
     rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch)
 
+    rule("demandLeft", [["kind", [0, 5]], ["demand", truth]], truth,
+         choose(kind(1), ["-", "demand"], choose(both(kind(2), ["==", "demand", 1]), 1,
+                choose(both(kind(3), ["==", "demand", -1]), -1))))
+    inner = either(*(both(["==", "nearSign", d], ["==", "other", -d]) for d in (-1, 1)))
+    rule("demandEnd", [["nearSign", truth], ["other", truth],
+                       *[[n, bit] for n in ("truth", "atEdge", "atZero", "atOther")]], truth,
+         choose(["==", "atEdge", "truth"], "nearSign", choose(both(["==", "atZero", "truth"], inner), 0,
+                choose(["==", "atOther", "truth"], "other", "nearSign"))))
     # The first child is required. Only a decisive truth can drop a live edge.
     pos = [["==", "position", i] for i in range(3)]
     edge = at("operands", "position")
@@ -3079,6 +3088,67 @@ def check_exclusions(bodies):
                 name + ": unexpected exclusion registration")
 
 
+def symbolic_left():
+    family = call("guardKind", call("byte", "k", 0), call("byte", "k", 1), at("count", "e"))
+    target = ["?:", "demand", call("demandLeft", family, "demand"), 0]
+    return call("symbolic", at("child", ["*", "e", 8]), "frame", target)
+
+
+# Each value is the number of ordinary (unrestricted) evaluations.
+# A new caller needs review before it can assume any comparison result.
+DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 1, "proveUnique": 1, "checkPath": 2,
+                  "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "compareReads": 0,
+                  "proveLoans": 3, "planUpdates": 2, "findStore": 1, "proveUpdate": 2}
+
+
+def check_demands(procedures):
+    """Only the entry precondition can discard terminal rejections."""
+    from prove_runtime import require
+    base = ["*", "e", 8]
+    right = call("symbolic", at("child", ["+", base, 1]), "frame", "demand")
+    branch = call("symbolic", at("child", ["+", base, ["?:", at("lo", "x"), 1, 2]]), "frame", "demand")
+    permitted = {
+        "checkPath": [call("symbolic", at("pre", "s"), 0, 1)],
+        "symbolic": [symbolic_left(), branch, right, call("compareReads", "x", "y", "k", "at", "e", "demand")],
+        "compareReads": [call("compareValues", "a", "b", "predicate", "at", "e", "demand")],
+    }
+    params = {"symbolic": "e frame demand", "compareValues": "a b k at e demand",
+              "compareReads": "a b k at e demand"}
+
+    def visits(node):
+        if not isinstance(node, list):
+            return
+        if node[:1] == ["call"] and node[1] in params:
+            yield node
+        for item in node:
+            yield from visits(item)
+
+    pending = set(DEMAND_CALLERS)
+    for p in procedures:
+        name = p["proc"]
+        if name in params:
+            require(p["args"] == params[name].split() and
+                    all(s[1:3] != ["set", "demand"] for s in graph_statements(p["body"])),
+                    name + ": changed guard demand")
+        if name in pending or set(p["uses"]).intersection(params):
+            actual = list(visits(p["body"]))
+            restricted = [v for v in actual if v[-1] != 0]
+            require(name in pending and restricted == permitted.get(name, [])
+                    and len(actual) - len(restricted) == DEMAND_CALLERS[name],
+                    name + ": incorrect guard demand")
+            pending.remove(name)
+    require(not pending, "missing guard demand caller")
+    ops = operations(next(p["body"] for p in procedures if p["proc"] == "symbolic"))
+    tag = lambda op: ["==", "k", ["text", op]]
+    require(ops[3] == ["var", "k", at("op", "e")] and ops[9:13] == [
+        ["var", "x", symbolic_left()],
+        ["if", tag("?:"), [["return", branch]], []],
+        ["if", ["||", tag("&&"), tag("||")], [
+            ["if", ["!=", tag("&&"), at("lo", "x")], [["return", "x"]], []], ["return", right]], []],
+        ["if", tag("!"), [["return", constant_row(["!", at("lo", "x")])]], []]],
+        "symbolic: incorrect short-circuit demand")
+
+
 def check_replay(bodies):
     """Only a completed path can select a new prefix, including early returns."""
     from prove_runtime import require
@@ -3148,10 +3218,19 @@ def check_replay(bodies):
     varying = ["&&", *[["<", at("lo", x), at("hi", x)] for x in ("a", "b")]]
     merged = call("mergeSigns", "k", at("orderedUse", at("currentFn")), at("collecting"),
                   "first", "last", varying, at("disjointCount"))
-    require(signed[17:27] == [
+    require(signed[17:28] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
+        ["if", "demand", [
+            ["var", "priorFirst", "first"],
+            ["var", "leftTruth", call("relation", "k", "first")],
+            ["var", "rightTruth", call("relation", "k", "last")],
+            ["var", "atZero", call("relation", "k", 0)],
+            ["set", "first", call("demandEnd", "first", "last", [">", "demand", 0],
+                                  "leftTruth", "atZero", "rightTruth")],
+            ["set", "last", call("demandEnd", "last", "priorFirst", [">", "demand", 0],
+                                 "rightTruth", "atZero", "leftTruth")]], []],
         ["var", "j", ["+", at("facts"), 1]],
         ["if", [">", "j", 32], [["do", call("issue", "at", ["text", "budget"],
             ["text", "conditions"])]], []],
@@ -3183,6 +3262,7 @@ def check_contract_import(procedures):
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
     check_identity(bodies)
+    check_demands(procedures)
     check_replay(bodies)
     check_exclusions(bodies)
 
@@ -3221,7 +3301,7 @@ def check_contract_import(procedures):
                 ["set", at("viewStart", dest), call("proveWindow", child, "frame")]],
             "incorrect symbolic view argument")
     value, guard, assign = strip(binding[3])
-    require(value == ["var", "v", call("symbolic", child, "frame")] and
+    require(value == ["var", "v", call("symbolic", child, "frame", 0)] and
             guard[:2] == ["if", ["!", call("inRange", "v", at("lower", param), at("upper", param))]]
             and strip(guard[2]) == [["do", call("issue", at("loc", "e"), ["text", "argument-range"],
                                                   at("fnName", "f"))]] and not guard[3] and
@@ -3233,7 +3313,7 @@ def check_contract_import(procedures):
                           ["var", "priorSite", at("activeCall")], ["set", at("activeCall"), "e"],
                           ["var", "callerWidth", at("activeWidth", 0)],
                           ["set", at("activeWidth", 0), at("wide", "s")]] and
-            body[11][:2] == ["if", ["&&", pre, ["!", at("lo", call("symbolic", pre, "base"))]]] and
+            body[11][:2] == ["if", ["&&", pre, ["!", at("lo", call("symbolic", pre, "base", 0))]]] and
             strip(body[11][2]) == [["do", call("issue", at("loc", "e"), ["text", "precondition"],
                                                 at("contract", "f"))]] and not body[11][3] and
             body[12:14] == [["var", "out", 0], trusted] and body[14][:2] == ["if", [">", "eq", 0]] and
@@ -3243,7 +3323,7 @@ def check_contract_import(procedures):
                           ["set", at("nextFrame", 0), "base"],
                           ["return", call("checked", "out", at("loc", "e"))]], "invalid evidence source")
     direct, fallback = map(strip, body[14][2:])
-    require(direct == [["set", "out", call("symbolic", "eq", "base")],
+    require(direct == [["set", "out", call("symbolic", "eq", "base", 0)],
                        ["do", call("narrow", ["slice", "lo", "out", 1], ["slice", "hi", "out", 1],
                                    at("outLo", "s"), at("outHi", "s"))]] and
             fallback[0] == ["set", at("corner", 0), 0] and
@@ -3281,8 +3361,8 @@ def check_contract_import(procedures):
                 skip_if(["||", ["&&", ["!", "left"], ["!", "right"]],
                          ["&&", full, [">=", at("orderCount", 1), 32]]]),
                 ["var", "bound", call("contractOrder", predicate)], skip_if(["==", "bound", 3]),
-                ["var", "a", call("symbolic", "x", "frame")],
-                ["var", "b", call("symbolic", "y", "frame")], ["var", "at", at("loc", "e")]] and
+                ["var", "a", call("symbolic", "x", "frame", 0)],
+                ["var", "b", call("symbolic", "y", "frame", 0)], ["var", "at", at("loc", "e")]] and
             bounds[14][:2] == ["if", ["<", at("orderCount", 1), 32]] and
             strip(bounds[14][2]) == [["do", call("addOrder", *rows, "a", "b", "bound", 1)]]
             and not bounds[14][3], "incorrect contract order or operands")
@@ -3467,7 +3547,7 @@ def check_contract_import(procedures):
     require(len(reads) == 14 and reads[3] == ["var", "predicate", predicate] and
             reads[9][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
             and not reads[9][3] and reads[10] == ["var", "answer", call("compareValues", "a", "b",
-                                                                        "predicate", "at", "e")],
+                                                                        "predicate", "at", "e", "demand")],
             "incorrect choice trigger")
     start, visit = strip(reads[9][2])
     require(start == ["var", "pos", 0] and visit[:2] == ["while", ["<", "pos", 2]],
@@ -4563,7 +4643,7 @@ def interval_sources():
     rem = [call("remainderRange", at(t, "x"), y, at("hi", "y"), i) for i, t in enumerate(("lo", "hi"))]
     return {
         "interval": ("a b mode", []),
-        "compareValues": ("a b k at e", [zero]),
+        "compareValues": ("a b k at e demand", [zero]),
         "add": ("a b k at", [zero, computed]),
         "multiply": ("a b at partial", [corners]),
         "importBounds": ("e frame resultSlot", [point("side")]),
@@ -4572,8 +4652,8 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "symbolic": ("e frame", [point(at("val", "e")), point(1), point(1), point(["!", x]), zero, zero,
-                                 point(call("compareReads", "x", "y", "k", "at", "e"))]),
+        "symbolic": ("e frame demand", [point(at("val", "e")), point(1), point(1), point(["!", x]), zero, zero,
+                                 point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
         "proveUnique": ("f s actual", [output]),
         "checkPath": ("f s byDefinition", [call("interval", at("low", "j"), at("high", "j"), 1)]),
         "storedCell": ("d x i at fallback", [zero]),
@@ -4869,13 +4949,13 @@ def check_term_evidence(procedures):
                 ["var", "zero", zero],
                 ["return", checked(call("arithmeticTerm", call("add", "zero", "x", -1, "at"), "k", "zero", "x"))]]
     base = ["*", "e", 8]
-    require(bodies["symbolic"][9] == ["var", "x", call("symbolic", at("child", base), "frame")] and
+    require(bodies["symbolic"][9] == ["var", "x", symbolic_left()] and
             bodies["symbolic"][13:] == [
         ["if", ["==", "k", ["text", "neg"]], negative, []],
-        ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame")],
+        ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
-        ["return", constant_row(call("compareReads", "x", "y", "k", "at", "e"))]],
+        ["return", constant_row(call("compareReads", "x", "y", "k", "at", "e", "demand"))]],
         "symbolic: inconsistent arithmetic evidence")
 
 
@@ -5536,7 +5616,7 @@ def check_entry_witness(procedures):
         ["set", at("axes"), "nextAxis"], ["set", at("env", "j"), "v"]], "checkPath: wrong scalar axis")
     require(path[7:9] == [
         ["if", pre, [
-            ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0))],
+            ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0, 1))],
             ["set", at("collecting"), 0], reject(["!", "accepts"]),
             reject(call("propagateEntry", at("axes"), at("intentLine", "s")))], []],
         ["if", pending, [

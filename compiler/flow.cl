@@ -371,8 +371,8 @@ unverified proc emptyLoop(e) uses [op,child,symbolic,comparisonCode,byte,orderSi
     [child,e] var left = child[e*8];
     [child,e] var right = child[e*8+1];
     [op,left,right] if ((op[left]!="num" && op[left]!="id") || (op[right]!="num" && op[right]!="id")) { [] return 0; }
-    [symbolic,left] var a = symbolic(left,0);
-    [symbolic,right] var b = symbolic(right,0);
+    [symbolic,left] var a = symbolic(left,0,0);
+    [symbolic,right] var b = symbolic(right,0,0);
     [comparisonCode,byte,k] var code = comparisonCode(byte(k,0),byte(k,1));
     [decideRelation,code,orderSign,lo,a,hi,b] var truth = decideRelation(code,orderSign(lo[a],hi[b]),orderSign(hi[a],lo[b]));
     [truth] if (truth!=2) { [truth] return !truth; }
@@ -383,7 +383,7 @@ unverified proc emptyLoop(e) uses [op,child,symbolic,comparisonCode,byte,orderSi
 // induction obligation, with no path from that step directly to the tail.
 unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,emptyLoop,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
     [stLine,i] var at = stLine[i];
-    [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
+    [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
     [loopKind,i] var mode = loopKind[i];
     [mode] if (!mode) {
         [emptyLoop,rhs,i] if (emptyLoop(rhs[i])) { [] return 0; }
@@ -394,20 +394,20 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,emptyLoop
         [epoch] epoch[0] = epoch[0]+1;
         [havocBlock,yes,i,scopeAt,stamp] havocBlock(yes[i],scopeAt[i],stamp);
         [corner] corner[0] = 0;
-        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [] return -1; }
+        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [] return -1; }
     }
     [] var completed = 0;
     [completed] while (completed<=16) {
-        [loopTurn,mode,completed,lo,symbolic,rhs,i] var turn = loopTurn(mode,completed,lo[symbolic(rhs[i],0)]);
+        [loopTurn,mode,completed,lo,symbolic,rhs,i] var turn = loopTurn(mode,completed,lo[symbolic(rhs[i],0,0)]);
         [turn] if (!turn) { [] return 0; }
         [turn] if (turn<0) { [issue,at] issue(at,"update-loop","more than 16 iterations"); }
-        [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0);
+        [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0,0);
         [lo,before] if (lo[before]<0) { [issue,at] issue(at,"loop-decreases","negative"); }
         [proveBlock,yes,i] var out = proveBlock(yes[i]);
         [out] if (out) { [out] return out; }
-        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0)]) { [issue,at] issue(at,"loop-invariant","step"); }
-        [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0);
-        [compareValues,next,before,at] if (!compareValues(next,before,1,at,0)) { [issue,at] issue(at,"loop-decreases","step"); }
+        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","step"); }
+        [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0,0);
+        [compareValues,next,before,at] if (!compareValues(next,before,1,at,0,0)) { [issue,at] issue(at,"loop-decreases","step"); }
         [turn] if (turn==1) { [] return -1; }
         [completed] completed = completed+1;
     }
@@ -421,7 +421,7 @@ unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,p
             [loopOut] if (loopOut) { [loopOut] return loopOut; }
         } else {
             [k] if (k!="seal" && k!="release") {
-                [symbolic,rhs,i] var v = symbolic(rhs[i],0);
+                [symbolic,rhs,i] var v = symbolic(rhs[i],0,0);
                 [k] if (k=="return") { [v] return v; }
                 [k,lo,v] if (k=="assert" && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }
                 [k] if (k=="if") {

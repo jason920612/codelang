@@ -161,11 +161,11 @@ unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCo
                     // Preserve either orientation, including disjunctions.
                     // A pair of single cells can use a known disequality.
                     [n,w] if (n==1 && w==1) {
-                        [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e);
+                        [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
                     } else {
                         [compareReads,shiftIndex,base,i,interval,n,at,y,e,j,w,x] apart =
-                            compareReads(shiftIndex(base+i,interval(n,0,2),at),y,"<=",at,e) ||
-                            compareReads(shiftIndex(base+j,interval(w,0,2),at),x,"<=",at,e);
+                            compareReads(shiftIndex(base+i,interval(n,0,2),at),y,"<=",at,e,0) ||
+                            compareReads(shiftIndex(base+j,interval(w,0,2),at),x,"<=",at,e,0);
                     }
                 }
                 [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
@@ -186,9 +186,9 @@ unverified proc planUpdates(s,base) uses [shiftIndex,updateSize,updateParam,symb
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
-        [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base);
+        [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base,0);
         [inRange,x,extent,p] if (!inRange(x,0,extent[8192+p]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
-        [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base);
+        [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
         [inRange,v,varLo,p,varHi] if (!inRange(v,varLo[8192+p],varHi[8192+p])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
         [plannedKey,k,base,shiftIndex,p,s,x,updateLine,u] plannedKey[k] = base ? shiftIndex(base+p-s*8,x,updateLine[u]) : x;
         [plannedValue,k,v] plannedValue[k] = v;
@@ -226,7 +226,7 @@ unverified proc findStore(head,x,a) uses [matchCell,historyFirst,stores,loc,hist
         [historyPrevious,stores,id] id = historyPrevious(stores[id]);
     }
     [head] while (head>0) {
-        [compareReads,historyFirst,stores,head,x,loc,a] if (compareReads(historyFirst(stores[head]),x,"==",loc[a],a)) { [head] return head; }
+        [compareReads,historyFirst,stores,head,x,loc,a] if (compareReads(historyFirst(stores[head]),x,"==",loc[a],a,0)) { [head] return head; }
         [historyPrevious,stores,head] head = historyPrevious(stores[head]);
     }
     [] return 0;
@@ -257,7 +257,7 @@ unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,upd
         [h,k] while (h<k) {
             [updateParam,s,h,owner,matchCell,plannedKey,k,loc,keyExpr,compareReads] if (updateParam[s*16+h]==owner &&
                 matchCell(plannedKey[k],plannedKey[h],loc[keyExpr])!=0 &&
-                !compareReads(plannedKey[k],plannedKey[h],"!=",loc[keyExpr],keyExpr)) {
+                !compareReads(plannedKey[k],plannedKey[h],"!=",loc[keyExpr],keyExpr,0)) {
                 [issue,loc,keyExpr,parameter,owner] issue(loc[keyExpr],"update-overlap",parameter[owner]);
             }
             [h] h = h+1;
@@ -273,7 +273,7 @@ unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,upd
         [updateValue,u] var b = updateValue[u];
         [findStore,updateHead,p,s,plannedKey,k,a] var id = findStore(updateHead[p-s*8],plannedKey[k],a);
         [id] if (!id) { [issue,loc,a,parameter,p] issue(loc[a],"update-index",parameter[p]); }
-        [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[id]),plannedValue[k],"==",loc[b],b)) {
+        [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[id]),plannedValue[k],"==",loc[b],b,0)) {
             [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
         }
         [k] k = k+1;
