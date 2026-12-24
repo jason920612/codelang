@@ -563,6 +563,35 @@ def check_i64():
 fn value implements Value {{ return [{deps}] = {expr}; }}
 """)
 
+    # The version precedes wire-mode initialization. Reject noncanonical
+    # graph numerals there too, without imposing JSON syntax on source.
+    program("-0001", bounds="-0001..-0001")
+    assert int(invoke(clc, "run", src, "value", "--strict")) == -1
+    for version in (1, 2):
+        if version == 2:
+            src.write_text(src.read_text() + "unverified proc extra() uses [] { [] return 0; }\n")
+        data = invoke(clc, "graph", src)
+        key = b'"version":' + str(version).encode()
+        assert data.count(key) == 1
+        graph.write_bytes(data)
+        assert int(invoke(clc, "run", graph, "value")) == -1
+        graph.write_bytes(data.replace(key, b'"version":0' + str(version).encode()))
+        invoke(clc, "emit-c", graph, "value", error="range")
+
+    # Exercise the integer reader directly in a range, where a quoted
+    # token cannot be interpreted as an identifier. MIN needs the sign.
+    program(str(low))
+    data = invoke(clc, "graph", src, "--strict")
+    key = b'"output":["-9223372036854775808",'
+    assert data.count(key) == 1
+    for spelling in ('""', '"-"', '"+"', '"-09223372036854775808"', '"-9223372036854775809"',
+                     '"9223372036854775808"', '"9007199254740992a"', '"9007199254740992."',
+                     '"9007199254740992 "', '00', '-0', '-01', str(low)):
+        graph.write_bytes(data.replace(key, b'"output":[' + spelling.encode() + b','))
+        invoke(clc, "emit-c", graph, "value", "--strict", error="range")
+    graph.write_bytes(data.replace(key, b'"output":[-"9223372036854775808",'))
+    invoke(clc, "emit-c", graph, "value", "--strict", error="expected-integer")
+
     # The graph reader, source writer and C emitter must agree on both
     # sides of the JSON precision boundary and at the signed extremes.
     limit = (1 << 53) - 1

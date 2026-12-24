@@ -1220,7 +1220,16 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("showNumber", ["call", "integerStyle", "x", "mode"], ["call", "integerStyle", "x", 1]),
         ("showNumber", ["text", "(-9223372036854775807LL - 1LL)"], ["text", "(-9223372036854775807LL)"]),
         ("showNumber", ["text", "LL"], ["text", "L"]),
-        ("decimalValue", ["call", "quoteInteger", "x"], ["call", "quoteInteger", 0]),
+        ("integer", ["call", "quoteInteger", "x"], ["call", "quoteInteger", 0]),
+        ("integer", ["==", "mode", 3], ["==", "mode", 2]),
+        ("integer", ["-", "end", "i"], "end"),
+        ("integer", ["call", "decimalStep", "x", ["call", "byte", "raw", "i"], "neg"],
+         ["call", "decimalStep", "x", ["call", "byte", "raw", 0], "neg"]),
+        ("integer", ["call", "decimalValue", "x", "neg"], ["call", "decimalValue", "x", 1]),
+        ("integer", [">", "x", 0], ["<", "x", 0]),
+        ("integer", [">", "form", 2], [">", "form", 3]),
+        ("readRange", ["call", "integer", 0], ["call", "integer", 2]),
+        ("loadProgram", ["call", "integer", 3], ["call", "integer", 0]),
         ("procExpr", ["call", "showNumber", ["at", "val", "e"], 2],
          ["call", "showNumber", ["at", "val", "e"], 1]),
         ("showContract", ["call", "showNumber", ["at", "upper", "p"], 1],
@@ -2030,7 +2039,10 @@ def check(source, graph, effects):
             changed = mutate_body("knownOrder", needle, replacement)
             rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
         for name, field in [("quoteInteger", "ensures"), ("integerStyle", "uses"),
-                            ("integerStyle", "inputs"), ("integerStyle", "ensures")]:
+                            ("integerStyle", "inputs"), ("integerStyle", "ensures"),
+                            ("integerToken", "ensures"), ("integerHead", "inputs"), ("integerHead", "ensures"),
+                            ("decimalStep", "inputs"), ("decimalStep", "ensures"),
+                            ("decimalValue", "requires"), ("decimalValue", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
         for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),

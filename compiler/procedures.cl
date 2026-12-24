@@ -19,7 +19,7 @@ buffer varLine[8192];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
-unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,natural,currentToken] {
+unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,integer,currentToken] {
     [nb,nextIndex] var b = nextIndex(nb[0],513);
     [b] if (!b) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
@@ -28,7 +28,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,
     [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
     [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
     [need,wire] need(wire[0] ? "," : "[");
-    [size,b,natural] size[b] = natural();
+    [size,b,integer] size[b] = integer(0);
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }

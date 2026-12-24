@@ -134,22 +134,58 @@ proc productFits implements ProductFits {
     [] return 1;
 }
 
-// Accumulate the magnitude as a non-positive integer. A positive result
-// signals an invalid digit at this position. Only a negative literal may
-// use the extra unit of magnitude at the lower endpoint.
-intent DecimalStep<i64>(x: -9223372036854775808..0, d: 0..9, neg: 0..1) -> -9223372036854775808..1 {
+// Mode 0 reads an unsigned field, 1 follows a unary minus, 2 accepts a
+// sign and 3 reads the graph version. Codes 1 and 2 are bare digits,
+// 3 and 4 are quoted digits. Even codes represent negative literals.
+// A minus outside a quoted string cannot be a second sign.
+intent IntegerToken(mode: 0..3, json: 0..1, minus: 0..1, kind: 0..7, first: 0..255) -> 0..4 {
     uses [];
-    ensures result == (x < -922337203685477580 ? 1 :
-        x == -922337203685477580 && d >= 8 ?
-        (d == 8 && neg == 1 ? -9223372036854775808 : 1) : x * 10 - d);
+    ensures result == (kind == 2 ? (mode == 1 || mode == 2 && minus == 1 ? 2 : 1) :
+        kind == 3 && json == 1 && mode == 2 && minus == 0 ? (first == 45 ? 4 : 3) : 0);
+}
+proc integerToken implements IntegerToken {
+    [kind] if (kind == 2) {
+        [mode] if (mode == 1) { [] return 2; }
+        [mode,minus] return mode == 2 ? 1 + minus : 1;
+    }
+    [json,mode,kind,minus] if (json == 0 || mode != 2 || kind != 3 || minus == 1) { [] return 0; }
+    [first] return first == 45 ? 4 : 3;
+}
+
+// Only the bare unsigned zero is canonical in a graph. Quoted zero
+// is separately excluded by the exact-integer rule after accumulation.
+intent IntegerHead(json: 0..1, neg: 0..1, digits: 0..2147483647, first: 0..255) -> 0..1 {
+    uses [];
+    ensures result == (digits > 0 && (json == 0 || first != 48 || neg == 0 && digits == 1) ? 1 : 0);
+}
+fn integerHead implements IntegerHead {
+    return [digits,json,first,neg] = digits == 0 || json == 1 && first == 48 && (neg == 1 || digits > 1) ? 0 : 1;
+}
+
+// Read the byte directly. A positive result signals an invalid digit
+// or overflow. Only a negative literal may reach the lower endpoint.
+intent DecimalStep<i64>(x: -9223372036854775808..0, c: 0..255, neg: 0..1) -> -9223372036854775808..1 {
+    uses [];
+    ensures result == (c < 48 || c > 57 || x < -922337203685477580 ? 1 :
+        x == -922337203685477580 && c >= 56 ?
+        (c == 56 && neg == 1 ? -9223372036854775808 : 1) : x * 10 - (c - 48));
 }
 proc decimalStep implements DecimalStep {
-    [x] if (x < -922337203685477580) { [] return 1; }
-    [x,d] if (x == -922337203685477580 && d > 7) {
-        [neg,d] if (neg == 0 || d == 9) { [] return 1; }
+    [x,c] if (x < -922337203685477580 || c < 48 || c > 57) { [] return 1; }
+    [x,c] if (x == -922337203685477580 && c > 55) {
+        [neg,c] if (neg == 0 || c == 57) { [] return 1; }
         [] return -9223372036854775808;
     }
-    [x,d] return x * 10 - d;
+    [x,c] return x * 10 - (c - 48);
+}
+
+intent DecimalValue<i64>(x: -9223372036854775808..0, neg: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    requires neg == 1 || x > -9223372036854775808;
+    ensures result == (neg == 1 ? x : -x);
+}
+fn decimalValue implements DecimalValue {
+    return [neg,x] = neg == 0 ? -x : x;
 }
 
 // A row has at most 16 spans and one constant of magnitude 2^54.

@@ -44,7 +44,7 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
     [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,ident,at] return make("id",ident(),at); }
-    [take] if (!take("[")) { [make,integer,at] return make("num",integer(),at); }
+    [take] if (!take("[")) { [make,integer,at] return make("num",integer(2),at); }
     [quoted] var k = quoted();
     [] var name = 0;
     [wire,k] if (wire[0]==2 && k=="text") {
@@ -64,9 +64,9 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
 buffer intentIndex[65536];
 unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
     [wire] if (wire[0]) { [need] need("["); }
-    [integer] var lowBound = integer();
+    [integer] var lowBound = integer(2);
     [need,wire] need(wire[0] ? "," : "..");
-    [integer] var highBound = integer();
+    [integer] var highBound = integer(2);
     [p] if (p) { [paramUnit,p,readUnit] paramUnit[p] = readUnit(); }
     else { [outUnit,s,readUnit] outUnit[s] = readUnit(); }
     [wire] if (wire[0]) { [need] need("]"); }
@@ -157,7 +157,7 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
     }
     [take] if (take("proof")) {
         [need] need("{"); [need] need("split"); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident();
-        [need] need("at"); [cut,f,integer] cut[f] = integer(); [need] need(";"); [need] need("}");
+        [need] need("at"); [cut,f,integer] cut[f] = integer(2); [need] need(";"); [need] need("}");
     }
     [need] return need("}");
 }
@@ -217,7 +217,7 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
     }
     [take] if (take(",")) {
         [field] field("split"); [need] need("["); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident(); [need] need(",");
-        [cut,f,integer] cut[f] = integer(); [need] need("]");
+        [cut,f,integer] cut[f] = integer(2); [need] need("]");
     }
     [need] return need("}");
 }

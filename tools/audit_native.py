@@ -298,6 +298,10 @@ def debit(cost, variable="charged", reason="proof-budget"):
             ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
 
 
+INTEGER_INPUTS = {
+    "primary": [1, 0], "readBuffer": [0], "graphExpr": [2], "bounds": [2, 2],
+    "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "readView": [0], "loadProgram": [3],
+}
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
 INTEGER_OUTPUTS = {
@@ -314,7 +318,7 @@ INTEGER_OUTPUTS = {
 }
 GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
 EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
-                         "expr", "graphExpr", "decimalValue", "showNumber", *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+                         "expr", "integer", "showNumber", *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand():
@@ -453,9 +457,9 @@ def check_expression_storage(procedures, buffers):
         position,
         guard(take("("), ["var", "sub", call("parseExpr", 1, depth, "level")], need(")"), ["return", "sub"]),
         guard(take("!"), inner, ["return", operator(text("!"), "inner")]),
-        guard(take("-"), guard(["==", kind, 2], leaf("num", call("signedNumber", 1))),
+        guard(take("-"), guard(["==", kind, 2], leaf("num", call("integer", 1))),
               inner, ["return", operator(text("neg"), "inner")]),
-        guard(["==", kind, 2], leaf("num", call("natural"))),
+        guard(["==", kind, 2], leaf("num", call("integer", 0))),
         guard(["==", kind, 3], leaf("text", call("pop"))),
         ["var", "name", call("ident")],
         guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
@@ -482,7 +486,7 @@ def check_expression_storage(procedures, buffers):
         position, guard([">", "depth", 64], fail("at", "limit", tall)),
         guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
               leaf("id", call("ident"))),
-        guard(["!", take("[")], leaf("num", call("integer"))),
+        guard(["!", take("[")], leaf("num", call("integer", 2))),
         ["var", "k", call("quoted")], ["var", "name", 0],
         guard(["&&", ["==", at("wire"), 2], tag("text")], need(","), ["var", "value", call("quoted")],
               need("]"), leaf("text", "value")),
@@ -551,25 +555,45 @@ def check_graph_expression(procedures):
         guard("style", ["do", call("put", suffix)]), ["return", 0]],
         "showNumber: incorrect graph integer serialization")
 
-    # The parser accumulates a non-positive magnitude. The JSON threshold
-    # is symmetric, so it must check the spelling before restoring the sign.
-    reader = owners.get("decimalValue", {})
-    require(reader.get("args") == ["raw", "neg", "json", "quotedNum"] and operations(reader["body"][-2:]) == [
-        guard(["&&", "json", ["!=", call("quoteInteger", "x"), "quotedNum"]],
-              ["do", call("error", ["text", "range"])]),
-        ["return", ["?:", "neg", "x", ["-", "x"]]]], "decimalValue: incorrect graph integer input")
+    # Keep the cursor on the same spelling through the final range check.
+    # Mode 3 is required because wire[0] is still zero when reading it.
+    reader = owners.get("integer", {})
+    current = at("currentToken")
+    invalid = ["do", call("error", ["text", "range"])]
+    select = call("integerToken", "mode", "json", "minus", call("tokenKind", current), call("byte", "raw", 0))
+    digit = call("byte", "raw", "i")
+    head = call("integerHead", "json", "neg", ["-", "end", "i"], digit)
+    require(reader.get("args") == ["mode"] and operations(reader["body"]) == [
+        ["var", "minus", ["&&", ["==", "mode", 2], call("take", ["text", "-"])]],
+        ["var", "json", ["||", ["==", "mode", 3], ["!=", at("wire"), 0]]],
+        ["var", "raw", call("tokenText", current)], ["var", "form", select],
+        guard(["!", "form"], ["do", call("error", ["text", "expected-integer"])]),
+        ["var", "neg", ["||", ["==", "form", 2], ["==", "form", 4]]],
+        ["var", "i", ["==", "form", 4]], ["var", "end", call("len", "raw")],
+        guard(["!", head], invalid), ["var", "x", 0],
+        ["while", ["<", "i", "end"], [["set", "x", call("decimalStep", "x", digit, "neg")],
+                                      guard([">", "x", 0], invalid), ["set", "i", ["+", "i", 1]]]],
+        guard(["&&", "json", ["!=", call("quoteInteger", "x"), [">", "form", 2]]], invalid),
+        ["do", call("pop")], ["return", call("decimalValue", "x", "neg")]],
+        "integer: incorrect graph integer input")
 
-    def writes(node):
+    def calls(node, target):
         if isinstance(node, list):
-            if node[:2] == ["call", "showNumber"]:
+            if node[:2] == ["call", target]:
                 yield node
             for child in node:
-                yield from writes(child)
+                yield from calls(child, target)
+
+    require({n for n, p in owners.items() if "integer" in p["uses"]} == INTEGER_INPUTS.keys(),
+            "unexpected integer input procedure")
+    for name, modes in INTEGER_INPUTS.items():
+        require(list(calls(owners[name]["body"], "integer")) == [call("integer", mode) for mode in modes],
+                name + ": incorrect integer input mode")
 
     require({n for n, p in owners.items() if "showNumber" in p["uses"]} == INTEGER_OUTPUTS.keys(),
             "unexpected integer output procedure")
     for name, sites in INTEGER_OUTPUTS.items():
-        require(list(writes(owners[name]["body"])) == [call("showNumber", *args) for args in sites],
+        require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args) for args in sites],
                 name + ": incorrect integer output mode or value")
 
     # Each mode-1 path returns within this prefix. Unary minus and binary
@@ -723,7 +747,7 @@ def contract_rule(functions, names, area, arithmetic="i32"):
     return rule
 
 
-INTEGER_FUNCTIONS = ("quoteInteger", "integerStyle")
+INTEGER_FUNCTIONS = ("quoteInteger", "integerStyle", "integerToken", "integerHead", "decimalStep", "decimalValue")
 
 
 def check_integer_rules(functions):
@@ -737,6 +761,32 @@ def check_integer_rules(functions):
     native = ["?:", ["==", "x", full[0]], 3, 2]
     rule("integerStyle", [["x", full], ["mode", [0, 2]]], [0, 3],
          ["?:", ["==", "mode", 2], native, ["?:", quoted, 1, 0]], uses=["JsonStringRequired"])
+    bit, octet = [0, 1], [0, 255]
+    minus = ["||", ["==", "mode", 1], ["&&", ["==", "mode", 2], ["==", "minus", 1]]]
+    string = ["&&", ["&&", ["&&", ["==", "kind", 3], ["==", "json", 1]], ["==", "mode", 2]],
+              ["==", "minus", 0]]
+    token = ["?:", ["==", "kind", 2], ["?:", minus, 2, 1],
+             ["?:", string, ["?:", ["==", "first", ord("-")], 4, 3], 0]]
+    rule("integerToken", [["mode", [0, 3]], ["json", bit], ["minus", bit], ["kind", [0, 7]], ["first", octet]],
+         [0, 4], token, width="i32")
+    zero = ["&&", ["==", "neg", 0], ["==", "digits", 1]]
+    head = ["||", ["||", ["==", "json", 0], ["!=", "first", ord("0")]], zero]
+    rule("integerHead", [["json", bit], ["neg", bit], ["digits", [0, (1 << 31) - 1]], ["first", octet]],
+         bit, ["?:", ["&&", [">", "digits", 0], head], 1, 0], width="i32")
+
+    # The final digit at the limit is either 7 or 8, depending on sign.
+    edge, extra = divmod(1 << 63, 10)
+    threshold, final = str(-edge), ord("0") + extra
+    invalid = ["||", ["<", "c", ord("0")], [">", "c", ord("9")]]
+    beyond = ["&&", ["==", "x", threshold], [">=", "c", final]]
+    exact_min = ["&&", ["==", "c", final], ["==", "neg", 1]]
+    step = ["?:", ["||", invalid, ["<", "x", threshold]], 1,
+            ["?:", beyond, ["?:", exact_min, full[0], 1], ["-", ["*", "x", 10], ["-", "c", ord("0")]]]]
+    magnitude = ["x", [full[0], 0]]
+    rule("decimalStep", [magnitude, ["c", octet], ["neg", bit]], [full[0], 1], step)
+    negative = ["==", "neg", 1]
+    rule("decimalValue", [magnitude, ["neg", bit]], full, ["?:", negative, "x", ["-", "x"]],
+         pre=["||", negative, [">", "x", full[0]]])
 
 
 DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
@@ -1224,7 +1274,7 @@ def check_value_arguments(procedures):
 
 TOKEN_READERS = {
     "error": ["tokenText"], "ident": ["tokenKind"], "quoted": ["tokenKind"],
-    "signedNumber": ["tokenKind", "tokenText"], "integer": ["tokenKind", "tokenText"],
+    "integer": ["tokenText", "tokenKind"],
     "primary": ["tokenKind"] * 3, "procBlock": ["tokenKind", "tokenText", "tokenText"],
     "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
     "readPure": ["tokenText"], "readRange": ["tokenKind"],

@@ -58,7 +58,7 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,len,issue,sourcePosition,cursor,setToken,tokens,peek,error,readPure,tails,field,wire,natural,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs,currentToken] {
+unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,len,issue,sourcePosition,cursor,setToken,tokens,peek,error,readPure,tails,field,wire,integer,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs,currentToken] {
     [files,root] files[0] = root;
     [read,root] var input = read(root);
     [lex,input] lex(input,0,0);
@@ -85,7 +85,7 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
     } else {
         [take] if (take("{")) {
             [field] field("version");
-            [wire,natural] wire[0] = natural();
+            [wire,integer] wire[0] = integer(3);
             [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }
             [need] need(",");
         }

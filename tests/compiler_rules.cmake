@@ -378,8 +378,31 @@ string(REPLACE "b < a ? b : a" "b > a ? b : a" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "a > 9223372036854775807 / b ? 0" "a >= 9223372036854775807 / b ? 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "neg == 0 || d == 9" "neg == 0 || d == 8" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+# Both token forms must preserve sign, digit bounds and the extra unit at MIN.
+string(REPLACE "neg == 0 || c == 57"
+               "neg == 0 || c == 56" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) DecimalStep")
+string(REPLACE "c < 48 || c > 57) { [] return 1; }"
+               "c < 48 || c >= 57) { [] return 1; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) DecimalStep")
+string(REPLACE "[mode,minus] return mode == 2 ? 1 + minus : 1;"
+               "[mode,minus] return mode == 2 ? 2 - minus : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerToken")
+string(REPLACE "kind != 3 || minus == 1"
+               "kind != 3 || minus == 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerToken")
+string(REPLACE "return first == 45 ? 4 : 3;"
+               "return first == 45 ? 3 : 4;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerToken")
+string(REPLACE "digits == 0 || json == 1 && first == 48"
+               "digits == 0 || json == 0 && first == 48" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerHead")
+string(REPLACE "(neg == 1 || digits > 1)"
+               "(neg == 1 && digits > 1)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerHead")
+string(REPLACE "neg == 0 ? -x : x;"
+               "neg == 0 ? x : x;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) DecimalValue")
 string(REPLACE "[saved,siteId] saved[0] = siteId;"
                "[saved,siteId] saved[0] = siteId % 65536;" broken "${original}")
 reject("${broken}" "update-value saved")

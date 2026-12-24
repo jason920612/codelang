@@ -102,38 +102,28 @@ unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,p
     [tokenKind,currentToken] if (tokenKind(currentToken[0])!=1) { [error] error("expected-name"); }
     [pop] return pop();
 }
-// Accumulate non-positive digits to include the minimum integer.
-// JSON uses strings outside the safe integer range of binary64.
-unverified proc decimalValue(raw,neg,json,quotedNum) uses [decimalStep,quoteInteger,byte,len,error,digit] {
-    [quotedNum,neg] var i = quotedNum && neg;
-    [i,len,raw] if (i==len(raw)) { [error] error("range"); }
-    [json,byte,raw,i,neg,len] if (json && byte(raw,i)==48 && (neg || i+1<len(raw))) { [error] error("range"); }
+// Mode 3 applies graph spelling rules even before the version is known.
+// Leave the cursor at the offending token until all digits are accepted.
+unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue,pop] {
+    [mode,take] var minus = mode==2 && take("-");
+    [mode,wire] var json = mode==3 || wire[0]!=0;
+    [tokenText,currentToken] var raw = tokenText(currentToken[0]);
+    [integerToken,mode,json,minus,tokenKind,currentToken,byte,raw] var form =
+        integerToken(mode,json,minus,tokenKind(currentToken[0]),byte(raw,0));
+    [form] if (!form) { [error] error("expected-integer"); }
+    [form] var neg = form==2 || form==4;
+    [form] var i = form==4;
+    [len,raw] var end = len(raw);
+    [integerHead,json,neg,end,i,byte,raw] if (!integerHead(json,neg,end-i,byte(raw,i))) { [error] error("range"); }
     [] var x = 0;
-    [i,len,raw] while (i<len(raw)) {
-        [byte,raw,i] var c = byte(raw,i);
-        [digit,c] if (!digit(c)) { [error] error("range"); }
-        [decimalStep,x,c,neg] x = decimalStep(x,c-48,neg);
+    [i,end] while (i<end) {
+        [decimalStep,x,byte,raw,i,neg] x = decimalStep(x,byte(raw,i),neg);
         [x] if (x>0) { [error] error("range"); }
         [i] i = i+1;
     }
-    [json,x,quotedNum,quoteInteger] if (json && quoteInteger(x)!=quotedNum) { [error] error("range"); }
-    [neg,x] return neg ? x : -x;
-}
-unverified proc signedNumber(neg) uses [tokenKind,error,decimalValue,pop,wire,tokenText,currentToken] {
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])!=2) { [error] error("expected-integer"); }
-    [decimalValue,tokenText,neg,wire,currentToken] var x = decimalValue(tokenText(currentToken[0]),neg,wire[0],0);
+    [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
     [pop] pop();
-    [x] return x;
-}
-unverified proc natural() uses [signedNumber] { [signedNumber] return signedNumber(0); }
-unverified proc integer() uses [wire,tokenKind,pop,tokenText,decimalValue,byte,signedNumber,take,currentToken] {
-    [wire,tokenKind,currentToken] if (wire[0] && tokenKind(currentToken[0])==3) {
-        [tokenText,currentToken] var raw = tokenText(currentToken[0]);
-        [decimalValue,raw,byte] var x = decimalValue(raw,byte(raw,0)==45,1,1);
-        [pop] pop();
-        [x] return x;
-    }
-    [signedNumber,take] return signedNumber(take("-"));
+    [decimalValue,neg,x] return decimalValue(x,neg);
 }
 
 // Each edge declaration is checked for exact set equality.
@@ -279,7 +269,7 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,g
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,natural,signedNumber,pop,ident,currentToken] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,pop,ident,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -291,11 +281,11 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
         [append,make,at,inner] return append(make("!",0,at),inner);
     }
     [take] if (take("-")) {
-        [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,signedNumber,at] return make("num",signedNumber(1),at); }
+        [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(1),at); }
         [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
         [append,make,at,inner] return append(make("neg",0,at),inner);
     }
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,natural,at] return make("num",natural(),at); }
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(0),at); }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,pop,at] return make("text",pop(),at); }
     [ident] var name = ident();
     [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }

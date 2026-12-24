@@ -1,12 +1,12 @@
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 8192..16391, disjoint from statement IDs.
 buffer viewCells[1025];
-unverified proc readView(s,p) uses [wire,take,need,extent,natural,viewCells,error,indexUnit,readUnit] {
+unverified proc readView(s,p) uses [wire,take,need,extent,integer,viewCells,error,indexUnit,readUnit] {
     [wire] var json = wire[0];
     [take,json] if (!take(json ? "," : "[")) { [] return 0; }
     [json] if (json) { [need] need("["); }
     [p] var d = 8192+p;
-    [extent,d,natural] extent[d] = natural();
+    [extent,d,integer] extent[d] = integer(0);
     [extent,d] if (extent[d]<1 || extent[d]>1024) { [error] error("array-size"); }
     [viewCells,s,extent,d] viewCells[s] = viewCells[s]+extent[d];
     [viewCells,s] if (viewCells[s]>1024) { [error] error("array-size"); }

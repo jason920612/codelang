@@ -601,8 +601,13 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("showNumber", "num(x);", "num(0 * x);", check_graph_expression, "incorrect graph integer serialization"),
         ("showNumber", "(-9223372036854775807LL - 1LL)", "(-9223372036854775807LL - 0LL)",
          check_graph_expression, "incorrect graph integer serialization"),
-        ("decimalValue", "quoteInteger(x)", "quoteInteger(x + 1)",
+        ("integer", "quoteInteger(x)", "quoteInteger(x + 1)",
          check_graph_expression, "incorrect graph integer input"),
+        ("integer", "decimalStep(x, byte(raw, i), neg)", "decimalStep(x, byte(raw, i + 1), neg)",
+         check_graph_expression, "incorrect graph integer input"),
+        ("integer", "return decimalValue(x, neg);", "return decimalValue(x, !(neg));",
+         check_graph_expression, "incorrect graph integer input"),
+        ("loadProgram", "integer(3)", "integer(0)", check_graph_expression, "incorrect integer input mode"),
         ("emitModule", "showNumber(lower[p], 2)", "showNumber(lower[p], 1)",
          check_graph_expression, "incorrect integer output mode or value"),
         ("showContract", "showNumber(upper[p], 1)", "showNumber(upper[p], 0)",
@@ -930,6 +935,19 @@ proc congruent implements Congruent {
     graph.write_text(json.dumps(data))
     src.write_bytes(execute(CLC, "source", graph, "--strict")[0])
     assert execute(CLC, "graph", src, "--strict")[0] == encoded
+    # The numeric value of a version or quoted magnitude may stay the
+    # same while the spelling becomes illegal. Reject before cache reuse.
+    warm = [CLC, "emit-c", graph, "f4", "--strict", "--incremental", cache]
+    original = execute(*warm)[0]
+    before = cache.read_bytes()
+    for old, bad in [(b'"version":1', b'"version":01'), (b'"-9223372036854775808"', b'"-09223372036854775808"')]:
+        assert old in encoded
+        graph.write_bytes(encoded.replace(old, bad, 1))
+        output, log = execute(*warm, ok=False)
+        assert not output and "range" in log and cache.read_bytes() == before, log
+    graph.write_bytes(encoded)
+    output, log = execute(*warm)
+    assert output == original and "proof_hits=5" in log and "cache=unchanged" in log, log
     functions = data["functions"]
     for field, key in [(functions[1]["nodes"][0], "expr"), (functions[2]["output"], 0)]:
         literal = field[key]
