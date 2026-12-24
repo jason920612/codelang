@@ -1030,6 +1030,22 @@ string(REPLACE "[scanCell,priorEdge] scanCell[0] = priorEdge + 1;" "[scanCell,pr
 reject("${broken}" "update-value")
 string(REPLACE "[scanCell] scanCell[0] = -1;" "[scanCell] scanCell[0] = 0;" broken "${original}")
 reject("${broken}" "update-value")
+# Finishing a visit adds this frame only once and updates its caller.
+string(REPLACE "[caller,prior,calleePeak] = caller == 0 || prior >= calleePeak ? prior : calleePeak;"
+               "[caller,prior,calleePeak] = caller != 0 || prior >= calleePeak ? prior : calleePeak;" broken "${original}")
+reject("${broken}" "proof-required IncludePeak")
+string(REPLACE "prior >= calleePeak ? prior : calleePeak;"
+               "prior <= calleePeak ? prior : calleePeak;" broken "${original}")
+reject("${broken}" "proof-required IncludePeak")
+string(REPLACE "[ownPeak,localSize] ownPeak[0] = ownPeak[0] + localSize;"
+               "[ownPeak,localSize] ownPeak[0] = ownPeak[0] + localSize*0;" broken "${original}")
+reject("${broken}" "update-value ownPeak")
+string(REPLACE "includePeak(resumeAt,parentPeak[0],ownPeak[0]);"
+               "includePeak(resumeAt,parentPeak[0],ownPeak[0]*0);" broken "${original}")
+reject("${broken}" "update-value parentPeak")
+string(REPLACE "includePeak(resumeAt,parentPeak[0],ownPeak[0]);"
+               "includePeak(resumeAt*0,parentPeak[0],ownPeak[0]);" broken "${original}")
+reject("${broken}" "update-value parentPeak")
 string(REPLACE "[mode,writing] = writing == 1 ? mode / 2 : mode % 2;"
                "[mode,writing] = writing == 1 ? mode % 2 : mode / 2;" broken "${original}")
 reject("${broken}" "proof-required|postcondition")

@@ -2657,22 +2657,36 @@ static V z_advanceVisit(V v0[1]){
 for(int j=0;j<1;++j) if(v0[j]<1LL||v0[j]>65535LL) cl_stop("argument-range");
 if(!((v0[(0LL)] < (65535LL)))) cl_stop("precondition");
 return f_advanceVisit(v0);}
-static long long f_finishVisit(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4) {
-long long v5=v1[(0LL)];
+static long long f_includePeak(long long v0, long long v1, long long v2) {
+    long long v3 = (((v0 == (0LL)) || (v1 >= v2)) ? v1 : v2);
+    return v3;
+}
+static V z_includePeak(V v0,V v1,V v2){
+if(v0<0LL||v0>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1048576LL) cl_stop("argument-range");
+if(v2<0LL||v2>1048576LL) cl_stop("argument-range");
+return f_includePeak(v0,v1,v2);}
+static long long f_finishVisit(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5[1], long long v6[1], long long v7) {
+long long v8=v1[(0LL)];
 v0[(0LL)]=(-1LL);
 v1[(0LL)]=(0LL);
 v2[(0LL)]=v4;
 v3[(0LL)]=(v3[(0LL)] + (1LL));
-return v5;
+v5[(0LL)]=(v5[(0LL)] + v7);
+v6[(0LL)]=f_includePeak(v8, v6[(0LL)], v5[(0LL)]);
+return v8;
 }
-static V z_finishVisit(V v0[1],V v1[1],V v2[1],V v3[1],V v4){
+static V z_finishVisit(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5[1],V v6[1],V v7){
 for(int j=0;j<1;++j) if(v0[j]<-1LL||v0[j]>65535LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>1024LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>1024LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>1024LL) cl_stop("argument-range");
 if(v4<1LL||v4>1024LL) cl_stop("argument-range");
-if(!(((((v0[(0LL)] > (0LL)) && (v1[(0LL)] != v4)) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] < (1024LL))))) cl_stop("precondition");
-return f_finishVisit(v0,v1,v2,v3,v4);}
+for(int j=0;j<1;++j) if(v5[j]<0LL||v5[j]>1048576LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v6[j]<0LL||v6[j]>1048576LL) cl_stop("argument-range");
+if(v7<0LL||v7>1024LL) cl_stop("argument-range");
+if(!((((((v0[(0LL)] > (0LL)) && (v1[(0LL)] != v4)) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] < (1024LL))) && (v5[(0LL)] <= (1047552LL))))) cl_stop("precondition");
+return f_finishVisit(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_pushEffect(long long v0[1], long long v1[1], long long v2, long long v3) {
 v0[(0LL)]=(1LL);
 v1[(0LL)]=v3;
@@ -4330,7 +4344,6 @@ static V z_factor(V v_name,V v_k,V v_at);
 static V z_parseFactors(V v_text,V v_scaleBy,V v_at);
 static V z_canonicalUnit(V v_at);
 static V z_dimension(void);
-static V z_resources(void);
 static V z_accessList(V v_f,V v_writing);
 static V z_accessSummary(V v_f);
 static V z_effectRecord(V v_f);
@@ -6243,7 +6256,7 @@ v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_index(v_i,sizeof(b_wave)/sizeof(b_wave[0])-1+1),t[1]=cl_index((t[1]=(t[1]=v_f,t[2]=(32LL),cl_mul(t[1],t[2])),t[2]=v_placed,cl_add(t[1],t[2])),sizeof(b_order)/sizeof(b_order[0])-1+1),t[2]=v_f,t[3]=v_i,t[4]=v_placed,t[5]=AT(b_nodeCount,v_f),t[6]=v_level,z_finishNode(b_wave+t[0],b_order+t[1],t[2],t[3],t[4],t[5],t[6])));
 }
 }
-static V z_sortFn(V v_root){V t[5];static V l[2];cl_enter();
+static V z_sortFn(V v_root){V t[7];static V l[2];cl_enter();
 {
 if((t[0]=AT(b_state,v_root),t[1]=(0LL),t[0]<t[1])){
 return cl_leave((0LL));
@@ -6262,9 +6275,13 @@ if((t[0]=AT(b_state,v_g),t[1]=(0LL),t[0]>t[1])){
 if((!AT(b_state,v_g))){
 v_f=(t[0]=cl_index(v_g,sizeof(b_state)/sizeof(b_state[0])-1+1),t[1]=cl_index(v_g,sizeof(b_visitParent)/sizeof(b_visitParent[0])-1+1),t[2]=v_f,t[3]=v_g,t[4]=AT(b_uses,AT(b_spec,v_g)),z_startVisit(b_state+t[0],b_visitParent+t[1],t[2],t[3],t[4]));
 }
+else {
+t[0]=CL_INDEX(b_peakCells,v_f);
+b_peakCells[t[0]]=(t[1]=v_f,t[2]=AT(b_peakCells,v_f),t[3]=AT(b_peakCells,v_g),z_includePeak(t[1],t[2],t[3]));
+}
 }
 else {
-v_f=(t[0]=cl_index(v_f,sizeof(b_state)/sizeof(b_state[0])-1+1),t[1]=cl_index(v_f,sizeof(b_visitParent)/sizeof(b_visitParent[0])-1+1),t[2]=cl_index(AT(b_scheduled,(0LL)),sizeof(b_schedule)/sizeof(b_schedule[0])-1+1),t[3]=v_f,z_finishVisit(b_state+t[0],b_visitParent+t[1],b_schedule+t[2],b_scheduled,t[3]));
+v_f=(t[0]=cl_index(v_f,sizeof(b_state)/sizeof(b_state[0])-1+1),t[1]=cl_index(v_f,sizeof(b_visitParent)/sizeof(b_visitParent[0])-1+1),t[2]=cl_index(AT(b_scheduled,(0LL)),sizeof(b_schedule)/sizeof(b_schedule[0])-1+1),t[3]=v_f,t[4]=cl_index(v_f,sizeof(b_peakCells)/sizeof(b_peakCells[0])-1+1),t[5]=cl_index(AT(b_visitParent,v_f),sizeof(b_peakCells)/sizeof(b_peakCells[0])-1+1),t[6]=AT(b_cellsUsed,v_f),((t[4]+1<=t[5]||t[5]+1<=t[4])?0:cl_stop("update-alias")),z_finishVisit(b_state+t[0],b_visitParent+t[1],b_schedule+t[2],b_scheduled,t[3],b_peakCells+t[4],b_peakCells+t[5],t[6]));
 }
 }
 return cl_leave((0LL));
@@ -10085,24 +10102,6 @@ if((!v_u)){
 return cl_leave(v_u);
 }
 }
-static V z_resources(void){V t[3];cl_enter();
-{
-V v_j=(0LL);
-while((t[0]=v_j,t[1]=AT(b_pureCount,(0LL)),t[0]<t[1])){
-V v_f=AT(b_schedule,v_j);
-V v_d=AT(b_uses,AT(b_spec,v_f));
-V v_nested=(0LL);
-while(AT(b_edge,v_d)){
-v_nested=(t[0]=v_nested,t[1]=AT(b_peakCells,AT(b_impl,AT(b_seen,v_d))),z_max(t[0],t[1]));
-v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-t[0]=CL_INDEX(b_peakCells,v_f);
-b_peakCells[t[0]]=(t[1]=AT(b_cellsUsed,v_f),t[2]=v_nested,cl_add(t[1],t[2]));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-return cl_leave((0LL));
-}
-}
 static V z_accessList(V v_f,V v_writing){V t[3];static V l[3];cl_enter();
 {
 (t[0]=cl_literal(&l[0],"["),z_put(t[0]));
@@ -10212,7 +10211,6 @@ return cl_leave((t[0]=cl_literal(&l[20],"}"),z_put(t[0])));
 }
 static V z_effects(void){V t[2];static V l[8];cl_enter();
 {
-(z_resources());
 (t[0]=cl_literal(&l[0],"{\042version\042:1,\042buffers\042:["),z_put(t[0]));
 V v_b=(1LL);
 while((t[0]=v_b,t[1]=AT(b_nb,(0LL)),t[0]<=t[1])){
@@ -10291,7 +10289,6 @@ return cl_leave((0LL));
 }
 static V z_showEffects(V v_f){V t[2];static V l[7];cl_enter();
 {
-(z_resources());
 (t[0]=v_f,z_summarize(t[0]));
 (t[0]=cl_literal(&l[0],",\042directEffects\042:"),z_put(t[0]));
 (t[0]=v_f,z_effectRecord(t[0]));

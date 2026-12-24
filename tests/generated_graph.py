@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
-                          check_lookup_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
+                          check_lookup_rules, check_peak_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1693,9 +1693,21 @@ def check_symbol_writes(procedures, specs, buffers):
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
                       "summarize": ("reachableMode", "b")}
+    schedule = {"state", "visitParent", "scheduled", "schedule", "cellsUsed", "peakCells"}
+    schedule_writers = [
+        ("sortFn", "startVisit", {"state", "visitParent"}),
+        ("sortFn", "startVisit", {"state", "visitParent"}),
+        ("sortFn", "advanceVisit", {"state"}),
+        ("sortFn", "finishVisit", schedule - {"cellsUsed"}),
+        ("sortFn", None, {"peakCells"}),
+        ("bindFlow", None, {"cellsUsed"})]
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & schedule:
+            site = caller, callee, writes
+            require(site in schedule_writers, f"{caller}: unexpected schedule or frame peak write")
+            schedule_writers.remove(site)
         if writes & {"traceBits", "traceCalls"}:
             if caller == "traceEmit" and callee is None:
                 require(len(writes) == 1 and writes <= clears, "extra call list reset")
@@ -1770,6 +1782,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(not call_writers and not clears, "missing call list publication or cleanup")
     require(not node_writers, "missing node allocation")
     require(not effect_writers, "missing effect update")
+    require(not schedule_writers, "missing schedule or peak update")
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
     require(not link_writers and not cursor_writers, "missing flow update")
@@ -1868,6 +1881,7 @@ def check(source, graph, effects):
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
     check_lookup_rules(graph["functions"])
+    check_peak_rules(graph["functions"])
     check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
@@ -1968,6 +1982,11 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body("knownOrder", needle, replacement)
             rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
+        for name, field in [("max", "ensures"), ("reserveCells", "inputs"), ("includePeak", "ensures"),
+                            ("startVisit", "updates"), ("advanceVisit", "requires"),
+                            ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
         for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
                             ("followRange", "output"), ("orderTouch", "ensures"), ("equalValue", "ensures"),
@@ -2103,6 +2122,12 @@ def check(source, graph, effects):
             ("accessList", ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 1],
              ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 0]),
             ("accessList", ["at", "reachableMode", "b"], ["at", "reachableMode", 0]),
+            ("sortFn", ["at", "peakCells", "g"], ["at", "cellsUsed", "g"]),
+            ("sortFn", ["slice", "peakCells", ["at", "visitParent", "f"], 1], ["slice", "peakCells", 0, 1]),
+            ("sortFn", ["slice", "schedule", ["at", "scheduled", 0], 1], ["slice", "schedule", "f", 1]),
+            ("sortFn", ["at", "cellsUsed", "f"], ["at", "cellsUsed", 0]),
+            ("effectRecord", ["at", "peakCells", "f"], ["at", "cellsUsed", "f"]),
+            ("bindFlow", ["call", "max", ["at", "cellsUsed", "f"], "used"], "used"),
             ("visit", ["at", "seen", "d"], ["at", "seen", "i"]),
             ("visit", ["call", "visit", "f", "parent", "placed"], ["call", "visit", "f", "parent", 0]),
             ("visit", ["at", "wave", "parent"], ["at", "wave", "i"]),

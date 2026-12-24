@@ -4,21 +4,6 @@ buffer edgeMode[65536];
 buffer reachableMode[513];
 buffer peakCells[1025];
 
-unverified proc resources() uses [pureCount,schedule,uses,spec,edge,max,peakCells,impl,seen,cellsUsed] {
-    [] var j = 0;
-    [j,pureCount] while (j<pureCount[0]) {
-        [schedule,j] var f = schedule[j];
-        [uses,spec,f] var d = uses[spec[f]];
-        [] var nested = 0;
-        [edge,d] while (edge[d]) {
-            [max,nested,peakCells,impl,seen,d] nested = max(nested,peakCells[impl[seen[d]]]);
-            [d] d = d+1;
-        }
-        [peakCells,f,cellsUsed,nested] peakCells[f] = cellsUsed[f]+nested;
-        [j] j = j+1;
-    }
-    [] return 0;
-}
 unverified proc accessList(f,writing) uses [put,nb,edgeMode,has,uses,bufName,reachableMode,includesUse,quote] {
     [put] put("[");
     [] var b = 1;
@@ -100,8 +85,7 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
 // any result. No transitive lists are duplicated in this file.
 // Use the same dependency order as graph and source for contracted
 // definitions. Raw procedures retain their declaration order.
-unverified proc effects() uses [resources,put,nb,quote,bufName,num,size,nf,pureCount,schedule,effectRecord] {
-    [resources] resources();
+unverified proc effects() uses [put,nb,quote,bufName,num,size,nf,pureCount,schedule,effectRecord] {
     [put] put("{\"version\":1,\"buffers\":[");
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
@@ -159,8 +143,7 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
     }
     [] return 0;
 }
-unverified proc showEffects(f) uses [resources,summarize,put,effectRecord,accessSummary,intrinsicCount,quote,intrinsic,nf,reached,pureCount,exempt,fnName] {
-    [resources] resources();
+unverified proc showEffects(f) uses [summarize,put,effectRecord,accessSummary,intrinsicCount,quote,intrinsic,nf,reached,pureCount,exempt,fnName] {
     [summarize,f] summarize(f);
     [put] put(",\"directEffects\":"); [effectRecord,f] effectRecord(f);
     [put] put(",\"reachableEffects\":{"); [accessSummary] accessSummary(0);

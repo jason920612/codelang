@@ -3598,6 +3598,16 @@ proc f1023 implements I1023 {
     else:
         invoke(cc, "-std=c11", "-O0", "table.c", "-o", "table.exe")
     assert invoke(work / "table.exe", "1").strip() == b"1"
+    # Reverse the declarations so every child is already complete, then
+    # repeat in one deep descent. Every local frame reaches its 1024-cell cap.
+    frames = [decl.replace("{ [v,f", "{ [] var scratch[1024]: 0..1 = 0; [v,f") for decl in declarations]
+    for order in (frames, frames[::-1]):
+        src.write_text("\n".join(order))
+        effects = json.loads(invoke(clc, "effects", src, "--strict"))["functions"]
+        assert len(effects) == 1024
+        for i, row in enumerate(reversed(effects)):
+            assert row["name"] == f"f{i}" and row["localCells"] == 1024
+            assert row["peakCells"] == (1024-i) * 1024
     src.write_text("\n".join(declarations[:-1] + [forward(1023, 0)]))
     invoke(clc, "check", src, "--strict", error="cycle")
     src.write_text(chain + "\nintent Z() -> 0..0 { uses []; ensures result == 0; } fn z implements Z { return [] = 0; }")

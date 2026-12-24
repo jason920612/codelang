@@ -365,7 +365,7 @@ unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arit
 }
 // Advance the caller before descending. Finishing a callee resumes at
 // its next sibling, preserving declaration order without C recursion.
-unverified proc sortFn(root) uses [error,intentIndex,intentName,state,visitParent,startVisit,advanceVisit,finishVisit,issue,fnLine,fnName,uses,spec,edge,seen,impl,schedule,scheduled] {
+unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentIndex,intentName,state,visitParent,startVisit,advanceVisit,finishVisit,issue,fnLine,fnName,uses,spec,edge,seen,impl,schedule,scheduled] {
     [state,root] if (state[root]<0) { [] return 0; }
     [startVisit,state,root,visitParent,uses,spec] var f = startVisit(state[root,1],visitParent[root,1],0,root,uses[spec[root]]);
     [f] while (f) {
@@ -378,9 +378,13 @@ unverified proc sortFn(root) uses [error,intentIndex,intentName,state,visitParen
             [state,g] if (state[g]>0) { [issue,fnLine,g,fnName] issue(fnLine[g],"cycle",fnName[g]); }
             [state,g] if (!state[g]) {
                 [startVisit,state,g,visitParent,f,uses,spec] f = startVisit(state[g,1],visitParent[g,1],f,g,uses[spec[g]]);
+            } else {
+                [peakCells,f,includePeak,g] peakCells[f] = includePeak(f,peakCells[f],peakCells[g]);
             }
         } else {
-            [finishVisit,state,f,visitParent,schedule,scheduled] f = finishVisit(state[f,1],visitParent[f,1],schedule[scheduled[0],1],scheduled,f);
+            [finishVisit,state,f,visitParent,schedule,scheduled,peakCells,cellsUsed] f =
+                finishVisit(state[f,1],visitParent[f,1],schedule[scheduled[0],1],scheduled,f,
+                    peakCells[f,1],peakCells[visitParent[f],1],cellsUsed[f]);
         }
     }
     [] return 0;

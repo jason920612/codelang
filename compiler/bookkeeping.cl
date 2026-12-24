@@ -35,14 +35,33 @@ proc advanceVisit implements AdvanceVisit {
     [priorEdge] return priorEdge;
 }
 
-intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
-                   orderCell[1]: 0..1024, totalCell[1]: 0..1024, current: 1..1024) -> 0..1024 {
+// Only one callee frame is active at a time. An already scheduled
+// child contributes its final peak just like a newly completed child.
+// The root has no caller and must leave slot zero unchanged.
+intent IncludePeak(caller: 0..1024, prior: 0..1048576 @Cells, calleePeak: 0..1048576 @Cells) -> 0..1048576 @Cells {
     uses [];
-    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 1024;
+    ensures result == (caller != 0 && calleePeak > prior ? calleePeak : prior);
+}
+fn includePeak implements IncludePeak {
+    return [caller,prior,calleePeak] = caller == 0 || prior >= calleePeak ? prior : calleePeak;
+}
+
+// Before publishing the next function, at most 1023 completed frames
+// can contribute to a nested peak. Each frame has at most 1024 cells.
+intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
+                   orderCell[1]: 0..1024, totalCell[1]: 0..1024, current: 1..1024,
+                   ownPeak[1]: 0..1048576 @Cells, parentPeak[1]: 0..1048576 @Cells,
+                   localSize: 0..1024 @Cells) -> 0..1024 {
+    uses [IncludePeak];
+    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 1024 &&
+        ownPeak[0] <= 1047552;
     updates scanCell[0] = -1;
     updates callerCell[0] = 0;
     updates orderCell[0] = current;
     updates totalCell[0] = totalCell[0] + 1;
+    updates ownPeak[0] = ownPeak[0] + localSize;
+    updates parentPeak[0] = callerCell[0] == 0 || parentPeak[0] >= ownPeak[0] + localSize ?
+        parentPeak[0] : ownPeak[0] + localSize;
     ensures result == callerCell[0];
 }
 proc finishVisit implements FinishVisit {
@@ -51,6 +70,8 @@ proc finishVisit implements FinishVisit {
     [callerCell] callerCell[0] = 0;
     [orderCell,current] orderCell[0] = current;
     [totalCell] totalCell[0] = totalCell[0] + 1;
+    [ownPeak,localSize] ownPeak[0] = ownPeak[0] + localSize;
+    [parentPeak,includePeak,resumeAt,ownPeak] parentPeak[0] = includePeak(resumeAt,parentPeak[0],ownPeak[0]);
     [resumeAt] return resumeAt;
 }
 

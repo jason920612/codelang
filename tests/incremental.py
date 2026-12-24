@@ -502,6 +502,14 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_copy_sources, "incorrect copy source or destination"),
         ("copyVal", "reserveCopy(top, a, requested)", "reserveCopy(top, requested, a)",
          check_term_evidence, "mixed symbolic rows"),
+        ("sortFn", "includePeak(f, peakCells[f], peakCells[g])", "includePeak(g, peakCells[f], peakCells[g])",
+         check_edge_index, "incorrect call schedule or frame peak"),
+        ("sortFn", "peakCells[visitParent[f], 1]", "peakCells[0 * visitParent[f], 1]",
+         check_edge_index, "incorrect call schedule or frame peak"),
+        ("bindFlow", "max(cellsUsed[f], used)", "max(cellsUsed[0 * f], used)",
+         check_edge_index, "incorrect local frame peak"),
+        ("effectRecord", "num(peakCells[f]);", "num(peakCells[0 * f]);",
+         check_edge_index, "incorrect frame peak"),
         ("knownOrder", "mergeOrder(inclusive, orderSeen[j], side, joined, reverse, atGoal)",
          "mergeOrder(inclusive, orderSeen[j], joined, side, reverse, atGoal)",
          check_order_search, "incorrect order search"),
@@ -1750,6 +1758,30 @@ def verify_withdrawal(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_call_peaks(work):
+    src, cache = work / "frames.cl", work / "frames.clcache"
+    # A and B share a leaf. Each declaration order exercises a different
+    # first visit. Updating the leaf changes every peak, but only its proof.
+    def frame(name, width, children):
+        inputs = ",".join(children)
+        calls = ",".join(k.lower() for k in children)
+        value = " + ".join(k.lower() + "()" for k in children) or "0"
+        return (f"intent {name}() -> 0..0 {{ uses [{inputs}]; ensures result == 0; }}\n"
+                f"proc {name.lower()} implements {name} {{ [] var scratch[{width}] = 0; [{calls}] return {value}; }}\n")
+
+    args = [CLC, "effects", src, "--strict"]
+    warm = [*args, "--incremental", cache]
+    for order, width, hits in [("RABL", 7, 0), ("LBAR", 7, 4), ("RBAL", 12, 3)]:
+        bodies = {"R": frame("R", 3, "AB"), "A": frame("A", 4, "L"),
+                  "B": frame("B", 9, "L"), "L": frame("L", width, "")}
+        src.write_text("".join(bodies[k] for k in order))
+        data, log = execute(*warm)
+        assert f"proof_hits={hits} " in log and data == execute(*args)[0], log
+        peaks = {row["name"]: row["peakCells"] for row in json.loads(data)["functions"]}
+        assert peaks == {"r": width+12, "a": width+4, "b": width+9, "l": width}, peaks
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_elapsed(work):
     src, cache = work / "elapsed.cl", work / "elapsed.clcache"
     valid = (ROOT / "examples/elapsed.cl").read_text(encoding="utf-8")
@@ -1816,7 +1848,8 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_elapsed, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_call_peaks, verify_elapsed,
+              verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

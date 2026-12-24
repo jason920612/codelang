@@ -242,7 +242,7 @@ TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
-EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
+EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
                    "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "accessList", "summarize",
@@ -326,6 +326,7 @@ def check_definition_storage(buffers):
         frames * 64: "env edge edgeMode edgeIndex seen",
         frames * 1024: "flowMemory",
         1024: "entryMemory readOwner readHead readIndex readValue",
+        1: "scheduled",
         2: "readCount",
         65: "readHint",
         rows + 32: "traceCalls",
@@ -668,6 +669,59 @@ def check_propagation(procedures):
             "propagateEntry: incorrect entry projection")
 
 
+def contract_rule(functions, names, area, arithmetic="i32"):
+    """Match an independently described contract, including mutable parameters."""
+    from prove_runtime import require
+    specs = {f["fn"]: f for f in functions if f["fn"] in names}
+    require(specs.keys() == set(names), "missing " + area + " rule")
+
+    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width=arithmetic):
+        spec = specs[name]
+        require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
+                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
+                and spec["output"] == output and spec.get("requires") == pre
+                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                name + ": incorrect " + area + " contract")
+    return rule
+
+
+PEAK_FUNCTIONS = ("max", "reserveCells", "startVisit", "advanceVisit", "includePeak", "finishVisit")
+
+
+def check_peak_rules(functions):
+    """A completed node adds one local frame to the largest child."""
+    from functools import reduce
+    rule = contract_rule(functions, PEAK_FUNCTIONS, "schedule")
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    rule("max", [["a", full], ["b", full]], full, ["?:", [">=", "a", "b"], "a", "b"], width="i64")
+    slots, row = [0, 1024], [1, 1024]
+    local, peak = [0, 1024, "Cells"], [0, 1024 * 1024, "Cells"]
+    used = ["+", "prior", "needCells"]
+    rule("reserveCells", [["prior", local], ["needCells", [1, 1024, "Cells"]]], [-1, 1024, "Cells"],
+         ["?:", [">", used, 1024], -1, used])
+    rule("includePeak", [["caller", slots], ["prior", peak], ["calleePeak", peak]], peak,
+         ["?:", ["&&", ["!=", "caller", 0], [">", "calleePeak", "prior"]], "calleePeak", "prior"])
+
+    scan, caller = at("scanCell"), at("callerCell")
+    visit = [["scanCell", [-1, 65535], [1]], ["callerCell", slots, [1]]]
+    rule("startVisit", visit + [["caller", slots], ["callee", row], ["firstEdge", [1, 65535]]], row, "callee",
+         ["&&", ["&&", ["!=", "caller", "callee"], ["==", scan, 0]], ["==", caller, 0]],
+         [["scanCell", 0, "firstEdge"], ["callerCell", 0, "caller"]])
+    rule("advanceVisit", [["scanCell", [1, 65535], [1]]], [1, 65534], scan,
+         ["<", scan, 65535], ["scanCell", 0, ["+", scan, 1]])
+    total, parent = at("totalCell"), at("parentPeak")
+    done = ["+", at("ownPeak"), "localSize"]
+    keep = ["||", ["==", caller, 0], [">=", parent, done]]
+    checks = [[">", scan, 0], ["!=", caller, "current"], ["==", at("orderCell"), 0],
+              ["<", total, 1024], ["<=", at("ownPeak"), 1023 * 1024]]
+    rule("finishVisit", visit + [["orderCell", slots, [1]], ["totalCell", slots, [1]], ["current", row],
+                                 ["ownPeak", peak, [1]], ["parentPeak", peak, [1]], ["localSize", local]],
+         slots, caller, reduce(lambda a, b: ["&&", a, b], checks),
+         [["scanCell", 0, -1], ["callerCell", 0, 0], ["orderCell", 0, "current"],
+          ["totalCell", 0, ["+", total, 1]], ["ownPeak", 0, done], ["parentPeak", 0, ["?:", keep, parent, done]]],
+         uses=["IncludePeak"])
+
+
 LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
@@ -676,17 +730,7 @@ LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "initialOrder", "orderEndpoint",
 
 def check_lookup_rules(functions):
     """Both shortcuts require positive evidence from the current path."""
-    from prove_runtime import require
-    specs = {f["fn"]: f for f in functions if f["fn"] in LOOKUP_FUNCTIONS}
-    require(specs.keys() == set(LOOKUP_FUNCTIONS), "missing lookup rule")
-
-    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width="i32"):
-        spec = specs[name]
-        require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
-                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
-                and spec["output"] == output and spec.get("requires") == pre
-                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
-                name + ": incorrect lookup contract")
+    rule = contract_rule(functions, LOOKUP_FUNCTIONS, "lookup")
 
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     row, bit = [1, 32767], [0, 1]
@@ -2609,17 +2653,7 @@ RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "ap
 def check_range_rules(functions):
     """Check the independently specified integer bounds, marker and sign rules."""
     from functools import reduce
-    from prove_runtime import require
-    specs = {f["fn"]: f for f in functions if f["fn"] in RANGE_FUNCTIONS}
-    require(specs.keys() == set(RANGE_FUNCTIONS), "missing range rule")
-
-    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width="i64"):
-        spec = specs[name]
-        require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
-                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
-                and spec["output"] == output and spec.get("requires") == pre
-                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
-                name + ": incorrect range contract")
+    rule = contract_rule(functions, RANGE_FUNCTIONS, "range", "i64")
 
     def choose(test, yes=1, no=0):
         return ["?:", test, yes, no]
@@ -3894,6 +3928,46 @@ def check_scope_index(bodies):
                      ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee),
                                  "at", callee, 1)]), "bindCall: incorrect call marker")
     check_node_order(bodies, sequence, guard, issue)
+    check_call_peaks(bodies, sequence, guard, issue)
+
+
+def check_call_peaks(bodies, sequence, guard, issue):
+    """Both kinds of dependency feed the same peak before the caller finishes."""
+    from prove_runtime import require
+
+    def start(fn, parent):
+        return call("startVisit", cell("state", fn), cell("visitParent", fn), parent, fn,
+                    at("uses", at("spec", fn)))
+
+    key, binding = at("edge", "d"), at("seen", "d")
+    stale = ["||", ["||", ["!", binding], ["!=", binding, at("intentIndex", key)]],
+             ["!=", at("intentName", binding), key]]
+    peak, local = at("peakCells", "f"), at("cellsUsed", "f")
+    include = call("includePeak", "f", peak, at("peakCells", "g"))
+    descend = [["var", "d", call("advanceVisit", cell("state", "f"))],
+               guard(stale, ["do", call("error", ["text", "internal-edge"])]),
+               ["var", "g", at("impl", binding)],
+               guard([">", at("state", "g"), 0], issue(at("fnLine", "g"), "cycle", at("fnName", "g"))),
+               ["if", ["!", at("state", "g")], [["set", "f", start("g", "f")]], [["set", peak, include]]]]
+    finish = call("finishVisit", cell("state", "f"), cell("visitParent", "f"),
+                  cell("schedule", at("scheduled")), "scheduled", "f", cell("peakCells", "f"),
+                  cell("peakCells", at("visitParent", "f")), local)
+    require(bodies["sortFn"] == [
+        guard(["<", at("state", "root"), 0], ["return", 0]), ["var", "f", start("root", 0)],
+        ["while", "f", [["if", at("edge", at("state", "f")), descend, [["set", "f", finish]]]]],
+        ["return", 0]], "sortFn: incorrect call schedule or frame peak")
+    require(bodies["resolve"][-3:] == [
+        ["set", "f", 1], ["while", ["<=", "f", at("nf")],
+                         [["do", call("sortFn", "f")], ["set", "f", ["+", "f", 1]]]],
+        ["return", 0]], "resolve: incomplete call schedule")
+    require(sequence("bindFlow", ["set", at("memOffset", "i"), "used"],
+                     ["set", "used", call("reserveCells", "used", at("extent", "i"))],
+                     guard(["<", "used", 0], issue("at", "array-size", "name")),
+                     ["set", local, call("max", local, "used")]), "bindFlow: incorrect local frame peak")
+    require(sequence("effectRecord",
+                     ["do", call("put", ["text", ',"localCells":'])], ["do", call("num", local)],
+                     ["do", call("put", ["text", ',"peakCells":'])], ["do", call("num", peak)]),
+            "effectRecord: incorrect frame peak")
 
 
 def check_node_order(bodies, sequence, guard, issue):
@@ -4348,6 +4422,7 @@ def audit_compiler(clc):
         check_step_meter(procedures)
         check_order_search(procedures)
         check_lookup_rules(parsed["functions"])
+        check_peak_rules(parsed["functions"])
         check_snapshot_lookup(procedures)
         check_propagation(procedures)
         check_copy_sources(procedures)
