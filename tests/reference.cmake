@@ -1,0 +1,57 @@
+# The original C front end does not share a parser or proof engine with clc.
+set(core "${ROOT}/compiler/contracts.cl")
+foreach(input "${core}" "${ROOT}/examples/checkout.cl" "${ROOT}/examples/square.cl"
+              "${ROOT}/examples/offline/quote_age.cl")
+  execute_process(COMMAND "${REFERENCE}" graph "${input}" RESULT_VARIABLE r OUTPUT_VARIABLE a)
+  execute_process(COMMAND "${CLC}" graph "${input}" --strict RESULT_VARIABLE s OUTPUT_VARIABLE b)
+  if(NOT r STREQUAL "0" OR NOT s STREQUAL "0" OR NOT a STREQUAL b)
+    message(FATAL_ERROR "C and Codelang disagree on ${input}")
+  endif()
+endforeach()
+
+file(READ "${core}" original)
+set(sample "${CMAKE_CURRENT_BINARY_DIR}/reference-rule.cl")
+function(reject from to pattern)
+  string(REPLACE "${from}" "${to}" changed "${original}")
+  file(WRITE "${sample}" "${changed}")
+  foreach(exe "${REFERENCE}" "${CLC}")
+    execute_process(COMMAND "${exe}" check "${sample}" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET)
+    if(NOT rc STREQUAL "1" OR NOT err MATCHES "${pattern}")
+      message(FATAL_ERROR "${exe} accepted an invalid core or reported an unexpected error: ${err}")
+    endif()
+  endforeach()
+endfunction()
+reject("[params,nodes]" "[nodes]" "missing-dependency")
+reject("params + (nodes - 1)" "params + nodes" "output-range")
+reject("live > prior ? live : prior" "live > prior ? prior : live" "proof-required|postcondition")
+reject("cost <= 1000000 - used" "cost < 1000000 - used" "proof-required|postcondition")
+
+function(reference_case guard post expr status pattern)
+  file(WRITE "${sample}" "intent I(x: 0..10, y: 0..10) -> 0..10 {
+      uses []; requires ${guard}; ensures ${post};
+    }
+    fn example implements I { return [x] = ${expr}; }")
+  execute_process(COMMAND "${REFERENCE}" check "${sample}"
+    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+  if(NOT rc STREQUAL "${status}" OR NOT "${out}${err}" MATCHES "${pattern}")
+    message(FATAL_ERROR "Reference case ${guard}, ${post}, ${expr} got ${rc}: ${out}${err}")
+  endif()
+endfunction()
+reference_case("x == 10" "result == x" "x" 0 "^REFERENCE-RELATION ")
+reference_case("x == y && y == 5" "result == x" "x" 0 "^REFERENCE-RELATION ")
+reference_case("2*x + y == 11" "result == x" "x" 0 "^REFERENCE-RELATION ")
+reference_case("x < 0" "result == x" "x" 1 "empty-domain")
+reference_case("3*x == 4" "result == x" "x" 1 "domain-unproved")
+# An error reachable only after replaying both guards must be rejected.
+reference_case("x >= 0" "result == x" "x == 3 ? 3 : (x == 8 ? 7 : x)" 1 "proof-required|postcondition")
+
+# The reference proves the relation only. The main compiler also demands
+# that the relation uniquely determine the result.
+reference_case("x >= 0" "result == result" "x" 0 "^REFERENCE-RELATION ")
+execute_process(COMMAND "${CLC}" check "${sample}" --strict
+  RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET TIMEOUT 10)
+if(NOT rc STREQUAL "1" OR NOT err MATCHES "intent-uniqueness-unproved")
+  message(FATAL_ERROR "Main compiler did not reject the ambiguous intent: ${err}")
+endif()
+file(REMOVE "${sample}")
+

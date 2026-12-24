@@ -1,0 +1,8 @@
+// No network or account access. Only these two files belong to this project.
+project [
+    "accept.cl",
+    "quote_age.cl"
+];
+strict;
+contracts "contracts.json";
+

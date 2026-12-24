@@ -1,0 +1,162 @@
+// Row zero accumulates all reachable buffers. Function rows are 1..512
+// and column zero is unused in each 513-cell row.
+intent EffectIndex(owner: 0..512, buf: 1..512) -> 1..263168 {
+    uses [];
+    ensures result == owner * 513 + buf;
+}
+fn effectIndex implements EffectIndex {
+    return [owner,buf] = owner * 513 + buf;
+}
+
+// A function is unseen (0), scanning its next declared edge (positive),
+// or already scheduled (-1). A root has no parent.
+intent StartVisit(scanCell[1]: -1..65535, callerCell[1]: 0..512,
+                  caller: 0..512, callee: 1..512, firstEdge: 1..65535) -> 1..512 {
+    uses [];
+    requires caller != callee && scanCell[0] == 0 && callerCell[0] == 0;
+    updates scanCell[0] = firstEdge;
+    updates callerCell[0] = caller;
+    ensures result == callee;
+}
+proc startVisit implements StartVisit {
+    [scanCell,firstEdge] scanCell[0] = firstEdge;
+    [callerCell,caller] callerCell[0] = caller;
+    [callee] return callee;
+}
+
+// Every nonempty list has a trailing zero, including the last list.
+intent AdvanceVisit(scanCell[1]: 1..65535) -> 1..65534 {
+    uses [];
+    requires scanCell[0] < 65535;
+    updates scanCell[0] = scanCell[0] + 1;
+    ensures result == scanCell[0];
+}
+proc advanceVisit implements AdvanceVisit {
+    [scanCell] var priorEdge: 1..65534 = scanCell[0];
+    [scanCell,priorEdge] scanCell[0] = priorEdge + 1;
+    [priorEdge] return priorEdge;
+}
+
+intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..512,
+                   orderCell[1]: 0..512, totalCell[1]: 0..512, current: 1..512) -> 0..512 {
+    uses [];
+    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 512;
+    updates scanCell[0] = -1;
+    updates callerCell[0] = 0;
+    updates orderCell[0] = current;
+    updates totalCell[0] = totalCell[0] + 1;
+    ensures result == callerCell[0];
+}
+proc finishVisit implements FinishVisit {
+    [callerCell] var resumeAt: 0..512 = callerCell[0];
+    [scanCell] scanCell[0] = -1;
+    [callerCell] callerCell[0] = 0;
+    [orderCell,current] orderCell[0] = current;
+    [totalCell] totalCell[0] = totalCell[0] + 1;
+    [resumeAt] return resumeAt;
+}
+
+// Borrow just the visited flag and the next queue slot. Each of the
+// 512 functions may be enqueued once, including the initial entry.
+intent PushEffect(seenCell[1]: 0..1, queueSlot[1]: 0..512,
+                  tail: 0..511, callee: 1..512) -> 1..512 {
+    uses [];
+    requires seenCell[0] == 0;
+    updates seenCell[0] = 1;
+    updates queueSlot[0] = callee;
+    ensures result == tail + 1;
+}
+proc pushEffect implements PushEffect {
+    [seenCell] seenCell[0] = 1;
+    [queueSlot,callee] queueSlot[0] = callee;
+    [tail] return tail + 1;
+}
+
+// The radix exceeds the full step budget by one. A proof records only
+// its own cost, independent of the order of unrelated functions.
+intent PackProof(totalPaths: 1..1024, start: 0..1000000, end: 0..1000000) -> 1000001..1025001024 {
+    uses [];
+    requires end >= start;
+    ensures result == totalPaths * 1000001 + (end - start) &&
+            result / 1000001 == totalPaths && result % 1000001 == end - start;
+}
+fn packProof implements PackProof {
+    return [totalPaths,start,end] = totalPaths * 1000001 + (end - start);
+}
+
+// Only the terminal edge completes an import scan. A missed interface
+// (including an unvisited producer) or a mismatched binding stops it.
+intent NextImport(position: 1..65535, requested: 0..65535, binding: 0..512,
+                  registered: 0..65535, matched: 0..1) -> -1..65535 {
+    uses [];
+    ensures result == (requested == 0 && binding == 0 ? 0 :
+        requested != 0 && position < 65535 && binding != 0 &&
+        requested == registered && matched == 1 ? position + 1 : -1);
+}
+proc nextImport implements NextImport {
+    [requested] if (requested == 0) { [binding] return binding == 0 ? 0 : -1; }
+    [matched,binding,registered,requested] if (matched == 0 || binding == 0 || registered != requested) { [] return -1; }
+    [position] return position == 65535 ? -1 : position + 1;
+}
+
+// Returning 0 requests a fresh proof. Only a valid hit consumes its
+// recorded cost. A hit over budget returns -1 without charging it.
+// Callers see this function's interface even if its body needs a proof.
+intent RestoreProof(savedPaths[1]: 0..1024, budget[1]: 0..1000000, hits[1]: 0..512,
+                    published[1]: 0..1, own: 0..1, imports: -1..0, packed: 0..1025001024) -> -1..1 {
+    uses [Reuse,RemainingSteps];
+    requires savedPaths[0] == 0 && hits[0] < 512 && published[0] == 0 &&
+        (packed == 0 || packed >= 1000001);
+    updates savedPaths[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
+        packed / 1000001 : 0;
+    updates budget[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
+        budget[0] + packed % 1000001 : budget[0];
+    updates hits[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
+        hits[0] + 1 : hits[0];
+    updates published[0] = own == 1 && (packed == 0 || imports != 0 ||
+        budget[0] + packed % 1000001 <= 1000000) ? 1 : 0;
+    ensures result == (packed == 0 || own == 0 || imports != 0 ? 0 :
+        budget[0] + packed % 1000001 <= 1000000 ? 1 : -1);
+}
+proc restoreProof implements RestoreProof {
+    [canReuse,packed,own,imports] var eligible = canReuse(packed != 0 ? 1 : 0,own,imports == 0 ? 1 : 0);
+    [packed] var cost: 0..1000000 = packed % 1000001;
+    [eligible,withinBudget,budget,cost] var accepted = eligible == 1 ? withinBudget(budget[0],cost) : 0;
+    [accepted,savedPaths,packed] savedPaths[0] = accepted == 1 ? packed / 1000001 : 0;
+    [accepted,budget,cost] budget[0] = accepted == 1 ? budget[0] + cost : budget[0];
+    [accepted,hits] hits[0] = accepted == 1 ? hits[0] + 1 : hits[0];
+    [published,eligible,accepted,own] published[0] = eligible == 1 && accepted == 0 ? 0 : own;
+    [savedPaths,cost,packed,accepted] assert accepted == 0 || savedPaths[0] * 1000001 + cost == packed;
+    [eligible,accepted] return eligible == 0 ? 0 : accepted == 1 ? 1 : -1;
+}
+
+intent SourceFile(position: 0..129048577) -> 0..64 {
+    uses [];
+    ensures result == position / 2000000;
+}
+fn sourceFile implements SourceFile {
+    return [position] = position / 2000000;
+}
+
+intent SourceLine(position: 0..129048577) -> 0..1999999 {
+    uses [];
+    ensures result == position % 2000000;
+}
+fn sourceLine implements SourceLine {
+    return [position] = position % 2000000;
+}
+
+// A 1 MiB member contributes at most 1048576 newlines. Prove that
+// decoding every valid location recovers the original file and line.
+intent SourcePosition(file: 0..64, lineIndex: 1..1048577) -> 1..129048577 {
+    uses [SourceBase,SourceFile,SourceLine];
+    ensures result == file * 2000000 + lineIndex &&
+        result / 2000000 == file && result % 2000000 == lineIndex;
+}
+proc sourcePosition implements SourcePosition {
+    [sourceBase,file,lineIndex] var encoded: 1..129048577 = sourceBase(file) + lineIndex;
+    [sourceFile,encoded,file] assert sourceFile(encoded) == file;
+    [sourceLine,encoded,lineIndex] assert sourceLine(encoded) == lineIndex;
+    [encoded] return encoded;
+}
+

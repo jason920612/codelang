@@ -1,0 +1,194 @@
+// A freestanding C11 entry point. No user pointer, I/O, string parser,
+// mutable globals or runtime header crosses the application boundary.
+unverified proc moduleSignature(f) uses [extent,spec,argType,put,fnName,arity,num] {
+    [put] put("struct cl_result_"); [put,fnName,f] put(fnName[f]);
+    [put] put(" cl_api_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [arity,f] if (!arity[f]) { [put] put("void"); }
+    [] var j = 0;
+    [j,arity,f] while (j<arity[f]) {
+        [j] if (j) { [put] put(", "); }
+        [extent,spec,f,j] if (extent[8192+spec[f]*8+j]) { [argType,f,j] argType(f,j); [put] put(" input"); }
+        else { [put] put("long long v"); }
+        [num,j] num(j);
+        [j] j = j+1;
+    }
+    [put] return put(")");
+}
+unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+    // Check same-unit includes and separate linking against the same layout.
+    [spec,f] var s = spec[f];
+    [writeCount,s] var writes = writeCount[s];
+    [] var j = 0;
+    [capture] capture();
+    // A single writable parameter keeps the v2 ABI even with multiple cells.
+    [writes] if (writes) {
+        [writes] if (writes==1) { [put] put("v2_"); }
+        else { [put] put("v3_"); [num,writes] num(writes); [put] put("_"); }
+        [j,arity,f] while (j<arity[f]) {
+            [updateCount,s,j] if (updateCount[s*8+j]) { [num,j] num(j); [put] put("_"); }
+            [j] j = j+1;
+        }
+    } else { [put] put("v1_"); }
+    [num,arity,f] num(arity[f]);
+    [] j = 0;
+    [j,arity,f] while (j<arity[f]) {
+        [put] put("_"); [num,extent,s,j] num(extent[8192+s*8+j]);
+        [j] j = j+1;
+    }
+    [put] put("_"); [put,fnName,f] put(fnName[f]);
+    [finish] var layoutName = finish();
+    [put] put("#ifdef CL_API_DEFINED_"); [put,fnName,f] put(fnName[f]);
+    [put] put("\n#ifndef CL_LAYOUT_"); [put,layoutName] put(layoutName);
+    [put] put("\n#error incompatible Codelang parameter layout\n#endif\n#else\n#define CL_API_DEFINED_"); [put,fnName,f] put(fnName[f]);
+    [put] put("\n#define CL_LAYOUT_"); [put,layoutName] put(layoutName);
+    [put] put("\n#define cl_api_"); [put,fnName,f] put(fnName[f]); [put] put(" cl_entry_"); [put,layoutName] put(layoutName);
+    [] j = 0;
+    [j,arity,f] while (j<arity[f]) {
+        [extent,s,j] var width = extent[8192+s*8+j];
+        [width] if (width) {
+            [put] put("\n"); [argType,f,j] argType(f,j); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
+        }
+        [j] j = j+1;
+    }
+    [put] put("\nstruct cl_result_"); [put,fnName,f] put(fnName[f]);
+    [put] put(" { int status; long long value;");
+    [] j = 0;
+    [j,arity,f] while (j<arity[f]) {
+        [updateCount,s,j] if (updateCount[s*8+j]) {
+            [put] put(" "); [argType,f,j] argType(f,j); [put] put(" updated");
+            [writes] if (writes>1) { [num,j] num(j); }
+            [put] put(";");
+        }
+        [j] j = j+1;
+    }
+    [put] put(" };\n");
+    [moduleSignature,f] moduleSignature(f);
+    [put] return put(";\n#endif\n");
+}
+unverified proc emitModule(f,mode) uses [writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,emitLiteral] {
+    [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
+    [summarize,f] summarize(f);
+    [] var i = 1;
+    [i,pureCount] while (i<=pureCount[0]) {
+        [reached,i,exempt] if (reached[i] && exempt[i]) { [issue,fnLine,i,fnName] issue(fnLine[i],"unverified-forbidden",fnName[i]); }
+        [i] i = i+1;
+    }
+    [moduleHeader,f] moduleHeader(f);
+    [mode] if (mode==1) { [] return 0; }
+    [] i = 0;
+    [i,pureCount] while (i<pureCount[0]) {
+        [schedule,i] var g = schedule[i];
+        [reached,g] if (reached[g]) {
+            [mode,g,f] if (mode==2 && g==f) { [showC,f] showC(f,1); }
+            else { [emitUnit,g] emitUnit(g); }
+        }
+        [i] i = i+1;
+    }
+    [moduleSignature,f] moduleSignature(f);
+    [put] put(" {\n    struct cl_result_"); [put,fnName,f] put(fnName[f]);
+    [spec,f] var s = spec[f];
+    [writeCount,s] var writes = writeCount[s];
+    [put] put(" r = {1, 0");
+    [] i = 0;
+    [i,writes] while (i<writes) { [put] put(", {{0}}"); [i] i = i+1; }
+    [put] put("};\n");
+    [] i = 0;
+    [i,arity,f] while (i<arity[f]) {
+        [s,i] var p = s*8+i;
+        [extent,p] var width = extent[8192+p];
+        [width] if (width) {
+            [put,p,updateCount] put(updateCount[p] ? "    long long *v" : "    const long long *v");
+            [num,i] num(i); [put] put(" = input"); [num,i] num(i);
+            [put] put(".data;\n    for (int j=0; j<"); [num,width] num(width); [put] put("; ++j)\n");
+        }
+        [put] put("    if (v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
+        [put] put(" < "); [emitLiteral,lower,p] emitLiteral(lower[p]);
+        [put] put(" || v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
+        [put] put(" > "); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") return r;\n");
+        [i] i = i+1;
+    }
+    [pre,s] if (pre[s]) {
+        [put] put("    r.status = 2;\n    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return r;\n");
+    }
+    [put] put("    r.value = f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [] i = 0;
+    [i,arity,f] while (i<arity[f]) {
+        [i] if (i) { [put] put(", "); }
+        [put] put("v"); [num,i] num(i);
+        [i] i = i+1;
+    }
+    [put] put(");\n");
+    [] i = 0;
+    [i,arity,f] while (i<arity[f]) {
+        [updateCount,s,i] if (updateCount[s*8+i]) {
+            [put] put("    r.updated"); [writes] if (writes>1) { [num,i] num(i); }
+            [put] put(" = input"); [num,i] num(i); [put] put(";\n");
+        }
+        [i] i = i+1;
+    }
+    [put] return put("    r.status = 0;\n    return r;\n}\n");
+}
+
+// Each wave is an antichain of the checked dataflow graph. Only the selected
+// entry uses parallel sections. All child calls remain serial and local.
+unverified proc emitWaves(f) uses [nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
+    [f] var first = f*32;
+    [first,nodeCount,f] var limit = first+nodeCount[f];
+    [first] var i = first;
+    [i,limit] while (i<limit) {
+        [put] put("    long long v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(";\n");
+        [i] i = i+1;
+    }
+    [] var level = 0;
+    [level,wave,limit] while (level<=wave[limit-1]) {
+        [] var width = 0;
+        [first] i = first;
+        [i,limit] while (i<limit) {
+            [wave,i,level] if (wave[i]==level) { [width] width = width+1; }
+            [i] i = i+1;
+        }
+        [width] if (width>1) {
+            [put] put("#ifdef _OPENMP\n#pragma omp parallel sections num_threads("); [num,width] num(width);
+            [put] put(")\n#endif\n    {\n");
+        }
+        [first] i = first;
+        [i,limit] while (i<limit) {
+            [wave,i,level] if (wave[i]==level) {
+                [width] if (width>1) { [put] put("#ifdef _OPENMP\n#pragma omp section\n#endif\n"); }
+                [put] put("    { v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(" = ");
+                [showExpr,nodeExpr,i] showExpr(nodeExpr[i],2); [put] put("; }\n");
+            }
+            [i] i = i+1;
+        }
+        [width] if (width>1) { [put] put("    }\n"); }
+        [level] level = level+1;
+    }
+    [put] put("    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
+}
+unverified proc showWaves(f) uses [nodeCount,wave,put,quote,nodeName] {
+    [f] var first = f*32;
+    [first,nodeCount,f] var limit = first+nodeCount[f];
+    [put] put(",\"waves\":[");
+    [] var level = 0;
+    [level,wave,limit] while (level<=wave[limit-1]) {
+        [level] if (level) { [put] put(","); }
+        [put] put("[");
+        [] var found = 0;
+        [first] var i = first;
+        [i,limit] while (i<limit) {
+            [wave,i,level] if (wave[i]==level) {
+                [found] if (found) { [put] put(","); }
+                [quote,nodeName,i] quote(nodeName[i]);
+                [] found = 1;
+            }
+            [i] i = i+1;
+        }
+        [put] put("]");
+        [level] level = level+1;
+    }
+    [put] return put("]");
+}
+
+unverified proc argType(f,j) uses [put,fnName,num] {
+    [put] put("struct cl_arg_"); [put,fnName,f] put(fnName[f]); [put] put("_"); [num,j] return num(j);
+}

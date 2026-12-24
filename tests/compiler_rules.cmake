@@ -1,0 +1,474 @@
+# Check the seed/host, its first child and the release compiler on the same
+# inputs. Structural errors must be rejected before any C reaches stdout.
+set(sample "${CMAKE_CURRENT_BINARY_DIR}/compiler-rule.cl")
+set(lock "${ROOT}/compiler/contracts.json")
+set(project "${ROOT}/compiler/compiler.cl")
+set(core "${ROOT}/compiler/core.cl")
+include("${ROOT}/bootstrap/sources.cmake")
+flat_compiler("${core}" original)
+set(base [=[intent Identity(n: 0..1) -> 0..1 { uses []; ensures result == n; }
+fn identity implements Identity { return [n] = n; }
+buffer arr[1];
+unverified proc main() uses [num,identity] {
+    [num,identity] num(identity(1));
+    [] return 0;
+}
+]=])
+function(reject text expected)
+  file(WRITE "${sample}" "${text}")
+  foreach(compiler "${START}" "${FIRST}" "${CLC}")
+    execute_process(COMMAND "${compiler}" emit-c "${sample}" main ${ARGN}
+      RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+    if(NOT rc STREQUAL "1" OR NOT "${out}" STREQUAL "" OR NOT "${err}" MATCHES "${expected}")
+      message(FATAL_ERROR "${compiler} should reject ${expected} before emission, got ${rc} / ${err}")
+    endif()
+  endforeach()
+endfunction()
+function(alter from to expected)
+  string(REPLACE "${from}" "${to}" changed "${base}")
+  reject("${changed}" "${expected}")
+endfunction()
+alter("uses [num,identity]" "uses [num]" "missing-dependency")
+alter("[num,identity] num" "[] num" "missing-dependency")
+alter("uses [num,identity]" "uses [arr,num,identity]" "unused-dependency")
+alter("[num,identity] num(identity(1));" "[] var num = 1; [num,identity] num(identity(num));" "reserved")
+alter("[] return 0;" "" "missing-return")
+alter("unverified proc" "proc" "expected")
+alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
+reject("${base}" "unverified-forbidden" --strict)
+string(REPLACE "fn identity" "unverified fn identity" exempt "${base}")
+reject("${exempt}" "unverified-forbidden.*identity" --strict)
+string(REPLACE "return [n] = n;" "return [n] = 1 / n;" broken "${exempt}")
+reject("${broken}" "division-by-zero")
+string(REPLACE "bodyMatch == 0 || own == 0 || imported == 0" "bodyMatch == 0 || own == 0" broken "${original}")
+string(REPLACE "[bodyMatch,own,imported]" "[bodyMatch,own]" broken "${broken}")
+reject("${broken}" "proof-required|postcondition")
+string(REPLACE "cost <= 1000000 - used" "cost < 1000000 - used" broken "${original}")
+reject("${broken}" "proof-required|postcondition")
+string(REPLACE "candidate >= capacityLimit" "candidate > capacityLimit" broken "${original}")
+reject("${broken}" "postcondition|proof-required|output-range")
+string(REPLACE "subscript >= width" "subscript > width" broken "${original}")
+reject("${broken}" "assertion.*proof required")
+string(REPLACE "if (prior == 2)" "if (prior == 1)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (a != b)" "if (a == b)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "needCells <= 1024 - prior" "needCells < 1024 - prior" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "baseFrame <= 32640" "baseFrame < 32640" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "firstTrue == 0 ? 2 : 1" "firstTrue == 0 ? 1 : 2" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "b < a ? b : a" "b > a ? b : a" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "a > 9223372036854775807 / b ? 0" "a >= 9223372036854775807 / b ? 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "neg == 0 || d == 9" "neg == 0 || d == 8" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "savedNode != nextNode" "savedNode == nextNode" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "factKind != 2 && previous" "factKind < 1 && previous" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "stateCode != 1 ? 0 : 1" "stateCode == 1 ? 0 : 1" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "rightEnd < 0 ? 0" "rightEnd <= 0 ? 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "choices[position] = next;" "choices[33 - position] = next;" broken "${original}")
+reject("${broken}" "update-index")
+string(REPLACE "choices[position] = next;" "choices[position] = -next;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "choices[position] = first;" "choices[position] = -first;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "nodes[position] = expressionId;" "nodes[33 - position] = expressionId;" broken "${original}")
+reject("${broken}" "update-index")
+string(REPLACE "[ends,position,last] ends[position] = last;" "" broken "${original}")
+reject("${broken}" "update-required")
+string(REPLACE "statement*16+ordinal-15" "statement*16-ordinal" broken "${original}")
+reject("${broken}" "proof-required|postcondition")
+string(REPLACE "viewBase % 1024 + width > 1024" "viewBase % 1024 + width >= 1024" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "first <= choices[position] && choices[position] <= ceiling" "first <= choices[position]" broken "${original}")
+reject("${broken}" "precondition")
+string(REPLACE "offsets[position] = changed;" "offsets[15-position] = changed;" broken "${original}")
+reject("${broken}" "update-index")
+string(REPLACE "offsets[position] = minimum;" "offsets[position] = 0;" broken "${original}")
+string(REPLACE "[offsets,position,minimum] offsets[position] = 0;" "[offsets,position] offsets[position] = 0;" broken "${broken}")
+reject("${broken}" "update-value")
+string(REPLACE "if (selected == 0)" "if (selected >= 0)" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "versionA != versionB || ownerA != ownerB" "versionA != versionB && ownerA != ownerB" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (priorMode == 0)" "if (priorMode == 2)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+# Each change below keeps the declared graph intact. The executable proof
+# kernels must reject errors in sign selection, aliasing and tightening.
+string(REPLACE "head == 62 ? 4 : 1" "head == 62 ? 1 : 4" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "predicate >= 4 ? 1" "predicate > 4 ? 1" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "truth != relation(predicate,0)" "truth == relation(predicate,0)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+# Inclusive order permits equality. Deliberately use it as a strict
+# comparison, corrupt the import quota or trust an exempt callee.
+string(REPLACE "if (prefix < 0 && suffix > 0 || prefix > 0 && suffix < 0) { [] return 3; }"
+               "if (prefix < 0 && suffix > 0 || prefix > 0 && suffix < 0) { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required.*ComposeOrder")
+string(REPLACE "[prefix] if (prefix == 1 || prefix == -1)"
+               "[prefix] if (prefix >= 1 || prefix == -1)" broken "${original}")
+reject("${broken}" "proof-required.*ComposeOrder")
+string(REPLACE "hiY < loZ && prefix <= 0 || hiY == loZ && prefix == -1"
+               "hiY < loZ && prefix <= 0 || hiY == loZ && prefix < 0" broken "${original}")
+reject("${broken}" "proof-required.*FollowRange")
+string(REPLACE "[predicate] return predicate == 4 ? 1 : 2;"
+               "[predicate] return predicate == 4 ? 1 : 1;" broken "${original}")
+reject("${broken}" "proof-required.*ContractOrder")
+string(REPLACE "relation(predicate,known < 0 ? -1 : 1) != equal"
+               "relation(predicate,known < 0 ? -1 : 1) == equal" broken "${original}")
+reject("${broken}" "postcondition.*OrderAnswer")
+string(REPLACE "backward == -1 && forward == 1 ? 1 :"
+               "backward == -1 && forward == -1 ? 1 :" broken "${original}")
+reject("${broken}" "postcondition.*MeetOrder|proof-required.*MeetOrder")
+string(REPLACE "[total,imported] total[1] = total[1]+imported;"
+               "[total,imported] total[1] = total[1]+(1-imported);" broken "${original}")
+reject("${broken}" "update-value.*total")
+string(REPLACE "[skipped] if (skipped != 0)"
+               "[skipped] if (skipped == 0)" broken "${original}")
+reject("${broken}" "postcondition.*CallEvidence")
+string(REPLACE "position >= ret || position >= 8"
+               "position > ret || position >= 8" broken "${original}")
+reject("${broken}" "postcondition.*ChoiceInput|proof-required.*ChoiceInput")
+string(REPLACE "[selected,left,right] = selected == 1 ? right : left;"
+               "[selected,left,right] = selected == 1 ? left : right;" broken "${original}")
+reject("${broken}" "postcondition.*ChoiceRow|proof-required.*ChoiceRow")
+# A selected input is not a sign. Keep slot, group, and live width in sync.
+string(REPLACE "factKind == 1 || factKind == 3"
+               "factKind == 1 || factKind == 2" broken "${original}")
+reject("${broken}" "proof-required.*AffineFact")
+string(REPLACE "first == 0 && last > 0 ?"
+               "first == 0 && last > 1 ?" broken "${original}")
+reject("${broken}" "proof-required.*ChoiceRange")
+string(REPLACE "[tag,payload] = tag <= 32 ? payload : 2;"
+               "[tag,payload] = tag < 32 ? payload : 2;" broken "${original}")
+reject("${broken}" "proof-required.*ChoiceCount")
+string(REPLACE "(groupId - 1) * 8"
+               "(groupId - 1) * 7" broken "${original}")
+reject("${broken}" "proof-required.*GroupOffset")
+string(REPLACE "[entries,rows] rows[7] = entries[7];"
+               "[entries,rows] rows[7] = entries[6];" broken "${original}")
+reject("${broken}" "update-value.*rows")
+string(REPLACE "[rows,selected] return rows[selected];"
+               "[rows,selected] return rows[7-selected];" broken "${original}")
+reject("${broken}" "output-range.*groupRow")
+# A new graph must not inherit a site number or mislabel the next row.
+string(REPLACE "[siteCount] siteCount[0] = 0;" "[siteCount] siteCount[0] = 1;" broken "${original}")
+reject("${broken}" "update-value siteCount")
+string(REPLACE "[nameCell,key] nameCell[0] = key;" "[nameCell,category] nameCell[0] = category;" broken "${original}")
+reject("${broken}" "update-value nameCell")
+string(REPLACE "[entry,value] entry[0] = value;" "[entry,rowId] entry[0] = rowId;" broken "${original}")
+reject("${broken}" "update-value entry")
+string(REPLACE "[siteCount] siteCount[0] = siteCount[0] + 1;" "[siteCount] siteCount[0] = siteCount[0];" broken "${original}")
+reject("${broken}" "update-value siteCount")
+string(REPLACE "[selector,wildcard,key] = selector == wildcard || selector == key" "[selector,wildcard,key] = selector == wildcard && selector == key" broken "${original}")
+reject("${broken}" "proof-required.*TraceMatch")
+string(REPLACE "if (remaining == 3)"
+               "if (remaining == 4)" broken "${original}")
+reject("${broken}" "proof-required.*ContainsRow")
+string(REPLACE "prior < 0 && against > 0 || prior > 0 && against < 0"
+               "prior < 0 && against > 0 || prior > 0 && against > 0" broken "${original}")
+reject("${broken}" "proof-required.*OpposingBound")
+string(REPLACE "[boundSlots,position,side] boundSlots[position] = side;"
+               "[boundSlots,position,side] boundSlots[7-position] = side;" broken "${original}")
+reject("${broken}" "update-index.*boundSlots")
+string(REPLACE "if (sides[7] != first)" "if (sides[6] != first)" broken "${original}")
+reject("${broken}" "proof-required.*CommonExtreme")
+# Validate the temporary end cursor and the slice window independently.
+string(REPLACE "peakWords <= 64"
+               "peakWords < 64" broken "${original}")
+reject("${broken}" "proof-required.*TempUse")
+string(REPLACE "allocated <= position"
+               "allocated < position" broken "${original}")
+reject("${broken}" "proof-required.*TempSlot")
+string(REPLACE "window != expected"
+               "window < expected" broken "${original}")
+reject("${broken}" "proof-required.*ViewStarts")
+# An unmatched import cannot publish a hit. Reused proofs pay their full cost.
+string(REPLACE "matched == 0 || binding == 0"
+               "matched == 0 && binding == 0" broken "${original}")
+reject("${broken}" "proof-required.*NextImport")
+string(REPLACE "accepted == 1 ? hits[0] + 1 : hits[0]"
+               "accepted == 1 ? hits[0] : hits[0]" broken "${original}")
+reject("${broken}" "update-value.*hits")
+string(REPLACE "eligible == 1 && accepted == 0 ? 0 : own"
+               "eligible == 0 && accepted == 0 ? 0 : own" broken "${original}")
+reject("${broken}" "update-value.*published")
+# Corrupt the last coordinate and the scale boundary while retaining dependencies.
+string(REPLACE "fitsQuotient(dst[15]) == 0"
+               "fitsQuotient(dst[15]) == 1" broken "${original}")
+reject("${broken}" "proof-required.*DifferenceTerms")
+string(REPLACE "residualTerm(a[15],b[15],0,k,0)"
+               "residualTerm(a[15],b[15],0,-k,0)" broken "${original}")
+reject("${broken}" "update-value.*dst")
+string(REPLACE "abs(base) > cap"
+               "abs(base) >= cap" broken "${original}")
+reject("${broken}" "proof-required.*ScaleLimit")
+string(REPLACE "[relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;"
+               "[relation,predicate,side] return relation(predicate,side) == 1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required.*GuardExcludesZero")
+string(REPLACE "[side] if (side == -2) { [upperEnd,opposite,prior] return upperEnd == 1"
+               "[side] if (side == -2) { [upperEnd,opposite,prior] return upperEnd == 0" broken "${original}")
+reject("${broken}" "proof-required.*OrderBound")
+string(REPLACE "loA != hiA || loB != hiB" "loA != hiA && loB != hiB" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "side < 0 && opposite == -9223372036854775808" "side < 0 && opposite == -9223372036854775807" broken "${original}")
+reject("${broken}" "overflow|proof-required")
+string(REPLACE "signA > 0 || signB > 0" "signA > 0 && signB > 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (width > available)" "if (width >= available)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[terms] terms[15] = 0;" "" broken "${original}")
+reject("${broken}" "update-required")
+string(REPLACE "[originCell,a] originCell[0] = a;" "[originCell,b] originCell[0] = b;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[keys,position,keyId] keys[position] = keyId;" "[keys,position,keyId] keys[15-position] = keyId;" broken "${original}")
+reject("${broken}" "update-index")
+string(REPLACE "a[15] != b[15]" "a[15] != b[14]" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "orderBound(lowOld,lowPeer,side,0)" "orderBound(lowOld,lowPeer,side,1)" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[relationCell,joined] relationCell[0] = joined;" "[relationCell,joined] relationCell[0] = -joined;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "signs[dest] = side;" "signs[dest] = -side;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "head == 45) { [] return 0;" "head == 43) { [] return 0;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "fromFirst != selector ? a : b" "fromFirst == selector ? a : b" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "right < 0 ? -1 : left > 0 ? 1 : 0" "right < 0 ? -1 : left >= 0 ? 1 : 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "start > 1024 - width" "start >= 1024 - width" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (lowGap >= widthA)" "if (lowGap >= widthA-1)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (highGap <= -widthB)" "if (highGap <= 1-widthB)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[dst,src] dst[15] = src[15];" "[dst,src] dst[15] = src[14];" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[base,oldBase] base[0] = oldBase[0];" "[base,oldLeft] base[0] = oldLeft[0];" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[flags,oldFlags] flags[0] = oldFlags[0];" "[flags,oldFlags] flags[0] = 1-oldFlags[0];" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[left,max,minimum] left[0] = max(left[0],minimum);" "[left,min,minimum] left[0] = min(left[0],minimum);" broken "${original}")
+string(REPLACE "[right,min,maximum] right[0] = min(right[0],maximum);" "[right,max,maximum] right[0] = max(right[0],maximum);" broken "${broken}")
+reject("${broken}" "update-value")
+string(REPLACE "projectBound(right[0],highR,signA,signB,1)" "projectBound(right[0],highR,signA,signB,0)" broken "${original}")
+reject("${broken}" "update-value")
+# The projection must preserve every coordinate, scale and sign. No
+# dependency list or reviewed contract should change in these mutations.
+string(REPLACE "x < -18014398509481984 || x > 18014398509481984" "x < -18014398509481984 || x >= 18014398509481984" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "coefficient < 0 ? -originalSign : originalSign" "coefficient < 0 ? originalSign : -originalSign" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "return [value,ka,a,kb,b] = value - ka*a - kb*b" "return [value,ka,a,kb,b] = value - ka*a + kb*b" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "residualTerm(v[15],a[15],b[15],ka,kb)" "residualTerm(v[15],a[15],b[14],ka,kb)" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "+ negativePart(terms[15])" "+ negativePart(terms[14])" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "+ positivePart(terms[15])" "" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (same == 0) { [prior] return prior; }" "if (same == 1) { [prior] return prior; }" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "return left < -limit ? 0 : 1;" "return left <= -limit ? 0 : 1;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "return endpoint < -limit ? -limit : endpoint;" "return endpoint > -limit ? -limit : endpoint;" broken "${original}")
+reject("${broken}" "postcondition|proof-required|output-range")
+# Uniqueness rules must distinguish a usable public expression from
+# uniqueness alone, and reject inconsistent multipliers on any axis.
+string(REPLACE "prior != 0 && quotient != prior" "prior == 0 && quotient != prior" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "fact == 0 || fact % wanted != 0" "fact == 0 && fact % wanted != 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "head >= 42 && head <= 43" "head >= 42 && head <= 45" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "head == 42 && nonzero == 0" "head == 42 && nonzero == 1" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "left > 0 || right < 0 ? 1 : 0" "left >= 0 || right < 0 ? 1 : 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[right] if (right != 0) { [right] return right; }" "[right] if (right > 0) { [right] return right; }" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (loR >= 0 && loX >= 0)" "if (loR >= 0 || loX >= 0)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (leftSlot == ret && right == solved)" "if (leftSlot == ret || right == solved)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "return left > 0 ? side : -side;" "return left > 0 ? -side : side;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+# Mutation checks for half-open regions, the interpreter's continuation
+# slots, the reachability queue and the exact cost of a cached proof.
+string(REPLACE "right < start || left >= limit ? 1 : 0" "right <= start || left >= limit ? 1 : 0" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[previousCell,head] previousCell[0] = head[0];" "[previousCell,head] previousCell[0] = -head[0];" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[pointSlot] pointSlot[0] = 0;" "[pointSlot] pointSlot[0] = 1;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[linkId] = linkId % 8 + 1;" "[linkId] = linkId % 7 + 1;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[capacityLimit] return capacityLimit;" "[capacityLimit] return capacityLimit - 1;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[seenCell] seenCell[0] = 1;" "[seenCell] seenCell[0] = 0;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[scanCell,priorEdge] scanCell[0] = priorEdge + 1;" "[scanCell,priorEdge] scanCell[0] = priorEdge;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[scanCell] scanCell[0] = -1;" "[scanCell] scanCell[0] = 0;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[owner,buf] = owner * 513 + buf;" "[owner,buf] = owner * 512 + buf;" broken "${original}")
+reject("${broken}" "proof-required|postcondition")
+# Alter just the implementation. Duplicate registration must leave both
+# directions unchanged, and an edge must never be rebound to a new target.
+string(REPLACE "forward[0] = prior == 0 ? id : prior;" "forward[0] = prior == 0 ? id : 0;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "declaration[0] = prior == 0 ? specId : 0;" "declaration[0] = prior == 0 ? specId : 1;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "binding[0] = declared == requested && prior == 0 ? reference : prior;"
+               "binding[0] = declared == requested && prior >= 0 ? reference : prior;" broken "${original}")
+reject("${broken}" "update-value")
+string(REPLACE "[packed] var cost: 0..1000000 = packed % 1000001;" "[packed] var cost: 0..1000000 = packed % 1000000;" broken "${original}")
+reject("${broken}" "assertion|update-value|postcondition|proof-required")
+# Round-trip statements are proof obligations even though they do not
+# appear in emitted C. Test both directions independently.
+string(REPLACE "result / 1000001 == totalPaths" "result / 1000000 == totalPaths" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "savedPaths[0] * 1000001 + cost" "savedPaths[0] * 1000000 + cost" broken "${original}")
+reject("${broken}" "assertion")
+string(REPLACE "if (yLo <= -1 && yHi >= -1)" "if (yLo < -1 && yHi >= -1)" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "highDigit > limit || lowDigit < -limit" "highDigit >= limit || lowDigit < -limit" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (endpoint > limit) { [endpoint,limit] return endpoint - limit;" "if (endpoint > limit) { [endpoint,limit] return endpoint - limit - 1;" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[backlink,position] backlink[0] = -position - 1;" "[backlink,position] backlink[0] = -position;" broken "${original}")
+reject("${broken}" "assertion|update-value")
+string(REPLACE "right - left >= leftWidth" "right - left > leftWidth" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[width] if (width == 0) { [] return -1; }" "[width] if (width == 0) { [] return 0; }" broken "${original}")
+reject("${broken}" "postcondition|proof-required")
+# Keep contracts fixed. Change frame ownership, entry bounds and the
+# packing of alias checks independently of their declarations.
+string(REPLACE "[baseFrame,position] = baseFrame + position;"
+               "[baseFrame,position] = baseFrame + (position == 63 ? 0 : position);" broken "${original}")
+reject("${broken}" "proof-required.*FrameSlot")
+string(REPLACE "[frameSlot,baseFrame,position] = frameSlot(baseFrame,position);"
+               "[frameSlot,baseFrame,position] = frameSlot(baseFrame,7 - position);" broken "${original}")
+reject("${broken}" "proof-required.*ArgumentSlot")
+string(REPLACE "[rowId,functionId] var relative: 0..31 = rowId - functionId * 32;"
+               "[rowId,functionId] var relative: 0..31 = 31 - (rowId - functionId * 32);" broken "${original}")
+reject("${broken}" "proof-required.*DataSlot")
+string(REPLACE "[startCell,position] = startCell + position;"
+               "[startCell,position] = startCell + (position == 1023 ? 0 : position);" broken "${original}")
+reject("${broken}" "proof-required.*EntryCell")
+string(REPLACE "[entryCell,startCell,width] = entryCell(startCell,width,width - 1) + 1;"
+               "[entryCell,startCell,width] = entryCell(startCell,width,width - 1);" broken "${original}")
+reject("${broken}" "output-range.*entryEnd")
+string(REPLACE "if (startCell >= baseFrame * 16 && startCell < 524288)"
+               "if (startCell > baseFrame * 16 && startCell < 524288)" broken "${original}")
+reject("${broken}" "proof-required.*ElementAt")
+string(REPLACE "[identifier,owner] if (identifier == 1 && owner != 0)"
+               "[identifier,owner] if (identifier == 1 || owner != 0)" broken "${original}")
+reject("${broken}" "proof-required.*AdvanceTemp")
+string(REPLACE "[saved,needed] = saved * 2 + needed;"
+               "[saved,needed] = saved + needed;" broken "${original}")
+reject("${broken}" "proof-required.*AppendGuard")
+string(REPLACE "knownAlias(capacityLimit,leftWidth,rightWidth,left,right)"
+               "knownAlias(capacityLimit,rightWidth,leftWidth,left,right)" broken "${original}")
+reject("${broken}" "proof-required.*LoanGuard")
+string(REPLACE "if (firstOwner != secondOwner || writes == 0)"
+               "if (firstOwner != secondOwner || writes == 1)" broken "${original}")
+reject("${broken}" "postcondition.*LoanGuard")
+# Changing both the spec and implementation yields another valid program,
+# but not the reviewed one. A cache hit may never override this check.
+string(REPLACE " 2000000" " 1999999" changed "${original}")
+file(WRITE "${sample}" "${changed}")
+execute_process(COMMAND "${CLC}" check "${sample}" --strict RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "Expected internally consistent alternative contract: ${err}")
+endif()
+reject("${changed}" "contract-mismatch" --require-contracts "${lock}")
+foreach(compiler "${START}" "${FIRST}" "${CLC}")
+  execute_process(COMMAND "${compiler}" check "${core}" --strict --require-contracts "${lock}"
+    RESULT_VARIABLE rc OUTPUT_VARIABLE verified ERROR_VARIABLE err)
+  if(NOT rc STREQUAL "0" OR "${verified}" MATCHES "EXEMPT" OR NOT "${verified}" MATCHES "VERIFIED canReuse.*VERIFIED withinBudget")
+    message(FATAL_ERROR "Core proof audit failed: ${err}")
+  endif()
+  execute_process(COMMAND "${compiler}" check "${project}" --require-contracts "${lock}" --require-effects "${ROOT}/compiler/effects.json"
+    RESULT_VARIABLE rc OUTPUT_VARIABLE status ERROR_VARIABLE err)
+  if(NOT rc STREQUAL "0" OR NOT "${status}" MATCHES "EXEMPT.*dependencies checked")
+    message(FATAL_ERROR "Compiler audit failed: ${err}")
+  endif()
+endforeach()
+file(REMOVE "${sample}")
+
+# Exercise the projection kernels independently of the project locks.
+function(check_residual name expected)
+  foreach(compiler "${START}" "${FIRST}" "${CLC}")
+    execute_process(COMMAND "${compiler}" run "${ROOT}/compiler/residuals.cl" "${name}" ${ARGN} --strict
+      RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 10)
+    if(NOT rc STREQUAL "0" OR NOT "${out}" STREQUAL "${expected}")
+      message(FATAL_ERROR "${compiler} ${name} expected ${expected}, got ${out} / ${err}")
+    endif()
+  endforeach()
+endfunction()
+
+set(coefficient 18014398509481984)
+set(residual 54043195528445952)
+foreach(sign "" "-")
+  check_residual(fitsCoefficient 1 "${sign}${coefficient}")
+  check_residual(fitsCoefficient 0 "${sign}18014398509481985")
+endforeach()
+check_residual(residualTerm -${residual} -${coefficient} ${coefficient} -${coefficient} 1 -1)
+check_residual(residualTerm 0 ${coefficient} ${coefficient} -${coefficient} 0 -1)
+
+# The origin plus sixteen coefficients can reach either extremum.
+set(zeros)
+set(positive)
+set(negative)
+foreach(i RANGE 1 15)
+  list(APPEND zeros 0)
+  list(APPEND positive ${residual})
+  list(APPEND negative -${residual})
+endforeach()
+check_residual(lowerEnvelope -918734323983581184 ${negative} -${residual} -${residual})
+check_residual(upperEnvelope 918734323983581184 ${positive} ${residual} ${residual})
+# All destination cells start nonzero. Only axis 15 has a contribution.
+string(JOIN " " last_axis 0 ${zeros} ${residual})
+check_residual(residualTerms "${last_axis}" ${negative} -${residual}
+  ${zeros} ${coefficient} ${zeros} -${coefficient} ${zeros} ${coefficient} 1 -1)
+check_residual(lowerEnvelope -10 ${zeros} -17 7)
+check_residual(upperEnvelope 10 ${zeros} 17 -7)
+
+# Each parameter spans exactly 2^54. Two strict integer comparisons
+# give a gap of two, including when the premises have opposite signs.
+function(check_gap guard minimum status)
+  file(WRITE "${sample}" "intent Gap<i64>(x: -9007199254740992..9007199254740992,
+    y: -9007199254740992..9007199254740992, z: -9007199254740992..9007199254740992)
+    -> ${minimum}..18014398509481984 {
+    uses []; requires ${guard}; ensures result == z-x;
+}
+fn gap implements Gap { return [x,z] = z-x; }
+")
+  foreach(compiler "${START}" "${FIRST}" "${CLC}")
+    execute_process(COMMAND "${compiler}" check "${sample}" --strict
+      RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 10)
+    if(NOT rc STREQUAL "${status}" OR
+       (status STREQUAL "1" AND (NOT "${out}" STREQUAL "" OR NOT err MATCHES "output-range")))
+      message(FATAL_ERROR "${compiler} failed gap ${guard} / ${minimum}, got ${rc} / ${err}")
+    endif()
+  endforeach()
+endfunction()
+check_gap("x < y && z > y" 2 0)
+check_gap("y > x && y < z" 2 0)
+check_gap("x < y && z >= y" 2 1)
+check_gap("x < y && z > y" 3 1)
+# A single strict premise contributes one unit even when passed twice
+# to the projection helper with a zero second multiplier.
+check_gap("x < z" 1 0)
+check_gap("x < z" 2 1)
+file(REMOVE "${sample}")

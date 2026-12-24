@@ -1,0 +1,27 @@
+# Read the compiler's explicit source list for Ninja, the seed and bootstrap
+# tests. The self-hosted compiler reads the project directly for every stage.
+function(compiler_sources project result)
+  get_filename_component(dir "${project}" DIRECTORY)
+  file(READ "${project}" manifest)
+  string(REGEX MATCHALL "\"[a-z_]+\\.cl\"" members "${manifest}")
+  set(sources "")
+  foreach(member IN LISTS members)
+    string(REPLACE "\"" "" name "${member}")
+    list(APPEND sources "${dir}/${name}")
+  endforeach()
+  if(NOT sources)
+    message(FATAL_ERROR "Missing compiler source list in ${project}")
+  endif()
+  set("${result}" "${sources}" PARENT_SCOPE)
+endfunction()
+
+function(flat_compiler project result)
+  compiler_sources("${project}" parts)
+  set(contents "")
+  foreach(part IN LISTS parts)
+    file(READ "${part}" text)
+    string(APPEND contents "${text}\n")
+  endforeach()
+  set("${result}" "${contents}" PARENT_SCOPE)
+endfunction()
+

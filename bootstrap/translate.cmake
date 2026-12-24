@@ -1,0 +1,20 @@
+set(args emit-c "${INPUT}" main --require-contracts "${CONTRACTS}" --require-effects "${EFFECTS}")
+if(SNAPSHOT)
+  list(APPEND args --incremental "${SNAPSHOT}")
+endif()
+execute_process(COMMAND "${PRODUCER}" ${args}
+  RESULT_VARIABLE rc OUTPUT_FILE "${OUTPUT}.tmp")
+if(NOT rc STREQUAL "0")
+  file(REMOVE "${OUTPUT}.tmp")
+  message(FATAL_ERROR "${PRODUCER} failed with ${rc}")
+endif()
+# Preserve timestamps on identical output so Ninja can skip native work.
+if(EXISTS "${OUTPUT}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${OUTPUT}.tmp" "${OUTPUT}"
+    RESULT_VARIABLE different)
+  if(different STREQUAL "0")
+    file(REMOVE "${OUTPUT}.tmp")
+    return()
+  endif()
+endif()
+file(RENAME "${OUTPUT}.tmp" "${OUTPUT}")

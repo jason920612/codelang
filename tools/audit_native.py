@@ -1,0 +1,965 @@
+"""Check direct dependencies and explicit proof exemptions in handwritten C.
+
+The generated seed is compared byte-for-byte to clc output separately.
+This checker inspects C syntax, not object code or pointer aliasing.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORD = ROOT / "bootstrap/native.json"
+# C-only builds may reuse exactly this checked graph. A changed graph
+# requires the AST checker, even when the C file fingerprints match.
+AUDITED_GRAPH = "3045593fa1524c394016eff33b589714b96d272b2b5c8fba6ac9be0ee1d960fd"
+RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
+REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
+
+# System headers are opaque. Give the parser just their type names. The C
+# compiler independently type-checks the real headers when building.
+PRELUDE = """
+typedef long long int64_t;
+typedef int int32_t;
+typedef unsigned long long size_t;
+typedef int FILE;
+typedef int bool;
+typedef int va_list;
+typedef int wchar_t;
+typedef unsigned long DWORD;
+typedef void *HANDLE;
+typedef struct { DWORD cbData; unsigned char *pbData; } DATA_BLOB;
+"""
+
+
+def source(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def fingerprint(name):
+    return hashlib.sha256(source(name).encode()).hexdigest()
+
+
+def check_sources(files, cc):
+    text = RECORD.read_text(encoding="utf-8")
+    recorded = json.loads(text)
+    for name in files:
+        if recorded.get(name, {}).get("sha256") != fingerprint(name):
+            raise ValueError(f"{name}: native source differs from the reviewed dependency graph")
+    if hashlib.sha256(text.encode()).hexdigest() != AUDITED_GRAPH:
+        audit(cc, False)
+
+
+def syntax(cc, name, defines=()):
+    from pycparser import c_parser
+    text = source(name)
+    if name.startswith("src/") and name.endswith(".c"):
+        text = source("src/cl.h") + "\n" + text
+    if name == "bootstrap/local_cache.h":
+        text = "typedef long long V;\n" + text
+    if name == RUNTIME[0] and "CLC_LOCAL_CACHE" in defines:
+        # Exercise the included implementation under the same macros as
+        # its caller, including the Windows-only configuration on other hosts.
+        text, included = re.subn(r'(?m)^[ \t]*#\s*include\s*"local_cache\.h"[ \t]*$',
+                                 lambda _: source(RUNTIME[1]), text)
+        if included != 1:
+            raise ValueError("expected one local cache include in cl_runtime.h")
+    text = re.sub(r'(?m)^\s*#include[^\n]*', '', text)
+    result = subprocess.run([cc, "-E", "-P", "-std=c11", *("-D" + d for d in defines), "-x", "c", "-"],
+                            input=text.encode(), stdout=subprocess.PIPE, check=True)
+    return c_parser.CParser().parse(PRELUDE + result.stdout.decode().replace("\r", ""), filename=name)
+
+
+def refs(node):
+    """Names read in an expression, including calls, array subscripts and guards."""
+    from pycparser import c_ast as c
+    if node is None:
+        return set()
+    if isinstance(node, c.ID):
+        return {node.name}
+    if isinstance(node, c.StructRef):
+        return refs(node.name)
+    if isinstance(node, c.NamedInitializer):
+        return refs(node.expr)
+    if isinstance(node, c.Decl):
+        return refs(node.init) | refs(node.type)
+    return set().union(*(refs(child) for _, child in node.children()))
+
+
+TEXT_ACCESS = {"cl_intern", "cl_ptr", "z_len", "z_byte", "z_part"}
+# Public operations callable from raw procedures. Cross-checked against
+# both the C headers and the compiler's complete name-to-arity dispatch.
+BUILTINS = {"capture": 0, "finish": 0, "cacheCommit": 0, "cacheOpen": 1, "matchFile": 1,
+            "cacheGet": 3, "cachePut": 4, "nargs": 0, "arg": 1, "len": 1, "number": 1,
+            "read": 1, "quote": 1, "decode": 1, "put": 1, "num": 1, "warn": 1,
+            "warnNum": 1, "byte": 2, "part": 3, "failAt": 3}
+CACHE_STUBS = {"z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"}
+
+
+def check_dispatch(proc, expected, default):
+    """Prove every declared key and the complement, not just keys used by this seed."""
+    from prove_runtime import require
+    name, args, body = proc["proc"], proc["args"], proc["body"]
+    require(len(args) == 1 and not proc["uses"] and body, name + ": dispatch signature")
+
+    def keys(expr):
+        require(isinstance(expr, list) and len(expr) == 3, name + ": dispatch predicate")
+        op, left, right = expr
+        if op == "||":
+            yield from keys(left)
+            yield from keys(right)
+            return
+        if right == args[0]:
+            left, right = right, left
+        require(op == "==" and left == args[0] and isinstance(right, list) and len(right) == 2
+                and right[0] == "text" and isinstance(right[1], str), name + ": dispatch comparison")
+        yield right[1]
+
+    # cl_intern gives one handle per distinct text. An OR of equalities
+    # selects exactly its literal keys. Disjoint arms plus the final
+    # constant return cover every input without enumerating string IDs.
+    seen = set()
+    for s in body[:-1]:
+        require(len(s) == 5 and s[:2] == [args, "if"] and s[4] == [], name + ": dispatch arm")
+        for key in keys(s[2]):
+            require(key in expected and key not in seen, name + ": unexpected or repeated key " + key)
+            seen.add(key)
+            require(s[3] == [[[], "return", expected[key]]] and type(s[3][0][2]) is type(expected[key]),
+                    name + ": incorrect mapping for " + key)
+    require(seen == expected.keys() and body[-1] == [[], "return", default],
+            name + ": missing mapping or incorrect fallback")
+
+
+def check_dispatch_tables(procedures):
+    from prove_runtime import ARITH, require
+    by_name = {p["proc"]: p for p in procedures}
+    require(len(by_name) == len(procedures), "repeated compiler procedure")
+    operations = {op: ["text", fn] for fn, op in ARITH.items()}
+    require(len(operations) == len(ARITH), "duplicate native arithmetic operation")
+    for name, expected, default in (("builtin", BUILTINS, -1), ("mathOp", operations, ["text", ""])):
+        require(name in by_name, "missing compiler dispatch " + name)
+        proc = by_name[name]
+        check_dispatch(proc, expected, default)
+
+
+# A warm native build reuses this check only for the same concrete
+# accessors and the same effects (including all readers and writers).
+FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "stepFlow",
+                    "loadFrame", "nextRoot", "invoke", "checkPath")
+CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
+                       "collectChoices", "symbolic", "proveUnique", "recordChoice", "reuseProof",
+                       "verify", "reducedFormula")
+TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
+
+
+def graph_statements(body):
+    for stmt in body:
+        yield stmt
+        if stmt[1] in ("if", "while"):
+            for branch in stmt[3:]:
+                yield from graph_statements(branch)
+
+
+def check_frame_access(procedures):
+    """Bind each concrete access to its frame, parameter or local declaration."""
+    from prove_runtime import require
+
+    def at(table, index):
+        return ["at", table, index]
+
+    def call(name, *args):
+        return ["call", name, *args]
+
+    def arg(frame, index):
+        return call("argumentSlot", frame, index)
+
+    def scalar(table, index):
+        return call("frameSlot", "frame", at(table, index))
+
+    def data(frame):
+        return call("dataSlot", frame, at("arity", "f"), "f", "n", at("nodeCount", "f"))
+
+    # Collect all reads and writes including slices. Merely checking that
+    # the procedure called frameSlot somewhere would miss a swapped slot.
+    def accesses(expr):
+        if isinstance(expr, list):
+            if expr[0] in ("at", "slice") and expr[1] in ("env", "flowMemory"):
+                yield expr
+            for child in expr[1:]:
+                yield from accesses(child)
+
+    def blocks(body):
+        yield body
+        for stmt in body:
+            if stmt[1] in ("if", "while"):
+                for branch in stmt[3:]:
+                    yield from blocks(branch)
+
+    def env(pos):
+        return at("env", pos)
+
+    prefix = ["slice", "env", arg("frame", 0), 8]
+    positions = {
+        "sampleCell": [env(arg(64, at("slot", "e")))],
+        "confirmEntry": [env(arg(64, "j")), env(arg(64, "j")), env(arg(64, "param"))],
+        "runPure": [env(arg(0, "j"))] * 3,
+        "applyValue": [env(scalar("slot", "e")), prefix, env(arg("frame", at("slot", "e")))],
+        "stepFlow": [prefix, env(scalar("varSlot", "i")), prefix,
+                     env(arg("frame", at("slot", "l"))), env(scalar("slot", "l"))],
+        "loadFrame": [env(arg("frame", "j"))],
+        "nextRoot": [env(data("frame"))],
+        "invoke": [env(arg("frame", "j"))],
+    }
+    bodies = {p["proc"]: p["body"] for p in procedures}
+    require((positions.keys() | {"checkPath"}) == set(FRAME_PROCEDURES), "incomplete frame audit list")
+    require(set(FRAME_PROCEDURES) <= bodies.keys(), "missing frame procedure")
+    for name, expected in positions.items():
+        actual = [a for stmt in graph_statements(bodies[name])
+                  for field in (stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:])
+                  for a in accesses(field) if a[1] == "env"]
+        require(actual == expected, f"{name}: incorrect frame or slot")
+    copy = ["set", env(arg("frame", "j")), at("evalValue", at("child", call("childEdge", "e", "j")))]
+    require(copy in [s[1:] for s in graph_statements(bodies["invoke"])], "wrong argument source")
+    assignment = ["set", env(data(0)), call("symbolic", at("nodeExpr", "n"), 0)]
+    require(assignment in [s[1:] for s in graph_statements(bodies["checkPath"])], "wrong proof slot")
+
+    # A valid numeric index can still select the wrong owner. Check both
+    # sides of the local/borrowed choice and each change of active frame.
+    def values(name, variable):
+        return [s[3] for s in graph_statements(bodies[name]) if s[1] in ("var", "set") and s[2] == variable]
+
+    def width(owner):
+        return call("logicalWidth", prefix, at("lengthSlot", owner),
+                    ["!=", at("lengthName", owner), 0], at("extent", owner))
+
+    require(values("invoke", "frame") == [
+        0, call("pushFrame", "frame"),
+        call("leaveCall", ["slice", "callParent", "f", 1], ["slice", "returnPoint", "f", 1],
+             ["slice", "evalValue", "savedNode", 1], at("evalValue", "e"), "frame")],
+        "unexpected frame transition")
+    require(values("runPure", "base") == [524288, call("entryEnd", "base", "width"), env(arg(0, "j"))],
+            "incorrect entry cursor")
+    require(values("stepFlow", "width") == [width("i")], "incorrect initialization width")
+    for name, node in (("applyValue", "e"), ("stepFlow", "l")):
+        base = ["?:", ["<", "owner", 8192], at("memOffset", "owner"), env(arg("frame", at("slot", node)))]
+        require(values(name, "owner") == [at("target", node)] and values(name, "base") == [base]
+                and values(name, "available") == [width("owner")], f"{name}: wrong array owner or length")
+
+    # Each address must be consumed immediately. A sentinel may never
+    # reach the store. EntryCell proves a nonnegative address directly.
+    entry = call("entryCell", "base", "width", "idx")
+    element = call("elementAt", "owner", "frame", "base", "available", "idx")
+    local = call("cellAddress", "frame", at("memOffset", "i"), "width", "j")
+    expected = {"runPure": [entry, entry], "applyValue": [element], "stepFlow": [local, element]}
+    seen = {}
+    for name, body in bodies.items():
+        for block in blocks(body):
+            for i, stmt in enumerate(block):
+                for field in (stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:]):
+                    for a in accesses(field):
+                        if a[1] != "flowMemory":
+                            continue
+                        require(a[0] == "at" and i > 0, f"{name}: unchecked memory access")
+                        prior = block[i-1]
+                        if name == "runPure" and prior[1:] == ["do", call("put", ["text", " "])]:
+                            require(i >= 2, "missing entry output address")
+                            prior = block[i-2]
+                        elif name != "runPure":
+                            require(i >= 2 and prior[1:3] == ["if", ["<", a[2], 0]] and
+                                    [s[1:] for s in prior[3]] == [["do", call("error", ["text", "index-range"])]] and
+                                    not prior[4], f"{name}: missing address rejection")
+                            prior = block[i-2]
+                        require(prior[1:3] == ["var", a[2]], f"{name}: address was replaced")
+                        seen.setdefault(name, []).append(prior[3])
+    require(seen == expected, "unexpected memory address calculation")
+
+
+def check_contract_import(procedures):
+    """Check the proof source, entry state and operands at the unverified call sites."""
+    from prove_runtime import require
+    bodies = {p["proc"]: p["body"] for p in procedures}
+    require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
+
+    def call(name, *args):
+        return ["call", name, *args]
+
+    def at(name, index):
+        return ["at", name, index]
+
+    def strip(body):
+        return [s[1:] for s in body]
+
+    def conjunction(stmt, children):
+        return (stmt[:2] == ["if", ["==", "k", ["text", "&&"]]] and
+                strip(stmt[2]) == children and not stmt[3])
+
+    def skip_if(condition):
+        return ["if", condition, [[[], "return", 0]], []]
+
+    def skip_other_operators(first, *rest):
+        condition = ["!=", "k", ["text", first]]
+        for op in rest:
+            condition = ["&&", condition, ["!=", "k", ["text", op]]]
+        return skip_if(condition)
+
+    # Resolve the evidence against the callee, never the caller. Import
+    # bounds after the precondition and before any visible array writes.
+    body = strip(bodies["symbolicCall"])
+    # A correct result equation is useless if its input slot was filled
+    # from a different argument, or from the fresh frame itself.
+    child = at("child", ["+", ["*", "e", 8], "j"])
+    dest = ["+", "base", "j"]
+    param = ["+", ["*", "s", 8], "j"]
+    require(body[2:5] == [["var", "base", at("nextFrame", 0)],
+                          ["set", at("nextFrame", 0), ["+", "base", 8]], ["var", "j", 0]]
+            and body[5][:2] == ["while", ["<", "j", at("arity", "f")]], "wrong symbolic frame")
+    binding, advance = strip(body[5][2])
+    require(advance == ["set", "j", ["+", "j", 1]] and
+            binding[:2] == ["if", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])] and
+            strip(binding[2]) == [
+                ["set", at("env", dest), call("symbolicView", child, "frame")],
+                ["set", at("viewStart", dest), call("bindStart", child, "frame")]],
+            "incorrect symbolic view argument")
+    value, guard, assign = strip(binding[3])
+    require(value == ["var", "v", call("symbolic", child, "frame")] and
+            guard[:2] == ["if", ["!", call("inRange", "v", at("lower", param), at("upper", param))]]
+            and strip(guard[2]) == [["do", call("issue", at("loc", "e"), ["text", "argument-range"],
+                                                  at("fnName", "f"))]] and not guard[3] and
+            assign == ["set", at("env", dest), "v"], "incorrect symbolic scalar argument")
+    trusted = ["var", "eq", call("callEvidence", at("exempt", "f"), at("solution", "f"))]
+    pre = at("pre", "s")
+    require(len(body) == 17 and body[:2] == [["var", "f", at("target", "e")], ["var", "s", at("spec", "f")]] and
+            body[6:9] == [["do", call("proveLoans", "e", "s", "base")],
+                          ["var", "callerWidth", at("activeWidth", 0)],
+                          ["set", at("activeWidth", 0), at("wide", "s")]] and
+            body[-8][:2] == ["if", ["&&", pre, ["!", at("lo", call("symbolic", pre, "base"))]]] and
+            strip(body[-8][2]) == [["do", call("issue", at("loc", "e"), ["text", "precondition"],
+                                                at("contract", "f"))]] and not body[-8][3] and
+            body[-7:-5] == [["var", "out", 0], trusted] and body[-5][:2] == ["if", [">", "eq", 0]] and
+            body[-4:] == [["do", call("applyUpdate", "e", "s", "base")],
+                          ["set", at("activeWidth", 0), "callerWidth"],
+                          ["set", at("nextFrame", 0), "base"],
+                          ["return", call("checked", "out", at("loc", "e"))]], "invalid evidence source")
+    direct, fallback = map(strip, body[-5][2:])
+    require(direct == [["set", "out", call("symbolic", "eq", "base")],
+                       ["do", call("narrow", ["slice", "lo", "out", 1], ["slice", "hi", "out", 1],
+                                   at("outLo", "s"), at("outHi", "s"))]] and
+            fallback[0] == ["set", at("corner", 0), 0] and
+            len(fallback) == 3 and fallback[1] == ["set", "out", call("arbitrary", at("outLo", "s"),
+                                                                      at("outHi", "s"))] and
+            fallback[2][:2] == ["if", ["==", "eq", 0]] and not fallback[2][3] and
+            strip(fallback[2][2]) == [
+                ["var", "resultSlot", call("retSlot", at("arity", "f"), at("nodeCount", "f"))],
+                ["set", at("env", ["+", "base", "resultSlot"]), "out"],
+                ["do", call("importBounds", at("post", "s"), "base", "resultSlot")],
+                ["do", call("refine", "out", at("loc", "e"))]], "unproved callee postcondition")
+
+    def operands(first, second):
+        offset = ["*", "e", 8]
+        return [["var", "k", at("op", "e")], ["var", first, at("child", offset)],
+                ["var", second, at("child", ["+", offset, 1])]]
+
+    predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
+    bounds = strip(bodies["importBounds"])
+    require(len(bounds) == 25 and bounds[:3] == operands("x", "y") and conjunction(bounds[3], [
+        ["do", call("importBounds", "x", "frame", "resultSlot")],
+        ["return", call("importBounds", "y", "frame", "resultSlot")]]),
+        "conditional result imported as unconditional")
+    rows = ["orderCount", "orderLeft", "orderRight", "orderDir"]
+    def result_operand(node, other):
+        return ["&&", ["&&", ["==", at("op", node), ["text", "id"]],
+                        ["==", at("slot", node), "resultSlot"]],
+                ["!", call("mentions", other, "resultSlot")]]
+
+    full = [">=", at("facts", 0), 32]
+    require(bounds[5:14] == [
+                skip_other_operators("<", "<=", ">", ">=", "=="),
+                ["var", "left", result_operand("x", "y")],
+                ["var", "right", result_operand("y", "x")],
+                skip_if(["||", ["&&", ["!", "left"], ["!", "right"]],
+                         ["&&", full, [">=", at("orderCount", 1), 32]]]),
+                ["var", "bound", call("contractOrder", predicate)], skip_if(["==", "bound", 3]),
+                ["var", "a", call("symbolic", "x", "frame")],
+                ["var", "b", call("symbolic", "y", "frame")], ["var", "at", at("loc", "e")]] and
+            bounds[14][:2] == ["if", ["<", at("orderCount", 1), 32]] and
+            strip(bounds[14][2]) == [["do", call("addOrder", *rows, "a", "b", "bound", 1)]]
+            and not bounds[14][3], "incorrect contract order or operands")
+    # For integers a <= b is equivalent to a-b-1 < 0. Only the affine
+    # difference is shifted, never the endpoints of the original edge.
+    shift = bounds[19]
+    require(bounds[15:19] == [
+                skip_if(["||", ["||", at("opaque", "a"), at("opaque", "b")], full]),
+                ["var", "v", call("add", "a", "b", -1, "at")],
+                skip_if(["||", at("opaque", "v"), full]),
+                ["var", "side", call("sign", "bound")]] and
+            shift[:2] == ["if", ["||", ["==", "bound", -2], ["==", "bound", 2]]] and
+            strip(shift[2]) == [["set", "v", call("add", "v", call("constVal", "side"), 1, "at")]]
+            and not shift[3] and bounds[20:] == [
+                skip_if(at("opaque", "v")), ["var", "j", ["+", at("facts", 0), 1]],
+                ["do", call("recordChoice", "j", "e", "side", "side", 2)],
+                ["set", at("facts", 0), call("copyVal", "v", "j")], ["return", 0]],
+            "incorrect affine contract difference or inclusive shift")
+
+    # The graph already validates exact dependencies. Drop only that
+    # annotation while comparing nested control flow and operand order.
+    def operations(block):
+        return [[s[1], s[2], *(operations(b) for b in s[3:])] if s[1] in ("if", "while") else s[1:]
+                for s in block]
+
+    def stop(condition, result=0):
+        return ["if", condition, [["return", result]], []]
+
+    def advance(name):
+        return ["set", name, ["+", name, 1]]
+
+    # All leaves must be checked before the result can be published.
+    # Reject an overlong list in its entirety, including its prefix.
+    def row(slot):
+        return at("identity", at("env", ["+", "frame", slot]))
+
+    def wrong_op(arm, op):
+        return ["!=", at("op", arm), ["text", op]]
+
+    left, right = at("slot", "l"), at("slot", "r")
+    scratch = "pendingArms"
+    expand = [stop([">=", "amount", 8]), ["set", at(scratch, "pos"), "l"],
+              ["set", at(scratch, "amount"), "r"], advance("amount")]
+    leaf = [stop(["||", ["||", wrong_op("arm", "=="), wrong_op("l", "id")], wrong_op("r", "id")]),
+            stop(["||", [">", left, 39], [">", right, 39]]),
+            ["if", ["<", "resultSlot", 0], [["set", "resultSlot", call("max", left, right)]], []],
+            ["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
+            stop(["<", "parameterId", 0]), ["var", "inputId", "parameterId"],
+            ["if", [">=", "frame", 0], [["set", "inputId", row("parameterId")], stop(["<", "inputId", 33])], []],
+            ["set", at(scratch, "pos"), "inputId"], advance("pos")]
+    arm = ["*", "arm", 8]
+    scan = [["var", "arm", at(scratch, "pos")], ["var", "l", at("child", arm)],
+            ["var", "r", at("child", ["+", arm, 1])],
+            ["if", ["==", at("op", "arm"), ["text", "||"]], expand, leaf]]
+    target = at("choiceTarget", 0)
+    require(operations(bodies["collectChoices"]) == [
+        ["set", at(scratch, 0), "x"], ["set", at(scratch, 1), "y"], ["var", "amount", 2], ["var", "pos", 0],
+        ["while", ["<", "pos", "amount"], scan],
+        ["if", [">=", "frame", 0], [["set", target, row("resultSlot")]], []], ["return", "amount"]],
+        "misbound contract alternatives")
+
+    # A structural extremum proof may use only unconditional comparisons
+    # from this specification. Track one complete list, including the last
+    # candidate, and clear all earlier bounds before reading a new contract.
+    def opcode(node, value):
+        return ["==", at("op", node), ["text", value]]
+
+    total = at("extremeCount", 0)
+    sides = "resultSides"
+    slot_a, slot_b = at("slot", "a"), at("slot", "b")
+    direct_bound = ["&&", ["&&", ["||", opcode("e", "<="), opcode("e", ">=")],
+                            opcode("a", "id")], opcode("b", "id")]
+    terminal = [
+        ["if", ["&&", opcode("e", "||"), ["!", total]],
+         [["set", total, call("collectChoices", "a", "b", -1, "r")]], []],
+        ["if", direct_bound, [
+            ["var", "position", call("choiceInput", slot_a, slot_b, "r")],
+            ["if", [">=", "position", 0],
+             [["do", call("resultBound", slot_a, slot_b, "r", opcode("e", ">="), sides, "position")]], []]], []],
+        stop(wrong_op("e", "=="))]
+    reduction = operations(bodies["reducedFormula"])
+    require(reduction[:2] == operands("a", "b")[1:] and reduction[2][:2] == ["if", opcode("e", "&&")]
+            and reduction[2][3] == terminal and reduction[2][2][3][3] == [
+                ["var", "left", call("reducedFormula", "a", "s", "r")],
+                stop([">", "left", 0], "left"),
+                ["return", call("conjoined", "left", call("reducedFormula", "b", "s", "r"))]],
+            "conditional or incomplete extremum premise")
+    check = operations(bodies["verify"])[1][2]
+    solution = at("solution", "f")
+    result = call("retSlot", at("arity", "f"), at("nodeCount", "f"))
+    current = at(scratch, "j")
+    require(check[2] == ["var", "s", at("spec", "f")] and check[3][:2] == ["if", at("exempt", "f")]
+            and check[3][3] == [
+                ["set", total, 0], ["var", "j", 0],
+                ["while", ["<", "j", 8], [["set", at(sides, "j"), 0], advance("j")]],
+                ["set", solution, call("reducedFormula", at("post", "s"), "s", result)],
+                ["if", ["&&", ["!", solution], total], [
+                    ["set", "j", 0],
+                    ["while", ["<", "j", 8], [
+                        ["set", current, ["?:", ["<", "j", total], at(sides, current), 0]], advance("j")]],
+                    ["set", solution, call("commonExtreme", scratch, total)]], []]]
+            and check[4] == ["if", at("incremental", 0), [["do", call("reuseProof", "f", "s")]],
+                             [["do", call("verifyOne", "f", "s")]]], "stale or incomplete extremum evidence")
+
+    def group(tag):
+        return ["slice", "choiceRows", call("groupOffset", tag), 8]
+
+    groups = at("choiceGroups", 0)
+    tags = [["slice", field, "output", 1] for field in ("formA", "formB")]
+    pair = [["do", call("recordOperands", *tags, "output", at(scratch, 0), at(scratch, 1))]]
+    many = [stop([">=", groups, 32]), ["var", "groupId", ["+", groups, 1]],
+            ["var", "published", call("storeChoices", scratch, group("groupId"), *tags, "groupId", "amount")],
+            ["set", groups, "published"]]
+    label = ["text", "choice"]
+    disjunction = ["==", "k", ["text", "||"]]
+    require(operations(bodies["importBounds"])[4] == ["if", disjunction, [
+        ["var", "output", at("env", ["+", "frame", "resultSlot"])], stop(at("formKind", "output")),
+        ["var", "amount", call("collectChoices", "x", "y", "frame", "resultSlot")], stop(["!", "amount"]),
+        ["if", ["==", "amount", 2], pair, many], ["set", at("formKind", "output"), label], ["return", 0]], []],
+        "wrong result slot or incomplete choice")
+    require(operations(bodies["checkPath"])[6] == ["set", groups, 0], "stale candidate table")
+
+    def header(current, count):
+        return [["var", "tag", at("formA", current)], ["var", "payload", at("formB", current)],
+                ["var", count, call("choiceCount", "tag", "payload")]]
+
+    def select(current, count, index):
+        return ["?:", ["==", count, 2], call("choiceRow", current, "tag", "payload", index),
+                call("groupRow", group("tag"), current, count, index)]
+
+    def contains(candidate):
+        return ["||", call("containsRow", ["slice", scratch, 0, 4], "amount", candidate),
+                call("containsRow", ["slice", scratch, 4, 4], ["-", "amount", 4], candidate)]
+
+    # The shortcut and uniqueness proof each need ALL candidates.
+    def covers(test, result):
+        check = [["var", "candidate", select("targetRow", "options", "covered")],
+                 ["set", "matched", test], advance("covered")]
+        return ["if", ["==", at("formKind", "targetRow"), label], [
+            *header("targetRow", "options"), ["var", "covered", 0], ["var", "matched", 1],
+            ["while", ["&&", ["<", "covered", "options"], "matched"], check], stop("matched", result)], []]
+
+    one = call("constVal", 1)
+    check = [["var", "targetRow", target], stop(contains("targetRow"), one), covers(contains("candidate"), one)]
+    offset = ["*", "e", 8]
+    query = call("collectChoices", at("child", offset), at("child", ["+", offset, 1]), "frame", -1)
+    require(operations(bodies["symbolic"])[7] == ["if", disjunction, [["var", "amount", query],
+            ["if", ["&&", "amount", [">=", target, 33]], check, []]], []], "incomplete membership proof")
+    unique = operations(bodies["proveUnique"])
+    opposed = call("opposingBound", "prior", call("knownOrder", "other", "candidate", 0))
+    require(unique[6][:2] == ["if", "accepts"] and unique[6][2][4:8] == [
+        ["var", "prior", call("knownOrder", "other", "actual", 0)],
+        stop(["||", ["==", "prior", 0], ["==", call("knownOrder", "other", "actual", 1), 0]]),
+        ["var", "targetRow", at("identity", "actual")], covers(opposed, 0)], "incomplete uniqueness proof")
+
+    def either(name):
+        return ["==", at("formKind", at("identity", name)), label]
+
+    reads = strip(bodies["compareReads"])
+    eq = ["||", ["==", "k", ["text", "=="]], ["==", "k", ["text", "!="]]]
+    undecided = ["==", call("orderAnswer", "predicate", call("knownOrder", "a", "b", 0)), 2]
+    require(len(reads) == 14 and reads[3] == ["var", "predicate", predicate] and
+            reads[9][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
+            and not reads[9][3] and reads[10] == ["var", "answer", call("compareValues", "a", "b",
+                                                                        "predicate", "at", "e")],
+            "incorrect choice trigger")
+    start, visit = strip(reads[9][2])
+    require(start == ["var", "pos", 0] and visit[:2] == ["while", ["<", "pos", 2]],
+            "incomplete choice traversal")
+    current, split, advance = strip(visit[2])
+    require(current == ["var", "current", at("identity", ["?:", "pos", "b", "a"])]
+            and advance == ["set", "pos", ["+", "pos", 1]]
+            and split[:2] == ["while", ["&&", ["==", at("formKind", "current"), label],
+                                        ["<", at("facts", 0), 32]]], "incorrect choice operand")
+    require(strip(split[2]) == [
+        ["var", "next", ["+", at("facts", 0), 1]], *header("current", "amount"),
+        ["do", call("recordChoice", "next", "e", 0, ["-", "amount", 1], 3)],
+        ["set", at("facts", 0), "next"],
+        ["var", "picked", select("current", "amount", at("direction", "next"))],
+        ["do", call("addOrder", *rows, "current", "picked", 0, 0)], ["set", at("formKind", "current"), 0],
+        ["set", "current", at("identity", "picked")]], "unproved choice or missing replay arm")
+    def issue_if(test, why):
+        return ["if", test, [["do", call("issue", at("loc", "e"), ["text", "proof-required"], ["text", why])]], []]
+
+    # A missing arm cannot be replayed as an opaque sign judgment.
+    chosen = at("direction", "j")
+    replay = [["var", "matches", call("sameChoice", at("choiceNode", "j"), "e", at("choiceKind", "j"),
+                                         "form", at("choiceStart", "j"), "first", at("choiceEnd", "j"), "last")],
+              issue_if(["||", ["||", ["!", "matches"], ["<", chosen, "first"]], [">", chosen, "last"]],
+                       "inconsistent proof replay")]
+    fresh = [["var", "started", call("startChoice", "direction", "choiceNode", "choiceStart", "choiceEnd",
+                                      "j", "e", "first", "last")],
+             issue_if(["!", "started"], "inconsistent sign range"), ["set", at("choiceKind", "j"), "form"]]
+    require(operations(bodies["recordChoice"]) == [
+        issue_if(["!", call("choiceRange", "form", "first", "last")], "invalid choice range"),
+        ["if", ["<=", "j", at("replay", 0)], replay, fresh], ["return", 0]], "incorrect choice replay")
+
+    # The proof key encodes the caller's body. Independently verify
+    # every direct imported interface before restoring any counters.
+    reuse = operations(bodies["reuseProof"])
+    require(len(reuse) == 16 and reuse[:14] == [
+        ["var", "name", at("fnName", "f")], ["do", call("capture")], ["do", call("showContract", "f", "s", 0)],
+        ["do", call("put", ["text", "}"])], ["var", "own", ["!=", call("cacheGet", 1, "name", 0), 0]],
+        ["do", call("cachePut", 1, "name", 0, ["text", "1"])], ["do", call("capture")],
+        ["do", call("showGraph", "f", "s")], ["var", "proof", call("cacheGet", 2, "name", 0)],
+        ["var", "d", ["?:", ["&&", "proof", "own"], at("uses", "s"), -1]],
+        ["while", [">", "d", 0], [["var", "binding", at("seen", "d")],
+            ["set", "d", call("nextImport", "d", at("edge", "d"), "binding", at("intentName", "binding"),
+                              at("interfaceMatch", "binding"))]]],
+        ["var", "packed", ["?:", "proof", call("number", "proof"), 0]],
+        ["var", "decision", call("restoreProof", ["slice", "paths", "f", 1], "steps", "proofHits",
+                                ["slice", "interfaceMatch", "s", 1], "own", "d", "packed")],
+        ["if", ["<", "decision", 0], [["do", call("error", ["text", "proof-budget"])]], []]]
+        and reuse[14][:2] == ["if", ["!", "decision"]] and not reuse[14][3]
+        and reuse[14][2][3:] == [
+            ["var", "before", at("steps", 0)], ["do", call("verifyOne", "f", "s")], ["do", call("capture")],
+            ["do", call("num", call("packProof", at("paths", "f"), "before", at("steps", 0)))],
+            ["set", "proof", call("finish")]]
+        and reuse[15] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
+
+    guard = strip(bodies["guardedFactor"])
+    require(len(guard) == 10 and guard[0] == skip_if(["!", "e"]) and
+            guard[1:4] == operands("a", "b") and conjunction(guard[4], [
+        ["return", ["||", call("guardedFactor", "a", "multiplier"),
+                    call("guardedFactor", "b", "multiplier")]]]) and
+            guard[5] == skip_other_operators("!=", "==", "<", ">", "<=", ">=") and guard[-4:] == [
+                ["var", "literalFirst", ["==", at("op", "a"), ["text", "num"]]],
+                ["var", "literal", ["?:", "literalFirst", "a", "b"]],
+                ["if", ["||", ["!=", at("op", "literal"), ["text", "num"]],
+                        ["!", call("identical", ["?:", "literalFirst", "b", "a"], "multiplier")]],
+                 [[[], "return", 0]], []],
+                ["return", call("guardExcludesZero", predicate, "literalFirst", at("val", "literal"))]],
+            "unproved factor or different array index")
+
+
+def check_trace_storage(procedures):
+    """Bind the checked one-cell operations to the correct tables and rows."""
+    from prove_runtime import require
+    bodies = {p["proc"]: p["body"] for p in procedures}
+    require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
+
+    def at(table, index=0):
+        return ["at", table, index]
+
+    def cell(table, index=0):
+        return ["slice", table, index, 1]
+
+    # Dependencies have already been checked by clc. Retain statement
+    # order, branch structure and exact operands for the independent audit.
+    def statements(body):
+        for _, kind, *args in body:
+            if kind in ("if", "while"):
+                args[1:] = [list(statements(branch)) for branch in args[1:]]
+            yield [kind, *args]
+
+    def block(name):
+        return list(statements(bodies[name]))
+
+    require(block("localGraph")[:4] == [
+        ["do", ["call", "startTrace", cell("traceName"), "traceSite", "tracePrinted",
+                at("traceRefs"), at("traceCalls")]],
+        ["var", "s", ["?:", ["<=", "f", at("pureCount")], at("spec", "f"), 0]],
+        ["do", ["call", "traceBindings", "f", "s"]],
+        ["do", ["call", "traceDictionary", "f", "name"]]],
+        "localGraph: missing reset or wrong definition")
+
+    def reserve(table, row, capacity, detail):
+        return [["var", row, ["call", "nextIndex", at(table), capacity + 1]],
+                ["if", ["!", row], [["do", ["call", "issue", *detail]]], []]]
+
+    require(block("traceDeclare") == reserve("traceName", "id", 8712,
+                                            ["at", ["text", "limit"], "name"]) + [
+        ["return", ["call", "publishBinding", cell("traceName"), cell("traceName", "id"),
+                    cell("traceKind", "id"), cell("traceLine", "id"), "id", "name", "k", "at"]]],
+        "traceDeclare: mismatched binding cells")
+
+    def append(table, capacity, label, key, operation):
+        return reserve(table, "rowId", capacity, [1, ["text", "limit"], ["text", label]]) + [
+            [operation, ["call", "appendTrace", cell(table), cell(table, "rowId"),
+                         key, "rowId", capacity]]]
+
+    mode = at("traceMode", "id")
+    require(block("traceRef") == [
+        ["if", ["||", ["<", "id", 1], [">", "id", at("traceName")]],
+         [["do", ["call", "issue", 1, ["text", "trace"], ["text", "invalid binding"]]]], []],
+        ["if", ["!", mode], append("traceRefs", 577, "references", "id", "do"), []],
+        ["set", mode, ["call", "mergeUse", mode, "mode"]], ["return", 0]],
+        "traceRef: incorrect reference or access mode")
+    decrement = ["set", "j", ["-", "j", 1]]
+    require(block("traceCall") == [
+        ["var", "j", at("traceCalls")],
+        ["while", "j", [["if", ["==", at("traceCalls", "j"), "name"], [["return", 0]], []],
+                        decrement]]] + append("traceCalls", 544, "callees", "name", "return"),
+        "traceCall: incorrect direct callee list")
+
+    # The release walk is unconditional, including filtered-out sites.
+    emit = block("traceEmit")
+    require(emit[0] == ["var", "current", ["call", "traceSiteId", "traceSite", "parent"]]
+            and emit[-5:] == [
+                ["set", "j", at("traceRefs")],
+                ["while", "j", [["set", at("traceMode", at("traceRefs", "j")), 0], decrement]],
+                ["set", at("traceRefs"), 0], ["set", at("traceCalls"), 0], ["return", "current"]]
+            and sum(s[1] == "return" for s in graph_statements(bodies["traceEmit"])) == 1,
+            "traceEmit: stale site state or invalid parent")
+
+
+def audit_compiler(clc):
+    project = ROOT / "compiler"
+    graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
+                                     "--require-contracts", project / "contracts.json",
+                                     "--require-effects", project / "effects.json"])
+    try:
+        procedures = json.loads(graph)["procedures"]
+        check_dispatch_tables(procedures)
+        check_frame_access(procedures)
+        check_contract_import(procedures)
+        check_trace_storage(procedures)
+    except (IndexError, KeyError, TypeError) as exc:
+        raise ValueError("unexpected compiler graph structure") from exc
+    print("Checked compiler dispatch, concrete frame accesses, contract imports and local graph storage.")
+
+
+def tree(node):
+    """Compare ASTs including declaration types and literals, ignoring coordinates."""
+    return (type(node).__name__, tuple(getattr(node, k) for k in node.attr_names),
+            tuple((k, tree(child)) for k, child in node.children()))
+
+
+def check_put(f):
+    # This unverified I/O wrapper's only direct table access must follow
+    # validation of the very same handle. No effect can intervene.
+    from pycparser import c_ast as c
+    from prove_runtime import call_args, identifier, require, text_signature, text_type
+    text_signature(f, "V", [("x", "V")])
+    body = f.body.block_items
+    require(body and len(body) == 2 and isinstance(body[0], c.Decl) and body[0].name == "s"
+            and not body[0].storage and text_type(body[0].type) == "const char *"
+            and isinstance(body[1], c.Return), "z_put body")
+    x, = call_args(body[0].init, "cl_ptr", 1)
+    s, size = call_args(body[1].expr, "cl_write", 2)
+    require(identifier(x, "x") and identifier(s, "s") and isinstance(size, c.Cast)
+            and text_type(size.to_type.type) == "size_t" and isinstance(size.expr, c.ArrayRef)
+            and identifier(size.expr.name, "cl_len") and identifier(size.expr.subscript, "x"),
+            "z_put must read the validated length")
+
+
+def check_builtin(f, seen):
+    from pycparser import c_ast as c
+    from prove_runtime import require, text_type
+    name = f.decl.name[2:]
+    sig = f.decl.type
+    require(name in BUILTINS and name not in seen and f.decl.storage == ["static"]
+            and not f.decl.funcspec and isinstance(sig, c.FuncDecl) and sig.args
+            and text_type(sig.type) == "V" and not f.param_decls, "builtin definition " + name)
+    params = sig.args.params
+    if BUILTINS[name]:
+        require(len(params) == BUILTINS[name] and all(isinstance(p, c.Decl)
+                and text_type(p.type) == "V" for p in params), "builtin parameters " + name)
+    else:
+        require(len(params) == 1 and isinstance(params[0], c.Typename)
+                and text_type(params[0].type) == "void", "builtin void prototype " + name)
+    seen.add(name)
+
+
+def check_disabled_cache(f):
+    """The no-store build may discard arguments but can never claim a hit."""
+    from pycparser import c_ast as c
+    from prove_runtime import decimal, identifier, require, text_type
+    params = [p.name for p in f.decl.type.args.params if isinstance(p, c.Decl)]
+    body = f.body.block_items
+    require(body and len(body) == len(params) + 1 and isinstance(body[-1], c.Return)
+            and decimal(body[-1].expr) == 0, "disabled cache must return zero")
+    for arg, stmt in zip(params, body):
+        require(isinstance(stmt, c.Cast) and text_type(stmt.to_type.type) == "void"
+                and identifier(stmt.expr, arg), "side effect in disabled cache")
+
+
+def cache_functions(ast):
+    from pycparser import c_ast as c
+    return {f.decl.name: tree(f) for f in ast.ext
+            if isinstance(f, c.FuncDef) and f.decl.name in CACHE_STUBS}
+
+
+def runtime_variant(ast, mode=None, expected=None, cache=None):
+    """Check ownership separately from the common proof over the default AST."""
+    from pycparser import c_ast as c
+    from prove_runtime import ARG_STORAGE, PROVEN, TEXT_STORAGE, require, runtime_layout, text_type
+
+    class ReadOnlyCasts(c.NodeVisitor):
+        # The two headers use pointer casts only to view bytes. Reject
+        # casting away const even when the source is a local alias. Calls
+        # through external interfaces still require a non-mutation premise.
+        def visit_Cast(self, node):
+            dest = node.to_type.type
+            if isinstance(dest, c.PtrDecl):
+                require(isinstance(dest.type, c.TypeDecl) and dest.type.quals == ["const"]
+                        and text_type(dest) in ("const char *", "const unsigned char *"),
+                        "runtime cast to a writable pointer")
+            self.generic_visit(node)
+
+    ReadOnlyCasts().visit(ast)
+    limits = runtime_layout(ast, mode)
+    protected = PROVEN | TEXT_ACCESS | {"cl_stop", "z_put"}
+    functions, assumptions, builtins = {}, [], set()
+    for node in ast.ext:
+        if isinstance(node, c.Decl):
+            require(node.name not in protected and not (node.name or "").startswith("z_"),
+                    "unexpected native redeclaration")
+        if isinstance(node, c.StaticAssert) or (isinstance(node, c.Typedef) and node.name == "V"):
+            assumptions.append(tree(node))
+        if isinstance(node, c.FuncDef):
+            name = node.decl.name
+            if name.startswith("z_"):
+                check_builtin(node, builtins)
+            if name in CACHE_STUBS and cache is None:
+                check_disabled_cache(node)
+            if name in protected:
+                require(name not in functions, name + " duplicate definition")
+                functions[name] = tree(node)
+            if name in TEXT_ACCESS:
+                continue  # Each is checked by prove() on the identical default AST.
+            if name == "z_put":
+                check_put(node)
+                continue
+        if not (isinstance(node, c.FuncDef) and node.decl.name in ("z_nargs", "z_arg", "z_failAt")):
+            require(not ARG_STORAGE.intersection(refs(node)), "unexpected argument vector access")
+        # Reject even taking the address of storage, including in a global
+        # initializer. Inspect all references before subtracting local names.
+        require(not TEXT_STORAGE.intersection(refs(node)), "unexpected direct text table access")
+    require(builtins == BUILTINS.keys(), "missing runtime builtin")
+    if cache is not None:
+        require(cache.keys() == CACHE_STUBS and cache_functions(ast) == cache,
+                "enabled cache differs from reviewed implementation")
+    require(functions.keys() == protected, "missing native definition")
+    result = (functions, limits, assumptions)
+    if expected is not None:
+        require(result == expected, "runtime variant changes a verified definition or capacity")
+    return result
+
+
+def check_runtime_variants(cc, ast):
+    default = runtime_variant(ast)
+    cache = cache_functions(syntax(cc, RUNTIME[1]))
+    for mode in (None, "CL_PART", "CL_OWNER"):
+        flags = (mode,) if mode else ()
+        if mode:
+            runtime_variant(syntax(cc, RUNTIME[0], flags), mode, default)
+        with_cache = syntax(cc, RUNTIME[0], (*flags, "_WIN32", "CLC_LOCAL_CACHE"))
+        runtime_variant(with_cache, mode, default, cache)
+
+
+def operation(node, locals_, generator):
+    from pycparser import c_ast as c
+    if node is None:
+        return []
+    part = lambda n: operation(n, locals_, generator)
+    inputs = lambda n: sorted(refs(n))
+    if isinstance(node, c.Compound):
+        return [part(st) for st in node.block_items or ()]
+    if isinstance(node, c.DeclList):
+        return [part(st) for st in node.decls]
+    if isinstance(node, c.Decl):
+        locals_.add(node.name)
+        return ["var", node.name, inputs(node)]
+    if isinstance(node, c.Assignment):
+        reads = refs(node.rvalue)
+        if node.op != "=" or not isinstance(node.lvalue, c.ID):
+            reads |= refs(node.lvalue)
+        return [node.op, generator.visit(node.lvalue), sorted(reads)]
+    if isinstance(node, c.If):
+        return ["if", inputs(node.cond), part(node.iftrue), part(node.iffalse)]
+    if isinstance(node, c.For):
+        return ["for", part(node.init), inputs(node.cond), part(node.next), part(node.stmt)]
+    if isinstance(node, (c.While, c.DoWhile, c.Switch)):
+        return [node.__class__.__name__, inputs(node.cond), part(node.stmt)]
+    if isinstance(node, (c.Case, c.Default)):
+        return ["case", inputs(getattr(node, "expr", None)), [part(st) for st in node.stmts]]
+    if isinstance(node, c.Return):
+        return ["return", inputs(node.expr)]
+    if isinstance(node, c.Cast):
+        return ["cast", inputs(node.expr)]
+    if isinstance(node, c.UnaryOp):
+        return [node.op, generator.visit(node.expr), inputs(node.expr)]
+    if isinstance(node, c.FuncCall):
+        return ["call", generator.visit(node.name), inputs(node.args)]
+    if isinstance(node, (c.Break, c.Continue, c.EmptyStatement)):
+        return [node.__class__.__name__]
+    raise ValueError(f"unhandled C statement {type(node).__name__} at {node.coord}")
+
+
+def inspect(cc, name, approved):
+    from pycparser import c_ast as c, c_generator
+    from prove_runtime import ARG_STORAGE, PROVEN, TEXT_ASSUMPTIONS, TEXT_STORAGE, check_macros, prove
+    generator = c_generator.CGenerator()
+    declarations = {}
+    ast = syntax(cc, name)
+    if name == RUNTIME[0]:
+        check_macros(source(name))
+        prove(ast)
+        check_runtime_variants(cc, ast)
+    elif name == RUNTIME[1] and (TEXT_STORAGE | ARG_STORAGE).intersection(refs(ast)):
+        raise ValueError("unexpected direct text table access in local_cache.h")
+    for n in ast.ext:
+        if isinstance(n, c.FuncDef):
+            symbol = n.decl.name
+            if symbol == "same" and name != "src/cl.h":
+                continue
+            args = n.decl.type.args
+            params = [x.name for x in args.params if isinstance(x, c.Decl)] if args else []
+            local = set(params)
+            block = operation(n.body, local, generator)
+            if name == RUNTIME[0] and symbol in PROVEN:
+                status = dict(proof=symbol)
+                if symbol in TEXT_ASSUMPTIONS:
+                    status["assumes"] = TEXT_ASSUMPTIONS[symbol]
+            elif name == RUNTIME[0] and symbol in CACHE_STUBS:
+                status = dict(proof=symbol, assumes=["local cache disabled"])
+            elif approved.get(symbol, {}).get("unverified") is True:
+                status = dict(unverified=True)
+            else:
+                # A new function cannot acquire an exemption just by being
+                # listed in the generated preview.
+                status = dict(proof_required=True)
+            declarations[symbol] = dict(**status, args=params, uses=sorted(refs(n.body) - local), body=block)
+        elif isinstance(n, c.Decl) and n.name and not isinstance(n.type, c.FuncDecl) and "extern" not in n.storage:
+            declarations[n.name] = dict(storage=True, uses=sorted(refs(n)))
+    return dict(sha256=fingerprint(name), declarations=declarations)
+
+
+def render(graph):
+    # One line per declaration for readable review diffs.
+    compact = lambda v: json.dumps(v, separators=(",", ":"))
+    blocks = []
+    for file, info in graph.items():
+        lines = [f'    {compact(k)}:{compact(v)}' for k, v in info["declarations"].items()]
+        blocks.append(f'  "{file}":{{"sha256":"{info["sha256"]}","declarations":{{\n'
+                      + ",\n".join(lines) + "\n  }}")
+    return "{\n" + ",\n".join(blocks) + "\n}\n"
+
+
+def audit(cc, preview):
+    expected = json.loads(RECORD.read_text(encoding="utf-8"))
+    graph = {name: inspect(cc, name, expected.get(name, {}).get("declarations", {}))
+             for name in RUNTIME + REFERENCE}
+    if preview:
+        sys.stdout.write(render(graph))
+        return
+    for file, info in graph.items():
+        for name, record in info["declarations"].items():
+            if record.get("proof_required"):
+                raise ValueError(f"{file}: {name} requires a proof or explicit unverified declaration")
+    if expected != graph:
+        for file in sorted(set(expected) | set(graph)):
+            left, right = [x.get(file, {}).get("declarations", {}) for x in (expected, graph)]
+            changed = [k for k in set(left) | set(right) if left.get(k) != right.get(k)]
+            if changed:
+                raise ValueError(f"{file}: native declaration mismatch: {', '.join(sorted(changed))}")
+        raise ValueError("native implementation changed, review source and dependency graph together")
+    for files, label in ((RUNTIME, "runtime"), (REFERENCE, "reference")):
+        count = sum(d.get("unverified", False) for f in files for d in graph[f]["declarations"].values())
+        proofs = sum("proof" in d for f in files for d in graph[f]["declarations"].values())
+        print(f"{label}: {proofs} checked guards, {count} explicit C exemptions, dependencies checked")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cc", default="gcc")
+    parser.add_argument("--compiler", help="validate the compiler project's builtin and operator tables")
+    parser.add_argument("--preview", action="store_true", help="print a candidate graph for review")
+    args = parser.parse_args()
+    try:
+        if args.compiler:
+            audit_compiler(args.compiler)
+        else:
+            audit(args.cc, args.preview)
+    except (ValueError, OSError, ImportError) as e:
+        sys.exit(str(e))
+

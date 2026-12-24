@@ -1,0 +1,308 @@
+// Given the previously established multiple, compare the next two
+// coefficients without ever forming a product. Zero means no nonzero
+// coordinate yet. M+1 is outside the set of possible exact quotients.
+intent RatioStep<i64>(prior: -18014398509481984..18014398509481984,
+                      fact: -18014398509481984..18014398509481984,
+                      wanted: -18014398509481984..18014398509481984)
+    -> -18014398509481984..18014398509481985 {
+    uses [];
+    ensures result == (wanted == 0 ? (fact == 0 ? prior : 18014398509481985) :
+        fact != 0 && fact % wanted == 0 && (prior == 0 || prior == fact / wanted)
+        ? fact / wanted : 18014398509481985);
+}
+proc ratioStep implements RatioStep {
+    [wanted] if (wanted == 0) { [fact,prior] return fact == 0 ? prior : 18014398509481985; }
+    [fact,wanted] if (fact == 0 || fact % wanted != 0) { [] return 18014398509481985; }
+    [fact,wanted] var quotient: -18014398509481984..18014398509481984 = fact / wanted;
+    [prior,quotient] if (prior != 0 && quotient != prior) { [] return 18014398509481985; }
+    [quotient] return quotient;
+}
+
+// Only + and * permit reordering a pair of symbolic operands. Numeric
+// token handles depend on parse order, so use the single operator byte.
+intent Exchangeable(head: 0..255) -> 0..1 {
+    uses [];
+    ensures result == (head == 43 || head == 42 ? 1 : 0);
+}
+fn exchangeable implements Exchangeable {
+    return [head] = head >= 42 && head <= 43 ? 1 : 0;
+}
+
+// Equality can shed a shared operand only for injective operations.
+// In subtraction the shared operand has to stay on the same side.
+intent Cancellation(head: 0..255, nonzero: 0..1) -> 0..2 {
+    uses [Exchangeable];
+    ensures result == (head == 45 ? 1 : head == 43 || head == 42 && nonzero == 1 ? 2 : 0);
+}
+proc cancellation implements Cancellation {
+    [head] if (head == 45) { [] return 1; }
+    [head,nonzero] if (head == 42 && nonzero == 0) { [] return 0; }
+    [exchangeable,head] return exchangeable(head) * 2;
+}
+
+// Literal or declared factor bounds are fixed across all call sites.
+// A guard is usable only when it applies to the very same parameter.
+intent ExcludesZero<i64>(left: -9223372036854775808..9223372036854775807,
+                         right: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (left <= 0 && right >= 0 ? 0 : 1);
+}
+fn excludesZero implements ExcludesZero {
+    return [left,right] = left > 0 || right < 0 ? 1 : 0;
+}
+
+// A mandatory comparison excludes zero exactly when substituting zero
+// for the factor falsifies it. Compare directly, even at signed extrema.
+intent GuardExcludesZero<i64>(predicate: 1..6 @Predicate, literalFirst: 0..1,
+                             threshold: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [CompareEndpoints,Relation];
+    ensures result == (predicate == 2 ? (threshold != 0 ? 1 : 0) :
+        predicate == 5 ? (threshold == 0 ? 1 : 0) :
+        literalFirst == 1 ?
+            (predicate == 1 && threshold >= 0 || predicate == 3 && threshold > 0 ||
+             predicate == 4 && threshold <= 0 || predicate == 6 && threshold < 0 ? 1 : 0) :
+            (predicate == 1 && threshold <= 0 || predicate == 3 && threshold < 0 ||
+             predicate == 4 && threshold >= 0 || predicate == 6 && threshold > 0 ? 1 : 0));
+}
+proc guardExcludesZero implements GuardExcludesZero {
+    [literalFirst,orderSign,threshold] var side: -1..1 =
+        literalFirst == 1 ? orderSign(threshold,0) : orderSign(0,threshold);
+    [relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;
+}
+
+// A negative answer proves uniqueness but supplies no expression to a
+// caller. Only positive indices name a term in the contract. The two
+// sides of && must both hold, so either one may determine the result.
+intent Conjoined(left: -1..32767, right: -1..32767) -> -1..32767 {
+    uses [];
+    ensures result == (left > 0 ? left : right > 0 ? right : left == -1 || right == -1 ? -1 : 0);
+}
+proc conjoined implements Conjoined {
+    [left] if (left > 0) { [left] return left; }
+    [right] if (right != 0) { [right] return right; }
+    [left] return left;
+}
+
+// Map a callee's proof result to the information visible to its caller.
+// -1 permits only the checked result range. Zero permits unconditional
+// guarantees. A positive row is a proven expression on the entry state.
+intent CallEvidence(skipped: 0..1, solved: -1..32767) -> -1..32767 {
+    uses [];
+    ensures result == (skipped == 1 ? -1 : solved > 0 ? solved : 0);
+}
+proc callEvidence implements CallEvidence {
+    [skipped] if (skipped != 0) { [] return -1; }
+    [solved] return solved < 0 ? 0 : solved;
+}
+
+// In a direct result equality either operand may name the result.
+// A non-identifier is -1. Only the first eight slots can be inputs.
+intent ChoiceInput(left: -1..39, right: -1..39, ret: 0..39) -> -1..7 {
+    uses [];
+    ensures result == (left == ret && right >= 0 && right < ret && right < 8 ? right :
+        right == ret && left >= 0 && left < ret && left < 8 ? left : -1);
+}
+proc choiceInput implements ChoiceInput {
+    [left,right,ret] if (left != ret && right != ret) { [] return -1; }
+    [left,right,ret] var position = left == ret ? right : left;
+    [position,ret] if (position >= ret || position >= 8) { [] return -1; }
+    [position] return position;
+}
+
+// Both alternatives name existing input rows. A proof step may only
+// descend to one of them and always moves to an earlier row.
+intent ChoiceRow(current: 33..32767, left: 33..32767, right: 33..32767,
+                 selected: 0..1) -> 33..32767 {
+    uses [];
+    requires left < current && right < current;
+    ensures result < current && result == (selected == 0 ? left : right);
+}
+fn choiceRow implements ChoiceRow {
+    return [selected,left,right] = selected == 1 ? right : left;
+}
+
+// Two candidates fit directly in the operand fields. Wider choices use
+// one private group of eight entry rows. Tags 1..32 never name a value
+// (symbolic values start at 33). Unused cells cannot be selected.
+intent ChoiceCount(tag: 1..32767, payload: 3..32767) -> 2..8 {
+    uses [];
+    requires tag < 33 && payload <= 8 || tag >= 33 && payload >= 33;
+    ensures result == (tag >= 33 ? 2 : payload);
+}
+fn choiceCount implements ChoiceCount {
+    return [tag,payload] = tag <= 32 ? payload : 2;
+}
+
+intent GroupOffset(groupId: 1..32) -> 0..248 {
+    uses [];
+    ensures result + 8 == groupId * 8 && result + 8 <= 256;
+}
+fn groupOffset implements GroupOffset {
+    return [groupId] = (groupId - 1) * 8;
+}
+
+intent StoreChoices(entries[8]: 0..32767, rows[8]: 0..32767,
+                    tag[1]: -1024..32767, width[1]: 0..32767,
+                    groupId: 1..32, amount: 3..8) -> 1..32 {
+    uses [];
+    requires tag[0] == 0;
+    updates rows[0] = entries[0];
+    updates rows[1] = entries[1];
+    updates rows[2] = entries[2];
+    updates rows[3] = entries[3];
+    updates rows[4] = entries[4];
+    updates rows[5] = entries[5];
+    updates rows[6] = entries[6];
+    updates rows[7] = entries[7];
+    updates tag[0] = groupId;
+    updates width[0] = amount;
+    ensures result == groupId;
+}
+proc storeChoices implements StoreChoices {
+    [entries,rows] rows[0] = entries[0];
+    [entries,rows] rows[1] = entries[1];
+    [entries,rows] rows[2] = entries[2];
+    [entries,rows] rows[3] = entries[3];
+    [entries,rows] rows[4] = entries[4];
+    [entries,rows] rows[5] = entries[5];
+    [entries,rows] rows[6] = entries[6];
+    [entries,rows] rows[7] = entries[7];
+    [tag,groupId] tag[0] = groupId;
+    [width,amount] width[0] = amount;
+    [groupId] return groupId;
+}
+
+intent GroupRow(rows[8]: 0..32767, current: 33..32767, amount: 3..8,
+                selected: 0..7) -> 33..32767 {
+    uses [];
+    requires selected < amount && rows[selected] >= 33 && rows[selected] < current;
+    ensures result == rows[selected] && result < current;
+}
+proc groupRow implements GroupRow {
+    [rows,selected] return rows[selected];
+}
+
+// Compare identities in blocks of four. A partial block contributes
+// only its live prefix. A nonpositive remaining count excludes it.
+intent ContainsRow(rows[4]: 0..32767, remaining: -2..8, rowId: 33..32767) -> 0..1 {
+    uses [];
+    ensures result == (remaining > 0 && rows[0] == rowId ||
+        remaining > 1 && rows[1] == rowId || remaining > 2 && rows[2] == rowId ||
+        remaining > 3 && rows[3] == rowId ? 1 : 0);
+}
+proc containsRow implements ContainsRow {
+    [remaining] if (remaining <= 0) { [] return 0; }
+    [rows,rowId] if (rows[0] == rowId) { [] return 1; }
+    [remaining] if (remaining == 1) { [] return 0; }
+    [rows,rowId] if (rows[1] == rowId) { [] return 1; }
+    [remaining] if (remaining == 2) { [] return 0; }
+    [rows,rowId] if (rows[2] == rowId) { [] return 1; }
+    [remaining] if (remaining == 3) { [] return 0; }
+    [rows,rowId] return rows[3] == rowId ? 1 : 0;
+}
+
+// A maximum is an input dominating every candidate, a minimum an
+// input dominated by them all. Two admissible answers therefore bound
+// one another. The orientation is relative to the result, irrespective
+// of which side of the comparison contains it. Zero is missing evidence.
+intent ResultBound(left: 0..39, right: 0..39, ret: 0..39, greater: 0..1,
+                   boundSlots[8]: 0..2, position: 0..7) -> 1..2 {
+    uses [];
+    requires (left == ret && right == position || right == ret && left == position) && position < ret;
+    updates boundSlots[position] = (left == ret ? (greater == 1 ? 1 : 2) : (greater == 1 ? 2 : 1));
+    ensures result == ((right == ret && greater == 0 || left == ret && greater == 1) ? 1 : 2);
+}
+proc resultBound implements ResultBound {
+    [left,ret,greater] var side = left == ret ? (greater == 0 ? 2 : 1) : (greater == 0 ? 1 : 2);
+    [boundSlots,position,side] boundSlots[position] = side;
+    [side] return side;
+}
+
+intent CommonExtreme(sides[8]: 0..2, amount: 2..8) -> -1..0 {
+    uses [];
+    ensures result == (sides[0] != 0 && sides[0] == sides[1] &&
+        (amount <= 2 || sides[2] == sides[0]) &&
+        (amount <= 3 || sides[3] == sides[0]) &&
+        (amount <= 4 || sides[4] == sides[0]) &&
+        (amount <= 5 || sides[5] == sides[0]) &&
+        (amount <= 6 || sides[6] == sides[0]) &&
+        (amount <= 7 || sides[7] == sides[0]) ? -1 : 0);
+}
+proc commonExtreme implements CommonExtreme {
+    [sides] var first = sides[0];
+    [first,sides] if (first == 0 || sides[1] != first) { [] return 0; }
+    [amount] if (amount == 2) { [] return -1; }
+    [sides,first] if (sides[2] != first) { [] return 0; }
+    [amount] if (amount == 3) { [] return -1; }
+    [sides,first] if (sides[3] != first) { [] return 0; }
+    [amount] if (amount == 4) { [] return -1; }
+    [sides,first] if (sides[4] != first) { [] return 0; }
+    [amount] if (amount == 5) { [] return -1; }
+    [sides,first] if (sides[5] != first) { [] return 0; }
+    [amount] if (amount == 6) { [] return -1; }
+    [sides,first] if (sides[6] != first) { [] return 0; }
+    [amount] if (amount == 7) { [] return -1; }
+    [sides,first] if (sides[7] != first) { [] return 0; }
+    [] return -1;
+}
+
+// If other <= actual and every candidate for actual is <= other, then
+// other == actual. The reverse orientation is symmetric. A comparison
+// against a single candidate may discharge only that candidate.
+intent OpposingBound(prior: -2..3, against: -2..3) -> 0..1 {
+    uses [];
+    ensures result == (against == 0 ? 1 :
+        (prior == -1 || prior == -2) && (against == 1 || against == 2) ? 1 :
+        (prior == 1 || prior == 2) && (against == -1 || against == -2) ? 1 : 0);
+}
+proc opposingBound implements OpposingBound {
+    [against] if (against == 0) { [] return 1; }
+    [prior,against] if (prior == 3 || against == 3) { [] return 0; }
+    [prior,against] return prior < 0 && against > 0 || prior > 0 && against < 0 ? 1 : 0;
+}
+
+// Squaring is one-to-one on either side of zero. It is only valid to
+// substitute the other root when both operands are on the same side.
+intent SquareSide<i64>(loR: -9223372036854775808..9223372036854775807,
+                       hiR: -9223372036854775808..9223372036854775807,
+                       loX: -9223372036854775808..9223372036854775807,
+                       hiX: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result == (loR < 0 && hiR > 0 ? 0 :
+        loR >= 0 && loX >= 0 || hiR <= 0 && hiX <= 0 ? 1 : -1);
+}
+proc squareSide implements SquareSide {
+    [loR,loX] if (loR >= 0 && loX >= 0) { [] return 1; }
+    [hiR,hiX] if (hiR <= 0 && hiX <= 0) { [] return 1; }
+    [loR,hiR] return loR >= 0 || hiR <= 0 ? -1 : 0;
+}
+
+// Only a literal equality of result with the entire opposite operand
+// can use the by-definition shortcut. A nested solution still requires
+// the original arithmetic checks. A non-identifier has slot -1.
+intent DirectPost(left: 1..32767, right: 1..32767,
+                  leftSlot: -1..63, rightSlot: -1..63, ret: 0..63,
+                  solved: -1..32767) -> 0..1 {
+    uses [];
+    ensures result == (leftSlot == ret && right == solved ||
+                       rightSlot == ret && left == solved ? 1 : 0);
+}
+proc directPost implements DirectPost {
+    [leftSlot,ret,right,solved] if (leftSlot == ret && right == solved) { [] return 1; }
+    [rightSlot,ret,left,solved] return rightSlot == ret && left == solved ? 1 : 0;
+}
+
+// An upper or lower product limit can be divided by a strictly
+// signed factor. A negative factor reverses the comparison. If the
+// interval contains zero, no single division can justify the bound.
+intent ProductSense<i64>(left: -9223372036854775808..9223372036854775807,
+                         right: -9223372036854775808..9223372036854775807,
+                         side: -1..1) -> -1..1 {
+    uses [ExcludesZero];
+    ensures result == (left > 0 ? side : right < 0 ? -side : 0);
+}
+proc productSense implements ProductSense {
+    [excludesZero,left,right] if (excludesZero(left,right) == 0) { [] return 0; }
+    [left,side] return left > 0 ? side : -side;
+}
+

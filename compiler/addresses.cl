@@ -1,0 +1,149 @@
+// A whole buffer is the only raw argument whose value is not saved.
+// One past the final slot is legal only when no new slot is needed.
+intent AdvanceTemp(priorSlot: 0..64, identifier: 0..1, owner: 0..512) -> 0..64 {
+    uses [];
+    requires priorSlot < 64 || identifier == 1 && owner != 0;
+    ensures result == (identifier == 1 && owner != 0 ? priorSlot : priorSlot + 1);
+}
+proc advanceTemp implements AdvanceTemp {
+    [identifier,owner] if (identifier == 1 && owner != 0) { [priorSlot] return priorSlot; }
+    [priorSlot] return priorSlot + 1;
+}
+
+// ScratchPeak counts the child's workspace and the live prefix. Saving
+// the child's result can require one more word when it needed no workspace.
+// A negative result reports exhaustion before any C is emitted.
+intent TempUse(peakWords: 0..71, retained: 0..8) -> -1..64 {
+    uses [];
+    requires retained <= peakWords + 1;
+    ensures result == (peakWords > 64 ? -1 : retained > peakWords ? retained : peakWords);
+}
+proc tempUse implements TempUse {
+    [peakWords,retained] if (peakWords < retained) { [retained] return retained; }
+    [peakWords] return peakWords <= 64 ? peakWords : -1;
+}
+
+// The end cursor is valid for planning, never for an emitted access.
+intent TempSlot<i64>(position: -9223372036854775808..9223372036854775807, allocated: 0..64) -> -1..63 {
+    uses [];
+    ensures result == (position >= 0 && position < allocated ? position : -1);
+}
+proc tempSlot implements TempSlot {
+    [position,allocated] if (position < 0 || allocated <= position) { [] return -1; }
+    [position] return position;
+}
+
+// A whole buffer (window zero) has one legal start only for an exact
+// match. A slice uses the same number of starts as cl_index in emitted C.
+intent ViewStarts(physical: 1..1048576, window: 0..1024, expected: 1..1024) -> 0..1048576 {
+    uses [SliceLimit];
+    ensures result == (window == 0 ? (physical == expected ? 1 : 0) :
+        window == expected && window <= physical ? physical - window + 1 : 0);
+}
+proc viewStarts implements ViewStarts {
+    [window] if (window == 0) { [physical,expected] return physical == expected ? 1 : 0; }
+    [window,expected] if (window != expected) { [] return 0; }
+    [sliceLimit,physical,expected] return sliceLimit(physical,expected) + 1;
+}
+
+// A caller can supply at most eight arguments, hence at most 28 pairs.
+// Visit pairs in reverse when packing. The lowest bit then describes
+// the first pair the emitter visits; dividing by two restores the rest.
+intent AppendGuard(saved: 0..134217727, needed: 0..1) -> 0..268435455 {
+    uses [];
+    ensures result == saved * 2 + needed && result / 2 == saved && result % 2 == needed;
+}
+fn appendGuard implements AppendGuard {
+    return [saved,needed] = saved * 2 + needed;
+}
+
+// -1 rejects visible overlap, 0 needs no guard, 1 requires a runtime check.
+intent LoanGuard(firstOwner: 1..512, secondOwner: 1..512, writes: 0..16,
+        capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
+        left: -1..1048575, right: -1..1048575) -> -1..1 {
+    uses [KnownAlias];
+    ensures result == (firstOwner != secondOwner || writes == 0 ? 0 :
+        leftWidth == 0 || rightWidth == 0 ||
+        left >= 0 && right >= 0 && left + leftWidth <= capacityLimit &&
+        right + rightWidth <= capacityLimit &&
+        left + leftWidth > right && right + rightWidth > left ? -1 : 1);
+}
+proc loanGuard implements LoanGuard {
+    [firstOwner,secondOwner,writes] if (firstOwner != secondOwner || writes == 0) { [] return 0; }
+    [knownAlias,capacityLimit,leftWidth,rightWidth,left,right] return
+        knownAlias(capacityLimit,leftWidth,rightWidth,left,right) == 1 ? -1 : 1;
+}
+
+// Only literal offsets that could name a cell in some raw buffer
+// participate in static overlap checks. All other cases keep cl_index.
+intent LiteralOffset<i64>(literal: 0..1, offset: -9223372036854775808..9223372036854775807) -> -1..1048575 {
+    uses [];
+    ensures result == (literal == 1 && offset >= 0 && offset < 1048576 ? offset : -1);
+}
+proc literalOffset implements LiteralOffset {
+    [literal] if (literal == 0) { [] return -1; }
+    [offset] if (offset < 0 || offset > 1048575) { [] return -1; }
+    [offset] return offset;
+}
+
+// A zero width denotes a whole buffer. For two in-bounds slices,
+// compare the gap between starts with the width of the earlier slice.
+intent KnownAlias(capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
+    left: -1..1048575, right: -1..1048575) -> 0..1 {
+    uses [];
+    ensures result == (leftWidth == 0 || rightWidth == 0 ? 1 :
+        left >= 0 && right >= 0 &&
+        left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth &&
+        left + leftWidth > right && right + rightWidth > left ? 1 : 0);
+}
+proc knownAlias implements KnownAlias {
+    [leftWidth,rightWidth] if (leftWidth == 0 || rightWidth == 0) { [] return 1; }
+    [left,right] if (left < 0 || right < 0) { [] return 0; }
+    [left,leftWidth,right,rightWidth,capacityLimit] if (
+        left + leftWidth > capacityLimit || right + rightWidth > capacityLimit) { [] return 0; }
+    [left,leftWidth,right,rightWidth] return right - left >= leftWidth || left - right >= rightWidth ? 0 : 1;
+}
+
+// Declaration IDs 8192..8199 belong to the unused signature zero.
+// Borrowed views must still point into an ancestor or the entry block.
+// ViewAddress prevents the far end from spilling into the next frame.
+intent ElementAt(owner: 1..12295, baseFrame: 0..32704, startCell: 0..525311,
+    width: 0..1024, subscript: -2147483648..2147483647) -> -1..525311 {
+    uses [CellAddress,ViewAddress];
+    requires baseFrame % 64 == 0 && (owner >= 8200 || owner < 8192 && startCell <= 1023);
+    ensures result == (width == 0 ? -1 :
+        owner < 8192 ? (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
+            baseFrame * 16 + startCell + subscript : -1) :
+        (startCell < baseFrame * 16 || startCell >= 524288) &&
+            startCell + width <= 525312 && startCell % 1024 + width <= 1024 &&
+            subscript >= 0 && subscript < width ? startCell + subscript : -1);
+}
+proc elementAt implements ElementAt {
+    [width] if (width == 0) { [] return -1; }
+    [owner] if (owner < 8192) {
+        [cellAddress,baseFrame,startCell,width,subscript] return cellAddress(baseFrame,startCell,width,subscript);
+    }
+    [startCell,baseFrame] if (startCell >= baseFrame * 16 && startCell < 524288) { [] return -1; }
+    [viewAddress,startCell,width,subscript] return viewAddress(startCell,width,subscript);
+}
+
+// Entry arrays have a separate region even when all 512 frames are live.
+// The output path checks the stored base again before printing updates.
+intent EntryCell(startCell: 524288..525311, width: 1..1024, position: 0..1023) -> 524288..525311 {
+    uses [];
+    requires startCell + width <= 525312 && position < width;
+    ensures result == startCell + position && result < startCell + width;
+}
+fn entryCell implements EntryCell {
+    return [startCell,position] = startCell + position;
+}
+
+// A full region admits a one-past cursor, never an address for a load.
+intent EntryEnd(startCell: 524288..525311, width: 1..1024) -> 524289..525312 {
+    uses [EntryCell];
+    requires startCell + width <= 525312;
+    ensures result == startCell + width;
+}
+fn entryEnd implements EntryEnd {
+    return [entryCell,startCell,width] = entryCell(startCell,width,width - 1) + 1;
+}

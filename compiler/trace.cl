@@ -1,0 +1,292 @@
+// Each graph is local to one function. IDs are assigned in declaration order,
+// not by token, source line or a reusable storage slot. Build the dictionary
+// before printing anything so an unknown name never emits a partial graph.
+// At most 8 parameters, 8191 statements, 512 buffers and one implicit result.
+buffer traceName[8713];
+buffer traceKind[8713];
+buffer traceLine[8713];
+buffer traceSlots[64];
+buffer traceGlobal[513];
+buffer traceVar[8192];
+buffer traceFilter[1];
+
+unverified proc traceDeclare(name,k,at) uses [traceName,nextIndex,issue,publishBinding,traceKind,traceLine] {
+    [traceName,nextIndex] var id = nextIndex(traceName[0],8713);
+    [id] if (!id) { [issue,at,name] issue(at,"limit",name); }
+    [publishBinding,traceName,traceKind,traceLine,id,name,k,at] return publishBinding(traceName[0,1],traceName[id,1],traceKind[id,1],traceLine[id,1],id,name,k,at);
+}
+unverified proc traceLocals(i) uses [action,traceVar,traceDeclare,variable,varLine,yes,no,traceLocals,after] {
+    [i] while (i) {
+        [action,i] if (action[i]=="var") {
+            [traceVar,i,traceDeclare,variable,varLine] traceVar[i] = traceDeclare(variable[i],"local",varLine[i]);
+        }
+        [yes,i] if (yes[i]) { [traceLocals,yes,i] traceLocals(yes[i]); }
+        [no,i] if (no[i]) { [traceLocals,no,i] traceLocals(no[i]); }
+        [after,i] i = after[i];
+    }
+    [] return 0;
+}
+unverified proc traceBindings(f,s) uses [arity,traceSlots,traceDeclare,local,argLine,body,intentLine,nodeCount,nodeName,nodeIdLine,uses,edge,bufIndex,traceGlobal,bufLine,traceLocals] {
+    [] var j = 0;
+    [j,arity,f] while (j<arity[f]) {
+        [traceSlots,j,traceDeclare,local,f,argLine,s] traceSlots[j] = traceDeclare(local[f*64+j],"parameter",argLine[(s ? s : f)*8+j]);
+        [j] j = j+1;
+    }
+    [s] if (s) {
+        [body,f] if (body[f]) {
+            // The result slot belongs to the postcondition only. Body locals
+            // can subsequently use that slot, but never the same binding ID.
+            [traceSlots,j,traceDeclare,intentLine,s] traceSlots[j] = traceDeclare("result","result",intentLine[s]);
+        } else {
+            // Install all lets before looking at any forward references.
+            [] var t = 0;
+            [t,nodeCount,f] while (t<nodeCount[f]) {
+                [f,t] var d = f*32+t;
+                [traceSlots,j,t,traceDeclare,nodeName,d,nodeIdLine] traceSlots[j+t] = traceDeclare(nodeName[d],nodeName[d]=="result" ? "result" : "let",nodeIdLine[d]);
+                [t] t = t+1;
+            }
+        }
+    } else {
+        [uses,f] var list = uses[f];
+        [edge,list] while (edge[list]) {
+            [bufIndex,edge,list] var b = bufIndex[edge[list]];
+            [b] if (b) { [traceGlobal,b,traceDeclare,edge,list,bufLine] traceGlobal[b] = traceDeclare(edge[list],"buffer",bufLine[b]); }
+            [list] list = list+1;
+        }
+    }
+    [traceLocals,body,f] return traceLocals(body[f]);
+}
+unverified proc traceDictionary(f,name) uses [traceFilter,traceName,traceMatch,issue,fnLine,put,quote,fnName,pureCount,exempt,num,traceKind,showLocation,traceLine] {
+    [traceFilter,name] traceFilter[0] = name;
+    [] var j = 1;
+    [j,traceName,traceMatch,name] while (j<=traceName[0] && !traceMatch(name,"--locals",traceName[j])) { [j] j = j+1; }
+    [name,j,traceName] if (name!="--locals" && j>traceName[0]) { [issue,fnLine,f,name] issue(fnLine[f],"unknown-variable",name); }
+    [put] put("{\"function\":"); [quote,fnName,f] quote(fnName[f]);
+    [put] put(",\"variable\":");
+    [name] if (name=="--locals") { [put] put("null"); } else { [quote,name] quote(name); }
+    [put] put(",\"unverified\":"); [put,f,pureCount,exempt] put(f>pureCount[0] || exempt[f] ? "true" : "false");
+    [put] put(",\"bindings\":[");
+    [] j = 1;
+    [j,traceName] while (j<=traceName[0]) {
+        [j] if (j>1) { [put] put(","); }
+        [put] put("{\"id\":"); [num,j] num(j);
+        [put] put(",\"name\":"); [quote,traceName,j] quote(traceName[j]);
+        [put] put(",\"kind\":"); [quote,traceKind,j] quote(traceKind[j]);
+        [put] put(",\"location\":"); [showLocation,traceLine,j] showLocation(traceLine[j]);
+        [put] put("}");
+        [j] j = j+1;
+    }
+    [put] put("],\"matches\":[");
+    [] j = 1;
+    [] var printed = 0;
+    [j,traceName] while (j<=traceName[0]) {
+        [traceMatch,j,name,traceName] if (traceMatch(name,"--locals",traceName[j])) {
+            [printed] if (printed) { [put] put(","); }
+            [num,j] num(j);
+            [] printed = 1;
+        }
+        [j] j = j+1;
+    }
+    [put] return put("],\"sites\":[");
+}
+
+// Only clear touched rows between sites. There are at most 64 live slots,
+// 512 direct global buffers and a result. Calls are distinct by name.
+buffer traceRefs[578];
+buffer traceMode[8713];
+buffer traceCalls[545];
+buffer traceSite[1];
+buffer tracePrinted[1];
+
+unverified proc traceRef(id,mode) uses [traceName,issue,traceMode,traceRefs,nextIndex,appendTrace,mergeUse] {
+    [id,traceName] if (id<1 || id>traceName[0]) { [issue] issue(1,"trace","invalid binding"); }
+    [traceMode,id] if (!traceMode[id]) {
+        [nextIndex,traceRefs] var rowId = nextIndex(traceRefs[0],578);
+        [rowId] if (!rowId) { [issue] issue(1,"limit","references"); }
+        [appendTrace,traceRefs,rowId,id] appendTrace(traceRefs[0,1],traceRefs[rowId,1],id,rowId,577);
+    }
+    [traceMode,id,mergeUse,mode] traceMode[id] = mergeUse(traceMode[id],mode);
+    [] return 0;
+}
+unverified proc traceCall(name) uses [traceCalls,nextIndex,issue,appendTrace] {
+    [traceCalls] var j = traceCalls[0];
+    [j] while (j) {
+        [traceCalls,j,name] if (traceCalls[j]==name) { [] return 0; }
+        [j] j = j-1;
+    }
+    [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],545);
+    [rowId] if (!rowId) { [issue] issue(1,"limit","callees"); }
+    [appendTrace,traceCalls,rowId,name] return appendTrace(traceCalls[0,1],traceCalls[rowId,1],name,rowId,544);
+}
+// A scalar assignment has no implicit read. Array address expressions are
+// always reads. Only the update parameter of a borrowed call is also written.
+unverified proc traceExpr(e,raw,mode) uses [op,target,traceRef,traceGlobal,traceSlots,slot,traceCall,val,pureCount,spec,updateCount,count,child,traceExpr] {
+    [op,e] var k = op[e];
+    [target,e] var g = target[e];
+    [k] if (k=="id" || k=="at" || k=="slice") {
+        [traceRef,raw,g,traceGlobal,traceSlots,slot,e,mode] traceRef(raw && g ? traceGlobal[g] : traceSlots[slot[e]],mode);
+    }
+    // The offset is read only once, even if the slice itself is writable.
+    [k,mode] if (k=="slice" && mode==2) { [] return 0; }
+    [] var calleeSpec = 0;
+    [k] if (k=="call") {
+        [traceCall,val,e] traceCall(val[e]);
+        [g,pureCount] if (g && g<=pureCount[0]) {
+            [spec,g] calleeSpec = spec[g];
+        }
+    }
+    [] var j = 0;
+    [j,count,e] while (j<count[e]) {
+        [child,e,j] var a = child[e*8+j];
+        [traceExpr,a,raw] traceExpr(a,raw,1);
+        [calleeSpec,updateCount,j] if (calleeSpec && updateCount[calleeSpec*8+j]) { [traceExpr,a,raw] traceExpr(a,raw,2); }
+        [j] j = j+1;
+    }
+    [] return 0;
+}
+unverified proc traceAccess(mode) uses [traceRefs,traceMode,put,num] {
+    [] var j = 1;
+    [] var printed = 0;
+    [j,traceRefs] while (j<=traceRefs[0]) {
+        [traceRefs,j] var id = traceRefs[j];
+        [traceMode,id,mode] if (traceMode[id]==mode || traceMode[id]==3) {
+            [printed] if (printed) { [put] put(","); }
+            [num,id] num(id);
+            [] printed = 1;
+        }
+        [j] j = j+1;
+    }
+    [] return 0;
+}
+unverified proc traceEmit(k,at,list,parent,arm,subject) uses [traceSiteId,traceSite,traceFilter,traceMatch,traceName,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceAccess,traceCalls,traceMode] {
+    [traceSiteId,traceSite,parent] var current = traceSiteId(traceSite,parent);
+    [traceFilter,subject,traceMatch,traceName] var hit = traceFilter[0]=="--locals" || (subject && traceMatch(traceFilter[0],"--locals",traceName[subject]));
+    [traceRefs] var j = traceRefs[0];
+    [j,hit] while (j && !hit) {
+        [traceMatch,traceFilter,traceName,traceRefs,j] hit = traceMatch(traceFilter[0],"--locals",traceName[traceRefs[j]]);
+        [j] j = j-1;
+    }
+    [hit] if (hit) {
+        [tracePrinted] if (tracePrinted[0]) { [put] put(","); }
+        [tracePrinted] tracePrinted[0] = 1;
+        [put] put("{\"id\":"); [num,current] num(current);
+        [put] put(",\"kind\":"); [quote,k] quote(k);
+        [put] put(",\"location\":"); [showLocation,at] showLocation(at);
+        [put] put(",\"parent\":"); [num,parent] num(parent);
+        [put] put(",\"arm\":"); [quote,arm] quote(arm);
+        [put] put(",\"depends\":"); [showEdges,list] showEdges(list,1);
+        [put] put(",\"reads\":["); [traceAccess] traceAccess(1);
+        [put] put("],\"writes\":["); [traceAccess] traceAccess(2);
+        [put] put("],\"targets\":["); [subject] if (subject) { [num,subject] num(subject); }
+        [put] put("],\"calls\":[");
+        [] j = 1;
+        [j,traceCalls] while (j<=traceCalls[0]) {
+            [j] if (j>1) { [put] put(","); }
+            [quote,traceCalls,j] quote(traceCalls[j]);
+            [j] j = j+1;
+        }
+        [put] put("]}");
+    }
+    [traceRefs] j = traceRefs[0];
+    [j] while (j) {
+        [traceMode,traceRefs,j] traceMode[traceRefs[j]] = 0;
+        [j] j = j-1;
+    }
+    [traceRefs] traceRefs[0] = 0;
+    [traceCalls] traceCalls[0] = 0;
+    [current] return current;
+}
+
+// The lexical walk mirrors bindFlow/checkBlock. Enter a declaration only
+// after its initializer. Children may replace slots at or above n.
+unverified proc traceBlock(f,i,n,raw,parent,arm) uses [action,lhs,traceExpr,lengthName,traceRef,traceSlots,lengthSlot,rhs,slot,traceVar,arity,traceEmit,stLine,deps,invExpr,invLine,rankLine,invDeps,rankExpr,rankDeps,yes,no,traceBlock,after] {
+    [i] while (i) {
+        [action,i] var k = action[i];
+        [lhs,i] if (lhs[i]) { [traceExpr,lhs,i,raw] traceExpr(lhs[i],raw,2); }
+        [lengthName,i] if (lengthName[i]) { [traceRef,traceSlots,lengthSlot,i] traceRef(traceSlots[lengthSlot[i]],1); }
+        [] var subject = 0;
+        [k] if (k=="seal" || k=="release") {
+            [traceSlots,slot,rhs,i] subject = traceSlots[slot[rhs[i]]];
+        } else { [traceExpr,rhs,i,raw] traceExpr(rhs[i],raw,1); }
+        [k] if (k=="var") {
+            [traceSlots,n,traceVar,i] traceSlots[n] = traceVar[i];
+            [traceRef,traceVar,i] traceRef(traceVar[i],2);
+            [n] n = n+1;
+        }
+        [k,raw] if (k=="return" && !raw) { [traceRef,arity,f] traceRef(arity[f]+1,2); }
+        [traceEmit,k,stLine,i,deps,parent,arm,subject] var site = traceEmit(k,stLine[i],deps[i],parent,arm,subject);
+        [invExpr,i] if (invExpr[i]) {
+            [traceExpr,invExpr,i] traceExpr(invExpr[i],0,1);
+            [traceEmit,invLine,i,invDeps,site] traceEmit("invariant",invLine[i],invDeps[i],site,"proof",0);
+            [traceExpr,rankExpr,i] traceExpr(rankExpr[i],0,1);
+            [traceEmit,rankLine,i,rankDeps,site] traceEmit("decreases",rankLine[i],rankDeps[i],site,"proof",0);
+        }
+        [yes,i] if (yes[i]) { [traceBlock,f,yes,i,n,raw,site,k] traceBlock(f,yes[i],n,raw,site,k=="while" ? "body" : "then"); }
+        [no,i] if (no[i]) { [traceBlock,f,no,i,n,raw,site] traceBlock(f,no[i],n,raw,site,"else"); }
+        [after,i] i = after[i];
+    }
+    [] return 0;
+}
+unverified proc traceContract(s) uses [pre,traceExpr,traceEmit,preLine,updateLine,postLine,updateSize,updateParam,updateIndex,updateValue,traceSlots,post,multiResult] {
+    [pre,s] if (pre[s]) {
+        [traceExpr,pre,s] traceExpr(pre[s],0,1);
+        [traceEmit,preLine,s] traceEmit("requires",preLine[s],0,0,"contract",0);
+    }
+    [] var k = 0;
+    [k,updateSize,s] while (k<updateSize[s]) {
+        [s,k] var u = s*16+k;
+        [updateParam,u] var p = updateParam[u];
+        [traceExpr,updateIndex,u] traceExpr(updateIndex[u],0,1);
+        [traceExpr,updateValue,u] traceExpr(updateValue[u],0,1);
+        [traceEmit,updateLine,u,traceSlots,p,s] traceEmit("updates",updateLine[u],0,0,"contract",traceSlots[p-s*8]);
+        [k] k = k+1;
+    }
+    [traceExpr,post,s] traceExpr(post[s],0,1);
+    [traceEmit,multiResult,s,postLine] return traceEmit(multiResult[s] ? "allows" : "ensures",postLine[s],0,0,"contract",0);
+}
+unverified proc traceNodes(f) uses [nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,localIndex,splitLine] {
+    [] var j = 0;
+    [j,nodeCount,f] while (j<nodeCount[f]) {
+        [order,f,j] var d = order[f*32+j];
+        [traceExpr,nodeExpr,d] traceExpr(nodeExpr[d],0,1);
+        [traceRef,traceSlots,arity,f,d] traceRef(traceSlots[arity[f]+d-f*32],2);
+        [traceEmit,nodeName,d,nodeLine,nodeDeps] traceEmit(nodeName[d]=="result" ? "return" : "let",nodeLine[d],nodeDeps[d],0,"body",0);
+        [j] j = j+1;
+    }
+    [split,f] if (split[f]) {
+        [localIndex,f,arity,split,splitLine] var idx = localIndex(f,arity[f],split[f],splitLine[f]);
+        [traceRef,traceSlots,idx] traceRef(traceSlots[idx],1);
+        [traceEmit,splitLine,f] traceEmit("split",splitLine[f],0,0,"proof",0);
+    }
+    [] return 0;
+}
+// Entries stream to stdout. Only the active function's dictionary is live.
+// Each slot and buffer must be installed by traceBindings or traceBlock
+// before it is read, just as in the original scope check.
+unverified proc localGraph(f,name) uses [startTrace,traceName,traceSite,tracePrinted,traceRefs,traceCalls,pureCount,spec,traceBindings,traceDictionary,traceContract,body,traceBlock,arity,traceNodes,put] {
+    [startTrace,traceName,traceSite,tracePrinted,traceRefs,traceCalls] startTrace(traceName[0,1],traceSite,tracePrinted,traceRefs[0],traceCalls[0]);
+    [f,pureCount,spec] var s = f<=pureCount[0] ? spec[f] : 0;
+    [traceBindings,f,s] traceBindings(f,s);
+    [traceDictionary,f,name] traceDictionary(f,name);
+    [s] if (s) { [traceContract,s] traceContract(s); }
+    [body,f] if (body[f]) { [traceBlock,f,body,arity,s] traceBlock(f,body[f],arity[f],!s,0,"body"); }
+    else { [traceNodes,f] traceNodes(f); }
+    [put] return put("]}");
+}
+unverified proc variableContext(owner,name,batch) uses [fnIndex,issue,put,nf,localGraph] {
+    [batch] if (batch) {
+        [put] put("{\"version\":1,\"functions\":[");
+        [] var i = 1;
+        [i,nf] while (i<=nf[0]) {
+            [i] if (i>1) { [put] put(","); }
+            [localGraph,i] localGraph(i,"--locals");
+            [i] i = i+1;
+        }
+        [put] return put("]}\n");
+    }
+    [fnIndex,owner] var f = fnIndex[owner];
+    [f] if (!f) { [issue,owner] issue(1,"unknown-symbol",owner); }
+    [localGraph,f,name] localGraph(f,name);
+    [put] return put("\n");
+}
+

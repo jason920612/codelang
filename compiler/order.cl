@@ -1,0 +1,304 @@
+// The six nonconstant comparison predicates. 1, 2 and 4 select the
+// negative, zero and positive signs respectively. The token is decoded
+// from bytes, never from the changing numeric handle of an interned word.
+intent ComparisonCode(head: 0..255, tail: 0..255) -> 1..6 @Predicate {
+    uses [];
+    requires (head == 60 || head == 62) && (tail == 0 || tail == 61) ||
+             (head == 61 || head == 33) && tail == 61;
+    ensures result == (head == 60 ? (tail == 0 ? 1 : 3) :
+                       head == 62 ? (tail == 0 ? 4 : 6) : head == 61 ? 2 : 5);
+}
+proc comparisonCode implements ComparisonCode {
+    [tail] if (tail == 0) { [head] return head == 62 ? 4 : 1; }
+    [head] if (head == 61) { [] return 2; }
+    [head] if (head == 33) { [] return 5; }
+    [head] return head == 60 ? 3 : 6;
+}
+
+// Dispatch by sign. The contract gives the conventional meaning of each
+// operator, including the two non-monotone predicates == and !=.
+intent Relation(predicate: 1..6 @Predicate, cmp: -1..1) -> 0..1 {
+    uses [];
+    ensures result == (predicate == 1 ? (cmp < 0 ? 1 : 0) :
+                       predicate == 2 ? (cmp == 0 ? 1 : 0) :
+                       predicate == 3 ? (cmp <= 0 ? 1 : 0) :
+                       predicate == 4 ? (cmp > 0 ? 1 : 0) :
+                       predicate == 5 ? (cmp != 0 ? 1 : 0) : (cmp >= 0 ? 1 : 0));
+}
+fn relation implements Relation {
+    return [cmp,predicate] = cmp < 0 ? (predicate == 1 || predicate == 3 || predicate == 5 ? 1 : 0) :
+        cmp > 0 ? (predicate >= 4 ? 1 : 0) : (predicate == 2 || predicate == 3 || predicate == 6 ? 1 : 0);
+}
+
+// A result of 2 means the path must split. No enumeration of input
+// values is needed. A non-singleton interval is [0,1], [-1,0] or
+// [-1,1]. The endpoints of the last interval agree for == and !=,
+// so check its interior sign too.
+intent DecideRelation(predicate: 1..6 @Predicate, first: -1..1, last: -1..1) -> 0..2 {
+    uses [Relation];
+    requires first <= last;
+    ensures result == (first == last ? (predicate == 1 ? (first < 0 ? 1 : 0) :
+        predicate == 2 ? (first == 0 ? 1 : 0) : predicate == 3 ? (first <= 0 ? 1 : 0) :
+        predicate == 4 ? (first > 0 ? 1 : 0) : predicate == 5 ? (first != 0 ? 1 : 0) : (first >= 0 ? 1 : 0)) :
+        first == 0 ? (predicate == 6 ? 1 : predicate == 1 ? 0 : 2) :
+        last == 0 ? (predicate == 3 ? 1 : predicate == 4 ? 0 : 2) : 2);
+}
+proc decideRelation implements DecideRelation {
+    [relation,predicate,first] var truth = relation(predicate,first);
+    [first,last] if (first == last) { [truth] return truth; }
+    [truth,relation,predicate,last] if (truth != relation(predicate,last)) { [] return 2; }
+    [first,last,truth,relation,predicate] if (first < 0 && last > 0 && truth != relation(predicate,0)) {
+        [] return 2;
+    }
+    [truth] return truth;
+}
+
+// -1 and 1 encode strict inequalities, -2 and 2 permit equality.
+// Zero denotes equality. Three means neither orientation is proved.
+// A strict link suffices in a chain pointing in the same direction.
+intent ComposeOrder(prefix: -2..2, suffix: -2..2) -> -2..3 {
+    uses [];
+    ensures result == (prefix == 0 ? suffix : suffix == 0 ? prefix :
+        prefix < 0 && suffix < 0 ? (prefix == -1 || suffix == -1 ? -1 : -2) :
+        prefix > 0 && suffix > 0 ? (prefix == 1 || suffix == 1 ? 1 : 2) : 3);
+}
+proc composeOrder implements ComposeOrder {
+    [prefix] if (prefix == 0) { [suffix] return suffix; }
+    [suffix] if (suffix == 0) { [prefix] return prefix; }
+    [prefix,suffix] if (prefix < 0 && suffix > 0 || prefix > 0 && suffix < 0) { [] return 3; }
+    [prefix] if (prefix == 1 || prefix == -1) { [prefix] return prefix; }
+    [suffix] return suffix;
+}
+
+// The two searches may meet on a strict edge even if a shorter,
+// inclusive path already consumed its neighbors. Zero also marks
+// an edge which the first search never reached.
+intent MeetOrder(forward: -2..2, backward: -2..2) -> -1..3 {
+    uses [];
+    ensures result == (forward == -1 && backward == 1 ? -1 :
+        forward == 1 && backward == -1 ? 1 : 3);
+}
+fn meetOrder implements MeetOrder {
+    return [forward,backward] = backward == -1 && forward == 1 ? 1 :
+        backward == 1 && forward == -1 ? -1 : 3;
+}
+
+// A non-strict order is compatible with two signs. Discharge a
+// predicate only if both give the same answer. Two asks for a split.
+intent OrderAnswer(predicate: 1..6 @Predicate, known: -2..3) -> 0..2 {
+    uses [Relation];
+    ensures result == (known == 3 ? 2 :
+        known == -2 ? (predicate == 3 ? 1 : predicate == 4 ? 0 : 2) :
+        known == 2 ? (predicate == 6 ? 1 : predicate == 1 ? 0 : 2) :
+        known == 0 ? (predicate == 2 || predicate == 3 || predicate == 6 ? 1 : 0) :
+        known < 0 ? (predicate == 1 || predicate == 3 || predicate == 5 ? 1 : 0) :
+        predicate >= 4 ? 1 : 0);
+}
+proc orderAnswer implements OrderAnswer {
+    [known] if (known == 3) { [] return 2; }
+    [known] if (known == -2 || known == 2) {
+        [relation,predicate] var equal = relation(predicate,0);
+        [relation,predicate,known,equal] if (relation(predicate,known < 0 ? -1 : 1) != equal) { [] return 2; }
+        [equal] return equal;
+    }
+    [relation,predicate,known] return relation(predicate,known);
+}
+
+// Only these five comparisons supply a single directed premise.
+// Disequality has no direction and cannot be registered as an edge.
+intent ContractOrder(predicate: 1..6 @Predicate) -> -2..3 {
+    uses [];
+    ensures result == (predicate == 1 ? -1 : predicate == 2 ? 0 :
+        predicate == 3 ? -2 : predicate == 4 ? 1 : predicate == 6 ? 2 : 3);
+}
+proc contractOrder implements ContractOrder {
+    [predicate] if (predicate == 5) { [] return 3; }
+    [predicate] if (predicate == 2) { [] return 0; }
+    [predicate] if (predicate < 4) { [predicate] return predicate == 1 ? -1 : -2; }
+    [predicate] return predicate == 4 ? 1 : 2;
+}
+// Each occurrence has an identity. Different identities can still be
+// substituted for each other when both intervals fix the same integer.
+intent SameValue<i64>(idA: 1..32767, idB: 1..32767,
+    loA: -9223372036854775808..9223372036854775807,
+    hiA: -9223372036854775808..9223372036854775807,
+    loB: -9223372036854775808..9223372036854775807,
+    hiB: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (idA == idB || (loA == hiA && loB == hiB && loA == loB) ? 1 : 0);
+}
+proc equalValue implements SameValue {
+    [idA,idB] if (idA == idB) { [] return 1; }
+    [loA,hiA,loB,hiB] if (loA != hiA || loB != hiB) { [] return 0; }
+    [loA,loB] return loA != loB ? 0 : 1;
+}
+
+// X < Y gives an upper bound for X, X > Y gives a lower bound.
+// At a strict extreme, no representable tighter endpoint exists.
+// Keep the prior endpoint and let the path checker handle infeasibility.
+intent OrderBound<i64>(prior: -9223372036854775808..9223372036854775807,
+    opposite: -9223372036854775808..9223372036854775807,
+    side: -2..2, upperEnd: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (side == -2 ? (upperEnd == 1 && opposite < prior ? opposite : prior) :
+        side == 2 ? (upperEnd == 0 && opposite > prior ? opposite : prior) : upperEnd == 1 ?
+        (side == 1 || side == -1 && opposite == -9223372036854775808 ? prior :
+         opposite + side < prior ? opposite + side : prior) :
+        (side == -1 || side == 1 && opposite == 9223372036854775807 ? prior :
+         opposite + side > prior ? opposite + side : prior));
+}
+proc orderBound implements OrderBound {
+    [side] if (side == -2) { [upperEnd,opposite,prior] return upperEnd == 1 && opposite < prior ? opposite : prior; }
+    [side] if (side == 2) { [upperEnd,opposite,prior] return upperEnd == 0 && opposite > prior ? opposite : prior; }
+    [upperEnd] if (upperEnd == 1) {
+        [side,opposite] if (side > 0 || side < 0 && opposite == -9223372036854775808) {
+            [prior] return prior;
+        }
+        [opposite,side,prior] return opposite + side < prior ? opposite + side : prior;
+    }
+    [side,opposite] if (side < 0 || side > 0 && opposite == 9223372036854775807) {
+        [prior] return prior;
+    }
+    [opposite,side,prior] return opposite + side > prior ? opposite + side : prior;
+}
+
+// Apply both endpoint rules to one row. The caller repeats its sweep
+// only if some row changed. An empty intersection stays empty.
+intent ApplyOrder<i64>(bottom[1]: -9223372036854775808..9223372036854775807,
+    ceiling[1]: -9223372036854775808..9223372036854775807,
+    lowPeer: -9223372036854775808..9223372036854775807,
+    highPeer: -9223372036854775808..9223372036854775807,
+    side: -2..2) -> 0..1 {
+    uses [OrderBound];
+    updates bottom[0] = side == 2 ? (lowPeer > bottom[0] ? lowPeer : bottom[0]) :
+        side < 0 || (side == 1 && lowPeer == 9223372036854775807) ? bottom[0] :
+        lowPeer + side > bottom[0] ? lowPeer + side : bottom[0];
+    updates ceiling[0] = side == -2 ? (highPeer < ceiling[0] ? highPeer : ceiling[0]) :
+        side > 0 || (side == -1 && highPeer == -9223372036854775808) ? ceiling[0] :
+        highPeer + side < ceiling[0] ? highPeer + side : ceiling[0];
+    ensures result == (side == 2 ? (lowPeer > bottom[0] ? 1 : 0) : side == -2 ? (highPeer < ceiling[0] ? 1 : 0) :
+        side != -1 && (side != 1 || lowPeer != 9223372036854775807) && lowPeer + side > bottom[0] ||
+        side != 1 && (side != -1 || highPeer != -9223372036854775808) && highPeer + side < ceiling[0] ? 1 : 0);
+}
+proc applyOrder implements ApplyOrder {
+    [bottom] var lowOld = bottom[0];
+    [ceiling] var highOld = ceiling[0];
+    [bottom,orderBound,lowOld,lowPeer,side] bottom[0] = orderBound(lowOld,lowPeer,side,0);
+    [ceiling,orderBound,highOld,highPeer,side] ceiling[0] = orderBound(highOld,highPeer,side,1);
+    [bottom,lowOld,ceiling,highOld] return bottom[0] != lowOld || ceiling[0] != highOld ? 1 : 0;
+}
+
+// The search has proved X prefix Y. If X < Y, then Y <= Z suffices
+// even at a shared endpoint. If X == Y, the gap must be strict.
+intent FollowRange<i64>(prefix: -2..2,
+    loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807,
+    loZ: -9223372036854775808..9223372036854775807, hiZ: -9223372036854775808..9223372036854775807) -> -1..3 {
+    uses [];
+    ensures result == (prefix == -1 && hiY <= loZ || prefix <= 0 && hiY < loZ ? -1 :
+                       prefix == 1 && loY >= hiZ || prefix >= 0 && loY > hiZ ? 1 : 3);
+}
+proc followRange implements FollowRange {
+    [hiY,loZ,prefix] if (hiY < loZ && prefix <= 0 || hiY == loZ && prefix == -1) { [] return -1; }
+    [loY,hiZ,prefix] if (loY > hiZ && prefix >= 0 || loY == hiZ && prefix == 1) { [] return 1; }
+    [] return 3;
+}
+
+// A premise is consumed once per search. Its destination and composed
+// sign are written to the same queue position before advancing the tail.
+intent Enqueue(seenCell[1]: 0..1, nodeCell[1]: 0..32767, relationCell[1]: -2..2,
+               tail: 0..95, dest: 1..32767, joined: -2..2) -> 1..96 {
+    uses [];
+    requires seenCell[0] == 0;
+    updates seenCell[0] = 1;
+    updates nodeCell[0] = dest;
+    updates relationCell[0] = joined;
+    ensures result == tail + 1;
+}
+proc enqueue implements Enqueue {
+    [seenCell] seenCell[0] = 1;
+    [nodeCell,dest] nodeCell[0] = dest;
+    [relationCell,joined] relationCell[0] = joined;
+    [tail] return tail + 1;
+}
+
+// A comparison of two arithmetic results may keep only the unequal
+// operands. Codes 1,2 remove matching left or right operands. Codes 3,4
+// remove crossed operands, which requires a commutative operator.
+// Division, remainder and every other operation deliberately return 0.
+intent SharedOperand(head: 0..255, firstPair: 0..1, lastPair: 0..1,
+                     crossed: 0..1, oppositePair: 0..1) -> 0..4 {
+    uses [];
+    ensures result == (head != 43 && head != 45 && head != 42 ? 0 :
+        firstPair == 1 ? 1 : lastPair == 1 ? 2 : head == 45 ? 0 :
+        crossed == 1 ? 3 : oppositePair == 1 ? 4 : 0);
+}
+proc sharedOperand implements SharedOperand {
+    [head] if (head != 42 && head != 43 && head != 45) { [] return 0; }
+    [firstPair] if (firstPair == 1) { [] return 1; }
+    [lastPair] if (lastPair == 1) { [] return 2; }
+    [head] if (head == 45) { [] return 0; }
+    [crossed,oppositePair] return crossed == 1 ? 3 : oppositePair != 0 ? 4 : 0;
+}
+
+// One of the original rows, with no expression expansion. Selectors 0,
+// 1, 2 and 3 request the left shared row, remaining left and right,
+// and the right shared row. Both shared bounds constrain the same value.
+intent OperandRow(pair: 1..4, selector: 0..3, a: 33..32767, b: 33..32767,
+                  c: 33..32767, d: 33..32767) -> 33..32767 {
+    uses [];
+    ensures result == (selector == 3 ? (pair == 1 || pair == 4 ? c : d) :
+        pair == 1 ? (selector == 0 ? a : selector == 1 ? b : d) :
+        pair == 2 ? (selector == 0 ? b : selector == 1 ? a : c) :
+        pair == 3 ? (selector == 0 ? a : selector == 1 ? b : c) :
+                    (selector == 0 ? b : selector == 1 ? a : d));
+}
+proc operandRow implements OperandRow {
+    [selector] if (selector == 3) { [pair,c,d] return pair == 2 || pair == 3 ? d : c; }
+    [selector] if (selector == 2) { [pair,c,d] return pair == 1 || pair == 4 ? d : c; }
+    [pair] var fromFirst = pair == 1 || pair == 3 ? 1 : 0;
+    [fromFirst,selector,a,b] return fromFirst != selector ? a : b;
+}
+
+// Positive slope preserves the order, negative slope reverses it.
+// A potentially zero or sign-changing scale licenses neither rewrite.
+// Compare signs directly so INT64_MIN is never negated.
+intent OrderSlope<i64>(head: 0..255, pair: 1..4,
+        left: -9223372036854775808..9223372036854775807,
+        right: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result == (head == 43 ? 1 : head == 45 ? (pair == 1 ? -1 : pair == 2 ? 1 : 0) :
+        head == 42 && left <= right ? (left > 0 ? 1 : right < 0 ? -1 : 0) : 0);
+}
+proc orderSlope implements OrderSlope {
+    [head] if (head == 43) { [] return 1; }
+    [head] if (head == 45) { [pair] return pair > 2 ? 0 : pair == 2 ? 1 : -1; }
+    [head,left,right] if (head != 42 || right < left) { [] return 0; }
+    [right,left] return right < 0 ? -1 : left > 0 ? 1 : 0;
+}
+
+// Choices can contribute up to 64 edges. The other 32 slots hold
+// unconditional callee guarantees, which never create path choices.
+// total[0] counts all entries, total[1] counts only imported entries.
+intent AddOrder(total[2]: 0..96, leftRows[97]: 0..32767,
+                rightRows[97]: 0..32767, signs[97]: -2..2,
+                a: 33..32767, b: 33..32767, side: -2..2, imported: 0..1) -> 1..96 {
+    uses [];
+    requires total[1] <= total[0] && total[1] + imported <= 32 &&
+        total[0] - total[1] < 64 + imported && (imported == 1 || side >= -1 && side <= 1);
+    updates leftRows[total[0]+1] = a;
+    updates rightRows[total[0]+1] = b;
+    updates signs[total[0]+1] = side;
+    updates total[1] = total[1]+imported;
+    updates total[0] = total[0]+1;
+    ensures result == total[0]+1 && result - (total[1]+imported) <= 64;
+}
+proc addOrder implements AddOrder {
+    [total] var dest: 1..96 = total[0]+1;
+    [leftRows,dest,a] leftRows[dest] = a;
+    [rightRows,dest,b] rightRows[dest] = b;
+    [signs,dest,side] signs[dest] = side;
+    [total,imported] total[1] = total[1]+imported;
+    [total,dest] total[0] = dest;
+    [total] return total[0];
+}
+

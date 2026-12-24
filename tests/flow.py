@@ -1,0 +1,2796 @@
+"""Exercise induction, aliasing and generated code on contracted procedures."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+clc, cc, msvc = sys.argv[1:4]
+sample = (root / "examples/count.cl").read_text(encoding="utf-8")
+
+
+def invoke(*args, error=None):
+    p = subprocess.run(args, cwd=work, capture_output=True, timeout=10)
+    if error is not None:
+        assert p.returncode == 1 and not p.stdout and error.encode() in p.stderr, (args, p)
+    else:
+        assert not p.returncode, (args, p.stderr)
+    return p.stdout
+
+
+def check_intent():
+    src, graph = work / "intent.cl", work / "intent.json"
+    template = """intent Identity(x: 0..1000000) -> 0..1000000 {
+    uses [];
+    ensures result == x;
+}
+fn identity implements Identity { return [x] = x; }
+"""
+    for weak in ["result == result", "result >= 0", "result == x || x > 999999",
+                 "result >= x", "result == x || result == x + 1"]:
+        src.write_text(template.replace("result == x", weak))
+        invoke(clc, "check", src, error="intent-uniqueness-unproved")
+    for strong in ["result + 7 == x + 7", "result >= x && result <= x", "2 * result == x + x"]:
+        src.write_text(template.replace("result == x", strong))
+        invoke(clc, "check", src, "--strict")
+
+    # These i64 inputs exceed the affine box. Uniqueness must still follow
+    # from injectivity, including when only one side contains the result.
+    def wide(claim, extra="", guard="", *, bounds="0..100000000000000000", value="x",
+             caller=None, forward="", error=None):
+        deps = "x" if value == "x" else ""
+        program = f"""intent Identity<i64>(x: {bounds}{extra}) -> {bounds} {{
+    uses []; {guard} ensures {claim};
+}}
+fn identity implements Identity {{ return [{deps}] = {value}; }}
+"""
+        if caller is not None:
+            program += f"""intent Caller<i64>(x: {bounds}{extra}) -> {bounds} {{
+    uses [Identity]; {guard} ensures result == {caller};
+}}
+fn caller implements Caller {{ return [identity,x{forward}] = identity(x{forward}); }}
+"""
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    for claim in ["7 - result == 7 - x", "(result + 7) * 3 == 3 * (7 + x)",
+                  "result <= x && result + 7 == x + 7"]:
+        wide(claim)
+    # The parent can recover x from either form of doubling or a square
+    # on a single half-axis, even at the largest representable square.
+    for claim in ["2 * result == x + x", "result + result == 2 * x", "result + result == x * 2"]:
+        wide(claim, caller="x")
+    for bounds in ["0..3037000499", "-3037000499..0"]:
+        wide("result * result == x * x", bounds=bounds, caller="x")
+    # Opposite half-axes touch at zero. Only the nonnegative root is
+    # permitted, so the caller's claim fails at x = -1.
+    src.write_text("""intent Root<i64>(x: -1..0) -> 0..1 {
+    uses []; ensures result * result == x * x;
+}
+fn root implements Root { return [x] = x < 0 ? 1 : 0; }
+intent Caller<i64>(x: -1..0) -> -1..1 { uses [Root]; ensures result == x; }
+fn caller implements Caller { return [root,x] = root(x); }
+""")
+    invoke(clc, "check", src, "--strict", error="proof-required Caller")
+    wide("result + y*y == x + y*y", ", y: 0..10")
+    wide("result * factor == factor * x", ", factor: -3..-1")
+    product = "result * factor == x * factor"
+    wide(product, ", factor: -3..3", "requires factor != 0;")
+    for guard in ["factor >= 1", "-1 >= factor", "factor == -2"]:
+        wide(product, ", factor: -3..3", f"requires {guard};", caller="x", forward=",factor")
+    cell_product = "result * a[i] == a[i] * x"
+    wide(cell_product, ", a[2]: 1..3, i: 0..1", caller="x", forward=",a,i")
+    wide(cell_product, ", a[2]: -3..3, i: 0..1", "requires i >= 0 && 1 <= a[i];",
+         caller="x", forward=",a,i")
+    wide("2 * (7 - result) == 0", value="7")
+    # A unique solution alone does not let a caller substitute the RHS.
+    wide("2 * (7 - result) == 0", value="7", caller="0", error="proof-required Caller")
+
+    ambiguous = "intent-uniqueness-unproved"
+    wide(product, ", factor: -3..3", error=ambiguous)
+    wide(product, ", factor: -3..3", "requires factor != 0 || x == 0;", error=ambiguous)
+    wide(product, ", factor: -3..3, z: -3..3", "requires z != 0;", error=ambiguous)
+    for guard in ["factor >= 0", "1 >= factor", "factor != 1"]:
+        wide(product, ", factor: -3..3", f"requires {guard};", error=ambiguous)
+    wide(cell_product, ", a[2]: -3..3, i: 0..1", "requires a[0] >= 1;", error=ambiguous)
+    # With a[1]=2 and a[2]=1 either result satisfies the product.
+    wide("result * a[result] == x * a[x]", ", a[3]: 1..2", bounds="1..2", error=ambiguous)
+    for claim in ["result * 0 == x * 0", "result / 2 == x / 2", "result % 7 == x % 7",
+                  "result - result == x - x", "result + 7 == x + 7 || result == 0"]:
+        wide(claim, error=ambiguous)
+    wide("result * result == x * x", bounds="-10..10", error=ambiguous)
+    # Even with a nonnegative result, shifting before squaring admits 0 and 2.
+    wide("(result - 1) * (result - 1) == 1", bounds="0..2", value="0", error=ambiguous)
+    wide("result + y >= x + y && result + y <= x + z", ", y: 0..1, z: 2..3",
+         bounds="0..10", error=ambiguous)
+    wide("result - 7 == 7 - x", error="proof-required")
+
+    # Cancelling 7 must not hide the original addition at MAX - 6.
+    wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 8}")
+    wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 7}", error="overflow")
+    wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 1}", error="overflow")
+
+    src.write_text(template.replace("uses [];", "uses []; requires 2 * x == 123456;"))
+    invoke(clc, "check", src, "--strict")
+    src.write_text(template.replace("uses [];", "uses []; requires 2 * x == 123457;"))
+    invoke(clc, "check", src, error="domain-unproved")
+    for condition in ["x == y && y == 5", "2 * x + y == 11", "x + y == 10 && x - y == 0"]:
+        src.write_text(template.replace("x: 0..1000000", "x: 0..10, y: 0..10").replace(
+            "uses [];", "uses []; requires " + condition + ";"))
+        invoke(clc, "check", src, "--strict")
+    src.write_text(template.replace("ensures result == x", "allows result >= x"))
+    assert b"RELATION identity" in invoke(clc, "check", src)
+    assert json.loads(invoke(clc, "diagnose", src))["relations"] == ["identity"]
+    graph.write_bytes(invoke(clc, "graph", src))
+    src.write_bytes(invoke(clc, "source", graph))
+    assert b"allows result" in src.read_bytes() or b"allows (result" in src.read_bytes()
+    assert invoke(clc, "graph", src) == graph.read_bytes()
+    invoke(clc, "check", graph, "--strict", error="unique-intent-required")
+    src.write_text(template.replace("ensures result == x", "allows result > x"))
+    invoke(clc, "check", src, error="postcondition")
+
+
+def check_division_forms():
+    src = work / "division.cl"
+    low, high = -(2**63), 2**63-1
+    full = f"{low}..{high}"
+
+    def prove(inputs, expr, claim, bounds=full, deps="x,y", error=None):
+        src.write_text(f"""intent D<i64>({inputs}) -> {bounds} {{
+    uses []; ensures result == ({claim});
+}}
+fn d implements D {{ return [{deps}] = {expr}; }}
+""")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # The whole multiple is always between zero and the dividend.
+    # Multiplying independent interval corners would overflow here.
+    for divisor in (f"1..{high}", f"{low}..-2"):
+        pair = f"x: {full}, y: {divisor}"
+        for expr, claim in (("x/y*y + x%y", "x"), ("x%y + y*(x/y)", "x"),
+                            ("x-x%y + x%y", "x"), ("x-(x/y)*y", "x%y"),
+                            ("x-x%y", "x/y*y")):
+            prove(pair, expr, claim)
+
+    # A fixed quotient may leave a tighter affine fact than truncation.
+    for divisor, expr, claim, bounds in [
+        ("6..9", "x/y*y", "y", "6..9"), ("4..5", "x/y*y", "2*y", "8..10"),
+        ("6..9", "x/y*y+x%y", "x", "10..10"), ("6..9", "x-x/y*y", "x-y", "1..4"),
+        ("6..9", "x-x/y*y", "x%y", "0..10"), ("3..3", "x-x%y", "9", "9..9"),
+        ("3..3", "x-x/y*y", "1", "1..1")]:
+        prove(f"x: 10..10, y: {divisor}", expr, claim, bounds)
+    prove("x: -10..-10, y: -3..-3", "x-x%y", "-9", "-9..-9")
+    prove("x: -10..-10, y: -3..-3", "x-x/y*y", "-1", "-1..-1")
+
+    # Truncation toward zero keeps the dividend's sign on the remainder.
+    for expr, claim in (("(x*11+y)/11", "x"), ("(y+11*x)%11", "y"),
+                        ("(x*(-11)-y)/(-11)", "x"), ("(x*(-11)-y)%(-11)", "-y")):
+        prove("x: 0..100, y: 0..10", expr, claim)
+    prove("x: 0..100, y: 0..11", "(x*11+y)/11", "x", error="proof-required")
+    prove("x: 1..100, y: 1..10", "(x*11-y)%11", "-y", error="postcondition D")
+    prove("x: 1..100, y: 2..10, z: 2..10", "x/y*z+x%y", "x",
+          deps="x,y,z", error="proof-required")
+    prove("x: 1..100, y: 2..10, z: 2..10", "x/y*y+x%z", "x",
+          deps="x,y,z", error="proof-required")
+    for divisor, code in [("-1..2", "division-by-zero"), ("-2..-1", "overflow")]:
+        prove(f"x: {full}, y: {divisor}", "x/y*y+x%y", "x", error=code)
+    prove(f"x: {full}, y: 1..2", "(x*y)/y", "x", error="overflow")
+
+    # Assignment keeps the value identity of the original operand.
+    saved = """intent Saved<i64>(x: -100..100, y: 2..10) -> -1000..1000 {
+    uses []; ensures result == x;
+}
+proc saved implements Saved {
+    [y] var width = y;
+    [x,width] var q = x/width;
+    [width] width = width+1;
+    [q,y,x] return q*y + x%y;
+}
+"""
+    src.write_text(saved)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(saved.replace("[q,y,x] return q*y", "[q,y,x,width] return q*width"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
+    sample_path = root / "examples/radix.cl"
+    graph = work / "digits.json"
+    graph.write_bytes(invoke(clc, "graph", sample_path, "--strict"))
+    assert invoke(clc, "emit-c", graph, "rebuild", "--strict") == invoke(
+        clc, "emit-c", sample_path, "rebuild", "--strict")
+    (work / "digits.c").write_bytes(invoke(clc, "emit-c", graph, "rebuild", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "digits.c", "/Fedigits.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "digits.c", "-o", "digits.exe")
+    for dividend, divisor in [(low, 1), (low, high), (high, high-1), (-13, 5), (0, 7)]:
+        args = str(dividend), str(divisor)
+        assert int(invoke(clc, "run", graph, "rebuild", *args, "--strict")) == dividend
+        assert int(invoke(work / "digits.exe", *args)) == dividend
+
+
+def check_i64():
+    src, graph = work / "i64.cl", work / "i64.json"
+    low, high = -(1 << 63), (1 << 63) - 1
+    full = f"{low}..{high}"
+
+    def program(expr, inputs="", deps="", *, claim=None, guard="", width="<i64>", bounds=full):
+        post = expr if claim is None else claim
+        src.write_text(f"""intent Value{width}({inputs}) -> {bounds} {{
+    uses []; {guard} ensures result == ({post});
+}}
+fn value implements Value {{ return [{deps}] = {expr}; }}
+""")
+
+    # Comparing opposite endpoints must not form their signed difference.
+    # A negative remainder also detects unsigned emission of the MIN literal.
+    program(f"mode == 0 ? (a < b ? a : b) : mode == 1 ? (a > b ? a : b) : a % ({low})",
+            f"a: {full}, b: {full}, mode: 0..2", "a,b,mode")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    (work / "i64.c").write_bytes(invoke(clc, "emit-c", src, "value", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "i64.c", "/Fei64.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "i64.c", "-o", "i64.exe")
+    for a, b, mode, expected in [(low, high, 0, low), (high, low, 0, low),
+                                 (low, high, 1, high), (high, low, 1, high),
+                                 (-1, high, 2, -1), (low, 0, 2, 0)]:
+        args = str(a), str(b), str(mode)
+        actual = int(invoke(clc, "run", graph, "value", *args, "--strict"))
+        assert actual == int(invoke(work / "i64.exe", *args)) == expected
+
+    for expr, expected in [(f"{low} - ({low})", 0), ("3037000499 * 3037000499", 3037000499**2),
+                           ("2147483647 + 1", 2147483648)]:
+        program(expr)
+        assert int(invoke(clc, "run", src, "value", "--strict")) == expected
+    for expr in [f"{high} + 1", f"{low} - 1", f"-({low})", f"{low} * -1",
+                 "3037000500 * 3037000500", f"{low} / -1", f"{low} % -1"]:
+        program(expr)
+        invoke(clc, "emit-c", src, "value", "--strict", error="overflow")
+    for expr in [str(low - 1), str(high + 1)]:
+        program(expr)
+        invoke(clc, "check", src, error="range")
+    program("0", bounds=f"0..{high + 1}")
+    invoke(clc, "check", src, error="range")
+    program(f"{low} / 0")
+    invoke(clc, "check", src, error="division-by-zero")
+
+    # The smallest divisor magnitude controls identity, while the largest
+    # controls the general bound. Neither requires taking abs(INT64_MIN).
+    for divisors in (f"{low}..{low}", f"{low}..-11", f"11..{high}"):
+        program("x % y", f"x: -10..10, y: {divisors}", "x,y", claim="x", bounds="-10..10")
+        invoke(clc, "check", src, "--strict")
+        program("x / y", f"x: -10..10, y: {divisors}", "x,y", claim="0", bounds="0..0")
+        invoke(clc, "check", src, "--strict")
+    program("x % y", "x: -20..10, y: 1..100", "x,y", bounds="-20..10")
+    invoke(clc, "check", src, "--strict")
+    for divisors, code in [("-1..1", "division-by-zero"), ("-2..-1", "overflow")]:
+        program("x % y", f"x: {low}..0, y: {divisors}", "x,y")
+        invoke(clc, "check", src, "--strict", error=code)
+    for dividend, divisor in [("-10..10", "10..11"), (f"{low}..0", f"{low}..{low}")]:
+        program("x % y", f"x: {dividend}, y: {divisor}", "x,y", claim="x")
+        failure = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
+        assert failure.returncode == 1 and json.loads(failure.stdout)["code"] in {
+            "proof-required", "postcondition"}, failure
+
+    # Only the same symbolic value supplies a nonnegative square. The
+    # corner products must still fit, including the negative endpoint.
+    root_limit = 3037000499
+    signed = f"{-root_limit}..{root_limit}"
+    squared = f"0..{root_limit ** 2}"
+    program("x*x", f"x: {signed}", "x", bounds=squared)
+    invoke(clc, "check", src, "--strict")
+    program("x*y", f"x: {signed}, y: {signed}", "x,y", bounds=squared)
+    invoke(clc, "check", src, "--strict", error="output-range")
+    for inputs in ("-3037000500..1", "-1..3037000500"):
+        program("x*x", f"x: {inputs}", "x", bounds=f"0..{high}")
+        invoke(clc, "check", src, "--strict", error="overflow")
+    for expr in (f"x * {low}", f"{low} * x"):
+        program(expr, "x: 0..1", "x", bounds=f"{low}..0")
+        for digit in (0, 1):
+            assert int(invoke(clc, "run", src, "value", str(digit), "--strict")) == low * digit
+
+    # Nonzero equal operands cannot form MIN / -1, even if both endpoints
+    # belong to the input interval. Different operands still can.
+    for op, exact in (("/", "1"), ("%", "0")):
+        constant = f"{exact}..{exact}"
+        for limits in (f"{low}..-1", f"1..{high}"):
+            program(f"x {op} x", f"x: {limits}", "x", claim=exact, bounds=constant)
+            invoke(clc, "check", src, "--strict")
+            program(f"x {op} y", f"x: {limits}, y: {limits}", "x,y", claim=exact,
+                    guard="requires x == y;", bounds=constant)
+            invoke(clc, "check", src, "--strict")
+        program(f"x {op} x", "x: -1..1", "x", claim=exact, bounds=constant)
+        invoke(clc, "check", src, "--strict", error="division-by-zero")
+        program(f"x {op} y", "x: 1..10, y: 1..10", "x,y", bounds=constant)
+        invoke(clc, "check", src, "--strict", error="output-range")
+        program(f"x {op} y", f"x: {low}..-1, y: {low}..-1", "x,y")
+        invoke(clc, "check", src, "--strict", error="overflow")
+
+    # Repeated reads only identify the same value when the cell and
+    # its contents are unchanged. Writing a different cell is harmless.
+    program("a[i]*a[i]", "a[2]: -10..10, i: 0..1", "a,i", bounds="0..100")
+    invoke(clc, "check", src, "--strict")
+    for guard in ("requires i == j;", ""):
+        program("a[i]*a[j]", "a[2]: -10..10, i: 0..1, j: 0..1", "a,i,j", guard=guard, bounds="0..100")
+        invoke(clc, "check", src, "--strict", error=None if guard else "output-range")
+    for op, values, bounds in (("*", "-10..10", "0..100"), ("/", "1..10", "1..1"), ("%", "1..10", "0..0")):
+        for target in (0, 1):
+            rhs = "incoming" if target == 0 else "data[0]"
+            src.write_text(f"""intent Change<i64>(data[2]: {values}, incoming: {values}) -> {bounds} {{
+    uses [];
+    updates data[{target}] = incoming;
+    ensures result == data[0] {op} {rhs};
+}}
+proc change implements Change {{
+    [data] var old = data[0];
+    [data,incoming] data[{target}] = incoming;
+    [old,data] return old {op} data[0];
+}}
+""")
+            invoke(clc, "check", src, "--strict", error="output-range" if target == 0 else None)
+
+    program("2147483648", width="", bounds="0..2147483647")
+    invoke(clc, "check", src, error="range")
+    program("2147483647 + 1", width="", bounds="0..2147483647")
+    invoke(clc, "check", src, error="overflow")
+
+    # Parsing a number must preserve the location until the last digit is checked.
+    program(f"\n{high + 1}\n", claim="0")
+    err = subprocess.run([clc, "diagnose", src], capture_output=True, timeout=10)
+    assert err.returncode == 1 and json.loads(err.stdout)["location"]["line"] == 5, err
+    # A callee's defining expression uses its own width. The returned value
+    # is still checked against the caller's width, even if later cancelled.
+    mixed = """proc keep implements Keep { [x] var y = x+1; [y] return y-1; }
+intent Keep<i64>(x: 0..2147483647) -> 0..2147483647 { uses []; ensures result == (x+1)-1; }
+intent Use(x: 0..2147483647) -> 0..2147483647 { uses [Keep]; ensures result == x; }
+fn use implements Use { return [x,keep] = keep(x); }"""
+    src.write_text(mixed)
+    assert int(invoke(clc, "run", src, "use", "2147483647", "--strict")) == 2147483647
+    src.write_text(mixed.replace("return y-1", "return y").replace("(x+1)-1", "x+1")
+                   .replace("-> 0..2147483647", "-> 0..2147483648", 1)
+                   .replace("keep(x);", "keep(x)-1;"))
+    invoke(clc, "check", src, error="overflow")
+
+    # An unrelated full-width axis must not overflow the entry witness.
+    program("x", f"x: {full}, y: 0..10", "x", guard="requires y == 5;")
+    invoke(clc, "check", src, "--strict")
+    # Neither equal intervals nor copying a row to scale it establishes identity.
+    for expr, inputs, deps in [("y", f"x: {full}, y: {full}", "y"),
+                               ("2*x", f"x: 0..{high // 2}", "x")]:
+        program(expr, inputs, deps, claim="x")
+        r = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
+        assert r.returncode == 1 and json.loads(r.stdout)["code"] in {"proof-required", "postcondition"}, r
+
+    for expr, guard, a_range, limits in [
+        ("a + b", f"a <= {high} - b", full, f"1..{high}"),
+        ("a - b", f"a >= {low} + b", full, f"1..{high}"),
+        ("a * b", f"a <= {high} / b", f"0..{high}", f"1..{high}"),
+        ("a * b", f"a >= {high} / b", f"{low}..0", f"{low}..-1"),
+    ]:
+        # Exact operands matter. The same bounds for c cannot justify use of b.
+        inputs = f"a: {a_range}, b: {limits}, c: {limits}"
+        program(expr, inputs, "a,b", guard=f"requires {guard};")
+        invoke(clc, "check", src, "--strict")
+        program(expr, inputs, "a,b", guard=f"requires {guard.replace('b', 'c')};")
+        invoke(clc, "check", src, error="overflow")
+    program("a + b", f"a: {full}, b: 1..{high}", "a,b",
+            guard=f"requires a <= ({high} - b) + 1;")
+    invoke(clc, "check", src, error="overflow")
+    for guard in ["y < z && x < y", "x == y && y == 1"]:
+        program("x", f"x: {full}, y: {full}, z: {full}", "x", guard=f"requires {guard};")
+        invoke(clc, "check", src, "--strict")
+    # Replay must reach the same condition even after finding a witness.
+    # Otherwise a choice for z can be applied to x and hide a bad branch.
+    for y_range in [full, "0..10"]:
+        inputs = f"x: {full}, y: {y_range}, z: 0..1"
+        for bad, code in [("1/0", "division-by-zero"), (f"{high}+1", "overflow"),
+                          ("1", "proof-required")]:
+            program(f"x == 1 ? (z == 0 ? 0 : {bad}) : 0", inputs, "x,z", claim="0",
+                    guard="requires x == y && y == 1;", bounds="0..1")
+            invoke(clc, "emit-c", src, "value", "--strict", error=code)
+    program("9007199254740992 + 9007199254740992 + 1", bounds=f"0..{high}")
+    assert int(invoke(clc, "run", src, "value")) == 2**54 + 1
+    loop = f"""intent Drain<i64>(x: 0..{high}) -> 0..0 {{ uses []; ensures result == 0; }}
+proc drain implements Drain {{
+    [x] var n: 0..{high} = x;
+    [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; {{ [n] n = n - 1; }}
+    [n] return n;
+}}"""
+    src.write_text(loop)
+    assert int(invoke(clc, "run", src, "drain", "3", "--strict")) == 0
+    src.write_text(loop.replace("n - 1", "n - 0"))
+    invoke(clc, "check", src, error="loop-decreases")
+
+
+def check_order_reductions():
+    src, graph = work / "scaled.cl", work / "scaled.json"
+    scaled = (root / "examples/scaled_order.cl").read_text(encoding="utf-8")
+    src.write_text(scaled)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for path in (src, graph):
+        for name, args, expected in (("comesFirst", (-10**9, 10**9, 10**9), 1),
+                                     ("descending", (-10**9, 10**9, -10**9), 1),
+                                     ("descending", (-1, 1, 0), 0),
+                                     ("countdown", (10, 100), 0)):
+            assert int(invoke(clc, "run", path, name, *map(str, args), "--strict")) == expected
+
+    def verify(program, error=None):
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # Cancellation never excuses evaluation of an overflowing product.
+    for old, new, reason in [
+        ("scale: 1..", "scale: 0..", "proof-required"),
+        ("scale: 1..1000000000", "scale: 1..1000000000000", "overflow"),
+        ("7 + scale", "8 + scale", "proof-required"),
+        ("k: 1..", "k: 0..", "loop-decreases"),
+    ]:
+        verify(scaled.replace(old, new), reason)
+    # Both copies predate the factor's sign test. A fresh assignment
+    # to the same variable cannot reuse the previous symbolic identity.
+    verify("""intent Stale<i64>(x:0..2000000000000000000, y:0..2000000000000000000,
+        k:1..2) -> 1..1 { uses []; ensures result == 1; }
+proc stale implements Stale {
+    [k] var factor: -2..2 = k;
+    [x,factor] var p = x * factor;
+    [factor] factor = -factor;
+    [y,factor] var q = y * factor;
+    [p,q] if (p > q) { [x,y] assert x > y; }
+    [] return 1;
+}""", "assertion")
+    # Subtraction is decreasing in its second operand. Crossed positions
+    # cannot be cancelled, and division loses strict order through rounding.
+    difference = """intent Reverse<i64>(x:0..2000000000000000000,
+    y:0..2000000000000000000, base:1..2000000000000000000) -> 0..1 {
+    uses []; ensures result == (x < y ? 1 : 0);
+}
+fn reverse implements Reverse { return [base,x,y] = base-x > base-y ? 1 : 0; }"""
+    verify(difference)
+    verify(difference.replace("base-y", "y-base"), "proof-required")
+    verify(difference.replace("base-x > base-y", "x/base < y/base"), "proof-required")
+    pair = """intent Pair<i64>(x:0..2000000000000000000, y:0..2000000000000000000,
+        k:1..2, w:1..2) -> 1..1 { uses []; ensures result == 1; }
+proc pair implements Pair {
+    [k,w] if (k == w) { [x,k,y,w] if (x*k < y*w) { [x,y] assert x < y; } }
+    [] return 1;
+}"""
+    verify(pair)
+    verify(pair.replace("k == w", "k < w"), "assertion")
+
+    # Keep the original order for transitive queries and retain the
+    # original affine coefficients for a subsequent difference bound.
+    verify("""intent Chain<i64>(a:0..4000000000000000000, b:0..4000000000000000000,
+    w:0..9000000000000000000) -> 1..1 { uses []; ensures result == 1; }
+proc chain implements Chain {
+    [a,b,w] if (a*2 < b*2 && b*2 < w) { [a,w] assert a*2 < w; }
+    [] return 1;
+}""")
+    verify("""intent Gap(x:0..1000, y:0..1000) -> 1..1 { uses []; ensures result == 1; }
+proc gap implements Gap {
+    [x,y] if (x*2 < y*2) { [x,y] assert x*2+1 <= y*2; }
+    [] return 1;
+}""")
+    touch = """intent Touch<i64>(x:0..9223372036854775807, y:0..9223372036854775807,
+    z:0..10, w:10..9223372036854775807) -> 1..1 { uses []; ensures result == 1; }
+proc touch implements Touch {
+    [x,y,z] if (x < y && y == z) { [x,w] assert x < w; [x,w] assert w > x; }
+    [] return 1;
+}"""
+    verify(touch)
+    verify(touch.replace("x < y", "x <= y"), "assertion")
+    verify(touch.replace("w:10", "w:9"), "assertion")
+
+    # Thirty-two independent splits on the longest path can require
+    # all 64 order rows. Each false guard continues to the next one.
+    def ladder(n):
+        steps = "".join(f"[x,k] if (x*k <= {i+2}*k) {{ [] return 0; }}\n" for i in range(n))
+        return """intent Ladder<i64>(x:0..1000,k:2..100) -> 0..0 { uses []; ensures result == 0; }
+proc ladder implements Ladder {
+""" + steps + "[] return 0; }"
+    verify(ladder(32))
+    verify(ladder(33), "budget")
+
+
+def check_order():
+    src, graph = work / "order.cl", work / "order.json"
+    sample = (root / "examples/ordered.cl").read_text(encoding="utf-8")
+    src.write_text(sample)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for path in (src, graph):
+        assert int(invoke(clc, "run", path, "markByte", "16", "3", "16", "15", "255", "--strict")) == 255
+        assert int(invoke(clc, "run", path, "ordered", str(-(2**63)), "0", str(2**63-1), "--strict")) == 1
+    for old, new, reason in [
+        ("index < stop", "index <= stop", "index-range"),
+        ("stop <= length", "stop > length", "index-range"),
+        ("first < middle", "first <= middle", "assertion"),
+        ("middle <= last", "middle >= last", "assertion"),
+        ("middle <= last", "middle <= last && last < first", "empty-domain"),
+    ]:
+        src.write_text(sample.replace(old, new))
+        invoke(clc, "emit-c", src, "ordered", "--strict", error=reason)
+
+    # Reversing the order or orientation of premises must not affect the result.
+    params = "a,b,c,d,e,f,g,h".split(",")
+    full = f"{-(2**63)}..{2**63-1}"
+    for widths in (["0..100"] * 8, [full, "0..100", "0..100", full] * 2):
+        args = ", ".join(f"{n}: {r}" for n, r in zip(params, widths))
+        chain = " && ".join(f"{params[i+1]} > {params[i]}" for i in reversed(range(7)))
+        src.write_text(f"""intent Chain<i64>({args}) -> 0..0 {{
+    uses []; requires {chain}; ensures result == 0;
+}}
+proc chain implements Chain {{ [a,h] assert a < h; [] return 0; }}""")
+        invoke(clc, "check", src, "--strict")
+
+    # A strict numeric gap can join separate equality chains. Inverting
+    # the comparison preserves the proof. A strict peak gives no order.
+    gap = f"""intent Gap<i64>(a: {full}, b: {full}, x: {full}, y: {full}) -> 0..0 {{
+    uses []; ensures result == 0;
+}}
+proc gap implements Gap {{
+    [a,b,x,y] if (a == x && b == y && x == -20 && y == 50) {{
+        [a,b] assert a < b;
+        [a,b] assert b > a;
+        [a] assert 50 > a;
+    }}
+    [] return 0;
+}}"""
+    src.write_text(gap)
+    invoke(clc, "check", src, "--strict")
+    for wrong in (gap.replace("a == x", "a > x"), gap.replace("b == y", "b < y"),
+                  gap.replace("assert b > a", "assert b < a")):
+        src.write_text(wrong)
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+    # Opposite bounds force equality even when the two endpoints have
+    # separate affine axes. Weakening the postcondition admits other results.
+    copy = """intent Copy(x:0..9, y:0..9, z:0..9) -> 0..9 {
+    uses []; requires x == y && y == z; ensures result >= z && result <= z;
+}
+fn copy implements Copy { return [x] = x; }"""
+    src.write_text(copy)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(copy.replace("z && result", "z || result"))
+    invoke(clc, "check", src, "--strict", error="intent-uniqueness-unproved")
+
+    # Fill the 32 facts, crossing the 16-axis boundary. No unused sign
+    # slot remains for comparing the two ends of the chain.
+    terms = " && ".join(f"v[{i}] == v[{i+1}]" for i in range(32))
+    program = f"""intent Sequence(v[33]:0..100) -> 0..0 {{
+    uses []; requires {terms}; ensures result == 0;
+}}
+fn test implements Sequence {{ return [v] = v[0] == v[32] ? 0 : 1/0; }}"""
+    src.write_text(program)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(program.replace("v[0] == v[32]", "v[0] != v[32]"))
+    invoke(clc, "check", src, "--strict", error="division-by-zero")
+
+    # Each body path replays the guard. Re-projecting the affine rows at
+    # every propagation round used to exhaust the proof budget here.
+    chain = " && ".join(f"a[{i}] == a[{i+1}]" for i in range(15))
+    branches = " + ".join(f"(a[{i}] == 0 ? 0 : 0)" for i in range(16, 23))
+    guarded = f"""intent Entry(a[23]:0..1) -> 0..0 {{
+    uses []; requires {chain} && a[15] == 0; ensures result == 0;
+}}
+fn entry implements Entry {{ return [a] = {branches}; }}"""
+    src.write_text(guarded)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(guarded.replace("a[22] == 0 ? 0 : 0", "a[22] == 0 ? 0 : 1/0"))
+    invoke(clc, "check", src, "--strict", error="division-by-zero")
+
+
+def check_contract_orders():
+    src, graph = work / "peaks.cl", work / "peaks.json"
+    example = (root / "examples/peaks.cl").read_text(encoding="utf-8")
+    src.write_text(example)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    (work / "peaks.c").write_bytes(invoke(clc, "emit-c", graph, "peak", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "peaks.c", "/Fepeaks.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "peaks.c", "-o", "peaks.exe")
+    low, high = -(2**63), 2**63 - 1
+    for values in ((high, low, 0), (low, 7, 1), (-4, -4, high), (low, low, low)):
+        args = list(map(str, values))
+        actual = int(invoke(clc, "run", src, "peak", *args, "--strict"))
+        assert actual == int(invoke(work / "peaks.exe", *args)) == max(values)
+    (work / "eight.c").write_bytes(invoke(clc, "emit-c", graph, "peakEight", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "eight.c", "/Feeight.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "eight.c", "-o", "eight.exe")
+    for values in ((low, 1, 2, 3, 4, 5, 6, high), (7, 7, low, low, 7, 7, low, low)):
+        args = list(map(str, values))
+        actual = int(invoke(clc, "run", graph, "peakEight", *args, "--strict"))
+        assert actual == int(invoke(work / "eight.exe", *args)) == max(values)
+
+    for valid in (example.replace("result == a || result == b", "b == result || a == result"),
+                  example.replace(">=", "@").replace("<=", ">=").replace("@", "<=")):
+        src.write_text(valid)
+        invoke(clc, "check", src, "--strict")
+    for old, new, reason in [
+        (" || result == y", "", "proof-required Peak"),
+        ("result >= z", "result > z", "proof-required Peak"),
+        (" || result == h", "", "proof-required PeakEight"),
+        ("result >= z &&", "(result >= z || z == z) &&", "intent-uniqueness-unproved Peak"),
+        ("result >= x && result >= y && result >= z &&", "", "intent-uniqueness-unproved Peak"),
+    ]:
+        src.write_text(example.replace(old, new))
+        invoke(clc, "check", src, "--strict", error=reason)
+
+    # Bound propagation alone must not spend any path choices.
+    prefix = example[:example.index("intent Peak")] + """intent Check<i64>(
+        x: -9223372036854775808..9223372036854775807,
+        y: -9223372036854775808..9223372036854775807,
+        z: -9223372036854775808..9223372036854775807) -> 1..1 {
+    uses [Larger]; ensures result == 1;
+}
+fn verifyMax implements Check {
+"""
+    bounds = prefix + """    let high [larger,x,y] = larger(x,y);
+    let top [larger,high,z] = larger(high,z);
+    return [top,x,y,z] = top >= x && y <= top && top >= z ? 1 : 0;
+}"""
+    src.write_text(bounds)
+    assert b"verifyMax implements Check (1 symbolic path)" in invoke(clc, "check", src, "--strict")
+    for op in (">", "==", "!="):
+        src.write_text(bounds.replace("top >= x", f"top {op} x"))
+        invoke(clc, "check", src, "--strict", error="output-range verifyMax")
+    strict = bounds.replace("top >= x", "top > x")
+    src.write_text(strict.replace("ensures result == 1", "requires x < y; ensures result == 1"))
+    invoke(clc, "check", src, "--strict")
+    src.write_text(bounds.replace("fn larger", "unverified fn larger"))
+    invoke(clc, "check", src, error="output-range verifyMax")
+
+    # A shorter b <= c must not obscure the strict edge in x <= b < t <= c <= d.
+    bridge = example[:example.index("intent Peak")] + """intent Cross<i64>(
+        x: -9223372036854775808..9223372036854775807, y: -9223372036854775808..9223372036854775807,
+        t: -9223372036854775808..9223372036854775807, z: -9223372036854775808..9223372036854775807)
+        -> 0..0 {
+    uses [Larger]; ensures result == 0;
+}
+proc cross implements Cross {
+    [larger,x,y] var b = larger(x,y);
+    [larger,b,t] var c = larger(b,t);
+    [larger,c,z] var d = larger(c,z);
+    [b,t] if (b < t) { [x,d] assert d > x; }
+    [] return 0;
+}"""
+    for comparison in ("d > x", "x < d"):
+        src.write_text(bridge.replace("d > x", comparison))
+        invoke(clc, "check", src, "--strict")
+    for guard in ("b <= t", "t < b"):
+        src.write_text(bridge.replace("b < t", guard))
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+    # The same choice must persist for one call, independent calls must
+    # retain their own alternatives, and an exempt promise carries no facts.
+    choice = prefix.replace("ensures result >= a && b <= result && (result == a || result == b)",
+                            "allows result == a || result == b") + """    let high [larger,x,y] = larger(x,y);
+    return [high,x,y] = high == x || high == y ? 1 : 0;
+}"""
+    src.write_text(choice)
+    invoke(clc, "check", src)
+    for invalid in (
+        choice.replace("[high,x,y] = high == x || high == y", "[high,x] = high == x"),
+        choice.replace("return [high,x,y] = high == x || high == y",
+                       "let other [larger,x,z] = larger(x,z); return [high,other] = high == other"),
+        choice.replace("fn larger", "unverified fn larger"),
+        # A tautology on the input is not an alternative equation for the result.
+        choice.replace("result == b", "b == b").replace("[a,b] = a >= b ? a : b", "[] = 0"),
+    ):
+        src.write_text(invalid)
+        invoke(clc, "check", src, error="output-range verifyMax")
+
+    # The 33rd imported edge must not displace an earlier proof or overrun storage.
+    chain, prev = prefix, "x"
+    for i in range(17):
+        chain += f"    let h{i} [larger,{prev},y] = larger({prev},y);\n"
+        prev = f"h{i}"
+        if i >= 15:
+            src.write_text(chain + f"    return [{prev},x] = {prev} >= x ? 1 : 0; }}")
+            invoke(clc, "check", src, "--strict", error=None if i == 15 else "output-range verifyMax")
+
+
+def check_candidate_sets():
+    src = work / "sets.cl"
+    full = f"{-(2**63)}..{2**63 - 1}"
+    names = "abcdefgh"
+    args = ", ".join(f"{name}: {full}" for name in names)
+    leaves = [f"result == {x}" if i % 2 == 0 else f"{x} == result" for i, x in enumerate(names)]
+    choices = " || ".join("(" + " || ".join(leaves[i:i+2]) + ")" for i in range(0, 8, 2))
+    member = " || ".join(f"v == {x}" for x in names)
+    program = f"""intent Choose<i64>({args}) -> {full} {{
+    uses []; allows {choices};
+}}
+fn pick implements Choose {{ return [h] = h; }}
+intent Probe<i64>({args}) -> 1..1 {{ uses [Choose]; ensures result == 1; }}
+fn probe implements Probe {{
+    let v [pick,a,b,c,d,e,f,g,h] = pick(a,b,c,d,e,f,g,h);
+    return [v,a,b,c,d,e,f,g,h] = {member} ? 1 : 0;
+}}"""
+    src.write_text(program)
+    assert invoke(clc, "check", src).count(b"(1 symbolic path)") == 2
+    # Splitting the OR into a conjunction of disequalities exercises
+    # ordinary replay, including the final candidate, independently of
+    # the membership shortcut.
+    opposite = " && ".join(f"v != {x}" for x in names)
+    src.write_text(program.replace(member + " ? 1 : 0", opposite + " ? 0 : 1"))
+    invoke(clc, "check", src)
+    for invalid in (
+        program.replace(",g,h] = v", ",g] = v").replace(" || v == h", ""),
+        program.replace("fn pick", "unverified fn pick"),
+        program.replace("h == result", "h == h"),
+        program.replace(" || v == h", " || v == h && h == 0"),
+    ):
+        src.write_text(invalid)
+        invoke(clc, "check", src, error="output-range probe")
+    src.write_text(program.replace("v == a ||", "1 / 0 == a ||"))
+    invoke(clc, "check", src, error="division-by-zero")
+
+    # When one direct bound is missing, all the other candidates must
+    # still be covered. An independent premise can supply that bound.
+    example = (root / "examples/peaks.cl").read_text(encoding="utf-8")
+    relay = example[:example.index("intent PeakFour")] + f"""
+intent Relay<i64>(a: {full}, b: {full}, c: {full}) -> {full} {{
+    uses [Peak]; requires a < b;
+    ensures result >= b && result >= c && (result == a || result == b || result == c);
+}}
+fn relay implements Relay {{ return [peak,a,b,c] = peak(a,b,c); }}
+"""
+    src.write_text(relay)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(relay.replace("a < b", "a > b"))
+    invoke(clc, "check", src, "--strict", error="intent-uniqueness-unproved Relay")
+
+    # Exhaust the table on one path. The extra call cannot take an
+    # earlier group's alternatives, even with an identical signature.
+    triple = f"""intent Pick<i64>(a: {full}, b: {full}, c: {full}) -> {full} {{
+    uses []; allows result == a || result == b || result == c;
+}}
+fn pick implements Pick {{ return [c] = c; }}
+intent Last<i64>(x: {full}, y: {full}, z: {full}, w: {full}) -> 0..0 {{
+    uses [Pick]; ensures result == 0;
+}}
+proc last implements Last {{
+"""
+    for i in range(33):
+        third = "w" if i == 32 else "z"
+        triple += f"    [pick,x,y,{third}] var v{i} = pick(x,y,{third});\n"
+        if i >= 31:
+            src.write_text(triple + f"    [v{i},x,y,z] assert v{i} == x || v{i} == y || v{i} == z;\n"
+                           "    [] return 0;\n}")
+            invoke(clc, "check", src, error="assertion" if i == 32 else None)
+
+
+def check_views():
+    text = (root / "examples/views.cl").read_text(encoding="utf-8")
+    src, graph = work / "views.cl", work / "views.json"
+    src.write_text(text)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    inputs = ["5", "8", "9", "42", "3"]
+    assert int(invoke(clc, "run", graph, "relay", *inputs)) == 42
+    assert int(invoke(clc, "run", src, "localPick", "2", "79")) == 79
+    invoke(clc, "run", src, "relay", "101", *inputs[1:], error="argument-range")
+    (work / "view.h").write_bytes(invoke(clc, "emit-header", src, "relay"))
+    (work / "view.c").write_bytes(invoke(clc, "emit-module", src, "relay"))
+    (work / "driver.c").write_text("""#include "view.h"
+int main(void) {
+    struct cl_arg_relay_0 arg = {{5,8,9,42}};
+    struct cl_result_relay r = cl_api_relay(arg, 3);
+    if (r.status || r.value != 42 || cl_api_relay(arg, 4).status != 1) return 1;
+    arg.data[0] = -1;
+    return cl_api_relay(arg, 3).status != 1;
+}
+""")
+    (work / "cli.c").write_bytes(invoke(clc, "emit-c", src, "relay"))
+    for name, files in [("views", ["view.c", "driver.c"]), ("cli", ["cli.c"])]:
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", *files, "/Fe" + name + ".exe")
+        else:
+            invoke(cc, "-std=c11", "-O2", *files, "-o", name + ".exe")
+    invoke(work / "views.exe")
+    # A translation unit using the four-element header cannot be linked
+    # with the new five-element definition, even without whole-program LTO.
+    src.write_text(text.replace("[4 @Slot]", "[5 @Slot]"))
+    (work / "wide.c").write_bytes(invoke(clc, "emit-module", src, "relay"))
+    if msvc in ("1", "TRUE", "ON"):
+        stale = [cc, "/nologo", "/std:c11", "wide.c", "driver.c", "/Festale.exe"]
+    else:
+        stale = [cc, "-std=c11", "wide.c", "driver.c", "-o", "stale.exe"]
+    result = subprocess.run(stale, cwd=work, capture_output=True, timeout=10)
+    assert result.returncode and b"cl_entry_v1_2_4_0_relay" in result.stdout + result.stderr, result
+    (work / "mix.c").write_text('#include "view.h"\n#include "wide.c"\n')
+    flags = (["/nologo", "/std:c11", "/c"] if msvc in ("1", "TRUE", "ON") else ["-std=c11", "-c"])
+    mixed = subprocess.run([cc, *flags, "mix.c"], cwd=work, capture_output=True, timeout=10)
+    assert mixed.returncode and b"incompatible Codelang parameter layout" in mixed.stdout + mixed.stderr
+    assert int(invoke(work / "cli.exe", *inputs)) == 42
+    for invalid in [inputs[1:], ["101", *inputs[1:]]]:
+        assert subprocess.run([work / "cli.exe", *invalid], timeout=5).returncode == 2
+    for old, new, error in [
+        ("[data,index]", "[index]", "missing-dependency"),
+        ("[items,index,pick]", "[items,index]", "missing-dependency"),
+        ("[cells] seal", "[cells] release", "released"),
+        ("cells[4 @Slot]", "cells[5 @Slot]", "array-length"),
+        ("cells[4 @Slot]", "cells[4 @Other]", "index-unit"),
+        ("100 @Item = 0", "101 @Item = 0", "array-range"),
+        ("[items,index,pick]", "[items] items[0] = 1; [items,index,pick]", "read-only"),
+        ("[items,index,pick]", "[items] release items; [items,index,pick]", "resource"),
+        ("[items,index,pick]", "[items] var a[items]: 0..1 = 0; [items,index,pick]", "array-length"),
+        ("uses [];", "uses []; requires data[0] == 0;", "precondition"),
+        ("index: 0..3 @Slot", "index: 0..4 @Slot", "index-range"),
+        ("data[4 @Slot]", "data[1025 @Slot]", "array-size"),
+    ]:
+        src.write_text(text.replace(old, new))
+        invoke(clc, "check", src, error=error)
+    src.write_text(text + "unverified proc unsafe() uses [pick] { [pick] return pick(0,0); }")
+    invoke(clc, "check", src, error="array-boundary")
+    src.write_text("""intent Bad(a[2]: 0..1, b[2]: 0..1) -> 0..1 { uses []; ensures result == a[0]; }
+fn bad implements Bad { return [b] = b[0]; }""")
+    invoke(clc, "check", src, error="proof-required")
+    dynamic = text + """
+intent Pass(n: 0..4) -> 0..100 @Item { uses [Pick]; requires n == 4; ensures result == 0; }
+proc pass implements Pass { [n] var a[n @Slot]: 0..100 @Item = 0; [pick,a] return pick(a,0); }
+"""
+    src.write_text(dynamic)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(dynamic.replace("requires n == 4;", ""))
+    invoke(clc, "check", src, error="array-length")
+
+
+def check_slices():
+    src, graph = work / "slices.cl", work / "slices.json"
+    # The two views overlap in exactly one cell. The second offset is
+    # relative to the original array, even if the first view is nonzero.
+    read = """intent Cross(x[2 @Slot]: 0..9 @Item, y[2 @Slot]: 0..9 @Item) -> 0..18 @Item {
+    uses []; requires x[1] == y[0]; ensures result == x[0] + y[1];
+}
+fn cross implements Cross { return [x,y] = x[0] + y[1]; }
+"""
+    pair = """intent Pair(a[5 @Slot]: 0..9 @Item, i: 0..2 @Slot) -> 0..18 @Item {
+    uses [Cross]; ensures result == a[i] + a[i+2];
+}
+fn pair implements Pair { return [cross,a,i] = cross(a[i,2],a[i+1,2]); }
+"""
+    dynamic = """intent Tail(n: 0..5 @Slot, i: 0..2 @Slot) -> 0..18 @Item {
+    uses [Cross]; requires i+3 <= n; ensures result == 0;
+}
+proc tail implements Tail {
+    [n] var t[n @Slot]: 0..9 @Item = 0;
+    [t] seal t;
+    [cross,t,i] return cross(t[i,2],t[i+1,2]);
+}
+"""
+    # For a[0] == 0, the first write changes the element that selected
+    # the slice. Its base and the second write's index must stay frozen.
+    shift = """intent Shift(v[3]: 0..2) -> 0..2 {
+    uses []; requires v[0] < 2;
+    updates v[0] = 2; updates v[v[0]+1] = v[0]; ensures result == v[v[0]+1];
+}
+proc shift implements Shift {
+    [v] var old = v[0]; [v,old] var r = v[old+1];
+    [v] v[0] = 2; [v,old] v[old+1] = old; [r] return r;
+}
+"""
+    window = """intent Window(a[5]: 0..2) -> 0..2 {
+    uses [Shift]; requires a[a[0]] < 2;
+    updates a[a[0]] = 2; updates a[a[0]+a[a[0]]+1] = a[a[0]];
+    ensures result == a[a[0]+a[a[0]]+1];
+}
+proc window implements Window {
+    [a] var start = a[0]; [a,start] var old = a[start];
+    [a,shift] var r = shift(a[a[0],3]);
+    [a,start,old] assert a[start] == 2 && a[start+old+1] == old;
+    [r] return r;
+}
+"""
+    relay = """intent Relay(b[6]: 0..2, i: 0..1) -> 0..2 {
+    uses [Window]; requires b[i+b[i]] < 2;
+    updates b[i+b[i]] = 2; updates b[i+b[i]+b[i+b[i]]+1] = b[i+b[i]];
+    ensures result == b[i+b[i]+b[i+b[i]]+1];
+}
+proc relay implements Relay { [window,b,i] return window(b[i,5]); }
+"""
+    src.write_text(read + pair + dynamic + shift + window + relay)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    doc = json.loads(graph.read_bytes())
+    expr = next(f for f in doc["functions"] if f["fn"] == "pair")["nodes"][-1]["expr"]
+    assert expr == ["call", "cross", ["slice", "a", "i", 2], ["slice", "a", ["+", "i", 1], 2]]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    assert int(invoke(clc, "run", graph, "pair", "1", "3", "4", "6", "9", "2", "--strict")) == 13
+    assert int(invoke(clc, "run", src, "tail", "4", "1", "--strict")) == 0
+    context = json.loads(invoke(clc, "context", src, "relay", "--locals"))
+    ids = {b["name"]: b["id"] for b in context["bindings"]}
+    call, = (s for s in context["sites"] if s["calls"] == ["window"])
+    assert set(call["reads"]) == {ids["b"], ids["i"]}
+    assert set(call["writes"]) == {ids["b"], ids["result"]}
+    (work / "slices.c").write_bytes(invoke(clc, "emit-c", graph, "relay", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "slices.c", "/Feslices.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "slices.c", "-o", "slices.exe")
+    for args, expected in [("1 0 2 1 1 2 1", b"2 1 2 0 1 1 2"),
+                           ("2 2 1 1 1 2 1", b"2 2 2 1 2 1 1"),
+                           ("2 1 0 1 1 2 0", b"1 2 1 2 0 1 2")]:
+        assert invoke(clc, "run", src, "relay", *args.split(), "--strict").splitlines() == [expected]
+        assert invoke(work / "slices.exe", *args.split()).splitlines() == [expected]
+
+    for length in (0, -1, "i", ["+", 1, 1]):
+        expr[2][3] = length
+        graph.write_text(json.dumps(doc))
+        invoke(clc, "check", graph, "--strict", error="slice-length")
+    for old, new, error in [
+        ("[cross,a,i]", "[cross,a]", "missing-dependency"),
+        ("[cross,a,i]", "[cross,i]", "missing-dependency"),
+        ("a[i,2]", "a[i,1]", "array-length"),
+        ("a[i,2]", "a[i,0]", "slice-length"),
+        ("a[i,2]", "a[i,1+1]", "slice-length"),
+        ("a[i,2]", "a[i-1,2]", "slice-range"),
+        ("a[i+1,2]", "a[i+2,2]", "slice-range"),
+        ("a[i+1,2]", "a[i,2]", "precondition"),
+        ("a[i,2]", "a[a[0],2]", "unit-mismatch"),
+        ("a[5 @Slot]", "a[5 @Other]", "index-unit"),
+        ("a[5 @Slot]: 0..9", "a[5 @Slot]: 0..10", "array-range"),
+        ("a[i] +", "a[i,2] +", "slice-context"),
+    ]:
+        src.write_text(read + pair.replace(old, new))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A writable view and a read-only sibling may touch at the boundary.
+    local = """intent Local() -> 0..2 { uses [Shift]; ensures result == 0; }
+proc local implements Local {
+    [] var a[6]: 0..2 = 0;
+    [shift,a] return shift(a[0,3]);
+}
+"""
+    extra = shift.replace("Shift(v[3]", "Shift(other[3]: 0..2, v[3]")
+    src.write_text(extra + local.replace("a[0,3]", "a[3,3],a[0,3]"))
+    invoke(clc, "check", src, "--strict")
+    for text, error in [
+        (read + dynamic.replace("i+3 <= n", "i+2 <= n"), "slice-range"),
+        (read + dynamic.replace("seal t", "release t"), "released"),
+        (shift + local.replace("[shift,a]", "[a] seal a; [shift,a]"), "read-only"),
+        (extra + local.replace("a[0,3]", "a[2,3],a[0,3]"), "update-alias"),
+        (shift + window.replace("requires a[a[0]] < 2;", ""), "precondition"),
+        (shift + window.replace("updates a[a[0]] = 2", "updates a[a[0]] = 1"), "update-value"),
+        (shift + window.replace("requires a", "requires a[0] > 0 && a")
+         .replace("updates a[a[0]] = 2", "updates a[0] = 2"), "update-index"),
+        (shift + window.replace("ensures result == a[a[0]+a[a[0]]+1]", "ensures result == a[a[0]]"),
+         "proof-required"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A repeated non-affine start still denotes the same operand. The
+    # following whole-array call must not inherit the earlier offset.
+    wrapped = """intent Second(p[2]: 0..9) -> 0..9 { uses []; ensures result == p[1]; }
+fn second implements Second { return [p] = p[1]; }
+intent Wrap(a[5]: 0..9, i: 0..7, b[2]: 0..9) -> 0..18 {
+    uses [Second]; ensures result == a[i%4+1] + b[1];
+}
+fn wrap implements Wrap { return [second,a,i,b] = second(a[i%4,2]) + second(b); }
+"""
+    src.write_text(wrapped)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(wrapped.replace("a[i%4+1]", "a[i%4]"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
+    # The view translates its relative j+1 by the opaque start i%2.
+    # Rebuilding j+1 preserves its coefficients. k+1 has the same range
+    # and origin but depends on a different argument.
+    shifted = """intent Put<i64>(view[3]: 0..9, j: 0..1) -> 0..9 {
+    uses []; updates view[j+1] = 9; ensures result == view[j+1];
+}
+proc put implements Put {
+    [view,j] var old = view[j+1];
+    [view,j] view[j+1] = 9;
+    [old] return old;
+}
+intent Relay(data[4]: 0..9, i: 0..9, j: 0..1, k: 0..1) -> 0..9 {
+    uses [Put]; updates data[i%2+(j+1)] = 9; ensures result == data[i%2+(j+1)];
+}
+proc relay implements Relay { [data,i,j,put] return put(data[i%2,3],j); }
+"""
+    src.write_text(shifted)
+    assert invoke(clc, "run", src, "relay", "1", "2", "3", "4", "3", "1", "0", "--strict").split() == [
+        b"4", b"1", b"2", b"3", b"9"]
+    src.write_text(shifted.replace("result == data[i%2+(j+1)]", "result == data[i%2+(k+1)]"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+    src.write_text(shifted.replace("updates data[i%2+(j+1)]", "updates data[i%2+(k+1)]"))
+    invoke(clc, "check", src, "--strict", error="update-index")
+
+
+def check_disjoint_slices():
+    src, graph = work / "disjoint.cl", work / "disjoint.json"
+    # The two views have different widths and either may come first.
+    # The single owner in swapAt must receive both writes from trade.
+    trade = """intent Trade(x[2]: 0..9, y[3]: 0..9) -> 0..9 {
+    uses []; updates x[0] = y[2]; updates y[2] = x[0]; ensures result == y[2];
+}
+proc trade implements Trade {
+    [x] var old = x[0]; [x,y] x[0] = y[2]; [y,old] y[2] = old; [x] return x[0];
+}
+"""
+    swap = """intent SwapAt(a[8]: 0..9, i: 0..6, j: 0..5) -> 0..9 {
+    uses [Trade]; requires i+2 <= j || j+3 <= i;
+    updates a[i] = a[j+2]; updates a[j+2] = a[i]; ensures result == a[j+2];
+}
+proc swapAt implements SwapAt {
+    [a,i] var old = a[i];
+    [trade,a,i,j] var r = trade(a[i,2],a[j,3]);
+    [a,i,j,old,r] assert a[i] == r && a[j+2] == old;
+    [r] return r;
+}
+"""
+    relay = """intent Relay(b[9]: 0..9, i: 0..6, j: 0..5) -> 0..9 {
+    uses [SwapAt]; requires i+2 <= j || j+3 <= i;
+    updates b[j+3] = b[i+1]; updates b[i+1] = b[j+3]; ensures result == b[j+3];
+}
+proc relay implements Relay { [swapAt,b,i,j] return swapAt(b[1,8],i,j); }
+"""
+    # The first write changes a[0], used to locate the second view, to 9.
+    # All arguments and all update addresses must use the earlier value.
+    local = """intent Local(k: 0..1) -> 0..1 { uses [Trade]; ensures result == k; }
+proc local implements Local {
+    [] var a[6]: 0..9 = 0;
+    [a,k] a[0] = k; [a,k] a[k+4] = 9;
+    [a,trade] var r = trade(a[0,2],a[a[0]+2,3]);
+    [a,r] assert r == 9 && a[0] == 9;
+    [a,k] return a[k+4];
+}
+"""
+    src.write_text(trade + swap + relay + local)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for k in ("0", "1"):
+        assert int(invoke(clc, "run", graph, "local", k, "--strict")) == int(k)
+    (work / "disjoint.c").write_bytes(invoke(clc, "emit-c", graph, "relay", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "disjoint.c", "/Fedisjoint.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "disjoint.c", "-o", "disjoint.exe")
+    for i, j in [(1, 3), (6, 3), (0, 5)]:
+        cells = list(range(9))
+        args = list(map(str, [*cells, i, j]))
+        left, right = i + 1, j + 3
+        cells[left], cells[right] = cells[right], cells[left]
+        expected = " ".join(map(str, [cells[left], *cells])).encode()
+        assert invoke(clc, "run", src, "relay", *args, "--strict").splitlines() == [expected]
+        assert invoke(work / "disjoint.exe", *args).splitlines() == [expected]
+
+    # The first mutation overlaps only on an element neither side writes.
+    # The proof must cover the entire borrowed interval.
+    for old, new, error in [
+        ("i+2 <= j", "i+1 <= j", "update-alias"),
+        ("j+3 <= i", "j+2 <= i", "update-alias"),
+        ("i+2 <= j || j+3 <= i", "i != j", "update-alias"),
+        ("0..6", "0..7", "slice-range"),
+        ("updates a[j+2] = a[i];", "", "update-multiple"),
+        ("ensures", "updates a[i+1] = 0; ensures", "update-required"),
+        ("updates a[i] =", "updates a[i+1] =", "update-index"),
+        ("a[i] = a[j+2]", "a[i] = a[j]", "update-value"),
+        ("result == a[j+2]", "result == a[i]", "proof-required"),
+    ]:
+        src.write_text(trade + swap.replace(old, new))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # For two single cells, distinct values at entry prove the addresses
+    # differ even without an ordering fact about the indices.
+    singles = trade.replace("x[2]", "x[1]").replace("y[3]", "y[1]").replace("y[2]", "y[0]")
+    cells = (swap.replace("i+2 <= j || j+3 <= i", "a[i] != a[j]").replace("j+2", "j")
+             .replace("a[i,2],a[j,3]", "a[i,1],a[j,1]"))
+    src.write_text(singles + cells)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(singles + cells.replace("a[i] != a[j]", "a[i] == a[j]"))
+    invoke(clc, "check", src, "--strict", error="update-alias")
+
+    # Reuse both premises when reading back the writes and matching them
+    # to the caller's contract. Neither fact alone separates the windows.
+    bridge = swap.replace("a[8]: 0..9, i: 0..6, j: 0..5", "a[24]: 0..9, i: 0..20, k: 0..22, j: 0..21")
+    for guard, weak in [("i+2 <= k && k <= j", "i+1 <= k && k <= j"),
+                        ("j+3 <= k && k <= i", "j+2 <= k && k <= i")]:
+        program = trade + bridge.replace("i+2 <= j || j+3 <= i", guard)
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict")
+        src.write_text(program.replace(guard, weak))
+        invoke(clc, "check", src, "--strict", error="update-alias")
+        src.write_text(program.replace("a[i] == r && a[j+2] == old", "a[i] == old && a[j+2] == r"))
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+    # The two readers can coincide. Moving just the last reader one cell
+    # left conflicts only with the second writer and must be diagnosed.
+    extra = trade.replace("y[3]: 0..9)", "tag: 0..1, y[3]: 0..9, p[2]: 0..9, q[2]: 0..9)")
+    shared = """intent Shared() -> 0..9 { uses [Trade]; ensures result == 0; }
+proc shared implements Shared {
+    [] var a[7]: 0..9 = 0;
+    [trade,a] return trade(a[0,2],0,a[2,3],a[5,2],a[5,2]);
+}
+"""
+    src.write_text(extra + shared)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(extra + shared.replace("a[5,2]);", "a[4,2]);"))
+    invoke(clc, "check", src, "--strict", error="update-alias")
+    src.write_text(trade + shared.replace("a[7]", "a[3]").replace("0,a[2,3],a[5,2],a[5,2]", "a"))
+    invoke(clc, "check", src, "--strict", error="update-alias")
+
+
+def check_array_preconditions():
+    src = work / "array_pre.cl"
+    read = """intent Positive(a[2 @Slot]: 0..9 @Item, i: 0..2 @Slot) -> 1..9 @Item {
+    uses []; requires i < 2 && a[i] > 0; ensures result == a[i];
+}
+fn positive implements Positive { return [a,i] = a[i]; }
+"""
+    # Each callee checks the state at its own entry. The second call to
+    # consume must not reuse the premise that justified the first one.
+    consume = """intent Consume(b[2 @Slot]: 0..9 @Item, k: 0..1 @Slot) -> 1..9 @Item {
+    uses [Positive]; requires b[k] > 0; updates b[k] = 0; ensures result == b[k];
+}
+proc consume implements Consume {
+    [positive,b,k] var old: 1..9 @Item = positive(b,k);
+    [b,k] b[k] = 0;
+    [old] return old;
+}
+intent Local(k: 0..1 @Slot) -> 1..9 @Item { uses [Consume]; ensures result == 7; }
+proc local implements Local {
+    [] var buf[2 @Slot]: 0..9 @Item = 0;
+    [buf,k] buf[k] = 7;
+    [consume,buf,k] var saved: 1..9 @Item = consume(buf,k);
+    [buf,k] assert buf[k] == 0;
+    [saved] return saved;
+}
+"""
+    src.write_text(read + consume)
+    assert int(invoke(clc, "run", src, "local", "1", "--strict")) == 7
+    invoke(clc, "run", src, "positive", "3", "4", "2", "--strict", error="precondition")
+    src.write_text(read.replace("i < 2 &&", "i == 2 ||").replace("= a[i];", "= (i == 2 ? 1 : a[i]);"))
+    assert int(invoke(clc, "run", src, "positive", "0", "0", "2", "--strict")) == 1
+    for program, error in [
+        (read.replace("i < 2 && a[i] > 0", "a[i] > 0 && i < 2"), "index-range"),
+        (read.replace("a[i] > 0", "a[i] > i"), "unit-mismatch"),
+        (read.replace("a[i] > 0", "a[a[0]] > 0"), "unit-mismatch"),
+        (read + consume.replace("[buf,k] buf[k] = 7;", ""), "precondition"),
+        (read + consume.replace("[old] return old;", "[positive,b,k] return positive(b,k);"), "precondition"),
+        (read + consume.replace("[saved] return saved;", "[consume,buf,k] return consume(buf,k);"), "precondition"),
+    ]:
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # All 16 axes must have concrete values in a single input. Separately
+    # satisfiable reads are insufficient if their indices later coincide.
+    def entry(args, predicate, width=""):
+        src.write_text(f"""intent Entry{width}({args}) -> 0..0 {{ uses []; requires {predicate}; ensures result == 0; }}
+fn entry implements Entry {{ return [] = 0; }}""")
+
+    full = "a[15]: 0..1, k: 0..1"
+    total = "k+" + "+".join(f"a[{i}]" for i in range(15))
+    entry(full, total + " == 16")
+    invoke(clc, "check", src, "--strict")
+    pair = "a[2]: 0..1, i: 0..1, j: 0..1"
+    # The first concrete trial aliases i and j, so it reaches the RHS
+    # before the symbolic pass. Diagnose the contract, even on overflow.
+    for expr, code in [
+        ("1/0", "division-by-zero"), ("a[2]", "index-range"),
+        ("a[9223372036854775807]", "index-range"), ("-9223372036854775808%-1", "overflow"),
+        ("9223372036854775807+1", "overflow"), ("-9223372036854775808-1", "overflow"),
+        ("9223372036854775807*2", "overflow"), ("-(-9223372036854775808)", "overflow"),
+    ]:
+        entry(pair, f"a[i] != a[j] || {expr} == 1", "<i64>")
+        r = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
+        assert r.returncode == 1 and r.stdout, r
+        error = json.loads(r.stdout)
+        assert error["code"] == code and error["location"]["line"] == 1, error
+
+    for args, predicate in [
+        (pair, "a[i] == 0 && a[j] == 1 && i != j"),
+        (pair, "a[i] == 0 && a[j] == 1"),
+        (pair, "a[i] != a[j]"),
+        (pair + ", k: 0..1", "i == j && a[i] != a[k]"),
+        ("a[2]: 0..1", "a[a[0]] == 1"),
+        ("a[3]: 0..2, i: 0..2, j: 0..2, k: 0..2", "a[i] == 0 && a[j] == 1 && a[k] == 2"),
+    ]:
+        entry(args, predicate)
+        invoke(clc, "check", src, "--strict")
+    for args, predicate in [
+        (full, f"2*({total}) == 31"),
+        ("a[2]: 0..1", "a[0] == 0 && a[0] == 1"),
+        ("a[2]: 0..1", "a[a[0]] == 1 && a[0] == 0"),
+        (pair, "a[i] == 0 && a[j] == 1 && i == j"),
+    ]:
+        entry(args, predicate)
+        r = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
+        assert r.returncode == 1 and json.loads(r.stdout)["code"] in {"empty-domain", "domain-unproved"}, r
+
+    # The converse follows only for reads from the same array version.
+    distinct = """intent Apart(a[2]: 0..9, i: 0..1, j: 0..1) -> 0..1 {
+    uses []; requires a[i] != a[j]; ensures result == 0;
+}
+fn apart implements Apart { return [i,j] = (j == i ? 1 : 0); }
+"""
+    for comparison in ["!=", "<", ">"]:
+        src.write_text(distinct.replace("!=", comparison))
+        invoke(clc, "check", src, "--strict")
+    for comparison in ["==", "<=", ">="]:
+        src.write_text(distinct.replace("!=", comparison))
+        invoke(clc, "check", src, "--strict", error="proof-required")
+    src.write_text(distinct.replace("a[2]: 0..9,", "a[2]: 0..9, b[2]: 0..9,").replace("a[j]", "b[j]"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+    # Updating may make a previously read value differ at the very same
+    # address. The disjointness cannot be assumed across the update.
+    src.write_text("""intent Versions(a[2]: 0..9, i: 0..1, j: 0..1) -> 0..0 {
+    uses []; updates a[i] = 9; ensures result == 0;
+}
+proc versions implements Versions {
+    [a,i] var before = a[i];
+    [a,i] a[i] = 9;
+    [a,j,before] if (a[j] != before) { [i,j] assert i != j; }
+    [] return 0;
+}""")
+    invoke(clc, "check", src, "--strict", error="assertion")
+
+    src.write_text((root / "examples/inventory.cl").read_text(encoding="utf-8"))
+    assert invoke(clc, "run", src, "take", "0", "1", "12", "6", "2", "5", "--strict").split() == [
+        b"7", b"0", b"1", b"7", b"6"]
+    assert int(invoke(clc, "run", src, "twoOrders", "12", "5", "7", "--strict")) == 0
+    invoke(clc, "run", src, "take", "0", "1", "12", "6", "2", "13", "--strict", error="precondition")
+    invoke(clc, "run", src, "take", "0", "1", "12", "6", "4", "1", "--strict", error="precondition")
+    src.write_text(src.read_text().replace("initial >= first + second", "initial >= first"))
+    invoke(clc, "check", src, "--strict", error="assertion")
+
+
+def check_updates():
+    src, graph = work / "update.cl", work / "update.json"
+    replace = """intent Replace(data[4]: 0..100, i: 0..3, v: 0..100) -> 0..100 {
+    uses []; updates data[i] = v; ensures result == data[i];
+}
+proc replace implements Replace {
+    [data,i] var old = data[i];
+    [data,i,v] data[i] = v;
+    [old] return old;
+}
+"""
+    # Both exits return the original cell. The assertion reads the live cell.
+    reflect = """intent Reflect(i: 0..3, data[4]: 0..100) -> 0..100 {
+    uses [Replace]; requires i > 0; updates data[i] = 100 - data[i]; ensures result == data[i];
+}
+proc reflect implements Reflect {
+    [data,i] var old = data[i];
+    [i] if (i == 1) {
+        [data,i,old] data[i+0] = 100 - old;
+        [data,i,old] assert data[i] == 100 - old;
+        [old] return old;
+    }
+    [replace,data,i,old] return replace(data,i,100-old);
+}
+"""
+    # The second call starts with the first call's updated array.
+    local = """intent Twice(i: 0..3, v: 0..100) -> 0..100 {
+    uses [Replace]; ensures result == v;
+}
+proc twice implements Twice {
+    [] var buf[4]: 0..100 = 0;
+    [replace,buf,i,v] var prior = replace(buf,i,v);
+    [prior] assert prior == 0;
+    [replace,buf,i] prior = replace(buf,i,1);
+    [buf,i] assert buf[i] == 1;
+    [prior] return prior;
+}
+"""
+    # At index zero the write changes the cell used to compute the index.
+    indexed = """intent Redirect(a[4]: 0..3) -> 0..3 {
+    uses []; updates a[a[0]] = 1; ensures result == a[0];
+}
+proc redirect implements Redirect {
+    [a] var k = a[0]; [a,k] a[k] = 1; [k] return k;
+}
+"""
+    # Equality is learned after the original reads. It applies to those
+    # snapshots only and cannot establish that the current cell is unchanged.
+    snapshots = """intent Snap(a[4]: 0..9, i: 0..3, j: 0..3) -> 0..9 {
+    uses []; updates a[i] = 0; ensures result == a[i];
+}
+proc snap implements Snap {
+    [a,i] var x = a[i];
+    [a,j] var y = a[j];
+    [a,i] a[i] = 0;
+    [i,j] if (i == j) { [x,y] assert x == y; }
+    [x] return x;
+}
+"""
+    # Neither equality nor disjointness follows from the interval alone.
+    offsets = """intent Offset(a[4]: 0..9, i: 0..100, j: 0..3) -> 0..9 {
+    uses []; updates a[i%4] = 9; ensures result == (i%4 == j ? 9 : a[j]);
+}
+proc offset implements Offset {
+    [a,i] a[i%4] = 9;
+    [a,j] return a[j];
+}
+"""
+    guarded = reflect.replace("i: 0..3", "i: 0..4").replace("i > 0;", "i > 0 && i < 4 && data[i] > 0;")
+    src.write_text(replace + guarded + local + indexed + snapshots + offsets)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    data = json.loads(graph.read_bytes())
+    assert data["functions"][0]["updates"] == ["data", "i", "v"]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    assert int(invoke(clc, "run", src, "twice", "2", "77", "--strict")) == 77
+    assert invoke(clc, "run", src, "redirect", "0", "2", "1", "3", "--strict").splitlines() == [b"0 1 2 1 3"]
+    (work / "update.c").write_bytes(invoke(clc, "emit-c", src, "reflect", "--strict"))
+    (work / "update.h").write_bytes(invoke(clc, "emit-header", src, "reflect", "--strict"))
+    (work / "update_api.c").write_bytes(invoke(clc, "emit-module", src, "reflect", "--strict"))
+    (work / "update_driver.c").write_text("""#include "update.h"
+int main(void) {
+    struct cl_arg_reflect_1 arg = {{5,8,9,42}};
+    struct cl_result_reflect r = cl_api_reflect(3, arg);
+    if (r.status || r.value != 42 || arg.data[3] != 42) return 1;
+    if (r.updated.data[0] != 5 || r.updated.data[1] != 8 ||
+        r.updated.data[2] != 9 || r.updated.data[3] != 58) return 2;
+    if (cl_api_reflect(0, arg).status != 2 || cl_api_reflect(4, arg).status != 2) return 3;
+    arg.data[3] = 0;
+    return cl_api_reflect(3, arg).status != 2 || cl_api_reflect(5, arg).status != 1;
+}
+""")
+    for name, files in [("update", ["update.c"]), ("update_api", ["update_api.c", "update_driver.c"])]:
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", *files, "/Fe" + name + ".exe")
+        else:
+            invoke(cc, "-std=c11", "-O2", *files, "-o", name + ".exe")
+    invoke(work / "update_api.exe")
+    for i, expected in [("1", b"8 5 92 9 42"), ("3", b"42 5 8 9 58")]:
+        args = i, "5", "8", "9", "42"
+        assert invoke(clc, "run", graph, "reflect", *args, "--strict").splitlines() == [expected]
+        assert invoke(work / "update.exe", *args).splitlines() == [expected]
+    for args in [("4", "5", "8", "9", "42"), ("3", "5", "8", "9", "0")]:
+        invoke(clc, "run", graph, "reflect", *args, "--strict", error="precondition")
+        r = subprocess.run([work / "update.exe", *args], capture_output=True, timeout=10)
+        assert r.returncode == 2 and not r.stdout, r
+
+    # Changing the graph to promise an unchanged cell must fail even though
+    # the new value would trivially equal a read of the post-state.
+    data["functions"][0]["updates"][2] = ["at", "data", "i"]
+    graph.write_text(json.dumps(data))
+    invoke(clc, "check", graph, "--strict", error="update-value")
+    write = "[data,i,v] data[i] = v;"
+    call = "replace(data,i,100-old)"
+    relay = "[replace,data,i,old] return " + call + ";"
+    site = "[replace,buf,i,v] var prior"
+    loop = "[i] var n = i; [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; "
+    # A write through a call in the loop invalidates the initial zeroes.
+    stale = """intent Stale(n: 0..1) -> 0..100 { uses [Replace]; ensures result == 0; }
+proc stale implements Stale {
+    [] var a[4]: 0..100 = 0;
+    [n] var left: 0..1 = n;
+    [left] while (left > 0) invariant [left] left >= 0; decreases [left] left; {
+        [a,replace] var before = replace(a,0,1);
+        [] left = 0;
+    }
+    [a] return a[0];
+}"""
+    for text, error in [
+        (replace.split("proc replace")[0] + "fn replace implements Replace { return [data,i] = data[i]; }",
+         "update-context"),
+        (replace.replace(write, "[i] if (i == 0) { [old] return old; } " + write), "update-required"),
+        (replace.replace(write, write + write), "update-multiple"),
+        (replace.replace(write, "[data,i,v] data[3-i] = v;"), "update-index"),
+        (replace.replace(write, "[data,i,v] data[i] = 100-v;"), "update-value"),
+        (replace.replace("[old] return old;", "[data,i] return data[i];"), "proof-required"),
+        (indexed.replace("[a,k] a[k] = 1;", "[a] a[0] = 0;").replace("a[a[0]] = 1", "a[a[0]] = 0"),
+         "update-index"),
+        (replace + reflect.replace(relay, "[data,i,old] data[i] = 100-old; " + relay), "update-multiple"),
+        (replace + reflect.replace(call, "replace(data,i-1,100-old)"), "update-index"),
+        (replace + reflect.replace(call, "replace(data,i,old)"), "update-value"),
+        (replace + reflect.replace(call, call + "+0"), "update-context"),
+        (replace + local.replace(site, "[replace,buf,i,v] assert replace(buf,i,v)==0; " + site), "update-context"),
+        (replace + local.replace(site, "[replace,buf,i,v] if (replace(buf,i,v)==0) { [] return 0; } " + site),
+         "update-context"),
+        (replace + local.replace("buf[4]: 0..100", "buf[4]: 0..99"), "array-range"),
+        (replace + local.replace(site, "[buf] seal buf; " + site), "read-only"),
+        (replace.replace("v: 0..100)", "v: 0..100, other[4]: 0..100)")
+         + local.replace("buf,i,v)", "buf,i,v,buf)").replace("buf,i,1)", "buf,i,1,buf)"), "update-alias"),
+        (replace.replace(write, loop + "{ " + write + " [n] n = n - 1; }"), "update-loop"),
+        (replace + reflect.replace(relay, loop + "{ " + relay + " } [old] return old;"), "update-loop"),
+        (replace + stale, "proof-required"),
+        (snapshots.replace("if (i == j)", "if (i != j)"), "assertion"),
+        (snapshots.replace("[x,y] assert x == y", "[a,j,y] assert a[j] == y"), "assertion"),
+        (snapshots.replace("i: 0..3", "b[4]: 0..9, i: 0..3")
+         .replace("[a,j] var y = a[j]", "[b,j] var y = b[j]"), "assertion"),
+        (offsets.replace("i%4 == j ?", "i%4 != j ?"), "proof-required"),
+        (snapshots.replace("result == a[i]", "result >= a[i] && result <= a[i]")
+         .replace("[x,y] assert x == y;", "[a,i] return a[i];"), "proof-required"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # Proving uniqueness must use the same snapshot as the original result.
+    src.write_text(snapshots.replace("result == a[i]", "result >= a[i] && result <= a[i]")
+                   .replace("[x,y] assert x == y;", "[y] return y;"))
+    invoke(clc, "check", src, "--strict")
+    # Exclude the direct-write branch so even a failing postcondition
+    # has to go through the caller's interpretation of the child contract.
+    forward_only = reflect.replace("requires i > 0", "requires i > 1")
+    for relation in ("2*result == data[i]+data[i]", "data[i]+1 == result+1",
+                     "9 - result == 9 - data[i]", "result*3 == data[i]*3",
+                     "3*result == data[i]+data[i]+data[i]",
+                     "(result+1)+1 == (data[i]+1)+1", "2*result+3 == data[i]+data[i]+3"):
+        program = replace.replace("result == data[i]", relation) + forward_only
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict")
+        src.write_text(program.replace("ensures result == data[i]", "ensures result == 100-data[i]"))
+        invoke(clc, "check", src, "--strict", error="proof-required")
+
+    # Each call reads its own entry snapshot. The second replacement
+    # must see the first replacement's value and return it before writing.
+    triple = replace.replace("result == data[i]", "3*result == data[i]+data[i]+data[i]")
+    src.write_text(triple + local)
+    invoke(clc, "check", src, "--strict")
+    assert invoke(clc, "run", src, "twice", "2", "37", "--strict").strip() == b"37"
+    src.write_text(triple + local.replace("ensures result == v", "ensures result == 0"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+    src.write_text(triple.replace("[old] return old;", "[data,i] return data[i];"))
+    invoke(clc, "check", src, "--strict", error="proof-required")
+    src.write_text(triple + forward_only.replace("updates data[i] = 100 - data[i]", "updates data[i] = data[i]"))
+    invoke(clc, "check", src, "--strict", error="update-value")
+
+    # Zero cannot be cancelled. A caller cannot assume a result when the
+    # public contract deliberately permits every value in the return range.
+    src.write_text(replace.replace("result == data[i]", "0*(result+1) == 0*(data[i]+1)"))
+    invoke(clc, "check", src, "--strict", error="intent-uniqueness-unproved")
+    src.write_text(replace.replace("ensures result == data[i]", "allows result*0 == data[i]*0")
+                   .replace("[old] return old;", "[] return 0;") + forward_only)
+    invoke(clc, "check", src, error="proof-required")
+
+    # Read once after a possible write, then overwrite the same cell again.
+    # A delayed comparison must use the first chain, never the second one.
+    chain = """intent Chain(i: 0..3,j: 0..3) -> 0..9 {
+    uses []; ensures result == (i == j ? 5 : 0);
+}
+proc chain implements Chain {
+    [] var a[4]: 0..9 = 0;
+    [a,i] a[i] = 5;
+    [a,j] var saved = a[j];
+    [a,i] a[i] = 7;
+    [saved] return saved;
+}"""
+    src.write_text(chain)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(chain.replace("? 5", "? 7"))
+    invoke(clc, "check", src, "--strict", error="postcondition")
+    # Two external arrays occupy the entire argument block. The last cell
+    # is writable and must not alias the last element of the first input.
+    src.write_text("""intent End(src[512]: 0..9, dst[512]: 0..9) -> 0..9 {
+    uses []; updates dst[511] = src[511]; ensures result == dst[511];
+}
+proc end implements End {
+    [dst] var saved = dst[511];
+    [dst,src] dst[511] = src[511];
+    [saved] return saved;
+}""")
+    inputs = ["0"]*511 + ["7"] + ["1"]*511 + ["3"]
+    assert invoke(clc, "run", src, "end", *inputs, "--strict").split() == [b"3"] + [b"1"]*511 + [b"7"]
+    via_call = chain.replace("uses []", "uses [Replace]").replace("0..9", "0..100").replace(
+        "[a,j] var saved = a[j];", "[a,j,replace] var saved = replace(a,j,9);")
+    for bounds in ("result >= data[i] && result <= data[i]",
+                   "result <= data[i] && data[i] <= result"):
+        src.write_text(replace.replace("result == data[i]", bounds) + via_call)
+        invoke(clc, "check", src, "--strict")
+    for bounds in ("result >= data[i] && data[i] <= result",
+                   "result <= data[i] && result <= data[i]",
+                   "result >= data[i] && result <= 100"):
+        src.write_text(replace.replace("ensures result == data[i]", "allows " + bounds) + via_call)
+        invoke(clc, "check", src, error="proof-required")
+
+    # A loop has a fresh array at its induction point. Repeated reads
+    # agree there, but a different loop must start with a different array.
+    induction = """intent Loop(n: 0..2) -> 0..9 { uses []; ensures result == 0; }
+proc loop implements Loop {
+    [] var a[1]: 0..9 = 0;
+    [n] var w: 0..2 = n;
+    [w] while (w > 0) invariant [a] a[0] == 0; decreases [w] w; {
+        [a] var x = a[0];
+        [a] var y = a[0];
+        [x,y] assert x == y;
+        [a] assert a[0] == 0;
+        [a] a[0] = 0;
+        [w] w = w-1;
+    }
+    [a] return a[0];
+}"""
+    src.write_text(induction)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(induction.replace("a[0] = 0;", "a[0] = 1;"))
+    invoke(clc, "check", src, "--strict", error="loop-invariant")
+    src.write_text(induction.replace("[a] return a[0];", """[a] var previous = a[0];
+    [n] w = n;
+    [w] while (w > 0) invariant [w] w >= 0; decreases [w] w; {
+        [a] a[0] = 1;
+        [w] w = w-1;
+    }
+    [a,previous] assert a[0] == previous;
+    [] return 0;"""))
+    invoke(clc, "check", src, "--strict", error="assertion")
+
+
+def check_loop_history():
+    src = work / "loop_history.cl"
+
+    def check(program, error=None):
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # Preserve a previous nonzero store across writes to either neighbor.
+    loop = """intent Loop(n: 0..2, k: 0..2) -> 0..9 { uses []; ensures result == 7; }
+proc loop implements Loop {
+    [] var a[3]: 0..9 = 0; [a] a[1] = 7;
+    [n] var w: 0..2 = n;
+    [w] while (w > 0) invariant [w] w >= 0; decreases [w] w; {
+        [a] a[0] = 1;
+        [w] w = w - 1;
+    }
+    [a] return a[1];
+}
+"""
+    store = "[a] a[0] = 1;"
+    check(loop)
+    check(loop.replace(store, store + " [a] a[2] = 2;"))
+    conflict = loop.replace(store, "[a] a[1] = 1;")
+    check(conflict, "proof-required")
+    check(loop.replace(store, store + " [a,k] a[k] = 1;"), "proof-required")
+    touch = """intent Touch(x[1]: 0..9) -> 0..0 { uses []; updates x[0] = 1; ensures result == 0; }
+proc touch implements Touch { [x] x[0] = 1; [] return 0; }
+"""
+    borrowed = touch + loop.replace("uses []", "uses [Touch]").replace(
+        store, "[a,touch] var prior = touch(a[2,1]); " + store)
+    check(borrowed)
+    check(borrowed.replace("a[2,1]", "a[1,1]"), "proof-required")
+
+    # A loan grants access to a window but only the declared cells change.
+    whole = touch.replace("x[1]", "x[3]") + loop.replace("uses []", "uses [Touch]").replace(
+        store, "[a,touch] var prior = touch(a);")
+    check(whole)
+    check(whole.replace("x[0]", "x[1]"), "proof-required")
+    window = whole.replace("x[3]", "x[2]").replace("x[0]", "x[1]").replace("touch(a)", "touch(a[1,2])")
+    check(window)
+    assert int(invoke(clc, "run", src, "loop", "2", "0", "--strict")) == 7
+    check(window.replace("x[1]", "x[0]"), "proof-required")
+    check(window.replace("a[1,2]", "a[0,2]"), "proof-required")
+
+    # A dynamic relative index can touch either cell, but never a neighbor.
+    dynamic = window.replace("x[2]: 0..9", "x[2]: 0..9, i: 0..1").replace("x[1]", "x[i]").replace(
+        "[x] x[i]", "[x,i] x[i]").replace("k: 0..2", "k: 0..1").replace(
+        "[a,touch] var prior = touch(a[1,2])", "[a,touch,k] var prior = touch(a[1,2],k)")
+    check(dynamic, "proof-required")
+    check(dynamic.replace("a[1]", "a[0]"))
+    check(dynamic.replace("a[1,2]", "a[k,2]"), "proof-required")
+
+    # The order of updates can differ from the order of arguments. The
+    # disjointness obligation still covers the two entire borrowed windows.
+    several = """intent Touch(x[3]: 0..9, y[1]: 0..9) -> 0..0 {
+    uses []; updates y[0] = 3; updates x[2] = 2; updates x[0] = 1; ensures result == 0;
+}
+proc touch implements Touch { [x] x[0] = 1; [x] x[2] = 2; [y] y[0] = 3; [] return 0; }
+""" + loop.replace("var a[3]", "var a[4]").replace("uses []", "uses [Touch]").replace(
+        store, "[a,touch] var prior = touch(a[0,3],a[3,1]);")
+    check(several)
+    check(several.replace("x[0]", "x[1]"), "proof-required")
+    check(several.replace("x[2]", "x[1]"), "proof-required")
+    check(several.replace("a[1]", "a[3]"), "proof-required")
+    check(several.replace("a[3,1]", "a[1,1]").replace("[a] return a[1];", "[] return 7;"), "update-alias")
+
+    # Both the outer and inner loop summaries must include nested writes.
+    nested = loop.replace(store, store + """
+        [k] var t: 0..2 = k;
+        [t] while (t > 0) invariant [t] t >= 0; decreases [t] t; {
+            [a] a[2] = 1;
+            [t] t = t - 1;
+        }""")
+    check(nested)
+    check(nested.replace("a[2] = 1", "a[1] = 1"), "proof-required")
+
+    # Resolving the saved index must skip both the store after the loop
+    # and the loop's write region. The final overwrite came after the read.
+    seen = loop.replace("[a] return a[1];", """[a] a[0] = 2;
+    [a,k] var saved = a[k];
+    [a] a[1] = 0;
+    [k] if (k == 1) { [saved] return saved; }
+    [] return 7;""")
+    check(seen)
+    check(seen.replace("a[0] = 2", "a[1] = 2"), "proof-required")
+
+    # No store reaches the tail on zero iterations or when every body path returns.
+    zero = conflict.replace("n: 0..2", "n: 0..0")
+    check(zero)
+    check(zero.replace("w >= 0", "w > 0"), "loop-invariant entry")
+    early = conflict.replace("[w] w = w - 1;", "[] return 7;")
+    check(early)
+    check(early.replace("[] return 7;", "[a] return a[1];"), "proof-required")
+
+    # The guard resolves a saved read after its source was overwritten.
+    # Reversing the two values catches accidental use of the latest store.
+    for step, error in [("[old] assert old + 1 == 2;", "assertion"),
+                        ("[old] var exact: 1..1 = old;", "local-range"),
+                        ("[old,b] assert b[old - 1] == 1;", "index-range"),
+                        ("[b] assert b[0] + 1 == 2;", "assertion")]:
+        for first in (1, 0):
+            check(f"""intent Saved(i: 0..1, j: 0..1) -> 0..2 {{
+    uses []; ensures result == (i == j ? 2 : 1);
+}}
+proc saved implements Saved {{
+    [] var a[2]: 0..1 = 0; [a,i] a[i] = {first};
+    [a,j] var old = a[j]; [a,i] a[i] = {1-first};
+    [] var b[1]: 0..1 = 0; [old,b] b[0] = old;
+    [i,j] if (i == j) {{ {step} [old] return old + 1; }}
+    [] return 1;
+}}
+""", None if first else error)
+
+
+def check_multi_updates():
+    src, graph = work / "multi.cl", work / "multi.json"
+    # The implementation writes in reverse order. The second clause must
+    # still read the input, even when a caller imports both writes at once.
+    swap = """intent Swap(a[3]: 0..9, i: 0..2, j: 0..2) -> 0..9 {
+    uses []; requires i != j;
+    updates a[i] = a[j]; updates a[j] = a[i];
+    ensures result == a[i];
+}
+proc swap implements Swap {
+    [a,j] var hold = a[j];
+    [a,i,j] a[j] = a[i];
+    [a,i,hold] a[i] = hold;
+    [a,j] return a[j];
+}
+"""
+    # The branch distinguishing the saved read's address comes after
+    # another call to the same procedure has restored the original values.
+    history = """intent History(k: 0..2) -> 0..9 {
+    uses [Swap]; ensures result == (k == 0 ? 7 : k == 1 ? 2 : 0);
+}
+proc history implements History {
+    [] var t[3]: 0..9 = 0;
+    [t] t[0] = 2; [t] t[1] = 7;
+    [swap,t] var first = swap(t,0,1);
+    [t,k] var saved = t[k];
+    [swap,t] var second = swap(t,0,1);
+    [first,second] assert first == 2 && second == 7;
+    [t] assert t[0] == 2 && t[1] == 7;
+    [saved] return saved;
+}
+"""
+    # The first update changes the value used to locate the second.
+    redirect = """intent Route(a[3]: 0..2) -> 0..2 {
+    uses []; requires a[0] > 0;
+    updates a[0] = 0; updates a[a[0]] = 2; ensures result == a[0];
+}
+proc route implements Route {
+    [a] var k = a[0]; [a] a[0] = 0; [a,k] a[k] = 2; [k] return k;
+}
+intent Forward(a[3]: 0..2) -> 0..2 {
+    uses [Route]; requires a[0] > 0;
+    updates a[a[0]] = 2; updates a[0] = 0; ensures result == a[0];
+}
+proc forward implements Forward { [route,a] return route(a); }
+"""
+    pair = """intent Exchange(a[2]: 0..9, i: 0..1, b[2]: 0..9) -> 0..9 {
+    uses []; requires a[i] != b[i];
+    updates b[i] = a[i]; updates a[i] = b[i]; ensures result == b[i];
+}
+proc exchange implements Exchange {
+    [a,i] var old = a[i]; [a,b,i] a[i] = b[i]; [b,i,old] b[i] = old;
+    [a,i] return a[i];
+}
+"""
+    relay = """intent Relay(a[2]: 0..9, i: 0..1, b[2]: 0..9) -> 0..9 {
+    uses [Exchange]; requires a[i] != b[i];
+    updates b[i] = a[i]; updates a[i] = b[i]; ensures result == b[i];
+}
+proc relay implements Relay {
+    [a,i] var old = a[i];
+    [exchange,a,i,b] var r = exchange(a,i,b);
+    [b,i,old] assert b[i] == old;
+    [a,i,r] assert a[i] == r;
+    [r] return r;
+}
+"""
+    src.write_text(swap + history + redirect + pair + relay)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    data = {f["fn"]: f for f in json.loads(graph.read_bytes())["functions"]}
+    assert data["swap"]["updates"] == [["a", "i", ["at", "a", "j"]], ["a", "j", ["at", "a", "i"]]]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    effects = {f["name"]: f for f in json.loads(invoke(clc, "effects", src))["functions"]}
+    assert effects["swap"]["updates"] == "a" and effects["relay"]["updates"] == ["a", "b"]
+    context = json.loads(invoke(clc, "context", src, "relay", "--locals"))
+    ids = {b["name"]: b["id"] for b in context["bindings"]}
+    assert [s["targets"] for s in context["sites"] if s["kind"] == "updates"] == [[ids["b"]], [ids["a"]]]
+    call, = (s for s in context["sites"] if s["calls"] == ["exchange"])
+    assert set(call["writes"]) == {ids["a"], ids["b"], ids["r"]}
+    assert b" updated;" in invoke(clc, "emit-header", src, "swap", "--strict")
+    assert invoke(clc, "run", graph, "swap", "2", "7", "8", "2", "0").splitlines() == [b"8 8 7 2"]
+    assert invoke(clc, "run", graph, "forward", "2", "1", "0").splitlines() == [b"2 0 1 2"]
+    assert [int(invoke(clc, "run", src, "history", str(k))) for k in range(3)] == [7, 2, 0]
+
+    # Malformed or ambiguous update lists cannot bypass the source parser.
+    invalid = work / "invalid-updates.json"
+    document = json.loads(graph.read_bytes())
+    fn = next(f for f in document["functions"] if f["fn"] == "swap")
+    a, b = fn["updates"]
+    for bad, reason in [
+        ([], "graph-string"), ([a], "expected"), ([a[:2], b], "expected"),
+        ([a, b + [0]], "expected"), ([a, b, 4], "expected"), (a + [b], "expected"),
+        ([a, b] * 9, "update-limit"), ([a, a], "update-overlap"),
+        ([[a[0], a[1], "result"], b], "contract"),
+    ]:
+        fn["updates"] = bad
+        invalid.write_text(json.dumps(document))
+        invoke(clc, "emit-c", invalid, "swap", "--strict", error=reason)
+
+    # Both outputs must be zero on failure, including untouched elements.
+    # The fields use parameter positions 0 and 2, regardless of clause order.
+    (work / "pair.h").write_bytes(invoke(clc, "emit-header", src, "relay", "--strict"))
+    (work / "pair_api.c").write_bytes(invoke(clc, "emit-module", src, "relay", "--strict"))
+    (work / "pair_driver.c").write_text("""#include "pair.h"
+static int failed(struct cl_result_relay r, int code) {
+    return r.status != code || r.value || r.updated0.data[0] || r.updated0.data[1]
+        || r.updated2.data[0] || r.updated2.data[1];
+}
+int main(void) {
+    struct cl_arg_relay_0 a = {{2,7}};
+    struct cl_arg_relay_2 b = {{6,9}};
+    struct cl_result_relay r = cl_api_relay(a,1,b);
+    if (r.status || r.value != 9 || a.data[1] != 7 || b.data[1] != 9) return 1;
+    if (r.updated0.data[0] != 2 || r.updated0.data[1] != 9 ||
+        r.updated2.data[0] != 6 || r.updated2.data[1] != 7) return 2;
+    b.data[1] = 7;
+    if (failed(cl_api_relay(a,1,b), 2)) return 3;
+    b.data[0] = 10;
+    return failed(cl_api_relay(a,1,b), 1);
+}
+""")
+    (work / "pair_cli.c").write_bytes(invoke(clc, "emit-c", src, "relay", "--strict"))
+    raw = """buffer left[2];
+buffer right[2];
+unverified proc change() uses [relay,left,right] {
+    [relay,left,right] return relay(left,1,right);
+}
+unverified proc main() uses [change,left,right,num] {
+    [left] left[1] = 7; [right] right[1] = 9;
+    [change] var old = change();
+    [num,old,left,right] num(old*100 + left[1]*10 + right[1]); [] return 0;
+}"""
+    src.write_text(pair + relay + raw)
+    effects = {f["name"]: f for f in json.loads(invoke(clc, "effects", src))["functions"]}
+    assert effects["change"]["reads"] == effects["change"]["writes"] == ["left", "right"]
+    (work / "pair_raw.c").write_bytes(invoke(clc, "emit-c", src, "main"))
+    include = str(root / "bootstrap")
+    for exe, files in [("pair_api", ["pair_api.c", "pair_driver.c"]),
+                       ("pair_cli", ["pair_cli.c"]), ("pair_raw", ["pair_raw.c"])]:
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", "/I" + include, *files, "/Fe" + exe + ".exe")
+        else:
+            invoke(cc, "-std=c11", "-O2", "-I", include, *files, "-o", exe + ".exe")
+    invoke(work / "pair_api.exe")
+    args = "2", "7", "1", "6", "9"
+    assert invoke(clc, "run", graph, "relay", *args).splitlines() == [b"9 2 9 6 7"]
+    assert invoke(work / "pair_cli.exe", *args).splitlines() == [b"9 2 9 6 7"]
+    assert invoke(work / "pair_raw.exe") == b"997"
+    invoke(clc, "check", src, "--strict", error="unverified-forbidden")
+    src.write_text(pair + relay + raw.replace("relay,left,right", "relay,left").replace("left,1,right", "left,1,left"))
+    invoke(clc, "check", src, error="update-alias")
+    # Neither writable argument may also occupy a read-only position.
+    with_view = pair.replace("b[2]: 0..9)", "b[2]: 0..9, other[2]: 0..9)")
+    for name in ("a", "b"):
+        src.write_text(with_view + relay.replace("exchange(a,i,b)", f"exchange(a,i,b,{name})"))
+        invoke(clc, "check", src, "--strict", error="update-alias")
+
+    # A loop call invalidates both local arrays, including the second one.
+    stale = """intent Stale(n: 0..1) -> 0..9 { uses [Exchange]; ensures result == 0; }
+proc stale implements Stale {
+    [] var x[2]: 0..9 = 0; [] var y[2]: 0..9 = 0;
+    [x] x[0] = 1; [n] var count: 0..1 = n;
+    [count] while (count > 0) invariant [count] count >= 0; decreases [count] count; {
+        [exchange,x,y] var old = exchange(x,0,y);
+        [] count = 0;
+    }
+    [y] return y[0];
+}"""
+    last = "[a,i,hold] a[i] = hold;"
+    for text, error in [
+        (swap.replace("requires i != j;", ""), "update-overlap"),
+        (swap.replace(last, "[i] if (i == 0) { [a,j] return a[j]; } " + last), "update-required"),
+        (swap.replace(last, last + last), "update-multiple"),
+        (swap.replace(last, "[a,i,j] a[i] = a[j];"), "update-value"),
+        (swap.replace("ensures result == a[i]", "ensures result == a[j]"), "proof-required"),
+        (swap + history.replace("[saved] return saved;", "[k] if (k == 1) { [saved] assert saved == 7; } [saved] return saved;"),
+         "assertion"),
+        (pair + relay.replace("exchange(a,i,b)", "exchange(a,i,a)").replace("exchange,a,i,b", "exchange,a,i"),
+         "update-alias"),
+        (pair + relay.replace("[r] return r;", "[b,i] b[i] = 0; [r] return r;"), "update-multiple"),
+        (pair + relay.replace("[r] return r;", "[b,i] return b[i];"), "proof-required"),
+        (pair.replace("requires a[i] != b[i];", "") + stale, "proof-required"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # The deciding condition is known only when checking the contract.
+    # Revisit u[0], then t[0], without consulting either array's latest state.
+    copies = """intent Two(a[2]: 0..9, k: 0..1) -> 0..9 {
+    uses []; updates a[0] = k == 1 ? 0 : 4; updates a[1] = 1; ensures result == 0;
+}
+proc two implements Two {
+    [] var t[2]: 0..9 = 0; [t,k] t[k] = 3;
+    [] var u[2]: 0..9 = 0; [u,t] u[0] = t[0]; [u,k] u[k] = 4;
+    [a,u] a[0] = u[0]; [a] a[1] = 1;
+    [t] t[0] = 8; [u] u[0] = 9;
+    [] return 0;
+}
+"""
+    src.write_text(copies)
+    for k, expected in [("0", b"0 4 1"), ("1", b"0 0 1")]:
+        assert invoke(clc, "run", src, "two", "0", "0", k, "--strict").strip() == expected
+    for wrong in (3, 8, 9):
+        src.write_text(copies.replace("? 0 : 4", f"? {wrong} : 4"))
+        invoke(clc, "check", src, "--strict", error="update-value")
+
+    # A repeated affine expression has a fresh value ID. Reuse disjointness
+    # only if its origin and every coefficient agree with the earlier one.
+    affine = """intent Offset(a[3]: 0..9, k: 0..1, j: 0..1) -> 0..9 {
+    uses []; requires a[k+1] != a[j+1];
+    updates a[k+1] = 1; updates a[j+1] = 2; ensures result == 0;
+}
+proc offset implements Offset {
+    [a,k] a[k+1] = 1; [a,j] a[j+1] = 2; [] return 0;
+}
+"""
+    src.write_text(affine)
+    invoke(clc, "check", src, "--strict")
+    for wrong in ("a[k+1] = 2", "a[j] = 2", "a[2-j] = 2"):
+        # All three alternatives can overlap on a legal path.
+        src.write_text(affine.replace("a[j+1] = 2", wrong).replace("[a,j] a[k+1]", "[a,k] a[k+1]"))
+        invoke(clc, "check", src, "--strict", error="update-overlap")
+
+    # Separate guards can resolve both indices after the read. The last
+    # store must not affect a value saved before the guards.
+    guarded = """intent Saved(k: 0..1, j: 0..1) -> 0..0 {
+    uses []; ensures result == 0;
+}
+proc saved implements Saved {
+    [] var t[2]: 0..9 = 0; [t,k] t[k] = 3; [t,j] var old = t[j]; [t,j] t[j] = 6;
+    [k,j] if (k==0 && j==1) { [old] assert old==0; }
+    [k,j] if (k==1 && j==1) { [old] assert old==3; }
+    [] return 0;
+}
+"""
+    src.write_text(guarded)
+    invoke(clc, "check", src, "--strict")
+    for wrong in ("old==0", "old==3"):
+        src.write_text(guarded.replace(wrong, "old==6"))
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+    clauses = "".join(f"updates a[{i}] = {i}; " for i in range(16))
+    stores = "".join(f"[a] a[{i}] = {i}; " for i in reversed(range(16)))
+    limit = ("intent Fill(a[17]: 0..16) -> 0..0 { uses []; " + clauses + "ensures result == 0; }"
+             "proc fill implements Fill { " + stores + "[] return 0; }")
+    src.write_text(limit)
+    assert list(map(int, invoke(clc, "run", src, "fill", *(["0"]*17)).split())) == [0, *range(16), 0]
+    src.write_text(limit.replace("a[15] = 15;", "a[16] = 15;", 1))
+    invoke(clc, "check", src, "--strict", error="update-index")
+    src.write_text(limit.replace("ensures", "updates a[16] = 16; ensures"))
+    invoke(clc, "check", src, "--strict", error="update-limit")
+
+
+def check_buffer_calls():
+    src = work / "buffer_calls.cl"
+    program = """intent Replace(data[2]: 0..9, i: 0..1, other[2]: 0..9) -> 0..9 {
+    uses []; requires other[i] == 3; updates data[i] = other[i]; ensures result == data[i];
+}
+proc replace implements Replace {
+    [data,i] var old = data[i];
+    [data,i,other] data[i] = other[i];
+    [old] return old;
+}
+intent Pick(data[2]: 0..9) -> 0..9 { uses []; ensures result == data[1]; }
+fn pick implements Pick { return [data] = data[1]; }
+buffer slots[2];
+buffer values[2];
+unverified proc change() uses [replace,slots,values] {
+    [replace,slots,values] return replace(slots,1,values);
+}
+unverified proc observe() uses [pick,slots] {
+    [pick,slots] return pick(slots);
+}
+unverified proc main() uses [slots,values,number,arg,change,observe,num] {
+    [slots] slots[1] = 7;
+    [values,number,arg] values[0] = number(arg(1));
+    [values,number,arg] values[1] = number(arg(2));
+    [change] var old = change();
+    [num,old,observe] num(old*10 + observe());
+    [] return 0;
+}"""
+    src.write_text(program)
+    # Keep initialization in main so only calls account for these effects.
+    effects = {f["name"]: f for f in json.loads(invoke(clc, "effects", src))["functions"]}
+    assert effects["change"]["reads"] == ["slots", "values"] and effects["change"]["writes"] == ["slots"]
+    assert effects["observe"]["reads"] == ["slots"] and effects["observe"]["writes"] == []
+    (work / "buffer_calls.c").write_bytes(invoke(clc, "emit-c", src, "main"))
+    include = str(root / "bootstrap")
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "/I" + include, "buffer_calls.c", "/Febuffer_calls.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "-I", include, "buffer_calls.c", "-o", "buffer_calls.exe")
+    assert invoke(work / "buffer_calls.exe", "0", "3") == b"73"
+    invoke(work / "buffer_calls.exe", "0", "2", error="precondition")
+    # Even the cell the callee never reads must satisfy the input contract.
+    invoke(work / "buffer_calls.exe", "10", "3", error="argument-range")
+    call = "replace(slots,1,values)"
+    for statement in ["var r = " + call + "; [r] return r;",
+                      "var r = " + call + "; [replace,slots,values] r = " + call + "; [r] return r;",
+                      call + "; [] return 0;"]:
+        src.write_text(program.replace("return " + call + ";", statement))
+        invoke(clc, "check", src)
+    for text, error in [
+        (program.replace(call, call + "+0"), "update-context"),
+        (program.replace(call, "replace(slots," + call + ",values)"), "update-context"),
+        (program.replace("return " + call + ";", "if (" + call + ") { [] return 1; } [] return 0;"),
+         "update-context"),
+        (program.replace("return " + call + ";", "slots[0] = " + call + "; [] return 0;"), "update-context"),
+        (program.replace("return " + call + ";", "slots[" + call + "] = 0; [] return 0;"), "update-context"),
+        (program.replace(call, "replace(slots,1,slots)").replace("[replace,slots,values]", "[replace,slots]"),
+         "update-alias"),
+        (program.replace("buffer values[2]", "buffer values[3]"), "array-length"),
+        (program.replace(call, "replace(slots,1,values[0])"), "array-boundary"),
+        (program.replace("uses [replace,slots,values]", "uses [replace,values]"), "missing-dependency"),
+        (program.replace("[replace,slots,values] return", "[replace,slots] return"), "missing-dependency"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "check", src, error=error)
+
+
+    # Exercise the complete 28-bit guard mask. Adjacent cells are valid,
+    # but a collision in the final pair must be stopped before the call.
+    params = ",".join(f"a{i}[1]: 0..7" for i in range(8))
+    clauses = " ".join(f"updates a{i}[0] = {i};" for i in range(8))
+    stores = " ".join(f"[a{i}] a{i}[0] = {i};" for i in range(8))
+    args = ",".join([*(f"cells[{i},1]" for i in range(7)), "cells[number(arg(1)),1]"])
+    src.write_text(f"""intent Fill({params}) -> 0..0 {{ uses []; {clauses} ensures result == 0; }}
+proc fill implements Fill {{ {stores} [] return 0; }}
+buffer cells[8];
+unverified proc main() uses [cells,fill,number,arg,num] {{
+    [cells,fill,number,arg] var r = fill({args});
+    [num,cells] num(cells[7]); [r] return r;
+}}""")
+    code = invoke(clc, "emit-c", src, "main")
+    assert code.count(b'cl_stop("update-alias")') == 28
+    (work / "guards.c").write_bytes(code)
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "/I" + include, "guards.c", "/Feguards.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "-I", include, "guards.c", "-o", "guards.exe")
+    assert invoke(work / "guards.exe", "7") == b"7"
+    invoke(work / "guards.exe", "6", error="update-alias")
+
+
+def check_depth_and_roundtrip():
+    src = work / "depth.cl"
+    base = "intent I(x: 0..1) -> 0..1 { uses []; ensures result == x; }"
+    # Nested arguments are evaluated in the caller's frame.
+    program = [base, "fn ident implements I { return [x] = x; }"]
+    for i in range(3):
+        prior = f",I{i-1}" if i else ""
+        expr, deps = (f"f{i-1}(x)", f",f{i-1}") if i else ("x", "")
+        program.append(f"intent I{i}(x: 0..1) -> 0..1 {{ uses [I{prior}]; ensures result == x; }}")
+        program.append(f"fn f{i} implements I{i} {{ return [x,ident{deps}] = " +
+                       "ident(" * 55 + expr + ")" * 55 + "; }")
+    src.write_text("\n".join(program))
+    assert int(invoke(clc, "run", src, "f2", "1", "--strict")) == 1
+    # Graph traversal and expression binding must not multiply stack depth.
+    chain = [base, "fn deep implements I {"]
+    prev = "x"
+    for i in range(9):
+        chain.append(f"let y{i} [{prev}] = " + "0+(" * 54 + prev + ")" * 54 + ";")
+        prev = f"y{i}"
+    src.write_text("\n".join(chain) + f"return [{prev}] = {prev}; }}")
+    assert int(invoke(clc, "run", src, "deep", "1", "--strict")) == 1
+    # The loop back-edges, both arms and the call following a short
+    # circuit must all survive resumption without executing 1000/0.
+    src.write_text("""intent Loop(n: 0..1000) -> 0..1000 {
+    uses [];
+    ensures result == n;
+}
+proc nested implements Loop {
+    [] var i: 0..1000 = 0;
+    [i,n] while (i<n)
+        invariant [i,n] i<=n;
+        decreases [n,i] n-i;
+    {
+        [] var j: 0..2 = 0;
+        [j] while (j<2)
+            invariant [j] j<=2;
+            decreases [j] 2-j;
+        {
+            [j] if (j==0) { [] j=1; } else { [j] j=j+1; }
+        }
+        [j] assert j==2;
+        [i] i=i+1;
+    }
+    [i] return i;
+}
+intent Safe(n: 0..1000) -> 0..1000 {
+    uses [Loop];
+    ensures result == n;
+}
+fn safe implements Safe {
+    return [n,nested] = n==0 || 1000/n>0 ? nested(n) : 1000/n;
+}""")
+    for n in ("0", "11"):
+        assert int(invoke(clc, "run", src, "safe", n, "--strict")) == int(n)
+    for text in [
+        base + "proc test implements I { [] var if = 0; [x] (if) = x; [if] return if; }",
+        "unverified proc return() uses [] { [] return 1; } "
+        "unverified proc main() uses [return] { [return] (return()); [] return 0; }",
+    ]:
+        src.write_text(text)
+        graph = invoke(clc, "graph", src)
+        src.write_bytes(invoke(clc, "source", src))
+        assert invoke(clc, "graph", src) == graph
+
+
+def check_name_binding():
+    src, graph = work / "names.cl", work / "names.json"
+    # The same spelling can denote an intent and a callable or a buffer.
+    # In source, identity implements intent 2 despite being function 1.
+    program = """intent Twice(x: 0..4) -> 0..8 { uses [cell]; ensures result == x+x; }
+intent cell(x: 0..4) -> 0..4 { uses []; ensures result == x; }
+fn identity implements cell { return [x] = x; }
+fn Twice implements Twice { return [x,identity] = identity(x) + identity(x); }
+buffer cell[1];
+unverified proc main() uses [Twice,cell] { [Twice,cell] return Twice(cell[0]); }
+"""
+    src.write_text(program)
+    graph.write_bytes(invoke(clc, "graph", src))
+    for path in (src, graph):
+        assert int(invoke(clc, "run", path, "Twice", "4")) == 8
+        ctx = json.loads(invoke(clc, "context", path, "Twice"))
+        assert [d["name"] for d in ctx["dependencies"]] == ["identity"]
+        ctx = json.loads(invoke(clc, "context", path, "cell"))
+        assert ctx["symbol"]["kind"] == "buffer"
+        assert [d["name"] for d in ctx["dependents"]] == ["main"]
+    invoke(clc, "context", src, "", error="unknown-symbol")
+    invoke(clc, "run", graph, "", error="unknown-entry")
+
+    for before, after, code in [
+        ("intent cell", "intent Twice", "duplicate"),
+        ("proc main", "proc identity", "duplicate"),
+        ("implements Twice", "implements cell", "duplicate"),
+        ("implements Twice", "implements identity", "unknown-intent"),
+        ("uses [cell]", "uses [cell,cell]", "duplicate"),
+        ("uses [cell]", "uses [identity]", "missing-dependency"),
+    ]:
+        src.write_text(program.replace(before, after))
+        invoke(clc, "check", src, error=code)
+    data = json.loads(graph.read_bytes())
+    data["buffers"].append(["cell", 1])
+    graph.write_text(json.dumps(data))
+    invoke(clc, "check", graph, error="duplicate")
+
+
+def check_tables():
+    def forward(i, target):
+        return (f"intent I{i}(v: 0..1) -> 0..1 {{ uses [I{target}]; ensures result == v; }} "
+                f"proc f{i} implements I{i} {{ [v,f{target}] return 0 + (0 + f{target}(v)); }}")
+
+    # Forward references force a single traversal to visit all 512 frames.
+    declarations = [forward(i, i+1) for i in range(511)]
+    declarations.append("""intent I511(v: 0..1) -> 0..1 { uses []; ensures result == v; }
+proc f511 implements I511 {
+    [] var a[1024]: 0..1 = 0;
+    [a,v] a[1023] = v;
+    [a] return a[1023];
+}""")
+    src = work / "table.cl"
+    chain = "\n".join(declarations)
+    src.write_text(chain)
+    invoke(clc, "check", src, "--strict")
+    names = [row["fn"] for row in json.loads(invoke(clc, "contracts", src, "--strict"))["contracts"]]
+    assert names == sorted(f"f{i}" for i in range(512))
+    ctx = json.loads(invoke(clc, "context", src, "f0", "--strict"))
+    assert ctx["directEffects"]["peakCells"] == 1024
+    assert invoke(clc, "run", src, "f0", "1", "--strict").strip() == b"1"
+    (work / "table.c").write_bytes(invoke(clc, "emit-c", src, "f0", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "/Od", "table.c", "/Fetable.exe")
+    else:
+        invoke(cc, "-std=c11", "-O0", "table.c", "-o", "table.exe")
+    assert invoke(work / "table.exe", "1").strip() == b"1"
+    src.write_text("\n".join(declarations[:-1] + [forward(511, 0)]))
+    invoke(clc, "check", src, "--strict", error="cycle")
+    src.write_text(chain + "\nintent Z() -> 0..0 { uses []; ensures result == 0; } fn z implements Z { return [] = 0; }")
+    invoke(clc, "check", src, error="limit")
+
+    # Reborrow the root's first local cell and the last entry cell. Keep
+    # both absolute addresses live through 512 frames and a full last frame.
+    swaps = ["""intent I0(data[1024]: 0..9, n: 0..512) -> -5..4 {
+    uses [I1]; requires n == 512; updates data[1023] = 5; ensures result == data[1023] - 5;
+}
+proc f0 implements I0 {
+    [n] var a[n]: 0..9 = 0;
+    [a] a[0] = 5;
+    [a,data,f1] var old = f1(a,data[512,512]);
+    [a,old] return a[0] - old;
+}
+intent I1(x[512]: 0..9, y[512]: 0..9) -> 0..9 {
+    uses [I2]; updates x[0] = y[511]; updates y[511] = x[0]; ensures result == x[0];
+}
+proc f1 implements I1 { [x,y,f2] return f2(x[0,1],y[511,1]); }"""]
+    for i in range(2, 511):
+        swaps.append(f"""intent I{i}(x[1]: 0..9, y[1]: 0..9) -> 0..9 {{
+    uses [I{i+1}]; updates x[0] = y[0]; updates y[0] = x[0]; ensures result == x[0];
+}}
+proc f{i} implements I{i} {{ [x,y,f{i+1}] return f{i+1}(x,y); }}""")
+    swaps.append("""intent I511(x[1]: 0..9, y[1]: 0..9) -> 0..9 {
+    uses []; updates x[0] = y[0]; updates y[0] = x[0]; ensures result == x[0];
+}
+proc f511 implements I511 {
+    [] var own[1024]: 0..9 = 0;
+    [own,x] own[0] = x[0];
+    [own,y] own[1023] = y[0];
+    [x,own] x[0] = own[1023];
+    [y,own] y[0] = own[0];
+    [own] return own[0];
+}""")
+    src.write_text("\n".join(swaps))
+    prefix = ["1"] * 1023
+    out = invoke(clc, "run", src, "f0", *prefix, "8", "512", "--strict")
+    assert out.decode().split() == ["3", *prefix, "5"]
+
+    # Function 512 writes buffer 512 and reads all buffers at one site.
+    # Balance the sum to stay below the expression height limit.
+    names = [f"b{i}" for i in range(512)]
+    terms = [f"{name}[0]" for name in names]
+    while len(terms) > 1:
+        terms = [f"({a}+{b})" for a, b in zip(terms[::2], terms[1::2])]
+    deps = ",".join(names)
+    mixed = "\n".join(declarations[1:] + [f"buffer {name}[1];" for name in names] + [
+        f"unverified proc main() uses [{deps}] {{ [b511] b511[0] = 1; [{deps}] return {terms[0]}; }}"])
+    src.write_text(mixed)
+    baseline = invoke(clc, "effects", src)
+    effects = json.loads(baseline)["functions"]
+    assert len(effects) == 512 and effects[-1]["reads"] == names and effects[-1]["writes"] == ["b511"]
+    src.write_bytes(invoke(clc, "graph", src))
+    assert invoke(clc, "effects", src) == baseline
+    view = json.loads(invoke(clc, "context", src, "main", "b511"))
+    store, read = view["sites"]
+    assert view["matches"] == store["writes"] == [512]
+    assert read["reads"] == list(range(1, 513))
+    listing = json.loads(invoke(clc, "context", src, "--locals"))["functions"]
+    assert len(listing) == 512 and listing[-1]["function"] == "main"
+    assert listing[-1]["bindings"] == view["bindings"] and listing[-1]["sites"] == view["sites"]
+    src.write_text(mixed + "\nbuffer excess[1];")
+    invoke(clc, "check", src, error="limit")
+    src.write_text(mixed + "\nunverified proc oneTooMany() uses [] { [] return 0; }")
+    invoke(clc, "check", src, error="limit")
+
+
+def check_dimensions():
+    src, ir = work / "dimension.cl", work / "dimension.json"
+    base = (root / "examples/dimensions.cl").read_text(encoding="utf-8")
+    text = base + """
+intent Frequency(n: 1..2 @Second) -> 0..1 @1/Second { uses []; ensures result == 1 / n; }
+fn frequency implements Frequency { return [n] = 1 / n; }
+intent Product(a: 0..2 @Z, b: 0..3 @A) -> 0..6 @Z*A { uses []; ensures result == a * b; }
+fn product implements Product { return [a,b] = a * b; }
+"""
+    src.write_text(text)
+    ir.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert b'"A*Z"' in ir.read_bytes()
+    for name, inputs, answer in [("speed", ("15", "3"), 5), ("distanceFor", ("5", "3"), 15),
+                                 ("area", ("9", "8"), 72), ("frequency", ("1",), 1)]:
+        assert int(invoke(clc, "run", ir, name, *inputs, "--strict")) == answer
+    src.write_bytes(invoke(clc, "source", ir))
+    assert invoke(clc, "graph", src) == ir.read_bytes()
+    for bad in [base.replace("0..100 @Meter*Meter", "0..100 @Meter"),
+                base.replace("0..1000 @Meter/Second", "0..1000 @Second/Meter"),
+                base.replace("rate * duration", "rate / duration")]:
+        src.write_text(bad)
+        invoke(clc, "check", src, error="unit-mismatch")
+    src.write_text(base.replace("Meter*Meter", "*".join(["Meter"] * 17)))
+    invoke(clc, "check", src, error="unit-limit")
+    data = json.loads(ir.read_bytes())
+    data["functions"][0]["output"][2] = "Meter//Second"
+    ir.write_text(json.dumps(data))
+    invoke(clc, "check", ir, error="unit")
+
+
+def check_lengths():
+    src = work / "length.cl"
+    text = (root / "examples/length.cl").read_text(encoding="utf-8")
+    src.write_text(text)
+    graph = work / "length.json"
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for n, i, expected in [(0, 0, 0), (1, 0, -4), (1, 1, 0), (64, 63, -4)]:
+        assert int(invoke(clc, "run", src, "readBack", str(n), str(i), "-4", "--strict")) == expected
+    for old, new, err in [
+        ("index >= n", "index > n", "index-range"),
+        ("[n] var data[n]", "[] var data[n]", "missing-dependency"),
+        ("[n] var data[n]", "[item] var data[item]", "array-size"),
+        ("[n] var data[n]", "[other] var data[other]", "unknown-value"),
+        ("0..64,", "0..1025,", "array-size"),
+        ("0..64,", "0..64 @Money,", "index-unit"),
+    ]:
+        src.write_text(text.replace(old, new))
+        invoke(clc, "emit-module", src, "readBack", "--strict", error=err)
+
+
+def check_assertions():
+    src = work / "assert.cl"
+    original = "[i] return i;"
+    proved = sample.replace(original, "[n,i] assert i == n; " + original)
+    src.write_text(proved)
+    graph = work / "assert.json"
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert b'"assert"' in graph.read_bytes()
+    assert b"assert" in invoke(clc, "source", graph, "--strict")
+    assert invoke(clc, "emit-c", graph, "store", "--strict") == invoke(
+        clc, "emit-c", root / "examples/count.cl", "store", "--strict")
+    assert invoke(clc, "run", src, "store", "7", "3").strip() == b"7"
+    for text, err in [
+        (proved.replace("assert i == n", "assert i < n"), "assertion"),
+        (proved.replace("[n,i] assert", "[i] assert"), "missing-dependency"),
+        (proved.replace("assert i == n", "assert n - i"), "type"),
+        (proved.replace("assert i == n", "assert i / n == 1"), "division-by-zero"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "emit-c", src, "store", "--strict", error=err)
+
+
+def check_capacity():
+    src = work / "large.cl"
+    limit = 1024 * 1024
+    program = sample.encode("utf-8")
+    src.write_bytes(b"\n" * (limit - len(program)) + program)
+    ctx = json.loads(invoke(clc, "context", src, "countTo", "--strict"))
+    assert ctx["symbol"]["location"]["line"] == limit - len(program) + 6
+    src.write_bytes(src.read_bytes() + b"\n")
+    invoke(clc, "check", src, error="1 MiB")
+
+    # Exactly 393216 tokens. Parentheses add tokens without consuming AST slots.
+    def assignment(depth):
+        return b"[x] x = -" + b"(" * depth + b"x" + b")" * depth + b";\n"
+
+    tokens = (b"unverified proc main() uses [] { [] var x = -1;\n" +
+              assignment(44) * 4095 + assignment(32) + b"[x] return x; }")  # 24 + 4095*96 + 72
+    src.write_bytes(tokens)
+    invoke(clc, "check", src)
+    src.write_bytes(tokens.replace(b"return x", b"return -x"))
+    invoke(clc, "check", src, error="limit tokens")
+
+    # Verify that file and line information remain disjoint in a project.
+    assert int(invoke(clc, "run", root / "compiler/contracts.cl", "sourceBase", "64", "--strict")) == 64 * 2000000
+    manifest = work / "large.clproj"
+    manifest.write_text('project ["large.cl","tail.cl"];')
+    tail = work / "tail.cl"
+    src.write_bytes(b"\n")
+    tail.write_bytes(b"\n" * (limit - len(program) - 1) + program)
+    ctx = json.loads(invoke(clc, "context", manifest, "countTo", "--strict"))
+    assert ctx["symbol"]["location"]["line"] == limit - len(program) - 1 + 6
+    assert ctx["symbol"]["location"]["file"].endswith("tail.cl")
+    src.write_bytes(b"\n\n")
+    invoke(clc, "check", manifest, error="limit project bytes")
+
+
+def check_diagnostics():
+    wrong = root / "examples/wrong.cl"
+    r = subprocess.run([clc, "diagnose", wrong], capture_output=True, timeout=10)
+    assert r.returncode == 1
+    d = json.loads(r.stdout)
+    assert not d["ok"] and d["code"] == "postcondition"
+    assert d["function"] == "absolute" and d["intent"] == "Absolute"
+    assert d["location"]["line"] == 3 and d["counterexample"] == {"x": -2}
+    src = work / "diagnose.cl"
+    src.write_text(sample.replace("n - i;", "i - n;"))
+    r = subprocess.run([clc, "diagnose", src, "--strict"], capture_output=True, timeout=10)
+    d = json.loads(r.stdout)
+    assert r.returncode == 1 and d["function"] == "countTo" and d["code"] == "loop-decreases"
+    assert "counterexample" not in d
+    src.write_text(sample)
+    assert json.loads(invoke(clc, "diagnose", src)) == dict(ok=True, contracted=2, exemptions=[])
+
+
+def check_parallel():
+    src = root / "examples/parallel.cl"
+    ctx = json.loads(invoke(clc, "context", src, "combined", "--strict"))
+    assert ctx["waves"] == [["partX", "partY"], ["a", "b"], ["result"]]
+    code = invoke(clc, "emit-parallel", src, "combined", "--strict")
+    assert code.count(b"#pragma omp parallel sections") == 2
+    assert code.count(b"#pragma omp section") == 4
+    driver = b"""
+int main(void) {
+    for (int i = 0; i <= 100; ++i) {
+        struct cl_result_combined r = cl_api_combined(i, 100 - i);
+        if (r.status || r.value != 200 + i) return 1;
+    }
+    return cl_api_combined(101, 0).status != 1;
+}
+"""
+    (work / "scheduled.c").write_bytes(code + driver)
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "scheduled.c", "/Fescheduled.exe")
+    else:
+        invoke(cc, "-O2", "-std=c11", "scheduled.c", "-o", "scheduled.exe")
+    invoke(work / "scheduled.exe")
+    if len(sys.argv) > 4 and sys.argv[4] == "openmp":
+        invoke(cc, "-O2", "-fopenmp", "-std=c11", "scheduled.c", "-o", "parallel.exe")
+        invoke(work / "parallel.exe")
+
+
+def check_lifetimes():
+    src = work / "lifetime.cl"
+    typed = (root / "examples/units.cl").read_text(encoding="utf-8")
+    seal = "[inventory] seal inventory;"
+    release = "[inventory] release inventory;"
+    for a, b, err in [
+        (seal, "[] seal inventory;", "missing-dependency"),
+        (seal, seal + seal, "read-only"),
+        (seal, seal + " [inventory] inventory[0] = 1;", "read-only"),
+        (seal, release, "released"),
+        (release, release + " [inventory] inventory[0] = 1;", "released"),
+        (release, release + release, "released"),
+        (release, "[amount] release amount;", "resource"),
+        (seal, "[packs] if (packs>0) {" + seal + "}", "state-merge"),
+        (seal, "[packs] if (packs>0) {" + seal + "} else {" + release + "}", "state-merge"),
+    ]:
+        src.write_text(typed.replace(a, b), encoding="utf-8")
+        invoke(clc, "emit-c", src, "onShelf", error=err)
+    for transition in ["[packs] if (packs>0) {" + seal + "} else {" + seal + "}",
+                       "[packs] if (packs==0) {" + release + " [] return 0; } else {" + seal + "}"]:
+        src.write_text(typed.replace(seal, transition), encoding="utf-8")
+        assert invoke(clc, "run", src, "onShelf", "1", "3", "--strict").strip() == b"6"
+    invalid = sample.replace("[] var i:", "[] var data[1] = 0; [] var i:").replace(
+        "[i] i = i + 1;", "[data] seal data; [i] i = i + 1;")
+    src.write_text(invalid, encoding="utf-8")
+    invoke(clc, "check", src, error="state-merge")
+
+    # Sibling scopes need one region. Re-declaration must zero the region.
+    reuse = """intent Clear(x: 0..1) -> 0..0 { uses []; ensures result == 0; }
+proc clear implements Clear {
+    [x] if (x==1) {
+        [] var first[1024] = 0;
+        [first] first[1023] = 7;
+    }
+    [] var second[1024] = 0;
+    [second] return second[1023];
+}"""
+    src.write_text(reuse, encoding="utf-8")
+    assert invoke(clc, "run", src, "clear", "1", "--strict").strip() == b"0"
+    ctx = json.loads(invoke(clc, "context", src, "clear"))
+    assert ctx["directEffects"]["localCells"] == 1024
+    src.write_text(reuse.replace("[x] if", "[] var outer[1] = 0; [x] if"), encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="array-size")
+
+
+def check_module():
+    src = work / "module.cl"
+    text = """intent Identity(v: 0..10) -> 0..10 { uses []; ensures result == v; }
+fn identity implements Identity { return [v] = v; }
+intent Positive(n: 0..10) -> 1..10 { uses [Identity]; requires n > 0; ensures result == n; }
+proc positive implements Positive {
+    [] var data[2]: 0..10 = 0;
+    [data,identity,n] data[1] = identity(n);
+    [data,n] return data[1] > 0 ? data[1] : n;
+}
+unverified proc other() uses [] { [] return 0; }
+"""
+    src.write_text(text, encoding="utf-8")
+    header = invoke(clc, "emit-header", src, "positive")
+    module = invoke(clc, "emit-module", src, "positive")
+    assert module.startswith(header)
+    for fragment in (b"#include", b"main(", b"other", b"cl_runtime"):
+        assert fragment not in module
+    (work / "part.h").write_bytes(header)
+    (work / "part.c").write_bytes(module)
+    (work / "use.c").write_text("""#include "part.h"
+#include "part.h"
+int main(void) {
+    struct cl_result_positive ok = cl_api_positive(10);
+    if (ok.status != 0 || ok.value != 10) return 1;
+    if (cl_api_positive(0).status != 2) return 2;
+    if (cl_api_positive(-1).status != 1 || cl_api_positive(11).status != 1) return 3;
+    return 0;
+}
+""")
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "part.c", "use.c", "/Fetestmodule.exe")
+    else:
+        invoke(cc, "-std=c11", "-ffreestanding", "-fno-builtin", "-nostdinc", "-O2",
+               "-c", "part.c", "-o", "part.o")
+        invoke(cc, "-std=c11", "part.o", "use.c", "-o", "testmodule.exe")
+    invoke(work / "testmodule.exe")
+    invoke(clc, "emit-module", src, "other", error="unverified-forbidden")
+    invoke(clc, "emit-module", src, "positive", "--strict", error="unverified-forbidden")
+    # Exempt but range-checked child, no assumptions about its postcondition.
+    src.write_text(text.replace("fn identity", "unverified fn identity").replace(
+        "-> 1..10", "-> 0..10").replace("ensures result == n", "allows result >= 0").replace(
+        "[data,n] return data[1] > 0 ? data[1] : n;", "[data] return data[1];"))
+    for cmd in ("emit-header", "emit-module"):
+        invoke(clc, cmd, src, "positive", error="unverified-forbidden")
+
+
+def check_local_context():
+    src = work / "locals.cl"
+    # Intent and implementation order differ. The first checked local also
+    # occupies the slot used by result when evaluating the postcondition.
+    src.write_text("""intent Forward(x: 0..1) -> 0..1 { uses []; ensures result == x; }
+intent Swap(a[2]: 0..1, i: 0..1) -> 0..1 {
+    uses [];
+    requires a[i] == 0;
+    updates a[i] = 1;
+    ensures result == a[i];
+}
+proc swap implements Swap {
+    [a,i] var old = a[i];
+    [a,i] a[i] = 1;
+    [old] return old;
+}
+fn forward implements Forward {
+    let later [early] = early;
+    let early [x] = x;
+    return [later] = later;
+}
+intent Use(n: 2..2, i: 0..1) -> 0..1 { uses [Swap]; ensures result == 0; }
+proc use implements Use {
+    [n] var data[n]: 0..1 = 0;
+    [swap,data,i] var saved = swap(data,i);
+    [data] seal data;
+    [data] release data;
+    [saved] return saved;
+}
+buffer cells[2];
+unverified proc raw(result) uses [cells,swap] {
+    [result] if (result) {
+        [] var t = 0; [] t = 1;
+        [cells,t] cells[t] = 1;
+    } else {
+        [] var t = 1; [t] result = t;
+    }
+    [swap,cells,result] return swap(cells,result);
+}""", encoding="utf-8")
+
+    def inspect(fn, name, *flags):
+        full = json.loads(invoke(clc, "context", src, fn, "--locals", *flags))
+        view = json.loads(invoke(clc, "context", src, fn, name, *flags))
+        bindings, sites = full["bindings"], full["sites"]
+        ids = {b["id"] for b in bindings}
+        assert len(ids) == len(bindings) and len({s["id"] for s in sites}) == len(sites)
+        assert full["function"] == fn and full["unverified"] is (fn == "raw")
+        assert full["variable"] is None and set(full["matches"]) == ids
+        results = [b["kind"] for b in bindings if b["name"] == "result"]
+        assert results == (["parameter"] if fn == "raw" else ["result"])
+        if fn == "raw":
+            assert sorted(b["kind"] for b in bindings) == ["buffer", "local", "local", "parameter"]
+        if fn == "forward":
+            assert sorted(b["kind"] for b in bindings) == ["let", "let", "parameter", "result"]
+        for item in bindings + sites:
+            assert type(item["id"]) is int and item["location"]["line"] > 0
+            assert Path(item["location"]["file"]) == src
+        for site in sites:
+            assert set(site["reads"] + site["writes"] + site["targets"]) <= ids
+        matches = {b["id"] for b in bindings if b["name"] == name}
+        assert matches and set(view["matches"]) == matches and view["variable"] == name
+        assert view["bindings"] == bindings
+        assert view["sites"] == [s for s in sites if matches.intersection(
+            s["reads"] + s["writes"] + s["targets"])]
+        return sites, {b["name"]: b["id"] for b in bindings}, matches
+
+    def one(sites, kind):
+        site, = (s for s in sites if s["kind"] == kind)
+        return site
+
+    sites, ids, _ = inspect("forward", "early")
+    early, later = [s for s in sites if s["kind"] == "let"]
+    assert early["location"]["line"] > later["location"]["line"]
+    assert early["reads"] == [ids["x"]] and early["writes"] == [ids["early"]]
+    assert later["reads"] == [ids["early"]] and later["writes"] == [ids["later"]]
+    assert one(sites, "return")["writes"] == [ids["result"]]
+
+    sites, ids, _ = inspect("swap", "a")
+    a, i = ids["a"], ids["i"]
+    assert set(one(sites, "requires")["reads"]) == {a, i}
+    assert set(one(sites, "ensures")["reads"]) == {a, i, ids["result"]}
+    update = one(sites, "updates")
+    assert update["targets"] == [a] and update["reads"] == [i]
+    store = one(sites, "set")
+    assert set(store["depends"]) == {"a", "i"} and store["reads"] == [i] and store["writes"] == [a]
+    ret = one(sites, "return")
+    assert ret["reads"] == [ids["old"]] and ret["writes"] == [ids["result"]]
+
+    sites, ids, _ = inspect("use", "data")
+    decl, call = [s for s in sites if s["kind"] == "var"]
+    assert decl["reads"] == [ids["n"]] and decl["writes"] == [ids["data"]]
+    assert call["calls"] == ["swap"] and set(call["reads"]) == {ids["data"], ids["i"]}
+    assert set(call["writes"]) == {ids["data"], ids["saved"]}
+    for k in ("seal", "release"):
+        assert one(sites, k)["targets"] == [ids["data"]]
+
+    # Both branches reuse a slot. The first assignment has no read edge.
+    # The raw parameter named result is mutable and is not a synthetic return.
+    sites, ids, matches = inspect("raw", "t")
+    branch = one(sites, "if")
+    left, right = [s for s in sites if s["kind"] == "var"]
+    assert left["parent"] == right["parent"] == branch["id"] and left["arm"] != right["arm"]
+    x, y = left["writes"][0], right["writes"][0]
+    assert x != y and matches == {x, y}
+    assign, store, copy = [s for s in sites if s["kind"] == "set"]
+    assert assign["depends"] == assign["reads"] == [] and assign["writes"] == [x]
+    assert store["reads"] == [x] and store["writes"] == [ids["cells"]]
+    assert copy["reads"] == [y] and copy["writes"] == [ids["result"]]
+    ret = one(sites, "return")
+    assert ret["calls"] == ["swap"] and set(ret["reads"]) == {ids["cells"], ids["result"]}
+    assert ret["writes"] == [ids["cells"]]
+
+    # A later graph may reuse a slot, an identifier or a buffer. No
+    # declaration, callee, or access from the previous owner can survive.
+    src.write_text("""intent Read(n: 0..1) -> 0..1 { uses []; ensures result == n; }
+intent Replace(x: 0..9, a[2]:0..9, b[1]:0..9) -> 0..9 {
+    uses []; updates a[1] = x; ensures result == a[1];
+}
+proc replace implements Replace {
+    [a] var old = a[1];
+    [a,x] a[1] = x;
+    [old] return old;
+}
+fn take implements Read { return [n] = n; }
+buffer data[4];
+buffer index[2];
+buffer source[1];
+unverified proc raw(t) uses [source,index,data,replace,take] {
+    [data,index,t,replace,take,source] var old = replace(t,data[index[take(t)],2],source);
+    [data,index,t,old] data[index[t]] = old;
+    [old] return old;
+}
+unverified proc other(k,t) uses [index,data] {
+    [k,t,data,index] data[index[k]] = t;
+    [k] return k;
+}
+unverified proc empty() uses [] { [] return 0; }
+""")
+    invoke(clc, "context", src, "--locals", "--strict", error="unverified-forbidden")
+    batch = json.loads(invoke(clc, "context", src, "--locals"))
+    assert batch["version"] == 1
+    assert [f["function"] for f in batch["functions"]] == ["replace", "take", "raw", "other", "empty"]
+    raw, other, empty = batch["functions"][2:]
+    call = raw["sites"][0]
+    assert call["calls"] == ["replace", "take"] and call["reads"] == [1, 4, 3, 2]
+    assert call["writes"] == [4, 5]
+    store = other["sites"][0]
+    assert not store["calls"] and store["reads"] == [3, 1, 2] and store["writes"] == [4]
+    assert not empty["bindings"] and not empty["matches"]
+    last, = empty["sites"]
+    assert last["id"] == 1 and not any(last[k] for k in ("reads", "writes", "calls", "targets"))
+
+    src.write_text(sample, encoding="utf-8")
+    sites, ids, _ = inspect("countTo", "n", "--strict")
+    for k in ("while", "invariant", "decreases"):
+        assert set(one(sites, k)["reads"]) == {ids["i"], ids["n"]}
+
+    # Keep the name token distinct from the start of a multiline statement.
+    src.write_text("""intent Keep(
+    x: 0..1) -> 0..1 {
+    uses [];
+    requires x
+        >= 0;
+    ensures
+        result == x;
+}
+proc keep implements Keep {
+    [x] var
+        y = x;
+    [y] y = y + y - y;
+    [y] return y;
+}""", encoding="utf-8")
+    view = json.loads(invoke(clc, "context", src, "keep", "--locals", "--strict"))
+    lines = {b["name"]: b["location"]["line"] for b in view["bindings"]}
+    assert lines["x"] == 2 and lines["y"] == 11
+    for k, line in (("requires", 4), ("ensures", 6), ("var", 10)):
+        assert one(view["sites"], k)["location"]["line"] == line
+    saved = one(view["sites"], "set")
+    assert len(saved["writes"]) == 1 and saved["reads"] == saved["writes"]
+    graph = work / "locals.json"
+    graph.write_text(json.dumps(json.loads(invoke(clc, "graph", src)), indent=2), encoding="utf-8")
+    for path in (src, graph):
+        batch = json.loads(invoke(clc, "context", path, "--locals", "--strict"))
+        assert batch == {"version": 1, "functions": [
+            json.loads(invoke(clc, "context", path, "keep", "--locals", "--strict"))]}
+        data = json.loads(invoke(clc, "context", path, "keep", "y", "--strict"))
+        loc, = [b["location"] for b in data["bindings"] if b["name"] == "y"]
+        assert Path(loc["file"]) == path and "y" in path.read_text().splitlines()[loc["line"]-1]
+        assert [s["kind"] for s in data["sites"]] == ["var", "set", "return"]
+
+
+def check_effects():
+    src, lock = work / "access.cl", work / "access.json"
+    program = """
+buffer cell[2];
+buffer offset[1];
+unverified proc load() uses [cell,offset] {
+    [cell,offset] return cell[offset[0]];
+}
+unverified proc cycle(n) uses [load,cycle] {
+    [n] if (n>0) { [cycle,n] return cycle(n-1); }
+    [load] return load();
+}
+unverified proc main() uses [cycle,num] {
+    [num,cycle] num(cycle(1));
+    [] return 0;
+}"""
+    src.write_text(program, encoding="utf-8")
+    lock.write_bytes(invoke(clc, "effects", src))
+    ctx = json.loads(invoke(clc, "context", src, "main", "--require-effects", lock))
+    assert ctx["directEffects"]["reads"] == ctx["directEffects"]["writes"] == []
+    assert ctx["reachableEffects"] == dict(reads=["cell", "offset"], writes=[],
+                                           builtins=["num"], exemptions=["load", "cycle", "main"])
+    update = program.replace("return cell[offset[0]];", "cell[offset[0]] = 1; [] return 1;")
+    src.write_text(update, encoding="utf-8")
+    ctx = json.loads(invoke(clc, "context", src, "main"))
+    assert ctx["reachableEffects"]["reads"] == ["offset"] and ctx["reachableEffects"]["writes"] == ["cell"]
+    invoke(clc, "emit-c", src, "main", "--require-effects", lock, error="effect-mismatch")
+    src.write_text(program.replace("cell[2]", "cell[3]"), encoding="utf-8")
+    invoke(clc, "check", src, "--require-effects", lock, error="effect-mismatch")
+    src.write_text(sample.replace("[] var i:", "[] var extra[9] = 0; [] var i:"), encoding="utf-8")
+    ctx = json.loads(invoke(clc, "context", src, "store", "--strict"))
+    assert ctx["directEffects"]["localCells"] == 4 and ctx["directEffects"]["peakCells"] == 13
+    assert ctx["reachableEffects"]["exemptions"] == []
+
+
+def check_units():
+    src, graph = work / "typed.cl", work / "typed.json"
+    typed = (root / "examples/units.cl").read_text(encoding="utf-8")
+    src.write_text(typed, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    assert invoke(clc, "run", graph, "onShelf", "7", "3", "--strict").strip() == b"6"
+    assert b"Packs" not in invoke(clc, "emit-c", src, "onShelf", "--strict")
+    lock = work / "units.lock"
+    lock.write_bytes(invoke(clc, "contracts", src, "--strict"))
+    src.write_text(typed.replace("@Shelf", "@Other"), encoding="utf-8")
+    invoke(clc, "check", src, "--require-contracts", lock, error="contract-mismatch")
+
+    for old, new in [
+        ("inventory[shelf] = twice(packs)", "inventory[packs] = twice(shelf)"),
+        ("[inventory,shelf] var amount: 0..14 @Packs = inventory[shelf]",
+         "[inventory,packs] var amount: 0..14 @Packs = inventory[packs]"),
+        ("let total @Packs", "let total @Shelf"),
+        ("packs + packs;\n}\nproc", "packs + shelf;\n}\nproc"),
+        ("shelf: 0..7 @Shelf", "shelf: 0..7"),
+        ("inventory[8 @Shelf]: 0..14 @Packs", "inventory[8 @Shelf]: 0..14 @Shelf"),
+        ("[total] = total;", "[total] = total / total;"),
+        ("twice(packs)", "twice(1 == 1 ? packs : shelf)"),
+    ]:
+        assert old in typed
+        src.write_text(typed.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "onShelf", error="unit-mismatch")
+    src.write_text(typed.replace("packs * 2", "packs * packs"), encoding="utf-8")
+    invoke(clc, "check", src, error="unit-mismatch")
+    data = json.loads(graph.read_bytes())
+    data["functions"][0]["nodes"][0]["unit"] = "Other"
+    graph.write_text(json.dumps(data), encoding="utf-8")
+    invoke(clc, "check", graph, error="unit-mismatch")
+
+
+def test():
+    src = work / "count.cl"
+    src.write_text(sample, encoding="utf-8")
+    assert b"(3 symbolic paths)" in invoke(clc, "check", src, "--strict")
+    graph = invoke(clc, "graph", src, "--strict")
+    ir = work / "graph.json"
+    ir.write_bytes(graph)
+    src.write_bytes(invoke(clc, "source", ir, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph
+    assert json.loads(invoke(clc, "context", src, "countTo"))["symbol"]["kind"] == "proc"
+    code = invoke(clc, "emit-c", src, "store", "--strict")
+    assert b"invariant" not in code and b"decreases" not in code
+    (work / "count.c").write_bytes(code)
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "count.c", "/Fecount.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "count.c", "-o", "count.exe")
+    for n, j in [(0, 3), (1, 2), (111, 0)]:
+        args = str(n), str(j)
+        native = invoke(work / "count.exe", *args).strip()
+        assert invoke(clc, "run", src, "store", *args, "--strict").strip() == native == str(n).encode()
+
+    def change(old, new, error):
+        assert old in sample
+        src.write_text(sample.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "store", "--strict", error=error)
+
+    change("i <= n;", "i < n;", "loop-invariant")
+    change("invariant [i,n] i <= n;", "", "loop-invariant")
+    change("decreases [n,i] n - i;", "", "loop-decreases")
+    change("i = i + 1;", "i = i;", "loop-decreases")
+    change("i = i + 1;", "i = i + 2;", "local-range")
+    change("n - i;", "i - n;", "loop-decreases")
+    change("i <= n;", "i <= n && i <= 1;", "loop-invariant")
+    change("invariant [i,n]", "invariant [i]", "missing-dependency")
+    change("decreases [n,i]", "decreases [n,i,other]", "unused-dependency")
+    change("i = i + 1;", "n = i + 1;", "immutable")
+    change("i = i + 1;", "i = i + 2147483647;", "overflow")
+    change("cells[index] =", "cells[index+1] =", "index-range")
+    change("return cells[index];", "return cells[index-1];", "index-range")
+    change("return cells[index];", "return cells;", "type")
+    change("return cells[index];", "return cells[0];", "unused-dependency")
+    change("[cells,index,countTo,n]", "[index,countTo,n]", "missing-dependency")
+    change("uses [Count]", "uses []", "missing-dependency")
+    change("cells[4]", "cells[1025]", "array-size")
+    change("cells[4]", "cells[0]", "array-size")
+    change("cells[4]: 0..1000000000 = 0", "cells[4]: 0..1000000000 = 1", "zero-initializer")
+    change("[i] return i;", "[i] if (i>0) { [i] return i; }", "missing-return")
+    change("[i] return i;", "[i] return i; [] return 0;", "dead-node")
+    change("[i] return i;", "[] if (1==1) { [] var t=0; } [t] return t;", "unknown")
+    change("[i] return i;", "[i] return i - i;", "proof-required")
+    change("[cells,index] return", "[cells] cells[0] = 0; [cells,index] return", "proof-required")
+
+    # A mutation in a nested branch must invalidate the initial zero summary.
+    poisoned = sample.replace("[] var i:", "[] var a[1]: 0..1 = 0; [] var i:").replace(
+        "[i] i = i + 1;", "[i] if (i==0) { [a] a[0] = 1; } [i] i = i + 1;").replace(
+        "[i] return i;", "[a] if (a[0]!=0) { [] return 0; } [i] return i;")
+    src.write_text(poisoned, encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
+    with_branch = sample.replace("[] var cells", """
+        [n] if (n == 0) { [] return 0; }
+        [] var cells""").replace("cells[4]", "cells[5]").replace(
+        "[cells,index] return", "[cells] cells[4] = 1; [cells,index] return")
+    src.write_text(with_branch, encoding="utf-8")
+    assert invoke(clc, "run", src, "store", "8", "2", "--strict").strip() == b"8"
+    data = json.loads(graph)
+    data["functions"][0]["unverified"] = True
+    ir.write_text(json.dumps(data), encoding="utf-8")
+    invoke(clc, "check", ir, error="contract")
+    data["functions"][0]["unverified"] = False
+    data["functions"][0]["body"][1][3][3] = 1
+    ir.write_text(json.dumps(data), encoding="utf-8")
+    invoke(clc, "check", ir, error="unused-dependency")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    test()
+    check_units()
+    check_local_context()
+    check_effects()
+    check_module()
+    check_lifetimes()
+    check_diagnostics()
+    check_intent()
+    check_i64()
+    check_division_forms()
+    check_order()
+    check_order_reductions()
+    check_contract_orders()
+    check_candidate_sets()
+    check_views()
+    check_slices()
+    check_disjoint_slices()
+    check_array_preconditions()
+    check_updates()
+    check_loop_history()
+    check_multi_updates()
+    check_buffer_calls()
+    check_parallel()
+    check_capacity()
+    check_assertions()
+    check_lengths()
+    check_dimensions()
+    check_name_binding()
+    check_tables()
+    check_depth_and_roundtrip()

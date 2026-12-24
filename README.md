@@ -1,0 +1,777 @@
+# Codelang 1.29 · 一次驗證，匯出全專案變數依賴圖
+
+編譯器的專案入口是 [compiler/compiler.cl](compiler/compiler.cl)，其中明列 36 個來源檔。它能編譯自身、驗證函數與程序契約、核對依賴、讀寫程式圖及產生 C11。原生程式由系統 C 編譯器建置。目前仍是實驗版，尚未達到金融實盤使用條件。
+
+## 編譯時證明意圖
+
+設計目標是讓應用作者寫清楚預期行為後，無須再為已證明的性質另寫逐筆測試。每個 `fn` 或有契約的 `proc` 預設須證明合法輸入存在、每個合法輸入都會得到符合意圖的結果，且同一輸入只能有一個合格的回傳值。編譯器也檢查運算範圍、陣列邊界、資源存取、終止與明列的依賴。無法證明時拒絕產生程式。
+
+例如折抵金額不得低於零，單寫 `ensures result >= 0;` 仍容許任何非負金額。當回傳範圍包含多個非負整數時，編譯器會報 `intent-uniqueness-unproved`。[checkout.cl](examples/checkout.cl) 用 `ensures result == (price > voucher ? price - voucher : 0);` 完整描述行為。
+
+- `ensures` 預設要求唯一。若回傳範圍只有一個值，或等式直接指定答案，唯一性直接成立。編譯器也能從可逆的運算證明等式最多有一個解。其他情況會引入同一輸入下的另一個任意回傳值，證明所有也滿足後置條件的值都等於已驗證的實作結果。[guarantees.cl](examples/guarantees.cl) 的 `larger` 只用大小關係與二選一條件就能證明最大值唯一。
+- 如果需求刻意允許多個正確答案，可以用 `allows` 表達。編譯器對所有合法輸入證明該關係，檢查時列為 `RELATION`，診斷的 `relations` 會列出這些函數。`--strict` 限定所有實作都經過驗證且結果唯一。改變這個選擇會使契約基準和增量證明失效。
+- `empty-domain` 表示前置條件排除了所有輸入。`domain-unproved` 表示無法建立一組符合條件的整數輸入。編譯器用仿射條件推導並重新核對候選值，不會拿這個輸入取代全域證明。若試算時兩個陣列索引碰巧相同，導致短路條件改走另一支，試算遇到越界、除零或溢位就會放棄這組候選值。可達的錯誤由符號驗證報告，`diagnose` 會保留錯誤碼與原始位置。
+
+唯一性只保證規格足以決定答案。若規格本身把金額寫成固定零，也會有唯一答案。請先核對意圖，再用 `--require-contracts` 固定基準。外部 I/O、明確豁免的實作與原生工具鏈仍有各自的信任範圍。倉庫中的驗收程式用來檢查編譯器本身，不是應用專案的必要組成。
+
+### 從總量推出每一份的數量
+
+[batches.cl](examples/batches.cl) 用整批總量規定每箱的件數。`base` 與 `bonus` 的單位都是 `@Item`。
+
+```text
+requires boxes > 0;
+ensures result * boxes == boxes * (base + bonus);
+```
+
+每箱必須裝 `base + bonus` 件。若把前提改為 `boxes >= 0`，零箱時等式兩邊都等於零，任何每箱件數都滿足，編譯器會拒絕。即使能消去箱數，原等式中的加法和乘法仍須證明不會溢位。
+
+```powershell
+.\build\clc.exe check examples/batches.cl --strict
+.\build\clc.exe run examples/batches.cl batch 12 3 4 --strict
+.\build\clc.exe context examples/batches.cl perBox --locals
+```
+
+第二條得到 `60`。第三條可以看到 `boxes` 出現在前提和結果規格中，計算每箱數量的回傳式只讀取 `base` 和 `bonus`。呼叫端可直接用驗證過的等式，不需要展開 `perBox` 的實作。
+
+- 可消去兩側相同的加數、同一位置的減數或被減數、負號，以及可確定非零的相同乘數。乘數可以是非零整數常數、範圍排除零的輸入，或由必要前提排除零的純量與陣列元素。例如 `2 <= data[i]` 可保證 `data[i]` 非零。套用到另一次讀取時，陣列與索引運算式都須吻合，索引也不能含有 `result`。單獨的 `||` 分支不足以保證非零。整數除法與取餘數不能任意消去。
+- `result * result == x * x` 在回傳範圍限定非負或非正時最多有一個解。當 `x` 與回傳值在同一半軸上，呼叫端還可以代入 `x`。若兩者都能正也能負，平方相同通常不足以決定答案。編譯器不會把 `result` 的正負範圍套在 `result - 1` 上。
+- 「答案唯一」與「已知可代入的式子」分開記錄。以 `2*(7-result) == 0` 為例，編譯器可以確認唯一性，卻不會將右邊的 `0` 當成回傳值。若呼叫端需要直接代入答案，可明寫 `ensures result == 7;`。
+
+## 在本機試用
+
+以下指令適用於本機的 PowerShell 7、MSYS2 UCRT64 GCC、CMake 和 Ninja。工作目錄為 `E:\codelang`。
+
+```powershell
+$env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
+cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+cmake --build build --target check-reference
+
+.\build\clc.exe check compiler/compiler.cl
+.\build\clc.exe check examples/checkout.cl
+.\build\clc.exe run examples/checkout.cl checkout 80 30
+.\build\clc.exe run examples/checkout.cl checkout 20 30
+```
+
+兩次執行應分別輸出 `50` 和 `0`。折抵超過原價時，條件式不會呼叫要求被減數較大的 `sub`。
+
+## 給 AI 使用的診斷
+
+```powershell
+.\build\clc.exe diagnose examples/wrong.cl
+.\build\clc.exe diagnose examples/units.cl --strict
+```
+
+`diagnose` 在標準輸出寫入一個 JSON 物件。成功時回傳退出碼 0，列出有契約的實作數量及豁免名單。遇到語言錯誤時回傳 1，列出第一個錯誤的檔案、行號、錯誤碼和細節，能定位時附上函數及意圖名稱。只有已確認的反例才有 `counterexample`。上例的錯誤是 `absolute` 在 `x = -2` 時違反後置條件。供人閱讀的訊息另寫至標準錯誤。命令列使用錯誤、檔案無法開啟等執行期錯誤仍可能只有文字訊息。
+
+## 檢查編譯器本身
+
+[審查紀錄](AUDIT.md) 整理了本版逐行檢查範圍、重現過的缺陷、驗收方式與尚未證明的部分。
+
+```powershell
+.\build\clc.exe check compiler/core.cl --strict --require-contracts compiler/contracts.json
+.\build\clc.exe check compiler/compiler.cl --require-contracts compiler/contracts.json --require-effects compiler/effects.json
+.\build\clc.exe context compiler/compiler.cl canReuse
+python -B tools/audit_native.py --cc gcc
+```
+
+第一條命令要求 51 個純函數和 103 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+
+| 範圍 | 目前檢查方式 |
+|---|---|
+| [核心函數](compiler/contracts.cl) | 八個函數均有契約，涵蓋識別字、運算優先順序、回傳位置、暫存峰值、來源位置、證明重用和步數預算 |
+| [核心程序](compiler/checked.cl) | `nextIndex` 限定表格分配範圍，`cellAddress` 與 `viewAddress` 驗證直譯器的區域陣列與借入陣列位址，防止跨越呼叫框或輸入區。`changeAccess`、`mergeAccess` 和 `reserveCells` 驗證狀態轉移、分支合流及空間分配。`pushFrame` 與 `nextOperand` 分別驗證呼叫框位置與運算元的求值次序。`choiceRange`、`sameChoice` 和 `nextDirection` 檢查選擇範圍、重播條件與下一個分支。`affineFact` 排除不能作為仿射前提的分支編號。`writeAccess` 和 `classifyOffset` 驗證寫入權限及索引差值的判斷。`sliceLimit` 驗證切片起點的上限。`sliceGap` 依兩個起點的差值範圍判斷區段是否相交。`storeRow` 驗證同一敘述內每筆寫入的位置編號。`startChoice` 驗證四個陣列各自的寫入內容和位置，`stepChoice` 限定下一個分支的方向更新。`moveCoordinate`、`claimCell` 與 `sameSnapshot` 檢查候選值的調整、同一位置的讀值一致性與陣列版本。`mergeUse` 證明同一語句內重複讀寫保留兩種存取 |
+| [數值核心](compiler/numbers.cl) | 十二項 i64 契約涵蓋極值、比較、符號、絕對值、餘數界、仿射區間、JSON 整數表示、加減乘的可表示條件及逐位讀取十進位數字 |
+| [比較核心](compiler/order.cl) 與 [區間收窄](compiler/projection.cl) | 17 項契約涵蓋比較真值、共用運算元與方向、跨呼叫的嚴格及非嚴格大小關係、雙向走訪、區間收窄及仿射前提對端點的限制 |
+| [仿射運算](compiler/affine.cl) | 七項契約涵蓋係數歸零、區間初始化、入口座標登記、索引相等、16 個係數的加減與超限判斷，以及乘法的安全倍率限制 |
+| [驗證器的資料傳遞](compiler/transfers.cl) | 五個程序分別證明複製 16 個係數、複製區間與原點、複製識別碼與標記，以及取區間交集和依前提收窄端點 |
+| [仿射殘差](compiler/residuals.cl) | 八項契約涵蓋係數限制、前提方向、常數和 16 個座標的殘差、各係數的正負部分，以及完整的上下界加總 |
+| [整數端點](compiler/extrema.cl) | 三項契約涵蓋平方下界、餘數等於被除數的條件與餘數上下界 |
+| [唯一性與消項](compiler/uniqueness.cl) | 二十項契約涵蓋整數倍數、運算元交換與消去、非零條件、合取條件、平方符號、直接等式、乘數方向、可採用的呼叫結果、候選集合的儲存與選擇、成員比對及極值唯一性判定 |
+| [迴圈寫入](compiler/loops.cl) | 四項契約驗證迴圈的陣列版本、借用區段中的寫入位置、寫入區段及不相交的判斷 |
+| [呼叫與陣列長度](compiler/frames.cl) | 十項契約驗證純量、參數與資料流節點的槽位、運算元位置、返回位置的登記及清除、完整的 64 位元回傳值，以及陣列實際長度 |
+| [依賴與快取](compiler/bookkeeping.cl) | 十一項契約驗證副作用表索引、待處理佇列、依賴走訪、直接引入的契約、命中次數、證明成本的記錄與還原，以及檔案編號和行號的編碼與還原 |
+| [除法](compiler/division.cl) 與 [商餘關係](compiler/radix.cl) | 七項契約涵蓋除零和溢位、簡化條件、整倍數的範圍、餘數的正負與大小、運算元紀錄及陣列舊值的直接索引 |
+| [陣列位址](compiler/addresses.cl) | 十一項契約涵蓋有效字面值、可寫切片重疊、切片合法起點、動態檢查的位元順序、暫存容量及位置、入口陣列界限，以及本地或借入陣列位址 |
+| [名稱與依賴](compiler/symbols.cl) | 八項契約驗證名稱與編號的雙向登記、意圖與實作的唯一連結、重複依賴的目標一致性，以及變數圖的計數器重設、宣告登記、清單追加、父子位置與名稱篩選 |
+| 自舉編譯器其餘部分 | 247 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
+| [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對 6,161 條程序陳述式、函數呼叫、暫存索引與 251 個緩衝區 |
+| [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 18 個函數通過算術、索引、文字處理、命令列參數或停用快取時的行為檢查。其餘 27 個函數定義在 [原生依賴圖](bootstrap/native.json) 個別標為豁免，其中包括實際的快取讀寫 |
+| [早期手寫 C 純函數編譯器](src/) | 63 個豁免函數，僅供獨立交叉比對。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
+
+[原生檢查器](tools/audit_native.py) 讀取 C 語法樹，對照函數、參數、直接呼叫、外部名稱、區域變數和陳述式的讀寫及控制關係。新增函數預設要求證明，缺少對應規則或明確豁免會被拒絕。`--preview` 只輸出候選依賴圖，更新基準前須審查變更。CMake 設定時會核對手寫 C 內容並在工具可用時重做稽核。只有 C 工具鏈時，僅能重用已核對過且原始檔與依賴圖均吻合的版本。
+
+[數學檢查器](tools/prove_runtime.py) 直接讀取 64 位元加減乘除、餘數和索引檢查的 C 形式。加減乘以符號區間和極值驗證溢位條件。除法及餘數另外區分零和最小整數除以負一。索引檢查會核對非負、長度上界和取得陣列長度的巨集。推導假設標準 C11 語義、靜態陣列及可信任的終止函數。這些檢查未證明任意 C 指標別名、系統呼叫、全部程序的正確性或機器碼等價性。
+
+文字讀取的證明涵蓋 `cl_ptr`、`z_len`、`z_byte` 和 `z_part`。檢查器依 C 的短路求值順序，逐條路徑驗證文字編號、讀取位置、子字串起點和長度。例如長度為零的子字串可以從結尾開始，讀取單一位元組則須落在字串內容之內。
+
+[文字表寫入檢查器](tools/prove_intern.py) 直接分析 C 的 `cl_intern` 和 `cl_s`。相同內容必須得到相同編號。不同內容即使落在同一格，也要比較完整長度與位元組才能判定相等。容量耗盡時仍能取回既有編號。新增文字前必須留出結尾零值的空間，並保留既有文字。空字串的編號為零，含內嵌零值的非空區段會被拒絕。
+
+命令列參數的讀取也納入檢查。`z_arg` 先檢查索引才取出字串，負值或等於參數個數的索引會停止執行。這些原生保證的前提包括單執行緒、有效的輸入記憶體與命令列、標準 C 函式庫語義，以及外部程式不改動文字表。完整建置時，檢查器會比對單檔和分組編譯下的資料宣告與已驗證函數。
+
+自舉建置在原生稽核工具可用時，會核對編譯器的 21 個內建函數名稱及參數個數、5 個算術運算子對應的 C 函數和未命中時的處理方式。停用快取時，四個替代函數只能忽略輸入並回傳零。另外核對九個程序使用的呼叫框位置及陣列存取，檢查直譯器的引數來源、區域與借入陣列的選擇、入口游標和無效位址拒絕。另有十一個程序接受契約稽核，核對呼叫前提、豁免狀態、大小關係的方向、候選集合的完整性、分支重播、消去乘數所用的非零條件、極值條件及快取重用。五個變數圖程序也會核對表格寫入位置、名稱、讀寫合併與每個位置的狀態清理。這些規則只約束指定行為，受檢的豁免程序仍須列入 `unverified`。
+
+使用 `tools/build.py` 增量建置編譯器本身時，以上二十七個程序的檢查紀錄與物件一起保存在 `.clpack`。受檢程序的 C 本體、副作用基準、相關工具與建置設定都相同時可以重用。若核對失敗，建置工具會保留先前的執行檔和物件包，並還原有效的證明快取。這項復原以單一建置程序正常收到錯誤為前提。
+
+## 名稱與依賴
+
+意圖、實作與共享緩衝區各有獨立的名稱索引。同一個名字可以同時指意圖和它的實作。實作與全域緩衝區若重名，編譯器仍會拒絕，以免一條依賴有兩種解釋。名稱的內部編號只在一次編譯中有效。匯出的程式圖、契約基準和快取鍵均保留原始名稱。
+
+假設 `fn identity implements Copy`，且另一個函數要呼叫兩次 `identity(x)`。呼叫者的意圖列出一次 `uses [Copy]`，使用這兩個呼叫的同一個回傳節點列出一次 `[identity,x]`。改用實作名宣告意圖依賴、重複列出名稱、漏列或多列，都會被拒絕。
+
+## 跨檔專案與意圖保護
+
+[離線範例](examples/offline/quotes.clproj) 的來源清單如下。
+
+```text
+project ["accept.cl", "quote_age.cl"];
+strict;
+contracts "contracts.json";
+```
+
+`strict;`、`contracts "檔名.json";` 和 `effects "檔名.json";` 是專案清單可選的三種要求，各最多出現一次。編譯器專案自行指定兩份審查基準，核心專案也打開嚴格驗證。比對路徑相對於清單，額外的命令列要求只會增加檢查。需要保護的檔案包括清單和基準本身，外部建置也可以用獨立的 `--require-contracts` 及 `--require-effects` 固定基準。匯出單檔圖或文字會合併來源，專案政策保留在清單內。
+
+規格真的需要修改時，`preview-contracts` 與 `preview-effects` 可分別輸出候選 JSON。這兩個命令略過清單中的舊基準，仍遵守嚴格驗證和額外命令列要求，不接受 `--incremental`，也不能執行程式或產生 C。請將候選檔輸出到其他位置，比對後再更新基準。
+
+路徑相對於清單所在目錄，使用正斜線及 `.cl` 副檔名。清單必須明列所有來源，沒有目錄搜尋或巢狀匯入。每個檔案獨立結束，檔案間透過相同的名稱空間、契約和精確依賴邊連結。函數可以先於意圖宣告，緩衝區可以獨立成檔。每個檔案內仍依純函數、程序的順序排列。整個專案共用一組快取，名稱與規格相同的函數搬移到其他檔案後可以重用證明。
+
+```powershell
+.\build\clc.exe context examples/offline/quotes.clproj fresh
+.\build\clc.exe contracts examples/offline/quotes.clproj --strict > build/quotes.json
+.\build\clc.exe run examples/offline/quotes.clproj accept 1000 940 5 --strict --require-contracts build/quotes.json
+```
+
+- `context` 回傳 JSON，包含函數或緩衝區的來源、指定函數本體、直接依賴和直接使用者。純函數另外帶有意圖位置與公開契約。完整 `graph` 或 `source` 輸出會合併檔案，原本的分檔位置由 `context` 查詢。
+- `--strict` 拒絕 `allows` 和任何豁免，包含沒有被入口使用的程序。可搭配已驗證的 `fn` 和 `proc`。
+- `contracts` 按函數名稱排序匯出所有 `fn` 和有契約的 `proc` 的契約、意圖依賴和豁免狀態。請先核對規格，再把審查過的內容放在可信任的位置。日常建置只讀取該基準。`--require-contracts` 在重用證明時也會比對，能攔下同時改動意圖與實作、卻仍彼此一致的情況。它不鎖定程序行為或阻止有權修改基準的人改寫檔案。
+- 增量工具也接受這兩個選項。CMake 自舉與 `tools/build.py` 建置編譯器時會自動套用 [核心契約基準](compiler/contracts.json)。
+
+## 從變數查到相關程式碼
+
+AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴圖。以下命令只驗證一次，輸出 JSON 到標準輸出。原始碼、專案清單和 `graph` 產生的 JSON 都能當作輸入。
+
+```powershell
+.\build\clc.exe context examples/inventory.cl --locals --strict
+```
+
+頂層為 `{"version":1,"functions":[...]}`。先列有契約的實作，再列無契約的程序，兩組各依輸入的定義順序排列。每一項等同單獨查詢該函數的 `--locals`。讀取時用函數名搭配區域編號定位變數或位置，透過 `calls` 連到被呼叫的函數。若要找呼叫者，可掃描一次 `calls` 建立反向索引。編譯器逐個函數輸出，重用同一組表格，不另建磁碟索引。驗證、嚴格模式或專案基準未通過時，不會輸出圖。
+
+若只想看一個函數或某個名稱，可以縮小查詢範圍。
+
+```powershell
+.\build\clc.exe context examples/inventory.cl twoOrders stock --strict
+.\build\clc.exe context examples/inventory.cl twoOrders --locals --strict
+.\build\clc.exe context compiler/compiler.cl traceExpr mode
+```
+
+第一條查詢會列出 [twoOrders](examples/inventory.cl) 中 `stock` 的宣告、初始化、賦值及兩次呼叫 `take` 的位置。兩次呼叫同時讀取和更新庫存。只檢查 `stock[i] = ...` 這種寫法就會漏掉這些更新。第二條會列出函數內的完整圖。第三條直接查編譯器的實作。
+
+| JSON 欄位 | 如何使用 |
+|---|---|
+| `bindings`、`matches` | 依函數內的編號辨識參數、區域變數、資料流節點、契約結果及直接引用的全域緩衝區。同名的不同宣告各自有編號。`matches` 是本次查到的編號。編號僅供同一份輸入、同一函數內關聯 |
+| `sites` | 指定名字時只列直接讀寫或指定該目標的位置，保留完整的 `bindings` 供查閱相鄰變數。`--locals` 列出所有位置，包含沒有變數的語句。純函數的節點按拓樸順序列出 |
+| `location`、`parent`、`arm` | 以檔名和行號定位。宣告用名稱所在行，程序語句用依賴清單起始行。`parent` 是外層條件或迴圈的位置編號，最外層為 0。若篩選後看不到父節點，可用 `--locals` 取得。`arm` 區分分支、主體、契約或證明 |
+| `depends`、`calls` | 依原文列出明寫的依賴名稱和直接呼叫。沒有獨立依賴清單的契約子句保留空清單，讀值仍會列出。斷言和迴圈證明也保留來源中的呼叫 |
+| `reads`、`writes`、`targets` | 用宣告編號分列讀取、寫入與規格或權限操作的目標。`[] x = 1;` 會列出寫入 `x`。`[a,i] a[i] = 1;` 會列出讀取 `i`、寫入 `a`。`updates`、`seal`、`release` 的目標列於 `targets` |
+
+[查詢實作](compiler/trace.cl) 只走指定函數的直接關係，包含所有分支上可能出現的存取，不會逐層展開呼叫者或推斷哪些分支一定執行。跨函數的全域緩衝區影響可用既有的 `context FILE SYMBOL` 查 `reachableEffects`。找不到函數或變數會分別回報 `unknown-symbol` 或 `unknown-variable`，不會輸出半份 JSON 或提交快取。查詢沿用正常驗證與專案基準，不新增磁碟索引。
+
+## 日常增量建置
+
+在 Windows 上，將 `--incremental 路徑.clcache` 放在指令最後。第一次會建立快取，之後同一份程式可在 `check`、`contracts`、`context`、`emit-c`、`graph`、`source` 和 `run` 間共用。省略選項可從頭驗證，完全不讀寫快取。
+
+```powershell
+.\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
+.\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
+```
+
+要連同 GCC 編譯和連結一起重用，可用 [tools/build.py](tools/build.py)。它只需要 Python 3.9 以上的標準函式庫、GCC 和已建好的 `build/clc.exe`。以下兩次建置使用相同的輸出路徑。
+
+```powershell
+python tools/build.py examples/checkout.cl checkout -o build/checkout.exe
+python tools/build.py examples/checkout.cl checkout -o build/checkout.exe
+.\build\checkout.exe 80 30
+
+# 用現有的 clc 增量建置下一個開發版，保留原編譯器
+python tools/build.py compiler/compiler.cl main -o build/clc-dev.exe
+.\build\clc-dev.exe check compiler/compiler.cl
+```
+
+第二次建置折抵範例時，標準錯誤應顯示 `verified=0 proof_hits=2 emitted=0 code_hits=2` 和 `native compiled=0 reused=3 linked=0`。前一行統計重新推導與重用的證明、重新生成與重用的函數本體。後一行統計 GCC 編譯單元及是否連結。實際重做的項目另以 `verify`、`emit`、`compile` 列出。
+
+| 變更 | 符號驗證 | 產生 C 與原生建置 |
+|---|---|---|
+| 只改空白或註解 | 重用既有證明 | 重用原有輸出 |
+| 只調整 `unverified proc` 語句的依賴排列 | 重新核對每句依賴，漏列或多列會拒絕 | 重用原有本體 |
+| 改函數本體，公開契約維持不變 | 重驗該函數 | 重新產生該本體，GCC 只編譯有變動的單元 |
+| 只改證明切點 | 重驗該函數 | 重用本體 |
+| 修改運算寬度、參數、輸入輸出範圍、前置或後置條件、陣列更新規格、豁免狀態 | 重驗該函數及直接呼叫者 | 重新檢查入口與邊界。各單元只引入實際引用的函數及緩衝區宣告 |
+| 遺失執行檔，物件仍完整 | 重用有效證明 | 只重新連結 |
+
+每次仍解析整份輸入並檢查名稱、型別、依賴與循環。每條契約依賴在繫結時記下對應編號。排序沿宣告順序逐條走訪，記錄呼叫者和下一條要看的依賴。共享的子函數只排入一次，遇到回到走訪中函數的邊就拒絕。證明按依賴順序重用，先確認子函數通過，再依呼叫者可見的契約判定是否重驗。命中時仍計入原有符號推導步數。驗證失敗不會發布當次快取或替換可執行檔。函數和程序的 C 本體分別比對，入口及跨界檢查每次重新生成。
+
+只調換互相獨立的成員順序時，若快取各筆的群組、名稱、鍵與內容完全相同，編譯器保留原有 `.clcache`。輸出仍遵循新程式圖的順序。檔案長度相同的實質變更仍會更新快取。
+
+### 檔案和信任範圍
+
+- 增量模式一次只處理一筆待寫入紀錄。產生的 C 和索引鍵用完即釋放，不佔用永久文字池。單一 C 本體超過 2 MiB 時會直接寫出已產生的部分並串流後續內容，保留上次快取。契約與副作用基準會分段比對，不受來源檔 1 MiB 的讀入限制。
+- 每個輸出只保留最新一份 `.clcache` 和一份 `.clpack`。前者保存契約、證明結果與 C 本體，內容上限 2 MiB 和 1,536 筆。載入時按群組及名稱排序，查找時用二分搜尋並逐位元組比對鍵。磁碟上的快取另有 Windows 保護資料的封裝。後者集中儲存物件與建置資訊，上限 8 MiB。超限會略過該次儲存。快取內容相同時不重寫。
+- GCC 從標準輸入讀 C。最多分成 8 組函數與 1 個入口，較大的程式按名稱固定分組。連結時的物件和新執行檔放在同一個暫存目錄，正常完成或建置失敗時會清掉。更新 `.clcache` 時一次只建立一個暫存檔。若同名 `.tmp` 已存在，會保留該檔並嘗試帶程序編號的備用名稱，寫入成功後才替換快取。完全命中時不執行 GCC 或連結器。
+- 請使用可信任的本機建置目錄。Windows 版以 DPAPI 將證明快取綁定至使用者和編譯器執行檔內容。編譯器改版、快取損壞或無法使用時會從頭驗證。其他平台與未啟用 `CLC_LOCAL_CACHE` 的編譯器會從頭驗證及生成 C。物件包只做本機一致性檢查，請勿匯入他人提供的快取。
+- 建置工具會檢查輸出、兩個快取和輸入檔的路徑及已存在檔案的識別碼，避免覆寫指定的編譯器、專案成員、基準及原生工具檔。也會拒絕指向這些輸入的硬連結。這項檢查只讀取專案清單列出的路徑和已知建置輸入。
+- 可用 `--clc` 和 `--cc` 指定編譯器路徑。原生快取會比對指定 C 編譯器的路徑與檔案內容。只改檔案時間仍可重用，替換內容會重編。更換系統標頭、函式庫或該編譯器在背後呼叫的工具後，請用 `--clean` 重建。
+
+## 如何重建自己
+
+| 產物 | 由誰編譯 compiler.cl |
+|---|---|
+| `build/first.c` → `clc-first.exe` | 本專案的 C 種子 `clc-seed` |
+| `build/second.c` → `clc-second.exe` | 第一代 `clc-first` |
+| `build/third.c` → `clc.exe` | 第二代 `clc-second` |
+
+每一代讀取同一份專案，先檢查契約、依賴和程序，再產生 C。啟動版來自已檢查並保存的 C11 原始碼，不需要現成的 Codelang 執行檔。各代都經過相同的運算、緩衝區、求值順序和呼叫深度檢查。
+
+預設建置會逐位元組比對第二、三代產生的 C。在本機 MinGW GCC Release 組態還會檢查這兩代執行檔。測試另外重建第四代、檢查整個編譯器經 JSON 往返後的 C 輸出，並在建置目錄改動一份編譯器副本的診斷文字，確認子代真的採用修改。
+
+若指定的編譯器能以契約與副作用基準驗證 `compiler/compiler.cl`，便可略過 C 種子。否則 CMake 會自動使用 C 種子。Windows 的第一代使用 `build-host/compiler.clcache`，設定時可加上 `-DCL_INCREMENTAL=OFF` 關閉。後兩代獨立產生 C 並比對。請讓原編譯器與輸出使用不同的建置目錄。
+
+```powershell
+$hostClc = (Resolve-Path .\build\clc.exe).Path
+cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc "-DCL_HOST_COMPILER=$hostClc"
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure
+```
+
+調整自舉實作後，先核對修改、契約與兩代輸出。若 `seed-source` 顯示保存的 C 種子需要更新，執行 `cmake --build build --target refresh-seed`，再重新建置和跑測試。這個命令只更新啟動版 C，不會改寫契約基準。
+
+### 程式圖與文字
+
+```powershell
+.\build\clc.exe graph examples/checkout.cl > build/checkout.json
+.\build\clc.exe source build/checkout.json > build/roundtrip.cl
+.\build\clc.exe run build/checkout.json checkout 80 30
+```
+
+所有命令均接受來源文字、專案清單或編譯器輸出的完整程式圖。輸入檔使用 UTF-8。舊版 Windows PowerShell 的重導向可能寫出 UTF-16，可改用 PowerShell 7 或 `Set-Content -Encoding utf8`。
+
+JSON v1 使用固定欄位順序、未跳脫的 ASCII 名稱與依順序排列的參數陣列。表達式以整數、名稱或前綴陣列表示，例如 `["call","sub","price","saved"]`。條件式 `["?:",條件,成立分支,其餘分支]` 保留控制關係。讀入時會重新解析、核對邊與驗證。標準化文字依拓撲排序輸出，不保留排版或註解。建議寫入不同檔案，避免 shell 重導向先清空原始檔。
+
+兩個版本的程式圖都在 `intent` 與 `unverified` 之間用 `"arithmetic":"i64"` 指定 64 位元運算。省略表示 i32。為避免使用浮點數讀取 JSON 的工具改寫數值，絕對值超過 `9007199254740991` 的整數須用十進位字串保存，例如 `"-9223372036854775808"`。其餘整數用 JSON 數字。範圍、字面值、切點和診斷反例均遵循此規則。帶有前置零、空格、加號、小數點或指數的整數字串會被拒絕。
+
+有契約的 `proc` 在 `functions` 以 `body` 取代 `nodes`，必須標記 `"unverified":false`。`var` 在名稱後保存 `[陣列長度或參數名稱或零,下限,上限]`，可再附加元素單位和索引單位，`while` 在條件後保存 `[不變量依賴,不變量,遞減量依賴,遞減量]`。
+
+含有豁免程序的檔案使用 JSON v2。依序列出 `functions`、`buffers` 與 `procedures`。`procedures` 中每個程序必須帶有 `"unverified":true`、名稱、參數、`uses` 和有序的 `body`。每條陳述式均包含明列的依賴、操作與運算式。讀入程式圖時會重新檢查，無法從 JSON 匯入已驗證的狀態。
+
+### 產生可獨立執行的程式
+
+```powershell
+.\build\clc.exe emit-c examples/checkout.cl checkout > build/checkout.c
+if ($LASTEXITCODE -eq 0) {
+    gcc -std=c11 -O2 build/checkout.c -o build/checkout.exe
+    if ($LASTEXITCODE -eq 0) { .\build\checkout.exe 80 30 }
+}
+```
+
+`run` 在驗證通過後執行指定的輸入。`emit-c` 將選定的函數包裝成命令列入口，輸出可由 C 編譯器建置的程式。入口會檢查參數數量、範圍和前置條件，輸入非法時回傳退出碼 2。產生的程式不依賴 clc 或驗證表。
+
+### 匯出可連結的 C11 模組
+
+```powershell
+.\build\clc.exe emit-header examples/units.cl onShelf --strict > build/shelf.h
+.\build\clc.exe emit-module examples/units.cl onShelf --strict > build/shelf.c
+gcc -std=c11 -ffreestanding -fno-builtin -nostdinc -O2 -c build/shelf.c -o build/shelf.o
+```
+
+在另一個 C 檔引入 `shelf.h`，呼叫 `struct cl_result_onShelf r = cl_api_onShelf(7, 3);`。當 `r.status == 0` 時，`r.value` 為 6。狀態 1 表示參數超出範圍，2 表示前置條件不成立。純量以 `long long` 傳值。呼叫端應包含同版標頭。`cl_api_函數名` 透過巨集對應到帶有版本、參數數量和各個陣列長度的連結名稱。改變配置後使用舊標頭的物件檔無法連結。同一份 C 檔同時引入兩個不同配置的介面，也會在預處理時拒絕。值域、單位或需求變更仍須靠契約基準核對。
+
+模組只包含指定入口和可達的有契約實作。可達路徑中出現豁免會被拒絕。加上 `--strict` 也會拒絕無關的豁免。產生的 C 不包含 `main`、標準標頭或 Codelang 執行期。目標平台仍須提供 C 編譯器需要的底層函數、堆疊與啟動環境，目前僅做過本機的獨立編譯與連結測試。
+
+### 資料流排程
+
+```powershell
+.\build\clc.exe context examples/parallel.cl combined --strict
+.\build\clc.exe emit-parallel examples/parallel.cl combined --strict > build/parallel.c
+gcc -std=c11 -O2 -fopenmp -c build/parallel.c -o build/parallel.o
+```
+
+`context` 的 `waves` 列出資料流函數的可執行順序。[parallel.cl](examples/parallel.cl) 先算 `partX` 與 `partY`，再算 `a` 與 `b`，最後合併成 `result`。每一層均等到上一層完成，同層節點不互相依賴且各自只寫入一個位置。
+
+`emit-parallel` 沿用模組介面。只有入口 `fn` 的多節點層使用 OpenMP sections。子呼叫和 `proc` 內部仍循序執行。連結時也需加 `-fopenmp`。沒有啟用 OpenMP 時可用同一份 C 循序執行。執行緒調度有額外成本，短小的算式建議維持預設的 `emit-module`。
+
+## 純函數語法
+
+```text
+intent Absolute(x: -100..100) -> 0..100 {
+    uses [];
+    ensures result == (x < 0 ? -x : x);
+}
+
+fn absolute implements Absolute {
+    let magnitude [x] = x < 0 ? -x : x;
+    return [magnitude] = magnitude;
+}
+```
+
+- 每個意圖對應一個函數。參數及回傳範圍為含端點的整數區間，預設採用 i32。函數繼承意圖的參數。識別字由 ASCII 字母、數字與底線組成，首字不得是數字。行註解使用 `//`。
+- `uses [Child]` 精確列出會直接呼叫的子意圖。所有函數和節點可前向引用。遞迴、循環依賴、重複定義和未連到回傳值的節點會被拒絕。
+- `requires` 可省略，預設所有宣告範圍內的輸入都合法。`ensures` 必須是提到 `result` 的布林式。契約不可呼叫函數。完全沒有合法輸入的契約會被拒絕。
+- 每個 `let` 和 `return` 的方括號必須精確列出表達式直接引用的參數、節點及函數，包括條件與兩側分支。編譯器核對語法上的直接引用，無法判斷它們在數學上是否真的影響結果。
+- 節點只賦值一次，按依賴順序求值。所有 `let` 都會執行。若某操作只能在特定條件下執行，須放在 `?:` 的對應分支中。`&&`、`||` 也會短路。
+- 支援整數 `+ - * / %`、比較 `== != < <= > >=`、布林 `! && ||` 與條件式。整數除法向零截斷。資料流節點和回傳值限整數，參數還可使用有界整數陣列，布林只存在於表達式中。
+- `unverified fn` 只略過該函數的後置條件求值，仍檢查依賴、型別、前置條件、輸出範圍、溢位及除零。編譯器會印出警告。父函數只能使用豁免子函數已檢查的回傳範圍，不可引用其後置條件。
+
+## 整數寬度
+
+[計數器範例](examples/counter.cl) 的意圖要求計數到達上限後保持原值。編譯器根據比較結果分成兩條路徑，只有未達上限的路徑會執行加法。
+
+```text
+intent NextCount<i64>(current: 0..9223372036854775807 @Count) -> 0..9223372036854775807 @Count {
+    uses [];
+    ensures result == (current < 9223372036854775807 ? current + 1 : current);
+}
+proc nextCount implements NextCount {
+    [current] if (current == 9223372036854775807) { [current] return current; }
+    [current] return current + 1;
+}
+```
+
+```powershell
+.\build\clc.exe check examples/counter.cl --strict
+.\build\clc.exe run examples/counter.cl nextCount 9223372036854775807
+```
+
+- `<i64>` 指定有號整數範圍 `-9223372036854775808..9223372036854775807`。`<i32>` 與省略寬度相同。意圖與實作共用這個寬度，包含每個中間值、區域變數和陣列元素。跨寬度呼叫須先證明引數符合子契約，子契約按自己的寬度推導，回傳值也須符合呼叫端的寬度。
+- 溢位、除零、最小值除以負一或對負一取餘都會被拒絕。計數器若刪除上限判斷，`current + 1` 就無法通過。產生的 C 使用有號 `long long`，目標平台須能表示完整 i64。
+- 證明器以區間和明確的大小關係處理全幅 i64，可沿用 `a <= 9223372036854775807 - b` 等相同運算元的條件。可表示成仿射式的較小範圍仍保留係數推導。每條路徑最多為 64 個算式記錄可重用的值識別碼，失去相關性時仍須證明安全才能通過。
+- 兩次讀取為同一個值時，`x*x` 的下界至少為零。仍須證明最大乘積可表示。證明 `x` 非零後，`x/x` 等於 1，`x%x` 等於 0。兩個變數的範圍相同，仍須另外證明值相等才能用這些規則。
+- 若整個被除數區間的絕對值都小於除數的最小絕對值，商為 0，餘數保留被除數的值。例如 `-10..10` 的 `x` 可以證明 `x % 11 == x`，換成 `x % 10` 就不成立。
+
+### 用整數除法驗證編碼與還原
+
+[位置編碼範例](examples/radix.cl) 將頁碼與頁內位置存成一個整數。契約同時指定編碼和還原結果。只要 `0 <= offset < 1000`，且頁碼非負，除以 1000 就能取回頁碼，餘數則是頁內位置。若將位置上限放寬到 1000，兩個不同位置就可能產生相同的編碼。
+
+```powershell
+.\build\clc.exe check examples/radix.cl --strict
+.\build\clc.exe run examples/radix.cl location 23 417 --strict
+.\build\clc.exe run examples/radix.cl rebuild -13 5 --strict
+```
+
+兩次執行分別輸出 `23417` 和 `-13`。有號整數除法往零截斷，所以 `-13 / 5` 是 `-2`，`-13 % 5` 是 `-3`。只要除法本身合法，`(x / d) * d` 就介於零與 `x` 之間，加回 `x % d` 可還原 `x`。證明器要確認兩處的被除數與除數各自相同。若先計算 `x * d` 再除以 `d`，乘法仍須先證明不會溢位。
+
+[編譯器自己的快取](compiler/bookkeeping.cl) 使用相同規則，把一筆證明的路徑數與步數合併。步數最多 1,000,000，因此使用 1,000,001 作為基數。`packProof` 保證商和餘數分別等於原資料，`restoreProof` 在接受快取時還要證明能由取回的路徑數及成本重建原紀錄。同一次更新也會核對重驗、命中或預算耗盡時的路徑數、總步數和命中次數。`nextImport` 逐一確認直接依賴綁定到已核對的契約。尚未確認的介面預設不能重用。
+
+## 語意型別
+
+在整數範圍後加上 `@名稱`，就能在編譯時區分數值範圍相同、意義不同的資料。名稱區分大小寫。範例 [units.cl](examples/units.cl) 用 `0..7 @Shelf` 表示貨架編號，`0..7 @Packs` 表示件數。`inventory[8 @Shelf]: 0..14 @Packs` 只接受貨架編號作索引，讀取結果則為件數。交換兩者會在數學驗證之前報錯。
+
+```powershell
+.\build\clc.exe check examples/units.cl --strict
+.\build\clc.exe run examples/units.cl onShelf 7 3 --strict
+```
+
+- 整數常數可配合所在位置的型別。未註記的整數變數無法直接當成具名數值使用。`let` 從右式推導型別，也可用 `let total @Packs [packs] = packs * 2;` 明列。
+- 指派、回傳、傳參、加減、取餘數、比較和條件分支都會核對型別。具名數值乘除普通整數會保留原型別，同型別相除得到普通整數。
+- [dimensions.cl](examples/dimensions.cl) 示範 `@Meter/Second` 乘以 `@Second` 得到 `@Meter`，兩個長度相乘得到 `@Meter*Meter`。用 `@1/Second` 表示倒數。因子按乘除順序處理，編譯器會排序、約分，每一個單位最多包含 16 個因子。量值仍以整數計算，沒有自動比例換算。
+- 標記會進入程式圖與契約基準，產生 C 時消除。命令列和豁免程序傳入的原始整數只能檢查範圍及前置條件，外部呼叫端負責正確的單位。
+
+## 可驗證的區域狀態
+
+`proc` 預設必須實作意圖。可以使用區域變數、固定大小陣列、條件分支及迴圈。純量參數唯讀，所有路徑都須回傳整數。只有指定 `updates` 的程序能改動借入的陣列。`fn` 只能呼叫對外沒有寫入的實作，呼叫圖仍須無環。
+
+```text
+intent Count(n: 0..1000000000) -> 0..1000000000 {
+    uses [];
+    ensures result == n;
+}
+proc countTo implements Count {
+    [] var i: 0..1000000000 = 0;
+    [i,n] while (i < n)
+        invariant [i,n] i <= n;
+        decreases [n,i] n - i;
+    {
+        [i] i = i + 1;
+    }
+    [i] return i;
+}
+```
+
+驗證器先證明迴圈的不變量在入口成立。若由純量和常數的簡單比較已能確定第一次條件為假，就保留原狀態。若迴圈本體每條路都回傳，直接驗證條件與各分支。其餘情況使用歸納法，將可能改寫的純量及陣列位置換成宣告範圍內的任意值。假設不變量成立，若條件為真，須證明一次迭代後仍維持不變量，而且遞減量在迭代前非負、迭代後嚴格變小。若條件為假，就以此狀態繼續證明後續程式。提早回傳的分支直接驗證回傳契約。上例使用 3 條符號路徑。編譯後只保留實際計算。
+
+[完整範例](examples/count.cl) 也示範陣列。執行第二條命令會輸出 7。
+
+```powershell
+.\build\clc.exe check examples/count.cl --strict
+.\build\clc.exe run examples/count.cl store 7 3 --strict
+```
+
+- `[] var cells[4]: 0..100 = 0;` 宣告 4 個初值為零的整數。陣列由所在作用域擁有，可以在呼叫時依契約借出，不能取址或傳回給呼叫者。範圍省略時使用意圖指定的完整整數範圍。每次讀寫須能證明索引在界內，寫入值須符合宣告範圍。
+- [length.cl](examples/length.cl) 示範 `[n] var data[n]: -100..100 = 0;`。長度來自唯讀參數，依賴必須包含 `n`。參數下限可為零，上限為 1 到 1024。索引必須小於實際長度。C 以參數上限預留空間，修改上限時會使相應的 C 本體失效。
+- 區塊內每個敘述、`invariant` 及 `decreases` 的方括號均列出該表達式的直接依賴。陣列寫入也要列出陣列及目的索引讀取的名稱。
+- 若讀取位置和先前寫入位置可證明相同，驗證器會沿用該值。若當下無法確定，驗證器會保留讀取時的寫入紀錄，等比較條件足夠時再判斷。每條路徑最多保存 1,024 筆讀取快照，不同迴圈的入口狀態分開記錄。資訊不足時只採用元素範圍。只變更不變量或遞減量會重驗該程序，產生的 C 本體可重用。
+
+### 哪些陣列值會保留
+
+[保留中間值的範例](examples/preserved.cl) 把 `marker` 存入 `cells[1]`。迴圈只寫 `cells[0]` 和 `cells[2]`。即使最多執行十億次，也只需要 4 條符號路徑來驗證整個程序，不必在不變量裡重述中間格的值。
+
+```powershell
+.\build\clc.exe check examples/preserved.cl --strict
+.\build\clc.exe run examples/preserved.cl readMarker 10 7 1 --strict
+```
+
+第二條命令輸出 `7`。讀取 `saved = cells[index]` 時仍不知道索引。後面的分支確認 `index == 1` 後，編譯器可沿讀取當時的寫入紀錄找回 `marker`。即使中間格已清為零，先前存下的值仍可用於算式、回傳或索引。把迴圈內的 `cells[2] = 2` 改成 `cells[1] = 2`，原有契約就無法通過。
+
+迴圈內的直接寫入若使用整數字面值，驗證器只記錄該格。把陣列或固定起點的切片傳給有契約的程序時，驗證器逐項讀取 `updates`。例如將 `a[2,3]` 傳給只寫入 `x[1]` 的程序，只有 `a[3]` 可能改變，仍可沿用 `a[2]` 和 `a[4]` 的既有值。借用是否重疊仍按完整區段判斷。
+
+若更新索引隨輸入變動，驗證器會把整個借用區段列為可能寫入。直接寫入動態索引、切片起點不確定，或每條符號路徑的 8,191 筆區段紀錄已滿時，該陣列的全部位置都視為可能被改寫。不同分支和巢狀迴圈的寫入都要納入。
+
+### 編譯期斷言
+
+在有契約的 `proc` 使用 `[i,n] assert i == n;` 可要求編譯器證明這個位置的中間性質。驗證器會檢查式子的依賴、型別、求值安全與真假。若有可達路徑無法證明就拒絕編譯。斷言保留在程式圖中，直譯及產生 C 時省略。單獨修改斷言會重做該程序的證明，可重用 C 本體。自舉編譯器在 `cellAddress` 用它核對陣列的相對位址。
+
+### 唯讀陣列參數
+
+[views.cl](examples/views.cl) 用 `data[4 @Slot]: 0..100 @Item` 宣告四格唯讀輸入。索引、元素單位和長度各自受檢查，元素範圍可以比要求更窄。傳入完整陣列時，用參數指定實際長度的區域陣列只有在能證明其實際長度與容量都符合要求時，才能傳給固定長度參數。借用在返回時結束。被呼叫者可以讀取或再借出，不能寫入、封存、釋放或保存參照。前置和後置條件都可依索引讀取陣列。
+
+```powershell
+.\build\clc.exe run examples/views.cl relay 5 8 9 42 3 --strict
+.\build\clc.exe run examples/views.cl localPick 2 79 --strict
+```
+
+第一個入口接收四個元素及索引，回傳 42。第二個入口建立區域陣列、寫入 79，再透過兩層唯讀呼叫取回該值。直譯器和命令列程式會逐一核對外部元素。匯出的 C 模組用固定大小的結構按值接收，例如 `struct cl_arg_relay_0`。這兩個範例在程序間只傳遞唯讀參照。豁免程序不能直接傳入裸位址。
+
+### 借用陣列的一段
+
+`data[start, 2]` 表示從 `start` 開始的兩個元素。第二個數字是**長度**。例如 `data[2, 2]` 會借出第 2 和第 3 格，接收者用索引 0 和 1 存取。呼叫結束時借用就結束。
+
+[slices.cl](examples/slices.cl) 的 `swapPair` 只處理兩個元素。`swapAt` 把六格陣列中的一段交給它，契約仍用原陣列的座標描述變化。
+
+```text
+intent SwapAt(data[6]: 0..99, start: 0..4) -> 0..99 {
+    uses [SwapPair];
+    updates data[start] = data[start+1];
+    updates data[start+1] = data[start];
+    ensures result == data[start];
+}
+proc swapAt implements SwapAt {
+    [swapPair,data,start] return swapPair(data[start, 2]);
+}
+```
+
+```powershell
+.\build\clc.exe run examples/slices.cl sumAt 2 5 8 10 20 33 4 --strict
+.\build\clc.exe run examples/slices.cl swapAt 2 5 8 10 20 33 2 --strict
+.\build\clc.exe context examples/slices.cl swapAt --locals
+```
+
+第一條加總最後兩格，得到 `53`。第二條回傳原值 `8` 和更新後的整個陣列 `2 5 10 8 20 33`。第三條可查到呼叫讀取 `data` 和 `start`，寫入 `data`。
+
+- 切片只能直接傳給有契約的陣列參數。長度須為 1 到 1,024 的整數字面值，等於參數長度。起點可使用表達式，單位要符合底層陣列的索引單位。程式圖記為 `["slice","data","start",2]`。
+- 編譯器先證明 `0 <= start` 且 `start <= 實際長度 - 切片長度`。例如實際長度是 `n` 的區域陣列可用 `requires start + 2 <= n;` 和非負的起點範圍。證明不了時回報 `slice-range`。
+- 起點由呼叫前的狀態決定，即使更新會改動用來算起點的元素，也不會移動借出的區段。唯讀切片可重疊。若同一陣列的兩個引數中有一個可寫，編譯器必須證明兩個切片完全分離。相鄰合法。即使只寫其中一格，也按整個借出區段檢查。無法證明時回報 `update-alias`。
+- 在豁免程序中，已知重疊的常數切片也會在編譯時被拒絕。執行時按引數順序計算每個起點一次，用底層緩衝區的實際容量檢查範圍。所有引數就緒後，先檢查分離條件，再形成指標並檢查借出的元素和前置條件。已通過證明的呼叫直接使用偏移量。
+
+[segments.cl](examples/segments.cl) 從同一陣列複製兩格，傳回目的區段原本的第一個值。起點 `to` 和 `from` 都在 0 到 4 之間，還需要這條前提來排除重疊。
+
+```text
+requires to+2 <= from || from+2 <= to;
+```
+
+呼叫寫成 `[copyPair,data,to,from] return copyPair(data[to, 2], data[from, 2]);`。同一個 `data` 在依賴清單中只列一次，程式圖保留兩次借用的起點和長度。
+
+```powershell
+.\build\clc.exe run examples/segments.cl movePair 4 7 1 2 8 9 4 2 --strict
+```
+
+輸出 `8 4 7 1 2 1 2`。原本第 4 號位置的值是 `8`，第 2、3 號位置的值被複製到第 4、5 號位置。若從契約刪掉分離前提，編譯會報 `update-alias`。保留契約但在入口傳入重疊的起點 `2 3`，會在寫入前報 `precondition MovePair`。
+
+### 可讀取陣列的前置條件
+
+[inventory.cl](examples/inventory.cl) 的 `take` 要求索引有效且庫存足夠，更新指定格並回傳餘量。
+
+```text
+intent Take(stock[4 @Slot]: 0..1000000 @Item, position: 0..4 @Slot,
+            quantity: 1..1000000 @Item) -> 0..999999 @Item {
+    uses [];
+    requires position < 4 && stock[position] >= quantity;
+    updates stock[position] = stock[position] - quantity;
+    ensures result == stock[position] - quantity;
+}
+proc take implements Take {
+    [stock,position,quantity] stock[position] = stock[position] - quantity;
+    [stock,position] return stock[position];
+}
+```
+
+`position` 的宣告範圍包含 4。左側條件為假時，`&&` 會短路，右側讀取不會執行。將兩個條件對調會讓索引 4 在檢查前就被使用，編譯器會以 `index-range` 拒絕。前置條件中的索引、單位、算術與除法也須通過安全檢查。
+
+```powershell
+.\build\clc.exe run examples/inventory.cl take 0 1 12 6 2 5 --strict
+.\build\clc.exe run examples/inventory.cl twoOrders 12 5 7 --strict
+.\build\clc.exe context examples/inventory.cl twoOrders --strict
+```
+
+第一條輸出 `7 0 1 7 6`。第二條輸出 `0`。第二次呼叫 `take` 時，編譯器用第一次扣除後的狀態證明數量仍足夠。將 `twoOrders` 的前提削弱成只夠第一筆，會在編譯時被拒絕。第三條可供 AI 直接讀取被呼叫者的 `requires`、`updates` 和 `ensures`。
+
+有契約的呼叫者須在編譯期證明前提。命令列、公開 C 介面與豁免程序接收外部輸入時，先檢查所有參數及陣列元素的範圍，再依短路順序檢查前提。前提失敗時不會進入程序或執行更新。產生的程式不需要執行證明器。
+
+#### 避免空的輸入範圍
+
+編譯器為純量與實際讀取的元素分配最多 16 個符號座標，再從前提推導整數候選值。陣列參數本身不佔用座標。若兩個索引被選成同一位置，該位置只能有一個值。例如 `a[i] == 0 && a[j] == 1 && i == j` 不能通過。當兩個值必須不同時，編譯器可由仿射索引算出應避開的重疊點，再用同一組具體輸入重新求值。這只用來確認至少有一組合法輸入，所有合法輸入的正確性仍要另行證明。
+
+只在陣列與寫入版本都相同時，`a[i] != a[j]` 才能推出 `i != j`。值的大小關係不能決定索引的先後。每條路徑最多記下 32 組這類不等關係，回到其他路徑時重新建立。例如 `a[k+1] != a[j+1]` 可保證兩筆更新指向不同位置。重新計算索引時，編譯器會核對仿射式的常數項和所有係數。若讀取時無法確定指向哪一格，後續條件可以幫助判斷。即使資料經過多個陣列轉存，判斷時也只沿著每一次讀取當下的寫入紀錄回溯。
+
+### 契約指定的陣列更新
+
+[updates.cl](examples/updates.cl) 的 `replace` 把指定元素換成新值，並傳回原值。
+
+```text
+intent Replace(position: 0..3 @Slot, data[4 @Slot]: 0..100 @Count, value: 0..100 @Count) -> 0..100 @Count {
+    uses [];
+    updates data[position] = value;
+    ensures result == data[position];
+}
+proc replace implements Replace {
+    [data,position] var old: 0..100 @Count = data[position];
+    [data,position,value] data[position] = value;
+    [old] return old;
+}
+```
+
+`updates` 寫在可選的 `requires` 之後、`ensures` 或 `allows` 之前。**契約內的陣列讀取一律指這次呼叫開始時的值**。程序內則依語句順序讀取。編譯器驗證每一條回傳路徑上，列出的每個位置都恰好寫入一次，寫入值符合契約，其餘元素保持原值。索引和新值可以使用輸入，不能依賴 `result`。省略 `updates` 時，所有借入陣列都是唯讀的。
+
+- 每個有契約的 `proc` 最多列出 16 條更新，可涵蓋多個陣列。每對指向同一陣列的索引須可證明相異。實作可用不同順序寫入，也可在分支內寫入，或將更新交給另一個有契約的程序。外借陣列的寫入不能放入迴圈。程序自己的區域陣列可以重複更新。
+- 可寫引數必須是仍可寫入的具名陣列或其切片。長度、索引單位、元素單位與元素範圍都必須和契約相同。每個可寫切片都須與同次呼叫中其餘引數借用的區段分離。唯讀切片之間仍可重疊。已封存、已釋放或唯讀的借用不能轉成可寫。
+- 更新呼叫只能作為純量宣告、純量賦值或 `return` 的完整右式。條件、運算式內部、陣列賦值及斷言都不能隱藏這類呼叫。豁免程序另可用獨立呼叫敘述。
+- 程式圖和契約基準在 `requires` 欄位後記錄 `"updates":["data","position","value"]`。多條更新用三元組列表，保留宣告順序。副作用基準只列可寫參數，一個用 `"updates":"data"`，多個依參數順序列出，例如 `"updates":["left","right"]`。改變更新規格會重驗本體及直接呼叫者，改變可寫參數時也會更新 C 簽名。
+
+```powershell
+.\build\clc.exe run examples/updates.cl forward 4 5 6 7 2 42 --strict
+.\build\clc.exe run examples/updates.cl localUpdate 2 6 42 --strict
+```
+
+第一條輸出 `6 4 5 42 7`。入口契約有更新時，`run` 與 `emit-c` 產生的命令列程式依序輸出回傳值和更新後的完整陣列。第二條只更新區域陣列，輸出原值加新值的 `48`。
+
+#### 交換兩個位置
+
+[exchange.cl](examples/exchange.cl) 的 `exchange` 用以下契約描述交換。若移除 `requires i != j;`，兩個位置可能重疊，編譯器會回報 `update-overlap`。若實作未保留第一筆的原值就直接覆寫，會回報 `update-value`。
+
+```text
+intent Exchange(data[4]: 0..99, i: 0..3, j: 0..3) -> 0..99 {
+    uses [];
+    requires i != j;
+    updates data[i] = data[j];
+    updates data[j] = data[i];
+    ensures result == data[i];
+}
+```
+
+```powershell
+.\build\clc.exe run examples/exchange.cl exchange 5 6 7 8 0 2 --strict
+.\build\clc.exe run examples/exchange.cl exchangeAcross 5 6 7 0 8 9 10 11 2 --strict
+.\build\clc.exe context examples/exchange.cl exchangeAcross --locals
+```
+
+第一條輸出 `5 7 6 5 8`。第二條跨陣列交換，輸出 `5 10 6 7 8 9 5 11`，即原值 `5`、左陣列 `10 6 7`、右陣列 `8 9 5 11`。每個可寫陣列按參數順序輸出一次。第三條列出兩個 `updates` 位置，各自包含所讀取的變數和寫入目標。
+
+`emit-header`、`emit-module` 和 `emit-parallel` 的公開 C 介面按值接收陣列，保留呼叫者的原始輸入。成功時由 `r.value` 取得回傳值。範圍或前置條件失敗時，回傳值和所有輸出陣列均歸零。
+
+| 可寫參數 | C 介面 | 更新後的陣列 |
+|---|---|---|
+| 無 | `v1` | 無 |
+| 一個，含多格更新 | `v2` | `r.updated.data` |
+| 兩個以上 | `v3` | 用從零開始的形參位置命名，例如 `exchangeAcross` 的 `r.updated0.data` 與 `r.updated2.data` |
+
+### 陣列狀態與生命週期
+
+`[inventory] seal inventory;` 將可讀寫陣列永久轉為唯讀。`[inventory] release inventory;` 結束對此名稱的存取權，之後再讀寫、釋放或變更狀態都會被拒絕。結束存取不承諾清除舊資料。未提前釋放的陣列由所屬區塊結束生命週期，狀態轉移不產生額外的執行期操作。
+
+分支重新合流時，各條能繼續執行的路徑必須有相同的資源狀態。迴圈若會回到開頭，就必須恢復外層資源的入口狀態。直譯器讓互斥區塊重用同一段陣列空間，每次宣告都重新歸零。單一區塊內提早釋放的陣列仍佔用該區塊的空間預算。
+
+## 需要共享緩衝區與輸入輸出時
+
+同一檔案先寫完有契約的定義，再宣告固定大小的 `buffer` 與明確標記的 `unverified proc`。見 [sequence.cl](examples/sequence.cl)。以下指令將編譯並執行範例，輸出應為 7。
+
+```powershell
+.\build\clc.exe emit-c examples/sequence.cl main > build/sequence.c
+if ($LASTEXITCODE -eq 0) {
+    gcc -std=c11 -Ibootstrap build/sequence.c -o build/sequence.exe
+    if ($LASTEXITCODE -eq 0) { .\build\sequence.exe }
+}
+```
+
+- `run` 直接執行純函數和有契約的程序。豁免程序以無參數入口搭配 `emit-c` 建置，命令列參數透過 `arg`、`nargs` 讀取。
+- 程序的 `uses` 精確列出直接呼叫的函數、內建操作與存取的緩衝區。方括號放在每句前，列出該句讀取的名稱、呼叫及存取的緩衝區。區域賦值左邊的名稱是明列的寫入目標，若右邊也讀取它就必須列入括號。
+- 程序按陳述式順序執行，支援區塊、`var`、賦值、`if`、`else`、`while`、呼叫與 `return`。可呼叫純函數和有契約的程序，進入時檢查範圍與前置條件。有契約的實作不能呼叫豁免程序。
+- 豁免程序只能用已宣告且長度相符的 `buffer` 或其切片傳遞陣列。逐句依賴與 `uses` 都須列出它和被呼叫者。產生的 C 會逐一檢查所有輸入元素。借出的緩衝區列入讀取，可寫的另列入寫入。編譯器本身把 `direction`、`choiceNode`、`choiceStart`、`choiceEnd` 一起交給 `startChoice`，由契約保證四筆寫入都對應同一分支。
+- 豁免程序以有號 64 位元值運算，文字以執行期代號表示。執行期檢查整數運算、緩衝區索引、文字代號和呼叫深度。程序可以讀取檔案與寫出文字，未提供沙箱，不應直接執行不受信任的程序。
+- `unverified proc` 只受結構和執行期檢查，沒有行為正確性、終止性或完整資源證明。可用 `clc check compiler/compiler.cl` 查詢目前數量。程序參數或區域變數不得遮蔽函數、內建操作或緩衝區。寫入緩衝區時先驗證目的索引，再求右側值。
+
+### 副作用基準
+
+```powershell
+.\build\clc.exe effects examples/sequence.cl > build/sequence.effects.json
+.\build\clc.exe context examples/sequence.cl main
+.\build\clc.exe check examples/sequence.cl --require-effects build/sequence.effects.json
+```
+
+`effects` 匯出共享緩衝區、大小、函數豁免狀態和直接呼叫。有契約的定義依 `graph` 和 `source` 的拓撲順序排列，先列被呼叫者。共享緩衝區和豁免程序保留宣告順序。對豁免程序，它還列出參數及直接讀寫的緩衝區。對有契約的函數，`localCells` 和 `peakCells` 分別表示該函數作用域內同時配置的陣列元素上限和呼叫路徑上同時保留的保守上限，未包含原生堆疊上的其他開銷。調整宣告或依賴順序也可能使基準改變。
+
+從 1.21 升級時，若有契約的呼叫者宣告在被呼叫者之前，舊的副作用基準可能因排序不同而報 `effect-mismatch`。可用 `preview-effects` 另存候選內容，按名稱核對每筆讀寫、呼叫與豁免，再決定是否更新。編譯器不會自行覆蓋舊基準。
+
+`context` 的 `reachableEffects` 沿明列的呼叫邊走訪，每個函數最多一次。它列出可能讀寫的緩衝區、可達的內建操作與豁免，包含遞迴。即使某分支在特定輸入下不會觸發，也會計入。這份清單不保證操作次數、順序、讀取的檔案名稱或內容。
+
+編譯器本身的 CMake 與增量建置均強制核對 [契約](compiler/contracts.json) 與 [副作用](compiler/effects.json)。修改後先將候選結果輸出到建置目錄，再審查新增的讀寫、呼叫與豁免，通過後才更新對應基準。只要任一項不符，即使命中快取也會拒絕輸出。獨立測試從 C 語法樹核對 `AT` 讀取、`CL_INDEX` 寫入以及實際呼叫。
+
+### 程序暫存空間
+
+編譯器在核對每個運算式的依賴時，一併計算同時需要保留的暫存值數量。函數呼叫保留先前求出的引數，緩衝區寫入保留目的索引，短路運算的分支則能重用空間。純函數 `peak` 的契約要求結果恰好是「先前峰值」與「已保留數量加上子運算需求」兩者中較大的一個。每個程序最多可用 64 個位置，不需要暫存空間時省略陣列。產生 C 的過程會逐一檢查暫存索引。
+
+這份契約涵蓋峰值合併規則。走訪順序、分支與索引存取另由自舉測試檢查。C 編譯器可以自行消除暫存陣列，實際堆疊用量取決於工具鏈和最佳化等級。
+
+## 驗證範圍與成本
+
+每次編譯均檢查整份檔案的結構。預設對所有有契約的函數和程序進行符號推導，增量模式只重做失效的證明。編譯期不枚舉輸入、不建立函數值表，也不會在證明失敗後退回暴力搜尋。只有 `run` 或生成的原生程式會對指定輸入執行。
+
+```powershell
+.\build\clc.exe check examples/linear.cl
+.\build\clc.exe check examples/budget.cl
+.\build\clc.exe check examples/square.cl
+.\build\clc.exe check examples/adjacent.cl --strict
+.\build\clc.exe check examples/wrong.cl
+```
+
+- `linear.cl` 驗證 `2 * (x + y) == 2 * x + 2 * y`。編譯器把每個輸入表示為下界加上區間寬度乘以位置變數，再比較兩邊的常數項及係數。各步運算都要能證明在 i32 範圍內。完整等式只需要一條符號路徑。
+- `budget.cl` 是 0.1 會超出 65,536 組輸入限制的例子。現在 100 萬種組合共用一條代數推導。
+- [square.cl](examples/square.cl) 保留 `proof { split x at 0; }` 以便和舊版 C 參考編譯器交叉比對。自舉編譯器已能直接證明 `x*x` 非負，刪除切點仍通過。若契約只寫 `ensures result >= 0;`，會因答案不唯一被拒絕。
+- [adjacent.cl](examples/adjacent.cl) 計算 `x*(x-1)`。以 `proof { split x at 1; }` 把區間分成 `[-46340,0]` 和 `[1,46340]`，兩段內的因子分別同為非正與非負。刪除切點或把它改成 5 時，現有區間推導無法證明非負下界。每個函數可在 `return` 後指定一個切點，兩段都必須非空。圖格式用 `"split":["x",1]` 保存。
+- `wrong.cl` 刻意寫錯，編譯器指出 `absolute(x=-2)`。若無法確定具體反例，診斷只表達證明尚未成立。
+
+驗證器會依比較式的正、零、負分類分析分支。除了已驗證子函數的輸出範圍及形如 `result == expression` 的契約，還可沿用由 `&&` 結合、直接比較 `result` 與輸入式的大小關係。[guarantees.cl](examples/guarantees.cl) 中，`gap` 僅靠 `larger` 的兩個下界就能完成證明。`||` 內的個別條件和豁免後置條件不能單獨用作前提。呼叫端仍須證明輸入合法。一般乘法的區間估計可能失去變數間的關係。比較兩個乘積時，編譯器會另外查找可證明相等的因子。前置條件需要可證明的合法輸入。條件複雜時，即使程式正確也可能被拒絕。現有證明語法支援區間切分、斷言、迴圈不變量與遞減量，尚不支援任意定理或外部證明檔。
+
+### 比較兩個帶有相同倍率的數值
+
+[scaled_order.cl](examples/scaled_order.cl) 的 `comesFirst` 規格只要求判斷 `first < second`。實作用 `first * scale + 7 < 7 + scale * second`。編譯器會先驗證乘法與加法都在整數範圍內，再移除兩邊的常數 7。當 `scale` 保證為正數時，兩個乘積的順序與原數值相同。
+
+- 負倍率會反轉比較方向。若倍率可能為零，不能用兩個乘積判斷原數值的嚴格順序。`descending` 示範先保存乘積，再用 `scale < 0` 確認方向。
+- 減法的共用運算元必須位於同一側。`k-x < k-y` 可以推出 `x > y`。整數除法與取餘數不適用此規則。
+- 每次化簡只沿現有的運算元關係前進，要求兩個資料列編號的總和下降，並受既有的驗證步數限制。比較所用的推論只在編譯時執行。
+
+```powershell
+.\build\clc.exe check examples/scaled_order.cl --strict
+.\build\clc.exe run examples/scaled_order.cl comesFirst 3 8 100 --strict
+.\build\clc.exe run examples/scaled_order.cl descending 3 8 -10 --strict
+.\build\clc.exe run examples/scaled_order.cl countdown 8 10 --strict
+```
+
+三次執行依序得到 `1`、`1`、`0`。最後一個迴圈以 `w * k` 作為遞減量。把 `k` 的下界改成零後，該遞減量可能始終為零，無法通過終止證明。
+
+### 從三筆到八筆資料的最大值
+
+[peaks.cl](examples/peaks.cl) 的 `peak` 接受三個涵蓋完整有號 64 位元範圍的整數。`peak` 先取得 `larger(x,y)`，再將它和 `z` 交給 `larger`。它的意圖只描述答案須滿足的條件。
+
+```text
+ensures result >= x && result >= y && result >= z &&
+    (result == x || result == y || result == z);
+```
+
+若只保留第一行的三個下界，回傳最大的 64 位元整數也會符合條件。若只保留第二行，任選一筆都符合。兩項條件合起來才決定唯一的最大值。即使多筆並列，回傳值仍然唯一。
+
+```powershell
+.\build\clc.exe check examples/peaks.cl --strict
+.\build\clc.exe run examples/peaks.cl peak -9223372036854775808 7 1 --strict
+```
+
+執行結果為 `7`。驗證器透過 `larger` 的公開契約傳遞下界。只檢查下界時，呼叫者可在一條符號路徑完成證明。需要判斷相等或不相等時，才會按需檢查回傳值等於哪個輸入。同一條路徑會沿用先前的選擇。產生的 C 程式執行兩次比較取大，執行時無須搜尋答案。
+
+同一份範例的 `peakEight` 將八筆資料分成兩組，分別呼叫 `peakFour`，最後取兩組中的較大值。執行下列命令會得到 `9223372036854775807`。
+
+```powershell
+.\build\clc.exe run examples/peaks.cl peakEight -8 0 7 4 3 2 1 9223372036854775807 --strict
+```
+
+編譯器會檢查候選清單中的每一項是否都有同方向的下界或上界。以最大值為例，若兩個合格答案都來自同一份清單，而且都不小於清單中的每一項，兩個答案就必須相等。這項推論只處理唯一性。函數本體仍要證明結果符合全部條件。
+
+可跨呼叫傳遞的候選清單含二到八條等式，例如 `result == a || b == result || result == c`。每一項必須直接比較回傳值與純量參數。各項可交換左右、改變順序或加上括號。若問的是「答案是否在這份清單裡」，只要呼叫端的清單包含子函數的全部候選，便可直接證明。若只問是否等於其中一項，驗證器會在需要時逐一考慮所有選擇。同一條路徑會保留呼叫當下的值。
+
+不符合這個形式的條件、超過八項的清單或超出候選表容量時，編譯器仍會嘗試一般證明。它不會用不完整的清單代替原條件。
+
+### 用大小關係證明陣列索引安全
+
+[ordered.cl](examples/ordered.cl) 的 `markByte` 只允許寫入封包中的一段資料。前置條件明列 `start <= index && index < stop && stop <= length`，編譯器沿著這些關係推出 `index < length`。把中間的 `<` 放寬為 `<=` 會容許 `index == stop == length`，編譯器因此拒絕存取。區間下界由參數的非負範圍保證。
+
+```powershell
+.\build\clc.exe check examples/ordered.cl --strict
+.\build\clc.exe run examples/ordered.cl markByte 16 3 16 15 255 --strict
+.\build\clc.exe run examples/ordered.cl ordered -9223372036854775808 0 9223372036854775807 --strict
+```
+
+兩次執行依序得到 `255` 和 `1`。第二個例子可以在整個有號 64 位元範圍上比較三個整數，無須計算可能溢位的兩端差值。
+
+每條符號路徑只使用已成立的前提。兩個同方向的不等式可沿共同的值傳遞，相等可以代換，方向相反的嚴格不等式無法決定兩端的順序。若比較的可行符號包含負、零、正三種，`==` 和 `!=` 都需要考慮中間的零。只比較區間兩端會漏掉這項情況。
+
+每條路徑有 32 個比較前提位置，需要展開的候選選擇各使用一個位置。原式與化簡式合計最多 64 條大小關係，另保留最多 32 條從呼叫契約取得的直接關係。額滿後，若剩下的資訊不足以完成證明，編譯器會拒絕。每次單向走訪時，同一條關係至多進入佇列一次。入口條件成立後，編譯器先合併同一個值的界限，再沿比較關係收窄上下界。即使推導得到候選值，也要在同一組實際輸入上重新計算完整前置條件。這些工作在編譯時進行，不建立額外磁碟索引。
+
+| 限制 | 預設值 |
+|---|---|
+| 每個函數的符號路徑 | 1,024 |
+| 每條路徑的比較假設 | 32 |
+| 每條路徑保留的三至八項候選清單 | 32 組，兩項清單直接存入運算元欄位 |
+| 每條路徑的大小關係 | 96 條，含最多 32 條來自呼叫契約的直接關係 |
+| 每個程序的 `updates` 條數 | 16 |
+| 每個函數的借入陣列元素總和、區域陣列同時配置量、每條路徑的獨立仿射變數 | 1,024 個元素、1,024 個元素、16 個變數 |
+| 每次建置符號推導步數 | 1,000,000 |
+| 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
+| run 具體執行步數 | 1,000,000 |
+| 原始檔合計或圖輸入大小 | 1 MiB |
+| 專案來源檔、緩衝區數量 | 64、512 |
+| 有契約的實作數量、每函數參數、資料流節點含回傳 | 512、8、32 |
+| 純函數與程序合計、每程序可見參數與區域名稱合計 | 512、64 |
+| 詞元數量、表達式節點、表達式樹深度 | 393,216、32,767、64 |
+| 程序陳述式、區塊巢狀深度、豁免程序的 C 呼叫深度 | 8,191、48、384 |
+
+直譯器依函數及運算式編號記錄求值位置。引數都算完才進入下一個呼叫框，最多容納 512 層有契約的函數。每一層各有 64 個純量槽和 1,024 個陣列槽。呼叫框起點必須對齊 64 格，借入的陣列只能指向尚未返回的上層呼叫框或獨立的入口引數區。整陣與切片都不得跨區。這與豁免程序的 C 呼叫深度計數分開。直譯器有獨立的 100 萬步執行預算，驗證通過的長迴圈仍可能超出這個預算。大型程式匯出的圖與文字若超出輸入上限，也可能無法重新讀取。
+
+原生程式需要足夠的執行緒堆疊。若每層同時保留 1,024 個 64 位元元素，512 層光是區域陣列就需 4 MiB。`tools/build.py` 在 Windows 以 GCC 連結時預留 8 MiB 堆疊。自行連結輸出或使用 OpenMP 時，請依 `effects` 的 `peakCells` 和工具鏈的額外開銷，為每個工作執行緒預留空間。
+
+驗證只涵蓋宣告的有限域及本版語義。規格仍可能寫錯、過弱或與實作一起被修改。編譯器及 C 後端仍需信任，未實作機器碼等價性證明。共享緩衝區與檔案存取只在豁免程序中使用。尚未實作一般指標、跨函數動態所有權轉移或共享可變狀態的並行執行。
+
+## 金融專案的離線驗收
+
+[quote_age.cl](examples/offline/quote_age.cl) 只接收同一基準下的非負整數秒。報價時間在現在往前 60 秒之內時回傳 1，包含恰好 60 秒。未來或更舊的資料回傳 0。此輸出只表示時效。測試資料全為合成數字，沒有接入報價、帳戶或交易服務。
+
+```powershell
+.\build\clc.exe run examples/offline/quote_age.cl fresh 1000 940
+.\build\clc.exe run examples/offline/quote_age.cl fresh 1000 939
+```
+
+預期依序得到 1、0。測試也涵蓋同秒、未來時間、i32 邊界及超出範圍的輸入。這些結果不足以證明能部署到真實金融系統。
+
+## 原始碼
+
+| 檔案 | 職責 |
+|---|---|
+| `compiler/compiler.cl` | 編譯器來源清單。`project.cl` 處理跨檔案輸入，`incremental.cl` 判定快取重用，`verify.cl` 負責符號推導 |
+| `compiler/entry.cl`、`compiler/views.cl`、`compiler/updates.cl` | 入口條件求解及重算、借用與陣列版本、寫入契約 |
+| `compiler/numbers.cl`、`compiler/order.cl`、`compiler/projection.cl` | 嚴格驗證的數值運算、比較判定與界限收窄 |
+| `compiler/affine.cl` | 證明器用來初始化符號值、登記座標及判斷索引相同的嚴格程序 |
+| `compiler/transfers.cl`、`compiler/residuals.cl`、`compiler/extrema.cl` | 符號值複製、前提投影的殘差、平方與餘數界限 |
+| `compiler/uniqueness.cl` | 等式消項、唯一性判定及可傳遞給呼叫者的結果 |
+| `compiler/loops.cl`、`compiler/frames.cl`、`compiler/bookkeeping.cl` | 迴圈的可能寫入範圍、直譯器的呼叫與陣列長度、依賴佇列及快取成本 |
+| `compiler/division.cl`、`compiler/radix.cl`、`compiler/addresses.cl` | 除法安全、整數編碼、運算元與陣列讀取紀錄、切片及位址檢查 |
+| `compiler/wide.cl` | 整數運算端點、順序前提的傳遞及符號值走訪 |
+| `bootstrap/seed.c`、`src/` | 可重建的 C 啟動版，以及獨立的舊版純函數編譯器 |
+| `bootstrap/cl_runtime.h` | 程序使用的文字、輸入輸出、緩衝區與整數檢查 |
+| `bootstrap/local_cache.h` | Windows 版編譯器的單檔快取讀寫、保護和替換 |
+| `tools/build.py` | 選用的 GCC 增量建置工具，分組、重用物件和連結 |
+| `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
+| `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |
+| `tests/generated_graph.py`、`tools/translation.py` | 從 C 語法樹核對每個實作的參數、運算子、常數、分支、暫存與陣列讀寫。原生稽核工具可用時，更新種子前也會先核對 |
+| `tests/check.cmake` | 純函數、契約、相依圖、反例與原生程式測試 |
+| `tests/bootstrap.cmake` | 跨代比對、修改傳遞、程序安全檢查、離線合成資料驗收 |
+| `compiler/module.cl` | C11 模組介面與資料流排程 |
+| `compiler/trace.cl`、`tests/local_graph.py` | 單一變數、函數與全專案的宣告、讀寫及呼叫關係查詢，以及來源、程式圖與查詢結果的交叉比對 |
+| `compiler/units.cl`、`compiler/effects.cl` | 名義型別檢查、直接讀寫與可達副作用 |
+| `compiler/flow.cl`、`compiler/views.cl`、`tests/flow.py` | 有契約程序的驗證與測試，包含迴圈、區域陣列、圖往返和 C 輸出 |
+| `tests/incremental.py` | 比對全量與增量輸出、失效邊界、損壞復原與快取檔數量 |
+

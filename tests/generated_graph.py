@@ -1,0 +1,1925 @@
+"""Independently compare generated C statements with the declared CL graph."""
+from pathlib import Path
+import json
+import subprocess
+import sys
+
+from pycparser import c_ast as c, c_parser
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables,
+                          check_frame_access, check_trace_storage, graph_statements, refs)
+import translation
+
+INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
+            "cl_enter", "cl_leave", "cl_s"}
+
+
+def structure(node):
+    """Compare a fixed C ABI template without comparing source locations."""
+    return (type(node), tuple(getattr(node, key) for key in node.attr_names),
+            tuple((key, structure(child)) for key, child in node.children()))
+
+
+MAIN = structure(c_parser.CParser().parse("""
+typedef long long V;
+int main(int n, char **a) {
+    cl_ac = n;
+    cl_av = a;
+    V r = z_main();
+    return fflush(stdout) || ferror(stdout) ? 2 : (int)r;
+}
+""").ext[-1])
+
+# emit-c includes the whole strict core. Use an entry with two unrestricted
+# signed inputs to audit both 64-bit argument conversions as well.
+CORE_MAIN = structure(c_parser.CParser().parse(r"""
+int main(int argc, char **argv) {
+    if (argc != 3) return 2;
+    char *end;
+    long long v0;
+    errno = 0;
+    v0 = strtoll(argv[1], &end, 10);
+    if (errno || end == argv[1] || *end || v0 < (-9223372036854775807LL - 1LL)
+            || v0 > 9223372036854775807LL) return 2;
+    long long v1;
+    errno = 0;
+    v1 = strtoll(argv[2], &end, 10);
+    if (errno || end == argv[2] || *end || v1 < (-9223372036854775807LL - 1LL)
+            || v1 > 9223372036854775807LL) return 2;
+    return printf("%lld\n", f_productFits(v0, v1)) < 0 || fflush(stdout) ? 2 : 0;
+}
+""").ext[0])
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def entry(function):
+    require(structure(function) == MAIN, "wrong main signature, argument forwarding or exit status")
+
+
+def declarations(nodes, procedures):
+    """Only the runtime buffers and forward procedure declarations may occur."""
+    buffers = {}
+    prototypes = {"z_" + p["proc"]: ["v_" + a for a in p["args"]] for p in procedures}
+    for node in nodes:
+        if isinstance(node, c.FuncDef):
+            continue
+        require(isinstance(node, c.Decl) and node.name, f"{node.coord}: unexpected global declaration")
+        if node.name.startswith("b_"):
+            name = node.name[2:]
+            require(name not in buffers, f"{node.coord}: duplicate buffer")
+            buffers[name] = translation.runtime_array(node, static=True)
+        else:
+            require(node.name in prototypes, f"{node.coord}: unexpected global {node.name}")
+            translation.signature(node, prototypes.pop(node.name), "V")
+    require(not prototypes, f"missing prototypes {list(prototypes)}")
+    return buffers
+
+
+def direct(node, visible):
+    names = refs(node)
+    extra = {n for n in names - INTERNAL if not n.startswith(("v_", "z_", "b_"))}
+    extra.update(n for n in names if n.startswith("v_") and n[2:] not in visible)
+    require(not extra, f"{node.coord}: undeclared C access {extra}")
+    return {n[2:] for n in names if n.startswith(("v_", "z_", "b_"))}
+
+
+def compare_block(body, statements, contracts, buffers, visible=(), reserved=()):
+    visible = set(visible)
+    emitted = iter((body.block_items or ()) if body else ())
+    total = 0
+    for expected, action, *operands in statements:
+        total += 1
+        store = None
+        item = next(emitted, None)
+        require(item is not None, "missing statement")
+        if action == "var":
+            name = operands[0]
+            require(isinstance(item, c.Decl) and item.name == "v_" + name, str(item.coord))
+            require(name not in visible and name not in reserved and name not in contracts
+                    and name not in buffers and name not in BUILTINS, f"{item.coord}: shadowed {name}")
+            actual = direct(item.init, visible)
+            visible.add(name)
+        elif action == "set":
+            require(isinstance(item, c.Assignment), str(item.coord))
+            actual = direct(item.rvalue, visible)
+            target = operands[0]
+            if isinstance(target, list):
+                require(target[0] == "at" and isinstance(item.rvalue, c.FuncCall)
+                        and item.rvalue.name.name == "CL_INDEX", f"{item.coord}: unchecked store")
+                store = next(emitted, None)
+                require(isinstance(store, c.Assignment) and isinstance(store.lvalue, c.ArrayRef)
+                        and store.lvalue.name.name == "b_" + target[1]
+                        and item.rvalue.args.exprs[0].name == store.lvalue.name.name
+                        and isinstance(item.lvalue, c.ArrayRef)
+                        and item.lvalue.name.name == store.lvalue.subscript.name.name == "t"
+                        and item.lvalue.subscript.value == store.lvalue.subscript.subscript.value,
+                        f"{item.coord}: mismatched address")
+                actual |= direct(store.rvalue, visible)
+            else:
+                require(target in visible and isinstance(item.lvalue, c.ID)
+                        and item.lvalue.name == "v_" + target, f"{item.coord}: invalid scalar target")
+        elif action in ("if", "while"):
+            require(isinstance(item, c.If if action == "if" else c.While), str(item.coord))
+            actual = direct(item.cond, visible)
+            if action == "if":
+                total += compare_block(item.iftrue, operands[1], contracts, buffers, visible, reserved)
+                total += compare_block(item.iffalse, operands[2], contracts, buffers, visible, reserved)
+            else:
+                total += compare_block(item.stmt, operands[1], contracts, buffers, visible, reserved)
+        else:
+            require(action in ("return", "do") and isinstance(item, c.Return) == (action == "return"),
+                    str(item.coord))
+            actual = direct(item, visible)
+        translation.runtime_statement(item, action, operands, store, contracts, buffers)
+        require(len(actual) == len(expected) and actual == set(expected),
+                f"{item.coord}: expected {expected}, got {actual}")
+    require(next(emitted, None) is None, "undeclared statement")
+    return total
+
+
+class Temporaries(c.NodeVisitor):
+    def __init__(self, n):
+        self.n = n
+        self.peak = 0
+
+    def visit_Assignment(self, node):
+        if isinstance(node.lvalue, c.ArrayRef) and node.lvalue.name.name.startswith("b_"):
+            # A store has its CL_INDEX checked in compare_block. Loads must
+            # always go through AT, never through a bare C subscript.
+            self.visit(node.lvalue.subscript)
+            self.visit(node.rvalue)
+        else:
+            self.generic_visit(node)
+
+    def visit_UnaryOp(self, node):
+        # sizeof(b_name[0]) in a slice guard is unevaluated. BufferAccess
+        # verifies the exact guard and its connection to the saved offset.
+        if node.op == "sizeof" and isinstance(node.expr, c.ArrayRef):
+            ref = node.expr
+            require(isinstance(ref.name, c.ID) and ref.name.name.startswith("b_")
+                    and isinstance(ref.subscript, c.Constant) and ref.subscript.value == "0",
+                    f"{node.coord}: invalid element size")
+            return
+        self.generic_visit(node)
+
+    def visit_ArrayRef(self, node):
+        require(node.name.name == "t", f"{node.coord}: unchecked array read")
+        require(isinstance(node.subscript, c.Constant) and 0 <= int(node.subscript.value) < self.n,
+                f"{node.coord}: temporary out of bounds")
+        self.peak = max(self.peak, int(node.subscript.value) + 1)
+        self.generic_visit(node)
+
+
+def compare_flow(items, statements, slots, calls, limits):
+    """Reconstruct lexical slots independently from the emitted C tree."""
+    statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
+    require(len(items) == len(statements), "contracted procedure length")
+    total = len(items)
+    for item, (expected, action, *args) in zip(items, statements):
+        if action == "var":
+            require(isinstance(item, c.Decl) and item.name == f"v{len(slots)}", str(item.coord))
+            extent = args[1][0]
+            if isinstance(extent, str):
+                require(extent in expected, str(item.coord))
+                expected = set(expected) - {extent}
+                extent = limits[extent]
+            require(isinstance(item.type, c.ArrayDecl) == bool(extent), str(item.coord))
+            if extent:
+                require(int(item.type.dim.value) == extent, str(item.coord))
+            read = refs(item.init)
+            slots[item.name] = args[0]
+        elif action == "set":
+            require(isinstance(item, c.Assignment), str(item.coord))
+            read = refs(item.rvalue)
+            if isinstance(args[0], list):
+                require(isinstance(item.lvalue, c.ArrayRef) and slots[item.lvalue.name.name] == args[0][1],
+                        str(item.coord))
+                read |= refs(item.lvalue)
+            else:
+                require(slots[item.lvalue.name] == args[0], str(item.coord))
+        elif action == "return":
+            require(isinstance(item, c.Return), str(item.coord))
+            read = refs(item.expr)
+        else:
+            require(isinstance(item, c.If if action == "if" else c.While), str(item.coord))
+            read = refs(item.cond)
+            branches = [(item.iftrue, args[1]), (item.iffalse, args[2])] if action == "if" else [(item.stmt, args[2])]
+            for branch, body in branches:
+                total += compare_flow((branch.block_items or []) if branch else [], body, slots.copy(), calls, limits)
+        actual = set()
+        for symbol in read:
+            if symbol.startswith("f_"):
+                calls.add(symbol[2:])
+                actual.add(symbol[2:])
+            else:
+                actual.add(slots[symbol])
+        require(actual == set(expected), f"{item.coord}: expected {expected}, got {actual}")
+    return total
+
+
+def compare_checked(function, spec, specs, effect, peaks, reserved=()):
+    """Check the same source, effects and emitted C relationships in both backends."""
+    name = spec["fn"]
+    audit = translation.contracted(function, spec, specs, reserved)
+    children = audit.executable | audit.proofs
+    require(not spec["unverified"] and not effect["unverified"]
+            and len(effect["calls"]) == len(children) and set(effect["calls"]) == children,
+            f"{name}: invalid contract effects")
+    require(translation.update_effect(spec) == effect.get("updates"), f"{name}: update effect")
+    require(sum(v[2][0] for v in spec["inputs"] if len(v) == 3) == effect.get("inputCells", 0),
+            f"{name}: input array size")
+    require(children <= peaks.keys(), f"{name}: missing or unordered callees")
+    peak = audit.cells + max((peaks[k] for k in children), default=0)
+    require(effect["localCells"] == audit.cells and effect["peakCells"] == peak,
+            f"{name}: wrong array storage")
+    peaks[name] = peak
+
+    block = function.body.block_items
+    slots = {f"v{i}": v[0] for i, v in enumerate(spec["inputs"])}
+    emitted = set()
+    if "body" in spec:
+        limits = {p[0]: p[1][1] for p in spec["inputs"]}
+        total = compare_flow(block, spec["body"], slots, emitted, limits)
+    else:
+        total = len(spec["nodes"])
+        for decl, node in zip(block, spec["nodes"]):
+            read = set()
+            for symbol in refs(decl.init):
+                if symbol.startswith("f_"):
+                    read.add(symbol[2:])
+                    emitted.add(symbol[2:])
+                else:
+                    read.add(slots[symbol])
+            require(read == set(node["depends"]), f"{name}: wrong node dependencies")
+            slots[decl.name] = node["id"]
+        require(slots[block[-1].expr.name] == "result", f"{name}: wrong result")
+    require(audit.executable == emitted, f"{name}: invalid executable calls")
+    return total
+
+
+def tables(graph, effects):
+    specs = {f["fn"]: f for f in graph["functions"]}
+    access = {f["name"]: f for f in effects["functions"]}
+    require(len(specs) == len(graph["functions"]) == len({f["intent"] for f in specs.values()}),
+            "duplicate contract or function")
+    require(len(access) == len(effects["functions"]), "duplicate effect")
+    return specs, access
+
+
+def compare_core(graph, effects, unit, specs, access, definitions):
+    """Match by name, including bodies. Independent declarations may be reordered."""
+    require(graph["version"] == 1 and not graph.get("procedures") and not graph.get("buffers")
+            and not effects["buffers"], "unexpected unverified state in the strict core")
+    core, core_access = tables(graph, effects)
+    require(core.keys() == specs.keys() == core_access.keys(), "strict core function set differs")
+    require(all(isinstance(node, c.FuncDef) for node in unit.ext), "extra strict C declaration")
+    emitted = {node.decl.name: node for node in unit.ext}
+    require(len(emitted) == len(unit.ext) and set(emitted) == {"main"} | {"f_" + k for k in core},
+            "duplicate, missing or extra strict C function")
+    require(structure(emitted.pop("main")) == CORE_MAIN, "wrong strict core entry")
+    peaks = {}
+    for symbol, fn in emitted.items():
+        name = symbol[2:]
+        spec = core[name]
+        require(spec == specs[name] and "ensures" in spec and "allows" not in spec,
+                f"{name}: strict core graph differs from compiler")
+        require(core_access[name] == access[name], f"{name}: strict core effects differ from compiler")
+        compare_checked(fn, spec, core, core_access[name], peaks)
+        require(structure(fn) == structure(definitions[symbol]), f"{name}: strict and embedded C differ")
+
+
+def check_core(specs, access, definitions):
+    path = ROOT / "compiler/core.cl"
+    flags = ["--strict", "--require-contracts", ROOT / "compiler/contracts.json"]
+    graph = json.loads(subprocess.check_output([sys.argv[1], "graph", path, *flags]))
+    effects = json.loads(subprocess.check_output([sys.argv[1], "effects", path, *flags]))
+    source = subprocess.check_output([sys.argv[1], "emit-c", path, "productFits", *flags], text=True)
+    header = "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n"
+    require(source.startswith(header), "unexpected strict C preamble")
+    unit = c_parser.CParser().parse(source[len(header):], filename="core.c")
+    compare_core(graph, effects, unit, specs, access, definitions)
+    if len(sys.argv) == 2:
+        # Enumeration order is independent of the order of C declarations.
+        graph["functions"].reverse()
+        effects["functions"].reverse()
+        compare_core(graph, effects, unit, specs, access, definitions)
+        funcs = graph["functions"]
+        funcs.append(funcs[0])
+        rejects(lambda: compare_core(graph, effects, unit, specs, access, definitions),
+                "duplicate strict function with identical graph")
+        funcs.pop()
+        unit.ext.append(unit.ext[0])
+        rejects(lambda: compare_core(graph, effects, unit, specs, access, definitions),
+                "duplicate strict C definition")
+
+
+def statement_call(item):
+    """Find the final call in an allowed scalar statement, after saving arguments."""
+    if isinstance(item, c.Decl) and isinstance(item.type, c.TypeDecl) and item.name.startswith("v_"):
+        expr = item.init
+    elif (isinstance(item, c.Assignment) and item.op == "=" and isinstance(item.lvalue, c.ID)
+          and item.lvalue.name.startswith("v_")):
+        expr = item.rvalue
+    elif isinstance(item, c.Return):
+        leave = item.expr
+        if not (isinstance(leave, c.FuncCall) and isinstance(leave.name, c.ID)
+                and leave.name.name == "cl_leave" and len(translation.args(leave)) == 1):
+            return None
+        expr = translation.args(leave)[0]
+    else:
+        expr = item
+    if isinstance(expr, c.ExprList):
+        expr = expr.exprs[-1]
+    return expr if isinstance(expr, c.FuncCall) else None
+
+
+class BufferAccess(c.NodeVisitor):
+    """Recover actual reads and writes from C, independently of call expressions in CL."""
+    def __init__(self, contracts, buffers, arities=BUILTINS):
+        self.contracts = contracts
+        self.buffers = buffers
+        self.arities = arities
+        self.reads, self.writes = set(), set()
+        self.allowed_update = None
+        self.slices = {}
+        self.guards = set()
+        self.stops = set()
+
+    def visit_Compound(self, node):
+        saved = self.allowed_update
+        for item in node.block_items or []:
+            self.allowed_update = statement_call(item)
+            self.visit(item)
+        self.allowed_update = saved
+
+    def buffer_name(self, arg):
+        require(isinstance(arg, c.ID) and arg.name.startswith("b_")
+                and arg.name[2:] in self.buffers, f"{arg.coord}: expected a declared global buffer")
+        return arg.name[2:]
+
+    def check_alias_guards(self, call, slices, checks):
+        # Recover the expected pairs from C pointers and saved offsets,
+        # independently of the source graph's borrow list.
+        pairs = []
+        for j, (name, right, width, start, writer) in enumerate(slices):
+            for other, left, length, first, writes in slices[:j]:
+                if name != other or not (writer or writes):
+                    continue
+                if first is not None and start is not None:
+                    require(first + length <= start or start + width <= first,
+                            f"{call.coord}: overlapping writable slices")
+                pairs.append(translation.alias_guard(left, length, right, width))
+        require(len(checks) == len(pairs), f"{call.coord}: wrong number of alias guards")
+        for check, expected in zip(checks, pairs):
+            translation.match(check, expected)
+            self.stops.add(check.iffalse)
+
+    def visit_ExprList(self, node):
+        # A sliced pointer is valid only as the final argument use of an
+        # offset saved in this call's own left-to-right comma expression.
+        *saved, call = node.exprs
+        if isinstance(call, c.FuncCall) and isinstance(call.name, c.ID) and call.name.name.startswith("z_"):
+            spec = self.contracts.get(call.name.name[2:])
+            args = translation.args(call)
+            if spec and any(isinstance(arg, c.BinaryOp) for arg in args):
+                values = [(p, a) for p, a in zip(spec["inputs"], args)
+                          if len(p) == 2 or not isinstance(a, c.ID)]
+                require(len(saved) >= len(values), f"{call.coord}: missing slice temporaries")
+                updates = translation.update_parameters(spec)
+                slices = []
+                previous = None
+                for assignment, (param, arg) in zip(saved, values):
+                    slot = arg.right if isinstance(arg, c.BinaryOp) else arg
+                    require(isinstance(assignment, c.Assignment) and assignment.op == "="
+                            and isinstance(slot, c.ArrayRef) and isinstance(slot.name, c.ID)
+                            and slot.name.name == "t" and isinstance(slot.subscript, c.Constant)
+                            and structure(assignment.lvalue) == structure(slot),
+                            f"{arg.coord}: mismatched slice or scalar temporary")
+                    index = int(slot.subscript.value)
+                    require(previous is None or index == previous + 1, f"{arg.coord}: overwritten temporary")
+                    previous = index
+                    if len(param) == 2:
+                        continue
+                    require(isinstance(arg, c.BinaryOp) and arg.op == "+", f"{arg.coord}: slice pointer")
+                    name = self.buffer_name(arg.left)
+                    width = translation.view_extent(param)
+                    require(width <= self.buffers[name], f"{arg.coord}: short slice backing array")
+                    guard = assignment.rvalue
+                    require(isinstance(guard, c.FuncCall) and isinstance(guard.name, c.ID)
+                            and guard.name.name == "cl_index" and len(translation.args(guard)) == 2,
+                            f"{assignment.coord}: missing slice range check")
+                    translation.match(translation.args(guard)[1], translation.slice_limit("b_" + name, width))
+                    offset = translation.args(guard)[0]
+                    start = None
+                    if isinstance(offset, c.Constant) and offset.value.endswith("LL"):
+                        position = int(offset.value[:-2])
+                        if 0 <= position <= self.buffers[name] - width:
+                            start = position
+                    slices.append((name, translation.temp(index), width, start, param[0] in updates))
+                    self.slices[arg] = name
+                    self.guards.add(guard)
+                self.check_alias_guards(call, slices, saved[len(values):])
+        self.generic_visit(node)
+
+    def visit_FuncCall(self, node):
+        require(isinstance(node.name, c.ID), f"{node.coord}: indirect call")
+        name = node.name.name
+        args = translation.args(node)
+        if name == "cl_index":
+            require(node in self.guards, f"{node.coord}: unpaired slice guard")
+        elif name == "cl_stop":
+            require(node in self.stops, f"{node.coord}: unpaired alias guard")
+        elif name in {"AT", "CL_INDEX"}:
+            require(len(args) == 2, f"{node.coord}: buffer access arity")
+            (self.reads if name == "AT" else self.writes).add(self.buffer_name(args[0]))
+        elif name.startswith("z_") and name[2:] in self.contracts:
+            contract = self.contracts[name[2:]]
+            require(len(args) == len(contract["inputs"]), f"{node.coord}: boundary arity")
+            updates = translation.update_parameters(contract)
+            views, writers, whole = [], [], set()
+            for param, arg in zip(contract["inputs"], args):
+                if len(param) == 3:
+                    if isinstance(arg, c.BinaryOp):
+                        require(arg in self.slices, f"{arg.coord}: unchecked slice")
+                        symbol = self.slices[arg]
+                    else:
+                        symbol = self.buffer_name(arg)
+                        require(self.buffers[symbol] == param[2][0], f"{arg.coord}: buffer extent")
+                        whole.add(symbol)
+                    views.append(symbol)
+                    if param[0] in updates:
+                        writers.append(symbol)
+                else:
+                    require(isinstance(arg, c.ArrayRef) and isinstance(arg.name, c.ID)
+                            and arg.name.name == "t", f"{arg.coord}: scalar temporary")
+            self.reads.update(views)
+            if writers:
+                require(node is self.allowed_update, f"{node.coord}: hidden update call")
+                require(all(symbol not in whole or views.count(symbol) == 1 for symbol in writers),
+                        f"{node.coord}: alias of writable whole array")
+                self.writes.update(writers)
+        elif name.startswith("z_"):
+            require(self.arities.get(name[2:]) == len(args), f"{node.coord}: invalid call to {name}")
+        elif name in ("cl_add", "cl_sub", "cl_mul", "cl_div", "cl_mod"):
+            require(len(args) == 2, f"{node.coord}: invalid arithmetic call to {name}")
+        else:
+            require({"cl_enter": 0, "cl_leave": 1, "cl_s": 1}.get(name) == len(args),
+                    f"{node.coord}: unexpected runtime call to {name}")
+        self.generic_visit(node)
+
+
+def rejects(test, label):
+    try:
+        test()
+    except ValueError:
+        return
+    raise ValueError(f"translation validator accepted {label}")
+
+
+def check_storage():
+    nodes = c_parser.CParser().parse("""
+        typedef long long V;
+        static V b_cells[16];
+        static V z_work(void) { V t[2]; cl_enter(); { V v_i = 0LL; } }
+    """).ext
+    _, buffer, work = nodes
+    require(declarations([buffer], []) == {"cells": 16}, "buffer fixture")
+    require(translation.runtime_prefix(work.body) == 2, "temporary fixture")
+    temp, enter, body = work.body.block_items
+    local = body.block_items[0]
+    translation.runtime_statement(local, "var", ["i", 0])
+    local.storage = ["static"]
+    rejects(lambda: translation.runtime_statement(local, "var", ["i", 0]), "persistent local")
+    buffer.init = local.init
+    rejects(lambda: declarations([buffer], []), "buffer initializer")
+    buffer.init = None
+    buffer.type.dim.value = "016"
+    rejects(lambda: declarations([buffer], []), "octal buffer size")
+    buffer.type.dim.value = "16"
+    buffer.storage = []
+    rejects(lambda: declarations([buffer], []), "external buffer")
+    temp.type.type.type.names = ["int"]
+    rejects(lambda: translation.runtime_prefix(work.body), "narrow temporary")
+    temp.type.type.type.names = ["V"]
+    temp.storage = ["static"]
+    rejects(lambda: translation.runtime_prefix(work.body), "shared temporary")
+    temp.storage = []
+    enter.name.name = "cl_leave"
+    rejects(lambda: translation.runtime_prefix(work.body), "wrong procedure entry")
+
+
+def check_erasure():
+    # The else only proves an assertion. Its call still belongs to the source
+    # graph, but neither the call nor the else needs a C instruction.
+    spec = {"fn": "choose", "inputs": [["x", [0, 10]]], "unverified": False, "uses": ["Identity", "Lemma"],
+            "body": [[["x"], "if", ["==", "x", 0],
+                      [[["x", "identity"], "return", ["call", "identity", "x"]]],
+                      [[["x", "lemma"], "assert", ["==", ["call", "lemma", "x"], "x"]]]],
+                     [["x"], "return", "x"]]}
+    fn = c_parser.CParser().parse("""
+        static long long f_choose(long long v0) {
+            if (v0 == 0LL) { return f_identity(v0); }
+            return v0;
+        }
+    """).ext[0]
+    specs = {name: {"inputs": spec["inputs"], "intent": name.title()} for name in ("identity", "lemma")}
+    effect = {"calls": ["identity", "lemma"], "unverified": False, "localCells": 0, "peakCells": 0}
+    peaks = {"identity": 0, "lemma": 0}
+    compare_checked(fn, spec, specs, effect, peaks)
+    rejects(lambda: compare_checked(fn, spec, specs, dict(effect, calls=["identity"]), peaks),
+            "missing assertion dependency")
+    rejects(lambda: compare_checked(fn, dict(spec, uses=["Identity"]), specs, effect, peaks),
+            "assertion missing from intent uses")
+    fn.body.block_items[0].iftrue.block_items[0].expr.name.name = "f_lemma"
+    rejects(lambda: compare_checked(fn, spec, specs, effect, peaks),
+            "executable proof call")
+
+
+def check_i64():
+    low, high = "-9223372036854775808", "9223372036854775807"
+    spec = {"fn": "floor", "arithmetic": "i64", "inputs": [["x", [low, high]]], "uses": [],
+            "requires": None, "body": [[["x"], "assert", [">=", "x", low]], [[], "return", low]]}
+    _, fn, wrapper, sample = c_parser.CParser().parse("""
+        typedef long long V;
+        static long long f_floor(long long v0) { return (-9223372036854775807LL - 1LL); }
+        static V z_floor(V v0) {
+            if (v0 < (-9223372036854775807LL - 1LL) || v0 > 9223372036854775807LL)
+                cl_stop("argument-range");
+            return f_floor(v0);
+        }
+        void sample(void) {
+            -9223372036854775808LL;
+            9007199254740991LL;
+            9007199254740992LL;
+            cl_s("9223372036854775807");
+        }
+    """).ext
+    translation.contracted(fn, spec, {})
+    translation.boundary(wrapper, spec)
+    invalid, last, first, text = sample.body.block_items
+    translation.match(fn.body.block_items[0].expr, translation.runtime(low))
+    translation.match(last, translation.runtime(9007199254740991))
+    translation.match(first, translation.runtime("9007199254740992"))
+    translation.match(text, translation.runtime(["text", high]))
+    rejects(lambda: translation.tree(invalid), "unrepresentable positive C token")
+    for value in (int(low), 9007199254740992, "9007199254740991", "09223372036854775807",
+                  "-9223372036854775809", "9223372036854775808"):
+        rejects(lambda: translation.runtime(value), f"noncanonical graph number {value!r}")
+    wrapper.body.block_items[0].cond.left.right.right.value = "0LL"
+    rejects(lambda: translation.boundary(wrapper, spec), "off-by-one i64 minimum")
+    del spec["arithmetic"]
+    rejects(lambda: translation.contracted(fn, spec), "i64 literal with default i32")
+
+
+def check_operator_pairs():
+    # Corrupt the graph and C in the same way. A structural comparison
+    # alone would accept the unsupported operator or wrong helper arity.
+    def raw(code):
+        return c_parser.CParser().parse(
+            f"typedef long long V; V sample(void) {{ return cl_leave({code}); }}").ext[-1].body
+
+    for expr, code in (
+        (["+", 1, 2, 3], "(t[0]=1LL,t[1]=2LL,t[2]=3LL,cl_add(t[0],t[1],t[2]))"),
+        (["*", 1], "(t[0]=1LL,cl_mul(t[0]))"),
+        (["<<", 1, 2], "(t[0]=1LL,t[1]=2LL,t[0]<<t[1])"),
+    ):
+        body = raw(code)
+        rejects(lambda: compare_block(body, [[[], "return", expr]], {}, {}), f"raw operator {expr}")
+        if expr[0] != "<<":
+            rejects(lambda: BufferAccess({}, {}).visit(body), f"C arithmetic arity {expr}")
+
+    fn = c_parser.CParser().parse(
+        "static long long f_inc(long long v0) { long long v1 = v0 = 1LL; return v1; }").ext[0]
+    spec = dict(fn="inc", inputs=[["x", [0, 1]]], uses=[],
+                nodes=[dict(id="result", expr=["=", "x", 1], depends=["x"])])
+    rejects(lambda: translation.contracted(fn, spec), "assignment in checked expression")
+    for expr in (["!", 0, 1], ["?:", 0, 1], ["-", 1, 2, 3], ["call", "f", *range(9)]):
+        rejects(lambda: translation.pure(expr, {}), f"checked operator {expr}")
+        rejects(lambda: translation.runtime(expr), f"raw operator {expr}")
+
+
+def check_mixed_inputs():
+    # Two equal-sized arrays still have distinct permissions.
+    dest, src = ["at", "dest", 0], ["at", "src", 0]
+    spec = {"fn": "copy", "inputs": [["src", [0, 9], [2]], ["dest", [0, 9], [2]]],
+            "updates": ["dest", 0, src], "unverified": False, "uses": [],
+            "body": [[["dest", "src"], "set", dest, src], [["src"], "return", src]]}
+    fn = c_parser.CParser().parse("""
+        static long long f_copy(const long long v0[2], long long v1[2]) {
+            v1[0LL] = v0[0LL];
+            return v0[0LL];
+        }
+    """).ext[0]
+    translation.contracted(fn, spec)
+    rejects(lambda: translation.contracted(fn, dict(spec, updates=["src", 0, src])),
+            "swapped update permission")
+    readonly, writable = fn.decl.type.args.params
+    writable.quals = writable.type.type.quals = ["const"]
+    rejects(lambda: translation.contracted(fn, spec), "read-only update target")
+    writable.quals = writable.type.type.quals = []
+    readonly.quals = readonly.type.type.quals = []
+    rejects(lambda: translation.contracted(fn, spec), "extra writable input")
+    readonly.quals = readonly.type.type.quals = ["const"]
+    # Even a matching graph and C statement cannot write another input.
+    fn.body.block_items[0].lvalue.name.name = "v0"
+    spec["body"][0][2] = src
+    rejects(lambda: translation.contracted(fn, spec), "write to another input")
+
+
+def check_projection():
+    # Keep graph and C in agreement even for the rejected cases. A textual
+    # translation can match while the projected child permissions are wrong.
+    copy = {"intent": "Copy", "inputs": [["src", [0, 9], [3]], ["dst", [0, 9], [3]]],
+            "body": [], "updates": ["dst", 0, ["at", "src", 0]]}
+
+    def inspect(src=1, dst=0, length=3, upper=9, hidden=False):
+        inputs = [["data", [0, upper], [3]], ["other", [0, 9], [length]]]
+        call = ["call", "copy", inputs[src][0], inputs[dst][0]]
+        expr = f"f_copy(v{src},v{dst})"
+        edges = list(dict.fromkeys(call[1:]))
+        if hidden:
+            call, expr = ["+", call, 0], expr + "+0LL"
+        spec = {"fn": "send", "inputs": inputs, "uses": ["Copy"],
+                "body": [[edges, "return", call]], "updates": ["data", 0, ["at", "other", 0]]}
+        fn = c_parser.CParser().parse(f"""
+            static long long f_send(long long v0[3], const long long v1[{length}]) {{
+                return {expr};
+            }}
+        """).ext[0]
+        translation.contracted(fn, spec, {"copy": copy})
+
+    inspect()
+    rejects(lambda: inspect(src=0), "writable argument aliased by a read-only argument")
+    rejects(lambda: inspect(src=0, dst=1), "projected write to a read-only input")
+    rejects(lambda: inspect(length=2), "wrong array length at a checked call")
+    rejects(lambda: inspect(upper=8), "narrow destination at a checked call")
+    rejects(lambda: inspect(hidden=True), "nested checked update")
+
+
+def check_multiple_updates():
+    # Three clauses name two writers in reverse parameter order. Only
+    # the read-only arguments may be aliases of one another.
+    inputs = [[name, [0, 9], [3]] for name in ("left", "src", "right", "extra")]
+    clauses = [["right", 0, 1], ["left", 0, 2], ["left", 1, 3]]
+    change = {"fn": "change", "intent": "Change", "inputs": inputs, "body": [], "updates": clauses}
+    contracts = {"change": change}
+    require(translation.update_effect(change) == ["left", "right"], "update effect order")
+    require(translation.update_effect(dict(change, updates=clauses[1:])) == "left",
+            "multiple cells in a single output array")
+    for bad in ([], [clauses[0]], clauses + [clauses[0]], clauses + [["other", 0, 4]],
+                clauses + [["right", 1]]):
+        rejects(lambda: translation.update_parameters(dict(change, updates=bad)), "malformed updates")
+    limit = dict(change, inputs=[["cells", [0, 9], [17]]], updates=[["cells", i, 0] for i in range(16)])
+    require(translation.update_effect(limit) == "cells", "sixteen cells in one array")
+    limit["updates"].append(["cells", 16, 0])
+    rejects(lambda: translation.update_parameters(limit), "seventeenth update")
+
+    buffers = {"a": 3, "b": 3, "c": 3, "short": 2}
+
+    def inspect(names, method):
+        args = ",".join("b_" + name for name in names)
+        sample = c_parser.CParser().parse("void example(void){z_change(" + args + ");}").ext[0]
+        if method == "runtime":
+            call = ["call", "change", *names]
+            compare_block(sample.body, [[list(dict.fromkeys(call[1:])), "do", call]], contracts, buffers)
+        else:
+            effects = BufferAccess(contracts, buffers)
+            effects.visit(sample.body)
+            return effects
+
+    for method in ("runtime", "access"):
+        result = inspect(("a", "b", "c", "b"), method)
+        if method == "access":
+            require(result.reads == {"a", "b", "c"} and result.writes == {"a", "c"},
+                    "wrong raw buffer effects for multiple writers")
+        for bad in (("a", "b", "a", "b"), ("a", "a", "c", "b"),
+                    ("a", "b", "c", "c"), ("a", "b", "short", "b")):
+            rejects(lambda: inspect(bad, method), "aliased or short raw update target")
+
+    def forward(args, updates):
+        fn = c_parser.CParser().parse(f"""
+            static long long f_send(long long v0[3], const long long v1[3], long long v2[3]) {{
+                return f_change({','.join('v' + str(i) for i in args)});
+            }}
+        """).ext[0]
+        call = ["call", "change", *(inputs[i][0] for i in args)]
+        sender = {"fn": "send", "inputs": inputs[:3], "uses": ["Change"], "updates": updates,
+                  "body": [[list(dict.fromkeys(call[1:])), "return", call]]}
+        translation.contracted(fn, sender, contracts)
+
+    forward([0, 1, 2, 1], clauses)
+    rejects(lambda: forward([0, 1, 2, 1], clauses[:2]), "missing projected write")
+    rejects(lambda: forward([0, 1, 0, 1], clauses), "aliased checked writers")
+    rejects(lambda: forward([0, 2, 1, 2], clauses), "second projected write to read-only input")
+    rejects(lambda: forward([0, 1, 2, 2], clauses), "second checked writer aliased with a reader")
+
+
+def check_scopes():
+    def inspect(name="x", result="flag"):
+        fn = c_parser.CParser().parse(f"""
+            typedef long long V;
+            V sample(V v_flag) {{
+                if (v_flag) {{ V v_{name}=0LL; }} else {{ V v_x=1LL; }}
+                return cl_leave(v_{result});
+            }}
+        """).ext[-1]
+        body = [[["flag"], "if", "flag", [[[], "var", name, 0]], [[[], "var", "x", 1]]],
+                [[result], "return", result]]
+        compare_block(fn.body, body, {}, {"cells": 3}, ["flag"], {"sample"})
+
+    inspect()  # Same name in disjoint scopes.
+    for name in ("flag", "cells", "sample", "num"):
+        rejects(lambda: inspect(name), f"shadowed name {name}")
+    rejects(lambda: inspect(result="x"), "read from an expired branch")
+
+    fn = c_parser.CParser().parse("""
+        static long long f_local(void) { long long v0[3]={0}; return f_write(v0); }
+    """).ext[0]
+    write = {"intent": "Write", "inputs": [["dest", [0, 9], [3]]], "body": [],
+             "updates": ["dest", 0, 1]}
+    spec = {"fn": "local", "inputs": [], "uses": ["Write"],
+            "body": [[[], "var", "data", [3, 0, 9], 0],
+                     [["write", "data"], "return", ["call", "write", "data"]]]}
+    translation.contracted(fn, spec, {"write": write})
+    for action in ("seal", "release"):
+        spec["body"].insert(1, [["data"], action, "data"])
+        rejects(lambda: translation.contracted(fn, spec, {"write": write}), f"write after {action}")
+        spec["body"].pop(1)
+
+
+def check_array_precondition():
+    # i == 3 is a valid input but must short-circuit before reading data[i].
+    # Even the array unused by the predicate must be checked before requires.
+    spec = {"fn": "guarded", "inputs": [["data", [0, 10], [3]], ["i", [0, 3]],
+                                        ["other", [0, 10], [3]]],
+            "requires": ["&&", ["<", "i", 3], [">", ["at", "data", "i"], 0]]}
+    _, wrapper = c_parser.CParser().parse("""
+        typedef long long V;
+        static V z_guarded(const V v0[3], V v1, const V v2[3]) {
+            for (int j=0; j<3; ++j) if (v0[j]<0LL || v0[j]>10LL) cl_stop("argument-range");
+            if (v1<0LL || v1>3LL) cl_stop("argument-range");
+            for (int j=0; j<3; ++j) if (v2[j]<0LL || v2[j]>10LL) cl_stop("argument-range");
+            if (!(v1<3LL && v0[v1]>0LL)) cl_stop("precondition");
+            return f_guarded(v0,v1,v2);
+        }
+    """).ext
+    translation.boundary(wrapper, spec)
+    items = wrapper.body.block_items
+    for order, reason in (
+        ([1, 2, 3, 4], "missing data range check"),
+        ([0, 1, 2, 4], "missing precondition"),
+        ([0, 1, 3, 2, 4], "precondition before the final array range check"),
+        ([0, 1, 2, 4, 3], "call before precondition"),
+    ):
+        wrapper.body.block_items = [items[i] for i in order]
+        rejects(lambda: translation.boundary(wrapper, spec), reason)
+    wrapper.body.block_items = items
+    predicate = items[3].cond.expr
+    predicate.left, predicate.right = predicate.right, predicate.left
+    rejects(lambda: translation.boundary(wrapper, spec), "array read before index guard")
+    predicate.left, predicate.right = predicate.right, predicate.left
+    predicate.op = "&"
+    rejects(lambda: translation.boundary(wrapper, spec), "eager array precondition")
+    predicate.op = "&&"
+    read = predicate.right.left
+    read.name.name = "v2"
+    rejects(lambda: translation.boundary(wrapper, spec), "precondition on another array")
+    read.name.name = "v0"
+    read.subscript = c.Constant("long long int", "0LL")
+    rejects(lambda: translation.boundary(wrapper, spec), "precondition on another element")
+
+
+def check_borrowed_calls():
+    src, dst = ["src", [0, 10], [3]], ["dst", [0, 10], [3]]
+    copy = {"fn": "copy", "inputs": [["a", [0, 2]], src, dst, ["b", [0, 2]]],
+            "updates": ["dst", "b", ["at", "src", "a"]],
+            "requires": ["&&", ["<=", "a", "b"], [">", ["at", "dst", "b"], 0]],
+            "body": [[["dst", "src", "a", "b"], "set", ["at", "dst", "b"], ["at", "src", "a"]],
+                     [["a"], "return", "a"]]}
+    contracts = {"copy": copy, "first": {"inputs": [src]}, "pair": {"inputs": [src, dst]},
+                 "peek": {"inputs": copy["inputs"]}}
+    buffers = {"source": 3, "target": 3, "out": 1}
+    _, wrapper, sample = c_parser.CParser().parse("""
+        typedef long long V;
+        static V z_copy(V v0, const V v1[3], V v2[3], V v3) {
+            if (v0<0LL || v0>2LL) cl_stop("argument-range");
+            for (int j=0; j<3; ++j) if (v1[j]<0LL || v1[j]>10LL) cl_stop("argument-range");
+            for (int j=0; j<3; ++j) if (v2[j]<0LL || v2[j]>10LL) cl_stop("argument-range");
+            if (v3<0LL || v3>2LL) cl_stop("argument-range");
+            if (!(v0<=v3 && v2[v3]>0LL)) cl_stop("precondition");
+            return f_copy(v0,v1,v2,v3);
+        }
+        void sample(void) {
+            (t[0]=0LL,t[1]=(z_first(b_source)),z_copy(t[0],b_source,b_target,t[1]));
+            (z_pair(b_source,b_source));
+            t[0]=CL_INDEX(b_out,0LL);
+            b_out[t[0]]=(t[1]=0LL,t[2]=2LL,z_peek(t[1],b_source,b_target,t[2]));
+        }
+    """).ext
+    translation.boundary(wrapper, copy)
+    loop = wrapper.body.block_items[1]
+    loop.cond.right.value = "2"
+    rejects(lambda: translation.boundary(wrapper, copy), "missing final element check")
+    loop.cond.right.value = "3"
+    loop.next.op = "--"
+    rejects(lambda: translation.boundary(wrapper, copy), "backwards range check")
+    loop.next.op = "++"
+    loop.stmt.cond.left.left.name.name = "v2"
+    rejects(lambda: translation.boundary(wrapper, copy), "range check on the wrong buffer")
+
+    # Array references take no temporaries. The indexed store reserves t[0]
+    # while evaluating the RHS, including its two scalar arguments.
+    call = ["call", "copy", 0, "source", "target", ["call", "first", "source"]]
+    statements = [[["copy", "first", "source", "target"], "do", call],
+                  [["pair", "source"], "do", ["call", "pair", "source", "source"]],
+                  [["out", "peek", "source", "target"], "set", ["at", "out", 0],
+                   ["call", "peek", 0, "source", "target", 2]]]
+    compare_block(sample.body, statements, contracts, buffers)
+    effects = BufferAccess(contracts, buffers)
+    effects.visit(sample.body)
+    require(effects.reads == {"source", "target"} and effects.writes == {"target", "out"},
+            "incorrect buffer effects at a checked call")
+    check_update_placement(contracts, buffers)
+    short = dict(buffers, source=2)
+    rejects(lambda: compare_block(sample.body, statements, contracts, short), "short graph buffer")
+    rejects(lambda: BufferAccess(contracts, short).visit(sample.body), "short C buffer")
+    args = sample.body.block_items[0].exprs[-1].args.exprs
+    args[1], args[2] = args[2], args[1]
+    rejects(lambda: compare_block(sample.body, statements, contracts, buffers), "swapped buffers")
+    args[1] = args[2]
+    call[4] = "source"
+    rejects(lambda: compare_block(sample.body, statements, contracts, buffers), "aliased graph update")
+    rejects(lambda: BufferAccess(contracts, buffers).visit(sample.body), "aliased C update")
+
+
+def check_slice_calls():
+    # Keep side effects in order, including a checked offset computed with
+    # nested temporaries. A following indexed store reserves slot zero.
+    src, dst = ["src", [0, 9], [2]], ["dst", [0, 9], [2]]
+    contracts = {"copy": {"inputs": [src, ["x", [0, 9]], dst, ["y", [0, 9]]],
+                          "updates": ["dst", 0, ["at", "src", 0]], "body": []},
+                 "first": {"inputs": [src]}}
+    buffers = {"source": 6, "target": 6, "out": 1}
+    code = """
+        void test(void) {
+            (t[0]=cl_index(z_next(),sizeof(b_source)/sizeof(b_source[0])-2+1),
+             t[1]=z_next(),
+             t[2]=cl_index((t[2]=v_i,t[3]=1LL,cl_add(t[2],t[3])),sizeof(b_target)/sizeof(b_target[0])-2+1),
+             t[3]=7LL,z_copy(b_source+t[0],t[1],b_target+t[2],t[3]));
+            t[0]=CL_INDEX(b_out,0LL);
+            b_out[t[0]]=(t[1]=cl_index(4LL,sizeof(b_source)/sizeof(b_source[0])-2+1),z_first(b_source+t[1]));
+        }
+    """
+    call = ["call", "copy", ["slice", "source", ["call", "next"], 2], ["call", "next"],
+            ["slice", "target", ["+", "i", 1], 2], 7]
+    statements = [[["copy", "next", "source", "target", "i"], "do", call],
+                  [["out", "first", "source"], "set", ["at", "out", 0],
+                   ["call", "first", ["slice", "source", 4, 2]]]]
+
+    def parse(text):
+        return c_parser.CParser().parse(text).ext[0].body
+
+    def compare(body):
+        compare_block(body, statements, contracts, buffers, visible=["i"])
+
+    def access(body):
+        visitor = BufferAccess(contracts, buffers, {"next": 0})
+        visitor.visit(body)
+        return visitor
+
+    body = parse(code)
+    compare(body)
+    effects = access(body)
+    require(effects.reads == {"source", "target"} and effects.writes == {"target", "out"},
+            "wrong backing array effects")
+    temps = Temporaries(4)
+    temps.visit(body)
+    require(temps.peak == 4, "wrong slice temporary count")
+    for before, after in (
+        ("sizeof(b_source[0])", "sizeof(b_target[0])"),
+        ("-2+1", "-2+2"),
+        ("-2+1", "-1+1"),
+        ("b_target+t[2]", "b_target+t[1]"),
+        ("b_source+t[0]", "b_source-t[0]"),
+        ("cl_index(z_next(),sizeof(b_source)/sizeof(b_source[0])-2+1)", "z_next()"),
+        ("b_target", "b_source"),
+    ):
+        changed = parse(code.replace(before, after))
+        rejects(lambda: compare(changed), f"changed slice lowering {after}")
+        rejects(lambda: access(changed), f"unpaired or aliased slice {after}")
+    rejects(lambda: compare(parse(code.replace("z_next()", "1LL", 1))), "lost offset side effect")
+    rejects(lambda: compare(parse(code.replace("t[2]=v_i", "t[2]=t[0]"))), "lost offset dependency")
+    # Read-only borrows may overlap. A whole array in the middle consumes
+    # no temporary, so the following slice still uses the very next slot.
+    contracts["inspect"] = {"inputs": [src, ["whole", [0, 9], [6]], dst]}
+    shared = parse("""
+        void read(void) {
+            (t[0]=cl_index(0LL,sizeof(b_source)/sizeof(b_source[0])-2+1),
+             t[1]=cl_index(1LL,sizeof(b_source)/sizeof(b_source[0])-2+1),
+             z_inspect(b_source+t[0],b_source,b_source+t[1]));
+        }
+    """)
+    read = ["call", "inspect", ["slice", "source", 0, 2], "source", ["slice", "source", 1, 2]]
+    compare_block(shared, [[["inspect", "source"], "do", read]], contracts, buffers)
+    effects = access(shared)
+    require(effects.reads == {"source"} and not effects.writes, "overlapping read-only slices")
+    for invalid in (
+        ["slice", "source", 0, 2],
+        ["at", "source", 0, 2],
+        ["call", "first", ["slice", "out", 0, 2]],
+        ["call", "first", ["slice", "source", 0, 3]],
+        ["call", "first", ["slice", "source", 0, "i"]],
+        ["call", "num", ["slice", "source", 0, 2]],
+        ["call", "copy", ["slice", "source", 0, 2], 1, ["slice", "source", 1, 2], 2],
+    ):
+        rejects(lambda: translation.runtime(invalid, contracts=contracts, buffers=buffers),
+                "invalid raw slice")
+
+
+def check_slice_contract():
+    def view(name, size):
+        return [name, [0, 9, "Item"], [size, "Slot"]]
+
+    copy = {"intent": "Copy", "inputs": [view("src", 2), view("dst", 2)],
+            "body": [], "updates": ["dst", 0, ["at", "src", 0]]}
+    call = ["call", "copy", ["slice", "data", "i", 2], ["slice", "out", 0, 2]]
+    spec = {"fn": "send", "inputs": [view("data", 4), view("out", 4), ["i", [0, 2, "Slot"]]],
+            "uses": ["Copy"], "body": [[["copy", "data", "out", "i"], "return", call]],
+            "updates": ["out", 0, ["at", "data", "i"]]}
+    source = """
+        static long long f_send(const long long v0[4],long long v1[4],long long v2) {
+            return f_copy(v0+v2,v1+0LL);
+        }
+    """
+    fn = c_parser.CParser().parse(source).ext[0]
+    contracts = {"copy": copy}
+    translation.contracted(fn, spec, contracts)
+    # A dataflow node may supply an inferred index unit. Sharing its
+    # backing array across overlapping read-only arguments is legal.
+    shared = {"fn": "read", "uses": ["Compare"],
+              "inputs": [view("data", 4), ["step", [1, 1, "Slot/Tick"]], ["n", [0, 1, "Tick"]]],
+              "nodes": [{"id": "start", "depends": ["step", "n"], "expr": ["*", "step", "n"]},
+                        {"id": "result", "depends": ["compare", "data", "start"],
+                         "expr": ["call", "compare", ["slice", "data", 0, 2], ["slice", "data", "start", 2]]}]}
+    translation.ContractGraph(shared, {"compare": {"intent": "Compare", "inputs": copy["inputs"]}})
+    shifted = c_parser.CParser().parse(source.replace("v0+v2", "v0+0LL")).ext[0]
+    rejects(lambda: translation.contracted(shifted, spec, contracts), "changed verified offset")
+    spec["inputs"][2][1][2] = "Item"
+    rejects(lambda: translation.contracted(fn, spec, contracts), "incorrect offset unit")
+    spec["inputs"][2][1][2] = "Slot"
+    for expr, edges in (
+        (call, ["copy", "data", "out"]),
+        (["slice", "data", "i", 2], ["data", "i"]),
+        (["call", "copy", ["slice", "out", 1, 2], call[3]], ["copy", "out"]),
+        (["call", "copy", ["slice", "data", 3, 2], call[3]], ["copy", "data", "out"]),
+        (["call", "copy", ["slice", "data", 0, 1], call[3]], ["copy", "data", "out"]),
+        (["call", "copy", ["slice", "data", ["==", "i", 1], 2], call[3]], ["copy", "data", "out", "i"]),
+    ):
+        changed = dict(spec, body=[[edges, "return", expr]])
+        rejects(lambda: translation.ContractGraph(changed, contracts), "invalid verified slice")
+
+    # Adjacent windows can borrow the same base, in either order. A whole
+    # array cannot be split implicitly, even if a writer touches one cell.
+    for src, dst in ((2, 0), (0, 2)):
+        actual = ["call", "copy", ["slice", "out", src, 2], ["slice", "out", dst, 2]]
+        forward = dict(spec, body=[[["copy", "out"], "return", actual]], updates=["out", dst, ["at", "out", src]])
+        translation.ContractGraph(forward, contracts)
+        for position in (2, 3):
+            mixed = dict(copy, inputs=copy["inputs"].copy())
+            mixed["inputs"][position - 2] = view(copy["inputs"][position - 2][0], 4)
+            args = actual.copy()
+            args[position] = "out"
+            invalid = dict(forward, body=[[["copy", "out"], "return", args]])
+            rejects(lambda: translation.ContractGraph(invalid, {"copy": mixed}), "whole and sliced alias")
+    # Two independent writes to one physical array project onto distinct
+    # positions in a single public result.
+    dual = {"intent": "Dual", "inputs": copy["inputs"], "body": [],
+            "updates": [["src", 0, 1], ["dst", 0, 2]]}
+    send = {"fn": "send", "inputs": [view("out", 4)], "uses": ["Dual"],
+            "updates": [["out", 0, 1], ["out", 2, 2]],
+            "body": [[["dual", "out"], "return", ["call", "dual", ["slice", "out", 0, 2],
+                                                  ["slice", "out", 2, 2]]]]}
+    fn = c_parser.CParser().parse("""
+        static long long f_send(long long v0[4]) { return f_dual(v0+0LL,v0+2LL); }
+    """).ext[0]
+    translation.contracted(fn, send, {"dual": dual})
+
+
+def check_segment_guards():
+    # Four windows share an array. The first two write, so the last two
+    # may overlap each other. The whole array consumes no temporary.
+    arguments = [["a", 1], ["other", 8], ["n", 0], ["b", 3], ["c", 2], ["d", 1], ["last", 0]]
+    inputs = [[name, [0, 9], [size]] if size else [name, [0, 9]] for name, size in arguments]
+    spec = {"inputs": inputs, "body": [], "updates": [["a", 0, 0], ["b", 0, 0]]}
+    contracts = {"work": spec}
+    buffers = {"data": 8, "other": 8}
+    call = ["call", "work", ["slice", "data", 0, 1], "other", 7, ["slice", "data", 1, 3],
+            ["slice", "data", 4, 2], ["slice", "data", "i", 1], ["call", "next"]]
+    statements = [[["work", "data", "other", "i", "next"], "do", call]]
+    saves = [
+        "t[0]=cl_index(0LL,sizeof(b_data)/sizeof(b_data[0])-1+1)",
+        "t[1]=7LL",
+        "t[2]=cl_index(1LL,sizeof(b_data)/sizeof(b_data[0])-3+1)",
+        "t[3]=cl_index(4LL,sizeof(b_data)/sizeof(b_data[0])-2+1)",
+        "t[4]=cl_index(v_i,sizeof(b_data)/sizeof(b_data[0])-1+1)",
+        "t[5]=z_next()",
+    ]
+    guards = [
+        '((t[0]+1<=t[2]||t[2]+3<=t[0])?0:cl_stop("update-alias"))',
+        '((t[0]+1<=t[3]||t[3]+2<=t[0])?0:cl_stop("update-alias"))',
+        '((t[2]+3<=t[3]||t[3]+2<=t[2])?0:cl_stop("update-alias"))',
+        '((t[0]+1<=t[4]||t[4]+1<=t[0])?0:cl_stop("update-alias"))',
+        '((t[2]+3<=t[4]||t[4]+1<=t[2])?0:cl_stop("update-alias"))',
+    ]
+    final = "z_work(b_data+t[0],b_other,t[1],b_data+t[2],b_data+t[3],b_data+t[4],t[5])"
+
+    def parse(parts):
+        return c_parser.CParser().parse("void test(void){(" + ",".join(parts) + ");}").ext[0].body
+
+    def compare(body):
+        compare_block(body, statements, contracts, buffers, visible=["i"])
+
+    def access(body):
+        visitor = BufferAccess(contracts, buffers, {"next": 0})
+        visitor.visit(body)
+        return visitor
+
+    parts = [*saves, *guards, final]
+    valid = parse(parts)
+    compare(valid)
+    effects = access(valid)
+    require(effects.reads == {"data", "other"} and effects.writes == {"data"}, "segment effects")
+    # If the offset itself is invalid, cl_index must stop before endpoint
+    # arithmetic. It is not an in-bounds literal overlap at bind time.
+    bad_index = call.copy()
+    bad_index[5] = ["slice", "data", 7, 3]
+    bad_index[7] = ["slice", "data", 7, 1]
+    out = parts.copy()
+    out[2] = saves[2].replace("1LL", "7LL")
+    out[4] = saves[4].replace("v_i", "7LL")
+    checked = parse(out)
+    compare_block(checked, [[["work", "data", "other", "next"], "do", bad_index]], contracts, buffers)
+    access(checked)
+    for original, replacement in (
+        (guards[0], []),
+        (guards[0], [guards[0].replace("t[2]", "t[1]")]),
+        (guards[1], [guards[1].replace("+2", "+3")]),
+        (guards[1], [guards[1].replace("<=", "<")]),
+        (guards[2], [guards[2].replace("||", "&&")]),
+        (guards[2], [guards[2].replace("update-alias", "argument-range")]),
+        (guards[3], [guards[3].replace("?0:", "?0LL:")]),
+        (guards[4], [guards[4], '((t[3]+2<=t[4]||t[4]+1<=t[3])?0:cl_stop("update-alias"))']),
+        (saves[2], [saves[2].replace("1LL", "0LL")]),
+        (final, [final.replace("b_other", "b_data")]),
+    ):
+        pos = parts.index(original)
+        changed = parse(parts[:pos] + replacement + parts[pos+1:])
+        rejects(lambda: compare(changed), f"wrong segment lowering {replacement}")
+        rejects(lambda: access(changed), f"wrong segment protection {replacement}")
+    for left, right in ((saves[-1], guards[0]), (guards[2], guards[3]), (guards[-1], final)):
+        changed = parts.copy()
+        changed[parts.index(left)], changed[parts.index(right)] = right, left
+        body = parse(changed)
+        rejects(lambda: compare(body), "wrong segment evaluation order")
+        rejects(lambda: access(body), "wrong segment guard order")
+    for index, value in ((3, "data"), (5, ["slice", "data", 0, 3]), (6, ["slice", "data", 3, 2])):
+        invalid = call.copy()
+        invalid[index] = value
+        rejects(lambda: translation.runtime(invalid, contracts=contracts, buffers=buffers),
+                "statically overlapping raw windows")
+
+
+def check_update_placement(contracts, buffers):
+    def inspect(code):
+        body = c_parser.CParser().parse("typedef long long V; V sample(void) {" + code + "}").ext[-1].body
+        BufferAccess(contracts, buffers).visit(body)
+
+    call = "(t[0]=0LL,t[1]=2LL,z_copy(t[0],b_source,b_target,t[1]))"
+    inspect(f"V v_x={call}; v_x={call}; {call}; return cl_leave({call});")
+    for invalid in (
+        f"if ({call}) {{}}",
+        f"while ({call}) {{}}",
+        f"AT(b_out,{call});",
+        f"t[0]=CL_INDEX(b_out,{call});",
+        "t[0]=CL_INDEX(b_out,0LL); b_out[t[0]]=(t[1]=0LL,t[2]=2LL,z_copy(t[1],b_source,b_target,t[2]));",
+        f"V v_x=(t[0]={call},t[1]=1LL,cl_add(t[0],t[1]));",
+        f"v_x=(t[0]={call},z_num(t[0]));",
+        f"return cl_leave(v_flag ? {call} : 0LL);",
+    ):
+        rejects(lambda: inspect(invalid), f"hidden update in {invalid}")
+
+
+def check_dispatch_mutations(procedures):
+    for proc in procedures:
+        if proc["proc"] not in ("builtin", "mathOp"):
+            continue
+
+        def reject_change(change):
+            copy = json.loads(json.dumps(proc))
+            change(copy["body"])
+            changed = [copy if p is proc else p for p in procedures]
+            rejects(lambda: check_dispatch_tables(changed), "changed " + proc["proc"] + " table")
+
+        reject_change(lambda b: b[0][3][0].__setitem__(2, b[1][3][0][2]))
+        reject_change(lambda b: b.pop(0))
+        reject_change(lambda b: b.insert(0, b[0]))
+        reject_change(lambda b: b[-1].__setitem__(2, b[0][3][0][2]))
+        reject_change(lambda b: b[0][2].__setitem__(0, "!="))
+
+
+def graph_writes(procedures, specs, buffers):
+    # BufferAccess independently restricts updates in C to statement roots.
+    for proc in procedures:
+        for stmt in graph_statements(proc["body"]):
+            _, kind, *args = stmt
+            if kind == "set" and isinstance(args[0], list):
+                yield proc["proc"], stmt, None, {args[0][1]}
+            expr = args[-1] if kind in ("var", "set") else args[0]
+            if isinstance(expr, list) and expr[0] == "call":
+                views = translation.borrowed_arguments(specs.get(expr[1]), expr[2:], buffers)
+                yield proc["proc"], stmt, expr[1], {v.name for v in views.values() if v.writable}
+
+
+def check_order_projection(procedures, specs, buffers):
+    """Bind arithmetic row projections to the signs stored on this path."""
+    bodies = {p["proc"]: p["body"] for p in procedures}
+    body = bodies["compareValues"]
+    rows = ["orderCount", "orderLeft", "orderRight", "orderDir"]
+    count = ["at", "orderCount", 0]
+    changed = ["||", ["!=", "a", "originalLeft"], ["!=", "b", "originalRight"]]
+    sign = ["at", "direction", "j"]
+    writes = [(p, stmt[1:]) for p, stmt, _, names in graph_writes(procedures, specs, buffers)
+              if names.intersection(rows)]
+    require(sorted(p for p, _ in writes) ==
+            ["checkPath", "checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
+             "propagateEntry", "propagateEntry"],
+            "unexpected writer of order rows")
+    reset = [stmt for p, stmt in writes if p == "checkPath"]
+    path = [s[1:] for s in bodies["checkPath"]]
+    require(reset == [["set", count, 0], ["set", ["at", "orderCount", 1], 0]] and
+            all(s in path[:path.index(["set", ["at", "facts", 0], 0])] for s in reset),
+            "order rows must reset at path entry")
+
+    def call(name, *args):
+        return ["call", name, *args]
+
+    def strip(block):
+        return [s[1:] for s in block]
+
+    require(strip(body[:3]) == [["var", "originalLeft", "a"], ["var", "originalRight", "b"],
+                               ["var", "looking", 1]] and body[3][1:3] == ["while", "looking"],
+            "missing original operands")
+    descent = body[3][3]
+    require(strip(descent[:-1]) == [
+        ["set", "looking", 0], ["var", "leftForm", ["at", "formRow", "a"]],
+        ["var", "rightForm", ["at", "formRow", "b"]],
+        ["var", "operation", ["at", "formKind", "leftForm"]]], "wrong order source rows")
+    is_op = lambda op: ["==", "operation", ["text", op]]
+    same_op = ["&&", ["||", ["||", is_op("+"), is_op("-")], is_op("*")],
+               ["==", "operation", ["at", "formKind", "rightForm"]]]
+    require(descent[-1][1:3] == ["if", same_op], "mixed arithmetic operators")
+    candidate = descent[-1][3]
+    names = ["p", "q", "u", "v"]
+    shared = [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")]
+    pairs = lambda op: [call(op, a, b, 0) if op == "knownOrder" else call(op, a, b) for a, b in shared]
+    reads = [["var", x, ["at", table, root]] for x, table, root in zip(
+        names, ["formA", "formB"] * 2, ["leftForm"] * 2 + ["rightForm"] * 2)]
+    require(strip(candidate[-8:-2]) == [
+        *reads, ["var", "headCode", call("byte", "operation", 0)],
+        ["var", "match", call("sharedOperand", "headCode", *pairs("sameValue"))]],
+        "wrong shared operand comparison")
+    require(strip(candidate[-2][3]) ==
+            [["set", "match", call("sharedOperand", "headCode",
+                                    *[["==", x, 0] for x in pairs("knownOrder")])]]
+            and candidate[-1][1:3] == ["if", "match"], "shared operands must be equal")
+    projection = candidate[-1][3]
+    select = lambda index: call("operandRow", "match", index, *names)
+    endpoint = lambda op, table: call(op, ["at", table, "common"], ["at", table, "otherCopy"])
+    require(strip(projection[:-2]) == [["var", "common", select(0)], ["var", "otherCopy", select(3)],
+            ["var", "slope", call("orderSlope", "headCode", "match", endpoint("max", "lo"),
+                                  endpoint("min", "hi"))]], "wrong multiplier bounds")
+    guard = projection[-2]
+    require(guard[1:3] == ["if", ["&&", ["&&", ["!", "slope"], is_op("*")], count]]
+            and guard[3][0][1:] == ["var", "certified", call("knownOrder", "common", call("constVal", 0), 0)]
+            and guard[3][1][1:3] == ["if", ["||", ["==", "certified", 1], ["==", "certified", -1]]]
+            and strip(guard[3][1][3]) == [["set", "slope", "certified"]],
+            "unproved multiplier sign")
+    pos = [">", "slope", 0]
+    updates = [s[1:] for s in graph_statements(body) if s[1] == "set" and s[2] in ("a", "b")]
+    require(projection[-1][1:3] == ["if", "slope"] and updates == strip(projection[-1][3][1:3])
+            and updates == [["set", "a", select(["?:", pos, 1, 2])],
+                            ["set", "b", select(["?:", pos, 2, 1])]], "wrong orientation")
+    publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
+    require(body[publish-1][1:] == ["set", ["at", "facts", 0], "j"] and
+            body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", sign, 0)]
+            and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
+            and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", sign, 0)]],
+            "original and derived orders must share one path choice")
+    imported = next(stmt for p, stmt in writes if p == "importBounds")
+    require(imported == ["do", call("addOrder", *rows, "a", "b", "bound", 1)],
+            "a contract order must refer to the original operands and use the imported quota")
+
+
+def check_projection_mutations(procedures, specs, buffers):
+    target = next(p for p in procedures if p["proc"] == "compareValues")
+    for key, replacement in (("p", ["at", "formA", "rightForm"]),
+                             ("otherCopy", ["call", "operandRow", "match", 0, "p", "q", "u", "v"]),
+                             ("certified", ["call", "knownOrder", "p", "q", 0]),
+                             ("a", ["call", "operandRow", "match", 1, "p", "q", "u", "v"]),
+                             ("addOrder", ["at", "direction", 1])):
+        copy = json.loads(json.dumps(target))
+        stmt = next(s for s in graph_statements(copy["body"])
+                    if (s[1] in ("var", "set") and s[2] == key)
+                    or (s[1] == "do" and s[2][1] == key))
+        if key == "addOrder":
+            stmt[2][-2] = replacement
+        else:
+            stmt[3] = replacement
+        changed = [copy if p is target else p for p in procedures]
+        rejects(lambda: check_order_projection(changed, specs, buffers), "order operand " + key)
+
+
+def check_order_borrows(procedures, specs, buffers):
+    """The checked kernels see individual cells. Verify the caller's row selection."""
+    queue = {"orderSeen", "orderQueue", "orderSide"}
+    require(buffers.get("orderCount") == 2
+            and all(buffers.get(name) == 97 for name in queue | {"orderLeft", "orderRight", "orderDir", "orderForward"})
+            and buffers.get("lo") == buffers.get("hi") == 32768, "wrong order table capacity")
+    require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
+            "enqueue: queue bounds disagree with the backing tables")
+    sites = {("knownOrder", None): {"orderSeen"}, ("knownOrder", "enqueue"): queue,
+             ("refineOrder", "applyOrder"): {"lo", "hi"}, ("propagateEntry", "applyOrder"): {"lo", "hi"}}
+    for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if "orderForward" in writes:
+            require(caller == "knownOrder" and callee is None, "unexpected writer of forward edge")
+        if writes & queue or callee in ("enqueue", "applyOrder"):
+            require(sites.pop((caller, callee), None) == writes, f"{caller}: unexpected order writer")
+    require(not sites, "missing order update")
+
+    # Project onto the bindings that select rows and directions, keeping
+    # their enclosing control flow. Ignore unrelated work and counters.
+    def project(body, names):
+        result = []
+        for _, kind, *args in body:
+            if kind in ("if", "while"):
+                branches = [project(b, names) for b in args[1:]]
+                if any(branches):
+                    result.append([kind, args[0], *branches])
+            elif kind in ("var", "set") and (args[0][1] if isinstance(args[0], list) else args[0]) in names:
+                result.append([kind, *args])
+            elif (kind == "do" and args[0][1] in ("applyOrder", "narrow")) or (kind == "return" and args[0] == "across"):
+                result.append([kind, *args])
+        return result
+
+    bodies = {p["proc"]: p["body"] for p in procedures}
+    count = ["at", "orderCount", 0]
+    seen = ["at", "orderSeen", "j"]
+    next_row = ["+", "tail", 1]
+    enqueue = ["call", "enqueue", ["slice", "orderSeen", "j", 1],
+               ["slice", "orderQueue", next_row, 1], ["slice", "orderSide", next_row, 1],
+               "tail", "dest", "joined"]
+    forward = ["at", "orderForward", "j"]
+    bridge = ["if", ["!", "reverse"], [["set", forward, "side"]],
+              [["var", "across", ["call", "meetOrder", forward, "side"]],
+               ["if", ["!=", "across", 3], [["return", "across"]], []]]]
+    visit = [["var", "y", ["at", "orderRight", "j"]], ["var", "side", ["at", "orderDir", "j"]],
+             ["var", "dest", 0],
+             ["if", ["call", "sameValue", "from", "x"], [["set", "dest", "y"]],
+              [["if", ["call", "sameValue", "from", "y"],
+                [["set", "dest", "x"], ["set", "side", ["-", "side"]]], []]]],
+             ["if", "dest", [["var", "joined", ["call", "composeOrder", "prefix", "side"]],
+                             ["if", ["!=", "joined", 3], [bridge, ["set", "tail", enqueue]], []]], []]]
+    scan = [["var", "x", ["?:", ["&&", "equalityOnly", ["at", "orderDir", "j"]], 0, ["at", "orderLeft", "j"]]],
+            ["if", ["&&", ["!", "head"], "x"],
+             [["set", seen, 0], ["if", ["!", "reverse"], [["set", forward, 0]], []]], []],
+            ["if", ["&&", "x", ["!", seen]], visit, []], ["set", "j", ["-", "j", 1]]]
+    walk = [["var", "from", ["?:", "head", ["at", "orderQueue", "head"], "root"]],
+            ["var", "prefix", ["?:", "head", ["at", "orderSide", "head"], 0]],
+            ["var", "j", count], ["while", "j", scan], ["set", "head", ["+", "head", 1]]]
+    search = [["var", "root", ["?:", "reverse", "b", "a"]], ["var", "head", 0], ["var", "tail", 0],
+              ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
+              ["set", "reverse", ["+", "reverse", 1]]]
+    names = queue | {"a", "b", "reverse", "root", "head", "tail", "from", "prefix",
+                     "j", "x", "y", "side", "dest", "joined", "orderForward", "across"}
+    require(project(bodies["knownOrder"], names) ==
+            [["var", "reverse", 0], ["while", ["&&", ["<", "reverse", 2], count], search]],
+            "knownOrder: mismatched premise, queue row or composed sign")
+
+    def bounds(kernel, dest, source, *args):
+        return ["call", kernel, ["slice", "lo", dest, 1], ["slice", "hi", dest, 1],
+                ["at", "lo", source], ["at", "hi", source], *args]
+
+    def matches(row):
+        return ["&&", "x", ["==", ["at", "identity", "v"], ["at", "identity", row]]]
+
+    right = ["at", "orderRight", "j"]
+    refine = [["var", "x", ["at", "orderLeft", "j"]], ["var", "y", right],
+              ["var", "side", ["at", "orderDir", "j"]],
+              ["if", matches("y"), [["set", "y", "x"], ["set", "x", right], ["set", "side", ["-", "side"]]], []],
+              ["if", matches("x"), [["do", bounds("applyOrder", "v", "y", "side")]], []],
+              ["set", "j", ["+", "j", 1]]]
+    require(project(bodies["refineOrder"], {"v", "x", "y", "j", "side"}) ==
+            [["var", "j", 1], ["while", ["<=", "j", count], refine]],
+            "refineOrder: wrong target, peer or orientation")
+
+    left, right, sign = (["at", name, "edgeId"] for name in ("orderLeft", "orderRight", "orderDir"))
+    sweep = [["var", "x", ["?:", "reverse", right, left]], ["var", "y", ["?:", "reverse", left, right]],
+             ["var", "side", ["?:", "reverse", ["-", sign], sign]],
+             ["var", "tightened", bounds("applyOrder", "x", "y", "side")],
+             ["set", "reverse", ["+", "reverse", 1]]]
+    edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
+            ["if", left, [["var", "reverse", 0], ["while", ["<", "reverse", 2], sweep]], []],
+            ["set", "i", ["-", "i", 1]]]
+    names = {"edgeId", "x", "y", "side", "reverse", "tightened", "leftId", "rightId", "a", "b",
+             "orderLeft", "orderRight", "i", "backwards"}
+    bind = [["var", "b", ["at", "orderRight", "i"]], ["var", "leftId", ["at", "identity", "a"]],
+            ["var", "rightId", ["at", "identity", "b"]],
+            ["do", bounds("narrow", "leftId", "a")], ["do", bounds("narrow", "rightId", "b")],
+            ["set", ["at", "orderLeft", "i"], "leftId"], ["set", ["at", "orderRight", "i"], "rightId"]]
+    advance = ["set", "i", ["+", "i", 1]]
+    require(project(bodies["propagateEntry"], names) == [
+        ["var", "i", 1],
+        ["while", ["<=", "i", count], [["var", "a", ["at", "orderLeft", "i"]], ["if", "a", bind, []], advance]],
+        ["set", "i", 1], ["while", ["<=", "i", count], [advance]], ["var", "backwards", 1],
+        ["while", ["&&", "edgesLeft", "changed"], [["set", "i", count], ["while", "i", edge],
+                                                   ["set", "backwards", ["!", "backwards"]]]]],
+        "propagateEntry: wrong edge, peer or orientation")
+
+
+def check_order_mutations(procedures, specs, buffers):
+    # Keep the original graph untouched. These cases have the correct
+    # writable buffer names, but misalign one row or reverse the edge.
+    cases = [
+        ("knownOrder", "enqueue", 2, ["+", "j", 1]),
+        ("knownOrder", "enqueue", 4, "tail"),
+        ("refineOrder", "applyOrder", 3, "y"),
+        ("refineOrder", "applyOrder", 4, "v"),
+        ("propagateEntry", "applyOrder", 5, "x"),
+    ]
+    for caller, callee, arg, wrong in cases:
+        proc = next(p for p in procedures if p["proc"] == caller)
+        copy = json.loads(json.dumps(proc))
+        stmt = next(s for _, s, name, _ in graph_writes([copy], specs, buffers) if name == callee)
+        stmt[-1][arg][2] = wrong
+        changed = [copy if p is proc else p for p in procedures]
+        rejects(lambda: check_order_borrows(changed, specs, buffers), f"{caller}: wrong {callee} row")
+    proc = next(p for p in procedures if p["proc"] == "propagateEntry")
+    copy = json.loads(json.dumps(proc))
+    sign = next(s for s in graph_statements(copy["body"]) if s[1:3] == ["var", "side"])
+    sign[3][2] = sign[3][3]
+    changed = [copy if p is proc else p for p in procedures]
+    rejects(lambda: check_order_borrows(changed, specs, buffers), "reverse edge with forward direction")
+    copy = json.loads(json.dumps(proc))
+    start = next(s for s in graph_statements(copy["body"]) if s[1:] == ["set", "i", ["at", "orderCount", 0]])
+    start[3][1] = "facts"
+    changed = [copy if p is proc else p for p in procedures]
+    rejects(lambda: check_order_borrows(changed, specs, buffers), "using the fact count as the edge count")
+    extra = {"proc": "other", "body": [[["orderSide"], "set", ["at", "orderSide", 1], 0]]}
+    rejects(lambda: check_order_borrows([*procedures, extra], specs, buffers), "extra queue writer")
+    proc = next(p for p in procedures if p["proc"] == "knownOrder")
+    copy = json.loads(json.dumps(proc))
+    marker = next(s for s in graph_statements(copy["body"])
+                  if s[1:] == ["set", ["at", "orderForward", "j"], "side"])
+    marker[3] = "joined"
+    changed = [copy if p is proc else p for p in procedures]
+    rejects(lambda: check_order_borrows(changed, specs, buffers), "prefix sign instead of strict edge")
+
+
+def check_symbol_writes(procedures, specs, buffers):
+    """A one-cell proof cannot tell which row of a global table the caller selected."""
+    tables = {"newFn": ("fnIndex", "fnName", "nf"),
+              "newSpec": ("intentIndex", "intentName", "ns"),
+              "readBuffer": ("bufIndex", "bufName", "nb")}
+    writers = {**tables, "link": ("impl", "spec"), "requireEdge": ("seen",)}
+    protected = {name for group in writers.values() for name in group}
+    for index, names, count in tables.values():
+        require([buffers.get(b) for b in (index, names, count)] == [65536, 513, 1],
+                f"{index}: wrong table sizes")
+    require(buffers.get("impl") == buffers.get("spec") == 513, "wrong definition table sizes")
+    require(buffers.get("edge") == buffers.get("seen") == 65536, "wrong edge table sizes")
+
+    # Count sites, since an additional write need not change a set of effects.
+    sites = {}
+    for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & protected or callee in ("registerSymbol", "linkDefinition", "recordDependency"):
+            require(caller in writers and stmt[1] == "var" and caller not in sites
+                    and writes == set(writers[caller]),
+                    f"{caller}: unexpected symbol table writer")
+            sites[caller] = stmt
+    require(sites.keys() == writers.keys(), "missing or extra symbol table writer")
+
+    definitions = {p["proc"]: p for p in procedures}
+    for caller, stmt in sites.items():
+        body = definitions[caller]["body"]
+        _, _, success, call = stmt
+        error_code = "duplicate"
+        if caller == "requireEdge":
+            # The name checked against the declaration and the updated
+            # marker must come from the same position in the same list.
+            base, name, _, target = definitions[caller]["args"]
+            require(len(call) == 6 and call[2][:2] == ["slice", "seen"]
+                    and translation.identifier(call[2][2]), "wrong marker slice")
+            slot = call[2][2]
+            origins = {slot: ["call", "has", base, name]}
+            expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
+                        ["at", "edge", slot], name, target]
+            error_code = "missing-dependency"
+        elif caller == "link":
+            require(len(body) >= 2 and len(call) == 8, "link must pair each function with its intent")
+            fn, spec = call[4:6]
+            require(translation.identifier(fn) and translation.identifier(spec) and fn != spec,
+                    "link requires distinct function and intent indices")
+            requested = ["at", "contract", fn]
+            require(body[0][1:] == ["var", fn, 1]
+                    and body[1][1:3] == ["while", ["<=", fn, ["at", "nf", 0]]], "wrong link range")
+            body = body[1][3]
+            require(body and body[-1][1:] == ["set", fn, ["+", fn, 1]]
+                    and not any(s[1] == "return" or s[1:3] == ["set", fn] for s in graph_statements(body[:-1])),
+                    "skipped function in link")
+            expected = ["call", "linkDefinition", ["slice", "impl", spec, 1],
+                        ["slice", "spec", fn, 1], fn, spec, requested, ["at", "intentName", spec]]
+            origins = {spec: ["at", "intentIndex", requested]}
+        else:
+            index, names, count = tables[caller]
+            key, row = call[-2:]
+            require(translation.identifier(key) and translation.identifier(row) and key != row,
+                    f"{caller}: expected separate key and row")
+            expected = ["call", "registerSymbol", ["slice", index, key, 1],
+                        ["slice", names, row, 1], count, key, row]
+            origins = {key: ["call", "ident"], row: ["call", "nextIndex", ["at", count, 0], 513]}
+        require(call == expected and stmt in body, f"{caller}: wrong symbol table cells")
+        pos = body.index(stmt)
+        before = body[:pos]
+        bindings = {s[2]: s[3] for s in before if s[1] == "var"}
+        require(all(bindings.get(k) == v for k, v in origins.items())
+                and not any(s[1] == "return" or (s[1] == "set" and isinstance(s[2], str))
+                            for s in graph_statements(before)), f"{caller}: wrong symbol row source")
+        require(pos + 1 < len(body) and body[pos + 1][1:3] == ["if", ["!", success]]
+                and any(s[1] == "do" and s[2][:2] == ["call", "issue"]
+                        and ["text", error_code] in s[2] for s in body[pos + 1][3]),
+                f"{caller}: unchecked {error_code}")
+
+
+def check(source, graph, effects):
+    header, text = source.split('#include "cl_runtime.h"\n', 1)
+    require(header.startswith("/*") and header.index("*/") == len(header.strip())-2, "unexpected seed preamble")
+    ast = c_parser.CParser().parse("typedef long long V;\n" + text, filename="seed.c")
+    buffers = declarations(ast.ext[1:], graph["procedures"])
+    require(len(buffers) == len(graph["buffers"]) and buffers == dict(graph["buffers"]),
+            "C buffers differ from declarations")
+    require(len(buffers) == len(effects["buffers"]) and buffers == dict(effects["buffers"]),
+            "C buffers differ from effects")
+    specs, access = tables(graph, effects)
+    check_symbol_writes(graph["procedures"], specs, buffers)
+    check_dispatch_tables(graph["procedures"])
+    check_frame_access(graph["procedures"])
+    check_contract_import(graph["procedures"])
+    check_trace_storage(graph["procedures"])
+    check_order_borrows(graph["procedures"], specs, buffers)
+    check_order_projection(graph["procedures"], specs, buffers)
+    globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
+    reserved = set(globals_)
+    require(len(reserved) == len(globals_), "duplicate global or builtin")
+    arities = {**BUILTINS, **{p["proc"]: len(p["args"]) for p in graph["procedures"]}}
+    functions = [n for n in ast.ext if isinstance(n, c.FuncDef)]
+    definitions = {n.decl.name: n for n in functions}
+    require(len(definitions) == len(functions), "duplicate C function")
+    main = definitions.pop("main")
+    entry(main)
+    check_core(specs, access, definitions)
+    bodies = {name: func.body for name, func in definitions.items()}
+    peaks = {}
+    total = 0
+    # Callees must precede callers in C. Graph order is immaterial.
+    for name in (symbol[2:] for symbol in definitions if symbol.startswith("f_")):
+        f = specs[name]
+        total += compare_checked(definitions["f_" + name], f, specs, access.pop(name), peaks, reserved)
+        bodies.pop("f_" + name)
+        require("z_" + name in bodies, f"{name}: missing boundary wrapper")
+        translation.boundary(definitions["z_" + name], f)
+        boundary = bodies.pop("z_" + name)
+        require({x for x in refs(boundary) if x.startswith(("z_", "f_", "b_"))} == {"f_" + name},
+                f"{name}: unexpected boundary call")
+    for proc in graph["procedures"]:
+        name = proc["proc"]
+        require(len(set(proc["args"])) == len(proc["args"]) and reserved.isdisjoint(proc["args"]),
+                f"{name}: duplicate or shadowed parameter")
+        translation.signature(definitions["z_" + name], ["v_" + v for v in proc["args"]], "V")
+        body = bodies.pop("z_" + name)
+        require(proc["unverified"] is True, f"{name}: missing exemption")
+        symbols = refs(body)
+        used = {n[2:] for n in symbols if n.startswith(("z_", "b_"))}
+        require(len(used) == len(proc["uses"]) and used == set(proc["uses"]),
+                f"{name}: C reads or calls {used} vs {proc['uses']}")
+        mapped = BufferAccess(specs, buffers, arities)
+        mapped.visit(body)
+        effect = access.pop(name)
+        require(effect["unverified"] and effect["args"] == proc["args"], f"{name}: invalid exemption")
+        calls = {n[2:] for n in symbols if n.startswith("z_")}
+        for key, actual in (("reads", mapped.reads), ("writes", mapped.writes), ("calls", calls)):
+            require(len(actual) == len(effect[key]) and actual == set(effect[key]),
+                    f"{name}: C {key} differ from declaration")
+        count = translation.runtime_prefix(body)
+        slots = Temporaries(count)
+        slots.visit(body)
+        require(slots.peak == count <= 64, f"{name}: temporary count")
+        total += compare_block(body.block_items[-1], proc["body"], specs, buffers, proc["args"], reserved)
+    require(not access, f"extra effects {list(access)}")
+    require(not bodies, f"unexpected C functions {list(bodies)}")
+    if len(sys.argv)==2:
+        # Corrupt lowering without changing any source dependency. These
+        # mutations must be rejected by the expression-level checks.
+        check_storage()
+        check_erasure()
+        check_i64()
+        check_operator_pairs()
+        check_dispatch_mutations(graph["procedures"])
+        for name in ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit"):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == name)
+            if name == "localGraph":
+                body[0][2][2][2] = 1  # Reset the first name instead of the count.
+            elif name == "traceDeclare":
+                body[-1][2][4][2] = 1  # All declarations share the first kind.
+            elif name == "traceRef":
+                body[2][3][2][2] = 1  # Merge with the first binding's mode.
+            elif name == "traceCall":
+                body[1][3][0][2][0] = "!="
+            else:
+                body[-4][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
+            rejects(lambda: check_trace_storage(changed), name + ": incorrect local graph storage")
+        for name in ("symbolicCall", "importBounds", "guardedFactor"):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == name)
+            if name == "symbolicCall":
+                # Import the postcondition even if the child was exempt.
+                body[-5][4][-1][2][0] = "<="
+            else:
+                conjunction = next(s for s in body if s[1:3] == ["if", ["==", "k", ["text", "&&"]]])
+                conjunction[2][2][1] = "||"
+            rejects(lambda: check_contract_import(changed), name + ": accepted conditional evidence")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "symbolicCall")
+        scalar = next(s for s in graph_statements(body) if s[1:3] == ["var", "v"])
+        scalar[3][-1] = "base"
+        rejects(lambda: check_contract_import(changed), "symbolicCall: argument read from callee")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "compareReads")
+        current = next(s for s in graph_statements(body) if s[1:3] == ["var", "current"])
+        current[3][2][2] = "a"
+        rejects(lambda: check_contract_import(changed), "compareReads: visited left operand twice")
+        for change in ("reverse", "shift"):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == "importBounds")
+            if change == "reverse":
+                body[16][3][2:4] = ["b", "a"]
+            else:
+                body[19][3][0][3][4] = -1
+            rejects(lambda: check_contract_import(changed), "importBounds: incorrect affine " + change)
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "collectChoices")
+        arm = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "pendingArms", "amount"]])
+        arm[3] = "l"
+        rejects(lambda: check_contract_import(changed), "collectChoices: duplicated first alternative")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "reducedFormula")
+        body[2][2][2][1] = "||"
+        rejects(lambda: check_contract_import(changed), "reducedFormula: treated disjunction as conjunction")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "verify")
+        init = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "resultSides", "j"]])
+        init[3] = 1
+        rejects(lambda: check_contract_import(changed), "verify: assumed a bound without evidence")
+        for name in ("proveUnique", "symbolic"):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == name)
+            start = next(s for s in graph_statements(body) if s[1:3] == ["var", "covered"])
+            start[3] = 1
+            rejects(lambda: check_contract_import(changed), name + ": skipped first candidate")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "reuseProof")
+        decision = next(s for s in body if s[1:3] == ["var", "decision"])
+        decision[3][-2] = 0
+        rejects(lambda: check_contract_import(changed), "reuseProof: ignored dependency change")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "compareReads")
+        choice = next(s for s in graph_statements(body) if s[1] == "do" and s[2][:2] == ["call", "recordChoice"])
+        choice[2][-2] = 0
+        rejects(lambda: check_contract_import(changed), "compareReads: skipped second alternative")
+        for name, tag in (("invoke", "argumentSlot"), ("stepFlow", "elementAt")):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == name)
+            for stmt in graph_statements(body):
+                if name == "invoke" and stmt[1:3] == ["set", ["at", "env", ["call", tag, "frame", "j"]]]:
+                    stmt[2][2][-1] = 0
+                if name == "stepFlow" and stmt[1:3] == ["var", "address"] and stmt[3][:2] == ["call", tag]:
+                    stmt[3][3] = 0
+            rejects(lambda: check_frame_access(changed), f"{name}: redirected to another frame or argument")
+        changed = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in changed if p["proc"] == "stepFlow")
+        for stmt in graph_statements(body):
+            if stmt[1:3] == ["if", ["<", "address", 0]]:
+                stmt[2][0] = "<="
+                break
+        rejects(lambda: check_frame_access(changed), "rejected legal address zero")
+        check_mixed_inputs()
+        check_projection()
+        check_multiple_updates()
+        check_scopes()
+        check_array_precondition()
+        check_borrowed_calls()
+        check_slice_calls()
+        check_slice_contract()
+        check_segment_guards()
+        check_order_mutations(graph["procedures"], specs, buffers)
+        check_projection_mutations(graph["procedures"], specs, buffers)
+        # The same dependencies and writable buffers can designate a different cell.
+        procedures = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in procedures if p["proc"] == "newFn")
+        register = next(s[3] for s in body if s[1] == "var" and isinstance(s[3], list)
+                        and s[3][:2] == ["call", "registerSymbol"])
+        register[2][2] = register[-1]
+        rejects(lambda: check_symbol_writes(procedures, specs, buffers), "reverse row used as symbol key")
+        procedures = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in procedures if p["proc"] == "requireEdge")
+        marker = next(s[3] for s in body if s[1] == "var" and s[3][:2] == ["call", "recordDependency"])
+        marker[3][2] = 0
+        rejects(lambda: check_symbol_writes(procedures, specs, buffers), "mismatched edge and marker")
+        main.body.block_items[-1].expr.iftrue.value = "0"
+        rejects(lambda: entry(main), "ignored output failure")
+        func = definitions["f_sourceBase"]
+        expr = func.body.block_items[0].init
+        require(isinstance(expr, c.BinaryOp) and expr.op == "*", "sourceBase multiplication")
+        expr.op = "+"
+        rejects(lambda: translation.contracted(func, specs["sourceBase"], specs), "changed arithmetic")
+        guard = definitions["z_nextIndex"]
+        guard.body.block_items[0].cond.left.op = "<="
+        rejects(lambda: translation.boundary(guard, specs["nextIndex"]), "changed boundary")
+        func = definitions["f_nextIndex"]
+        branch = func.body.block_items[1]
+        branch.cond.op = ">"
+        rejects(lambda: translation.contracted(func, specs["nextIndex"], specs), "changed branch")
+        sample = c_parser.CParser().parse("void example(void){(t[0]=v_a,t[1]=v_b,cl_sub(t[0],t[1]));}")
+        call = sample.ext[0].body.block_items[0]
+        expected = translation.runtime(["-", "a", "b"])
+        translation.match(call, expected)
+        call.exprs[-1].args.exprs.reverse()
+        rejects(lambda: translation.match(call, expected), "reversed temporary arguments")
+        literals = c_parser.CParser().parse(
+            r'void f(void) { cl_s("\077\077/n"); cl_s("??/n"); cl_s("\x4142"); }'
+        ).ext[0].body.block_items
+        expected = translation.runtime(["text", "??/n"])
+        translation.match(literals[0], expected)
+        rejects(lambda: translation.match(literals[1], expected), "raw C trigraph")
+        rejects(lambda: translation.match(literals[2], translation.runtime(["text", "A42"])),
+                "variable-width hexadecimal escape")
+
+    print(f"Checked {len(specs)} strict core functions against standalone and embedded C, "
+          f"{len(graph['procedures'])} procedures, "
+          f"{total} statements and {len(buffers)} buffers against the C seed.")
+
+
+project = ROOT / "compiler/compiler.cl"
+graph = json.loads(subprocess.check_output([sys.argv[1], "graph", project, "--require-contracts",
+                                            ROOT / "compiler/contracts.json"]))
+effects = json.loads((ROOT / "compiler/effects.json").read_text(encoding="utf-8"))
+source_path = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "bootstrap/seed.c"
+check(source_path.read_text(encoding="utf-8"), graph, effects)
+
+
+def output_positions(spec):
+    targets = translation.update_parameters(spec)
+    return [i for i, param in enumerate(spec["inputs"]) if param[0] in targets]
+
+
+def module_ast(path, name, spec):
+    module = subprocess.check_output([sys.argv[1], "emit-module", path, name, "--strict"], text=True)
+    header = subprocess.check_output([sys.argv[1], "emit-header", path, name, "--strict"], text=True)
+    require(module.startswith(header), f"{name}: public header differs from module")
+    positions = output_positions(spec)
+    widths = [translation.view_extent(p) or 0 for p in spec["inputs"]]
+    prefix = ["v3", len(positions)] if len(positions) > 1 else ["v2" if positions else "v1"]
+    layout = "_".join(map(str, [*prefix, *positions, len(widths), *widths, name]))
+    directives = [line for line in header.splitlines() if line.startswith("#")]
+    require(directives == [
+        f"#ifdef CL_API_DEFINED_{name}", f"#ifndef CL_LAYOUT_{layout}",
+        "#error incompatible Codelang parameter layout", "#endif", "#else",
+        f"#define CL_API_DEFINED_{name}", f"#define CL_LAYOUT_{layout}",
+        f"#define cl_api_{name} cl_entry_{layout}", "#endif"
+    ], f"{name}: wrong public layout or link name")
+    if positions:
+        parallel = subprocess.check_output([sys.argv[1], "emit-parallel", path, name, "--strict"], text=True)
+        require(parallel == module, f"{name}: mutable procedure emitted as parallel dataflow")
+    return c_parser.CParser().parse("\n".join(line for line in module.splitlines() if not line.startswith("#")))
+
+
+def compare_api(unit, spec):
+    """Construct the public interface independently from parameter positions and ranges."""
+    def literal(x):
+        return "(-9223372036854775807LL - 1LL)" if int(x) == -(1 << 63) else f"{x}LL"
+
+    name = spec["fn"]
+    positions = output_positions(spec)
+    structs, parameters, checks = [], [], []
+    slots = {}
+    for i, param in enumerate(spec["inputs"]):
+        slots[param[0]] = f"v{i}"
+        width = translation.view_extent(param)
+        lo, hi = map(literal, param[1][:2])
+        if width:
+            tag = f"struct cl_arg_{name}_{i}"
+            structs.append(f"{tag} {{long long data[{width}];}};")
+            parameters.append(f"{tag} input{i}")
+            qualifier = "" if i in positions else "const "
+            checks.append(f"{qualifier}long long *v{i}=input{i}.data;")
+            checks.append(f"for(int j=0;j<{width};++j) if(v{i}[j]<{lo} || v{i}[j]>{hi}) return r;")
+        else:
+            parameters.append(f"long long v{i}")
+            checks.append(f"if(v{i}<{lo} || v{i}>{hi}) return r;")
+    result = f"struct cl_result_{name}"
+    fields = {i: "updated" if len(positions) == 1 else f"updated{i}" for i in positions}
+    members = "".join(f"struct cl_arg_{name}_{i} {field};" for i, field in fields.items())
+    structs.append(f"{result} {{int status; long long value; {members}}};")
+    signature = f"{result} cl_api_{name}({', '.join(parameters) or 'void'})"
+    init = f"{result} r = " + "{1,0" + ",{{0}}" * len(fields) + "};"
+    guard = "r.status=2; if(!predicate) return r;" if spec["requires"] is not None else ""
+    call = f"r.value=f_{name}({','.join(slots.values())});"
+    copies = "".join(f"r.{field}=input{i};" for i, field in fields.items())
+    expected = c_parser.CParser().parse("".join(structs) + signature + ";" + signature + "{"
+        + init + "".join(checks) + guard + call + copies + "r.status=0;return r;}").ext
+    actual = [node for node in unit.ext if not isinstance(node, c.FuncDef) or node.decl.name == "cl_api_" + name]
+    require(len(actual) == len(expected) and isinstance(actual[-1], c.FuncDef), f"{name}: wrong API declarations")
+    if guard:
+        index = len(checks) + 2
+        body = actual[-1].body.block_items or []
+        require(len(body) > index and isinstance(body[index], c.If), f"{name}: missing precondition")
+        translation.match(body[index].cond, ("!", translation.pure(spec["requires"], slots, translation.width(spec))))
+        expected[-1].body.block_items[index].cond = body[index].cond
+    require(list(map(structure, actual)) == list(map(structure, expected)), f"{name}: wrong public ABI or result")
+
+
+def compare_output(path, spec):
+    name = spec["fn"]
+    text = subprocess.check_output([sys.argv[1], "emit-c", path, name, "--strict"], text=True)
+    main = c_parser.CParser().parse(text[text.index("int main("):]).ext[0].body.block_items
+    args = ",".join(f"v{i}" for i in range(len(spec["inputs"])))
+    copies = "".join(
+        f'for(int j=0;j<{spec["inputs"][i][2][0]};++j) if(printf(" %lld",v{i}[j])<0) return 2;'
+        for i in output_positions(spec))
+    tail = c_parser.CParser().parse(f"""
+        int main(void) {{
+            long long result=f_{name}({args});
+            if(printf("%lld",result)<0) return 2;
+            {copies}
+            return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;
+        }}
+    """).ext[0].body.block_items
+    require(list(map(structure, main[-len(tail):])) == list(map(structure, tail))
+            and not any(refs(node) & {"f_" + name, "printf", "putchar"} for node in main[:-len(tail)]),
+            f"{name}: wrong update output order or repeated call")
+
+
+def check_module(path, name, unit=None):
+    graph = json.loads(subprocess.check_output([sys.argv[1], "graph", path, "--strict"]))
+    effects = json.loads(subprocess.check_output([sys.argv[1], "effects", path, "--strict"]))
+    specs, access = tables(graph, effects)
+    require(access.keys() == specs.keys(), "module effects do not match graph")
+    if unit is None:
+        unit = module_ast(path, name, specs[name])
+    compare_api(unit, specs[name])
+    if "updates" in specs[name]:
+        compare_output(path, specs[name])
+    functions = [n for n in unit.ext if isinstance(n, c.FuncDef)]
+    defs = {n.decl.name: n for n in functions}
+    needed, pending = set(), [name]
+    while pending:
+        key = pending.pop()
+        if key not in needed:
+            needed.add(key)
+            pending.extend(access[key]["calls"])
+    require(len(defs) == len(functions) and set(defs) == {"cl_api_" + name} | {"f_" + k for k in needed},
+            f"{name}: missing or extra module definition")
+    peaks = {}
+    for symbol, fn in defs.items():
+        if symbol.startswith("f_"):
+            key = symbol[2:]
+            compare_checked(fn, specs[key], specs, access[key], peaks)
+    return defs, specs
+
+
+# The logical length has no executable C load at declaration. It must still
+# be visible in the graph and determine the reserved storage in C.
+defs, specs = check_module(ROOT / "examples/length.cl", "readBack")
+read_back = specs["readBack"]
+read_back["body"][0][0] = []
+rejects(lambda: translation.contracted(defs["f_readBack"], read_back, specs), "missing length dependency")
+read_back["body"][0][0] = ["n"]
+defs["f_readBack"].body.block_items[0].type.dim.value = "63"
+rejects(lambda: translation.contracted(defs["f_readBack"], read_back, specs), "short variable-length storage")
+check_module(ROOT / "examples/count.cl", "store")
+check_module(ROOT / "examples/inventory.cl", "twoOrders")
+
+
+# Read-only arrays and nested forwarding in the freestanding module.
+defs, specs = check_module(ROOT / "examples/views.cl", "localPick")
+node = specs["pick"]["nodes"][0]
+node["depends"].remove("index")
+rejects(lambda: translation.contracted(defs["f_pick"], specs["pick"], specs), "missing index dependency")
+node["depends"].append("index")
+relay = specs["relay"]
+rejects(lambda: translation.contracted(defs["f_relay"], dict(relay, uses=[]), specs),
+        "omitted child intent")
+local = defs["f_localPick"]
+local.body.block_items[0].storage = ["static"]
+rejects(lambda: translation.contracted(local, specs["localPick"], specs), "persistent local array")
+param = defs["f_pick"].decl.type.args.params[0]
+param.type.type.quals = []
+try:
+    translation.contracted(defs["f_pick"], specs["pick"])
+except ValueError as exc:
+    require("read-only input" in str(exc), "unexpected view validation failure")
+else:
+    raise ValueError("accepted writable view parameter")
+
+# The same update is forwarded first at slot 0, then at slot 1. Check all
+# three definitions and the public by-value boundary of the final callee.
+updates = ROOT / "examples/updates.cl"
+defs, specs = check_module(updates, "localUpdate")
+for name in ("replace", "forward"):
+    require(specs[name].get("updates") == ["data", "position", "value"], f"{name}: wrong update")
+bad_update = dict(specs["replace"], updates=["position", "position", "value"])
+rejects(lambda: translation.contracted(defs["f_replace"], bad_update), "scalar update target")
+
+# Verify the zeroed failure result, all guards and the order of the call
+# and copy. Copying before the call would silently return the old array.
+expected = c_parser.CParser().parse("""
+    struct cl_arg_replace_1 { long long data[4]; };
+    struct cl_result_replace { int status; long long value; struct cl_arg_replace_1 updated; };
+    struct cl_result_replace cl_api_replace(long long v0, struct cl_arg_replace_1 input1, long long v2) {
+        struct cl_result_replace r = {1, 0, {{0}}};
+        if (v0 < 0LL || v0 > 3LL) return r;
+        long long *v1 = input1.data;
+        for (int j=0; j<4; ++j)
+            if (v1[j] < 0LL || v1[j] > 100LL) return r;
+        if (v2 < 0LL || v2 > 100LL) return r;
+        r.value = f_replace(v0, v1, v2);
+        r.updated = input1;
+        r.status = 0;
+        return r;
+    }
+""").ext
+module = module_ast(updates, "replace", specs["replace"])
+check_module(updates, "replace", module)
+public = module.ext
+require([structure(node) for node in (public[0], public[1], public[-1])] ==
+        [structure(node) for node in expected], "wrong array update ABI or result")
+
+# The source order of updates is observable in the graph. Output order
+# instead follows the declaration, with a single copy per writable array.
+exchange = ROOT / "examples/exchange.cl"
+_, swaps = check_module(exchange, "exchange")
+require(swaps["exchange"]["updates"] == [
+    ["data", "i", ["at", "data", "j"]], ["data", "j", ["at", "data", "i"]]
+], "same-array exchange graph")
+across = swaps["exchangeAcross"]
+require(across["updates"] == [
+    ["right", "other", ["at", "left", "pos"]], ["left", "pos", ["at", "right", "other"]]
+], "cross-array exchange graph")
+module = module_ast(exchange, "exchangeAcross", across)
+check_module(exchange, "exchangeAcross", module)
+body = module.ext[-1].body.block_items
+body[-4].rvalue.name = "input2"
+rejects(lambda: compare_api(module, across), "wrong array returned in updated0")
+body[-4].rvalue.name = "input0"
+body[0].init.exprs[-1].exprs[0].exprs[0].value = "1"
+rejects(lambda: compare_api(module, across), "nonzero second array on failure")
+
+# Both the verified dataflow and procedure backends pass a window of a
+# larger argument. The graph must preserve its base, offset and length.
+slices = ROOT / "examples/slices.cl"
+for name, child in (("sumAt", "pairSum"), ("swapAt", "swapPair")):
+    _, specs = check_module(slices, name)
+    outer = specs[name]
+    expr = outer["nodes"][-1]["expr"] if "nodes" in outer else outer["body"][-1][-1]
+    require(expr == ["call", child, ["slice", "data", "start", 2]], f"{name}: wrong slice graph")
+
+# The public boundary checks non-overlap. The verified call itself
+# requires no dynamic check or temporary copy of the two windows.
+_, segments = check_module(ROOT / "examples/segments.cl", "movePair")
+move = segments["movePair"]
+require(move["requires"] == ["||", ["<=", ["+", "to", 2], "from"], ["<=", ["+", "from", 2], "to"]],
+        "movePair: wrong disjointness contract")
+require(move["body"][-1][-1] == ["call", "copyPair", ["slice", "data", "to", 2], ["slice", "data", "from", 2]],
+        "movePair: wrong window projection")
+
+# The seed exercises these through a raw boundary. Check their by-value
+# public interface independently whenever the core adds another writer.
+for contract in graph["functions"]:
+    if len(translation.update_parameters(contract)) > 1:
+        check_module(ROOT / "compiler/core.cl", contract["fn"])

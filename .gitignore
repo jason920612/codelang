@@ -1,0 +1,10 @@
+/build*/
+*.exe
+*.obj
+*.o
+*.clcache
+*.clcache.tmp
+*.clpack
+__pycache__/
+*.py[cod]
+

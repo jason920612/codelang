@@ -1,0 +1,300 @@
+// Before a proof can certify an implementation, its entry domain must
+// contain at least one actual input. A reference to an array consumes no
+// coordinate. Each fresh cell read by the guard may introduce one.
+// Negative sources encode scalar parameters. Positive sources are reads.
+buffer collecting[1];
+buffer axisRow[16];
+buffer axisSource[16];
+buffer axisKey[16];
+buffer axisBase[16];
+buffer axisCeil[16];
+buffer axisSample[16];
+buffer chosenCell[1024];
+
+// The width is the original row's own coefficient. That row is live
+// through entryWitness, so no second table can disagree with it.
+
+// Evaluate just the guard with concrete arguments, using the interpreter's
+// operand order and integer semantics. No path facts or symbolic reads are
+// consulted. All reads of the same concrete address use the first value,
+// including when two symbolic indices turn out to coincide.
+unverified proc sampleCell(e) uses [argumentSlot,claimCell,target,slot,env,viewAddress,extent,evalValue,child,chosenCell,axes,axisSource,axisSample,varLo,varHi] {
+    [target,e] var d = target[e];
+    [evalValue,child,e] var index = evalValue[child[e*8]];
+    [index,extent,d] if (index<0 || index>=extent[d]) { [] return 0; }
+    [viewAddress,env,argumentSlot,slot,e,extent,d,index] var address = viewAddress(env[argumentSlot(64,slot[e])],extent[d],index);
+    [address] if (address<0 || address>=1024) { [] return 0; }
+    [claimCell,chosenCell,address,e] var earlier = claimCell(chosenCell,address,e);
+    [earlier,e] if (earlier!=e) {
+        [evalValue,e,earlier] evalValue[e] = evalValue[earlier];
+        [] return 1;
+    }
+    [] var j = 0;
+    [j,axes,axisSource,e] while (j<axes[0] && axisSource[j]!=e) { [j] j = j+1; }
+    [j,axes,axisSample,varLo,d] var value = j<axes[0] ? axisSample[j] : varLo[d];
+    [value,varLo,d,varHi] if (value<varLo[d] || value>varHi[d]) { [] return 0; }
+    [evalValue,e,value] evalValue[e] = value;
+    [] return 1;
+}
+// A trial can follow a short-circuit arm not yet checked symbolically.
+// Return success separately from the computed value. Discard an invalid
+// trial and let the symbolic pass diagnose the offending source expression.
+unverified proc evaluateGuard(e) uses [steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+    [steps] steps[0] = steps[0]+1;
+    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [op,e] var k = op[e];
+    [k] if (k=="call" || k=="text") { [error] error("contract"); }
+    [] var resumeAt = 0;
+    [] var more = 1;
+    [more] while (more) {
+        [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;
+        [k,firstTrue] var stop = (k=="&&" && !firstTrue) || (k=="||" && firstTrue);
+        [nextOperand,count,e,resumeAt,k,firstTrue,stop] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,stop);
+        [pos] if (pos<0) { [] more = 0; }
+        else {
+            [evaluateGuard,child,e,pos] if (!evaluateGuard(child[e*8+pos])) { [] return 0; }
+            [pos] resumeAt = pos+1;
+        }
+    }
+    [k] if (k=="at") { [sampleCell,e] return sampleCell(e); }
+    [k,subtractionFits,evalValue,child,e] if (k=="neg" && !subtractionFits(0,evalValue[child[e*8]])) { [] return 0; }
+    [k] if (k=="+" || k=="-" || k=="*" || k=="/" || k=="%") {
+        [evalValue,child,e] var x = evalValue[child[e*8]];
+        [evalValue,child,e] var y = evalValue[child[e*8+1]];
+        [k,additionFits,subtractionFits,productFits,divisionSafety,x,y,activeWidth] if (
+            k=="+" && !additionFits(x,y) || k=="-" && !subtractionFits(x,y) ||
+            k=="*" && !productFits(x,y) || (k=="/" || k=="%") && divisionSafety(x,x,y,y,0,activeWidth[0])<0) {
+            [] return 0;
+        }
+    }
+    [applyValue,e] var value = applyValue(e,64);
+    [activeWidth,value] if (!activeWidth[0] && (value< -2147483648 || value>2147483647)) { [] return 0; }
+    [evalValue,e,value] evalValue[e] = value;
+    [] return 1;
+}
+unverified proc confirmEntry(n,s,useUpper) uses [argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+    [] var j = 0;
+    [] var base = 0;
+    [j,inputs,s] while (j<inputs[s]) {
+        [extent,s,j] var width = extent[8192+s*8+j];
+        [width] if (width) {
+            [env,argumentSlot,j,base] env[argumentSlot(64,j)] = base;
+            [base,reserveCells,width] base = reserveCells(base,width);
+            [base] if (base<0) { [] return 0; }
+        } else { [env,argumentSlot,j,low] env[argumentSlot(64,j)] = low[j]; }
+        [j] j = j+1;
+    }
+    [base] while (base) {
+        [base] base = base-1;
+        [chosenCell,base] chosenCell[base] = 0;
+    }
+    [] j = 0;
+    [j,n] while (j<n) {
+        [axisSample,j,useUpper,axisCeil,axisBase,axisOffset] axisSample[j] = (useUpper ? axisCeil[j] : axisBase[j])+axisOffset[j];
+        [axisSource,j] var param = -1-axisSource[j];
+        [param] if (param>=0) {
+            [axisSample,j,low,param,high] if (axisSample[j]<low[param] || axisSample[j]>high[param]) { [] return 0; }
+            [env,argumentSlot,param,axisSample,j] env[argumentSlot(64,param)] = axisSample[j];
+        }
+        [j] j = j+1;
+    }
+    [evaluateGuard,pre,s,evalValue] return evaluateGuard(pre[s]) && evalValue[pre[s]];
+}
+
+// Solve affine entry conditions for one integer witness. Start at the
+// lower corner and move only far enough along each axis to satisfy a
+// required sign. A second pass checks every premise simultaneously.
+// A failed construction proves nothing about emptiness.
+buffer axisOffset[16];
+buffer axisMin[16];
+buffer axisMax[16];
+unverified proc entryValue(i,n) uses [origin,axisRow,delta,axisOffset] {
+    [origin,i] var value = origin[i];
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
+        [width] if (width) {
+            [delta,i,j] var span = delta[i*16+j];
+            [value,span,width,axisOffset,j] value = value+(span/width)*axisOffset[j];
+        }
+        [j] j = j+1;
+    }
+    [value] return value;
+}
+// Adding or subtracting two exact premises may eliminate every free
+// coordinate except one. Use integral solutions only as candidates. The
+// final sign check still has to establish all original entry conditions.
+unverified proc pinCoordinate(a,b,k,n) uses [steps,error,origin,delta,axisMin,axisMax,axisRow,axisOffset] {
+    [steps,n] steps[0] = steps[0]+n+1;
+    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [origin,a,k,b] var value = origin[a]+k*origin[b];
+    [] var freeAxis = -1;
+    [] var coeff = 0;
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [delta,a,j,k,b] var span = delta[a*16+j]+k*delta[b*16+j];
+        [span] if (span) {
+            [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
+            [width,span] if (!width || span%width) { [] return 0; }
+            [axisMin,j,axisMax] if (axisMin[j]==axisMax[j]) {
+                [value,span,width,axisMin,j] value = value+(span/width)*axisMin[j];
+            } else {
+                [freeAxis] if (freeAxis>=0) { [] return 0; }
+                [j] freeAxis = j;
+                [span,width] coeff = span/width;
+            }
+        }
+        [j] j = j+1;
+    }
+    [coeff,value] if (!coeff || value%coeff) { [] return 0; }
+    [value,coeff] var chosen = -value/coeff;
+    [chosen,axisMin,freeAxis,axisMax] if (chosen<axisMin[freeAxis] || chosen>axisMax[freeAxis]) { [] return 0; }
+    [axisMin,freeAxis,chosen] axisMin[freeAxis] = chosen;
+    [axisMax,freeAxis,chosen] axisMax[freeAxis] = chosen;
+    [axisOffset,freeAxis,chosen] axisOffset[freeAxis] = chosen;
+    [] return 0;
+}
+// Distinct candidate values of one array cannot occupy the same cell.
+// Along one free affine coordinate, two different index slopes coincide
+// at most once. With 16 coordinates there are at most 120 excluded points.
+// Project these points once per coordinate. Never enumerate the input range.
+// This only proposes another witness, never a premise for the body.
+buffer excluded[121];
+buffer projected[16];
+unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
+    [] var changed = 0;
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
+        // Changing a coordinate in an established equality on its own
+        // would break that equality. Prefer an independent index.
+        [facts] var linked = facts[0];
+        [linked] while (linked) {
+            [affineFact,choiceKind,linked,direction,delta,j] if (affineFact(choiceKind[linked]) && !direction[linked] && delta[linked*16+j]) { [] width = 0; }
+            [linked] linked = linked-1;
+        }
+        [width,axisMin,j,axisMax] if (width && axisMin[j]<axisMax[j]) {
+            [steps,n] steps[0] = steps[0]+n*(n+n+1)+121;
+            [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+            [] var a = 0;
+            [a,n] while (a<n) {
+                [axisKey,a] var indexRow = axisKey[a];
+                [indexRow,opaque] if (indexRow && !opaque[indexRow]) {
+                    [projected,a,entryValue,indexRow,n] projected[a] = entryValue(indexRow,n);
+                }
+                [a] a = a+1;
+            }
+            [] a = 0;
+            [a] while (a<=120) { [excluded,a] excluded[a] = 0; [a] a = a+1; }
+            [] var collision = 0;
+            [] a = 0;
+            [a,n] while (a<n) {
+                [axisKey,a] var x = axisKey[a];
+                [a] var b = a+1;
+                [x,opaque,b,n] while (x && !opaque[x] && b<n) {
+                    [axisKey,b] var y = axisKey[b];
+                    [y,opaque,axisSample,a,b,target,axisSource] if (y && !opaque[y] && axisSample[a]!=axisSample[b] &&
+                        target[axisSource[a]]==target[axisSource[b]]) {
+                        [delta,x,j,y] var span = delta[x*16+j]-delta[y*16+j];
+                        [span,width] if (span && span%width==0) {
+                            [span,width] var slope = span/width;
+                            [projected,a,b] var gap = projected[a]-projected[b];
+                            [gap] if (!gap) { [] collision = 1; }
+                            [gap,slope] if (gap%slope==0) {
+                                [axisOffset,j,gap,slope,axisMin] var forbidden = axisOffset[j]-gap/slope-axisMin[j];
+                                [forbidden] if (forbidden>=0 && forbidden<=120) { [excluded,forbidden] excluded[forbidden] = 1; }
+                            }
+                        }
+                    }
+                    [b] b = b+1;
+                }
+                [a] a = a+1;
+            }
+            [collision] if (collision) {
+                [] var skip = 0;
+                [skip,excluded] while (skip<=120 && excluded[skip]) { [skip] skip = skip+1; }
+                [axisMin,j,skip,axisMax] if (axisMin[j]+skip<=axisMax[j]) {
+                    [axisOffset,j,axisMin,skip] axisOffset[j] = axisMin[j]+skip;
+                    [] changed = 1;
+                }
+            }
+        }
+        [j] j = j+1;
+    }
+    [changed] return changed;
+}
+unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinCoordinate,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+    [] var j = 0;
+    [] var hasWideAxis = 0;
+    // Hold tight bounds fixed while satisfying later equalities.
+    [j,n] while (j<n) {
+        [axisRow,j] var original = axisRow[j];
+        [refine,clone,original,intentLine,s] var bound = refine(clone(original),intentLine[s]);
+        [lo,bound,hi] if (lo[bound]>hi[bound]) { [] return 0; }
+        [delta,axisRow,j] if (delta[axisRow[j]*16+j]) {
+            [origin,original] var start = origin[original];
+            [axisBase,j,start] axisBase[j] = start;
+            [axisCeil,j,start] axisCeil[j] = start;
+            [axisMin,j,lo,bound,start] axisMin[j] = lo[bound]-start;
+            [axisMax,j,hi,bound,start] axisMax[j] = hi[bound]-start;
+        } else {
+            [axisBase,j,lo,bound] axisBase[j] = lo[bound];
+            [axisCeil,j,hi,bound] axisCeil[j] = hi[bound];
+            [lo,bound,hi] if (lo[bound]!=hi[bound]) { [] hasWideAxis = 1; }
+            [axisMin,j] axisMin[j] = 0;
+            [axisMax,j] axisMax[j] = 0;
+        }
+        [axisOffset,j,axisMin] axisOffset[j] = axisMin[j];
+        [j] j = j+1;
+    }
+    [] var a = 1;
+    [a,facts] while (a<=facts[0]) {
+        [affineFact,choiceKind,a,direction] if (affineFact(choiceKind[a]) && !direction[a]) {
+            [a] var b = a+1;
+            [b,facts] while (b<=facts[0]) {
+                [affineFact,choiceKind,b,direction] if (affineFact(choiceKind[b]) && !direction[b]) {
+                    [pinCoordinate,a,b,n] pinCoordinate(a,b,1,n);
+                    [pinCoordinate,a,b,n] pinCoordinate(a,b,-1,n);
+                }
+                [b] b = b+1;
+            }
+        }
+        [a] a = a+1;
+    }
+    [steps,facts,n] steps[0] = steps[0]+facts[0]*(4*n+1);
+    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+    [] var i = 1;
+    [i,facts] while (i<=facts[0]) {
+        [affineFact,choiceKind,i] if (affineFact(choiceKind[i])) {
+            [] j = 0;
+            [j,n] while (j<n) {
+                [delta,axisRow,j] var rangeSize = delta[axisRow[j]*16+j];
+                [rangeSize,delta,i,j] if (rangeSize && delta[i*16+j]%rangeSize) { [] return 0; }
+                [j] j = j+1;
+            }
+            [entryValue,i,n] var v = entryValue(i,n);
+            [direction,i] var side = direction[i];
+            [] j = 0;
+            [j,n,sign,v,side] while (j<n && sign(v)!=side) {
+                [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
+                [delta,i,j] var span = delta[i*16+j];
+                [width,span] if (width && span) {
+                    [span,width] var slope = span/width;
+                    [axisOffset,j] var prior = axisOffset[j];
+                    // Leave an integral residual for the next axis on equality.
+                    [abs,side,v,slope] var move = (abs(side-v)+(side ? abs(slope)-1 : 0))/abs(slope);
+                    [sign,side,v,slope] if (sign(side-v)!=sign(slope)) { [move] move = -move; }
+                    [moveCoordinate,axisOffset,j,axisMin,axisMax,move] var moved = moveCoordinate(axisOffset,j,axisMin[j],axisMax[j],move);
+                    [v,moved,prior,slope] v = v+(moved-prior)*slope;
+                }
+                [j] j = j+1;
+            }
+        }
+        [i] i = i+1;
+    }
+    // A decreasing threshold such as MAX/b can bind at the opposite
+    // corner. Keep all solved affine coordinates fixed in both checks.
+    [confirmEntry,n,s,hasWideAxis] if (confirmEntry(n,s,0) || (hasWideAxis && confirmEntry(n,s,1))) { [] return 1; }
+    [readCount,separateIndices,n] if (readCount[0]<2 || !separateIndices(n)) { [] return 0; }
+    [confirmEntry,n,s,hasWideAxis] return confirmEntry(n,s,0) || (hasWideAxis && confirmEntry(n,s,1));
+}

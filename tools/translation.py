@@ -1,0 +1,743 @@
+"""Structural translation validation for Codelang expressions.
+
+Interpret the emitted C AST and the checked graph as small expression trees.
+The graph describes values, not C slots. For the runtime dialect, reconstruct
+the sequencing, temporary slots and checked operators independently. No C
+code is executed by this checker.
+"""
+from collections import Counter
+import re
+from typing import NamedTuple
+
+from pycparser import c_ast as c
+
+JSON_MAX = (1 << 53) - 1
+I64_MAX = (1 << 63) - 1
+
+
+def expect(ok, node, reason):
+    if not ok:
+        raise ValueError(f"{getattr(node, 'coord', None)}: {reason}")
+
+
+def args(node):
+    return node.args.exprs if node.args else []
+
+
+def tree(n):
+    if isinstance(n, c.ID):
+        return n.name
+    if isinstance(n, c.Constant):
+        if n.type == "string":
+            # C11 can replace trigraphs before tokenization and consumes all
+            # following hex digits in a hexadecimal escape. Accept only the
+            # emitter's printable bytes and fixed-width octal escapes.
+            expect(re.fullmatch(r'"(?:(?=[ -~])[^"?\\]|\\[0-3][0-7]{2})*"', n.value),
+                   n, "unexpected C string encoding")
+            encoded = n.value[1:-1].encode("ascii")
+            return ("bytes", re.sub(rb"\\([0-3][0-7]{2})",
+                                    lambda m: bytes([int(m[1], 8)]), encoded))
+        token = re.fullmatch(r"(0|[1-9][0-9]{0,18})(LL)?", n.value)
+        expect(token and int(token[1]) <= I64_MAX, n, "unexpected C literal")
+        return ("number", n.value)
+    if isinstance(n, c.FuncCall):
+        return ("call", tree(n.name), *map(tree, args(n)))
+    if isinstance(n, c.ArrayRef):
+        return ("at", tree(n.name), tree(n.subscript))
+    if isinstance(n, c.BinaryOp):
+        return (n.op, tree(n.left), tree(n.right))
+    if isinstance(n, c.UnaryOp):
+        return (n.op, tree(n.expr))
+    if isinstance(n, c.Assignment):
+        return (n.op, tree(n.lvalue), tree(n.rvalue))
+    if isinstance(n, c.TernaryOp):
+        return ("?:", tree(n.cond), tree(n.iftrue), tree(n.iffalse))
+    if isinstance(n, c.ExprList):
+        return ("sequence", *map(tree, n.exprs))
+    raise ValueError(f"{n.coord}: unsupported C expression {type(n).__name__}")
+
+
+def identifier(x):
+    return isinstance(x, str) and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", x) is not None
+
+
+def width(contract):
+    if "arithmetic" not in contract:
+        return 32
+    if contract["arithmetic"] != "i64":
+        raise ValueError("unknown arithmetic width")
+    return 64
+
+
+def number(x, bits=64):
+    """Decode the graph's exact decimal spelling before comparing C tokens."""
+    if isinstance(x, str):
+        if not re.fullmatch(r"-?[1-9][0-9]{15,18}", x) or abs(int(x)) <= JSON_MAX:
+            raise ValueError("invalid quoted integer")
+        x = int(x)
+    elif type(x) is not int or abs(x) > JSON_MAX:
+        raise ValueError("invalid JSON integer")
+    if not -(1 << (bits - 1)) <= x < (1 << (bits - 1)):
+        raise ValueError(f"integer outside i{bits}")
+    if x == -I64_MAX - 1:
+        return ("-", ("-", ("number", str(I64_MAX) + "LL")), ("number", "1LL"))
+    n = ("number", str(abs(x)) + "LL")
+    return ("-", n) if x < 0 else n
+
+
+def temp(j):
+    return ("at", "t", ("number", str(j)))
+
+
+ARITHMETIC = {"+": "cl_add", "-": "cl_sub", "*": "cl_mul", "/": "cl_div", "%": "cl_mod"}
+BINARY = {*ARITHMETIC, "==", "!=", "<", ">", "<=", ">=", "&&", "||"}
+
+
+def operation(expr, raw=False):
+    """Check the CL grammar before matching a potentially equally malformed C tree."""
+    if not expr or not isinstance(expr[0], str):
+        raise ValueError("missing operator")
+    op, *args = expr
+    if op == "call":
+        valid = 1 <= len(args) <= 9 and identifier(args[0])
+    elif op == "at":
+        valid = len(args) == 2 and identifier(args[0])
+    elif raw and op == "text":
+        valid = len(args) == 1 and isinstance(args[0], str)
+    else:
+        valid = ((op in ("!", "-") and len(args) == 1) or
+                 (op in BINARY and len(args) == 2) or (op == "?:" and len(args) == 3))
+    if not valid:
+        raise ValueError(f"invalid operator or operand count: {op!r}, {len(args)}")
+    return op, args
+
+
+def pure(expr, slots, bits=64):
+    if not isinstance(expr, list):
+        return slots[expr] if identifier(expr) else number(expr, bits)
+    op, children = operation(expr)
+    if op == "call":
+        def argument(arg):
+            if isinstance(arg, list) and arg[:1] == ["slice"]:
+                name, offset = array_argument(arg)
+                return ("+", slots[name], pure(offset, slots, bits))
+            return pure(arg, slots, bits)
+        return ("call", "f_" + children[0], *map(argument, children[1:]))
+    return (op, *(pure(arg, slots, bits) for arg in children))
+
+
+def view_extent(param):
+    if len(param) == 2:
+        return None
+    layout = param[2] if len(param) == 3 else None
+    if (not isinstance(layout, list) or not layout or type(layout[0]) is not int
+            or not 1 <= layout[0] <= 1024):
+        raise ValueError("invalid fixed input extent")
+    return layout[0]
+
+
+def array_argument(arg, extent=None):
+    """Return the borrowed base and optional offset, never a new alias identity."""
+    if identifier(arg):
+        return arg, None
+    if (not isinstance(arg, list) or len(arg) != 4 or arg[0] != "slice"
+            or not identifier(arg[1]) or arg[2] is None or type(arg[3]) is not int
+            or not 1 <= arg[3] <= 1024 or (extent is not None and arg[3] != extent)):
+        raise ValueError(f"invalid array or slice argument {arg!r}")
+    return arg[1], arg[2]
+
+
+def slice_limit(buffer, extent):
+    """One beyond the last valid starting index, computed from the actual array."""
+    capacity = ("/", ("sizeof", buffer), ("sizeof", ("at", buffer, ("number", "0"))))
+    return ("+", ("-", capacity, ("number", str(extent))), ("number", "1"))
+
+
+class Borrow(NamedTuple):
+    name: str
+    offset: object  # None for a whole array, otherwise a graph expression
+    extent: int
+    capacity: int
+    writable: bool
+
+    def in_bounds_literal(self):
+        return type(self.offset) is int and 0 <= self.offset <= self.capacity - self.extent
+
+
+def alias_pairs(views):
+    """Enumerate conflicting borrows by argument position, including adjacent windows."""
+    pairs = []
+    for j, right in views.items():
+        for i, left in views.items():
+            if i >= j or left.name != right.name or not (left.writable or right.writable):
+                continue
+            if left.offset is None or right.offset is None:
+                raise ValueError("aliased whole-array update argument")
+            if (left.in_bounds_literal() and right.in_bounds_literal() and left.offset < right.offset + right.extent
+                    and right.offset < left.offset + left.extent):
+                raise ValueError("overlapping slice update arguments")
+            # Dynamic disjointness is proved by the verified front end.
+            # Raw calls guard all pairs, even visibly disjoint literals.
+            pairs.append((i, j))
+    return pairs
+
+
+def alias_guard(left, left_width, right, right_width):
+    before = ("<=", ("+", left, ("number", str(left_width))), right)
+    after = ("<=", ("+", right, ("number", str(right_width))), left)
+    return ("?:", ("||", before, after), ("number", "0"), ("call", "cl_stop", ("bytes", b"update-alias")))
+
+
+def borrowed_arguments(contract, arguments, buffers):
+    """Recover the backing buffer and extent of each raw array argument."""
+    if contract is None:
+        return {}
+    if len(arguments) != len(contract["inputs"]):
+        raise ValueError("wrong number of boundary arguments")
+    updates = update_parameters(contract)
+    borrowed = {}
+    for i, param in enumerate(contract["inputs"]):
+        extent = view_extent(param)
+        if extent is not None:
+            name, offset = array_argument(arguments[i], extent)
+            capacity = buffers.get(name, 0) if buffers else 0
+            if capacity < extent or (offset is None and capacity != extent):
+                raise ValueError(f"expected a buffer of length {extent} for {param[0]}")
+            borrowed[i] = Borrow(name, offset, extent, capacity, param[0] in updates)
+    return borrowed
+
+
+def runtime(expr, base=0, contracts=None, buffers=None):
+    if not isinstance(expr, list):
+        if identifier(expr) and buffers is not None and expr in buffers:
+            raise ValueError("buffer used as a scalar")
+        return "v_" + expr if identifier(expr) else number(expr)
+
+    def operand(value, offset=base):
+        return runtime(value, offset, contracts, buffers)
+
+    op, children = operation(expr, raw=True)
+    if op == "text":
+        return ("call", "cl_s", ("bytes", children[0].encode("utf-8")))
+    if op == "at":
+        return ("call", "AT", "b_" + children[0], operand(children[1]))
+    if op in ("!", "&&", "||", "?:"):
+        return (op, *(operand(arg) for arg in children))
+    if op == "-" and len(children) == 1:
+        return ("call", "cl_sub", ("number", "0"), operand(children[0]))
+    borrowed = {}
+    if op == "call":
+        name, *children = children
+        borrowed = borrowed_arguments(contracts.get(name) if contracts else None, children, buffers)
+        target = ("call", "z_" + name)
+    elif op in ARITHMETIC:
+        target = ("call", ARITHMETIC[op])
+    else:
+        target = (op,)
+    values, saved = [], []
+    for i, child in enumerate(children):
+        slot = base + len(saved)
+        if i in borrowed:
+            view = borrowed[i]
+            buffer = "b_" + view.name
+            if view.offset is not None:
+                guard = ("call", "cl_index", operand(view.offset, slot), slice_limit(buffer, view.extent))
+                saved.append(("=", temp(slot), guard))
+                values.append(("+", buffer, temp(slot)))
+            else:
+                values.append(buffer)
+        else:
+            values.append(temp(slot))
+            saved.append(("=", temp(slot), operand(child, slot)))
+    for i, j in alias_pairs(borrowed):
+        saved.append(alias_guard(values[i][2], borrowed[i].extent, values[j][2], borrowed[j].extent))
+    final = (*target, *values)
+    return ("sequence", *saved, final) if saved else final
+
+
+def match(node, expected):
+    actual = tree(node)
+    expect(actual == expected, node, f"translation mismatch: expected {expected!r}, got {actual!r}")
+
+
+def runtime_statement(item, action, operands, store=None, contracts=None, buffers=None):
+    def value(expr, base=0):
+        return runtime(expr, base, contracts, buffers)
+
+    if action == "var":
+        declaration(item, initialized=True)
+        integer_type(item.type, "V")
+        match(item.init, value(operands[1]))
+    elif action == "set":
+        dest, rhs = operands
+        if isinstance(dest, list):
+            expect(len(dest) == 3 and dest[0] == "at" and identifier(dest[1]), item, "invalid buffer store")
+            buffer = "b_" + dest[1]
+            match(item, ("=", temp(0), ("call", "CL_INDEX", buffer, value(dest[2]))))
+            match(store, ("=", ("at", buffer, temp(0)), value(rhs, 1)))
+        else:
+            match(item, ("=", value(dest), value(rhs)))
+    elif action in ("if", "while"):
+        match(item.cond, value(operands[0]))
+    elif action == "return":
+        match(item.expr, ("call", "cl_leave", value(operands[0])))
+    elif action == "do":
+        match(item, value(operands[0]))
+    else:
+        raise ValueError(f"unknown statement {action}")
+
+
+def declaration(node, *, static=False, readonly=False, initialized=False):
+    """Storage duration and initial state are part of the program semantics."""
+    expect(isinstance(node, c.Decl) and not node.funcspec and not node.align
+           and node.bitsize is None, node, "unexpected declaration")
+    expect(node.storage == (["static"] if static else []), node, "storage class")
+    expect(node.quals == (["const"] if readonly else []), node, "declaration qualifiers")
+    expect((node.init is not None) == initialized, node, "initialization")
+
+
+def integer_type(t, spelling, *, readonly=False):
+    expect(isinstance(t, c.TypeDecl) and isinstance(t.type, c.IdentifierType)
+           and not t.align and t.type.names == spelling.split(), t, "integer representation")
+    expect(t.quals == (["const"] if readonly else []), t,
+           "read-only input" if readonly else "integer qualifiers")
+
+
+def array_length(t, spelling, *, readonly=False):
+    expect(isinstance(t, c.ArrayDecl) and not t.dim_quals and isinstance(t.dim, c.Constant)
+           and t.dim.type == "int" and re.fullmatch("[1-9][0-9]*", t.dim.value),
+           t, "fixed decimal array extent")
+    integer_type(t.type, spelling, readonly=readonly)
+    return int(t.dim.value)
+
+
+def runtime_array(decl, *, static):
+    declaration(decl, static=static)
+    return array_length(decl.type, "V")
+
+
+def runtime_prefix(body):
+    items = body.block_items or []
+    expect(len(items) in (2, 3) and isinstance(items[-1], c.Compound), body, "procedure body")
+    match(items[-2], ("call", "cl_enter"))
+    if len(items) == 2:
+        return 0
+    count = runtime_array(items[0], static=False)
+    expect(items[0].name == "t" and count <= 64, items[0], "temporary storage")
+    return count
+
+
+def update_clauses(contract):
+    """Accept one flat update or two to sixteen ordered update triples."""
+    if "updates" not in contract:
+        return []
+    clauses = contract["updates"]
+    if ("body" not in contract or contract.get("unverified")
+            or not isinstance(clauses, list) or not clauses):
+        raise ValueError("invalid array update contract")
+    if identifier(clauses[0]):
+        clauses = [clauses]
+    elif not 2 <= len(clauses) <= 16:
+        raise ValueError("invalid number of array updates")
+    seen = []
+    for clause in clauses:
+        if not isinstance(clause, list) or len(clause) != 3 or not identifier(clause[0]):
+            raise ValueError("invalid array update triple")
+        targets = [p for p in contract["inputs"] if p[0] == clause[0]]
+        if len(targets) != 1 or view_extent(targets[0]) is None:
+            raise ValueError("update target must be a fixed array input")
+        if clause[:2] in seen:
+            raise ValueError("duplicate array update location")
+        seen.append(clause[:2])
+    return clauses
+
+
+def update_parameters(contract):
+    """The ABI orders unique writable targets by parameter, not clause."""
+    targets = {clause[0] for clause in update_clauses(contract)}
+    return tuple(p[0] for p in contract["inputs"] if p[0] in targets)
+
+
+def update_effect(contract):
+    names = update_parameters(contract)
+    if not names:
+        return None
+    return names[0] if len(names) == 1 else list(names)
+
+
+class View(NamedTuple):
+    length: int
+    lower: int
+    upper: int
+    access: str
+    units: tuple
+
+
+def view_units(param):
+    return (param[1][2] if len(param[1]) > 2 else None, param[2][1] if len(param[2]) > 1 else None)
+
+
+def product_unit(left, right, divide):
+    """Combine the normalized unit factors in a product or quotient."""
+    factors = Counter()
+    for unit, scale in ((left, 1), (right, -1 if divide else 1)):
+        if unit and unit != "$literal":
+            for op, name in re.findall(r"([*/]?)([A-Za-z_][A-Za-z_0-9]*)", unit):
+                factors[name] += -scale if op == "/" else scale
+    numer = "*".join(sorted(factors.elements()))
+    denom = sorted((-factors).elements())
+    return "/".join([numer or "1", *denom]) if denom else numer or None
+
+
+class ContractGraph:
+    """Reconstruct dependencies, array permissions and storage from lexical scopes."""
+
+    def __init__(self, contract, contracts, reserved=()):
+        self.name = contract["fn"]
+        self.contracts = contracts
+        self.reserved = set(contracts) | set(reserved) | {"result", self.name}
+        self.executable, self.proofs = set(), set()
+        self.cells = 0
+        self.inputs = {}
+        self.written = Counter()
+        self.branched = False
+        self.bits = width(contract)
+        updates = update_parameters(contract)
+        scope = {}
+        self.check(len(contract["inputs"]) <= 8, "too many parameters")
+        for param in contract["inputs"]:
+            name, bounds = param[:2]
+            size = view_extent(param)
+            access = "write" if name in updates else "read"
+            unit = bounds[2] if len(bounds) > 2 else None
+            binding = View(size, int(bounds[0]), int(bounds[1]), access, view_units(param)) if size else unit
+            self.declare(scope, name, binding)
+            self.inputs[name] = bounds
+        self.check(sum(v.length for v in scope.values() if isinstance(v, View)) <= 1024, "input extent limit")
+        clauses = update_clauses(contract)
+        for name, index, value in clauses:
+            if type(index) is int:
+                self.check(0 <= index < scope[name].length, f"invalid update index for {name}")
+            self.expr(index, scope, proof=True)
+            self.expr(value, scope, proof=True)
+        if contract.get("requires") is not None:
+            self.expr(contract["requires"], scope, proof=True)
+        for key in ("ensures", "allows"):
+            if key in contract:
+                self.expr(contract[key], {**scope, "result": None}, proof=True)
+        self.check(not self.proofs, "call in contract")
+        if "body" in contract:
+            self.check(self.block(contract["body"], scope), "missing return")
+            # Count direct and forwarded sites. Paths through correlated
+            # branches require the verifier to establish the exact count.
+            required = Counter(c[0] for c in clauses)
+            self.check(not (required - self.written) and (self.branched or self.written == required),
+                       "wrong number of writes to borrowed arrays")
+        else:
+            for i, node in enumerate(contract["nodes"]):
+                self.check((node["id"] == "result") == (i + 1 == len(contract["nodes"])),
+                           "result must be the final node")
+                self.edges(node["depends"], self.expr(node["expr"], scope))
+                if node["id"] != "result":
+                    unit = node.get("unit") or self.integer_unit(node["expr"], scope)
+                    self.declare(scope, node["id"], None if unit == "$literal" else unit)
+        self.edges(contract["uses"], {contracts[g]["intent"] for g in self.executable | self.proofs})
+
+    def check(self, ok, reason):
+        if not ok:
+            raise ValueError(f"{self.name}: {reason}")
+
+    def edges(self, declared, actual):
+        self.check(len(declared) == len(actual) and set(declared) == actual,
+                   f"expected dependencies {actual}, got {declared}")
+
+    def declare(self, scope, name, binding):
+        self.check(identifier(name) and name not in scope and name not in self.reserved,
+                   f"invalid or shadowed name {name}")
+        scope[name] = binding
+
+    def array(self, scope, name, write=False, loop=False):
+        self.check(identifier(name) and isinstance(scope.get(name), View), f"expected array {name}")
+        view = scope[name]
+        self.check(view.access != "released", f"released array {name}")
+        if write:
+            self.check(view.access == "write" and not (loop and name in self.inputs),
+                       f"forbidden write to {name}")
+        return view
+
+    def integer_unit(self, expr, scope):
+        """Infer index units, including offsets computed by earlier dataflow nodes."""
+        if not isinstance(expr, list):
+            return scope[expr] if identifier(expr) else "$literal"
+        op, *args = expr
+        if op == "call":
+            out = self.contracts[args[0]]["output"]
+            return out[2] if len(out) > 2 else None
+        if op == "at":
+            return scope[args[0]].units[0]
+        if op == "-" and len(args) == 1:
+            return self.integer_unit(args[0], scope)
+        self.check(op in ("+", "-", "*", "/", "%", "?:"), "expected integer index")
+        a, b = (self.integer_unit(x, scope) for x in args[-2:])
+        if op in ("*", "/"):
+            return product_unit(a, b, op == "/")
+        self.check(a == b or "$literal" in (a, b), "inconsistent index units")
+        merged = b if a == "$literal" else a
+        return None if merged == "$literal" and op != "?:" else merged
+
+    def expr(self, expr, scope, proof=False, allow_update=False, loop=False):
+        if not isinstance(expr, list):
+            if not identifier(expr):
+                number(expr, self.bits)
+                return set()
+            self.check(expr in scope and not isinstance(scope[expr], View), f"expected visible scalar {expr}")
+            return {expr}
+        op, args = operation(expr)
+        if op == "at":
+            self.array(scope, args[0])
+            return {args[0]} | self.expr(args[1], scope, proof)
+        if op != "call":
+            return set().union(*(self.expr(x, scope, proof) for x in args))
+        name, *actuals = args
+        self.check(name in self.contracts, f"unknown call {name}")
+        callee = self.contracts[name]
+        self.check(len(actuals) == len(callee["inputs"]), f"wrong arity for {name}")
+        (self.proofs if proof else self.executable).add(name)
+        updates = Counter(c[0] for c in update_clauses(callee))
+        self.check(not updates or allow_update, f"hidden update in {name}")
+        reads, views = {name}, {}
+        for i, (arg, param) in enumerate(zip(actuals, callee["inputs"])):
+            size = view_extent(param)
+            if size is None:
+                reads.update(self.expr(arg, scope, proof))
+                continue
+            writing = param[0] in updates
+            arg, offset = array_argument(arg, size)
+            view = self.array(scope, arg, writing, loop)
+            lo, hi = map(int, param[1][:2])
+            if offset is None:
+                self.check(view.length == size, f"wrong array length for {arg}")
+            else:
+                self.check(size <= view.length, f"short slice backing array {arg}")
+                reads.update(self.expr(offset, scope, proof))
+                unit = self.integer_unit(offset, scope)
+                self.check(unit in ("$literal", view.units[1]), f"wrong offset unit for {arg}")
+                if not isinstance(offset, list) and not identifier(offset):
+                    self.check(0 <= int(offset) <= view.length - size, f"invalid slice offset for {arg}")
+            self.check(view.units == view_units(param), f"incompatible array units for {arg}")
+            self.check(lo <= view.lower <= view.upper <= hi, f"incompatible array range for {arg}")
+            if writing:
+                self.check((view.lower, view.upper) == (lo, hi), f"wrong write range for {arg}")
+                if arg in self.inputs:
+                    self.written[arg] += updates[param[0]]
+            views[i] = Borrow(arg, offset, size, view.length, writing)
+            reads.add(arg)
+        alias_pairs(views)
+        return reads
+
+    def block(self, statements, scope, cells=0, loop=False):
+        for index, (edges, kind, *args) in enumerate(statements):
+            if kind == "var":
+                name, layout, init = args
+                size = layout[0]
+                units = (layout[3] if len(layout) > 3 else None, layout[4] if len(layout) > 4 else None)
+                reads = self.expr(init, scope, allow_update=not size, loop=loop)
+                if isinstance(size, str):
+                    self.check(size in self.inputs and not isinstance(scope[size], View), f"invalid length {size}")
+                    reads.add(size)
+                    if len(self.inputs[size]) > 2:
+                        self.check(self.inputs[size][2] == units[1], f"invalid length unit for {size}")
+                    lower, size = self.inputs[size][:2]
+                    self.check(type(lower) is int and 0 <= lower, "invalid array length")
+                    self.check(type(size) is int and size > 0, "invalid array capacity")
+                self.check(type(size) is int and size >= 0 and cells + size <= 1024, "invalid local extent")
+                binding = View(size, int(layout[1]), int(layout[2]), "write", units) if size else units[0]
+                self.declare(scope, name, binding)
+                cells += size
+                self.cells = max(self.cells, cells)
+            elif kind == "set":
+                dest, rhs = args
+                reads = self.expr(rhs, scope, allow_update=isinstance(dest, str), loop=loop)
+                if isinstance(dest, list):
+                    self.check(dest[0] == "at", "expected indexed store")
+                    self.array(scope, dest[1], True, loop)
+                    if dest[1] in self.inputs:
+                        self.written[dest[1]] += 1
+                    reads.update(self.expr(dest, scope))
+                else:
+                    self.check(dest in scope and not isinstance(scope[dest], View) and dest not in self.inputs,
+                               f"invalid assignment to {dest}")
+            elif kind in ("seal", "release"):
+                name = args[0]
+                view = self.array(scope, name, kind == "seal")
+                self.check(name not in self.inputs, f"invalid resource transition for {name}")
+                scope[name] = view._replace(access="read" if kind == "seal" else "released")
+                reads = {name}
+            elif kind in ("if", "while"):
+                self.branched = True
+                reads = self.expr(args[0], scope)
+                if kind == "while":
+                    inv, invariant, rank, decreases = args[1]
+                    self.edges(inv, self.expr(invariant, scope, proof=True))
+                    self.edges(rank, self.expr(decreases, scope, proof=True))
+                    branches = (args[2], [])
+                else:
+                    branches = args[1:]
+                live = []
+                for branch in branches:
+                    child = scope.copy()
+                    if not self.block(branch, child, cells, loop or kind == "while"):
+                        live.append({k: child[k] for k in scope})
+                self.edges(edges, reads)
+                if not live:
+                    self.check(index + 1 == len(statements), "unreachable statement")
+                    return True
+                self.check(live[0] == live[-1], "inconsistent array permissions across branches")
+                scope.update(live[0])
+                continue
+            else:
+                self.check(kind in ("assert", "return"), f"unexpected statement {kind}")
+                reads = self.expr(args[0], scope, proof=kind == "assert", allow_update=kind == "return", loop=loop)
+            self.edges(edges, reads)
+            if kind == "return":
+                self.check(index + 1 == len(statements), "unreachable statement")
+                return True
+        return False
+
+
+def signature(function, names, spelling, inputs=None, updates=()):
+    expect(len(names) <= 8, function, "too many parameters")
+    if isinstance(function, c.FuncDef):
+        expect(not function.param_decls, function, "unexpected parameter declarations")
+        decl = function.decl
+    else:
+        decl = function
+    declaration(decl, static=True)
+    expect(isinstance(decl.type, c.FuncDecl) and decl.type.args is not None, decl, "function signature")
+    integer_type(decl.type.type, spelling)
+    params = decl.type.args.params
+    if not names:
+        expect(len(params) == 1 and isinstance(params[0], c.Typename), decl, "void signature")
+        integer_type(params[0].type, "void")
+    else:
+        expect([p.name for p in params] == names, decl, "parameter order")
+        for i, param in enumerate(params):
+            extent = view_extent(inputs[i]) if inputs else None
+            if extent is not None:
+                readonly = inputs[i][0] not in updates
+                declaration(param, readonly=readonly)
+                expect(array_length(param.type, spelling, readonly=readonly) == extent,
+                       param, "input extent")
+            else:
+                declaration(param)
+                integer_type(param.type, spelling)
+
+
+def array_guard(loop, extent):
+    expect(isinstance(loop, c.For) and isinstance(loop.init, c.DeclList)
+           and len(loop.init.decls) == 1 and loop.cond is not None and loop.next is not None,
+           loop, "missing array range loop")
+    index = loop.init.decls[0]
+    declaration(index, initialized=True)
+    integer_type(index.type, "int")
+    expect(index.name == "j", index, "range loop index")
+    match(index.init, ("number", "0"))
+    match(loop.cond, ("<", "j", ("number", str(extent))))
+    match(loop.next, ("++", "j"))
+    return loop.stmt
+
+
+def boundary(function, contract):
+    bits = width(contract)
+    slots = {v[0]: f"v{i}" for i, v in enumerate(contract["inputs"])}
+    signature(function, list(slots.values()), "V", contract["inputs"], update_parameters(contract))
+    checks = []
+    for param in contract["inputs"]:
+        name, bounds = param[:2]
+        extent = view_extent(param)
+        v = ("at", slots[name], "j") if extent is not None else slots[name]
+        checks.append((("||", ("<", v, number(bounds[0], bits)), (">", v, number(bounds[1], bits))),
+                       "argument-range", extent))
+    if contract["requires"] is not None:
+        checks.append((("!", pure(contract["requires"], slots, bits)), "precondition", None))
+    items = function.body.block_items or []
+    expect(len(items) == len(checks) + 1, function, "missing boundary check")
+    for item, (guard, code, extent) in zip(items, checks):
+        if extent is not None:
+            item = array_guard(item, extent)
+        expect(isinstance(item, c.If) and item.iffalse is None, item, "invalid guard")
+        match(item.cond, guard)
+        match(item.iftrue, ("call", "cl_stop", ("bytes", code.encode())))
+    expect(isinstance(items[-1], c.Return), items[-1], "boundary return")
+    match(items[-1].expr, ("call", "f_" + contract["fn"], *slots.values()))
+
+
+def block(body, statements, slots, limits, bits, updates):
+    statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
+    expect(body is None or isinstance(body, c.Compound), body, "expected block")
+    items = (body.block_items or []) if body else []
+    expect(len(items) == len(statements), body, "block length")
+    for item, (_, kind, *operands) in zip(items, statements):
+        if kind == "var":
+            name, layout, init = operands
+            expect(name not in slots, item, "shadowed local")
+            expect(isinstance(item, c.Decl) and item.name == f"v{len(slots)}", item, "local slot")
+            declaration(item, initialized=True)
+            if layout[0]:
+                expect(array_length(item.type, "long long") == limits.get(layout[0], layout[0]),
+                       item, "local array extent")
+                expect(isinstance(item.init, c.InitList) and len(item.init.exprs) == 1
+                       and init == 0, item, "array initialization")
+                match(item.init.exprs[0], ("number", "0"))
+            else:
+                integer_type(item.type, "long long")
+                match(item.init, pure(init, slots, bits))
+            slots[name] = item.name
+        elif kind == "set":
+            dest, value = operands
+            name = dest[1] if isinstance(dest, list) else dest
+            if name in limits:
+                expect(name in updates and isinstance(dest, list) and dest[0] == "at",
+                       item, "write to read-only input")
+            match(item, ("=", pure(dest, slots, bits), pure(value, slots, bits)))
+        elif kind == "return":
+            expect(isinstance(item, c.Return), item, "return")
+            match(item.expr, pure(operands[0], slots, bits))
+        elif kind == "if":
+            expect(isinstance(item, c.If), item, "branch")
+            match(item.cond, pure(operands[0], slots, bits))
+            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates)
+            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates)
+        elif kind == "while":
+            expect(isinstance(item, c.While), item, "loop")
+            match(item.cond, pure(operands[0], slots, bits))
+            block(item.stmt, operands[2], slots.copy(), limits, bits, updates)
+        else:
+            raise ValueError(f"invalid checked statement {kind}")
+
+
+def contracted(function, contract, contracts=None, reserved=()):
+    audit = ContractGraph(contract, contracts or {}, reserved)
+    bits = width(contract)
+    updates = update_parameters(contract)
+    slots = {v[0]: f"v{i}" for i, v in enumerate(contract["inputs"])}
+    expect(len(slots) == len(contract["inputs"]), function, "duplicate input")
+    signature(function, list(slots.values()), "long long", contract["inputs"], updates)
+    if "body" in contract:
+        limits = {v[0]: v[1][1] for v in contract["inputs"]}
+        block(function.body, contract["body"], slots, limits, bits, updates)
+        return audit
+    items = function.body.block_items
+    expect(len(items) == len(contract["nodes"]) + 1, function, "node count")
+    available = {f"v{i}" for i in range(len(slots), len(slots) + len(contract["nodes"]))}
+    for item, node in zip(items, contract["nodes"]):
+        expect(node["id"] not in slots, item, "shadowed dataflow name")
+        expect(isinstance(item, c.Decl) and item.name in available, item, "dataflow slot")
+        available.remove(item.name)
+        declaration(item, initialized=True)
+        integer_type(item.type, "long long")
+        match(item.init, pure(node["expr"], slots, bits))
+        slots[node["id"]] = item.name
+    expect(isinstance(items[-1], c.Return), items[-1], "dataflow return")
+    match(items[-1].expr, slots["result"])
+    return audit

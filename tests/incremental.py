@@ -1,0 +1,1121 @@
+"""Compare warm builds with cold results and exercise invalidation boundaries."""
+from pathlib import Path
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CLC, GCC = sys.argv[1:]
+
+
+def execute(*argv, ok=True):
+    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    log = p.stderr.decode(errors="replace")
+    if (p.returncode == 0) != ok:
+        raise AssertionError((argv, p.returncode, log))
+    return p.stdout, log
+
+
+def verify_cache(work):
+    source = work / "program.cl"
+    cache = work / "latest.clcache"
+
+    def emit(text, verified, emitted, entry="top"):
+        source.write_text(text, encoding="utf-8")
+        args = [CLC, "emit-c", source, entry]
+        output, log = execute(*args, "--incremental", cache)
+        cold, _ = execute(*args)
+        assert output == cold, log
+        assert [s[7:] for s in log.splitlines() if s.startswith("verify ")] == verified, log
+        assert [s[5:] for s in log.splitlines() if s.startswith("emit ")] == emitted, log
+        return log
+
+    program = """
+intent Leaf(x: 0..100) -> 0..100 { uses []; ensures result == x; }
+fn leaf implements Leaf { return [x] = x; }
+intent Middle(x: 0..100) -> 0..100 { uses [Leaf]; ensures result == x; }
+fn middle implements Middle { return [x,leaf] = leaf(x); }
+intent Top(x: 0..100) -> 0..100 { uses [Middle]; ensures result == x; }
+fn top implements Top { return [x,middle] = middle(x); }
+"""
+    all_names = ["leaf", "middle", "top"]
+    abandoned = Path(str(cache) + ".tmp")
+    abandoned.write_bytes(b"pre-existing file")
+    emit(program, all_names, all_names)
+    assert abandoned.read_bytes() == b"pre-existing file"
+    abandoned.unlink()
+    stamp = cache.stat().st_mtime_ns
+    assert "cache=unchanged" in emit("// formatting\n" + program, [], [])
+    assert cache.stat().st_mtime_ns == stamp
+    changed = program.replace("return [x] = x;", "return [x] = 0 + x;")
+    emit(changed, ["leaf"], ["leaf"])
+    proof = changed.replace("0 + x;", "0 + x; proof { split x at 50; }")
+    emit(proof, ["leaf"], [])
+    contract = proof.replace("result == x;", "result == x + 0;", 1)
+    emit(contract, ["leaf", "middle"], [])
+    # A check-only request updates proofs but must preserve code records.
+    source.write_text(proof, encoding="utf-8")
+    checked, log = execute(CLC, "check", source, "--incremental", cache)
+    assert checked == execute(CLC, "check", source)[0]
+    assert "verified=2 proof_hits=1 emitted=0 code_hits=0" in log, log
+    emit(proof, [], [])
+    emit(contract, ["leaf", "middle"], [])
+
+    # Calls bind to names, not positions. Changing declaration order must
+    # neither force recompilation nor redirect cached calls.
+    lines = contract.strip().splitlines()
+    reordered = "\n".join(lines[4:] + lines[:4])
+    emit(reordered, [], [])
+    before = cache.read_bytes()
+    for invalid, expected in [
+            (contract.replace("0 + x;", "0 + 0;"), "unused-dependency"),
+            (contract.replace("0 + x;", "x - x;"), "proof-required"),
+            (contract.replace("result == x + 0;", "result >= x;"), "intent-uniqueness-unproved"),
+            (contract.replace("ensures result == x + 0;", "allows result >= x;"), "proof-required"),
+            (contract.replace("fn leaf", "unverified fn leaf"), "proof-required"),
+            (contract.replace("uses []; ensures", "uses []; requires x < 100; ensures"), "precondition")]:
+        source.write_text(invalid, encoding="utf-8")
+        out, log = execute(CLC, "emit-c", source, "top", "--incremental", cache, ok=False)
+        assert expected in log and not out and cache.read_bytes() == before, log
+    emit(reordered, [], [])
+    cache.write_bytes(before[:-8])
+    assert "damaged" in emit(reordered, all_names, all_names)
+    emit(reordered, [], [])
+    # A changed local declaration order keeps the same graph but changes
+    # C slot numbers. Reuse the proof and regenerate the affected C body.
+    nodes = "let a [x] = x; let b [a] = a;"
+    declared = program.replace("return [x] = x;", nodes + " return [b] = b;")
+    emit(declared, ["leaf", "middle"], ["leaf"])
+    reordered_nodes = declared.replace(nodes, "let b [a] = a; let a [x] = x;")
+    emit(reordered_nodes, [], ["leaf"])
+    assert len(list(work.iterdir())) == 2
+
+    # A first matching import must not hide a change to the second.
+    # Rechecking Middle leaves Top's only public input unchanged.
+    second = """intent Second(x: 0..100) -> 0..100 { uses []; ensures result == x; }
+fn second implements Second { return [x] = x; }
+"""
+    joined = second + reordered_nodes.replace("uses [Leaf]", "uses [Leaf,Second]").replace(
+        "[x,leaf] = leaf(x)", "[x,leaf,second] = leaf(second(x))")
+    emit(joined, ["second", "middle"], ["second", "middle"])
+    emit(joined.replace("result == x;", "result == x + 0;", 1), ["second", "middle"], [])
+    before = cache.read_bytes()
+    source.write_text(joined.replace("uses [];", "uses []; requires x > 0;", 1))
+    out, log = execute(CLC, "check", source, "--incremental", cache, ok=False)
+    assert not out and "precondition Second" in log and cache.read_bytes() == before, log
+
+    flow = (ROOT / "examples/count.cl").read_text(encoding="utf-8")
+    emit(flow, ["countTo", "store"], ["countTo", "store"], "store")
+    emit(flow, [], [], "store")
+    stronger = flow.replace("i <= n;", "i <= n && i >= 0;")
+    emit(stronger, ["countTo"], [], "store")
+    emit(stronger.replace("[i] return i;", "[i,n] assert i == n; [i] return i;"),
+         ["countTo"], [], "store")
+    emit(stronger, ["countTo"], [], "store")
+    before = cache.read_bytes()
+    source.write_text(stronger.replace("n - i;", "n + i;"), encoding="utf-8")
+    out, log = execute(CLC, "emit-c", source, "store", "--incremental", cache, ok=False)
+    assert not out and "loop-decreases" in log and cache.read_bytes() == before
+    emit(stronger.replace("cells[4]", "cells[5]"), ["store"], ["store"], "store")
+    assert len(list(work.iterdir())) == 2
+
+    branch = """intent Keep(n: 0..10) -> 0..10 { uses []; ensures result == n; }
+proc keep implements Keep {
+    [n] if (n > 3) { [n] return n; }
+    [n] return n;
+}"""
+    emit(branch, ["keep"], ["keep"], "keep")
+    emit(branch.replace("[n] return n; }", "[n] return n; } else { [n] assert n <= 3; }"),
+         ["keep"], [], "keep")
+
+    typed = (ROOT / "examples/units.cl").read_text(encoding="utf-8")
+    emit(typed, ["twice", "onShelf"], ["twice", "onShelf"], "onShelf")
+    emit(typed.replace("Packs", "Boxes"), ["twice", "onShelf"], [], "onShelf")
+    source.write_text(typed.replace("inventory[shelf] = twice(packs)", "inventory[packs] = twice(shelf)"),
+                      encoding="utf-8")
+    out, log = execute(CLC, "emit-c", source, "onShelf", "--incremental", cache, ok=False)
+    assert not out and "unit-mismatch" in log
+    emit(typed.replace("Packs", "Boxes"), [], [], "onShelf")
+
+    sized = (ROOT / "examples/length.cl").read_text(encoding="utf-8")
+    emit(sized, ["readBack"], ["readBack"], "readBack")
+    emit(sized.replace("0..64,", "0..80,"), ["readBack"], ["readBack"], "readBack")
+    emit(sized.replace("0..64,", "1..80,"), ["readBack"], [], "readBack")
+
+    views = (ROOT / "examples/views.cl").read_text(encoding="utf-8")
+    symbols = ["pick", "relay", "localPick"]
+    emit(views, symbols, symbols, "relay")
+    emit(views, [], [], "relay")
+    emit(views.replace("[4 @Slot]", "[5 @Slot]"), symbols, symbols, "relay")
+
+    # Only the entry guard changes in C. The direct caller must prove it
+    # again from the cell it wrote, while its own public contract is stable.
+    guarded = """intent Fetch(a[2]: 0..9, i: 0..2) -> 0..9 {
+    uses []; requires i < 2 && a[i] <= 9; ensures result == a[i];
+}
+fn fetch implements Fetch { return [a,i] = a[i]; }
+intent Load() -> 5..5 { uses [Fetch]; ensures result == 5; }
+proc load implements Load {
+    [] var data[2]: 0..9 = 0;
+    [data] data[1] = 5;
+    [fetch,data] return fetch(data,1);
+}
+intent Wrap() -> 5..5 { uses [Load]; ensures result == 5; }
+fn wrap implements Wrap { return [load] = load(); }"""
+    symbols = ["fetch", "load", "wrap"]
+    emit(guarded, symbols, symbols, "fetch")
+    tightened = guarded.replace("a[i] <= 9", "a[i] <= 5")
+    emit(tightened, ["fetch", "load"], [], "fetch")
+    before = cache.read_bytes()
+    source.write_text(guarded.replace("a[i] <= 9", "a[i] <= 4"))
+    out, log = execute(CLC, "emit-c", source, "fetch", "--incremental", cache, ok=False)
+    assert not out and "precondition" in log and cache.read_bytes() == before, log
+    assert "cache=unchanged" in emit(tightened, [], [], "fetch")
+
+    # Moving the write changes relay's C signature even though its body
+    # and both array lengths stay identical.
+    updates = """intent Store(left[2]: 0..10, right[2]: 0..10, x: 0..10) -> 0..10 {
+    uses []; updates left[1] = x; ensures result == x;
+}
+proc store implements Store {
+    [left,x] left[1] = x;
+    [x] return x;
+}
+intent Relay(left[2]: 0..10, right[2]: 0..10, x: 0..10) -> 0..10 {
+    uses [Store]; updates left[1] = x; ensures result == x;
+}
+proc relay implements Relay {
+    [store,left,right,x] return store(left,right,x);
+}"""
+    symbols = ["store", "relay"]
+    emit(updates, symbols, symbols, "relay")
+    moved = updates.replace("left[1]", "right[1]").replace("[left,x]", "[right,x]")
+    emit(moved, symbols, symbols, "relay")
+    emit(moved, [], [], "relay")
+    assert execute(CLC, "run", source, "relay", "1", "2", "3", "4", "5")[0].strip() == b"5 3 5"
+    effects = json.loads(execute(CLC, "effects", source)[0])
+    assert [f["updates"] for f in effects["functions"]] == ["right", "right"]
+    # A contract-only edit rechecks direct importers without emitting C.
+    emit(moved.replace("updates right[1] = x;", "updates right[1] = x + 0;", 1),
+         symbols, [], "relay")
+
+    # A second cell on the same parameter keeps relay's C signature.
+    same = moved.replace("updates right[1] = x;", "updates right[1] = x; updates right[0] = 6;")
+    same = same.replace("[right,x] right[1] = x;", "[right,x] right[1] = x; [right] right[0] = 6;")
+    emit(same, symbols, ["store"], "relay")
+    effects = json.loads(execute(CLC, "effects", source)[0])
+    assert [f["updates"] for f in effects["functions"]] == ["right", "right"]
+
+    # Moving just the second clause makes left writable. The public
+    # effects and returned arrays follow parameter order, even here.
+    both = same.replace("right[0]", "left[0]").replace("[right] left[0]", "[left] left[0]")
+    emit(both, symbols, symbols, "relay")
+    assert execute(CLC, "run", source, "relay", "1", "2", "3", "4", "5")[0].strip() == b"5 6 2 3 5"
+    effects = json.loads(execute(CLC, "effects", source)[0])
+    assert [f["updates"] for f in effects["functions"]] == [["left", "right"]] * 2
+    emit(both.replace("updates left[0] = 6;", "updates left[0] = 6 + 0;", 1),
+         symbols, [], "relay")
+
+    # Raw calls can share two read-only views. Each writable argument
+    # must be distinct from every other view, in either argument order.
+    buffers = both.partition("intent Relay")[0].replace("right[2]:", "mid[2]: 0..10, right[2]:")
+    buffers = buffers.replace("x: 0..10)", "other[2]: 0..10, x: 0..10)") + """
+buffer a[2]; buffer b[2]; buffer c[2];
+unverified proc main() uses [store,a,b,c] {
+    [store,a,b,c] return store(a,c,b,c,3);
+}"""
+    one = buffers.replace("left[0]", "right[0]").replace("[left] right[0]", "[right] right[0]")
+    emit(one, ["store"], ["store", "main"], "main")
+    assert json.loads(execute(CLC, "effects", source)[0])["functions"][-1]["writes"] == ["b"]
+    emit(buffers, ["store"], ["store"], "main")
+    main = json.loads(execute(CLC, "effects", source)[0])["functions"][-1]
+    assert main["reads"] == ["a", "b", "c"] and main["writes"] == ["a", "b"]
+    before = cache.read_bytes()
+    for args in ("a,a,b,c", "a,c,c,b", "a,c,a,b"):
+        source.write_text(buffers.replace("a,c,b,c", args), encoding="utf-8")
+        out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
+        assert not out and "update-alias" in log and cache.read_bytes() == before, log
+    assert "cache=unchanged" in emit(buffers, [], [], "main")
+
+    # A slice carries its base, offset expression and literal width into
+    # the caller's cache key. The buffer itself still owns every effect.
+    slices = buffers.replace("buffer a[2]; buffer b[2]", "buffer a[4]; buffer b[4]")
+    slices = slices.replace("[store,a,b,c] return store(a,c,b,c,3);",
+                            "[] var i = 1; [store,a,b,c,i] return store(a[i,2],c,b[0,2],c,3);")
+    emit(slices, [], ["main"], "main")
+    main = json.loads(execute(CLC, "effects", source)[0])["functions"][-1]
+    assert main["reads"] == ["a", "b", "c"] and main["writes"] == ["a", "b"]
+    before = cache.read_bytes()
+    for old, new, expected in [
+        ("a[i,2]", "a[i,3]", "array-length"),
+        ("buffer a[4]", "buffer a[1]", "array-length"),
+        (",c,b[0,2]", ",b[1,2],b[0,2]", "update-alias"),
+        ("b[0,2],c", "c[0,2],b[0,2]", "update-alias"),
+        (",c,3)", ",c,a[i,2])", "slice-context"),
+        ("a[i,2]", "a[store(a[0,2],c,b[0,2],c,3),2]", "update-context"),
+        ("[store,a,b,c,i]", "[store,a,b,c]", "missing-dependency"),
+        ("uses [store,a,b,c]", "uses [store,b,c]", "missing-dependency"),
+    ]:
+        source.write_text(slices.replace(old, new), encoding="utf-8")
+        out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
+        assert not out and expected in log and cache.read_bytes() == before, log
+    assert "cache=unchanged" in emit(slices, [], [], "main")
+    # Even a statically disjoint pair gets a runtime guard. Reversing
+    # the writable side preserves the guard, moving it away removes it.
+    shared = slices.replace(",c,b[0,2]", ",b[2,2],b[0,2]")
+    emit(shared, [], ["main"], "main")
+    assert b'((t[1]+2<=t[2]||t[2]+2<=t[1])?0:cl_stop("update-alias")),' in execute(
+        CLC, "emit-c", source, "main")[0]
+    mid = shared.replace("right[1]", "mid[1]").replace("[right,x]", "[mid,x]")
+    emit(mid, ["store"], ["store"], "main")
+    other = shared.replace("right[1]", "other[1]").replace("[right,x]", "[other,x]")
+    emit(other, ["store"], ["store", "main"], "main")
+    emit(shared, ["store"], ["store", "main"], "main")
+    swapped = slices.replace("a[i,2],c,b[0,2]", "b[i,2],c,a[0,2]")
+    emit(swapped, [], ["main"], "main")
+    shifted = swapped.replace("b[i,2]", "b[i-1,2]")
+    emit(shifted, [], ["main"], "main")
+    wider = shifted.replace("left[2]:", "left[3]:").replace("b[i-1,2]", "b[i-1,3]")
+    emit(wider, ["store"], ["store", "main"], "main")
+
+    guarantees = (ROOT / "examples/guarantees.cl").read_text(encoding="utf-8")
+    emit(guarantees, ["larger", "gap"], ["larger", "gap"], "gap")
+    emit(guarantees.replace("a >= b ?", "a > b ?"), ["larger"], ["larger"], "gap")
+    before = cache.read_bytes()
+    for broken, expected in [
+        (guarantees.replace("result >= a && ", ""), "intent-uniqueness-unproved"),
+        (guarantees.replace("b <= result && ", ""), "intent-uniqueness-unproved"),
+        (guarantees.replace("ensures result >= a && ", "allows "), "output-range"),
+        (guarantees.replace("allows", "ensures"), "intent-uniqueness-unproved"),
+        (guarantees.replace("fn larger", "unverified fn larger"), "output-range"),
+        (guarantees.replace("result + x >= y", "result + x > y"), "proof-required"),
+        (guarantees.replace("result + x >= y", "result + x >= y && (x < 90 || result > 0)"),
+         "proof-required"),
+    ]:
+        source.write_text(broken, encoding="utf-8")
+        out, log = execute(CLC, "emit-c", source, "gap", "--incremental", cache, ok=False)
+        assert not out and expected in log and cache.read_bytes() == before, log
+
+    # The unchanged raw caller uses the same C name for the procedure
+    # and its checked replacement's boundary wrapper.
+    caller = "unverified proc main() uses [step] { [step] return step(1); }"
+    raw = "unverified proc step(x) uses [] { [x] return x+1; }\n"
+    checked_step = """intent Step(x: 0..8) -> 1..9 { uses []; ensures result == x+1; }
+proc step implements Step { [x] return x+1; }
+"""
+    emit(raw + caller, [], ["step", "main"], "main")
+    emit(checked_step + caller, ["step"], ["step"], "main")
+    emit(raw + caller, [], ["step"], "main")
+
+    # Dependency order has no effect on generated C. Dropping an edge
+    # must still be rejected before either reuse or publication.
+    edges = """buffer a[1]; buffer b[1];
+unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
+"""
+    emit(edges, [], ["main"], "main")
+    before = cache.read_bytes()
+    assert "cache=unchanged" in emit(edges.replace("[a,b]", "[b,a]"), [], [], "main")
+    source.write_text(edges.replace("[a,b] return", "[b] return"))
+    out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
+    assert not out and "missing-dependency" in log and cache.read_bytes() == before, log
+    emit(edges.replace("a[0]+b[0]", "b[0]+a[0]"), [], ["main"], "main")
+
+    # Exercise the same path on the real compiler, including procedures.
+    project = ROOT / "compiler/compiler.cl"
+    compiler = execute(CLC, "source", project)[0].decode("utf-8")
+    first, _ = execute(CLC, "emit-c", project, "main", "--incremental", cache)
+    result, log = execute(CLC, "emit-c", project, "main", "--incremental", cache)
+    assert result == first and "verified=0" in log and "emitted=0" in log, log
+    # A wrong table index changes neither dependencies nor effects.
+    # Its generated body must invalidate the independent check.
+    sys.path.insert(0, str(ROOT / "tools"))
+    from build import partition
+    from audit_native import check_frame_access, check_trace_storage
+    original = {}
+    partition(result.replace(b"\r\n", b"\n"), original)
+    for owner, old, new, audit, error in [
+        ("invoke", "env[argumentSlot(frame, j)] = evalValue",
+         "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
+        ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
+         check_trace_storage, "stale site state"),
+    ]:
+        assert compiler.count(old) == 1
+        source.write_text(compiler.replace(old, new), encoding="utf-8")
+        emitted, log = execute(CLC, "emit-c", source, "main", "--incremental", cache)
+        assert "emitted=1 " in log and "emit " + owner in log, log
+        altered = {}
+        partition(emitted.replace(b"\r\n", b"\n"), altered)
+        assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
+        graph = json.loads(execute(CLC, "graph", source)[0])
+        try:
+            audit(graph["procedures"])
+        except ValueError as exc:
+            assert owner + ": " + error in str(exc), exc
+        else:
+            raise AssertionError("accepted incorrect table index in " + owner)
+        emit(compiler, [], [owner], "main")
+    emit(compiler.replace("Optional suffix:", "Optional argument:"), [], ["main"], "main")
+    assert cache.stat().st_size < 2 * 1024 * 1024
+
+
+def verify_module_reuse(work):
+    src, cache = work / "module.cl", work / "module.clcache"
+    flags = ["--incremental", cache]
+    module = [CLC, "emit-module", src, "c"]
+    program = """intent A(x: 0..10) -> 0..10 { uses []; ensures result == x; }
+unverified fn a implements A { return [x] = x; }
+intent B(x: 0..10) -> 0..10 { uses []; allows result >= x; }
+fn b implements B { return [x] = x; }
+intent C(x: 0..10) -> 0..10 { uses [B]; allows result >= x; }
+fn c implements C { return [b,x] = b(x); }"""
+    src.write_text(program)
+    execute(*module, *flags)
+    assert execute(CLC, "run", src, "c", "4", *flags)[0].strip() == b"4"
+
+    # Move B's result to its last possible slot and change its concrete
+    # answer. C's proof must depend only on the unchanged relation.
+    chain = "".join(f"let t{i} [t{i-1}] = t{i-1}; " for i in range(1, 31))
+    expanded = program.replace("fn b implements B { return [x] = x;",
+                               "fn b implements B { let t0 [x] = x; " + chain + "return [t30] = 10 - t30 * 0;")
+    src.write_text(expanded)
+    code, log = execute(*module, *flags)
+    assert code == execute(*module)[0] and "verified=1 proof_hits=2 emitted=1 code_hits=1" in log, log
+    assert "verify b" in log and "emit b" in log
+    assert execute(CLC, "run", src, "c", "4", *flags)[0].strip() == b"10"
+
+    # A becomes reachable through B. A normal check can cache this graph,
+    # but a module must still reject it, even with all proofs cached.
+    linked = expanded.replace("uses []; allows", "uses [A]; allows").replace(
+        "let t0 [x] = x;", "let t0 [x,a] = a(x);")
+    src.write_text(linked)
+    cold, error = execute(*module, ok=False)
+    assert not cold and "unverified-forbidden a" in error
+    for expected in (["b"], []):
+        stable = cache.read_bytes()
+        code, log = execute(*module, *flags, ok=False)
+        assert not code and "unverified-forbidden a" in log, log
+        assert [s[7:] for s in log.splitlines() if s.startswith("verify ")] == expected, log
+        assert cache.read_bytes() == stable
+        if expected:
+            assert "verified=1 proof_hits=2" in execute(CLC, "check", src, *flags)[1]
+
+
+def verify_choice_reuse(work):
+    src, cache = work / "choice.cl", work / "choice.clcache"
+    run = [CLC, "run", src, "relay", "2", "5", "8"]
+    warm = [*run, "--incremental", cache]
+    program = """intent Pick(a: 0..9, b: 0..9, c: 0..9, d: 0..9) -> 0..9 {
+    uses []; allows result == a || result == b || result == c;
+}
+fn pick implements Pick { return [a] = a; }
+intent Relay(x: 0..9, y: 0..9, z: 0..9) -> 0..9 {
+    uses [Pick]; allows result == x || result == y || result == z;
+}
+fn relay implements Relay { return [pick,x,y,z] = pick(x,y,z,0); }"""
+    src.write_text(program)
+    assert execute(*warm)[0].strip() == b"2"
+    changed = program.replace("return [a] = a;", "return [c] = c;")
+    src.write_text(changed)
+    out, log = execute(*warm)
+    assert out == execute(*run)[0] and out.strip() == b"8"
+    assert "verify pick" in log and "verified=1 proof_hits=1" in log, log
+
+    # The implementation still returns c, but the fourth option permits
+    # a value outside Relay's set. Its cached proof is no longer valid.
+    stable = cache.read_bytes()
+    src.write_text(changed.replace("result == c;", "result == c || result == d;"))
+    out, log = execute(*warm, ok=False)
+    assert not out and "verify relay" in log and "proof-required Relay" in log, log
+    assert cache.read_bytes() == stable
+    src.write_text(changed)
+    out, log = execute(*warm)
+    assert out.strip() == b"8" and "proof_hits=2" in log and "cache=unchanged" in log, log
+
+
+def verify_i64(work):
+    src, graph, cache = work / "numbers.cl", work / "numbers.json", work / "numbers.clcache"
+    # The final value fits i32. The intermediate value at the upper bound does not.
+    wide = """intent Keep<i64>(x: 0..2147483647) -> 0..2147483647 { uses []; ensures result == x; }
+fn keep implements Keep { return [x] = (x + 1) - 1; }
+intent Top(x: 0..10) -> 0..10 { uses [Keep]; ensures result == x; }
+fn top implements Top { return [x,keep] = keep(x); }"""
+    args = [CLC, "emit-c", src, "top", "--strict", "--incremental", cache]
+    src.write_text(wide)
+    execute(*args)
+    assert "proof_hits=2" in execute(*args)[1]
+    before = cache.read_bytes()
+    src.write_text(wide.replace("<i64>", ""))
+    output, log = execute(*args, ok=False)
+    assert not output and "overflow" in log and cache.read_bytes() == before, log
+    # Changing just the arithmetic domain invalidates direct importers too.
+    simple = wide.replace("(x + 1) - 1", "x")
+    src.write_text(simple)
+    execute(*args)
+    src.write_text(simple.replace("<i64>", ""))
+    assert "verified=2 proof_hits=0" in execute(*args)[1]
+
+    def check_assertion(entry, valid, fragment, mutations):
+        cold = [CLC, "emit-c", src, entry, "--strict"]
+        warm = [*cold, "--incremental", cache]
+        src.write_text(valid)
+        expected = execute(*cold)[0]
+        assert execute(*warm)[0] == expected
+        output, log = execute(*warm)
+        assert output == expected and "proof_hits=1" in log, log
+        before = cache.read_bytes()
+        for mutation in mutations:
+            src.write_text(valid.replace(fragment, mutation))
+            for command in (warm, cold):
+                output, log = execute(*command, ok=False)
+                assert not output and "assertion" in log and cache.read_bytes() == before, log
+        src.write_text(valid)
+        output, log = execute(*warm)
+        assert output == expected and "proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+
+    # Keep the body identical. Reversing one edge or allowing equality
+    # on both edges invalidates the strict assertion.
+    full = f"{-(2**63)}..{2**63 - 1}"
+    chain = f"""intent Chain<i64>(x: {full}, y: {full}, z: {full}) -> 0..0 {{
+    uses []; requires x < y && y < z; ensures result == 0;
+}}
+proc chain implements Chain {{
+    [x,z] assert x < z;
+    [] return 0;
+}}"""
+    check_assertion("chain", chain, "x < y && y < z", ("x < y && y > z", "x <= y && y <= z"))
+
+    # Even a client using binary64 JSON numbers must preserve every literal.
+    values = [2**53 - 1, 2**53 + 1, -(2**53 + 1), 2**63 - 1, -(2**63)]
+    src.write_text("\n".join(
+        f"intent I{i}<i64>() -> {v}..{v} {{ uses []; ensures result == {v}; }} "
+        f"fn f{i} implements I{i} {{ return [] = {v}; }}" for i, v in enumerate(values)))
+    encoded = execute(CLC, "graph", src, "--strict")[0]
+    data = json.loads(encoded, parse_int=lambda n: int(float(n)))
+    assert len(data["functions"]) == len(values)
+    for f, v in zip(data["functions"], values):
+        literal = str(v) if abs(v) >= 2**53 else v
+        assert list(f)[1:4] == ["intent", "arithmetic", "unverified"]
+        assert f["arithmetic"] == "i64" and f["output"] == [literal, literal]
+        assert f["ensures"] == ["==", "result", literal] and f["nodes"][0]["expr"] == literal
+    graph.write_text(json.dumps(data))
+    src.write_bytes(execute(CLC, "source", graph, "--strict")[0])
+    assert execute(CLC, "graph", src, "--strict")[0] == encoded
+    functions = data["functions"]
+    for field, key in [(functions[1]["nodes"][0], "expr"), (functions[2]["output"], 0)]:
+        literal = field[key]
+        field[key] = int(literal)
+        graph.write_text(json.dumps(data))
+        field[key] = literal
+        output, log = execute(CLC, "check", graph, "--strict", ok=False)
+        assert not output and "range" in log, log
+
+
+def verify_native(work):
+    src, out = work / "source.cl", work / "demo.exe"
+    args = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, src]
+    def build(text, entry="checkout", ok=True):
+        src.write_text(text, encoding="utf-8")
+        return execute(*args, entry, "-o", out, ok=ok)[1]
+
+    demo = (ROOT / "examples/checkout.cl").read_text(encoding="utf-8")
+    assert "native compiled=3" in build(demo)
+    stamp = out.stat().st_mtime_ns
+    assert "native compiled=0 reused=3 linked=0" in build(demo)
+    assert out.stat().st_mtime_ns == stamp
+    assert execute(out, "80", "30")[0].strip() == b"50"
+    edit = demo.replace("return [a, b] = a - b;", "return [a, b] = a + -b;")
+    log = build(edit)
+    assert "verified=1 proof_hits=1 emitted=1 code_hits=1" in log, log
+    assert "compile f_sub" in log and "native compiled=1 reused=2 linked=1" in log, log
+    assert execute(out, "80", "30")[0].strip() == b"50"
+    strict = edit.replace("a >= b", "a > b")
+    assert "native compiled=0 reused=3 linked=0" in build(strict)
+    # A public precondition matters at the entry point even for a cached body.
+    assert "native compiled=1 reused=2 linked=1" in build(strict, "sub")
+    execute(out, "30", "30", ok=False)
+    assert "native compiled=1 reused=2 linked=1" in build(edit, "sub")
+    assert execute(out, "30", "30")[0].strip() == b"0"
+    stable = {p.name: p.read_bytes() for p in work.iterdir() if p != src}
+    assert "missing-dependency" in build(edit.replace("[a, b]", "[a]"), ok=False)
+    assert stable == {p.name: p.read_bytes() for p in work.iterdir() if p != src}
+
+    # On Windows the temporary object names must distinguish Foo and foo.
+    names = """intent Leaf(x: 0..10) -> 0..10 { uses []; ensures result == x; }
+fn Foo implements Leaf { return [x] = x; }
+intent Top(x: 0..10) -> 0..10 { uses [Leaf]; ensures result == x; }
+fn foo implements Top { return [x,Foo] = Foo(x); }"""
+    build(names, "foo")
+    assert execute(out, "9")[0].strip() == b"9"
+
+    views = (ROOT / "examples/views.cl").read_text(encoding="utf-8")
+    build(views, "relay")
+    assert execute(out, "1", "2", "3", "4", "2")[0].strip() == b"3"
+    assert "native compiled=0 reused=4 linked=0" in build(views, "relay")
+    build(views.replace("[4 @Slot]", "[5 @Slot]"), "relay")
+    execute(out, "1", "2", "3", "4", "2", ok=False)
+    assert execute(out, "1", "2", "3", "4", "5", "3")[0].strip() == b"4"
+
+    # Evaluate each operand once, in order. The last legal offset becomes
+    # invalid after shrinking just the backing buffer. Its referencing
+    # native unit must recompile even with a full C fragment cache hit.
+    sliced = """intent Pick(x: 0..9, data[2]: 0..9, y: 0..9) -> 0..9 {
+    uses []; requires x == 1 && y == 3; ensures result == data[0];
+}
+fn pick implements Pick { return [data] = data[0]; }
+buffer slots[4]; buffer counter[1];
+unverified proc tick() uses [counter] {
+    // Neither the local v_b_slots nor this literal references b_slots.
+    [] var b_slots = "b_slots";
+    [counter] counter[0] = counter[0]+1;
+    [counter] return counter[0];
+}
+unverified proc main() uses [slots,tick,num,pick,number,arg] {
+    [num,pick,tick,slots,number,arg] num(pick(tick(),slots[tick()+number(arg(1)),2],tick()));
+    [] return 0;
+}"""
+    build(sliced, "main")
+    assert execute(out, "0")[0].strip() == b"0"
+    assert "buffer bounds" in execute(out, "-3", ok=False)[1]
+    log = build(sliced.replace("slots[4]", "slots[3]"), "main")
+    assert "verified=0 proof_hits=1 emitted=0 code_hits=3" in log, log
+    assert "compile z_main" in log and "native compiled=2 reused=3 linked=1" in log, log
+    assert "buffer bounds" in execute(out, "0", ok=False)[1]
+
+    # The whole first argument uses no temp. The two slice offsets
+    # surround a scalar, and the final scalar must run before alias checks.
+    readonly = """intent Use(seed[1]: 0..9, dst[2]: 0..9, tag: 0..9, src[3]: 0..9, end: 0..9) -> 0..9 {
+    uses []; ensures result == tag;
+}
+proc use implements Use { [tag] return tag; }
+buffer prefix[1]; buffer slots[6];
+unverified proc echo(v) uses [num] { [num,v] num(v); [v] return v; }
+unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
+    [number,arg] var x = number(arg(1));
+    [number,arg] var y = number(arg(2));
+    [use,prefix,slots,echo,x,y] use(prefix,slots[echo(x),2],echo(7),slots[echo(y),3],echo(8));
+    [num,slots,x] num(slots[x]);
+    [] return 0;
+}"""
+    writable = readonly.replace("ensures", "updates dst[0] = tag; ensures").replace(
+        "[tag] return", "[dst,tag] dst[0] = tag; [tag] return")
+    build(readonly, "main")
+    assert execute(out, "0", "1")[0] == b"07180"
+    for program in (writable, readonly):
+        log = build(program, "main")
+        assert "emitted=2 code_hits=1" in log and "native compiled=3 reused=2" in log, log
+        if program == writable:
+            assert execute(out, "0", "2")[0] == b"07287"
+            assert execute(out, "3", "0")[0] == b"37087"
+            for x, y, trace, error in [("0", "1", b"0718", "update-alias"),
+                                       ("2", "0", b"2708", "update-alias"),
+                                       ("0", "4", b"074", "buffer bounds")]:
+                output, log = execute(out, x, y, ok=False)
+                assert output == trace and error in log, (output, log)
+    assert execute(out, "0", "1")[0] == b"07180"
+
+    seq = (ROOT / "examples/sequence.cl").read_text(encoding="utf-8")
+    build(seq, "main")
+    assert execute(out)[0].strip() == b"7"
+    for n in range(2, 6):
+        text = seq.replace("= i + 1;", f"= i + {n};", 1)
+        log = build(text, "main")
+        assert "compile z_main" in log and "native compiled=1 reused=3" in log, log
+        assert int(execute(out)[0]) == sum(x for x in range(n, n+4) if x>=3)
+        assert {p.name for p in work.iterdir()} == {"source.cl","demo.exe","demo.exe.clcache","demo.exe.clpack"}
+    out.unlink()
+    assert "native compiled=0 reused=4 linked=1" in build(text, "main")
+    pack = work / "demo.exe.clpack"
+    pack.write_bytes(pack.read_bytes()[:-8])
+    assert "native compiled=4 reused=0 linked=1" in build(text, "main")
+    assert len(list(work.iterdir())) == 4
+
+
+def verify_cc_identity(work):
+    # Exercise output collisions only on local copies of the build inputs.
+    for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py",
+                 "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json",
+                 "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "examples/checkout.cl"):
+        (work / name).parent.mkdir(exist_ok=True)
+        shutil.copy2(ROOT / name, work / name)
+    translator = shutil.copy2(CLC, work / "translator.exe")
+    source = work / "examples/checkout.cl"
+    contracts, effects = work / "contracts.json", work / "effects.json"
+    contracts.write_bytes(execute(translator, "contracts", source)[0])
+    effects.write_bytes(execute(translator, "effects", source)[0])
+    project = work / "test.clproj"
+    project.write_text('// project\nproject ["examples/checkout.cl"];\n'
+                       'contracts "contracts.json"; effects "effects.json";', encoding="utf-8-sig")
+    # Both revisions of the temporary driver delegate to the same GCC.
+    driver = work / ("driver.cmd" if os.name == "nt" else "driver")
+    script = (f'@rem v1\n@"{GCC}" %*\n' if os.name == "nt" else
+              f'#!/bin/sh\n# v1\nexec {shlex.quote(GCC)} "$@"\n')
+    driver.write_text(script, encoding="utf-8")
+    driver.chmod(0o755)
+    args = [sys.executable, work / "tools/build.py", "--clc", translator, "--cc", driver,
+            project, "checkout", "-o", work / "checkout.exe"]
+    assert "native compiled=3 reused=0" in execute(*args)[1]
+    original = driver.stat().st_mtime_ns
+    os.utime(driver, ns=(original, original - 4_000_000_000))
+    changed = driver.stat().st_mtime_ns
+    assert changed != original
+    assert "native compiled=0 reused=3 linked=0" in execute(*args)[1]
+    driver.write_text(script.replace("v1", "v2", 1), encoding="utf-8")
+    os.utime(driver, ns=(changed, changed))
+    assert driver.stat().st_mtime_ns == changed
+    assert "native compiled=3 reused=0 linked=1" in execute(*args)[1]
+
+    def reject(target, reason="output would overwrite"):
+        before = {f: f.read_bytes() for f in work.rglob("*") if f.is_file()}
+        assert reason in execute(*args[:-1], target, "--clean", ok=False)[1]
+        assert before == {f: f.read_bytes() for f in work.rglob("*") if f.is_file()}
+
+    reject(driver)
+    reject(translator)
+    reject(work / "tools/translation.py")
+    (work / "unit.obj").write_bytes(b"existing object")
+    reject(work / "unit.obj")
+    target = work / "probe.exe"
+    for item, suffix in [(source, ""), (contracts, ".clcache"), (effects, ".clpack"),
+                         (work / "bootstrap/cl_runtime.h", ""), (driver, ".clpack"),
+                         (work / "bootstrap/native.json", ".clcache"),
+                         (work / "tools/prove_runtime.py", ".clcache"),
+                         (work / "tools/prove_intern.py", ".clpack")]:
+        alias = Path(str(target) + suffix)
+        os.link(item, alias)
+        reject(target)
+        alias.unlink()
+    target.write_bytes(b"existing program")
+    os.link(target, work / "probe.exe.clpack")
+    reject(target, "output and caches must be distinct")
+
+
+def verify_project(work):
+    # The executable, proof store and object pack must not grow in number
+    # when members change. Keep the same identity across source moves.
+    (work / "lib").mkdir()
+    manifest = work / "test.clproj"
+    src = work / "lib" / "leaf.cl"
+    entry = work / "main.cl"
+    contract = work / "api.cl"
+    out = work / "project.exe"
+    cache = work / "project.exe.clcache"
+    pack = work / "project.exe.clpack"
+    args = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC,
+            manifest, "main", "-o", out]
+    listing = 'project ["main.cl","lib/leaf.cl","api.cl"];'
+    manifest.write_text(listing)
+    caller = """intent Top(x: 0..10) -> 0..10 { uses [Leaf]; ensures result == x; }
+fn top implements Top { return [x,leaf] = leaf(x); }
+unverified proc main() uses [top,num,data] {
+    [top,data] data[0] = top(8);
+    [data,num] num(data[0]);
+    [] return 0;
+}
+"""
+    public = "intent Leaf(x: 0..10) -> 0..10 { uses []; ensures result == x; }\nbuffer data[1];"
+    impl = "fn leaf implements Leaf {\n    return [x] = x;\n}"
+    entry.write_text(caller)
+    contract.write_text(public)
+    src.write_text(impl)
+    assert "native compiled=6" in execute(*args)[1]
+    assert execute(out)[0] == b"8"
+    assert "native compiled=0 reused=6 linked=0" in execute(*args)[1]
+
+    def context(name):
+        return json.loads(execute(CLC, "context", manifest, name)[0])
+
+    leaf = context("leaf")
+    assert Path(leaf["symbol"]["location"]["file"]).resolve() == src.resolve()
+    assert Path(leaf["symbol"]["intentLocation"]["file"]).resolve() == contract.resolve()
+    assert [d["name"] for d in leaf["dependents"]] == ["top"]
+    assert [d["name"] for d in context("top")["dependencies"]] == ["leaf"]
+    assert [d["name"] for d in context("data")["dependents"]] == ["main"]
+    assert [d["kind"] for d in context("main")["dependencies"]] == ["fn", "builtin", "buffer"]
+    # Top calls Leaf, and the first file contains both Top and raw main.
+    # Use definition order within each group, independent of proof order.
+    listing_data = context("--locals")
+    assert [f["function"] for f in listing_data["functions"]] == ["top", "leaf", "main"]
+    assert "output would overwrite" in execute(*args[:-1], src, ok=False)[1]
+    src.write_text(impl.replace("= x;", "= x + 0;"))
+    log = execute(*args)[1]
+    assert "verified=1 proof_hits=1 emitted=1 code_hits=2" in log, log
+    assert "compile f_leaf" in log and "native compiled=1 reused=5" in log, log
+    contract.write_text(public.replace("result == x;", "result == x + 0;"))
+    log = execute(*args)[1]
+    assert "verified=2 proof_hits=0 emitted=0 code_hits=3" in log, log
+    assert "native compiled=0 reused=6 linked=0" in log, log
+    # Only users of the buffer declaration and its storage see its new size.
+    contract.write_text(public.replace("data[1]", "data[2]"))
+    log = execute(*args)[1]
+    assert "compile z_main" in log and "compile entry" in log, log
+    assert "native compiled=2 reused=4 linked=1" in log, log
+    assert execute(out)[0] == b"8"
+    stable = [f.read_bytes() for f in (out, cache, pack)]
+    for file, text, error in [
+            (src, impl.replace("[x]", "[]"), "leaf.cl:2: missing-dependency"),
+            (src, impl.replace("x;", "0;"), "unused-dependency"),
+            (contract, public.replace("ensures", "requires x < 10; ensures"), "main.cl:2: precondition"),
+            (entry, caller.replace("[top,num,data]", "[top,num]"), "missing-dependency"),
+            (manifest, 'project ["../other.cl"];', "source-path"),
+            (manifest, 'project ["main.cl","main.cl"];', "duplicate-source"),
+            (manifest, 'project ["main.cl","api.cl"];', "missing-implementation")]:
+        old = file.read_bytes()
+        file.write_text(text)
+        log = execute(*args, ok=False)[1]
+        assert error in log, log
+        assert stable == [f.read_bytes() for f in (out, cache, pack)]
+        file.write_bytes(old)
+    src.rename(work / "lib" / "renamed.cl")
+    manifest.write_text(listing.replace("leaf.cl", "renamed.cl"))
+    log = execute(*args)[1]
+    assert "cache=unchanged" in log and "native compiled=0 reused=6 linked=0" in log
+    assert "renamed.cl" in context("leaf")["symbol"]["location"]["file"]
+    assert set(work.iterdir()) == {work / "lib", manifest, entry, contract, out, pack, cache}
+
+
+def verify_member_order(work):
+    project, cache = work / "order.clproj", work / "order.clcache"
+    first, second = work / "first.cl", work / "second.cl"
+    first.write_text("""intent First(x: 0..10) -> 0..10 { uses []; ensures result == x; }
+fn first implements First { return [x] = x; }""")
+    second.write_text("""intent Second() -> 0..2 { uses []; ensures result == 1; }
+fn second implements Second { return [] = 1; }""")
+    project.write_text('project ["first.cl","second.cl"];')
+    flags = ["--incremental", cache]
+    emit = [CLC, "emit-c", project, "first"]
+    assert "cache=updated" in execute(*emit, *flags)[1]
+    saved = cache.read_bytes(), cache.stat().st_mtime_ns
+    project.write_text('project ["second.cl","first.cl"];')
+    for command in ([CLC, "context", project, "first", "x"], emit):
+        result, log = execute(*command, *flags)
+        assert result == execute(*command)[0] and "cache=unchanged" in log, log
+        assert "proof_hits=2" in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == saved
+    assert "code_hits=2" in log
+    # A different value with the exact same byte length is a real change.
+    second.write_text(second.read_text().replace("= 1;", "= 2;"))
+    result, log = execute(*emit, *flags)
+    assert result == execute(*emit)[0] and "cache=updated" in log and "verify second" in log, log
+    project.write_text('project ["first.cl"];')
+    result, log = execute(*emit, *flags)
+    assert result == execute(*emit)[0] and "cache=updated" in log, log
+
+
+def verify_local_context(work):
+    project, cache = work / "view.clproj", work / "view.clcache"
+    api, impl, main = (work / name for name in ("api.cl", "impl.cl", "main.cl"))
+    project.write_text('project ["api.cl","impl.cl","main.cl","tail.cl"];')
+    # Binding happens after parsing this unrelated last member.
+    (work / "tail.cl").write_text("// tail\n" * 9)
+    api.write_text("""intent Keep(
+    x: 0..10,
+    y: 0..10
+) -> 0..10 { uses []; ensures result == x; }""")
+    impl.write_text("""proc keep implements Keep {
+    [x] var copy = x;
+    [copy] return copy;
+}""")
+    main.write_text("""unverified proc main() uses [keep] {
+    [keep] var answer = keep(2,3);
+    [answer] return answer;
+}""")
+    flags = ["--incremental", cache]
+    emit = [CLC, "emit-c", project, "main", *flags]
+    code = execute(*emit)[0]
+    before = cache.read_bytes()
+
+    def query(owner, selector):
+        args = [CLC, "context", project, owner, selector]
+        warm, log = execute(*args, *flags)
+        assert "verified=0 proof_hits=1" in log and "cache=unchanged" in log, log
+        assert warm == execute(*args)[0]
+        data = json.loads(warm)
+        assert data["function"] == owner and data["unverified"] == (owner == "main")
+        assert data["variable"] == (None if selector == "--locals" else selector)
+        return data
+
+    def at(item, file, line):
+        loc = item["location"]
+        return Path(loc["file"]).resolve() == file.resolve() and loc["line"] == line
+
+    # A proof hit must retain current declaration and use locations.
+    moved = work / "moved.cl"
+    moved.write_text("\n\n" + impl.read_text())
+    project.write_text(project.read_text().replace("impl.cl", "moved.cl"))
+    locals_ = query("keep", "--locals")
+    all_locals = [CLC, "context", project, "--locals"]
+    warm, log = execute(*all_locals, *flags)
+    assert "verified=0 proof_hits=1" in log and "cache=unchanged" in log, log
+    assert warm == execute(*all_locals)[0] and cache.read_bytes() == before
+    assert json.loads(warm) == {"version": 1, "functions": [locals_, query("main", "--locals")]}
+    bindings = {b["name"]: b for b in locals_["bindings"]}
+    assert at(bindings["x"], api, 2) and at(bindings["copy"], moved, 4)
+    x, copy = bindings["x"]["id"], bindings["copy"]["id"]
+    assert any(at(s, moved, 4) and x in s["reads"] for s in locals_["sites"])
+    selected = query("keep", "copy")
+    assert selected["matches"] == [copy]
+    assert any(at(s, moved, 5) and copy in s["reads"] for s in selected["sites"])
+    caller = query("main", "answer")
+    assert any(at(s, main, 2) and s["calls"] == ["keep"] for s in caller["sites"])
+
+    for file, old, new, name in [
+        (api, "y:", "x:", "x"),
+        (moved, "[copy] return copy;", "[] var copy = 0; [copy] return copy;", "copy"),
+        (main, "[answer] return answer;", "[] var answer = 0; [answer] return answer;", "answer"),
+    ]:
+        original = file.read_text()
+        file.write_text(original.replace(old, new))
+        error = json.loads(execute(CLC, "diagnose", project, *flags, ok=False)[0])
+        assert error["code"] == "duplicate" and error["detail"] == name, error
+        assert at(error, file, 5 if file == moved else 3) and cache.read_bytes() == before, error
+        file.write_text(original)
+
+    # A failed proof must not publish even the start of the combined JSON.
+    original = moved.read_text()
+    moved.write_text(original.replace("copy = x;", "copy = x + 1;"))
+    out, log = execute(*all_locals, *flags, ok=False)
+    assert not out and "output-range keep" in log and cache.read_bytes() == before, log
+    # Create a pending proof change so committing a failed lookup is observable.
+    moved.write_text(original.replace("copy = x;", "copy = x + 0;"))
+    for owner, selector, error in [("keep", "absent", "unknown-variable"),
+                                   ("absent", "--locals", "unknown-symbol")]:
+        out, log = execute(CLC, "context", project, owner, selector, *flags, ok=False)
+        assert not out and error in log and cache.read_bytes() == before, log
+    moved.write_text(original)
+    output, log = execute(*emit)
+    assert output == code and "emitted=0 code_hits=2 cache=unchanged" in log, log
+
+
+def reject_duplicate_baseline(command, kind, src, reviewed):
+    # A second flag must never replace the reviewed baseline, even with
+    # a candidate generated from the changed program.
+    flag = "--require-" + kind
+    candidate = reviewed.with_name("candidate.json")
+    candidate.write_bytes(execute(CLC, kind, src)[0])
+    for extra in ([flag, reviewed], [f"{flag}={candidate}"]):
+        log = execute(*command, *extra, ok=False)[1]
+        assert f"duplicate {flag}" in log, log
+
+
+def verify_policy(work):
+    src = work / "identity.cl"
+    out = work / "identity.exe"
+    cache = work / "identity.exe.clcache"
+    lock = work / "reviewed.json"
+    source = """intent Identity(x: 0..10) -> 0..10 { uses []; ensures result == x; }
+fn identity implements Identity { return [x] = x; }"""
+    src.write_text(source)
+    lock.write_bytes(execute(CLC, "contracts", src, "--strict")[0])
+    command = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC,
+               src, "identity", "-o", out, "--require-contracts", lock, "--strict"]
+    execute(*command)
+    assert "native compiled=0" in execute(*command)[1]
+    assert execute(out, "7")[0].strip() == b"7"
+    # The alternative is consistent in isolation. Cache it, then demand
+    # the original contract and require failure even on a proof hit.
+    src.write_text(source.replace("== x;", "== 10 - x;").replace("] = x;", "] = 10 - x;"))
+    execute(CLC, "emit-c", src, "identity", "--incremental", cache)
+    assert "proof_hits=1" in execute(CLC, "check", src, "--incremental", cache)[1]
+    reject_duplicate_baseline(command, "contracts", src, lock)
+    stable = {p: p.read_bytes() for p in work.iterdir() if p != src}
+    for extra in ([], ["--clean"]):
+        log = execute(*command, *extra, ok=False)[1]
+        assert "contract-mismatch" in log, log
+        assert stable == {p: p.read_bytes() for p in work.iterdir() if p != src}
+    src.write_text(source.replace("fn identity", "unverified fn identity"))
+    execute(CLC, "check", src, "--incremental", cache)
+    log = execute(*command, ok=False)[1]
+    assert "unverified-forbidden" in log, log
+    assert execute(out, "7")[0].strip() == b"7"
+
+
+def verify_manifest_policy(work):
+    project, src = work / "app.clproj", work / "identity.cl"
+    cache = work / "latest.clcache"
+    policy = {"contracts": work / "reviewed.json", "effects": work / "effects.json"}
+    project.write_text('project ["identity.cl"]; strict; contracts "reviewed.json"; effects "effects.json";')
+    spec = "intent Identity(x: 0..10) -> 0..10 { uses []; ensures result == x; }\n"
+    original = spec + "fn identity implements Identity { return [x] = x; }"
+    src.write_text(original)
+    for kind, path in policy.items():
+        path.write_bytes(execute(CLC, kind, src)[0])
+    invoke = [CLC, "emit-c", project, "identity", "--incremental", cache]
+    assert execute(*invoke)[0] == execute(CLC, "emit-c", src, "identity")[0]
+    assert "proof_hits=1" in execute(*invoke)[1]
+    stored = [path.read_bytes() for path in policy.values()]
+    for text, expected in [
+        (original.replace("= x;", "= 10 - x;"), "contract-mismatch"),
+        (spec + "proc identity implements Identity { [] var a[1]: 0..10 = 0; "
+         "[a,x] a[0] = x; [a] return a[0]; }", "effect-mismatch"),
+        (original.replace("fn identity", "unverified fn identity"), "unverified-forbidden"),
+        (original.replace("ensures", "allows"), "unique-intent-required"),
+    ]:
+        src.write_text(text)
+        # Warm the cache outside the manifest and supply matching alternative
+        # baselines. Neither must relax any of the project's three requirements.
+        execute(CLC, "emit-c", src, "identity", "--incremental", cache)
+        before = cache.read_bytes()
+        extra = []
+        for kind in policy:
+            candidate = work / ("new-" + kind + ".json")
+            candidate.write_bytes(execute(CLC, kind, src)[0])
+            extra.extend(["--require-" + kind, candidate])
+            if expected.endswith("-mismatch"):
+                preview = [CLC, "preview-" + kind, project]
+                assert execute(*preview)[0] == candidate.read_bytes()
+                assert not execute(*preview, "--incremental", cache, ok=False)[0]
+        for flags in ([], extra):
+            output, log = execute(*invoke, *flags, ok=False)
+            assert not output and expected in log and "verify identity" not in log, log
+        if expected == "contract-mismatch":
+            output, log = execute(CLC, "context", project, "--locals", "--incremental", cache, ok=False)
+            assert not output and expected in log and "verify identity" not in log, log
+        assert cache.read_bytes() == before
+        assert [path.read_bytes() for path in policy.values()] == stored
+
+
+def verify_large_output(work):
+    src, cache, lock = work / "large.cl", work / "latest.clcache", work / "reviewed.json"
+    tail = "unverified proc tail() uses [] { [] return 0; }"
+    src.write_text(tail)
+    execute(CLC, "emit-c", src, "tail", "--incremental", cache)
+    before = cache.read_bytes()
+    # A compact expression can exceed the source byte limit when serialized.
+    name = "x" * 63
+
+    def sum_tree(n):
+        if n == 1:
+            return name
+        return "(" + sum_tree(n // 2) + "+" + sum_tree(n - n // 2) + ")"
+
+    src.write_text(f"intent T({name}:0..0)->0..0 {{uses [];ensures result=={sum_tree(15000)};}}"
+                   "fn f implements T {return [] = 0;}")
+    lock.write_bytes(execute(CLC, "contracts", src, "--strict")[0])
+    assert src.stat().st_size < 1024 * 1024 < lock.stat().st_size
+    _, log = execute(CLC, "check", src, "--require-contracts", lock, "--incremental", cache)
+    assert "cache=not-saved" in log and cache.read_bytes() == before, log
+
+    # A single C body can exceed even the 4 MiB ordinary capture limit.
+    # The cached next body must still be emitted exactly once after streaming.
+    add = "[] a = " + "+".join(["1"] * 32) + ";\n"
+    lines = "".join(f'[put] put("{i:04d}{"?" * 4090}\\n");\n' for i in range(245))
+    src.write_bytes(("unverified proc main() uses [put] {\n[] var a = 0;\n" +
+                     add * 450 + lines + "[] return 0;\n}\n" + tail).encode())
+    args = [CLC, "emit-c", src, "main"]
+    cold, _ = execute(*args)
+    output, log = execute(*args, "--incremental", cache)
+    assert len(cold) > 4 * 1024 * 1024 and output == cold, log
+    assert "emitted=1 code_hits=1 cache=not-saved" in log, log
+    assert cache.read_bytes() == before and set(work.iterdir()) == {src, cache, lock}
+
+
+def verify_capacity(work):
+    # The last hit can restore all 1,024 paths and exactly one million
+    # steps. A changed import discards even an unaffordable old proof.
+    for used, imports, expected in [
+        (0, 0, b"1 1024 1000000 512 1"),
+        (1, 0, b"-1 0 1 511 0"),
+        (1, -1, b"0 0 1 511 1"),
+    ]:
+        output, _ = execute(CLC, "run", ROOT / "compiler/core.cl", "restoreProof",
+                            "0", str(used), "511", "0", "1", str(imports), "1025001024", "--strict")
+        assert output.strip() == expected, output
+
+    # A check may retain 512 old C bodies alongside 512 new proof pairs.
+    # The following emit replaces both C groups and reuses all 512 proofs.
+    src, cache = work / "table.cl", work / "latest.clcache"
+    procs = [f"unverified proc p{i}() uses [] {{ [] return 0; }}" for i in range(512)]
+    functions = [f"intent I{i}() -> 0..0 {{ uses []; ensures result == 0; }} "
+                 f"fn f{i} implements I{i} {{ return [] = 0; }}" for i in range(512)]
+
+    def build(declarations, entry, proofs):
+        src.write_text("\n".join(declarations))
+        args = [CLC, "emit-c", src, entry, "--incremental", cache]
+        first, log = execute(*args)
+        assert "damaged" not in log and "cache=not-saved" not in log, log[-300:]
+        assert f"proof_hits={proofs} " in log and first == execute(*args[:-2])[0], log[-300:]
+        second, log = execute(*args)
+        assert first == second and "cache=unchanged" in log, log[-300:]
+        assert f"proof_hits={proofs} emitted=0 code_hits=512 " in log, log[-300:]
+        assert cache.stat().st_size < 2 * 1024 * 1024
+
+    build(procs, "p0", 0)
+    src.write_text("\n".join(functions))
+    graph = execute(CLC, "graph", src)[0].ljust(1024 * 1024, b" ")
+    src.write_bytes(graph)
+    check = [CLC, "check", src, "--incremental", cache]
+    assert "cache=updated" in execute(*check)[1]
+    before = cache.read_bytes()
+    src.write_bytes(graph + b"\n")
+    assert "1 MiB" in execute(*check, ok=False)[1] and cache.read_bytes() == before
+    build(functions, "f0", 512)
+    before = cache.read_bytes()
+    build(list(reversed(functions)), "f0", 512)
+    assert cache.read_bytes() == before
+    build(functions[:128] + procs[:384], "p0", 128)
+    build(procs, "p0", 0)
+    assert len(list(work.iterdir())) == 2
+
+
+def verify_uniqueness(work):
+    # A proof cache hit must still reconstruct the child's public solution
+    # in this parse. The expression indices change when the caller moves.
+    source = work / "batches.cl"
+    cache = work / "batches.clcache"
+    original = (ROOT / "examples/batches.cl").read_text(encoding="utf-8")
+    args = [CLC, "emit-c", source, "batch", "--strict"]
+    warm = [*args, "--incremental", cache]
+
+    def emit(text, verified):
+        source.write_text(text, encoding="utf-8")
+        code, log = execute(*warm)
+        assert code == execute(*args)[0]
+        assert [s[7:] for s in log.splitlines() if s.startswith("verify ")] == verified, log
+        return log
+
+    emit(original, ["perBox", "batch"])
+    pivot = original.index("intent Batch")
+    moved = original[pivot:] + "\n" + original[:pivot]
+    assert "cache=unchanged" in emit(moved, [])
+    changed = moved.replace("quantity * boxes;", "boxes * quantity;")
+    emit(changed, ["batch"])
+    stable = cache.read_bytes()
+    for invalid, reason in [
+        (changed.replace("boxes > 0", "boxes >= 0"), "intent-uniqueness-unproved PerBox"),
+        (changed.replace("boxes * quantity;", "boxes * (quantity / 2);"), "proof-required Batch"),
+    ]:
+        source.write_text(invalid, encoding="utf-8")
+        code, log = execute(*warm, ok=False)
+        assert not code and reason in log and cache.read_bytes() == stable, log
+    assert "cache=unchanged" in emit(changed, [])
+
+
+def verify_effects(work):
+    src, exe, lock = work / "main.cl", work / "main.exe", work / "effects.json"
+    program = """buffer data[1];
+unverified proc main() uses [data] { [data] return data[0]; }
+"""
+    src.write_text(program, encoding="utf-8")
+    lock.write_bytes(execute(CLC, "effects", src)[0])
+    args = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC,
+            src, "main", "-o", exe, "--require-effects", lock]
+    execute(*args)
+    src.write_text(program.replace("return data[0];", "data[0] = 1; [] return 0;"), encoding="utf-8")
+    cache = work / "main.exe.clcache"
+    execute(CLC, "emit-c", src, "main", "--incremental", cache)
+    reject_duplicate_baseline(args, "effects", src, lock)
+    stable = {p: p.read_bytes() for p in work.iterdir()}
+    for extra in ([], ["--clean"]):
+        assert "effect-mismatch" in execute(*args, *extra, ok=False)[1]
+        assert stable == {p: p.read_bytes() for p in work.iterdir()}
+
+
+for check in (verify_cache, verify_module_reuse, verify_choice_reuse, verify_i64, verify_native,
+              verify_cc_identity, verify_project,
+              verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
+              verify_effects, verify_capacity, verify_large_output):
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+        check(Path(directory))

@@ -1,0 +1,429 @@
+// Intent contracts and pure dataflow nodes. Intent and implementation
+// names resolve after parsing, so either order is legal.
+buffer ns[1];
+buffer wide[513];
+buffer intentName[513];
+buffer intentLine[513];
+buffer impl[513];
+buffer spec[513];
+buffer contract[513];
+buffer exempt[513];
+buffer inputs[513];
+buffer parameter[4104];
+buffer lower[4104];
+buffer upper[4104];
+buffer outLo[513];
+buffer outHi[513];
+buffer pre[513];
+buffer post[513];
+buffer multiResult[513];
+buffer nodeCount[513];
+buffer nodeName[16416];
+buffer nodeLine[16416];
+buffer nodeExpr[16416];
+buffer nodeDeps[16416];
+buffer split[513];
+buffer cut[513];
+buffer splitLine[513];
+buffer preLine[513];
+buffer postLine[513];
+buffer nodeIdLine[16416];
+
+unverified proc quoted() uses [kind,cursor,error,pop] {
+    [kind,cursor] if (kind[cursor[0]]!=3) { [error] error("graph-string"); }
+    [pop] return pop();
+}
+unverified proc field(key) uses [quoted,issue,row,need] {
+    [quoted,key] if (quoted()!=key) { [issue,row,key] issue(row(),"expected-field",key); }
+    [need] need(":");
+    [] return 0;
+}
+unverified proc comma(key) uses [need,field] { [need] need(","); [field,key] return field(key); }
+unverified proc graphExpr(depth) uses [makeSlice,error,row,kind,cursor,make,ident,take,wire,integer,tok,alpha,quoted,need,graphExpr,append,prec,len,byte,count,op] {
+    [depth] if (depth>64) { [error] error("limit"); }
+    [row] var at = row();
+    [kind,cursor,alpha,byte,tok] if (kind[cursor[0]]==3 && alpha(byte(tok[cursor[0]],0))) { [make,ident,at] return make("id",ident(),at); }
+    [take] if (!take("[")) { [make,integer,at] return make("num",integer(),at); }
+    [quoted] var k = quoted();
+    [] var name = 0;
+    [wire,k] if (wire[0]==2 && k=="text") {
+        [need] need(",");
+        [quoted] var value = quoted();
+        [need] need("]");
+        [make,value,at] return make("text",value,at);
+    }
+    [k] if (k=="at" || k=="slice") {
+        [need] need(","); [ident] name = ident(); [need] need(",");
+        [graphExpr,depth] var sub = graphExpr(depth+1);
+        [k] if (k=="slice") {
+            [need] need(",");
+            [graphExpr,depth] var width = graphExpr(depth+1);
+            [need] need("]");
+            [makeSlice,name,at,sub,width] return makeSlice(name,at,sub,width);
+        }
+        [need] need("]");
+        [append,make,name,at,sub] return append(make("at",name,at),sub);
+    }
+    [k] if (k=="call") {
+        [need] need(",");
+        [ident] name = ident();
+    } else {
+        [len,k,prec,byte] if (len(k)>2 || (!prec(byte(k,0),byte(k,1)) && k!="!" && k!="?:")) { [error] error("operator"); }
+    }
+    [make,k,name,at] var e = make(k,name,at);
+    [take] while (take(",")) { [append,e,graphExpr,depth] append(e,graphExpr(depth+1)); }
+    [need] need("]");
+    [k,count,e] if (k=="-" && count[e]==1) { [op,e] op[e] = "neg"; [e] return e; }
+    [k,count,e] if (k!="call" && count[e]!=(k=="!" ? 1 : k=="?:" ? 3 : 2)) { [error] error("arity"); }
+    [e] return e;
+}
+buffer intentIndex[65536];
+unverified proc newSpec() uses [ns,nextIndex,error,intentLine,row,intentName,ident,registerSymbol,intentIndex,issue] {
+    [ns,nextIndex] var s = nextIndex(ns[0],513);
+    [s] if (!s) { [error] error("limit"); }
+    [intentLine,s,row] intentLine[s] = row();
+    [ident] var name = ident();
+    [registerSymbol,intentIndex,name,intentName,s,ns] var inserted = registerSymbol(intentIndex[name,1],intentName[s,1],ns,name,s);
+    [inserted] if (!inserted) { [issue,intentLine,s,name] issue(intentLine[s],"duplicate",name); }
+    [s] return s;
+}
+unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
+    [wire] if (wire[0]) { [need] need("["); }
+    [integer] var lowBound = integer();
+    [need,wire] need(wire[0] ? "," : "..");
+    [integer] var highBound = integer();
+    [p] if (p) { [paramUnit,p,readUnit] paramUnit[p] = readUnit(); }
+    else { [outUnit,s,readUnit] outUnit[s] = readUnit(); }
+    [wire] if (wire[0]) { [need] need("]"); }
+    [lowBound,highBound,wide,s] if (lowBound>highBound || (!wide[s] && (lowBound < -2147483648 || highBound>2147483647))) { [error] error("range"); }
+    [p] if (p) {
+        [lower,p,lowBound] lower[p] = lowBound;
+        [upper,p,highBound] upper[p] = highBound;
+    } else {
+        [outLo,s,lowBound] outLo[s] = lowBound;
+        [outHi,s,highBound] outHi[s] = highBound;
+    }
+    [] return 0;
+}
+unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,error,parameter,ident,bounds] {
+    [wire] var json = wire[0];
+    [json] var end = json ? "]" : ")";
+    [need,json] need(json ? "[" : "(");
+    [take,end] if (!take(end)) {
+        [] var more = 1;
+        [more] while (more) {
+            [inputs,s] if (inputs[s]>=8) { [error] error("arity"); }
+            [s,inputs] var p = s*8+inputs[s];
+            [inputs,s] inputs[s] = inputs[s]+1;
+            [json] if (json) { [need] need("["); }
+            [argLine,p,row] argLine[p] = row();
+            [parameter,p,ident] parameter[p] = ident();
+            [json] if (!json) { [readView,s,p] readView(s,p); }
+            [need,json] need(json ? "," : ":");
+            [bounds,s,p] bounds(s,p);
+            [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
+            [take] more = take(",");
+        }
+        [need,end] need(end);
+    }
+    [] return 0;
+}
+unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,readParams,need,bounds,uses,edges,take,pre,expr,post,multiResult] {
+    [newSpec] var s = newSpec();
+    [take] if (take("<")) {
+        [wide,s,take] wide[s] = take("i64");
+        [wide,s] if (!wide[s]) { [need] need("i32"); }
+        [need] need(">");
+    }
+    [readParams,s] readParams(s);
+    [need] need("->");
+    [bounds,s] bounds(s,0);
+    [need] need("{");
+    [need] need("uses");
+    [uses,s,edges] uses[s] = edges();
+    [need] need(";");
+    [preLine,s,row] preLine[s] = row();
+    [take] if (take("requires")) { [pre,s,expr] pre[s] = expr(); [need] need(";"); }
+    [readUpdate,s] readUpdate(s);
+    [postLine,s,row] postLine[s] = row();
+    [multiResult,s,take] multiResult[s] = take("allows");
+    [multiResult,s] if (!multiResult[s]) { [need] need("ensures"); }
+    [post,s,expr] post[s] = expr();
+    [need] need(";");
+    [need] return need("}");
+}
+unverified proc node(f) uses [nodeCount,error,nodeLine,row] {
+    [nodeCount,f] if (nodeCount[f]>=32) { [error] error("limit"); }
+    [f,nodeCount] var i = f*32+nodeCount[f];
+    [nodeCount,f] nodeCount[f] = nodeCount[f]+1;
+    [nodeLine,i,row] nodeLine[i] = row();
+    [i] return i;
+}
+unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer] {
+    [take] var skip = take("unverified");
+    [skip,take] var seqForm = !skip && take("proc");
+    [seqForm] if (!seqForm) { [need] need("fn"); }
+    [newFn] var f = newFn();
+    [exempt,f,skip] exempt[f] = skip;
+    [need] need("implements");
+    [contract,f,ident] contract[f] = ident();
+    [seqForm] if (seqForm) {
+        [nodeCount,f] nodeCount[f] = 1;
+        [body,f,procBlock] body[f] = procBlock(0,1);
+        [body,f] if (!body[f]) { [error] error("missing-return"); }
+        [] return 0;
+    }
+    [need] need("{");
+    [] var last = 0;
+    [last] while (!last) {
+        [node,f] var i = node(f);
+        [nodeIdLine,i,row] nodeIdLine[i] = row();
+        [take] last = take("return");
+        [last] if (last) { [nodeName,i] nodeName[i] = "result"; }
+        else { [need] need("let"); [nodeIdLine,i,row] nodeIdLine[i] = row(); [nodeName,i,ident] nodeName[i] = ident(); [declaredUnit,i,readUnit] declaredUnit[i] = readUnit(); }
+        [nodeDeps,i,edges] nodeDeps[i] = edges();
+        [need] need("=");
+        [nodeExpr,i,expr] nodeExpr[i] = expr();
+        [need] need(";");
+    }
+    [take] if (take("proof")) {
+        [need] need("{"); [need] need("split"); [splitLine,f,row] splitLine[f] = row(); [split,f,ident] split[f] = ident();
+        [need] need("at"); [cut,f,integer] cut[f] = integer(); [need] need(";"); [need] need("}");
+    }
+    [need] return need("}");
+}
+unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tok,cursor,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer] {
+    [need] need("{"); [field] field("fn");
+    [newFn] var f = newFn();
+    [comma] comma("intent");
+    [newSpec] var s = newSpec();
+    [contract,f,intentName,s] contract[f] = intentName[s];
+    [need] need(",");
+    [tok,cursor] if (tok[cursor[0]]=="arithmetic") {
+        [field] field("arithmetic");
+        [quoted] if (quoted()!="i64") { [error] error("arithmetic"); }
+        [wide,s] wide[s] = 1;
+        [need] need(",");
+    }
+    [field] field("unverified");
+    [exempt,f,take] exempt[f] = take("true");
+    [exempt,f] if (!exempt[f]) { [need] need("false"); }
+    [comma] comma("uses"); [uses,s,edges] uses[s] = edges();
+    [comma] comma("inputs"); [readParams,s] readParams(s);
+    [comma] comma("output"); [bounds,s] bounds(s,0);
+    [need] need(","); [preLine,s,row] preLine[s] = row(); [field] field("requires");
+    [take] if (!take("null")) { [pre,s,graphExpr] pre[s] = graphExpr(1); }
+    [need] need(",");
+    [tok,cursor] if (tok[cursor[0]]=="updates") { [readUpdate,s] readUpdate(s); [need] need(","); }
+    [postLine,s,row] postLine[s] = row();
+    [multiResult,s,tok,cursor] multiResult[s] = tok[cursor[0]]=="allows";
+    [field,multiResult,s] field(multiResult[s] ? "allows" : "ensures");
+    [post,s,graphExpr] post[s] = graphExpr(1);
+    [need] need(","); [quoted] var form = quoted(); [need] need(":");
+    [form] if (form=="body") {
+        [exempt,f] if (exempt[f]) { [error] error("contract"); }
+        [nodeCount,f] nodeCount[f] = 1;
+        [body,f,graphBlock] body[f] = graphBlock(0,1);
+        [body,f] if (!body[f]) { [error] error("missing-return"); }
+        [need] return need("}");
+    }
+    [form] if (form!="nodes") { [error] error("expected-field"); }
+    [need] need("[");
+    [] var more = 1;
+    [more] while (more) {
+        [node,f] var i = node(f);
+        [need] need("{"); [field] field("id"); [nodeIdLine,i,row] nodeIdLine[i] = row(); [nodeName,i,ident] nodeName[i] = ident();
+        [need] need(",");
+        [tok,cursor] if (tok[cursor[0]]=="unit") {
+            [nodeName,i] if (nodeName[i]=="result") { [error] error("unit-on-result"); }
+            [field] field("unit"); [declaredUnit,i,dimension] declaredUnit[i] = dimension(); [need] need(",");
+        }
+        [field] field("depends"); [nodeDeps,i,edges] nodeDeps[i] = edges();
+        [comma] comma("expr"); [nodeExpr,i,graphExpr] nodeExpr[i] = graphExpr(1);
+        [need] need("}");
+        [take] more = take(",");
+    }
+    [nodeName,f,nodeCount] if (nodeName[f*32+nodeCount[f]-1]!="result") { [error] error("missing-return"); }
+    [need] need("]");
+    [take] if (take(",")) {
+        [field] field("split"); [need] need("["); [splitLine,f,row] splitLine[f] = row(); [split,f,ident] split[f] = ident(); [need] need(",");
+        [cut,f,integer] cut[f] = integer(); [need] need("]");
+    }
+    [need] return need("}");
+}
+unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tok,cursor,readIntent,readFn] {
+    [wire] if (wire[0]) {
+        [field] field("functions"); [need] need("[");
+        [take] if (!take("]")) {
+            [graphFn] graphFn();
+            [take] while (take(",")) { [graphFn] graphFn(); }
+            [need] need("]");
+        }
+        [wire] if (wire[0]==1) {
+            [need] need("}");
+            [peek] if (peek()) { [error] error("trailing-data"); }
+        } else { [need] need(","); }
+    } else {
+        [peek,tok,cursor] while (peek() && peek()!="buffer" && !(peek()=="unverified" && tok[cursor[0]+1]=="proc")) {
+            [take] if (take("intent")) { [readIntent] readIntent(); } else { [readFn] readFn(); }
+        }
+    }
+    [] return 0;
+}
+
+
+// Bind values and calls without expanding a callee. Local and global
+// topological orders are independent.
+buffer mark[16416];
+buffer order[16416];
+buffer wave[16416];
+buffer ordered[513];
+buffer state[513];
+buffer visitParent[513];
+buffer schedule[513];
+buffer scheduled[1];
+buffer sawResult[1];
+
+unverified proc link() uses [argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
+    [] var f = 1;
+    [f,nf] while (f<=nf[0]) {
+        [intentIndex,contract,f] var s = intentIndex[contract[f]];
+        [s] if (!s) { [issue,fnLine,f,contract] issue(fnLine[f],"unknown-intent",contract[f]); }
+        [linkDefinition,impl,s,spec,f,contract,intentName] var linked = linkDefinition(impl[s,1],spec[f,1],f,s,contract[f],intentName[s]);
+        [linked] if (!linked) { [issue,fnLine,f,contract] issue(fnLine[f],"duplicate",contract[f]); }
+        [arity,f,inputs,s] arity[f] = inputs[s];
+        [] var n = 0;
+        [n,arity,f,nodeCount] while (n<arity[f]+nodeCount[f]-1) {
+            [n,arity,f,parameter,s,nodeName] var name = n<arity[f] ? parameter[s*8+n] : nodeName[f*32+n-arity[f]];
+            [n,arity,f,argLine,s,nodeIdLine] var at = n<arity[f] ? argLine[s*8+n] : nodeIdLine[f*32+n-arity[f]];
+            [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,at,name] issue(at,"reserved",name); }
+            [n,arity,f] if (n<arity[f]) { [linkView,f,s,n] linkView(f,s,n); }
+            [addLocal,f,n,name,at] n = addLocal(f,n,name,at);
+        }
+        [local,f,n] local[f*64+n] = "result";
+        [f] f = f+1;
+    }
+    [] var j = 1;
+    [j,ns] while (j<=ns[0]) {
+        [impl,j] if (!impl[j]) { [issue,intentLine,j,intentName] issue(intentLine[j],"missing-implementation",intentName[j]); }
+        [j] j = j+1;
+    }
+    [] return 0;
+}
+
+// Context -1 is ensures, 0 is requires, positive values index body nodes.
+// In a checked block, -(edge list + 1) identifies the current statement.
+unverified proc bind(e,f,ctx) uses [wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,sawResult,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
+    [op,e] var k = op[e];
+    [val,e] var v = val[e];
+    [loc,e] var at = loc[e];
+    [k] if (k=="num") {
+        [wide,spec,f,v] if (!wide[spec[f]] && (v < -2147483648 || v>2147483647)) { [issue,at] issue(at,"range","i32"); }
+        [] return 0;
+    }
+    [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
+    [ctx,k] if ((ctx < -1 && k=="id") || k=="at") { [bindReference,e,f,ctx] return bindReference(e,f,ctx,0); }
+    [k] if (k=="call") { [bindCall,e,f,ctx] return bindCall(e,f,ctx); }
+    [k] if (k=="text") { [issue,at] issue(at,"type","pure integer expression required"); }
+    [k] if (k=="id") {
+        [ctx,v] if (ctx==-1 && v=="result") {
+            [sawResult] sawResult[0] = 1;
+            [slot,e,arity,f,nodeCount] slot[e] = arity[f]+nodeCount[f]-1;
+            [] return 0;
+        }
+        [arity,f] var n = arity[f];
+        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; [requireEdge,nodeDeps,ctx,v,at] requireEdge(nodeDeps[ctx],v,at,1); }
+        [slot,e,localIndex,f,n,v,at] slot[e] = localIndex(f,n,v,at);
+        [slot,e,arity,f,declSlot] if (slot[e]<arity[f] && declSlot[f*64+slot[e]]) { [issue,at,v] issue(at,"type",v); }
+        [] return 0;
+    }
+    [] var j = 0;
+    [] var bits = 0;
+    [j,count,e] while (j<count[e]) {
+        [bits,bind,child,e,j,f,ctx] bits = bits*2+bind(child[e*8+j],f,ctx);
+        [j] j = j+1;
+    }
+    [k] if (k=="?:") {
+        [bits] if (bits!=4 && bits!=7) { [issue,at,k] issue(at,"type",k); }
+        [bits] return bits==7;
+    }
+    [k] var logic = k=="!" || k=="&&" || k=="||";
+    [bits,logic,j] if (bits!=(logic ? (j==1 ? 1 : 3) : 0)) { [issue,at,k] issue(at,"type",k); }
+    [prec,byte,k] var strength = prec(byte(k,0),byte(k,1));
+    [logic,strength] return logic || strength==4 || strength==5;
+}
+// Finish binding each expression before descending into another node.
+// Stack depth is bounded by the sum of graph and expression depths.
+unverified proc visit(f,i) uses [edge,visit,nodeCount,wave,max,mark,issue,nodeLine,nodeName,bind,nodeExpr,exact,nodeDeps,order,ordered] {
+    [mark,i] if (mark[i]==2) { [] return 0; }
+    [mark,i] if (mark[i]) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"cycle",nodeName[i]); }
+    [mark,i] mark[i] = 1;
+    [bind,nodeExpr,i,f] if (bind(nodeExpr[i],f,i)) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"type",nodeName[i]); }
+    [exact,nodeDeps,i,nodeLine] exact(nodeDeps[i],nodeLine[i]);
+    [nodeDeps,i] var d = nodeDeps[i];
+    [edge,d] while (edge[d]) {
+        [f] var parent = f*32;
+        [parent,f,nodeCount] while (parent<f*32+nodeCount[f]-1) {
+            [nodeName,parent,edge,d] if (nodeName[parent]==edge[d]) {
+                [visit,f,parent] visit(f,parent);
+                [wave,i,max,parent] wave[i] = max(wave[i],wave[parent]+1);
+            }
+            [parent] parent = parent+1;
+        }
+        [d] d = d+1;
+    }
+    [mark,i] mark[i] = 2;
+    [order,f,ordered,i] order[f*32+ordered[f]] = i;
+    [ordered,f] ordered[f] = ordered[f]+1;
+    [] return 0;
+}
+// Advance the caller before descending. Finishing a callee resumes at
+// its next sibling, preserving declaration order without C recursion.
+unverified proc sortFn(root) uses [error,intentIndex,intentName,state,visitParent,startVisit,advanceVisit,finishVisit,issue,fnLine,fnName,uses,spec,edge,seen,impl,schedule,scheduled] {
+    [state,root] if (state[root]<0) { [] return 0; }
+    [startVisit,state,root,visitParent,uses,spec] var f = startVisit(state[root,1],visitParent[root,1],0,root,uses[spec[root]]);
+    [f] while (f) {
+        [edge,state,f] if (edge[state[f]]) {
+            [advanceVisit,state,f] var d = advanceVisit(state[f,1]);
+            // Check each recorded binding against both maps once before
+            // the verifier, effects and cache consume it.
+            [seen,d,intentIndex,edge,intentName] if (!seen[d] || seen[d]!=intentIndex[edge[d]] || intentName[seen[d]]!=edge[d]) { [error] error("internal-edge"); }
+            [impl,seen,d] var g = impl[seen[d]];
+            [state,g] if (state[g]>0) { [issue,fnLine,g,fnName] issue(fnLine[g],"cycle",fnName[g]); }
+            [state,g] if (!state[g]) {
+                [startVisit,state,g,visitParent,f,uses,spec] f = startVisit(state[g,1],visitParent[g,1],f,g,uses[spec[g]]);
+            }
+        } else {
+            [finishVisit,state,f,visitParent,schedule,scheduled] f = finishVisit(state[f,1],visitParent[f,1],schedule[scheduled[0],1],scheduled,f);
+        }
+    }
+    [] return 0;
+}
+unverified proc resolve() uses [bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,sawResult,post,visit,nodeCount,mark,nodeLine,nodeName,exact,uses,sortFn] {
+    [link] link();
+    [] var f = 1;
+    [f,nf] while (f<=nf[0]) {
+        [currentFn,f] currentFn[0] = f;
+        [spec,f] var s = spec[f];
+        [pre,s,bind,f] if (pre[s] && !bind(pre[s],f,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
+        [bindUpdate,f,s] bindUpdate(f,s);
+        [sawResult] sawResult[0] = 0;
+        [bind,post,s,f,sawResult] if (!bind(post[s],f,-1) || !sawResult[0]) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
+        [body,f] if (body[f]) {
+            [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+        } else { [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1); }
+        [body,f,nodeCount] var i = body[f] ? nodeCount[f] : 0;
+        [i,nodeCount,f] while (i<nodeCount[f]) {
+            [f,i] var n = f*32+i;
+            [mark,n] if (!mark[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
+            [i] i = i+1;
+        }
+        [exact,uses,s,intentLine] exact(uses[s],intentLine[s]);
+        [checkUnits,f,s] checkUnits(f,s);
+        [f] f = f+1;
+    }
+    [currentFn] currentFn[0] = 0;
+    [] f = 1;
+    [f,nf] while (f<=nf[0]) { [sortFn,f] sortFn(f); [f] f = f+1; }
+    [] return 0;
+}

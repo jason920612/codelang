@@ -1,0 +1,232 @@
+// Only the row being initialized is borrowed from each proof table.
+// A fresh symbolic row cannot inherit a stale axis, even after a rewind.
+intent ClearTerms<i64>(terms[16]: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    updates terms[0] = 0;
+    updates terms[1] = 0;
+    updates terms[2] = 0;
+    updates terms[3] = 0;
+    updates terms[4] = 0;
+    updates terms[5] = 0;
+    updates terms[6] = 0;
+    updates terms[7] = 0;
+    updates terms[8] = 0;
+    updates terms[9] = 0;
+    updates terms[10] = 0;
+    updates terms[11] = 0;
+    updates terms[12] = 0;
+    updates terms[13] = 0;
+    updates terms[14] = 0;
+    updates terms[15] = 0;
+    ensures result == 0;
+}
+proc clearTerms implements ClearTerms {
+    [terms] terms[0] = 0;
+    [terms] terms[1] = 0;
+    [terms] terms[2] = 0;
+    [terms] terms[3] = 0;
+    [terms] terms[4] = 0;
+    [terms] terms[5] = 0;
+    [terms] terms[6] = 0;
+    [terms] terms[7] = 0;
+    [terms] terms[8] = 0;
+    [terms] terms[9] = 0;
+    [terms] terms[10] = 0;
+    [terms] terms[11] = 0;
+    [terms] terms[12] = 0;
+    [terms] terms[13] = 0;
+    [terms] terms[14] = 0;
+    [terms] terms[15] = 0;
+    [] return 0;
+}
+
+intent InitInterval<i64>(lowerCell[1]: -9223372036854775808..9223372036854775807,
+    upperCell[1]: -9223372036854775808..9223372036854775807,
+    originCell[1]: -9223372036854775808..9223372036854775807,
+    flags[1]: 0..1, ids[1]: 0..32767, rowId: 33..32767,
+    a: -9223372036854775808..9223372036854775807, b: -9223372036854775808..9223372036854775807) -> 33..32767 {
+    uses [AffineBox];
+    updates lowerCell[0] = a;
+    updates upperCell[0] = b;
+    updates originCell[0] = a;
+    updates flags[0] = (a == b && a >= -9007199254740992 && b <= 9007199254740992 ? 0 : 1);
+    updates ids[0] = rowId;
+    ensures result == rowId;
+}
+proc initInterval implements InitInterval {
+    [lowerCell,a] lowerCell[0] = a;
+    [upperCell,b] upperCell[0] = b;
+    [originCell,a] originCell[0] = a;
+    [flags,a,b,smallBox] flags[0] = a != b || smallBox(a,b) == 0 ? 1 : 0;
+    [ids,rowId] ids[0] = rowId;
+    [rowId] return rowId;
+}
+
+// A negative source encodes a scalar argument and a positive source denotes
+// an expression reading a cell. In the latter case the key is a value row.
+intent EntryAxis(rows[16]: 0..32767, sources[16]: -8..32767, keys[16]: 0..32767,
+    position: 0..15, rowId: 33..32767, sourceId: -8..32767, keyId: 0..32767) -> 1..16 {
+    uses [];
+    requires sourceId < 0 && keyId == 0 || sourceId > 0 && keyId > 0;
+    updates rows[position] = rowId;
+    updates sources[position] = sourceId;
+    updates keys[position] = keyId;
+    ensures result == position + 1;
+}
+proc entryAxis implements EntryAxis {
+    [rows,position,rowId] rows[position] = rowId;
+    [sources,position,sourceId] sources[position] = sourceId;
+    [keys,position,keyId] keys[position] = keyId;
+    [position] return position + 1;
+}
+
+// Apart from known equal values, only exact forms with identical
+// origins and all sixteen coefficients equal may share an index.
+intent SameIndex<i64>(common: 0..1, unknownA: 0..1, unknownB: 0..1,
+    baseA: -9223372036854775808..9223372036854775807, baseB: -9223372036854775808..9223372036854775807,
+    a[16]: -9223372036854775808..9223372036854775807, b[16]: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (common == 1 || unknownA == 0 && unknownB == 0 && baseA == baseB &&
+        a[0] == b[0] &&
+        a[1] == b[1] &&
+        a[2] == b[2] &&
+        a[3] == b[3] &&
+        a[4] == b[4] &&
+        a[5] == b[5] &&
+        a[6] == b[6] &&
+        a[7] == b[7] &&
+        a[8] == b[8] &&
+        a[9] == b[9] &&
+        a[10] == b[10] &&
+        a[11] == b[11] &&
+        a[12] == b[12] &&
+        a[13] == b[13] &&
+        a[14] == b[14] &&
+        a[15] == b[15] ? 1 : 0);
+}
+proc sameIndex implements SameIndex {
+    [common] if (common == 1) { [] return 1; }
+    [unknownA,unknownB] if (unknownA != 0 || unknownB != 0) { [] return 0; }
+    [baseA,baseB] if (baseA != baseB) { [] return 0; }
+    [a,b] if (a[0] != b[0]) { [] return 0; }
+    [a,b] if (a[1] != b[1]) { [] return 0; }
+    [a,b] if (a[2] != b[2]) { [] return 0; }
+    [a,b] if (a[3] != b[3]) { [] return 0; }
+    [a,b] if (a[4] != b[4]) { [] return 0; }
+    [a,b] if (a[5] != b[5]) { [] return 0; }
+    [a,b] if (a[6] != b[6]) { [] return 0; }
+    [a,b] if (a[7] != b[7]) { [] return 0; }
+    [a,b] if (a[8] != b[8]) { [] return 0; }
+    [a,b] if (a[9] != b[9]) { [] return 0; }
+    [a,b] if (a[10] != b[10]) { [] return 0; }
+    [a,b] if (a[11] != b[11]) { [] return 0; }
+    [a,b] if (a[12] != b[12]) { [] return 0; }
+    [a,b] if (a[13] != b[13]) { [] return 0; }
+    [a,b] if (a[14] != b[14]) { [] return 0; }
+    [a,b] if (a[15] != b[15]) { [] return 0; }
+    [] return 1;
+}
+
+// Let M = 2^54. Truncation towards zero gives x/(M+1) == 0 exactly
+// for -M <= x <= M. One zero test per coordinate keeps all boundary
+// cases on the same success path. Only comparisons run in native code.
+intent FitsQuotient<i64>(x: -54043195528445952..54043195528445952) -> 0..1 {
+    uses [FitsCoefficient];
+    ensures result == (x / 18014398509481985 == 0 ? 1 : 0);
+}
+fn fitsQuotient implements FitsQuotient {
+    return [fitsCoefficient,x] = fitsCoefficient(x);
+}
+
+// A - k*B is a residual with a zero second weight. Every coordinate
+// fits in [-2M,2M]. Overwrite the destination regardless of its prior
+// contents. An out-of-budget row returns the opaque flag before projection.
+// Constant zero operands let the C compiler omit the unused product.
+intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
+                            a[16]: -18014398509481984..18014398509481984,
+                            b[16]: -18014398509481984..18014398509481984, k: -1..1) -> 0..1 {
+    uses [ResidualTerm,FitsQuotient];
+    updates dst[0] = a[0] - k*b[0];
+    updates dst[1] = a[1] - k*b[1];
+    updates dst[2] = a[2] - k*b[2];
+    updates dst[3] = a[3] - k*b[3];
+    updates dst[4] = a[4] - k*b[4];
+    updates dst[5] = a[5] - k*b[5];
+    updates dst[6] = a[6] - k*b[6];
+    updates dst[7] = a[7] - k*b[7];
+    updates dst[8] = a[8] - k*b[8];
+    updates dst[9] = a[9] - k*b[9];
+    updates dst[10] = a[10] - k*b[10];
+    updates dst[11] = a[11] - k*b[11];
+    updates dst[12] = a[12] - k*b[12];
+    updates dst[13] = a[13] - k*b[13];
+    updates dst[14] = a[14] - k*b[14];
+    updates dst[15] = a[15] - k*b[15];
+    ensures result == ((a[0] - k*b[0]) / 18014398509481985 == 0 &&
+        (a[1] - k*b[1]) / 18014398509481985 == 0 &&
+        (a[2] - k*b[2]) / 18014398509481985 == 0 &&
+        (a[3] - k*b[3]) / 18014398509481985 == 0 &&
+        (a[4] - k*b[4]) / 18014398509481985 == 0 &&
+        (a[5] - k*b[5]) / 18014398509481985 == 0 &&
+        (a[6] - k*b[6]) / 18014398509481985 == 0 &&
+        (a[7] - k*b[7]) / 18014398509481985 == 0 &&
+        (a[8] - k*b[8]) / 18014398509481985 == 0 &&
+        (a[9] - k*b[9]) / 18014398509481985 == 0 &&
+        (a[10] - k*b[10]) / 18014398509481985 == 0 &&
+        (a[11] - k*b[11]) / 18014398509481985 == 0 &&
+        (a[12] - k*b[12]) / 18014398509481985 == 0 &&
+        (a[13] - k*b[13]) / 18014398509481985 == 0 &&
+        (a[14] - k*b[14]) / 18014398509481985 == 0 &&
+        (a[15] - k*b[15]) / 18014398509481985 == 0 ? 0 : 1);
+}
+proc differenceTerms implements DifferenceTerms {
+    [dst,residualTerm,a,b,k] dst[0] = residualTerm(a[0],b[0],0,k,0);
+    [dst,residualTerm,a,b,k] dst[1] = residualTerm(a[1],b[1],0,k,0);
+    [dst,residualTerm,a,b,k] dst[2] = residualTerm(a[2],b[2],0,k,0);
+    [dst,residualTerm,a,b,k] dst[3] = residualTerm(a[3],b[3],0,k,0);
+    [dst,residualTerm,a,b,k] dst[4] = residualTerm(a[4],b[4],0,k,0);
+    [dst,residualTerm,a,b,k] dst[5] = residualTerm(a[5],b[5],0,k,0);
+    [dst,residualTerm,a,b,k] dst[6] = residualTerm(a[6],b[6],0,k,0);
+    [dst,residualTerm,a,b,k] dst[7] = residualTerm(a[7],b[7],0,k,0);
+    [dst,residualTerm,a,b,k] dst[8] = residualTerm(a[8],b[8],0,k,0);
+    [dst,residualTerm,a,b,k] dst[9] = residualTerm(a[9],b[9],0,k,0);
+    [dst,residualTerm,a,b,k] dst[10] = residualTerm(a[10],b[10],0,k,0);
+    [dst,residualTerm,a,b,k] dst[11] = residualTerm(a[11],b[11],0,k,0);
+    [dst,residualTerm,a,b,k] dst[12] = residualTerm(a[12],b[12],0,k,0);
+    [dst,residualTerm,a,b,k] dst[13] = residualTerm(a[13],b[13],0,k,0);
+    [dst,residualTerm,a,b,k] dst[14] = residualTerm(a[14],b[14],0,k,0);
+    [dst,residualTerm,a,b,k] dst[15] = residualTerm(a[15],b[15],0,k,0);
+    [fitsQuotient,dst] if (fitsQuotient(dst[0]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[1]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[2]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[3]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[4]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[5]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[6]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[7]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[8]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[9]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[10]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[11]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[12]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[13]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[14]) == 0) { [] return 1; }
+    [fitsQuotient,dst] if (fitsQuotient(dst[15]) == 0) { [] return 1; }
+    [] return 0;
+}
+
+// For a nonzero scale, |x| <= floor(M/|scale|) implies |x*scale| <= M.
+// Reject the minimum integer before taking its magnitude. A negative
+// limit also rejects a zero scale or an origin already outside the cap.
+intent ScaleLimit<i64>(scale: -9223372036854775808..9223372036854775807, base: -18014398509481984..18014398509481984) -> -1..18014398509481984 {
+    uses [Absolute];
+    ensures result == (scale == 0 || scale == -9223372036854775808 ? -1 :
+        (base < 0 ? -base : base) > 18014398509481984 / (scale < 0 ? -scale : scale) ? -1 :
+        18014398509481984 / (scale < 0 ? -scale : scale));
+}
+proc scaleLimit implements ScaleLimit {
+    [scale] if (scale == 0 || scale == -9223372036854775808) { [] return -1; }
+    [abs,scale] var cap: 0..18014398509481984 = 18014398509481984 / abs(scale);
+    [abs,base,cap] return abs(base) > cap ? -1 : cap;
+}
+
