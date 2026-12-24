@@ -46,3 +46,17 @@ proc divisionMode implements DivisionMode {
     [yHi,yLo] if (yHi == 1 && yLo == 1) { [] return 5; }
     [square] return square;
 }
+
+// (a+b)/2 equals a when a == b. -1 denotes the exact zero remainder,
+// zero means no deduction. Never form a+b again to decide this.
+intent DoubleDivision<i64>(lowD: -9223372036854775808..9223372036854775807,
+    highD: -9223372036854775808..9223372036854775807, equal: 0..1,
+    modulo: 0..1, firstRow: 33..32767) -> -1..32767 {
+    uses [];
+    ensures result == (equal == 1 && lowD == 2 && highD == 2 ?
+        (modulo == 1 ? -1 : firstRow) : 0);
+}
+proc doubleDivision implements DoubleDivision {
+    [equal,highD,lowD] if (equal == 0 || highD != 2 || lowD != 2) { [] return 0; }
+    [modulo,firstRow] return modulo == 0 ? firstRow : -1;
+}

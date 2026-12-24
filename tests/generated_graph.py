@@ -9,7 +9,7 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables,
-                          check_frame_access, check_trace_storage, graph_statements, refs)
+                          check_frame_access, check_term_evidence, check_trace_storage, graph_statements, refs)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -1157,12 +1157,12 @@ def check_order_projection(procedures, specs, buffers):
     writes = [(p, stmt[1:]) for p, stmt, _, names in graph_writes(procedures, specs, buffers)
               if names.intersection(rows)]
     require(sorted(p for p, _ in writes) ==
-            ["checkPath", "checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
+            ["checkPath", "checkPath", "checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
              "propagateEntry", "propagateEntry"],
             "unexpected writer of order rows")
     reset = [stmt for p, stmt in writes if p == "checkPath"]
     path = [s[1:] for s in bodies["checkPath"]]
-    require(reset == [["set", count, 0], ["set", ["at", "orderCount", 1], 0]] and
+    require(reset == [["set", ["at", "orderCount", k], 0] for k in range(3)] and
             all(s in path[:path.index(["set", ["at", "facts", 0], 0])] for s in reset),
             "order rows must reset at path entry")
 
@@ -1248,7 +1248,7 @@ def check_projection_mutations(procedures, specs, buffers):
 def check_order_borrows(procedures, specs, buffers):
     """The checked kernels see individual cells. Verify the caller's row selection."""
     queue = {"orderSeen", "orderQueue", "orderSide"}
-    require(buffers.get("orderCount") == 2
+    require(buffers.get("orderCount") == 3
             and all(buffers.get(name) == 97 for name in queue | {"orderLeft", "orderRight", "orderDir", "orderForward"})
             and buffers.get("lo") == buffers.get("hi") == 32768, "wrong order table capacity")
     require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
@@ -1481,6 +1481,7 @@ def check(source, graph, effects):
     check_frame_access(graph["procedures"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"])
+    check_term_evidence(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
@@ -1540,6 +1541,24 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph["procedures"])
+        for name, needle, replacement in [
+            ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
+            ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
+            ("sameValue", ["at", "identity", "b"], ["at", "identity", "a"]),
+            ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
+            ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
+            ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
+            ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow"],
+             ["call", "sameTermOperand", "product", "product"]),
+        ]:
+            # This checker needs just the selected bodies. Keep unrelated
+            # definitions shared and never modify the original graph.
+            owner = next(p for p in graph["procedures"] if p["proc"] == name)
+            encoded = json.dumps(owner["body"])
+            require(encoded.count(json.dumps(needle)) == 1, name + ": stale mutation")
+            altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
+            changed = [altered if p is owner else p for p in graph["procedures"]]
+            rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
         for name in ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)

@@ -45,7 +45,7 @@ unverified proc productEnd(a,b,x,y,at) uses [productFits,sign,productSense,lo,hi
 // Keep imported non-strict orders separate from the signed affine
 // differences. Zero is equality, +/-1 strict, +/-2 inclusive, 3 unknown.
 buffer identity[32768];
-buffer orderCount[2];
+buffer orderCount[3];
 buffer orderDir[97];
 buffer orderLeft[97];
 buffer orderRight[97];
@@ -282,21 +282,40 @@ unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,te
 // Repeated arithmetic on the very same symbolic operands denotes the
 // same value. Keep only 64 opaque terms per path. Missing entries lose
 // precision safely. No table access, call or fresh loop value is interned.
-buffer termCount[1];
+// The first cell counts stored terms, the second limits optional
+// equality work on this path. Neither survives path replay.
+buffer termCount[2];
 buffer termOp[64];
 buffer termA[64];
 buffer termB[64];
 buffer termValue[64];
 
-// A rebuilt affine operand may have a fresh row. Only compare all 16
-// coefficients when both forms are exact and their origins agree.
-unverified proc sameTermOperand(a,b) uses [sameValue,opaque,origin,sameIndex,delta] {
+// Keep sameValue independent of the order search. It is also the
+// equivalence test used *inside* that search. Only completed arithmetic
+// may consult equalities established earlier on the current path.
+unverified proc sameTermOperand(a,b) uses [sameValue,hi,lo,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
     [sameValue,a,b] if (sameValue(a,b)) { [] return 1; }
-    [opaque,a,b,origin] if (opaque[a] || opaque[b] || origin[a]!=origin[b]) { [] return 0; }
-    [sameIndex,opaque,a,b,origin,delta] return sameIndex(
-        0,opaque[a],opaque[b],origin[a],origin[b],delta[a*16,16],delta[b*16,16]);
+    [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
+    [opaque,a,b] var linear = !opaque[a] && !opaque[b];
+    // When every coefficient agrees the difference is constant.
+    [linear,a,b,sameIndex,opaque,delta] if (linear && sameIndex(
+        0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
+    [probeLimit,termCount,steps,orderCount] if (!probeLimit(termCount[1],steps[0],orderCount[2])) { [] return 0; }
+    [steps] var before = steps[0];
+    [knownOrder,a,b] var side = knownOrder(a,b,1);
+    [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
+    [side] if (side==0) { [] return 1; }
+    // Under x == y the difference (x+1)-(y+1) can also be forced to
+    // zero. Both rows are exact and bounded. The single scratch row
+    // never enters the term table or the premise graph.
+    [linear,facts,top] if (!linear || !facts[0] || top[0]>=32767) { [] return 0; }
+    [top] var saved = top[0];
+    [add,a,b] var diff = add(a,b,-1,1);
+    [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
+    [top,saved] top[0] = saved;
+    [equal] return equal;
 }
-unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,exchangeable,byte] {
+unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte] {
     // Simplification may return an existing operand or a clone. Do not
     // change its identity or overwrite a relation on a previous row.
     [v,a,b] if (v<=a || v<=b) { [v] return v; }
@@ -306,28 +325,29 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
     [identity,v,opaque,k,lo,hi] if (identity[v]!=v || (!opaque[v] && k!="whole" && k!="%") || lo[v]==hi[v]) { [v] return v; }
     // The original operation has already passed the signed endpoint
     // checks. Canonicalize its identity only, never its evaluation.
-    [k] if (k=="*") {
-        [lo,b,hi] if (lo[b]==2 && hi[b]==2) { [] k = "+"; [a] b = a; }
-        else { [lo,a,hi] if (lo[a]==2 && hi[a]==2) { [] k = "+"; [b] a = b; } }
+    [doubleOperand,k,lo,a,hi,b] var twice = doubleOperand(k=="*",lo[a],hi[a],lo[b],hi[b]);
+    [twice] if (twice) {
+        [] k = "+";
+        [twice] if (twice==1) { [a] b = a; } else { [b] a = b; }
     }
-    [exchangeable,byte,k] var commute = exchangeable(byte(k,0));
+    [byte,k] var head = byte(k,0);
+    [exchangeable,head] var commute = exchangeable(head);
     [termCount] var i = termCount[0];
     [i] while (i) {
         [i] i = i-1;
-        [termOp,i,k,sameTermOperand,termA,a,termB,b,commute] if (termOp[i]==k && (
-            sameTermOperand(termA[i],a) && sameTermOperand(termB[i],b) ||
-            commute && sameTermOperand(termA[i],b) && sameTermOperand(termB[i],a))) {
-            [identity,v,termValue,i] identity[v] = identity[termValue[i]];
-            [refineOrder,v] return refineOrder(v);
+        [termOp,i,k] if (termOp[i]==k) {
+            [sameTermOperand,termA,i,a,termB,b] var aligned = sameTermOperand(termA[i],a) && sameTermOperand(termB[i],b);
+            [aligned,commute,sameTermOperand,termA,i,b,termB,a] var crossed =
+                !aligned && commute && sameTermOperand(termA[i],b) && sameTermOperand(termB[i],a);
+            [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
+                shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
+            [found] if (found) { [refineOrder,v] return refineOrder(v); }
         }
     }
     [termCount] i = termCount[0];
     [i] if (i<64) {
-        [termOp,i,k] termOp[i] = k;
-        [termA,i,a] termA[i] = a;
-        [termB,i,b] termB[i] = b;
-        [termValue,i,v] termValue[i] = v;
-        [termCount,i] termCount[0] = i+1;
+        [storeTerm,termOp,i,termA,termB,termValue,k,a,b,v] storeTerm(termOp[i,1],termA[i,1],termB[i,1],termValue[i,1],k,a,b,v);
+        [termCount,nextIndex,i] termCount[0] = nextIndex(i,65);
     }
     [v] return v;
 }

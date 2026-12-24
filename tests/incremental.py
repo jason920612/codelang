@@ -488,6 +488,27 @@ proc chain implements Chain {{
 }}"""
     check_assertion("chain", chain, "x < y && y < z", ("x < y && y > z", "x <= y && y <= z"))
 
+    # Both operands have the same range. Only the assertion changes, with
+    # identical dependency edges and no change to the executable statements.
+    product = """intent Product<i64>(x: 0..1000000000, y: 0..1000000000) -> 0..0 {
+    uses []; ensures result == 0;
+}
+proc product implements Product {
+    [x,y] assert x * y == y * x;
+    [] return 0;
+}"""
+    check_assertion("product", product, "y * x", ("y * y", "y + x"))
+
+    # Reuse of a term is valid only when the *current* premise proves equality.
+    congruent = """intent Congruent(x: 0..100, y: 0..100) -> 0..0 {
+    uses []; requires x == y; ensures result == 0;
+}
+proc congruent implements Congruent {
+    [x,y] assert (x+1) % 7 == (y+1) % 7;
+    [] return 0;
+}"""
+    check_assertion("congruent", congruent, "x == y", ("x <= y", "x >= y"))
+
     # Even a client using binary64 JSON numbers must preserve every literal.
     values = [2**53 - 1, 2**53 + 1, -(2**53 + 1), 2**63 - 1, -(2**63)]
     src.write_text("\n".join(

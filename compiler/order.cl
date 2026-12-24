@@ -279,7 +279,8 @@ proc orderSlope implements OrderSlope {
 // Choices can contribute up to 64 edges. The other 32 slots hold
 // unconditional callee guarantees, which never create path choices.
 // total[0] counts all entries, total[1] counts only imported entries.
-intent AddOrder(total[2]: 0..96, leftRows[97]: 0..32767,
+// total[2] is zero until the first equality on this path.
+intent AddOrder(total[3]: 0..96, leftRows[97]: 0..32767,
                 rightRows[97]: 0..32767, signs[97]: -2..2,
                 a: 33..32767, b: 33..32767, side: -2..2, imported: 0..1) -> 1..96 {
     uses [];
@@ -288,6 +289,7 @@ intent AddOrder(total[2]: 0..96, leftRows[97]: 0..32767,
     updates leftRows[total[0]+1] = a;
     updates rightRows[total[0]+1] = b;
     updates signs[total[0]+1] = side;
+    updates total[2] = side == 0 ? 1 : total[2];
     updates total[1] = total[1]+imported;
     updates total[0] = total[0]+1;
     ensures result == total[0]+1 && result - (total[1]+imported) <= 64;
@@ -297,8 +299,88 @@ proc addOrder implements AddOrder {
     [leftRows,dest,a] leftRows[dest] = a;
     [rightRows,dest,b] rightRows[dest] = b;
     [signs,dest,side] signs[dest] = side;
+    [total,side] total[2] = side == 0 ? 1 : total[2];
     [total,imported] total[1] = total[1]+imported;
     [total,dest] total[0] = dest;
     [total] return total[0];
+}
+
+// Only multiplication by the singleton 2 can use a repeated operand
+// as the key of a sum. 1 repeats the left row, 2 repeats the right.
+intent DoubleOperand<i64>(product: 0..1,
+    lowA: -9223372036854775808..9223372036854775807,
+    highA: -9223372036854775808..9223372036854775807,
+    lowB: -9223372036854775808..9223372036854775807,
+    highB: -9223372036854775808..9223372036854775807) -> 0..2 {
+    uses [];
+    ensures result == (product == 0 ? 0 : lowB == 2 && highB == 2 ? 1 :
+                       lowA == 2 && highA == 2 ? 2 : 0);
+}
+proc doubleOperand implements DoubleOperand {
+    [product] if (product == 0) { [] return 0; }
+    [lowB,highB] if (highB == 2 && lowB == 2) { [] return 1; }
+    [lowA,highA] return lowA != 2 || highA != 2 ? 0 : 2;
+}
+
+// On a hit the older row already denotes the same checked expression.
+// Equality permits substitution under every operation, but swapping
+// the two arguments is valid only for multiplication and addition.
+intent ShareTerm(ids[1]: 33..32767, previous: 33..32767, stored: 1..65535,
+                 requested: 1..65535, head: 0..255, aligned: 0..1, crossed: 0..1) -> 0..1 {
+    uses [Exchangeable];
+    requires previous < ids[0];
+    updates ids[0] = stored == requested && (aligned == 1 ||
+        crossed == 1 && (head == 43 || head == 42)) ? previous : ids[0];
+    ensures result == (stored == requested && (aligned == 1 ||
+        crossed == 1 && (head == 43 || head == 42)) ? 1 : 0);
+}
+proc shareTerm implements ShareTerm {
+    [stored,requested,aligned,crossed,exchangeable,head] var match =
+        stored == requested && (aligned == 1 || crossed == 1 && exchangeable(head) == 1) ? 1 : 0;
+    [ids,match,previous] ids[0] = match == 1 ? previous : ids[0];
+    [match] return match;
+}
+
+// Only a fresh owner can publish a key. Both children must predate it.
+intent StoreTerm(operators[1]: 0..65535, firstRows[1]: 0..32767,
+                 secondRows[1]: 0..32767, owners[1]: 0..32767,
+                 token: 1..65535, a: 33..32767, b: 33..32767, v: 33..32767) -> 33..32767 {
+    uses [];
+    requires a < v && b < v;
+    updates operators[0] = token;
+    updates firstRows[0] = a;
+    updates secondRows[0] = b;
+    updates owners[0] = v;
+    ensures result == v;
+}
+proc storeTerm implements StoreTerm {
+    [operators,token] operators[0] = token;
+    [firstRows,a] firstRows[0] = a;
+    [secondRows,b] secondRows[0] = b;
+    [owners,v] owners[0] = v;
+    [v] return v;
+}
+
+// Optional equality queries can traverse at most 96 edges per queued
+// vertex, 96 vertices and one root in each direction. Reserve this
+// headroom before starting a search. Charge at least one unit even
+// when no edge leaves the root.
+intent ProbeLimit(used: 0..84192, consumed: 0..1000000, equality: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (used < 65536 && consumed + 2*97*96 <= 1000000 && equality == 1 ? 1 : 0);
+}
+fn probeLimit implements ProbeLimit {
+    return [used,consumed,equality] = equality == 0 || used >= 65536 || consumed > 981376 ? 0 : 1;
+}
+intent ChargeProbe(used[1]: 0..84192, work: 0..18624,
+                   premises: 0..32) -> 1..84192 {
+    uses [];
+    requires used[0] < 65536;
+    updates used[0] = used[0] + work + 1 + premises;
+    ensures result == used[0] + work + 1 + premises;
+}
+proc chargeProbe implements ChargeProbe {
+    [used,work,premises] used[0] = used[0] + work + 1 + premises;
+    [used] return used[0];
 }
 

@@ -70,7 +70,7 @@ def partition(code, dispatch=None):
         raise ValueError("missing generated entry")
     if dispatch is not None:
         audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
-                   *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES)
+                   *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES, *audit_native.TERM_PROCEDURES)
         for procedure in audited:
             name = "z_" + procedure
             if name not in definitions:

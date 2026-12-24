@@ -460,6 +460,66 @@ proc pair implements Pair {
     verify(pair)
     verify(pair.replace("k == w", "k < w"), "assertion")
 
+    # Equality allows substitution inside a term, even when a factor
+    # changes sign. The quotient, remainder and whole part stay ordered.
+    terms = """intent Terms<i64>(x:1..99, y:1..99, z:2..9, k:-3..3) -> 1..1 {
+    uses []; ensures result == 1;
+}
+proc terms implements Terms {
+    [x,y] if (x == y) {
+        [x,y,z] assert x%z == y%z;
+        [x,y,z] assert x/z == y/z;
+        [x,y,k] assert x*k == k*y;
+        [x,y,z] assert (x+1)%z == (y+1)%z;
+        [x,y,z] assert x/z*z == y-y%z;
+    }
+    [] return 1;
+}"""
+    verify(terms)
+    for old, new in [("x == y", "x <= y"), ("== y%z", "== z%y"), ("== y/z", "== z/y"),
+                     ("y-y%z", "z-z%y"), ("(y+1)%z", "(y+2)%z"), ("k*y", "(k+1)*y")]:
+        verify(terms.replace(old, new), "assertion")
+
+    # Both safe endpoints are included. The original sum must still fit
+    # before any simplification of division or remainder can take place.
+    low, high = -(2**62), 2**62 - 1
+    doubled = f"""intent Doubled<i64>(x:{low}..{high}) -> 1..1 {{ uses []; ensures result == 1; }}
+proc doubled implements Doubled {{
+    [x] assert (x+x)/2 == x;
+    [x] assert (x+x)%2 == 0;
+    [] return 1;
+}}"""
+    verify(doubled)
+    for op in ("/", "%"):
+        verify(doubled.replace(op+"2", op+"3"), "assertion")
+        verify(doubled.replace(op+"2", op+"0"), "division-by-zero")
+    for limit, outside in [(low, low-1), (high, high+1)]:
+        verify(doubled.replace(str(limit), str(outside)), "overflow")
+
+    # The same two opaque keys may coincide on one path and differ on
+    # the next. A fresh assignment also loses the prior equivalence.
+    opaque = """intent Opaque<i64>(x:9007199254741000..9007199254741100,
+    y:9007199254741000..9007199254741100) -> 0..1 { uses []; ensures result == 1; }
+proc opaque implements Opaque {
+    [x] var a = x*2;
+    [x] var b = x+x;
+    [x,y] if (x==y) { [y] b = y+y; }
+    [a,b] return a==b ? 1 : 0;
+}"""
+    verify(opaque)
+    verify(opaque.replace("x==y", "x>=y"), "proof-required")
+    verify(opaque.replace("y+y", "y+y+1"), "proof-required")
+
+    # A full table and two disconnected groups of equality edges must
+    # not spend the entire proof budget trying to intern unrelated rows.
+    guards = " && ".join(f"{n}==z[{16*p+i}]" for p, n in enumerate("ab") for i in range(16))
+    fill = "".join(f"[a] v=a%{i};" for i in range(2, 66))
+    retry = "[b] v=b%7;" * 15
+    verify(f"""intent Budget(a:0..1000, b:0..1000, z[32]:0..1000) -> 0..0 {{
+    uses []; requires {guards}; ensures result == 0;
+}}
+proc budget implements Budget {{ [] var v=0; {fill} {retry} [v] return v-v; }}""")
+
     # Keep the original order for transitive queries and retain the
     # original affine coefficients for a subsequent difference bound.
     verify("""intent Chain<i64>(a:0..4000000000000000000, b:0..4000000000000000000,

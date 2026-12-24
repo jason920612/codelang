@@ -531,12 +531,20 @@ unverified proc quotientPair(a,b) uses [formRow,formKind,sameValue,formB] {
 // Recover a factor or a residual from a checked product with an optional
 // signed offset. Do not infer a match from the expression's spelling:
 // a variable may have been assigned a different value since the product.
-unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,sameValue,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add] {
+unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,sameValue,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision] {
     [formRow,x] var root = formRow[x];
     [formKind,root] var k = formKind[root];
     [k] if (k!="*" && k!="+" && k!="-") { [] return 0; }
     [k,x,formA,root] var product = k=="*" ? x : formA[root];
     [k,formB,root] var digitRow = k=="*" ? 0 : formB[root];
+    // The original sum has already been checked in its declared width.
+    // Equal signed addends give an even sum, including the minimum i64.
+    [k,lo,y,hi] if (k=="+" && lo[y]==2 && hi[y]==2) {
+        [doubleDivision,lo,y,hi,sameTermOperand,product,digitRow,modulo] var partId =
+            doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow),modulo,product);
+        [partId] if (partId<0) { [constVal] return constVal(0); }
+        [partId] if (partId) { [refine,clone,partId,at] return refine(clone(partId),at); }
+    }
     [k] var attempts = k=="+" ? 2 : 1;
     [attempts] while (attempts) {
         [formRow,product] var pair = formRow[product];
@@ -776,8 +784,10 @@ unverified proc checkPath(f,s,byDefinition) uses [choiceGroups,dataSlot,orderCou
     [paths,f] if (paths[f]>1024) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [top] top[0] = 32;
     [termCount] termCount[0] = 0;
+    [termCount] termCount[1] = 0;
     [orderCount] orderCount[0] = 0;
     [orderCount] orderCount[1] = 0;
+    [orderCount] orderCount[2] = 0;
     [choiceGroups] choiceGroups[0] = 0;
     [readCount] readCount[0] = 0;
     [regionCount] regionCount[0] = 0;

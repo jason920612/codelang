@@ -154,6 +154,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "recordChoice", "reuseProof",
                        "verify", "reducedFormula")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
+TERM_PROCEDURES = ("interval", "copyVal", "sameValue", "sameTermOperand", "arithmeticTerm", "unpackDigit")
 
 
 def graph_statements(body):
@@ -164,15 +165,27 @@ def graph_statements(body):
                 yield from graph_statements(branch)
 
 
+def operations(block):
+    """Strip validated dependencies, retaining control flow and exact operands."""
+    return [[s[1], s[2], *(operations(b) for b in s[3:])] if s[1] in ("if", "while") else s[1:]
+            for s in block]
+
+
+def at(table, index=0):
+    return ["at", table, index]
+
+
+def cell(table, index=0):
+    return ["slice", table, index, 1]
+
+
+def call(name, *args):
+    return ["call", name, *args]
+
+
 def check_frame_access(procedures):
     """Bind each concrete access to its frame, parameter or local declaration."""
     from prove_runtime import require
-
-    def at(table, index):
-        return ["at", table, index]
-
-    def call(name, *args):
-        return ["call", name, *args]
 
     def arg(frame, index):
         return call("argumentSlot", frame, index)
@@ -283,12 +296,6 @@ def check_contract_import(procedures):
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
-
-    def call(name, *args):
-        return ["call", name, *args]
-
-    def at(name, index):
-        return ["at", name, index]
 
     def strip(body):
         return [s[1:] for s in body]
@@ -404,12 +411,6 @@ def check_contract_import(procedures):
                 ["set", at("facts", 0), call("copyVal", "v", "j")], ["return", 0]],
             "incorrect affine contract difference or inclusive shift")
 
-    # The graph already validates exact dependencies. Drop only that
-    # annotation while comparing nested control flow and operand order.
-    def operations(block):
-        return [[s[1], s[2], *(operations(b) for b in s[3:])] if s[1] in ("if", "while") else s[1:]
-                for s in block]
-
     def stop(condition, result=0):
         return ["if", condition, [["return", result]], []]
 
@@ -505,7 +506,9 @@ def check_contract_import(procedures):
         ["var", "amount", call("collectChoices", "x", "y", "frame", "resultSlot")], stop(["!", "amount"]),
         ["if", ["==", "amount", 2], pair, many], ["set", at("formKind", "output"), label], ["return", 0]], []],
         "wrong result slot or incomplete choice")
-    require(operations(bodies["checkPath"])[6] == ["set", groups, 0], "stale candidate table")
+    initial = [["set", at("top"), 32], *[["set", at("termCount", i), 0] for i in range(2)],
+               *[["set", at("orderCount", i), 0] for i in range(3)], ["set", groups, 0]]
+    require(operations(bodies["checkPath"])[2:2+len(initial)] == initial, "stale proof path state")
 
     def header(current, count):
         return [["var", "tag", at("formA", current)], ["var", "payload", at("formB", current)],
@@ -626,22 +629,8 @@ def check_trace_storage(procedures):
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
 
-    def at(table, index=0):
-        return ["at", table, index]
-
-    def cell(table, index=0):
-        return ["slice", table, index, 1]
-
-    # Dependencies have already been checked by clc. Retain statement
-    # order, branch structure and exact operands for the independent audit.
-    def statements(body):
-        for _, kind, *args in body:
-            if kind in ("if", "while"):
-                args[1:] = [list(statements(branch)) for branch in args[1:]]
-            yield [kind, *args]
-
     def block(name):
-        return list(statements(bodies[name]))
+        return operations(bodies[name])
 
     require(block("localGraph")[:4] == [
         ["do", ["call", "startTrace", cell("traceName"), "traceSite", "tracePrinted",
@@ -691,6 +680,108 @@ def check_trace_storage(procedures):
             "traceEmit: stale site state or invalid parent")
 
 
+def check_term_evidence(procedures):
+    """Check the evidence passed from unverified traversal to the term rules."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
+    require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
+
+    def stop(condition, answer=0):
+        return ["if", condition, [["return", answer]], []]
+
+    def bounds(row):
+        return at("lo", row), at("hi", row)
+
+    def terms(row):
+        return ["slice", "delta", ["*", row, 16], 16]
+
+    def fields(*names):
+        return [cell(name, row) for name in names for row in ("b", "a")]
+
+    # Row numbers are local to one path. A new interval must discard all
+    # old evidence and a clone must inherit all fields from the same row.
+    fresh = [cell(t, "v") for t in ("lo", "hi", "origin", "opaque", "identity")]
+    require(bodies["interval"] == [
+        ["var", "v", ["+", at("top"), 1]],
+        ["if", [">=", "v", 32768], [["do", call("error", ["text", "proof-budget"])]], []],
+        ["set", at("top"), "v"], ["set", at("formRow", "v"), "v"],
+        ["set", at("formKind", "v"), 0], ["set", at("formA", "v"), 0],
+        ["do", call("clearTerms", terms("v"))], ["return", call("initInterval", *fresh, "v", "a", "b")]],
+        "interval: stale symbolic row")
+    require(bodies["copyVal"] == [
+        ["set", at("formRow", "b"), at("formRow", "a")],
+        ["do", call("copyTag", *fields("identity", "opaque"))],
+        ["do", call("copyRange", *fields("lo", "hi", "origin"))],
+        ["do", call("copyTerms", terms("b"), terms("a"))], ["return", "b"]],
+        "copyVal: mixed symbolic rows")
+    require(bodies["sameValue"] == [
+        ["return", call("equalValue", at("identity", "a"), at("identity", "b"), *bounds("a"), *bounds("b"))]],
+        "sameValue: incorrect identity or bounds")
+    a, b = at("opaque", "a"), at("opaque", "b")
+    require(bodies["sameTermOperand"] == [
+        stop(call("sameValue", "a", "b"), 1),
+        stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
+        ["var", "linear", ["&&", ["!", a], ["!", b]]],
+        stop(["&&", "linear", call("sameIndex", 0, a, b, 0, 0, terms("a"), terms("b"))],
+             ["==", at("origin", "a"), at("origin", "b")]),
+        stop(["!", call("probeLimit", at("termCount", 1), at("steps"), at("orderCount", 2))]),
+        ["var", "before", at("steps")], ["var", "side", call("knownOrder", "a", "b", 1)],
+        ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
+        stop(["==", "side", 0], 1),
+        stop(["||", ["||", ["!", "linear"], ["!", at("facts")]], [">=", at("top"), 32767]]),
+        ["var", "saved", at("top")], ["var", "diff", call("add", "a", "b", -1, 1)],
+        ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
+        ["set", at("top"), "saved"], ["return", "equal"]],
+        "sameTermOperand: unproved operand equality")
+
+    # The original form feeds cancellation and division. Only a lookup
+    # key may turn a multiplication into a repeated addition.
+    product = ["==", "k", ["text", "*"]]
+    plus = ["==", "k", ["text", "+"]]
+    term = bodies["arithmeticTerm"]
+    skip = ["&&", ["&&", ["!", at("opaque", "v")], ["!=", "k", ["text", "whole"]]], ["!=", "k", ["text", "%"]]]
+    require(term[:10] == [
+        stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
+        ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b")],
+        ["set", at("formKind", "v"), "k"], ["set", at("formRow", "v"), "v"],
+        stop(["||", ["||", ["!=", at("identity", "v"), "v"], skip], ["==", *bounds("v")]], "v"),
+        ["var", "twice", call("doubleOperand", product, *bounds("a"), *bounds("b"))],
+        ["if", "twice", [["set", "k", ["text", "+"]],
+                         ["if", ["==", "twice", 1], [["set", "b", "a"]], [["set", "a", "b"]]]], []],
+        ["var", "head", call("byte", "k", 0)], ["var", "commute", call("exchangeable", "head")],
+        ["var", "i", at("termCount")]], "arithmeticTerm: incorrect normalization")
+
+    def same(table, row):
+        return call("sameTermOperand", at(table, "i"), row)
+
+    both = ["&&", same("termA", "a"), same("termB", "b")]
+    crossed = ["&&", ["&&", ["&&", ["!", "aligned"], "commute"], same("termA", "b")], same("termB", "a")]
+    match = [["var", "aligned", both], ["var", "crossed", crossed],
+             ["var", "found", call("shareTerm", cell("identity", "v"), at("termValue", "i"),
+                                   at("termOp", "i"), "k", "head", "aligned", "crossed")],
+             stop("found", call("refineOrder", "v"))]
+    slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
+    require(term[10:] == [
+        ["while", "i", [["set", "i", ["-", "i", 1]], ["if", ["==", at("termOp", "i"), "k"], match, []]]],
+        ["set", "i", at("termCount")],
+        ["if", ["<", "i", 64], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
+                               ["set", at("termCount"), call("nextIndex", "i", 65)]], []],
+        ["return", "v"]], "arithmeticTerm: incorrect term pairing")
+    root = bodies["unpackDigit"][:6]
+    require(root[:2] == [["var", "root", at("formRow", "x")], ["var", "k", at("formKind", "root")]]
+            and root[2] == stop(["&&", ["&&", ["!=", "k", ["text", "*"]], ["!=", "k", ["text", "+"]]],
+                                 ["!=", "k", ["text", "-"]]])
+            and root[3:] == [
+                ["var", "product", ["?:", product, "x", at("formA", "root")]],
+                ["var", "digitRow", ["?:", product, 0, at("formB", "root")]],
+                ["if", ["&&", ["&&", plus, ["==", at("lo", "y"), 2]], ["==", at("hi", "y"), 2]], [
+                    ["var", "partId", call("doubleDivision", *bounds("y"), call("sameTermOperand", "product", "digitRow"),
+                                           "modulo", "product")],
+                    stop(["<", "partId", 0], call("constVal", 0)),
+                    stop("partId", call("refine", call("clone", "partId"), "at"))], []]],
+            "unpackDigit: unproved doubled dividend")
+
+
 def audit_compiler(clc):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
@@ -702,9 +793,10 @@ def audit_compiler(clc):
         check_frame_access(procedures)
         check_contract_import(procedures)
         check_trace_storage(procedures)
+        check_term_evidence(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, concrete frame accesses, contract imports and local graph storage.")
+    print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage and arithmetic terms.")
 
 
 def tree(node):

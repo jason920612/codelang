@@ -170,6 +170,28 @@ string(REPLACE "[siteCount] siteCount[0] = siteCount[0] + 1;" "[siteCount] siteC
 reject("${broken}" "update-value siteCount")
 string(REPLACE "[selector,wildcard,key] = selector == wildcard || selector == key" "[selector,wildcard,key] = selector == wildcard && selector == key" broken "${original}")
 reject("${broken}" "proof-required.*TraceMatch")
+# Arithmetic identity requires the exact operation, operands and path.
+string(REPLACE "[total,side] total[2] = side == 0 ? 1 : total[2];"
+               "[total,side] total[2] = side != 0 ? 1 : total[2];" broken "${original}")
+reject("${broken}" "update-value total")
+string(REPLACE "[lowB,highB] if (highB == 2 && lowB == 2)"
+               "[lowB,highB] if (highB == 2 || lowB == 2)" broken "${original}")
+reject("${broken}" "proof-required.*DoubleOperand")
+string(REPLACE "crossed == 1 && exchangeable(head) == 1"
+               "crossed == 1 && exchangeable(head) == 0" broken "${original}")
+reject("${broken}" "update-value ids")
+string(REPLACE "[secondRows,b] secondRows[0] = b;"
+               "[secondRows,a] secondRows[0] = a;" broken "${original}")
+reject("${broken}" "update-value secondRows")
+string(REPLACE "consumed > 981376"
+               "consumed > 981377" broken "${original}")
+reject("${broken}" "proof-required.*ProbeLimit")
+string(REPLACE "[used,work,premises] used[0] = used[0] + work + 1 + premises;"
+               "[used,work,premises] used[0] = used[0] + work + 0 + premises;" broken "${original}")
+reject("${broken}" "update-value used")
+string(REPLACE "[modulo,firstRow] return modulo == 0 ? firstRow : -1;"
+               "[modulo,firstRow] return modulo == 1 ? firstRow : -1;" broken "${original}")
+reject("${broken}" "proof-required.*DoubleDivision")
 string(REPLACE "if (remaining == 3)"
                "if (remaining == 4)" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
