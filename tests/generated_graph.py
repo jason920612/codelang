@@ -1498,6 +1498,11 @@ def check_symbol_writes(procedures, specs, buffers):
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 513,
             "wrong statement table sizes")
+    history = {"stores": 131057, "regionHistory": 8192, "regionCount": 1, "remainingWrites": 9}
+    require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
+    store = {"remainingWrites", "lastStore", "stores"}
+    history_writers = {("checkStore", "recordWrite"): store, ("applyUpdate", "recordWrite"): store,
+                       ("havocBlock", "maskWrite"): {"regionCount", "lastStore", "regionHistory"}}
     link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
     cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
@@ -1505,6 +1510,9 @@ def check_symbol_writes(procedures, specs, buffers):
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
+            require(history_writers.pop((caller, callee), None) == writes,
+                    f"{caller}: unexpected write history targets")
         if "statementAfter" in writes:
             require((caller, callee) in link_writers and writes == {"statementAfter"},
                     f"{caller}: unexpected flow link write")
@@ -1546,6 +1554,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     and writes == set(writers[caller]),
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
+    require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
     require(not link_writers and not cursor_writers, "missing flow update")
     require(sites.keys() == writers.keys(), "missing or extra symbol table writer")
@@ -1800,16 +1809,27 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
-            ("checkStore", ["call", "recordWrite", "i", 0, "d", "x", "v"],
-             ["call", "recordWrite", "i", 0, "d", "v", "x"]),
-            ("recordWrite", ["slice", "remainingWrites", "position", 1], ["slice", "remainingWrites", "k", 1]),
-            ("recordWrite", ["slice", "priorStore", "id", 1], ["slice", "priorStore", "i", 1]),
+            ("checkStore", ["slice", "stores", "id", 1], ["slice", "stores", "i", 1]),
+            ("checkStore", ["call", "storeRow", "i", 0], ["call", "storeRow", "i", 1]),
+            ("applyUpdate", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
+            ("applyUpdate", ["call", "storeRow", "i", "k"], ["call", "storeRow", "i", 0]),
+            ("havocBlock", ["at", "updateIndex", "u"], ["at", "updateIndex", "k"]),
+            ("havocBlock", ["at", "varHi", "src"], ["at", "varLo", "src"]),
+            ("havocBlock", ["at", "high", ["at", "slot", "key"]], ["at", "low", ["at", "slot", "key"]]),
+            ("havocBlock", ["slice", "regionHistory", ["at", "regionCount", 0], 1], ["slice", "regionHistory", 0, 1]),
+            ("havocBlock", ["call", "projectWrite", "left", "right", "width", "relative"],
+                           ["call", "projectWrite", "left", "left", "width", "relative"]),
+            ("storedCell", ["at", "regionHistory", ["-", -1, "i"]], ["at", "regionHistory", ["-", 0, "i"]]),
+            ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
+            ("storedCell", ["<", "match", 0], [">", "match", 0]),
+            ("distinctIndices", ["call", "sameTermOperand", "b", "y"], ["call", "sameTermOperand", "b", "x"]),
             ("planUpdates", ["at", "plannedValue", "k"], ["at", "plannedValue", 0]),
             ("applyUpdate", ["at", "plannedKey", "k"], ["at", "plannedKey", "j"]),
-            ("findStore", ["at", "priorStore", "head"], ["at", "priorStore", "id"]),
+            ("findStore", ["call", "historyPrevious", ["at", "stores", "head"]],
+                          ["call", "historyPrevious", ["at", "stores", "id"]]),
             ("proveUpdate", ["at", "remainingWrites", "j"], 0),
             ("proveUpdate", ["<", "h", "k"], ["<", "h", 0]),
-            ("proveUpdate", ["at", "storeValue", "id"], ["at", "storeValue", "k"]),
+            ("proveUpdate", ["at", "stores", "id"], ["at", "stores", "k"]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_write_history(changed), name + ": invalid update proof")
@@ -1853,7 +1873,6 @@ def check(source, graph, effects):
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
             ("add", ["at", "identity", "b"], ["at", "identity", "a"]),
-            ("distinctIndices", value_comparison("b", "y"), value_comparison("b", "x")),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
@@ -1980,6 +1999,9 @@ def check(source, graph, effects):
                              [["activeCall"], "set", ["at", "activeCall", 0], 0]),
             ("compareValues", ["slice", "choiceInfo", ["*", "j", 3], 3], ["slice", "choiceInfo", "j", 3]),
             ("compareValues", ["at", "activeCall", 0], 0),
+            ("compareValues", ["!", "e"], ["==", "e", 1]),
+            ("compareValues", ["call", "distinctIndices", "a", "b"], ["call", "distinctIndices", "a", "a"]),
+            ("compareValues", ["||", ["==", "k", 2], ["==", "k", 5]], ["||", ["==", "k", 2], ["==", "k", 4]]),
             ("compareReads", ["at", "activeCall", 0], 0),
             ("importBounds", ["at", "activeCall", 0], 0),
         ]:

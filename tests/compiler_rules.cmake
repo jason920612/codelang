@@ -531,8 +531,18 @@ string(REPLACE "fromFirst != selector ? a : b" "fromFirst == selector ? a : b" b
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "right < 0 ? -1 : left > 0 ? 1 : 0" "right < 0 ? -1 : left >= 0 ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "start > 1024 - width" "start >= 1024 - width" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "startHigh > 1024 - width"
+  "startHigh >= 1024 - width" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "relative < 0 || relative >= width"
+  "relative <= 0 || relative >= width" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "(startHigh + width);"
+  "(startHigh + width - 1);" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "1..1024 = startHigh + relative + 1;"
+  "1..1024 = startHigh + relative;" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
 string(REPLACE "if (lowGap >= widthA)" "if (lowGap >= widthA-1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "if (highGap <= -widthB)" "if (highGap <= 1-widthB)" broken "${original}")
@@ -602,8 +612,18 @@ reject("${broken}" "postcondition|proof-required")
 # slots, the reachability queue and the exact cost of a cached proof.
 string(REPLACE "right < start || left >= limit ? 1 : 0" "right <= start || left >= limit ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "[previousCell,head] previousCell[0] = head[0];" "[previousCell,head] previousCell[0] = -head[0];" broken "${original}")
-reject("${broken}" "update-value")
+string(REPLACE "var whole = span == 0 || used[0] == 8191"
+  "var whole = span == 0 || used[0] == 8190" broken "${original}")
+reject("${broken}" "update-value head")
+string(REPLACE "record[0] : historyEntry(head[0],span / 32768,span % 32768);"
+  "0 : historyEntry(head[0],span / 32768,span % 32768);" broken "${original}")
+reject("${broken}" "update-value record")
+string(REPLACE "whole == 1 ? -8192 - site : -1 - used[0]"
+  "whole == 1 ? -8192 - site : -used[0]" broken "${original}")
+reject("${broken}" "update-value head")
+string(REPLACE "whole == 1 ? used[0] : used[0] + 1"
+  "whole == 1 ? used[0] : used[0]" broken "${original}")
+reject("${broken}" "update-value used")
 string(REPLACE "[pointSlot] pointSlot[0] = 0;" "[pointSlot] pointSlot[0] = 1;" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "[linkId] = linkId % 8 + 1;" "[linkId] = linkId % 7 + 1;" broken "${original}")
@@ -651,18 +671,39 @@ reject("${broken}" "postcondition|proof-required")
 string(REPLACE "countCell[0] == 0 ? owners[0] + 1 : owners[0]"
                "countCell[0] == 0 ? owners[0] : owners[0]" broken "${original}")
 reject("${broken}" "update-value owners")
-string(REPLACE "descriptor - (8192 + owner * 8)"
-               "descriptor - (8192 + owner * 8) + 1" broken "${original}")
-reject("${broken}" "output-range writePosition")
+string(REPLACE "[descriptor,owner] = descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8);"
+  "[descriptor,owner] = descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8) + 1;" broken "${original}")
+reject("${broken}" "proof-required WritePosition")
 string(REPLACE "[remaining,declared] remaining[0] = declared;"
                "[remaining,declared] remaining[0] = 16 - declared;" broken "${original}")
 reject("${broken}" "update-value remaining")
-string(REPLACE "[remaining] remaining[0] = remaining[0] - 1;"
-               "[remaining] remaining[0] = remaining[0];" broken "${original}")
+string(REPLACE "((prior + 16384) * 32768 + first) * 32768 + second;"
+  "((prior + 16384) * 32768 + second) * 32768 + first;" broken "${original}")
+reject("${broken}" "proof-required HistoryEntry")
+string(REPLACE "[entry] = entry / 32768 / 32768 - 16384;"
+  "[entry] = entry / 32768 / 32768 - 16383;" broken "${original}")
+reject("${broken}" "output-range historyPrevious")
+string(REPLACE "[entry] = entry / 32768 % 32768;"
+  "[entry] = entry % 32768;" broken "${original}")
+reject("${broken}" "proof-required HistoryFirst")
+string(REPLACE "[entry] = entry % 32768;"
+  "[entry] = entry / 32768 % 32768;" broken "${original}")
+reject("${broken}" "proof-required HistorySecond")
+string(REPLACE "position == 8 || available > 0 ? 1 : 0"
+  "position == 7 || available > 0 ? 1 : 0" broken "${original}")
 reject("${broken}" "update-value remaining")
-string(REPLACE "[valueCell,valueId] valueCell[0] = valueId;"
-               "[valueCell,indexId] valueCell[0] = indexId;" broken "${original}")
-reject("${broken}" "update-value valueCell")
+string(REPLACE "available : available - 1;"
+  "available : available;" broken "${original}")
+reject("${broken}" "update-value remaining")
+string(REPLACE "historyEntry(head[0],indexId,valueId) : record[0];"
+  "historyEntry(head[0],valueId,indexId) : record[0];" broken "${original}")
+reject("${broken}" "update-value record")
+string(REPLACE "historyEntry(head[0],indexId,valueId) : record[0];"
+  "historyEntry(head[0],indexId,valueId) : 0;" broken "${original}")
+reject("${broken}" "update-value record")
+string(REPLACE "accepted == 1 ? rowId : head[0];"
+  "accepted == 1 ? rowId : 0 * head[0];" broken "${original}")
+reject("${broken}" "update-value head")
 string(REPLACE "[saved,remaining] return saved[0] > 0 && remaining == 0"
                "[saved,remaining] return saved[0] > 0 || remaining == 0" broken "${original}")
 reject("${broken}" "proof-required FinishWrites")

@@ -2222,6 +2222,80 @@ proc saved implements Saved {{
 """, None if first else error)
 
 
+def check_array_regions():
+    src, graph = work / "regions.cl", work / "regions.json"
+
+    def accepted(program):
+        src.write_text(program)
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        invoke(clc, "check", graph, "--strict")
+        return json.loads(graph.read_bytes())
+
+    def rejected(program, error, data=None):
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict", error=error)
+        if data is not None:
+            graph.write_text(json.dumps(data))
+            invoke(clc, "check", graph, "--strict", error=error)
+
+    # Both loop write ranges miss cell 2. The guard resolves the saved read
+    # only after a later assignment has overwritten that same cell.
+    direct = """intent Keep(p:0..1, k:0..4) -> 0..9 { uses []; ensures result == 7; }
+proc keep implements Keep {
+    [] var a[5]:0..9 = 0; [a] a[2] = 7;
+    [] var i:3..4 = 4; [] var n:0..2 = 2;
+    [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; {
+        [a,p] a[p] = 1; [a,i] a[i] = 2; [] i = 3; [n] n = n-1;
+    }
+    [a,k] var saved = a[k]; [a] a[2] = 0;
+    [k] if (k == 2) { [saved] return saved; }
+    [] return 7;
+}"""
+    data = accepted(direct)
+    data["functions"][0]["inputs"][0][1] = [0, 2]
+    rejected(direct.replace("p:0..1", "p:0..2"), "proof-required Keep", data)
+    # The second iteration uses 2, even though the initial value was 4.
+    rejected(direct.replace("i:3..4", "i:2..4").replace("i = 3", "i = 2"), "proof-required Keep")
+    rejected(direct.replace("a[2] = 7", "a[2] = 6").replace("a[2] = 0", "a[2] = 7"), "proof-required Keep")
+
+    # At starts 1 and 2, relative cell 1 touches only 2..3. With a dynamic
+    # relative index the union is 1..4. Both ends of each union matter.
+    loan = """intent Touch(v[3]:0..9, r:0..2) -> 0..0 { uses []; updates v[1] = 1; ensures result == 0; }
+proc touch implements Touch { [v] v[1] = 1; [] return 0; }
+intent Borrow(start:1..2, r:0..2) -> 0..0 { uses [Touch]; ensures result == 0; }
+proc borrow implements Borrow {
+    [] var a[6]:0..9 = 0; [] var n:0..1 = 1;
+    [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; {
+        [a,start,touch,r] var ignored = touch(a[start,3],r); [] n = 0;
+    }
+    [a] assert a[1] == 0 && a[4] == 0; [] return 0;
+}"""
+    dynamic = loan.replace("v[1]", "v[r]").replace("[v] v[r]", "[v,r] v[r]").replace(
+        "a[1]", "a[0]").replace("a[4]", "a[5]")
+    for program in (loan, dynamic):
+        data = accepted(program)
+        for lo, hi in [(0, 2), (1, 3)]:
+            data["functions"][1]["inputs"][0][1] = [lo, hi]
+            rejected(program.replace("start:1..2", f"start:{lo}..{hi}"), "assertion", data)
+
+    apart = """intent Apart(a[3]:0..1, i:0..2, j:0..2, k:0..2) -> 0..1 {
+    uses []; requires a[i]!=a[j] && i==k;
+    updates a[j] = 1; ensures result == a[k];
+}
+proc apart implements Apart {
+    [j,k] assert k+1 != j+1 && k != j;
+    [a,j] a[j] = 1; [a,k] return a[k];
+}"""
+    data = accepted(apart)
+    data["functions"][0]["body"][0][2] = ["&&", ["!=", ["+", "k", 1], "j"], ["!=", "k", "j"]]
+    rejected(apart.replace("j+1", "j"), "assertion", data)
+    rejected(apart.replace("k+1", "k"), "assertion")
+    # Prove the update independently of facts acquired in the assertion.
+    update = apart.replace("[j,k] assert k+1 != j+1 && k != j;", "")
+    accepted(update)
+    rejected(update.replace("i==k", "j==k"), "proof-required Apart")
+
+
 def check_multi_updates():
     src, graph = work / "multi.cl", work / "multi.json"
     # The implementation writes in reverse order. The second clause must
@@ -3905,6 +3979,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_array_preconditions()
     check_updates()
     check_loop_history()
+    check_array_regions()
     check_multi_updates()
     check_buffer_calls()
     check_parallel()

@@ -189,9 +189,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,ex
 // and link it to earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
 buffer lastStore[12296];
-buffer priorStore[131057];
-buffer storeKey[131057];
-buffer storeValue[131057];
+buffer stores[131057];
 buffer axes[1];
 buffer havocTag[8192];
 buffer epoch[1];
@@ -247,59 +245,33 @@ unverified proc resolveRead(v,at) uses [formA,readCount,readSlot,identity,readHe
 }
 // Each region records a possible loop write, independently of the
 // actual store executed when proving a step. The table belongs to one
-// proof path. A dynamic base or full table hides the entire array under
+// proof path. An unbounded base or full table hides the entire array under
 // a distinct version for this loop. Never recycle a live row.
 buffer regionCount[1];
-buffer regionPrior[8192];
-buffer regionFirst[8192];
-buffer regionLimit[8192];
+buffer regionHistory[8192];
 buffer bodyReturns[8192];
 
-unverified proc maskWrite(d,e,site,relative,width) uses [op,child,val,literalOffset,projectWrite,regionCount,lastStore,maskArray,maskRegion,regionPrior,regionFirst,regionLimit] {
-    [op,e] var whole = op[e]=="id";
-    [child,e] var key = child[e*8];
-    [whole,literalOffset,op,key,val] var start = whole ? 0 : literalOffset(op[key]=="num",val[key]);
-    [projectWrite,start,width,relative,regionCount] var point = projectWrite(start,width,relative,regionCount[0]);
-    [point,whole] if (point==-2 || (point==-1 && whole)) {
-        [lastStore,d,maskArray,site] lastStore[d] = maskArray(site);
-    } else {
-        [point] if (point>=0) { [point] start = point; [] width = 1; }
-        [regionCount] var rowId = regionCount[0]+1;
-        [maskRegion,lastStore,d,regionPrior,rowId,regionFirst,regionLimit,start,width] var usedRows =
-            maskRegion(lastStore[d,1],regionPrior[rowId,1],regionFirst[rowId,1],regionLimit[rowId,1],rowId,start,width);
-        [regionCount,usedRows] regionCount[0] = usedRows;
-    }
-    [] return 0;
-}
-
-unverified proc storedCell(d,x,i,at,fallback) uses [regionFirst,regionLimit,regionPrior,outsideRegion,lo,hi,matchCell,snapshotCell,storeKey,storeValue,checked,refine,clone,priorStore,constVal,chargeSteps,steps,error] {
-    // A saved read may reach a masked region through newer concrete
-    // stores. Only refine its old index if we reach such a region.
+unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,clone,constVal,chargeSteps,steps,error] {
+    // Never cross an unresolved write. Recheck an old index against
+    // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
     [i] while (i!=0 && i> -8192) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
+        [i,regionHistory,stores] var entry = i<0 ? regionHistory[-1-i] : stores[i];
+        [historyFirst,entry] var first = historyFirst(entry);
+        [historySecond,entry] var second = historySecond(entry);
+        [] var match = -1;
         [i] if (i<0) {
             [revisit] if (revisit) {
                 [checked,refine,clone,x,at] x = checked(refine(clone(x),at),at);
                 [] revisit = 0;
             }
-            [outsideRegion,lo,x,hi,regionFirst,i,regionLimit] if (!outsideRegion(lo[x],hi[x],regionFirst[-i],regionLimit[-i])) {
-                [fallback] if (fallback) { [fallback] return fallback; }
-                [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
-            }
-            [regionPrior,i] i = regionPrior[-i];
-        } else {
-            [matchCell,x,storeKey,i,at] var match = matchCell(x,storeKey[i],at);
-            [match] if (match==1) {
-                [checked,refine,clone,storeValue,i,at] return checked(refine(clone(storeValue[i]),at),at);
-            }
-            [match] if (match<0) {
-                [fallback] if (fallback) { [fallback] return fallback; }
-                [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
-            }
-            [priorStore,i] i = priorStore[i];
-        }
+            [outsideRegion,lo,x,hi,first,second] if (outsideRegion(lo[x],hi[x],first,second)) { [] match = 0; }
+        } else { [matchCell,x,first,at] match = matchCell(x,first,at); }
+        [match] if (match==1) { [checked,refine,clone,second,at] return checked(refine(clone(second),at),at); }
+        [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
+        [historyPrevious,entry] i = historyPrevious(entry);
     }
     [i,d] if (!i && d<8192) { [constVal] return constVal(0); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
@@ -318,39 +290,52 @@ unverified proc savedValue(v,at) uses [clone,facts,readCount,resolveRead,identit
     [checked,source,at] return checked(source,at);
 }
 
-// A loop may change a scalar once or write several disjoint regions.
-// Scan all nested branches before using the invariant. Locals created
-// inside the body do not exist at the loop head.
-unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateParam,callWrite,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,arbitrary,varLo,varHi,env,yes,no,havocBlock,after] {
+// A local declaration can survive several iterations. Its declared
+// bounds, unlike the current value, apply on every visit. Parameters
+// use their immutable input range (including the current split).
+unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateParam,callWrite,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,arbitrary,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
     [i] while (i) {
-        // Stateful calls are statement roots. Use their declared writes
-        // without traversing the callee or narrowing the borrowed window.
         [rhs,i] var e = rhs[i];
-        [op,e] if (op[e]=="call") {
-            [spec,target,e] var s = spec[target[e]];
-            [] var k = 0;
-            [k,updateSize,s] while (k<updateSize[s]) {
+        [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
+        // -1 is the direct assignment. Nonnegative entries are the
+        // callee's declared writes, in their own parameter coordinates.
+        [] var k = -1;
+        [k,updateSize,s] while (k<updateSize[s]) {
+            [lhs,i] var ref = lhs[i];
+            [ref,target] var d = ref ? target[ref] : 0;
+            [] var width = 1;
+            [] var relative = 0;
+            [k] if (k>=0) {
                 [s,k] var u = s*16+k;
                 [updateParam,u] var p = updateParam[u];
                 [p,s] var j = p-s*8;
-                [callWrite,i,j] var loan = callWrite[i*8+j];
-                [loan,varSlot,n] if (loan && loan<8192 && varSlot[loan]<n) {
-                    [updateIndex,u] var idx = updateIndex[u];
-                    [literalOffset,op,idx,val] var relative = literalOffset(op[idx]=="num",val[idx]);
-                    [maskWrite,loan,child,e,j,site,relative,extent,p] maskWrite(loan,child[e*8+j],site,relative,extent[8192+p]);
-                }
-                [k] k = k+1;
+                [callWrite,i,j] d = callWrite[i*8+j];
+                [child,e,j] ref = child[e*8+j];
+                [extent,p] width = extent[8192+p];
+                [updateIndex,u] var idx = updateIndex[u];
+                [literalOffset,op,idx,val] relative = literalOffset(op[idx]=="num",val[idx]);
             }
-        }
-        [lhs,i,target] var d = lhs[i] ? target[lhs[i]] : 0;
-        [d,varSlot,n] if (d && d<8192 && varSlot[d]<n) {
-            [extent,d] if (extent[d]) { [maskWrite,d,lhs,i,site] maskWrite(d,lhs[i],site,0,1); }
-            else {
-                [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {
-                    [havocTag,d,epoch] havocTag[d] = epoch[0];
-                    [env,varSlot,d,arbitrary,varLo,varHi] env[varSlot[d]] = arbitrary(varLo[d],varHi[d]);
+            [d,varSlot,n] if (d && d<8192 && varSlot[d]<n) {
+                [extent,d] if (extent[d]) {
+                    [child,ref] var key = child[ref*8];
+                    [op,ref,literalOffset,key,val] var left = op[ref]=="id" ? 0 : literalOffset(op[key]=="num",val[key]);
+                    [left] var right = left;
+                    [op,key] if (op[key]=="id") {
+                        [target,key] var src = target[key];
+                        [literalOffset,src,varLo,low,slot,key] left = literalOffset(1,src ? varLo[src] : low[slot[key]]);
+                        [literalOffset,src,varHi,high,slot,key] right = literalOffset(1,src ? varHi[src] : high[slot[key]]);
+                    }
+                    [projectWrite,left,right,width,relative] var span = projectWrite(left,right,width,relative);
+                    [maskWrite,lastStore,d,regionHistory,regionCount,site,span] maskWrite(
+                        lastStore[d,1],regionHistory[regionCount[0],1],regionCount,site,span);
+                } else {
+                    [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {
+                        [havocTag,d,epoch] havocTag[d] = epoch[0];
+                        [env,varSlot,d,arbitrary,varLo,varHi] env[varSlot[d]] = arbitrary(varLo[d],varHi[d]);
+                    }
                 }
             }
+            [k] k = k+1;
         }
         [yes,i] if (yes[i]) { [havocBlock,yes,i,n,site] havocBlock(yes[i],n,site); }
         [no,i] if (no[i]) { [havocBlock,no,i,n,site] havocBlock(no[i],n,site); }
@@ -358,7 +343,7 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
     }
     [] return 0;
 }
-unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveIndex,symbolic,child,recordWrite,parameter] {
+unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveIndex,symbolic,child,recordWrite,parameter,writePosition,spec,currentFn,storeRow,remainingWrites,stores] {
     [lhs,i] var l = lhs[i];
     [l,target,i] var d = l ? target[l] : i;
     [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
@@ -370,7 +355,11 @@ unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLin
         [l] if (!l) { [lastStore,d] lastStore[d] = 0; }
         else {
             [proveIndex,l,symbolic,child] var x = proveIndex(l,symbolic(child[l*8],0));
-            [recordWrite,i,d,x,v] recordWrite(i,0,d,x,v);
+            [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
+            [storeRow,i] var id = storeRow(i,0);
+            [recordWrite,remainingWrites,lastStore,d,stores,id,position,x,v] var ok = recordWrite(
+                remainingWrites,lastStore[d,1],stores[id,1],position,id,x,v);
+            [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }
         }
     }
     [] return 0;

@@ -483,7 +483,6 @@ VALUE_PAIRS = {
     "add": [("a", "b")],
     "multiply": [("a", "b")],
     "symbolic": [("x", "y")],
-    "distinctIndices": [("a", "x"), ("b", "y"), ("a", "y"), ("b", "x")],
     "matchCell": [("x", "y")],
 }
 
@@ -734,8 +733,8 @@ def check_argument_layout(procedures):
         "emitPure: incorrect argument layout")
 
 
-HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "recordWrite", "planUpdates",
-                      "applyUpdate", "findStore", "proveUpdate")
+HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "planUpdates", "applyUpdate",
+                      "findStore", "proveUpdate", "storedCell", "havocBlock", "distinctIndices")
 
 
 def check_write_history(procedures):
@@ -744,9 +743,14 @@ def check_write_history(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in HISTORY_PROCEDURES}
     require(bodies.keys() == set(HISTORY_PROCEDURES), "missing write history procedure")
     for resource, owners in (
-        ("remainingWrites", {"checkPath", "recordWrite", "proveUpdate"}),
+        ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
+        ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
+        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock"}),
+        ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
+        ("historyFirst", {"storedCell", "findStore"}), ("historyPrevious", {"storedCell", "findStore"}),
+        ("historySecond", {"storedCell", "proveUpdate"}),
         ("recordWrite", {"checkStore", "applyUpdate"}), ("planUpdates", {"applyUpdate", "proveUpdate"}),
-        ("updateHead", {"proveUpdate"}), ("linkStore", {"recordWrite"})):
+        ("updateHead", {"proveUpdate"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
                 resource + ": incorrect write history dependencies")
 
@@ -787,21 +791,20 @@ def check_write_history(procedures):
             and init[2] == advance("j") and path[15] == action("proveUpdate", "s"),
             "checkPath: incorrect write initialization or exit")
 
+    def publish(k, x, v):
+        return [
+            ["var", "position", call("writePosition", at("spec", at("currentFn")), "d")],
+            ["var", "id", call("storeRow", "i", k)],
+            ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"),
+                               cell("stores", "id"), "position", "id", x, v)],
+            fail(["!", "ok"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", 8192]))]
+
     direct = bodies["checkStore"]
     require(direct[:2] == [["var", "l", at("lhs", "i")], ["var", "d", ["?:", "l", at("target", "l"), "i"]]]
             and direct[3] == ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
                 [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [
                     ["var", "x", call("proveIndex", "l", call("symbolic", at("child", ["*", "l", 8]), 0))],
-                    action("recordWrite", "i", 0, "d", "x", "v")]]]], "checkStore: incorrect direct store")
-
-    require(bodies["recordWrite"] == [
-        ["if", [">=", "d", 8192], [
-            ["var", "position", call("writePosition", at("spec", at("currentFn")), "d")],
-            ["var", "allowed", call("spendWrite", cell("remainingWrites", "position"))],
-            fail(["!", "allowed"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", 8192]))], []],
-        ["var", "id", call("storeRow", "i", "k")],
-        ["return", call("linkStore", cell("lastStore", "d"), cell("priorStore", "id"), cell("storeKey", "id"),
-                        cell("storeValue", "id"), "id", "x", "v")]], "recordWrite: incorrect owner or history row")
+                    *publish(0, "x", "v")]]]], "checkStore: incorrect direct store")
 
     # Resolve every index and value before recording any callee write.
     line, key, value = at("updateLine", "u"), at("plannedKey", "k"), at("plannedValue", "k")
@@ -821,14 +824,15 @@ def check_write_history(procedures):
             ["var", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
             fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", at("env", ["+", "base", "j"]), "d"]],
                  at("loc", "e"), "update-context", ["text", "borrow"]),
-            action("recordWrite", "i", "k", "d", key, value)), done], "applyUpdate: incorrect forwarded write")
+            *publish("k", key, value)), done], "applyUpdate: incorrect forwarded write")
 
     def scan(i, match):
-        return ["while", [">", i, 0], [["if", match, [["return", i]], []], ["set", i, at("priorStore", i)]]]
+        return ["while", [">", i, 0], [["if", match, [["return", i]], []],
+                                      ["set", i, call("historyPrevious", at("stores", i))]]]
 
     require(bodies["findStore"] == [["var", "id", "head"],
-        scan("id", ["==", call("matchCell", at("storeKey", "id"), "x", at("loc", "a")), 1]),
-        scan("head", call("compareReads", at("storeKey", "head"), "x", ["text", "=="], at("loc", "a"), "a")),
+        scan("id", ["==", call("matchCell", call("historyFirst", at("stores", "id")), "x", at("loc", "a")), 1]),
+        scan("head", call("compareReads", call("historyFirst", at("stores", "head")), "x", ["text", "=="], at("loc", "a"), "a")),
         done], "findStore: incorrect history match")
     finish = call("finishWrites", cell("lastStore", ["+", 8192, "paramId"]),
                   cell("updateHead", "j"), at("remainingWrites", "j"))
@@ -847,10 +851,98 @@ def check_write_history(procedures):
     match = loop("k", total, *header, ["var", "a", at("updateIndex", "u")], ["var", "b", at("updateValue", "u")],
                  ["var", "id", call("findStore", at("updateHead", ["-", "p", start]), key, "a")],
                  fail(["!", "id"], at("loc", "a"), "update-index", name),
-                 fail(["!", call("compareReads", at("storeValue", "id"), value, ["text", "=="], at("loc", "b"), "b")],
+                 fail(["!", call("compareReads", call("historySecond", at("stores", "id")), value, ["text", "=="], at("loc", "b"), "b")],
                       at("loc", "b"), "update-value", name))
     require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("planUpdates", "s", 0),
             ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
+    check_region_history(bodies)
+
+
+def check_region_history(bodies):
+    """Check both ends of the packed history and the source of each bound."""
+    from prove_runtime import require
+
+    def when(test, *branch):
+        return ["if", test, list(branch), []]
+
+    def literal(node):
+        return call("literalOffset", ["==", at("op", node), ["text", "num"]], at("val", node))
+
+    def bound(local, parameter):
+        value = ["?:", "src", at(local, "src"), at(parameter, at("slot", "key"))]
+        return call("literalOffset", 1, value)
+
+    def visit(branch):
+        child = at(branch, "i")
+        return when(child, ["do", call("havocBlock", child, "n", "site")])
+
+    # The first iteration covers the assignment itself. Every subsequent
+    # iteration projects a declared callee write onto its caller's view.
+    slot = at("varSlot", "d")
+    forwarded = when([">=", "k", 0],
+        ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")],
+        ["var", "j", ["-", "p", ["*", "s", 8]]],
+        ["set", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
+        ["set", "ref", at("child", ["+", ["*", "e", 8], "j"])],
+        ["set", "width", at("extent", ["+", 8192, "p"])],
+        ["var", "idx", at("updateIndex", "u")], ["set", "relative", literal("idx")])
+    array = [
+        ["var", "key", at("child", ["*", "ref", 8])],
+        ["var", "left", ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, literal("key")]],
+        ["var", "right", "left"],
+        when(["==", at("op", "key"), ["text", "id"]], ["var", "src", at("target", "key")],
+             ["set", "left", bound("varLo", "low")], ["set", "right", bound("varHi", "high")]),
+        ["var", "span", call("projectWrite", "left", "right", "width", "relative")],
+        ["do", call("maskWrite", cell("lastStore", "d"), cell("regionHistory", at("regionCount")),
+                    "regionCount", "site", "span")]]
+    tag = at("havocTag", "d")
+    scalar = when(["!=", tag, at("epoch")], ["set", tag, at("epoch")],
+                  ["set", at("env", slot), call("arbitrary", at("varLo", "d"), at("varHi", "d"))])
+    outer = ["&&", ["&&", "d", ["<", "d", 8192]], ["<", slot, "n"]]
+    require(bodies["havocBlock"] == [["while", "i", [
+        ["var", "e", at("rhs", "i")],
+        ["var", "s", ["?:", ["==", at("op", "e"), ["text", "call"]], at("spec", at("target", "e")), 0]],
+        ["var", "k", -1], ["while", ["<", "k", at("updateSize", "s")], [
+            ["var", "ref", at("lhs", "i")], ["var", "d", ["?:", "ref", at("target", "ref"), 0]],
+            ["var", "width", 1], ["var", "relative", 0], forwarded,
+            when(outer, ["if", at("extent", "d"), array, [scalar]]), ["set", "k", ["+", "k", 1]]]],
+        visit("yes"), visit("no"), ["set", "i", at("after", "i")]]], ["return", 0]],
+        "havocBlock: incorrect loop range")
+
+    def refined(row):
+        return call("checked", call("refine", call("clone", row), "at"), "at")
+
+    # A negative head is either a region or a complete invalidation.
+    # Only a proven disjoint read can pass an intervening region.
+    region = ["<", "i", 0]
+    snapshot = call("snapshotCell", "d", "x", "i", "at")
+    require(bodies["storedCell"] == [
+        ["var", "revisit", ["!=", "fallback", 0]],
+        ["while", ["&&", ["!=", "i", 0], [">", "i", -8192]], [
+            ["var", "charged", call("chargeSteps", "steps", 1)],
+            when(["!", "charged"], ["do", call("error", ["text", "proof-budget"])]),
+            ["var", "entry", ["?:", region, at("regionHistory", ["-", -1, "i"]), at("stores", "i")]],
+            ["var", "first", call("historyFirst", "entry")],
+            ["var", "second", call("historySecond", "entry")], ["var", "match", -1],
+            ["if", region, [
+                when("revisit", ["set", "x", refined("x")], ["set", "revisit", 0]),
+                when(call("outsideRegion", at("lo", "x"), at("hi", "x"), "first", "second"),
+                     ["set", "match", 0])], [["set", "match", call("matchCell", "x", "first", "at")]]],
+            when(["==", "match", 1], ["return", refined("second")]),
+            when(["<", "match", 0], ["return", ["?:", "fallback", "fallback", snapshot]]),
+            ["set", "i", call("historyPrevious", "entry")]]],
+        when(["&&", ["!", "i"], ["<", "d", 8192]], ["return", call("constVal", 0)]),
+        ["return", snapshot]], "storedCell: incorrect history lookup")
+
+    def pair(x, y):
+        return ["&&", call("sameTermOperand", "a", x), call("sameTermOperand", "b", y)]
+
+    require(bodies["distinctIndices"] == [
+        ["var", "j", at("disjointCount")], ["while", "j", [
+            ["set", "j", ["-", "j", 1]], ["var", "x", at("disjointLeft", "j")],
+            ["var", "y", at("disjointRight", "j")],
+            when(["||", pair("x", "y"), pair("y", "x")], ["return", 1])]], ["return", 0]],
+        "distinctIndices: incorrect index pair")
 
 
 def check_frame_access(procedures):
@@ -1053,7 +1145,18 @@ def check_replay(bodies):
                                   ["slice", "choiceInfo", ["*", "pivot", 3], 3], at("choiceKind", "pivot"))]]],
         ["return", 0]], "checkBox: incorrect replay prefix")
     signed = operations(bodies["compareValues"])
-    require(signed[15:18] == [
+    reduced = ["||", ["!=", "a", "originalLeft"], ["!=", "b", "originalRight"]]
+    equality = ["||", ["==", "k", 2], ["==", "k", 5]]
+    # A zero expression is a strict-order query only. Disequality after
+    # cancellation can decide == or !=, but cannot decide an ordering.
+    require(signed[:2] == [["var", "originalLeft", "a"], ["var", "originalRight", "b"]]
+            and signed[4:6] == [
+        ["if", ["!", "e"], [
+            ["if", call("strictlyLess", "a", "b", "at"), [["return", 1]], []],
+            ["return", ["&&", reduced, call("strictlyLess", "originalLeft", "originalRight", "at")]]], []],
+        ["if", ["&&", ["&&", equality, reduced], call("distinctIndices", "a", "b")],
+         [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
+    require(signed[16:19] == [
         ["var", "j", ["+", at("facts"), 1]],
         ["if", [">", "j", 32], [["do", call("issue", "at", ["text", "budget"],
             ["text", "conditions"])]], []],

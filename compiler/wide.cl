@@ -160,7 +160,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -220,6 +220,10 @@ unverified proc compareValues(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo
         [strictlyLess,a,b,at] if (strictlyLess(a,b,at)) { [] return 1; }
         [a,originalLeft,b,originalRight,strictlyLess,at] return (a!=originalLeft || b!=originalRight) && strictlyLess(originalLeft,originalRight,at);
     }
+    // Cancellation preserves inequality of the two operands. It does
+    // not turn a disequality into a directed order.
+    [k,a,originalLeft,b,originalRight,distinctIndices] if ((k==2 || k==5) &&
+        (a!=originalLeft || b!=originalRight) && distinctIndices(a,b)) { [k] return k==5; }
     // Preserve the exact coefficients of an existing affine comparison:
     // 2*x < 2*y can directly discharge 2*x+1 <= 2*y. For nonlinear
     // products use the equivalent operand difference when available.

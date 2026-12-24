@@ -3,7 +3,7 @@
 buffer updateSize[513];
 buffer writeCount[513];
 buffer updateCount[4104];
-buffer remainingWrites[8];
+buffer remainingWrites[9];
 buffer updateParam[8208];
 buffer updateIndex[8208];
 buffer updateValue[8208];
@@ -180,21 +180,6 @@ unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCo
     [] return 0;
 }
 
-// Distinct statement/ordinal pairs must never share a history record.
-// Old reads keep their original head even after another call or store.
-unverified proc recordWrite(i,k,d,x,v) uses [writePosition,spec,currentFn,spendWrite,remainingWrites,lastStore,issue,stLine,parameter,storeRow,linkStore,storeKey,storeValue,priorStore] {
-    [d] if (d>=8192) {
-        [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
-        [spendWrite,remainingWrites,position] var allowed = spendWrite(remainingWrites[position,1]);
-        [allowed] if (!allowed) {
-            [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]);
-        }
-    }
-    [storeRow,i,k] var id = storeRow(i,k);
-    [linkStore,lastStore,d,priorStore,id,storeKey,storeValue,x,v] return linkStore(
-        lastStore[d,1],priorStore[id,1],storeKey[id,1],storeValue[id,1],id,x,v);
-}
-
 // Contract expressions cannot call procedures. Stage every index and
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
@@ -214,7 +199,7 @@ unverified proc planUpdates(s,base) uses [shiftIndex,updateSize,updateParam,symb
     }
     [] return 0;
 }
-unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,callWrite,env,issue,loc,recordWrite,plannedKey,plannedValue] {
+unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,callWrite,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,remainingWrites,lastStore,stores,stLine,parameter] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     [writeSite,e] var i = writeSite[e];
     [planUpdates,s,base] planUpdates(s,base);
@@ -223,7 +208,11 @@ unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,upd
         [updateParam,s,k] var j = updateParam[s*16+k]-s*8;
         [callWrite,i,j] var d = callWrite[i*8+j];
         [i,d,env,base,j] if (!i || !d || env[base+j]!=d) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
-        [recordWrite,i,k,d,plannedKey,plannedValue] recordWrite(i,k,d,plannedKey[k],plannedValue[k]);
+        [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
+        [storeRow,i,k] var id = storeRow(i,k);
+        [recordWrite,remainingWrites,lastStore,d,stores,id,position,plannedKey,k,plannedValue] var ok = recordWrite(
+            remainingWrites,lastStore[d,1],stores[id,1],position,id,plannedKey[k],plannedValue[k]);
+        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }
         [k] k = k+1;
     }
     [] return 0;
@@ -232,19 +221,19 @@ unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,upd
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc findStore(head,x,a) uses [matchCell,storeKey,loc,priorStore,compareReads] {
+unverified proc findStore(head,x,a) uses [matchCell,historyFirst,stores,loc,historyPrevious,compareReads] {
     [head] var id = head;
     [id] while (id>0) {
-        [matchCell,storeKey,id,x,loc,a] if (matchCell(storeKey[id],x,loc[a])==1) { [id] return id; }
-        [priorStore,id] id = priorStore[id];
+        [matchCell,historyFirst,stores,id,x,loc,a] if (matchCell(historyFirst(stores[id]),x,loc[a])==1) { [id] return id; }
+        [historyPrevious,stores,id] id = historyPrevious(stores[id]);
     }
     [head] while (head>0) {
-        [compareReads,storeKey,head,x,loc,a] if (compareReads(storeKey[head],x,"==",loc[a],a)) { [head] return head; }
-        [priorStore,head] head = priorStore[head];
+        [compareReads,historyFirst,stores,head,x,loc,a] if (compareReads(historyFirst(stores[head]),x,"==",loc[a],a)) { [head] return head; }
+        [historyPrevious,stores,head] head = historyPrevious(stores[head]);
     }
     [] return 0;
 }
-unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,storeValue,plannedValue] {
+unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     // Restore all entry views together, including for the scalar postcondition.
     [] var j = 0;
@@ -286,7 +275,7 @@ unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,upd
         [updateValue,u] var b = updateValue[u];
         [findStore,updateHead,p,s,plannedKey,k,a] var id = findStore(updateHead[p-s*8],plannedKey[k],a);
         [id] if (!id) { [issue,loc,a,parameter,p] issue(loc[a],"update-index",parameter[p]); }
-        [compareReads,storeValue,id,plannedValue,k,loc,b] if (!compareReads(storeValue[id],plannedValue[k],"==",loc[b],b)) {
+        [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[id]),plannedValue[k],"==",loc[b],b)) {
             [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
         }
         [k] k = k+1;

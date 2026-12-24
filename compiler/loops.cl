@@ -1,46 +1,47 @@
-// Translate a declared write relative to its borrowed window. Unknown
-// bases and exhausted history require masking the array (-2). An unknown
-// relative index masks the window (-1). Otherwise mask one absolute cell.
-intent ProjectWrite(start: -1..1048575, width: 1..1024,
-                    relative: -1..1048575, used: 0..8191) -> -2..1023 {
+// The loop head must cover every iteration, not just the first one.
+// Bounds come from a declaration, not the most recent assignment.
+// Zero means hide the entire owner. Otherwise the two fields encode
+// the inclusive start and exclusive limit in the history format.
+intent ProjectWrite(startLow: -1..1048575, startHigh: -1..1048575,
+                    width: 1..1024, relative: -1..1048575) -> 0..33522688 {
     uses [];
-    ensures result == (used == 8191 || start < 0 || start + width > 1024 ? -2 :
-        relative >= 0 && relative < width ? start + relative : -1);
+    ensures result == (startLow < 0 || startHigh < startLow || startHigh + width > 1024 || startLow + width > 1024 ? 0 :
+        relative >= 0 && relative < width ?
+            (startLow + relative) * 32768 + startHigh + relative + 1 :
+            startLow * 32768 + startHigh + width) &&
+        (result == 0 || result / 32768 < result % 32768 && result % 32768 <= 1024);
 }
 proc projectWrite implements ProjectWrite {
-    [used] if (used == 8191) { [] return -2; }
-    [start,width] if (start < 0 || start > 1024 - width) { [] return -2; }
-    [relative,width] if (relative < 0 || relative >= width) { [] return -1; }
-    [start,relative] return start + relative;
+    [startLow,startHigh,width] if (startLow < 0 || startLow > startHigh || startHigh > 1024 - width || startLow > 1024 - width) { [] return 0; }
+    [relative,width] if (relative < 0 || relative >= width) {
+        [startLow,startHigh,width] return startLow * 32768 + (startHigh + width);
+    }
+    [startLow,relative] var first: 0..1023 = startLow + relative;
+    [startHigh,relative] var limit: 1..1024 = startHigh + relative + 1;
+    [first,limit] return first * 32768 + limit;
 }
 
-// Negative versions -1..-8191 link literal writes at a loop head to
-// the preceding array state. Opaque loop versions occupy a disjoint band.
-intent MaskRegion(head[1]: -16383..131056, previousCell[1]: -16383..131056,
-                  first[1]: 0..1023, limit[1]: 0..1024, rowId: 1..8191,
-                  start: 0..1023, width: 1..1024) -> 1..8191 {
-    uses [];
-    requires start + width <= 1024 && (head[0] <= -8193 || head[0] > -rowId);
-    updates previousCell[0] = head[0];
-    updates first[0] = start;
-    updates limit[0] = start + width;
-    updates head[0] = -rowId;
-    ensures result == rowId;
+// Region positions 0..8190 produce negative heads -1..-8191. The
+// last cell is a spare for a full table. A whole-array mask cannot
+// expose prior versions and leaves the history and its size unchanged.
+intent MaskWrite<i64>(head[1]: -16383..131056, record[1]: 0..158313568272383,
+                      used[1]: 0..8191, site: 1..8191, span: 0..33522688) -> 0..0 {
+    uses [HistoryEntry];
+    requires (head[0] <= -8193 || head[0] >= -used[0]) &&
+        (span == 0 || span / 32768 < span % 32768 && span % 32768 <= 1024);
+    updates head[0] = span == 0 || used[0] == 8191 ? -8192 - site : -1 - used[0];
+    updates record[0] = span == 0 || used[0] == 8191 ? record[0] :
+        (head[0] + 16384) * 1073741824 + (span / 32768) * 32768 + span % 32768;
+    updates used[0] = span == 0 || used[0] == 8191 ? used[0] : used[0] + 1;
+    ensures result == 0;
 }
-proc maskRegion implements MaskRegion {
-    [previousCell,head] previousCell[0] = head[0];
-    [first,start] first[0] = start;
-    [limit,start,width] limit[0] = start + width;
-    [head,rowId] head[0] = -rowId;
-    [rowId] return rowId;
-}
-
-intent MaskArray(site: 1..8191) -> -16383..-8193 {
-    uses [];
-    ensures result + site == -8192;
-}
-fn maskArray implements MaskArray {
-    return [site] = -8192 - site;
+proc maskWrite implements MaskWrite {
+    [span,used] var whole = span == 0 || used[0] == 8191 ? 1 : 0;
+    [record,whole,historyEntry,head,span] record[0] = whole == 1 ?
+        record[0] : historyEntry(head[0],span / 32768,span % 32768);
+    [head,whole,site,used] head[0] = whole == 1 ? -8192 - site : -1 - used[0];
+    [used,whole] used[0] = whole == 1 ? used[0] : used[0] + 1;
+    [] return 0;
 }
 
 // The old value survives only when every possible read lies outside

@@ -118,19 +118,16 @@ unverified proc shiftIndex(j,x,at) uses [viewStart,arithmeticTerm,add] {
 buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
-unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRight,sameIndex,equalValue,identity,lo,hi,opaque,origin,delta] {
+// Match either orientation, using exact affine forms or equalities
+// already present on this path. This search never adds a premise.
+unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRight,sameTermOperand] {
     [disjointCount] var j = disjointCount[0];
     [j] while (j) {
         [j] j = j-1;
         [disjointLeft,j] var x = disjointLeft[j];
         [disjointRight,j] var y = disjointRight[j];
-        [sameIndex,equalValue,identity,lo,hi,a,b,x,y,opaque,origin,delta] if (
-            (sameIndex(equalValue(identity[a],identity[x],lo[a],hi[a],lo[x],hi[x]),opaque[a],opaque[x],origin[a],origin[x],delta[a*16,16],delta[x*16,16]) &&
-             sameIndex(equalValue(identity[b],identity[y],lo[b],hi[b],lo[y],hi[y]),opaque[b],opaque[y],origin[b],origin[y],delta[b*16,16],delta[y*16,16])) ||
-            (sameIndex(equalValue(identity[a],identity[y],lo[a],hi[a],lo[y],hi[y]),opaque[a],opaque[y],origin[a],origin[y],delta[a*16,16],delta[y*16,16]) &&
-             sameIndex(equalValue(identity[b],identity[x],lo[b],hi[b],lo[x],hi[x]),opaque[b],opaque[x],origin[b],origin[x],delta[b*16,16],delta[x*16,16]))) {
-            [] return 1;
-        }
+        [sameTermOperand,a,b,x,y] if (sameTermOperand(a,x) && sameTermOperand(b,y) ||
+            sameTermOperand(a,y) && sameTermOperand(b,x)) { [] return 1; }
     }
     [] return 0;
 }

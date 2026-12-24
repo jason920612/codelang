@@ -468,7 +468,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
     from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
-                              check_trace_storage, check_value_arguments)
+                              check_trace_storage, check_value_arguments, check_write_history)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -476,6 +476,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("havocBlock", "regionHistory[regionCount[0], 1]", "regionHistory[0 * regionCount[0], 1]",
+         check_write_history, "incorrect loop range"),
+        ("storedCell", "historyFirst(entry)", "historyFirst(entry + 1)",
+         check_write_history, "incorrect history lookup"),
         ("checkBox", "var pivot = facts[2];", "var pivot = facts[1];",
          check_contract_import, "incorrect replay prefix"),
         ("identical", "val[a], val[b], slot[a], slot[b]", "val[a], val[b], slot[a], slot[a]",
