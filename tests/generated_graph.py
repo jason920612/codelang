@@ -1543,6 +1543,7 @@ def check_order_borrows(procedures, specs, buffers):
     require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
             "enqueue: queue bounds disagree with the backing tables")
     sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
+             ("knownOrder", "orderEndpoint", {"orderSide"}),
              ("refineOrder", "applyOrder", {"lo", "hi"})] + [
              ("propagateEntry", "applyOrder", {"lo", "hi"})] * 3
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
@@ -1597,6 +1598,7 @@ def check_order_mutations(procedures, specs, buffers):
     # Keep the original graph untouched. These cases have the correct
     # writable buffer names, but misalign one row or reverse the edge.
     cases = [
+        ("knownOrder", "orderEndpoint", 2, 1),
         ("knownOrder", "enqueue", 2, ["+", "j", 1]),
         ("knownOrder", "enqueue", 4, "tail"),
         ("refineOrder", "applyOrder", 3, "y"),
@@ -1636,12 +1638,10 @@ def check_order_mutations(procedures, specs, buffers):
         args = stmt[3]
         args[args.index("side")] = "joined"
         rejects(lambda: check_order_search([copy]), f"{kernel}: prefix sign instead of strict edge")
-    for guard, wrong in [(["&&", "equalityOnly", ["!", "tail"]], ["!", "tail"]),
-                         (["||", "head", "reverse"], "head")]:
-        copy = json.loads(json.dumps(proc))
-        stmt = next(s for s in graph_statements(copy["body"]) if s[1:3] == ["if", guard])
-        stmt[2] = wrong
-        rejects(lambda: check_order_search([copy]), "order search: missing reverse walk or charge")
+    copy = json.loads(json.dumps(proc))
+    stmt = next(s for s in graph_statements(copy["body"]) if s[1:3] == ["if", ["||", "head", "reverse"]])
+    stmt[2] = "head"
+    rejects(lambda: check_order_search([copy]), "order search: missing reverse charge")
 
 
 def check_symbol_writes(procedures, specs, buffers):
@@ -1958,12 +1958,20 @@ def check(source, graph, effects):
             rejects(lambda: check_snapshot_lookup(changed), "snapshotCell: invalid read evidence")
         for needle, replacement in [
             (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
+            (["call", "nextWalk", "reverse", "fromB", "equalityOnly", "tail"],
+             ["call", "nextWalk", "reverse", "equalityOnly", "fromB", "tail"]),
+            (["call", "followRange", "joined", ["at", "lo", "dest"], ["at", "hi", "dest"], "goalLo", "goalHi"],
+             ["call", "followRange", "side", ["at", "lo", "dest"], ["at", "hi", "dest"], "goalLo", "goalHi"]),
+            (["at", "orderSide", 0], ["at", "orderSide", "head"]),
             (["call", "orderTouch", ["at", "identity", "b"], ["at", "identity", "x"], ["at", "identity", "y"]],
              ["call", "orderTouch", ["at", "identity", "a"], ["at", "identity", "x"], ["at", "identity", "y"]]),
         ]:
             changed = mutate_body("knownOrder", needle, replacement)
-            rejects(lambda: check_order_search(changed), "knownOrder: skipped a reachable reverse walk")
-        for name, field in [("orderTouch", "ensures"), ("equalValue", "ensures"), ("readBucket", "ensures"),
+            rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
+        for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
+                            ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
+                            ("followRange", "output"), ("orderTouch", "ensures"), ("equalValue", "ensures"),
+                            ("readBucket", "ensures"),
                             ("readCandidate", "inputs"), ("readStart", "ensures"), ("sameSnapshot", "ensures"),
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

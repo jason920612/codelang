@@ -209,6 +209,47 @@ proc equalValue implements SameValue {
     [loA,loB] return loA != loB ? 0 : 1;
 }
 
+// Equality probes never derive a sign from a gap. A direct identity
+// match takes precedence even on an infeasible path.
+intent InitialOrder<i64>(idA: 1..32767, idB: 1..32767,
+    loA: -9223372036854775808..9223372036854775807, hiA: -9223372036854775808..9223372036854775807,
+    loB: -9223372036854775808..9223372036854775807, hiB: -9223372036854775808..9223372036854775807,
+    equalityOnly: 0..1) -> -1..3 {
+    uses [SameValue];
+    ensures result == (idA == idB || (loA == hiA && loB == hiB && loA == loB) ? 0 :
+        equalityOnly == 1 ? 3 : hiA < loB ? -1 : loA > hiB ? 1 : 3);
+}
+proc initialOrder implements InitialOrder {
+    [equalValue,idA,idB,loA,hiA,loB,hiB] if (equalValue(idA,idB,loA,hiA,loB,hiB) == 1) { [] return 0; }
+    [equalityOnly] if (equalityOnly == 1) { [] return 3; }
+    [hiA,loB] if (hiA < loB) { [] return -1; }
+    [loA,hiB] return loA > hiB ? 1 : 3;
+}
+
+// Prefer the original orientation when both ends match. Zero is
+// reserved for a miss and cannot name a value row.
+intent OrderEndpoint(oriented[1]: -2..2, x: 1..32767, y: 1..32767,
+    side: -2..2, matchX: 0..1, matchY: 0..1) -> 0..32767 {
+    uses [];
+    updates oriented[0] = matchX == 0 && matchY == 1 ? -side : side;
+    ensures result == (matchX == 1 ? y : matchY == 1 ? x : 0);
+}
+proc orderEndpoint implements OrderEndpoint {
+    [oriented,matchX,matchY,side] oriented[0] = matchX == 1 || matchY == 0 ? side : -side;
+    [matchX] if (matchX == 1) { [y] return y; }
+    [matchY,x] return matchY == 0 ? 0 : x;
+}
+
+// A reverse equality path would need a last edge incident to A.
+// Numeric comparisons can instead cross a gap from the B side.
+intent NextWalk(reverse: 0..1, fromB: 0..1, equalityOnly: 0..1, tail: 0..96) -> 1..2 {
+    uses [];
+    ensures result == (reverse == 0 && fromB == 1 && (equalityOnly == 0 || tail > 0) ? 1 : 2);
+}
+fn nextWalk implements NextWalk {
+    return [reverse,fromB,equalityOnly,tail] = reverse == 1 || fromB == 0 || equalityOnly == 1 && tail == 0 ? 2 : 1;
+}
+
 // Non-singleton roots can enter a walk only at an identical endpoint.
 // Keep the match after the first incident edge. Singletons must also
 // allow equal integers carried by different rows.
@@ -276,18 +317,41 @@ proc applyOrder implements ApplyOrder {
 }
 
 // The search has proved X prefix Y. If X < Y, then Y <= Z suffices
-// even at a shared endpoint. If X == Y, the gap must be strict.
+// even at a shared endpoint. Otherwise touching intervals prove
+// only a weak relation. Strict integer links also cover a one-unit
+// gap in the opposite direction. Guard the shift at each signed limit.
 intent FollowRange<i64>(prefix: -2..2,
     loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807,
-    loZ: -9223372036854775808..9223372036854775807, hiZ: -9223372036854775808..9223372036854775807) -> -1..3 {
+    loZ: -9223372036854775808..9223372036854775807, hiZ: -9223372036854775808..9223372036854775807) -> -2..3 {
     uses [];
     ensures result == (prefix == -1 && hiY <= loZ || prefix <= 0 && hiY < loZ ? -1 :
-                       prefix == 1 && loY >= hiZ || prefix >= 0 && loY > hiZ ? 1 : 3);
+                       prefix == 1 && loY >= hiZ || prefix >= 0 && loY > hiZ ? 1 :
+                       prefix <= 0 && hiY == loZ ||
+                           prefix == -1 && hiY > -9223372036854775808 && hiY-1 == loZ ? -2 :
+                       prefix >= 0 && loY == hiZ ||
+                           prefix == 1 && loY < 9223372036854775807 && loY+1 == hiZ ? 2 : 3);
 }
 proc followRange implements FollowRange {
     [hiY,loZ,prefix] if (hiY < loZ && prefix <= 0 || hiY == loZ && prefix == -1) { [] return -1; }
     [loY,hiZ,prefix] if (loY > hiZ && prefix >= 0 || loY == hiZ && prefix == 1) { [] return 1; }
+    [hiY,loZ,prefix] if (hiY == loZ && prefix <= 0) { [] return -2; }
+    [loY,hiZ,prefix] if (loY == hiZ && prefix >= 0) { [] return 2; }
+    [prefix,hiY,loZ] if (prefix == -1 && hiY != -9223372036854775808 && hiY-1 == loZ) { [] return -2; }
+    [prefix,loY,hiZ] if (prefix == 1 && loY != 9223372036854775807 && loY+1 == hiZ) { [] return 2; }
     [] return 3;
+}
+
+// Preserve a decisive graph answer. Reverse only actual evidence,
+// never the unknown sentinel. Opposite weak bounds imply equality.
+intent MergeRange(prior: -2..3, inferred: -2..3, reverse: 0..1) -> -2..3 {
+    uses [MergeOrder];
+    ensures result == (prior >= -1 && prior <= 1 || inferred == 3 ? prior :
+        reverse == 0 ? (prior == -inferred ? 0 : inferred) : prior == inferred ? 0 : -inferred);
+}
+proc mergeRange implements MergeRange {
+    [prior] if (prior >= -1 && prior <= 1) { [prior] return prior; }
+    [inferred] if (inferred == 3) { [prior] return prior; }
+    [mergeOrder,prior,inferred,reverse] return mergeOrder(prior,0,0,inferred,reverse,1);
 }
 
 // One stamp per premise suffices for both passes. Zero is untouched,

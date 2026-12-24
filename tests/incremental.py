@@ -505,6 +505,14 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("knownOrder", "mergeOrder(inclusive, orderSeen[j], side, joined, reverse, atGoal)",
          "mergeOrder(inclusive, orderSeen[j], joined, side, reverse, atGoal)",
          check_order_search, "incorrect order search"),
+        ("knownOrder", "orderEndpoint(orderSide[0, 1], x, y,", "orderEndpoint(orderSide[1, 1], x, y,",
+         check_order_search, "incorrect order search"),
+        ("knownOrder", "followRange(joined, lo[dest], hi[dest], goalLo, goalHi)",
+         "followRange(joined, lo[dest], hi[dest], goalHi, goalLo)", check_order_search, "incorrect order search"),
+        ("knownOrder", "nextWalk(reverse, fromB, equalityOnly, tail)",
+         "nextWalk(reverse, equalityOnly, fromB, tail)", check_order_search, "incorrect order search"),
+        ("offsetEvidence", "mergeRange(best, way, 0)", "mergeRange(best, way, 1)",
+         check_product_evidence, "incorrect offset evidence"),
         ("symbolic", "knownOrder(y, d, 0)", "knownOrder(d, y, 0)",
          check_term_evidence, "inconsistent arithmetic evidence"),
         ("propagateEntry", "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 0)",
@@ -1742,6 +1750,28 @@ def verify_withdrawal(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_elapsed(work):
+    src, cache = work / "elapsed.cl", work / "elapsed.clcache"
+    valid = (ROOT / "examples/elapsed.cl").read_text(encoding="utf-8")
+    cold = [CLC, "emit-c", src, "elapsed", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    src.write_text(valid)
+    original = execute(*cold)[0]
+    assert execute(*warm)[0] == original
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    # Equality at tick 50 is legal. Either wider guard permits a negative duration.
+    for changed in (valid.replace("last > 49", "last > 48"), valid.replace("first < 51", "first < 52")):
+        src.write_text(changed)
+        for command in (warm, cold):
+            code, log = execute(*command, ok=False)
+            assert not code and "output-range elapsed" in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+    src.write_text(valid)
+    code, log = execute(*warm)
+    assert code == original and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_capacity_bounds(work):
     source, cache = work / "capacity.cl", work / "capacity.clcache"
     valid = (ROOT / "examples/capacity.cl").read_text(encoding="utf-8")
@@ -1786,7 +1816,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_elapsed, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

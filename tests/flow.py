@@ -1193,6 +1193,33 @@ proc gap implements Gap {{
         src.write_text(wrong)
         invoke(clc, "check", src, "--strict", error="assertion")
 
+    # Weak bridges must survive both walk orientations. A strict edge
+    # on either side can close one integer step without proving a gap.
+    touch = f"""intent Touch<i64>(a: {full}, b: {full}, x: {full}, y: {full},
+                  c: {full}, d: {full}) -> 0..0 {{
+    uses []; ensures result == 0;
+}}
+proc touch implements Touch {{
+    [a,b,c,d,x,y] if (a == c && b == d && c == x && d == y) {{
+        [a,b] assert a <= b;
+        [a,b] assert b >= a;
+    }}
+    [] return 0;
+}}"""
+    fixed = touch.replace(f"x: {full}, y: {full}", f"x: {-(2**63)}..50, y: 50..{2**63-1}")
+    cases = [fixed]
+    for n in (-(2**63)+1, 50, 2**63-2):
+        cases.append(touch.replace("d == y)", f"d == y && x < {n+1} && y > {n-1})"))
+    for program in cases:
+        src.write_text(program)
+        invoke(clc, "check", src, "--strict")
+        for wrong in (program.replace("a <= b", "a < b"), program.replace("b >= a", "b > a")):
+            src.write_text(wrong)
+            invoke(clc, "check", src, "--strict", error="assertion")
+    for overlap in (fixed.replace("..50,", "..51,"), cases[2].replace("y > 49", "y > 48")):
+        src.write_text(overlap)
+        invoke(clc, "check", src, "--strict", error="assertion")
+
     # Opposite bounds force equality even when the two endpoints have
     # separate affine axes. Weakening the postcondition admits other results.
     copy = """intent Copy(x:0..9, y:0..9, z:0..9) -> 0..9 {

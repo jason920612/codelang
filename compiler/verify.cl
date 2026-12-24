@@ -91,11 +91,12 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
 // With no requested row, accumulate numeric bounds for a+k*b. With a requested row,
 // only a comparison against that exact value may answer the query.
 // No new order edges are published and no arithmetic gets replayed.
-unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeLower,mergeUpper] {
+unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
     // Affine operands already carry exact coefficients. For opaque
     // operands use recorded order endpoints and completed terms only.
     [wanted,opaque,a,b,orderCount,termCount] var i =
         (wanted || opaque[a] || opaque[b]) && orderCount[0] ? termCount[0]+2*orderCount[0] : 0;
+    [] var best = 3;
     [wanted] if (!wanted) { [beginSum,sumLimits,k,i,knownOrder,a,b] beginSum(sumLimits,k<0 && i ? knownOrder(a,b,0) : 3); }
     [i] while (i) {
         [i] i = i-1;
@@ -116,7 +117,8 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,b
                     [offsetRow,rule,a,b,u,w] var x = offsetRow(rule,0,a,b,u,w);
                     [guardDirection,sign,rule,knownOrder,x,term] var way = guardDirection(sign(rule),knownOrder(x,term,0));
                     [wanted] if (wanted) {
-                        [way] if (way!=3) { [way] return way; }
+                        [mergeRange,best,way] best = mergeRange(best,way,0);
+                        [best] if (best>=-1 && best<=1) { [best] return best; }
                     } else {
                         [mergeLower,sumLimits,lo,n,way] mergeLower(sumLimits,lo[n],0,way);
                         [mergeUpper,sumLimits,hi,n,way] mergeUpper(sumLimits,hi[n],0,way);
@@ -125,7 +127,7 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,b
             }
         }
     }
-    [] return 3;
+    [best] return best;
 }
 unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,constVal,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
     [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [constVal] return constVal(0); }

@@ -24,12 +24,10 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [orderTouch,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
-    [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 0; }
-    [equalityOnly] if (!equalityOnly) {
-        [hi,a,lo,b] if (hi[a]<lo[b]) { [] return -1; }
-        [lo,a,hi,b] if (lo[a]>hi[b]) { [] return 1; }
-    }
+unverified proc knownOrder(a,b,equalityOnly) uses [initialOrder,orderEndpoint,nextWalk,orderTouch,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+    [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
+        initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
+    [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
     // A numeric gap can occur anywhere on an order chain. After walking
     // from A, carry its tightest implied bounds into a walk from B. Keep
     // these bounds local to the query and invert the answer on return.
@@ -38,7 +36,6 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderTouch,mergeOrder,orderBo
     // A fixed value may join a different identity. Otherwise a reverse
     // walk must start at one of the endpoints visited in the first pass.
     [lo,b,hi] var fromB = lo[b]==hi[b];
-    [] var inclusive = 3;
     [] var reverse = 0;
     [reverse,orderCount] while (reverse<2 && orderCount[0]) {
         [reverse,b,a] var root = reverse ? b : a;
@@ -67,27 +64,27 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderTouch,mergeOrder,orderBo
                     [head,reverse,fromB] if (!head && !reverse && !fromB) {
                         [orderTouch,identity,b,x,y] fromB = orderTouch(identity[b],identity[x],identity[y]);
                     }
-                    [orderDir,j] var side = orderDir[j];
-                    [] var dest = 0;
-                    [equalValue,identity,lo,hi,from,x] if (equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x])) { [y] dest = y; }
-                    else {
-                        [equalValue,identity,lo,hi,from,y] if (equalValue(identity[from],identity[y],lo[from],hi[from],lo[y],hi[y])) { [x] dest = x; [side] side = -side; }
-                    }
+                    // The queue occupies slots 1..96. Slot zero holds only the current edge.
+                    [orderEndpoint,orderSide,x,y,orderDir,j,equalValue,identity,from,lo,hi] var dest =
+                        orderEndpoint(orderSide[0,1],x,y,orderDir[j],
+                            equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x]),
+                            equalValue(identity[from],identity[y],lo[from],hi[from],lo[y],hi[y]));
                     [dest] if (dest) {
+                        [orderSide] var side = orderSide[0];
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
                         [joined] if (joined!=3) {
                             [equalValue,identity,lo,hi,dest,goal] var atGoal =
                                 equalValue(identity[dest],identity[goal],lo[dest],hi[dest],lo[goal],hi[goal]);
                             [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
                                 mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
-                            [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
                             [equalityOnly] if (!equalityOnly) {
-                                [followRange,joined,lo,dest,hi,goalLo,goalHi] var inferred = followRange(joined,lo[dest],hi[dest],goalLo,goalHi);
-                                [inferred] if (inferred!=3) { [reverse,inferred] return reverse ? -inferred : inferred; }
-                                [reverse] if (!reverse) {
-                                    [orderBound,leftLo,lo,dest,joined] leftLo = orderBound(leftLo,lo[dest],joined,0);
-                                    [orderBound,leftHi,hi,dest,joined] leftHi = orderBound(leftHi,hi[dest],joined,1);
-                                }
+                                [mergeRange,inclusive,followRange,joined,lo,dest,hi,goalLo,goalHi,reverse] inclusive =
+                                    mergeRange(inclusive,followRange(joined,lo[dest],hi[dest],goalLo,goalHi),reverse);
+                            }
+                            [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
+                            [equalityOnly,reverse] if (!equalityOnly && !reverse) {
+                                [orderBound,leftLo,lo,dest,joined] leftLo = orderBound(leftLo,lo[dest],joined,0);
+                                [orderBound,leftHi,hi,dest,joined] leftHi = orderBound(leftHi,hi[dest],joined,1);
                             }
                             [enqueue,orderSeen,j,orderQueue,tail,orderSide,dest,joined,side,reverse] tail =
                                 enqueue(orderSeen[j,1],orderQueue[tail+1,1],orderSide[tail+1,1],tail,dest,joined,side,reverse);
@@ -99,13 +96,7 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderTouch,mergeOrder,orderBo
             }
             [head] head = head+1;
         }
-        // A reverse equality path would need a final edge matching A.
-        // The first scan checks both endpoints of every active equality
-        // against A, including equal singleton intervals. With no match
-        // there can be no such last edge. Numeric gaps still need both walks.
-        [equalityOnly,tail] if (equalityOnly && !tail) { [] return 3; }
-        [fromB] if (!fromB) { [inclusive] return inclusive; }
-        [reverse] reverse = reverse+1;
+        [nextWalk,reverse,fromB,equalityOnly,tail] reverse = nextWalk(reverse,fromB,equalityOnly,tail);
     }
     [inclusive] return inclusive;
 }
@@ -146,7 +137,7 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,guardDirection,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -232,16 +223,17 @@ unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,
     [knownOrder,a,b] var side = knownOrder(a,b,0);
     // A numeric range alone cannot establish that a sum stays below
     // this exact capacity. Reuse the comparison with its remaining space.
-    [side,orderCount,opaque,a,b] if (side==3 && orderCount[0] && (opaque[a] || opaque[b])) {
+    // A weak bound can still leave the requested predicate open.
+    [orderCount,opaque,a,b,orderAnswer,k,side] if (orderCount[0] && (opaque[a] || opaque[b]) && orderAnswer(k,side)==2) {
         [formRow,a] var firstRoot = formRow[a];
         [formRow,b] var lastRoot = formRow[b];
         [formKind,firstRoot] if (formKind[firstRoot]=="+" || formKind[firstRoot]=="-") {
-            [offsetEvidence,formA,firstRoot,formB,formKind,b] side =
-                offsetEvidence(formA[firstRoot],formB[firstRoot],formKind[firstRoot]=="+" ? 1 : -1,b);
+            [mergeRange,side,offsetEvidence,formA,firstRoot,formB,formKind,b] side =
+                mergeRange(side,offsetEvidence(formA[firstRoot],formB[firstRoot],formKind[firstRoot]=="+" ? 1 : -1,b),0);
         }
-        [side,formKind,lastRoot] if (side==3 && (formKind[lastRoot]=="+" || formKind[lastRoot]=="-")) {
-            [guardDirection,offsetEvidence,formA,lastRoot,formB,formKind,a] side =
-                guardDirection(-1,offsetEvidence(formA[lastRoot],formB[lastRoot],formKind[lastRoot]=="+" ? 1 : -1,a));
+        [formKind,lastRoot,orderAnswer,k,side] if ((formKind[lastRoot]=="+" || formKind[lastRoot]=="-") && orderAnswer(k,side)==2) {
+            [mergeRange,side,offsetEvidence,formA,lastRoot,formB,formKind,a] side =
+                mergeRange(side,offsetEvidence(formA[lastRoot],formB[lastRoot],formKind[lastRoot]=="+" ? 1 : -1,a),1);
         }
     }
     [side] if (side!=3) {

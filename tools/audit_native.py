@@ -588,7 +588,7 @@ def check_step_meter(procedures):
 
 
 VALUE_PAIRS = {
-    "knownOrder": [("a", "b"), ("from", "x"), ("from", "y"), ("dest", "goal")],
+    "knownOrder": [("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "strictlyLess": [("a", at("termValue", "i")), ("b", at("termA", "i"))],
     "sameTermOperand": [("a", "b")],
@@ -668,7 +668,9 @@ def check_propagation(procedures):
             "propagateEntry: incorrect entry projection")
 
 
-LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "readBucket", "readCandidate", "readStart",
+LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
+                    "composeOrder", "mergeOrder", "followRange", "mergeRange",
+                    "readBucket", "readCandidate", "readStart",
                     "sameSnapshot", "readSlot", "recordRead", "publishRead", "resetPath")
 
 
@@ -693,6 +695,56 @@ def check_lookup_rules(functions):
          bit, ["?:", ["||", ["==", "idA", "idB"], fixed], 1, 0], width="i64")
     rule("orderTouch", [[k, row] for k in ("id", "x", "y")], bit,
          ["?:", ["||", ["==", "id", "x"], ["==", "id", "y"]], 1, 0])
+
+    rule("initialOrder", [["idA", row], ["idB", row]] + [[k, full] for k in ("loA", "hiA", "loB", "hiB")]
+         + [["equalityOnly", bit]], [-1, 3],
+         ["?:", ["||", ["==", "idA", "idB"], fixed], 0, ["?:", ["==", "equalityOnly", 1], 3,
+          ["?:", ["<", "hiA", "loB"], -1, ["?:", [">", "loA", "hiB"], 1, 3]]]], uses=["SameValue"], width="i64")
+    sign, evidence = [-2, 2], [-2, 3]
+    flip = ["&&", ["==", "matchX", 0], ["==", "matchY", 1]]
+    rule("orderEndpoint", [["oriented", sign, [1]], ["x", row], ["y", row], ["side", sign],
+                           ["matchX", bit], ["matchY", bit]], [0, 32767],
+         ["?:", ["==", "matchX", 1], "y", ["?:", ["==", "matchY", 1], "x", 0]],
+         writes=["oriented", 0, ["?:", flip, ["-", "side"], "side"]])
+    needed = ["&&", ["&&", ["==", "reverse", 0], ["==", "fromB", 1]],
+              ["||", ["==", "equalityOnly", 0], [">", "tail", 0]]]
+    rule("nextWalk", [["reverse", bit], ["fromB", bit], ["equalityOnly", bit], ["tail", [0, 96]]],
+         [1, 2], ["?:", needed, 1, 2])
+
+    # Generate mirrored clauses from the same sign convention. Test
+    # strict evidence first and never shift a signed endpoint past its limit.
+    chain, bridge = 3, 3
+    for direction, cmp, weak, y, z, shift, limit, guard in (
+            (1, ">", ">=", "loY", "hiZ", "+", full[1], "<"),
+            (-1, "<", "<=", "hiY", "loZ", "-", full[0], ">")):
+        strict = ["||", ["==", "prefix", direction], ["==", "suffix", direction]]
+        same = ["&&", [cmp, "prefix", 0], [cmp, "suffix", 0]]
+        chain = ["?:", same, ["?:", strict, direction, 2 * direction], chain]
+        adjacent = ["&&", ["&&", ["==", "prefix", direction], [guard, y, limit]], ["==", [shift, y, 1], z]]
+        touching = ["&&", [weak, "prefix", 0], ["==", y, z]]
+        bridge = ["?:", ["||", touching, adjacent], 2 * direction, bridge]
+    rule("composeOrder", [["prefix", sign], ["suffix", sign]], evidence,
+         ["?:", ["==", "prefix", 0], "suffix", ["?:", ["==", "suffix", 0], "prefix", chain]])
+    for direction, cmp, weak, y, z in ((1, ">", ">=", "loY", "hiZ"), (-1, "<", "<=", "hiY", "loZ")):
+        gap = ["||", ["&&", ["==", "prefix", direction], [weak, y, z]], ["&&", [weak, "prefix", 0], [cmp, y, z]]]
+        bridge = ["?:", gap, direction, bridge]
+    rule("followRange", [["prefix", sign]] + [[k, full] for k in ("loY", "hiY", "loZ", "hiZ")],
+         evidence, bridge, width="i64")
+
+    def oriented(link):
+        return ["?:", ["==", "reverse", 0], ["?:", ["==", "prior", ["-", link]], 0, link],
+                ["?:", ["==", "prior", link], 0, ["-", link]]]
+
+    weak_prior = ["||", ["||", ["==", "prior", 3], ["==", "prior", -2]], ["==", "prior", 2]]
+    meet = ["?:", ["==", "atGoal", 0], "prior", oriented("joined")]
+    for direction in (1, -1):
+        meet = ["?:", ["&&", ["==", "stamp", direction], ["==", "side", -direction]], direction, meet]
+    rule("mergeOrder", [["prior", evidence], ["stamp", [-1, 2]], ["side", sign], ["joined", sign],
+                        ["reverse", bit], ["atGoal", bit]], evidence, meet,
+         pre=["&&", weak_prior, ["||", ["==", "reverse", 1], ["==", "stamp", 0]]])
+    keep = ["||", ["&&", [">=", "prior", -1], ["<=", "prior", 1]], ["==", "inferred", 3]]
+    rule("mergeRange", [["prior", evidence], ["inferred", evidence], ["reverse", bit]], evidence,
+         ["?:", keep, "prior", oriented("inferred")], uses=["MergeOrder"])
 
     size, index, bucket = [0, 1024], [0, 1023], [0, 64]
     owner, version = [1, 16391], [-1000000, 131056]
@@ -780,24 +832,22 @@ def check_order_search(procedures):
                    cell("orderSide", next_row), "tail", "dest", "joined", "side", "reverse")
     tighten = [["set", name, call("orderBound", name, at(bound, "dest"), "joined", end)]
                for end, (name, bound) in enumerate((("leftLo", "lo"), ("leftHi", "hi")))]
-    gap = [["var", "inferred", call("followRange", "joined", at("lo", "dest"), at("hi", "dest"),
-                                    "goalLo", "goalHi")],
-           stop(["!=", "inferred", 3], ["?:", "reverse", ["-", "inferred"], "inferred"]),
-           ["if", ["!", "reverse"], tighten, []]]
+    inferred = call("followRange", "joined", at("lo", "dest"), at("hi", "dest"), "goalLo", "goalHi")
+    gap = ["set", "inclusive", call("mergeRange", "inclusive", inferred, "reverse")]
     joined = [["var", "atGoal", value_comparison("dest", "goal")],
               ["set", "inclusive", call("mergeOrder", "inclusive", seen, "side", "joined", "reverse", "atGoal")],
+              ["if", ["!", "equalityOnly"], [gap], []],
               stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive"),
-              ["if", ["!", "equalityOnly"], gap, []], ["set", "tail", enqueue],
+              ["if", ["&&", ["!", "equalityOnly"], ["!", "reverse"]], tighten, []],
+              ["set", "tail", enqueue],
               ["set", "remaining", ["-", "remaining", 1]]]
     touch = call("orderTouch", at("identity", "b"), at("identity", "x"), at("identity", "y"))
     first = ["&&", ["&&", ["!", "head"], ["!", "reverse"]], ["!", "fromB"]]
     visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", touch]], []],
-             ["var", "side", at("orderDir", "j")],
-             ["var", "dest", 0],
-             ["if", value_comparison("from", "x"), [["set", "dest", "y"]],
-              [["if", value_comparison("from", "y"),
-                [["set", "dest", "x"], ["set", "side", ["-", "side"]]], []]]],
-             ["if", "dest", [["var", "joined", call("composeOrder", "prefix", "side")],
+             ["var", "dest", call("orderEndpoint", cell("orderSide"), "x", "y", at("orderDir", "j"),
+                                  value_comparison("from", "x"), value_comparison("from", "y"))],
+             ["if", "dest", [["var", "side", at("orderSide")],
+                             ["var", "joined", call("composeOrder", "prefix", "side")],
                              ["if", ["!=", "joined", 3], joined, []]], []]]
     scan = [["var", "x", ["?:", ["&&", "equalityOnly", at("orderDir", "j")], 0, at("orderLeft", "j")]],
             ["if", ["&&", ["!", "head"], "x"],
@@ -817,14 +867,12 @@ def check_order_search(procedures):
               ["var", "goalHi", ["?:", "reverse", "leftHi", at("hi", "b")]],
               ["var", "head", 0], ["var", "tail", 0], ["var", "remaining", 0],
               ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
-              stop(["&&", "equalityOnly", ["!", "tail"]], 3), stop(["!", "fromB"], "inclusive"),
-              ["set", "reverse", ["+", "reverse", 1]]]
-    expected = [stop(value_comparison("a", "b"), 0),
-                ["if", ["!", "equalityOnly"], [stop(["<", at("hi", "a"), at("lo", "b")], -1),
-                                                stop([">", at("lo", "a"), at("hi", "b")], 1)], []],
+              ["set", "reverse", call("nextWalk", "reverse", "fromB", "equalityOnly", "tail")]]
+    expected = [["var", "inclusive", call("initialOrder", *value_comparison("a", "b")[2:], "equalityOnly")],
+                stop(["!=", "inclusive", 3], "inclusive"),
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
                 ["var", "fromB", ["==", at("lo", "b"), at("hi", "b")]],
-                ["var", "inclusive", 3], ["var", "reverse", 0],
+                ["var", "reverse", 0],
                 ["while", ["&&", ["<", "reverse", 2], count], search], ["return", "inclusive"]]
     require([operations(p["body"]) for p in procedures if p["proc"] == "knownOrder"] == [expected],
             "knownOrder: incorrect order search")
@@ -2059,21 +2107,22 @@ def check_replay(bodies):
          [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
     # The same derivation may answer a comparison directly, but only
     # against the opposite operand. Reverse only the right-hand query.
+    unresolved = ["==", call("orderAnswer", "k", "side"), 2]
+
     def offset_side(root, other, reverse):
         op = at("formKind", root)
         is_sum = ["==", op, ["text", "+"]]
         test = ["||", is_sum, ["==", op, ["text", "-"]]]
         found = call("offsetEvidence", at("formA", root), at("formB", root), ["?:", is_sum, 1, -1], other)
         if reverse:
-            test = ["&&", ["==", "side", 3], test]
-            found = call("guardDirection", -1, found)
-        return ["if", test, [["set", "side", found]], []]
+            test = ["&&", test, unresolved]
+        return ["if", test, [["set", "side", call("mergeRange", "side", found, int(reverse))]], []]
 
     opaque = ["||", at("opaque", "a"), at("opaque", "b")]
     decided = ["if", ["!=", "answer", 2], [["return", "answer"]], []]
     require(signed[14:17] == [
         ["var", "side", call("knownOrder", "a", "b", 0)],
-        ["if", ["&&", ["&&", ["==", "side", 3], at("orderCount")], opaque], [
+        ["if", ["&&", ["&&", at("orderCount"), opaque], unresolved], [
             ["var", "firstRoot", at("formRow", "a")], ["var", "lastRoot", at("formRow", "b")],
             offset_side("firstRoot", "b", False), offset_side("lastRoot", "a", True)], []],
         ["if", ["!=", "side", 3], [
@@ -3173,7 +3222,8 @@ def check_product_evidence(procedures, functions):
     query = [
         ["var", "x", call("offsetRow", "rule", 0, *rows)],
         ["var", "way", call("guardDirection", call("sign", "rule"), call("knownOrder", "x", "term", 0))],
-        ["if", "wanted", [stop(["!=", "way", 3], "way")], combine]]
+        ["if", "wanted", [["set", "best", call("mergeRange", "best", "way", 0)],
+                          stop(["&&", [">=", "best", -1], ["<=", "best", 1]], "best")], combine]]
     pairs = [
         ["var", "n", call("offsetRow", "rule", 1, *rows)],
         ["if", ["||", ["!", "wanted"], value_comparison("n", "wanted")], query, []]]
@@ -3185,8 +3235,9 @@ def check_product_evidence(procedures, functions):
                 ["var", "rule", key], ["if", "rule", pairs, []]], []]]
     initial = ["?:", ["&&", sub, "i"], call("knownOrder", "a", "b", 0), 3]
     require(bodies["offsetEvidence"] == [
-        ["var", "i", size], ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], []],
-        ["while", "i", scan], ["return", 3]], "offsetEvidence: incorrect offset evidence")
+        ["var", "i", size], ["var", "best", 3],
+        ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], []],
+        ["while", "i", scan], ["return", "best"]], "offsetEvidence: incorrect offset evidence")
     require(bodies["add"] == [
         stop(["&&", sub, value_comparison("a", "b")], call("constVal", 0)),
         stop(zero_operand("b", at("opaque", "a")), "a"),

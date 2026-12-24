@@ -377,6 +377,34 @@ reject("${broken}" "proof-required.*ComposeOrder")
 string(REPLACE "hiY < loZ && prefix <= 0 || hiY == loZ && prefix == -1"
                "hiY < loZ && prefix <= 0 || hiY == loZ && prefix < 0" broken "${original}")
 reject("${broken}" "proof-required.*FollowRange")
+# Keep the endpoint, its orientation and both kinds of evidence together.
+string(REPLACE "[equalityOnly] if (equalityOnly == 1) { [] return 3; }"
+               "[equalityOnly] if (equalityOnly == 0) { [] return 3; }" broken "${original}")
+reject("${broken}" "proof-required InitialOrder")
+string(REPLACE "matchX == 1 || matchY == 0 ? side : -side"
+               "matchX == 1 || matchY == 0 ? -side : side" broken "${original}")
+reject("${broken}" "update-value oriented")
+string(REPLACE "[matchY,x] return matchY == 0 ? 0 : x;"
+               "[matchY,x] return matchY == 1 ? 0 : x;" broken "${original}")
+reject("${broken}" "proof-required OrderEndpoint")
+string(REPLACE "fromB == 0 || equalityOnly == 1 && tail == 0"
+               "fromB == 0 || equalityOnly == 0 && tail == 0" broken "${original}")
+reject("${broken}" "proof-required NextWalk")
+string(REPLACE "hiY == loZ && prefix <= 0) { [] return -2;"
+               "hiY == loZ && prefix <= 0) { [] return -1;" broken "${original}")
+reject("${broken}" "proof-required FollowRange")
+string(REPLACE "hiY != -9223372036854775808 && hiY-1 == loZ"
+               "hiY != -9223372036854775808 && hiY-1 >= loZ" broken "${original}")
+reject("${broken}" "proof-required FollowRange")
+string(REPLACE "loY != 9223372036854775807 && loY+1 == hiZ"
+               "loY != 9223372036854775807 && loY+1 <= hiZ" broken "${original}")
+reject("${broken}" "proof-required FollowRange")
+string(REPLACE "mergeOrder(prior,0,0,inferred,reverse,1);"
+               "mergeOrder(prior,0,0,inferred,1-reverse,1);" broken "${original}")
+reject("${broken}" "proof-required MergeRange")
+string(REPLACE "[inferred] if (inferred == 3) { [prior] return prior; }"
+               "[inferred] if (inferred == 3) { [prior] return prior*0; }" broken "${original}")
+reject("${broken}" "proof-required MergeRange")
 string(REPLACE "[predicate] return predicate == 4 ? 1 : 2;"
                "[predicate] return predicate == 4 ? 1 : 1;" broken "${original}")
 reject("${broken}" "proof-required.*ContractOrder")
