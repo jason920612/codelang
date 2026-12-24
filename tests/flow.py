@@ -3793,6 +3793,51 @@ def check_assertions():
         invoke(clc, "emit-c", src, "store", "--strict", error=err)
 
 
+def check_scaled_ranges():
+    src = work / "scaled.cl"
+    program = (root / "examples/scaled_index.cl").read_text(encoding="utf8")
+    src.write_text(program)
+    values = list(map(str, range(100)))
+    assert int(invoke(clc, "run", src, "second", *values, "25", "24", "--strict")) == 99
+    invoke(clc, "run", src, "second", *values, "25", "25", "--strict", error="precondition Second")
+    graph = work / "scaled.json"
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert invoke(clc, "emit-c", src, "second", "--strict") == invoke(clc, "emit-c", graph, "second", "--strict")
+    src.write_text(program.replace("< 50", "<= 50"))
+    invoke(clc, "emit-c", src, "second", "--strict", error="index-range data")
+
+    def prove(guard, expr, low, high, error=None):
+        src.write_text(f"""intent Range(x:0..100, y:0..100) -> {low}..{high} {{
+    uses []; requires {guard}; ensures result == {expr};
+}}
+fn r implements Range {{ return [x,y] = {expr}; }}
+""")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    for guard in ("3*x+3*y<50", "-3*x-3*y>-50"):
+        prove(guard, "x+y", 0, 16)
+        prove(guard, "x+y", 0, 15, "output-range r")
+    for guard in ("3*x+3*y>50", "-3*x-3*y<-50"):
+        prove(guard, "x+y", 17, 200)
+        prove(guard, "x+y", 18, 200, "output-range r")
+    prove("x+y<50", "100-2*x-2*y", 2, 100)
+    prove("x+y<50", "100-2*x-2*y", 3, 100, "output-range r")
+    prove("3*x+3*y==51", "x+y", 17, 17)
+    prove("3*x+3*y==50", "x+y", 16, 16, "output-range r")
+    prove("x+y==49", "2*x+2*y+1", 99, 99)
+
+    # The first fifteen axes propose a valid ratio even in the bad program.
+    axes = "+".join(f"a[{i}]" for i in range(16))
+    for last in (2, 3):
+        expr = "+".join(f"2*a[{i}]" for i in range(15)) + f"+{last}*a[15]"
+        src.write_text(f"""intent Last(a[16]:0..1) -> 0..2 {{
+    uses []; requires {axes} < 2; ensures result == {expr};
+}}
+fn last implements Last {{ return [a] = {expr}; }}
+""")
+        invoke(clc, "check", src, "--strict", error=None if last == 2 else "output-range last")
+
+
 def check_procedure_splits():
     src, graph = work / "split.cl", work / "split.json"
     program = (root / "examples/split_index.cl").read_text(encoding="utf8")
@@ -4683,6 +4728,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_token_cursor()
     check_capacity()
     check_assertions()
+    check_scaled_ranges()
     check_procedure_splits()
     check_proof_continuations()
     check_lengths()

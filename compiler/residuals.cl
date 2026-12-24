@@ -165,3 +165,114 @@ fn upperEnvelope implements UpperEnvelope {
         + positivePart(terms[15]);
 }
 
+// A contradictory interval is not a successful range proof.
+// Return zero only when more evidence may help.
+intent RangeState<i64>(minimum: -9223372036854775808..9223372036854775807,
+                       maximum: -9223372036854775808..9223372036854775807,
+                       floor: -9223372036854775808..9223372036854775807,
+                       ceiling: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result == (minimum > maximum ? -1 :
+        minimum >= floor && maximum <= ceiling ? 1 : 0);
+}
+proc rangeState implements RangeState {
+    [minimum,maximum] if (minimum > maximum) { [] return -1; }
+    [minimum,maximum,floor,ceiling] return minimum < floor || maximum > ceiling ? 0 : 1;
+}
+
+// A zero row has no pivot. A nonzero coefficient only suggests a
+// ratio. ZeroMultiple must still certify every coordinate.
+intent FirstAxis<i64>(terms[16]: -18014398509481984..18014398509481984) -> 0..16 {
+    uses [];
+    ensures result == (
+        terms[0] != 0 ? 0 : terms[1] != 0 ? 1 : terms[2] != 0 ? 2 :
+        terms[3] != 0 ? 3 : terms[4] != 0 ? 4 : terms[5] != 0 ? 5 :
+        terms[6] != 0 ? 6 : terms[7] != 0 ? 7 : terms[8] != 0 ? 8 :
+        terms[9] != 0 ? 9 : terms[10] != 0 ? 10 : terms[11] != 0 ? 11 :
+        terms[12] != 0 ? 12 : terms[13] != 0 ? 13 : terms[14] != 0 ? 14 :
+        terms[15] != 0 ? 15 : 16);
+}
+proc firstAxis implements FirstAxis {
+    [terms] if (terms[0] != 0) { [] return 0; }
+    [terms] if (terms[1] != 0) { [] return 1; }
+    [terms] if (terms[2] != 0) { [] return 2; }
+    [terms] if (terms[3] != 0) { [] return 3; }
+    [terms] if (terms[4] != 0) { [] return 4; }
+    [terms] if (terms[5] != 0) { [] return 5; }
+    [terms] if (terms[6] != 0) { [] return 6; }
+    [terms] if (terms[7] != 0) { [] return 7; }
+    [terms] if (terms[8] != 0) { [] return 8; }
+    [terms] if (terms[9] != 0) { [] return 9; }
+    [terms] if (terms[10] != 0) { [] return 10; }
+    [terms] if (terms[11] != 0) { [] return 11; }
+    [terms] if (terms[12] != 0) { [] return 12; }
+    [terms] if (terms[13] != 0) { [] return 13; }
+    [terms] if (terms[14] != 0) { [] return 14; }
+    [terms] if (terms[15] != 0) { [] return 15; }
+    [] return 16;
+}
+
+// In V = v + k*(A-a), the boundary for an integer fact A is
+// v + k*direction - k*a. Reserve 3M+1 for a rejected product.
+intent ScaledBound<i64>(v: -18014398509481984..18014398509481984,
+                        base: -18014398509481984..18014398509481984,
+                        multiplier: -18014398509481984..18014398509481984,
+                        side: -1..1) -> -54043195528445952..54043195528445953 {
+    uses [];
+    ensures result == (multiplier == 0 ? 54043195528445953 :
+        multiplier > 0 ? (base < -18014398509481984 / multiplier || base > 18014398509481984 / multiplier ?
+            54043195528445953 : v - multiplier*base + multiplier*side) :
+        (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier ?
+            54043195528445953 : v - multiplier*base + multiplier*side));
+}
+proc scaledBound implements ScaledBound {
+    [multiplier] if (multiplier == 0) { [] return 54043195528445953; }
+    [multiplier] if (multiplier > 0) {
+        [base,multiplier] if (base < -18014398509481984 / multiplier || base > 18014398509481984 / multiplier) {
+            [] return 54043195528445953;
+        }
+    } else {
+        [base,multiplier] if (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier) {
+            [] return 54043195528445953;
+        }
+    }
+    [v,multiplier,base,side] return v - multiplier*base + multiplier*side;
+}
+
+// If A = base + k*(V-v), solve the integer boundary in the
+// direction of k*side. An inexact equality supplies no bound.
+intent DividedBound<i64>(v: -18014398509481984..18014398509481984,
+                         base: -18014398509481984..18014398509481984,
+                         multiplier: -18014398509481984..18014398509481984,
+                         side: -1..1) -> -36028797018963970..54043195528445953 {
+    uses [];
+    requires multiplier != 0;
+    ensures result == ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
+        side == 0 ? 54043195528445953 :
+        v + (side-base)/multiplier + (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0));
+}
+fn dividedBound implements DividedBound {
+    return [side,base,multiplier,v] = ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
+        side == 0 ? 54043195528445953 :
+        v + (side-base)/multiplier + (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0));
+}
+
+// An equality can constrain both endpoints. The out-of-range marker
+// must not change either endpoint, even for a nonempty interval.
+intent ApplyBound<i64>(left[1]: -9223372036854775808..9223372036854775807,
+                       right[1]: -9223372036854775808..9223372036854775807,
+                       limit: -54043195528445952..54043195528445953,
+                       multiplier: -18014398509481984..18014398509481984,
+                       side: -1..1) -> 0..0 {
+    uses [];
+    requires multiplier != 0;
+    updates left[0] = limit != 54043195528445953 && multiplier*side >= 0 && limit > left[0] ? limit : left[0];
+    updates right[0] = limit != 54043195528445953 && multiplier*side <= 0 && limit < right[0] ? limit : right[0];
+    ensures result == 0;
+}
+proc applyBound implements ApplyBound {
+    [multiplier,side] var sense = multiplier*side;
+    [left,limit,sense] left[0] = limit != 54043195528445953 && sense >= 0 && limit > left[0] ? limit : left[0];
+    [right,limit,sense] right[0] = limit != 54043195528445953 && sense <= 0 && limit < right[0] ? limit : right[0];
+    [] return 0;
+}

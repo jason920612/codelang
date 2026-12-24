@@ -61,12 +61,7 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
 // All three input slices are read-only. The private residual vector is
 // completely overwritten before either envelope is computed.
 buffer residualRow[16];
-unverified proc projectFact(v,a,b,ka,kb) uses [affineFact,chargeSteps,steps,error,choiceKind,residualTerm,origin,residualTerms,residualRow,delta,lowerEnvelope,upperEnvelope,premiseSign,direction,projectRange,lo,hi] {
-    [kb] if (kb) {
-        [chargeSteps,steps] var charged = chargeSteps(steps,1);
-        [charged] if (!charged) { [error] error("proof-budget"); }
-    }
-    [affineFact,choiceKind,a,b] if (!affineFact(choiceKind[a]) || !affineFact(choiceKind[b])) { [] return 0; }
+unverified proc projectFact(v,a,b,ka,kb) uses [residualTerm,origin,residualTerms,residualRow,delta,lowerEnvelope,upperEnvelope,premiseSign,direction,projectRange,lo,hi] {
     [residualTerm,origin,v,a,b,ka,kb] var base = residualTerm(origin[v],origin[a],origin[b],ka,kb);
     [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
         residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
@@ -239,28 +234,57 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
     [opaque,v] opaque[v] = 0;
     [refine,v,at] return refine(v,at);
 }
-// Spend the quadratic work only on a range obligation that could not be
-// discharged with a single premise. Each directed fact is <= 0, strictly
-// negative integer facts are <= -1. Combining two removes a shared term
-// (e.g. index < width and offset + width <= limit).
-unverified proc inRange(v,left,right) uses [opaque,lo,hi,facts,projectFact] {
+// Stop only at an empty interval or at a nonempty contained interval.
+// A single affine fact may bound a scaled copy of its linear part.
+// The first nonzero fact axis proposes the orientation and the ratio. A
+// match requires all 16 axes, with the constants handled separately.
+unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,abs,ratioStep,fitsCoefficient,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,premiseSign,projectFact] {
+    [rangeState,lo,v,hi,left,right] var verdict = rangeState(lo[v],hi[v],left,right);
     [] var a = 1;
-    [opaque,v,a,facts,lo,left,hi,right] while (!opaque[v] && a<facts[0] && (lo[v]<left || hi[v]>right)) {
-        [a] var b = a+1;
-        [b,facts] while (b<=facts[0]) {
-            [projectFact,v,a,b] projectFact(v,a,b,1,1);
-            [projectFact,v,a,b] projectFact(v,a,b,1,-1);
-            [projectFact,v,a,b] projectFact(v,a,b,-1,1);
-            [projectFact,v,a,b] projectFact(v,a,b,-1,-1);
-            // A disjoint interval may still collapse to an empty one.
-            // Uniqueness proofs must distinguish those two outcomes.
-            [lo,v,hi] if (lo[v]>hi[v]) { [] return 0; }
-            [lo,v,left,hi,right] if (lo[v]>=left && hi[v]<=right) { [] return 1; }
-            [b] b = b+1;
+    [verdict,opaque,v,a,facts] while (!verdict && !opaque[v] && a<=facts[0]) {
+        [affineFact,choiceKind,a] if (affineFact(choiceKind[a])) {
+            [chargeSteps,steps] var charged = chargeSteps(steps,17);
+            [charged] if (!charged) { [error] error("proof-budget"); }
+            [firstAxis,delta,a] var j = firstAxis(delta[a*16,16]);
+            [j] if (j<16) {
+                [abs,delta,a,j,v] var inverse = abs(delta[a*16+j]) > abs(delta[v*16+j]);
+                [inverse,a,v] var large = inverse ? a : v;
+                [inverse,a,v] var small = inverse ? v : a;
+                [ratioStep,delta,large,small,j] var scale = ratioStep(0,delta[large*16+j],delta[small*16+j]);
+                [scale,fitsCoefficient,zeroMultiple,delta,large,small] if (scale && fitsCoefficient(scale) &&
+                    zeroMultiple(scale,0,0,delta[large*16,16],delta[small*16,16])) {
+                    [inverse,dividedBound,origin,v,a,scale,direction,scaledBound] var endpoint =
+                        inverse ? dividedBound(origin[v],origin[a],scale,direction[a]) :
+                                  scaledBound(origin[v],origin[a],scale,direction[a]);
+                    [applyBound,lo,v,hi,endpoint,scale,direction,a] applyBound(lo[v,1],hi[v,1],endpoint,scale,direction[a]);
+                    [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
+                }
+            }
+            // A pair can bound an endpoint only when the effective
+            // signs agree or one premise is an equality. Preserve all
+            // four combinations in the latter case.
+            [a] var b = a+1;
+            [verdict,b,facts] while (!verdict && b<=facts[0]) {
+                [affineFact,choiceKind,b] if (affineFact(choiceKind[b])) {
+                    [premiseSign,direction,a,b] var signs = premiseSign(direction[a],direction[b]);
+                    [chargeSteps,steps,signs] var paid = chargeSteps(steps,signs ? 2 : 4);
+                    [paid] if (!paid) { [error] error("proof-budget"); }
+                    [signs] if (signs>=0) {
+                        [projectFact,v,a,b] projectFact(v,a,b,1,1);
+                        [projectFact,v,a,b] projectFact(v,a,b,-1,-1);
+                    }
+                    [signs] if (signs<=0) {
+                        [projectFact,v,a,b] projectFact(v,a,b,1,-1);
+                        [projectFact,v,a,b] projectFact(v,a,b,-1,1);
+                    }
+                    [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
+                }
+                [b] b = b+1;
+            }
         }
         [a] a = a+1;
     }
-    [lo,v,left,hi,right] return lo[v]>=left && hi[v]<=right && lo[v]<=hi[v];
+    [verdict] return verdict==1;
 }
 unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
     [lo,v,hi] if (lo[v]>hi[v]) { [issue,at] issue(at,"proof-required","path"); }
@@ -863,7 +887,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
 // an independent arbitrary result, keeping the very same inputs and path
 // facts. Every path satisfying the postcondition must force equality.
 // A definition independent of result or a singleton range already does.
-unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,chargeSteps,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,interval,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
+unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,interval,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
     [multiResult,s,outLo,outHi,solution,f] if (multiResult[s] || outLo[s]==outHi[s] || solution[f]) { [] return 0; }
     [retSlot,arity,f,nodeCount] var idx = retSlot(arity[f],nodeCount[f]);
     [interval,outLo,s,outHi] var other = interval(outLo[s],outHi[s],1);
@@ -908,28 +932,6 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
         [add,other,actual,at] var diff = add(other,actual,-1,at);
         // A contradictory combination of signs has no candidate value.
         [inRange,diff,lo,hi] if (inRange(diff,0,0) || lo[diff]>hi[diff]) { [] return 0; }
-        // A ratio inferred from one term is only a proposal. A single
-        // checked call must cover the constant and all sixteen axes.
-        [opaque,diff] if (!opaque[diff]) {
-            [] var i = 1;
-            [i,facts] while (i<=facts[0]) {
-                [equationFact,choiceKind,direction,i] if (equationFact(choiceKind[i],direction[i])) {
-                    [chargeSteps,steps] var charged = chargeSteps(steps,17);
-                    [charged] if (!charged) { [error] error("proof-budget"); }
-                    [ratioStep,origin,i,diff] var scale = ratioStep(0,origin[i],origin[diff]);
-                    [] var j = 0;
-                    [j,scale] while (j<16 && !scale) {
-                        [ratioStep,delta,i,j,diff] scale = ratioStep(0,delta[i*16+j],delta[diff*16+j]);
-                        [j] j = j+1;
-                    }
-                    [scale,fitsCoefficient,zeroMultiple,origin,i,diff,delta] if (scale && fitsCoefficient(scale) &&
-                        zeroMultiple(scale,origin[i],origin[diff],delta[i*16,16],delta[diff*16,16])) {
-                        [] return 0;
-                    }
-                }
-                [i] i = i+1;
-            }
-        }
         [issue,at,intentName,s] issue(at,"intent-uniqueness-unproved",intentName[s]);
     }
     [] return 0;

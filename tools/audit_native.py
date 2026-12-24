@@ -282,7 +282,7 @@ def call(name, *args):
 # Every cold proof debit must use the same one-cell meter as a restored
 # cost. Keep the two propagation passes separate and in traversal order.
 STEP_COSTS = {
-    "projectFact": [1], "symbolic": [1], "proveUnique": [17], "projectEquations": [33],
+    "inRange": [17, ["?:", "signs", 2, 4]], "symbolic": [1], "projectEquations": [33],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
@@ -2287,33 +2287,12 @@ def check_contract_import(procedures):
         stop(["||", ["==", "prior", 0], ["==", call("knownOrder", "other", "actual", 1), 0]]),
         ["var", "targetRow", at("identity", "actual")], covers(opposed, 0)], "incomplete uniqueness proof")
 
-    # The candidate ratio alone cannot certify a match. Check the complete
-    # evidence path, including the two distinct slices and the final failure.
-    def coefficients(row):
-        return ["slice", "delta", ["*", row, 16], 16]
-
-    def slope(row):
-        return at("delta", ["+", ["*", row, 16], "j"])
-
-    sources = [at("origin", "i"), at("origin", "diff")]
-    multiple = call("zeroMultiple", "scale", *sources, coefficients("i"), coefficients("diff"))
-    attempt = [
-        *debit(17),
-        ["var", "scale", call("ratioStep", 0, *sources)], ["var", "j", 0],
-        ["while", ["&&", ["<", "j", 16], ["!", "scale"]], [
-            ["set", "scale", call("ratioStep", 0, slope("i"), slope("diff"))],
-            ["set", "j", ["+", "j", 1]]]],
-        stop(["&&", ["&&", "scale", call("fitsCoefficient", "scale")], multiple])]
-    scan = [["var", "i", 1], ["while", ["<=", "i", at("facts")], [
-        ["if", call("equationFact", at("choiceKind", "i"), at("direction", "i")), attempt, []],
-        ["set", "i", ["+", "i", 1]]]]]
     failure = call("issue", "at", ["text", "intent-uniqueness-unproved"], at("intentName", "s"))
     require(unique[6][2][8:] == [
         stop(["||", at("opaque", "other"), at("opaque", "actual")], failure),
         ["var", "diff", call("add", "other", "actual", -1, "at")],
         stop(["||", call("inRange", "diff", 0, 0), [">", at("lo", "diff"), at("hi", "diff")]]),
-        ["if", ["!", at("opaque", "diff")], scan, []], ["do", failure]],
-        "proveUnique: incorrect multiple evidence")
+        ["do", failure]], "proveUnique: incorrect range evidence")
 
     def either(name):
         return ["==", at("formKind", at("identity", name)), label]
@@ -2378,6 +2357,186 @@ def check_contract_import(procedures):
                  [[[], "return", 0]], []],
                 ["return", call("guardExcludesZero", predicate, "literalFirst", at("val", "literal"))]],
             "unproved factor or different array index")
+
+
+RANGE_PROCEDURES = ("refine", "inRange", "projectFact")
+
+
+def check_range_flow(procedures):
+    """Only project affine rows, with the source, orientation and budget of each projection fixed."""
+    from prove_runtime import require
+    clients = {p["proc"] for p in procedures if "projectFact" in p["uses"]}
+    raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
+    require(clients == {"inRange", "refine"} and raw.keys() == set(RANGE_PROCEDURES),
+            "unexpected range projection clients")
+
+    def body(name, args, code):
+        require(raw[name]["args"] == args.split() and operations(raw[name]["body"]) == code,
+                name + ": incorrect range projection")
+
+    def terms(row):
+        return ["slice", "delta", ["*", row, 16], 16]
+
+    def slope(row):
+        return at("delta", ["+", ["*", row, 16], "j"])
+
+    def advance(index):
+        return ["set", index, ["+", index, 1]]
+
+    def affine(row, block):
+        return ["if", call("affineFact", at("choiceKind", row)), block, []]
+
+    def project(ka, kb):
+        a, b = ("a", "b") if kb else ("j", "j")
+        return ["do", call("projectFact", "v", a, b, ka, kb)]
+
+    endpoints = [cell(t, "v") for t in ("lo", "hi")]
+    rows = ("v", "a", "b")
+    body("projectFact", "v a b ka kb", [
+        ["var", "base", call("residualTerm", *(at("origin", r) for r in rows), "ka", "kb")],
+        ["do", call("residualTerms", "residualRow", *(terms(r) for r in rows), "ka", "kb")],
+        ["var", "lowerBound", call("lowerEnvelope", "residualRow", "base")],
+        ["var", "upperBound", call("upperEnvelope", "residualRow", "base")],
+        ["var", "da", call("premiseSign", "ka", at("direction", "a"))],
+        ["var", "db", call("premiseSign", "kb", at("direction", "b"))],
+        ["do", call("projectRange", *endpoints, "lowerBound", "upperBound", "da", "db")],
+        ["return", 0]])
+
+    def check_limit(value):
+        message = call("issue", "at", ["text", "proof-required"], ["text", "coefficient limit"])
+        return ["if", ["!", call("fitsCoefficient", value)], [["do", message]], []]
+
+    finish = ["return", call("refineOrder", "v")]
+    body("refine", "v at", [
+        ["if", at("opaque", "v"), [finish], []], check_limit(at("origin", "v")),
+        ["var", "j", 0], ["while", ["<", "j", 16], [check_limit(slope("v")), advance("j")]],
+        ["var", "a", call("lowerEnvelope", terms("v"), at("origin", "v"))],
+        ["var", "b", call("upperEnvelope", terms("v"), at("origin", "v"))],
+        ["do", call("narrow", *endpoints, "a", "b")], ["set", "j", 1],
+        ["while", ["<=", "j", at("facts")], [
+            affine("j", [project(1, 0), project(-1, 0)]), advance("j")]], finish])
+
+    state = call("rangeState", at("lo", "v"), at("hi", "v"), "left", "right")
+    refresh = ["set", "verdict", state]
+    args = [at("origin", "v"), at("origin", "a"), "scale", at("direction", "a")]
+    # The pivot only proposes a ratio. Its orientation must also be used for
+    # the two full vectors and for the subsequent translation of constants.
+    multiple = call("zeroMultiple", "scale", 0, 0, terms("large"), terms("small"))
+    valid = ["&&", ["&&", "scale", call("fitsCoefficient", "scale")], multiple]
+    single = [
+        ["var", "inverse", [">", call("abs", slope("a")), call("abs", slope("v"))]],
+        ["var", "large", ["?:", "inverse", "a", "v"]],
+        ["var", "small", ["?:", "inverse", "v", "a"]],
+        ["var", "scale", call("ratioStep", 0, slope("large"), slope("small"))],
+        ["if", valid, [
+            ["var", "endpoint", ["?:", "inverse", call("dividedBound", *args), call("scaledBound", *args)]],
+            ["do", call("applyBound", *endpoints, "endpoint", "scale", at("direction", "a"))],
+            refresh], []]]
+    pairs = [
+        ["var", "signs", call("premiseSign", at("direction", "a"), at("direction", "b"))],
+        *debit(["?:", "signs", 2, 4], "paid"),
+        ["if", [">=", "signs", 0], [project(1, 1), project(-1, -1)], []],
+        ["if", ["<=", "signs", 0], [project(1, -1), project(-1, 1)], []], refresh]
+    more = ["!", "verdict"]
+    probe = [
+        *debit(17), ["var", "j", call("firstAxis", terms("a"))],
+        ["if", ["<", "j", 16], single, []],
+        ["var", "b", ["+", "a", 1]],
+        ["while", ["&&", more, ["<=", "b", at("facts")]], [affine("b", pairs), advance("b")]]]
+    body("inRange", "v left right", [
+        ["var", "verdict", state], ["var", "a", 1],
+        ["while", ["&&", ["&&", more, ["!", at("opaque", "v")]], ["<=", "a", at("facts")]],
+         [affine("a", probe), advance("a")]], ["return", ["==", "verdict", 1]]])
+
+
+RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
+                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "premiseSign", "projectRange")
+
+
+def check_range_rules(functions):
+    """Check the independently specified integer bounds, marker and sign rules."""
+    from functools import reduce
+    from prove_runtime import require
+    specs = {f["fn"]: f for f in functions if f["fn"] in RANGE_FUNCTIONS}
+    require(specs.keys() == set(RANGE_FUNCTIONS), "missing range rule")
+
+    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width="i64"):
+        spec = specs[name]
+        require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
+                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
+                and spec["output"] == output and spec.get("requires") == pre
+                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                name + ": incorrect range contract")
+
+    def choose(test, yes=1, no=0):
+        return ["?:", test, yes, no]
+
+    m = 1 << 54
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    coef = [str(-m), str(m)]
+    sign, bit = [-1, 1], [0, 1]
+    contained = ["&&", [">=", "minimum", "floor"], ["<=", "maximum", "ceiling"]]
+    rule("rangeState", [[n, full] for n in ("minimum", "maximum", "floor", "ceiling")], sign,
+         choose([">", "minimum", "maximum"], -1, choose(contained)))
+    first = 16
+    for j in reversed(range(16)):
+        first = choose(["!=", at("terms", j), 0], j, first)
+    rule("firstAxis", [["terms", coef, [16]]], [0, 16], first)
+    rule("abs", [["x", [str(1 - (1 << 63)), full[1]]]], [0, full[1]], choose(["<", "x", 0], ["-", "x"], "x"))
+    rule("fitsCoefficient", [["x", full]], bit, choose(["&&", [">=", "x", coef[0]], ["<=", "x", coef[1]]]))
+    quotient, invalid = ["/", "fact", "wanted"], str(m + 1)
+    exact = ["&&", ["!=", "fact", 0], ["==", ["%", "fact", "wanted"], 0]]
+    compatible = ["||", ["==", "prior", 0], ["==", "prior", quotient]]
+    rule("ratioStep", [[n, coef] for n in ("prior", "fact", "wanted")], [coef[0], invalid],
+         choose(["==", "wanted", 0], choose(["==", "fact", 0], "prior", invalid),
+                choose(["&&", exact, compatible], quotient, invalid)))
+
+    # All normalized remainders have the sign of scale or are zero.
+    # A sum of zero therefore requires every division to be exact.
+    terms = [("factBase", "wantedBase")] + [(at("fact", j), at("wanted", j)) for j in range(16)]
+    quotients = [["==", ["/", a, "scale"], b] for a, b in terms]
+    remainders = [["%", ["+", ["%", a, "scale"], "scale"], "scale"] for a, _ in terms]
+    exact = ["==", reduce(lambda a, b: ["+", a, b], remainders), 0]
+    rule("zeroMultiple", [[n, coef] for n in ("scale", "factBase", "wantedBase")] +
+         [[n, coef, [16]] for n in ("fact", "wanted")], bit,
+         choose(reduce(lambda a, b: ["&&", a, b], quotients + [exact])), ["!=", "scale", 0])
+
+    marker, k = str(3*m + 1), "multiplier"
+    domain = [str(-3*m), marker]
+    params = [[n, coef] for n in ("v", "base", k)] + [["side", sign]]
+    product = ["*", k, "side"]
+
+    def scaled(low, high):
+        outside = ["||", ["<", "base", ["/", low, k]], [">", "base", ["/", high, k]]]
+        return choose(outside, marker, ["+", ["-", "v", ["*", k, "base"]], product])
+
+    rule("scaledBound", params, domain,
+         choose(["==", k, 0], marker, choose([">", k, 0], scaled(*coef), scaled(*reversed(coef)))))
+    numerator = ["-", "side", "base"]
+    trunc = ["+", "v", ["/", numerator, k]]
+    correction = choose([">", ["*", "side", numerator], 0], choose([">", k, 0], "side", ["-", "side"]), 0)
+    rule("dividedBound", params, [str(-2*m-2), marker],
+         choose(["==", ["%", numerator, k], 0], trunc,
+                choose(["==", "side", 0], marker, ["+", trunc, correction])), ["!=", k, 0])
+
+    def update(cell_name, op, valid, limit):
+        prior = at(cell_name)
+        return [cell_name, 0, choose(["&&", valid, [op, limit, prior]], limit, prior)]
+
+    cells = [[name, full, [1]] for name in ("left", "right")]
+    sides = [("left", ">", "lowR"), ("right", "<", "highR")]
+    writes = [update(name, op, ["&&", ["!=", "limit", marker], [op+"=", product, 0]], "limit")
+              for name, op, _ in sides]
+    rule("applyBound", cells + [["limit", domain]] + params[2:], [0, 0], 0, ["!=", k, 0], writes)
+    rule("affineFact", [["factKind", [0, 3]]], bit,
+         choose(["||", ["==", "factKind", 0], ["==", "factKind", 2]]), width="i32")
+    rule("premiseSign", [["coefficient", sign], ["originalSign", sign]], sign,
+         ["*", "coefficient", "originalSign"], width="i32")
+    residual = [str(-51*m), str(51*m)]
+    writes = [update(name, op, ["&&", [op+"=", "signA", 0], [op+"=", "signB", 0]],
+                     ["+", ["+", bound, "signA"], "signB"]) for name, op, bound in sides]
+    rule("projectRange", cells + [["lowR", residual], ["highR", residual], ["signA", sign], ["signB", sign]],
+         [0, 0], 0, writes=writes, uses=["ProjectBound"])
 
 
 def check_trace_membership(functions):
@@ -3972,6 +4131,8 @@ def audit_compiler(clc):
         check_frame_access(procedures)
         check_argument_layout(procedures, parsed["functions"])
         check_contract_import(procedures)
+        check_range_flow(procedures)
+        check_range_rules(parsed["functions"])
         check_trace_storage(procedures, parsed["functions"])
         check_product_evidence(procedures, parsed["functions"])
         check_value_arguments(procedures)
@@ -4001,7 +4162,7 @@ def audit_compiler(clc):
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, nominal units, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
-          "entry witnesses, equation projections, "
+          "entry witnesses, scaled ranges, equation projections, "
           "expression construction, write histories and step charges.")
     print(f"Compiler graph: {strict} strict definitions, {allows} allows definitions, "
           f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")

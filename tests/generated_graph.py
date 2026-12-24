@@ -13,7 +13,8 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_cursor_contracts, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
-                          check_partition_rules, check_propagation, check_step_meter, check_term_evidence,
+                          check_partition_rules, check_propagation, check_range_flow, check_range_rules,
+                          check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1855,6 +1856,8 @@ def check(source, graph, effects):
     check_product_evidence(graph["procedures"], graph["functions"])
     check_edge_index(graph["procedures"])
     check_partition_rules(graph["functions"])
+    check_range_flow(graph["procedures"])
+    check_range_rules(graph["functions"])
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
     check_equation_projection(graph["procedures"])
@@ -2206,13 +2209,26 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
-        for needle, replacement in [
-            (["slice", "delta", ["*", "diff", 16], 16], ["slice", "delta", ["*", "i", 16], 16]),
-            (["at", "direction", "i"], 0),
-            (["call", "fitsCoefficient", "scale"], 1),
+        changed = mutate_body("proveUnique", ["call", "inRange", "diff", 0, 0], 1)
+        rejects(lambda: check_contract_import(changed), "proveUnique: omitted difference check")
+        for name, needle, replacement in [
+            ("inRange", ["slice", "delta", ["*", "small", 16], 16], ["slice", "delta", ["*", "large", 16], 16]),
+            ("inRange", ["call", "affineFact", ["at", "choiceKind", "b"]], 1),
+            ("inRange", ["call", "fitsCoefficient", "scale"], 1),
+            ("inRange", [">=", "signs", 0], [">", "signs", 0]),
+            ("inRange", ["?:", "signs", 2, 4], 2),
+            ("inRange", ["?:", "inverse", "a", "v"], ["?:", "inverse", "v", "a"]),
+            ("inRange", ["==", "verdict", 1], "verdict"),
+            ("refine", ["call", "affineFact", ["at", "choiceKind", "j"]], 1),
+            ("projectFact", ["at", "direction", "b"], ["at", "direction", "a"]),
         ]:
-            changed = mutate_body("proveUnique", needle, replacement)
-            rejects(lambda: check_contract_import(changed), "proveUnique: invalid multiple evidence")
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
+        for name, field in (("zeroMultiple", "requires"), ("firstAxis", "ensures"), ("rangeState", "ensures"),
+                            ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
+                            ("premiseSign", "ensures"), ("projectRange", "updates")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_range_rules(changed), name + ": missing range rule")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
