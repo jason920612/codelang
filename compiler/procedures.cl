@@ -546,7 +546,7 @@ unverified proc emitProcs(entry) uses [arity,error,put,nb,cname,bufName,num,size
 }
 
 // Recheck a contract's inputs when entering from unverified code.
-unverified proc boundary(f) uses [extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,emitLiteral] {
+unverified proc boundary(f) uses [rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,emitLiteral] {
     [spec,f] var s = spec[f];
     [cname,fnName,f] cname("static V z_",fnName[f]); [put] put("(");
     [] var j = 0;
@@ -563,12 +563,15 @@ unverified proc boundary(f) uses [extent,updateCount,spec,cname,fnName,put,arity
     [put] put("){\n");
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [extent,s,j] var width = extent[8192+s*8+j];
-        [width] if (width) { [put] put("for(int j=0;j<"); [num,width] num(width); [put] put(";++j) "); }
-        [put] put("if(v"); [num,j] num(j); [width] if (width) { [put] put("[j]"); }
-        [put] put("<"); [emitLiteral,lower,s,j] emitLiteral(lower[s*8+j]); [put] put("||v"); [num,j] num(j);
-        [width] if (width) { [put] put("[j]"); }
-        [put] put(">"); [emitLiteral,upper,s,j] emitLiteral(upper[s*8+j]); [put] put(") cl_stop(\"argument-range\");\n");
+        [s,j] var p = s*8+j;
+        [rangeGuard,lower,upper,p] if (rangeGuard(lower[p],upper[p])) {
+            [extent,p] var width = extent[8192+p];
+            [width] if (width) { [put] put("for(int j=0;j<"); [num,width] num(width); [put] put(";++j) "); }
+            [put] put("if(v"); [num,j] num(j); [width] if (width) { [put] put("[j]"); }
+            [put] put("<"); [emitLiteral,lower,p] emitLiteral(lower[p]); [put] put("||v"); [num,j] num(j);
+            [width] if (width) { [put] put("[j]"); }
+            [put] put(">"); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") cl_stop(\"argument-range\");\n");
+        }
         [j] j = j+1;
     }
     [pre,s] if (pre[s]) { [put] put("if(!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) cl_stop(\"precondition\");\n"); }

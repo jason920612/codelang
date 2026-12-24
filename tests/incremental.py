@@ -467,7 +467,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
+    from audit_native import (check_argument_layout, check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_term_evidence)
     original = {}
@@ -477,6 +477,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("boundary", "rangeGuard(lower[p], upper[p])", "rangeGuard(upper[p], lower[p])",
+         check_argument_layout, "incorrect argument guards"),
         ("offsetEvidence", "offsetRow(rule, 1, a, b, u, w)", "offsetRow(rule, 1, a, b, w, u)",
          check_product_evidence, "incorrect offset evidence"),
         ("add", "offsetEvidence(a, b, k, 0)", "offsetEvidence(b, a, k, 0)",
@@ -535,7 +537,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            if audit in (check_trace_storage, check_product_evidence):
+            if audit in (check_argument_layout, check_trace_storage, check_product_evidence):
                 audit(graph["procedures"], graph["functions"])
             else:
                 audit(graph["procedures"])
@@ -672,6 +674,52 @@ proc branches implements Branches {
     check_entry_edits(work, "branches", program, [
         (program.replace(" || (x == 3 && y == 4)", ""), "assertion"),
         (program.replace("== 43", "== 44"), "assertion")])
+
+
+def verify_raw_boundary(work):
+    src, cache = work / "boundary.cl", work / "boundary.clcache"
+    # A raw call always receives fresh boundary checks, even when both
+    # function bodies are reused. Exclude just one extreme at a time.
+    program = """intent First<i64>(items[2]: -9223372036854775808..9223372036854775807, key: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    requires key != 0;
+    ensures result == items[0];
+}
+proc first implements First {
+    [items] return items[0];
+}
+buffer data[2];
+unverified proc main() uses [num,first,data,arg,number] {
+    [data,arg,number] data[1] = number(arg(1));
+    [num,first,data,arg,number] num(first(data,number(arg(2))));
+    [] return 0;
+}"""
+    command = [CLC, "emit-c", src, "main"]
+    for index, (text, bad, key, error) in enumerate([
+            (program, -(1 << 63), 1, None),
+            (program.replace("-9223372036854775808", "-9223372036854775807", 1),
+             -(1 << 63), 1, "argument-range"),
+            (program.replace("..9223372036854775807", "..9223372036854775806", 1),
+             (1 << 63) - 1, 1, "argument-range"),
+            (program, (1 << 63) - 1, 0, "precondition"),
+            (program.replace("key != 0", "key > 0"), 0, -1, "precondition")]):
+        src.write_text(text)
+        code, log = execute(*command, "--incremental", cache)
+        assert code == execute(*command)[0], log
+        assert "verified=1 " in log and (not index or "emitted=0 code_hits=2" in log), log
+        assert (b"for(int j=0;j<2;++j)" in code) == (error == "argument-range")
+        assert code.count(b'cl_stop("argument-range")') == int(error == "argument-range")
+        assert code.count(b'cl_stop("precondition")') == 1
+        native = work / "boundary.exe"
+        unit = work / "boundary.c"
+        unit.write_bytes(code)
+        execute(GCC, "-std=c11", "-I", ROOT / "bootstrap", unit, "-o", native)
+        out, log = execute(native, str(bad), str(key), ok=error is None)
+        if error is None:
+            assert out.strip() == b"0"
+        else:
+            assert not out and error in log, log
+        assert execute(native, "0", "1")[0].strip() == b"0"
 
 
 def verify_i64(work):
@@ -1595,7 +1643,7 @@ fn crossPairs implements Signed { return [x,d] = d*x; }
     assert set(work.iterdir()) == {source, cache}
 
 
-def verify_capacity(work):
+def verify_capacity_bounds(work):
     source, cache = work / "capacity.cl", work / "capacity.clcache"
     valid = (ROOT / "examples/capacity.cl").read_text(encoding="utf-8")
     args = [CLC, "emit-c", source, "totalUnits", "--strict"]
@@ -1639,8 +1687,8 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity,
-              verify_i64, verify_native, verify_cc_identity, verify_project,
+              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity_bounds,
+              verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:

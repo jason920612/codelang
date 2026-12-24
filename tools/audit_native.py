@@ -708,10 +708,10 @@ def check_literal_layout(procedures):
         ["do", call("emitBytes", value)], put(")", "return")], []], "incorrect literal address")
 
 
-ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput")
+ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput", "boundary")
 
 
-def check_argument_layout(procedures):
+def check_argument_layout(procedures, functions):
     """Verify prefix selection, decoding and the order of post-call array reads."""
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in ARGUMENT_PROCEDURES}
@@ -795,6 +795,36 @@ def check_argument_layout(procedures):
         loop("i", arity, branch("i", [put(",")]), put("v"), num("i")), branch("writes", write_back),
         ["return", call("put", ["text", "))<0 || fflush(stdout) ? 2 : 0;\n}\n"])]],
         "emitPure: incorrect argument layout")
+
+    # The wrapper sits between an unverified caller and a verified body.
+    # Its input declarations, guards and actuals must all use the same
+    # parameter order. No precondition depends on the range optimization.
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    guard = next((f for f in functions if f["fn"] == "rangeGuard"), None)
+    require(guard is not None and {k: v for k, v in guard.items() if k != "body"} == {
+        "fn": "rangeGuard", "intent": "RangeGuard", "arithmetic": "i64", "unverified": False,
+        "uses": [], "inputs": [["left", full], ["right", full]], "output": [0, 1], "requires": None,
+        "ensures": ["==", "result", ["?:", ["&&", ["==", "left", full[0]], ["==", "right", full[1]]], 0, 1]]
+    }, "rangeGuard: incorrect boundary contract")
+    comma = branch("j", [put(",")])
+    view = ["var", "width", width]
+    element = [num("j"), branch("width", [put("[j]")])]
+    left, right = at("lower", "p"), at("upper", "p")
+    bounds = [view, branch("width", [put("for(int j=0;j<"), num("width"), put(";++j) ")]),
+              put("if(v"), *element, put("<"), action("emitLiteral", left), put("||v"), *element,
+              put(">"), action("emitLiteral", right), put(') cl_stop("argument-range");\n')]
+    require(bodies["boundary"] == [
+        declaration, action("cname", ["text", "static V z_"], at("fnName", "f")), put("("),
+        ["var", "j", 0], branch(["!", arity], [put("void")]),
+        loop("j", arity, comma, slot, view,
+             branch(["&&", "width", ["!", at("updateCount", "p")]], [put("const ")]),
+             put("V v"), num("j"), branch("width", [put("["), num("width"), put("]")])),
+        put("){\n"), ["set", "j", 0],
+        loop("j", arity, slot, branch(call("rangeGuard", left, right), bounds)),
+        branch(pre, [put("if(!("), action("showExpr", pre, 2), put(')) cl_stop("precondition");\n')]),
+        put("return f_"), action("put", at("fnName", "f")), put("("), ["set", "j", 0],
+        loop("j", arity, comma, put("v"), num("j")), ["return", call("put", ["text", ");}\n"])]],
+        "boundary: incorrect argument guards")
 
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "planUpdates", "applyUpdate",
@@ -3069,7 +3099,7 @@ def audit_compiler(clc):
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)
         check_frame_access(procedures)
-        check_argument_layout(procedures)
+        check_argument_layout(procedures, parsed["functions"])
         check_contract_import(procedures)
         check_trace_storage(procedures, parsed["functions"])
         check_product_evidence(procedures, parsed["functions"])

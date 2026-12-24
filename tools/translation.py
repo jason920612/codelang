@@ -665,6 +665,10 @@ def boundary(function, contract):
     for param in contract["inputs"]:
         name, bounds = param[:2]
         extent = view_extent(param)
+        # cl_runtime.h fixes V to exactly the signed i64 domain. The graph
+        # encodes both endpoints as canonical, lossless decimal strings.
+        if bits == 64 and bounds[:2] == [str(-I64_MAX - 1), str(I64_MAX)]:
+            continue
         v = ("at", slots[name], "j") if extent is not None else slots[name]
         checks.append((("||", ("<", v, number(bounds[0], bits)), (">", v, number(bounds[1], bits))),
                        "argument-range", extent))

@@ -503,8 +503,6 @@ static long long f_classifyOffset(long long v0, long long v1) {
     return v2;
 }
 static V z_classifyOffset(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_classifyOffset(v0,v1);}
 static long long f_resetPath(long long v0[1], long long v1[2], long long v2[3], long long v3[1], long long v4[1], long long v5[3], long long v6[1], long long v7[1]) {
 v0[(0LL)]=(32LL);
@@ -637,31 +635,32 @@ static long long f_min(long long v0, long long v1) {
     return v2;
 }
 static V z_min(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_min(v0,v1);}
 static long long f_max(long long v0, long long v1) {
     long long v2 = ((v1 > v0) ? v1 : v0);
     return v2;
 }
 static V z_max(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_max(v0,v1);}
+static long long f_rangeGuard(long long v0, long long v1) {
+if((v0 > ((-9223372036854775807LL - 1LL)))){
+return (1LL);
+}
+return ((v1 < (9223372036854775807LL)) ? (1LL) : (0LL));
+}
+static V z_rangeGuard(V v0,V v1){
+return f_rangeGuard(v0,v1);}
 static long long f_orderSign(long long v0, long long v1) {
     long long v2 = ((v1 < v0) ? (1LL) : ((v1 > v0) ? (-1LL) : (0LL)));
     return v2;
 }
 static V z_orderSign(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_orderSign(v0,v1);}
 static long long f_sign(long long v0) {
     long long v1 = f_orderSign(v0, (0LL));
     return v1;
 }
 static V z_sign(V v0){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 return f_sign(v0);}
 static long long f_abs(long long v0) {
     long long v1 = ((v0 >= (0LL)) ? v0 : -(v0));
@@ -675,22 +674,18 @@ static long long f_remainderBound(long long v0) {
     return v1;
 }
 static V z_remainderBound(V v0){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 return f_remainderBound(v0);}
 static long long f_smallBox(long long v0, long long v1) {
     long long v2 = (((v0 < (-9007199254740992LL)) || (v1 > (9007199254740992LL))) ? (0LL) : (1LL));
     return v2;
 }
 static V z_smallBox(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_smallBox(v0,v1);}
 static long long f_quoteInteger(long long v0) {
     long long v1 = (((v0 < (-9007199254740991LL)) || (v0 > (9007199254740991LL))) ? (1LL) : (0LL));
     return v1;
 }
 static V z_quoteInteger(V v0){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 return f_quoteInteger(v0);}
 static long long f_additionFits(long long v0, long long v1) {
 if(((v1 < (0LL)) && (v0 < (((-9223372036854775807LL - 1LL)) - v1)))){
@@ -702,8 +697,6 @@ return (0LL);
 return (1LL);
 }
 static V z_additionFits(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_additionFits(v0,v1);}
 static long long f_subtractionFits(long long v0, long long v1) {
 if(((v1 < (0LL)) && (v0 > ((9223372036854775807LL) + v1)))){
@@ -715,8 +708,6 @@ return (0LL);
 return (1LL);
 }
 static V z_subtractionFits(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_subtractionFits(v0,v1);}
 static long long f_productFits(long long v0, long long v1) {
 if((v0 < (0LL))){
@@ -734,8 +725,6 @@ return ((v1 < (((-9223372036854775807LL - 1LL)) / v0)) ? (0LL) : (1LL));
 return (1LL);
 }
 static V z_productFits(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_productFits(v0,v1);}
 static long long f_decimalStep(long long v0, long long v1, long long v2) {
 if((v0 < (-922337203685477580LL))){
@@ -767,8 +756,6 @@ static long long f_witnessDifference(long long v0, long long v1) {
     return v2;
 }
 static V z_witnessDifference(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_witnessDifference(v0,v1);}
 static long long f_witnessOffset(long long v0, long long v1) {
 if(((((v0 == ((-9223372036854775807LL - 1LL))) || (v1 == ((-9223372036854775807LL - 1LL)))) || (v1 == (0LL))) || ((v0 % v1) != (0LL)))){
@@ -781,8 +768,6 @@ return (-1LL);
 return v2;
 }
 static V z_witnessOffset(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_witnessOffset(v0,v1);}
 static long long f_pinCoordinate(long long v0[1], long long v1[1], long long v2[1], long long v3) {
 v0[(0LL)]=v3;
@@ -926,10 +911,6 @@ return ((v2 != v4) ? (0LL) : (1LL));
 static V z_equalValue(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v0<1LL||v0>32767LL) cl_stop("argument-range");
 if(v1<1LL||v1>32767LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
-if(v5<(-9223372036854775807LL - 1LL)||v5>9223372036854775807LL) cl_stop("argument-range");
 return f_equalValue(v0,v1,v2,v3,v4,v5);}
 static long long f_orderBound(long long v0, long long v1, long long v2, long long v3) {
 if((v2 == (-2LL))){
@@ -950,8 +931,6 @@ return v0;
 return (((v1 + v2) > v0) ? (v1 + v2) : v0);
 }
 static V z_orderBound(V v0,V v1,V v2,V v3){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<-2LL||v2>2LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 return f_orderBound(v0,v1,v2,v3);}
@@ -963,10 +942,6 @@ v1[(0LL)]=f_orderBound(v6, v3, v4, (1LL));
 return (((v0[(0LL)] != v5) || (v1[(0LL)] != v6)) ? (1LL) : (0LL));
 }
 static V z_applyOrder(V v0[1],V v1[1],V v2,V v3,V v4){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<-2LL||v4>2LL) cl_stop("argument-range");
 return f_applyOrder(v0,v1,v2,v3,v4);}
 static long long f_followRange(long long v0, long long v1, long long v2, long long v3, long long v4) {
@@ -980,10 +955,6 @@ return (3LL);
 }
 static V z_followRange(V v0,V v1,V v2,V v3,V v4){
 if(v0<-2LL||v0>2LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_followRange(v0,v1,v2,v3,v4);}
 static long long f_enqueue(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5, long long v6, long long v7) {
 v0[(0LL)]=((v7 == (1LL)) ? (-2LL) : ((v6 == (-1LL)) ? (-1LL) : ((v6 == (1LL)) ? (1LL) : (2LL))));
@@ -1057,8 +1028,6 @@ return ((v3 < (0LL)) ? (-1LL) : ((v2 > (0LL)) ? (1LL) : (0LL)));
 static V z_orderSlope(V v0,V v1,V v2,V v3){
 if(v0<0LL||v0>255LL) cl_stop("argument-range");
 if(v1<1LL||v1>4LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 return f_orderSlope(v0,v1,v2,v3);}
 static long long f_entryOrder(long long v0, long long v1, long long v2, long long v3, long long v4) {
 if(((v2 == (1LL)) || (v1 == (0LL)))){
@@ -1108,10 +1077,6 @@ return (((v1 != (2LL)) || (v2 != (2LL))) ? (0LL) : (2LL));
 }
 static V z_doubleOperand(V v0,V v1,V v2,V v3,V v4){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_doubleOperand(v0,v1,v2,v3,v4);}
 static long long f_exchangeable(long long v0) {
     long long v1 = (((v0 >= (42LL)) && (v0 <= (43LL))) ? (1LL) : (0LL));
@@ -1182,7 +1147,6 @@ return v5;
 return v0;
 }
 static V z_projectBound(V v0,V v1,V v2,V v3,V v4){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<-918734323983581184LL||v1>918734323983581184LL) cl_stop("argument-range");
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
@@ -1196,14 +1160,7 @@ v3[(0LL)]=((v5 == (0LL)) ? (0LL) : (v7 - v4));
 return ((v5 == (0LL)) ? (1LL) : v5);
 }
 static V z_trialAxis(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5,V v6,V v7){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v3[j]<(-9223372036854775807LL - 1LL)||v3[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 if(v5<0LL||v5>18014398509481984LL) cl_stop("argument-range");
-if(v6<(-9223372036854775807LL - 1LL)||v6>9223372036854775807LL) cl_stop("argument-range");
-if(v7<(-9223372036854775807LL - 1LL)||v7>9223372036854775807LL) cl_stop("argument-range");
 if(!(((v6 <= v7) && ((v5 == (0LL)) || ((((v4 >= (-9007199254740992LL)) && (v4 <= (9007199254740992LL))) && (v6 >= v4)) && (v7 <= (v4 + v5))))))) cl_stop("precondition");
 return f_trialAxis(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_excludeOffset(long long v0, long long v1, long long v2, long long v3, long long v4) {
@@ -1286,8 +1243,6 @@ static V z_forcedInput(V v0,V v1,V v2,V v3,V v4){
 if(v0<-18014398509481984LL||v0>18014398509481984LL) cl_stop("argument-range");
 if(v1<1LL||v1>18014398509481984LL) cl_stop("argument-range");
 if(v2<-1LL||v2>18014398509481984LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_forcedInput(v0,v1,v2,v3,v4);}
 static long long f_rootMatch(long long v0, long long v1, long long v2, long long v3) {
 if(((v1 < v2) || (v0 > v3))){
@@ -1296,10 +1251,6 @@ return (0LL);
 return ((((v0 == v1) && (v2 == v3)) && (v0 == v2)) ? (1LL) : (-1LL));
 }
 static V z_rootMatch(V v0,V v1,V v2,V v3){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 return f_rootMatch(v0,v1,v2,v3);}
 static long long f_clearTerms(long long v0[16]) {
 long long v1=(0LL);
@@ -1310,7 +1261,6 @@ v1=(v1 + (1LL));
 return (0LL);
 }
 static V z_clearTerms(V v0[16]){
-for(int j=0;j<16;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 return f_clearTerms(v0);}
 static long long f_initInterval(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4[1], long long v5, long long v6, long long v7) {
 v0[(0LL)]=v6;
@@ -1321,14 +1271,9 @@ v4[(0LL)]=v5;
 return v5;
 }
 static V z_initInterval(V v0[1],V v1[1],V v2[1],V v3[1],V v4[1],V v5,V v6,V v7){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>1LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v4[j]<0LL||v4[j]>32767LL) cl_stop("argument-range");
 if(v5<33LL||v5>32767LL) cl_stop("argument-range");
-if(v6<(-9223372036854775807LL - 1LL)||v6>9223372036854775807LL) cl_stop("argument-range");
-if(v7<(-9223372036854775807LL - 1LL)||v7>9223372036854775807LL) cl_stop("argument-range");
 return f_initInterval(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_arbitrary(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4) {
 long long v5=f_smallBox(v3, v4);
@@ -1341,9 +1286,6 @@ return (0LL);
 static V z_arbitrary(V v0[1],V v1[1],V v2[1],V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>16LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>1LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 if(!((v3 <= v4))) cl_stop("precondition");
 return f_arbitrary(v0,v1,v2,v3,v4);}
 static long long f_entryAxis(long long v0[16], long long v1[16], long long v2[16], long long v3, long long v4, long long v5, long long v6) {
@@ -1426,17 +1368,12 @@ static V z_sameIndex(V v0,V v1,V v2,V v3,V v4,const V v5[16],const V v6[16]){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v5[j]<(-9223372036854775807LL - 1LL)||v5[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v6[j]<(-9223372036854775807LL - 1LL)||v6[j]>9223372036854775807LL) cl_stop("argument-range");
 return f_sameIndex(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_fitsCoefficient(long long v0) {
     long long v1 = (((v0 < (-18014398509481984LL)) || (v0 > (18014398509481984LL))) ? (0LL) : (1LL));
     return v1;
 }
 static V z_fitsCoefficient(V v0){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 return f_fitsCoefficient(v0);}
 static long long f_excessBit(long long v0) {
     long long v1 = ((1LL) - f_fitsCoefficient(v0));
@@ -1465,7 +1402,6 @@ v4=(v4 + (1LL));
 return (((((((((((((((((f_excessBit(v0[(0LL)]) + f_excessBit(v0[(1LL)])) + f_excessBit(v0[(2LL)])) + f_excessBit(v0[(3LL)])) + f_excessBit(v0[(4LL)])) + f_excessBit(v0[(5LL)])) + f_excessBit(v0[(6LL)])) + f_excessBit(v0[(7LL)])) + f_excessBit(v0[(8LL)])) + f_excessBit(v0[(9LL)])) + f_excessBit(v0[(10LL)])) + f_excessBit(v0[(11LL)])) + f_excessBit(v0[(12LL)])) + f_excessBit(v0[(13LL)])) + f_excessBit(v0[(14LL)])) + f_excessBit(v0[(15LL)])) == (0LL)) ? (0LL) : (1LL));
 }
 static V z_differenceTerms(V v0[16],const V v1[16],const V v2[16],V v3){
-for(int j=0;j<16;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 for(int j=0;j<16;++j) if(v1[j]<-18014398509481984LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
 for(int j=0;j<16;++j) if(v2[j]<-18014398509481984LL||v2[j]>18014398509481984LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
@@ -1479,9 +1415,6 @@ v0[(0LL)]=(v1 * v2);
 return (1LL);
 }
 static V z_scaleCoordinate(V v0[1],V v1,V v2,V v3,V v4){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
 if(v3<-18014398509481984LL||v3>0LL) cl_stop("argument-range");
 if(v4<0LL||v4>18014398509481984LL) cl_stop("argument-range");
 if(!((((v2 == (0LL)) || (((v2 > (0LL)) && (v3 >= ((-18014398509481984LL) / v2))) && (v4 <= ((18014398509481984LL) / v2)))) || (((v2 < (0LL)) && (v3 >= ((18014398509481984LL) / v2))) && (v4 <= ((-18014398509481984LL) / v2)))))) cl_stop("precondition");
@@ -1494,7 +1427,6 @@ long long v2=((18014398509481984LL) / f_abs(v0));
 return ((f_abs(v1) > v2) ? (-1LL) : v2);
 }
 static V z_scaleLimit(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<-18014398509481984LL||v1>18014398509481984LL) cl_stop("argument-range");
 return f_scaleLimit(v0,v1);}
 static long long f_reserveCopy(long long v0[1], long long v1, long long v2) {
@@ -1537,8 +1469,6 @@ v2=(v2 + (1LL));
 return (0LL);
 }
 static V z_copyTerms(V v0[16],const V v1[16]){
-for(int j=0;j<16;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
 return f_copyTerms(v0,v1);}
 static long long f_copyRange(long long v0[1], const long long v1[1], long long v2[1], const long long v3[1], long long v4[1], const long long v5[1]) {
 v0[(0LL)]=v1[(0LL)];
@@ -1547,12 +1477,6 @@ v4[(0LL)]=v5[(0LL)];
 return (0LL);
 }
 static V z_copyRange(V v0[1],const V v1[1],V v2[1],const V v3[1],V v4[1],const V v5[1]){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v3[j]<(-9223372036854775807LL - 1LL)||v3[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v4[j]<(-9223372036854775807LL - 1LL)||v4[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v5[j]<(-9223372036854775807LL - 1LL)||v5[j]>9223372036854775807LL) cl_stop("argument-range");
 return f_copyRange(v0,v1,v2,v3,v4,v5);}
 static long long f_copyTag(long long v0[1], const long long v1[1], long long v2[1], const long long v3[1]) {
 v0[(0LL)]=v1[(0LL)];
@@ -1572,10 +1496,6 @@ v1[(0LL)]=f_min(v1[(0LL)], v3);
 return (0LL);
 }
 static V z_narrow(V v0[1],V v1[1],V v2,V v3){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 return f_narrow(v0,v1,v2,v3);}
 static long long f_projectRange(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
 v0[(0LL)]=f_projectBound(v0[(0LL)], v2, v4, v5, (0LL));
@@ -1583,8 +1503,6 @@ v1[(0LL)]=f_projectBound(v1[(0LL)], v3, v4, v5, (1LL));
 return (0LL);
 }
 static V z_projectRange(V v0[1],V v1[1],V v2,V v3,V v4,V v5){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v2<-918734323983581184LL||v2>918734323983581184LL) cl_stop("argument-range");
 if(v3<-918734323983581184LL||v3>918734323983581184LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
@@ -1651,7 +1569,6 @@ return v0;
 return ((v0 > (0LL)) ? v0 : (0LL));
 }
 static V z_productFloor(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return f_productFloor(v0,v1);}
 static long long f_productSpan(long long v0, long long v1, long long v2) {
@@ -1697,8 +1614,6 @@ return ((-9223372036854775807LL - 1LL));
 }
 static V z_sumEnd(V v0[1],V v1,V v2,V v3,V v4,V v5){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
@@ -1716,9 +1631,6 @@ return v7;
 return v2[((1LL) + (v6 / (2LL)))];
 }
 static V z_boundRow(const V v0[96],const V v1[97],const V v2[97],V v3,V v4,V v5){
-for(int j=0;j<96;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<97;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<97;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v3<0LL||v3>96LL) cl_stop("argument-range");
 if(v4<0LL||v4>96LL) cl_stop("argument-range");
 if(v5<0LL||v5>287LL) cl_stop("argument-range");
@@ -1774,7 +1686,6 @@ v0[(4LL)]=v3;
 return (0LL);
 }
 static V z_beginSum(V v0[5],V v1){
-for(int j=0;j<5;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v1<-2LL||v1>3LL) cl_stop("argument-range");
 return f_beginSum(v0,v1);}
 static long long f_hull(long long v0[2], long long v1, long long v2, long long v3, long long v4) {
@@ -1783,11 +1694,6 @@ v0[(1LL)]=f_max(f_max(v1, v2), f_max(v3, v4));
 return (0LL);
 }
 static V z_hull(V v0[2],V v1,V v2,V v3,V v4){
-for(int j=0;j<2;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_hull(v0,v1,v2,v3,v4);}
 static long long f_beginProduct(long long v0[5], long long v1, long long v2, long long v3, long long v4) {
 if((v1 == (2LL))){
@@ -1808,11 +1714,8 @@ v0[(2LL)]=(1LL);
 return (0LL);
 }
 static V z_beginProduct(V v0[5],V v1,V v2,V v3,V v4){
-for(int j=0;j<5;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v1<-1LL||v1>2LL) cl_stop("argument-range");
 if(v2<-1LL||v2>9223372033963249500LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_beginProduct(v0,v1,v2,v3,v4);}
 static long long f_guardDirection(long long v0, long long v1) {
 if(((v1 == (3LL)) || (v0 == (0LL)))){
@@ -1834,8 +1737,6 @@ return f_remainderBound(v0);
 return (0LL);
 }
 static V z_productRadius(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_productRadius(v0,v1);}
 static long long f_wholeEdge(long long v0, long long v1, long long v2) {
 if((v2 == (0LL))){
@@ -1850,7 +1751,6 @@ return (v0 + v1);
 return ((v0 > (0LL)) ? v0 : (0LL));
 }
 static V z_wholeEdge(V v0,V v1,V v2){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_wholeEdge(v0,v1,v2);}
@@ -1867,8 +1767,6 @@ v0[(3LL)]=v5;
 return (0LL);
 }
 static V z_mergeLower(V v0[5],V v1,V v2,V v3){
-for(int j=0;j<5;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>9223372036854775807LL) cl_stop("argument-range");
 if(v3<-2LL||v3>3LL) cl_stop("argument-range");
 return f_mergeLower(v0,v1,v2,v3);}
@@ -1885,8 +1783,6 @@ v0[(4LL)]=v5;
 return (0LL);
 }
 static V z_mergeUpper(V v0[5],V v1,V v2,V v3){
-for(int j=0;j<5;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>9223372036854775807LL) cl_stop("argument-range");
 if(v3<-2LL||v3>3LL) cl_stop("argument-range");
 return f_mergeUpper(v0,v1,v2,v3);}
@@ -1906,8 +1802,6 @@ static V z_productEnd(V v0[1],V v1,V v2,V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_productEnd(v0,v1,v2,v3,v4);}
 static long long f_remainderIsInput(long long v0, long long v1, long long v2) {
 if((v1 > v2)){
@@ -1916,8 +1810,6 @@ return (0LL);
 return ((v0 < -(v2)) ? (0LL) : (1LL));
 }
 static V z_remainderIsInput(V v0,V v1,V v2){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>9223372036854775807LL) cl_stop("argument-range");
 return f_remainderIsInput(v0,v1,v2);}
 static long long f_remainderEdge(long long v0, long long v1, long long v2) {
@@ -1933,7 +1825,6 @@ return (0LL);
 return ((v0 > v1) ? v1 : v0);
 }
 static V z_remainderEdge(V v0,V v1,V v2){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_remainderEdge(v0,v1,v2);}
@@ -1950,7 +1841,6 @@ return (0LL);
 return (((v1 % (2LL)) == (1LL)) ? -(v0) : v0);
 }
 static V z_signedCoefficient(V v0,V v1,V v2){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>64LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_signedCoefficient(v0,v1,v2);}
@@ -2002,8 +1892,6 @@ static long long f_excludesZero(long long v0, long long v1) {
     return v2;
 }
 static V z_excludesZero(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_excludesZero(v0,v1);}
 static long long f_guardExcludesZero(long long v0, long long v1, long long v2) {
 long long v3=((v1 == (1LL)) ? f_orderSign(v2, (0LL)) : f_orderSign((0LL), v2));
@@ -2012,7 +1900,6 @@ return ((f_relation(v0, v3) == (0LL)) ? (1LL) : (0LL));
 static V z_guardExcludesZero(V v0,V v1,V v2){
 if(v0<1LL||v0>6LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
 return f_guardExcludesZero(v0,v1,v2);}
 static long long f_conjoined(long long v0, long long v1) {
 if((v0 > (0LL))){
@@ -2241,10 +2128,6 @@ return (1LL);
 return (((v0 >= (0LL)) || (v1 <= (0LL))) ? (-1LL) : (0LL));
 }
 static V z_squareSide(V v0,V v1,V v2,V v3){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 return f_squareSide(v0,v1,v2,v3);}
 static long long f_directPost(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 if(((v2 == v4) && (v1 == v5))){
@@ -2267,8 +2150,6 @@ return (0LL);
 return ((v0 > (0LL)) ? v2 : -(v2));
 }
 static V z_productSense(V v0,V v1,V v2){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
 return f_productSense(v0,v1,v2);}
 static long long f_loopPlan(long long v0, long long v1, long long v2) {
@@ -2724,7 +2605,6 @@ static long long f_markResult(long long v0, long long v1, long long v2, long lon
 }
 static V z_markResult(V v0,V v1,V v2,V v3){
 if(v0<1LL||v0>65535LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<1LL||v2>65535LL) cl_stop("argument-range");
 if(v3<1LL||v3>65535LL) cl_stop("argument-range");
 return f_markResult(v0,v1,v2,v3);}
@@ -2747,11 +2627,9 @@ return v0[(0LL)];
 static V z_newExpression(V v0[1],V v1[1],V v2[1],V v3[1],V v4[1],V v5,V v6,V v7){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>65535LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>129048577LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v4[j]<-64LL||v4[j]>64LL) cl_stop("argument-range");
 if(v5<-65535LL||v5>65535LL) cl_stop("argument-range");
-if(v6<(-9223372036854775807LL - 1LL)||v6>9223372036854775807LL) cl_stop("argument-range");
 if(v7<1LL||v7>129048577LL) cl_stop("argument-range");
 if(!(((((((v5 != (0LL)) && (v0[(0LL)] < (65535LL))) && (v1[(0LL)] == (0LL))) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] == (0LL))) && (v4[(0LL)] == (0LL))))) cl_stop("precondition");
 return f_newExpression(v0,v1,v2,v3,v4,v5,v6,v7);}
@@ -2782,8 +2660,6 @@ static long long f_sameNode(long long v0, long long v1, long long v2, long long 
 static V z_sameNode(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
 if(v0<1LL||v0>65535LL) cl_stop("argument-range");
 if(v1<1LL||v1>65535LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<0LL||v4>63LL) cl_stop("argument-range");
 if(v5<0LL||v5>63LL) cl_stop("argument-range");
 if(v6<0LL||v6>8LL) cl_stop("argument-range");
@@ -2882,8 +2758,6 @@ return (v4 - (64LL));
 static V z_leaveCall(V v0[1],V v1[1],V v2[1],V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>512LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<(-9223372036854775807LL - 1LL)||v2[j]>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<64LL||v4>32704LL) cl_stop("argument-range");
 if(!((((v0[(0LL)] > (0LL)) && (v1[(0LL)] > (0LL))) && ((v4 % (64LL)) == (0LL))))) cl_stop("precondition");
 return f_leaveCall(v0,v1,v2,v3,v4);}
@@ -2894,7 +2768,6 @@ return v0[v1];
 return v3;
 }
 static V z_logicalWidth(const V v0[8],V v1,V v2,V v3){
-for(int j=0;j<8;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>7LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<1LL||v3>1024LL) cl_stop("argument-range");
@@ -2915,10 +2788,6 @@ return (-2LL);
 return (((v2 == v3) && (v0 == v1)) ? (2LL) : (0LL));
 }
 static V z_divisionSafety(V v0,V v1,V v2,V v3,V v4,V v5){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
 return f_divisionSafety(v0,v1,v2,v3,v4,v5);}
@@ -2936,10 +2805,6 @@ return (5LL);
 return v5;
 }
 static V z_divisionMode(V v0,V v1,V v2,V v3,V v4,V v5){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
 if(!(((v2 <= v3) && ((v2 > (0LL)) || (v3 < (0LL)))))) cl_stop("precondition");
@@ -2951,8 +2816,6 @@ return (0LL);
 return ((v3 == (0LL)) ? v4 : (-1LL));
 }
 static V z_doubleDivision(V v0,V v1,V v2,V v3,V v4){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
@@ -2967,10 +2830,6 @@ return ((((v0 >= (0LL)) || (v2 >= (0LL))) && ((v1 <= (0LL)) || (v3 <= (0LL)))) ?
 return ((((v0 >= (0LL)) || (v3 <= (0LL))) && ((v1 <= (0LL)) || (v2 >= (0LL)))) ? (1LL) : (0LL));
 }
 static V z_residualFits(V v0,V v1,V v2,V v3,V v4,V v5){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<0LL||v4>9223372036854775807LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
 return f_residualFits(v0,v1,v2,v3,v4,v5);}
@@ -2985,10 +2844,6 @@ return (0LL);
 }
 static V z_partialProduct(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v0<33LL||v0>32767LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 if(v5<-2LL||v5>3LL) cl_stop("argument-range");
 return f_partialProduct(v0,v1,v2,v3,v4,v5);}
 static long long f_remainderRange(long long v0, long long v1, long long v2, long long v3) {
@@ -2996,9 +2851,6 @@ long long v4=f_remainderBound(((v1 < (0LL)) ? v1 : v2));
 return f_remainderEdge(v0, v4, v3);
 }
 static V z_remainderRange(V v0,V v1,V v2,V v3){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
-if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(!(((v1 <= v2) && ((v1 > (0LL)) || (v2 < (0LL)))))) cl_stop("precondition");
 return f_remainderRange(v0,v1,v2,v3);}
@@ -3157,7 +3009,6 @@ return (-1LL);
 return v0;
 }
 static V z_tempSlot(V v0,V v1){
-if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>64LL) cl_stop("argument-range");
 return f_tempSlot(v0,v1);}
 static long long f_viewStarts(long long v0, long long v1, long long v2) {
@@ -3228,7 +3079,6 @@ return v1;
 }
 static V z_literalOffset(V v0,V v1){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
-if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_literalOffset(v0,v1);}
 static long long f_elementAt(long long v0, long long v1, long long v2, long long v3, long long v4) {
 if((v3 == (0LL))){
@@ -3497,7 +3347,6 @@ return (-1LL);
 return ((v0[v4] == v2) ? v4 : (-1LL));
 }
 static V z_localIndex(const V v0[64],V v1,V v2,V v3){
-for(int j=0;j<64;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>64LL) cl_stop("argument-range");
 if(v2<1LL||v2>65535LL) cl_stop("argument-range");
 if(v3<0LL||v3>4095LL) cl_stop("argument-range");
@@ -3514,7 +3363,6 @@ long long v5=f_indexLocal(v3, v2, v1);
 return (v5 + (1LL));
 }
 static V z_addLocal(V v0[64],V v1,V v2,V v3[1]){
-for(int j=0;j<64;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
 if(v1<0LL||v1>63LL) cl_stop("argument-range");
 if(v2<1LL||v2>65535LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>4095LL) cl_stop("argument-range");
@@ -3526,11 +3374,7 @@ v2[(0LL)]=v5;
 return (0LL);
 }
 static V z_linkView(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5){
-for(int j=0;j<1;++j) if(v0[j]<(-9223372036854775807LL - 1LL)||v0[j]>9223372036854775807LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<(-9223372036854775807LL - 1LL)||v1[j]>9223372036854775807LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>65535LL) cl_stop("argument-range");
-if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
-if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 if(v5<0LL||v5>65535LL) cl_stop("argument-range");
 if(!((v3 <= v4))) cl_stop("precondition");
 return f_linkView(v0,v1,v2,v3,v4,v5);}
@@ -5103,7 +4947,7 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[8],"();return fflush(stdout)||ferror(stdout)\0772:(int)r;}\012"),z_put(t[0])));
 }
 }
-static V z_boundary(V v_f){V t[3];static V l[25];cl_enter();
+static V z_boundary(V v_f){V t[2];static V l[25];cl_enter();
 {
 V v_s=AT(b_spec,v_f);
 (t[0]=cl_literal(&l[0],"static V z_"),t[1]=AT(b_fnName,v_f),z_cname(t[0],t[1]));
@@ -5133,7 +4977,9 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 (t[0]=cl_literal(&l[8],"){\012"),z_put(t[0]));
 v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
-V v_width=AT(b_extent,(t[0]=(t[0]=(8192LL),t[1]=(t[1]=v_s,t[2]=(8LL),cl_mul(t[1],t[2])),cl_add(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
+V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
+if((t[0]=AT(b_lower,v_p),t[1]=AT(b_upper,v_p),z_rangeGuard(t[0],t[1]))){
+V v_width=AT(b_extent,(t[0]=(8192LL),t[1]=v_p,cl_add(t[0],t[1])));
 if(v_width){
 (t[0]=cl_literal(&l[9],"for(int j=0;j<"),z_put(t[0]));
 (t[0]=v_width,z_num(t[0]));
@@ -5145,15 +4991,16 @@ if(v_width){
 (t[0]=cl_literal(&l[12],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[13],"<"),z_put(t[0]));
-(t[0]=AT(b_lower,(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),z_emitLiteral(t[0]));
+(t[0]=AT(b_lower,v_p),z_emitLiteral(t[0]));
 (t[0]=cl_literal(&l[14],"||v"),z_put(t[0]));
 (t[0]=v_j,z_num(t[0]));
 if(v_width){
 (t[0]=cl_literal(&l[15],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[16],">"),z_put(t[0]));
-(t[0]=AT(b_upper,(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),z_emitLiteral(t[0]));
+(t[0]=AT(b_upper,v_p),z_emitLiteral(t[0]));
 (t[0]=cl_literal(&l[17],") cl_stop(\042argument-range\042);\012"),z_put(t[0]));
+}
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 if(AT(b_pre,v_s)){

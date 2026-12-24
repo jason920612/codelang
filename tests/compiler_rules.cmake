@@ -442,6 +442,13 @@ string(REPLACE "contractId == 0 || writes == 0 ? 1 : 3;" "contractId == 0 && wri
 reject("${broken}" "proof-required.*TraceInputMode")
 string(REPLACE "[operands,position] return operands[position];" "[operands,position] return operands[7 - position];" broken "${original}")
 reject("${broken}" "output-range traceOperand")
+# Excluding even a single i64 endpoint still requires a boundary check.
+string(REPLACE "[left] if (left > -9223372036854775808) { [] return 1; }"
+               "[left] if (left > -9223372036854775807) { [] return 1; }" broken "${original}")
+reject("${broken}" "RangeGuard")
+string(REPLACE "[right] return right < 9223372036854775807 ? 1 : 0;"
+               "[right] return right < 9223372036854775806 ? 1 : 0;" broken "${original}")
+reject("${broken}" "RangeGuard")
 # Arithmetic identity requires the exact operation, operands and path.
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")

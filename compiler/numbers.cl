@@ -16,6 +16,19 @@ fn max implements Maximum {
     return [a,b] = b > a ? b : a;
 }
 
+// The raw C boundary receives V, statically checked as exactly signed i64.
+// A declared interval can reject an input iff at least one endpoint
+// excludes a representable V. This says nothing about preconditions.
+intent RangeGuard<i64>(left: -9223372036854775808..9223372036854775807,
+                       right: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (left == -9223372036854775808 && right == 9223372036854775807 ? 0 : 1);
+}
+proc rangeGuard implements RangeGuard {
+    [left] if (left > -9223372036854775808) { [] return 1; }
+    [right] return right < 9223372036854775807 ? 1 : 0;
+}
+
 intent CompareEndpoints<i64>(a: -9223372036854775808..9223372036854775807, b: -9223372036854775808..9223372036854775807) -> -1..1 {
     uses [];
     ensures result == (a < b ? -1 : a == b ? 0 : 1);

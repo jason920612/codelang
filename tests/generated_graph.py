@@ -635,7 +635,6 @@ def check_i64():
         }
     """).ext
     translation.contracted(fn, spec, {})
-    translation.boundary(wrapper, spec)
     invalid, last, first, text = sample.body.block_items
     translation.match(fn.body.block_items[0].expr, translation.runtime(low))
     translation.match(last, translation.runtime(9007199254740991))
@@ -645,8 +644,22 @@ def check_i64():
     for value in (int(low), 9007199254740992, "9007199254740991", "09223372036854775807",
                   "-9223372036854775809", "9223372036854775808"):
         rejects(lambda: translation.runtime(value), f"noncanonical graph number {value!r}")
-    wrapper.body.block_items[0].cond.left.right.right.value = "0LL"
-    rejects(lambda: translation.boundary(wrapper, spec), "off-by-one i64 minimum")
+    # Only an exact, full V interval has no argument check. A single
+    # excluded endpoint needs a guard, even when the other one is MIN/MAX.
+    unnecessary = wrapper.body.block_items.pop(0)
+    translation.boundary(wrapper, spec)
+    for limits in ([str(int(low) + 1), high], [low, str(int(high) - 1)], [-(1 << 31), (1 << 31) - 1]):
+        restricted = dict(spec, inputs=[["x", limits]])
+        rejects(lambda: translation.boundary(wrapper, restricted), "missing narrow range check")
+    rejects(lambda: translation.boundary(wrapper, dict(spec, requires=["==", "x", low])),
+            "omitted full-width precondition")
+    wrapper.body.block_items.insert(0, unnecessary)
+    rejects(lambda: translation.boundary(wrapper, spec), "redundant full-width check")
+    restricted = dict(spec, inputs=[["x", [low, str(int(high) - 1)]]])
+    unnecessary.cond.right.right.value = str(int(high) - 1) + "LL"
+    translation.boundary(wrapper, restricted)
+    unnecessary.cond.left.right.right.value = "0LL"
+    rejects(lambda: translation.boundary(wrapper, restricted), "off-by-one i64 minimum")
     del spec["arithmetic"]
     rejects(lambda: translation.contracted(fn, spec), "i64 literal with default i32")
 
@@ -1691,7 +1704,7 @@ def check(source, graph, effects):
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
     check_frame_access(graph["procedures"])
-    check_argument_layout(graph["procedures"])
+    check_argument_layout(graph["procedures"], graph["functions"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"], graph["functions"])
     check_expression_storage(graph["procedures"], buffers)
@@ -1866,9 +1879,11 @@ def check(source, graph, effects):
             ("runPure", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
             ("emitPure", ["at", "writeCount", "s"], ["at", "writeCount", "f"]),
             ("emitInput", ["at", "lower", "p"], ["at", "upper", "p"]),
+            ("boundary", ["call", "rangeGuard", ["at", "lower", "p"], ["at", "upper", "p"]], 0),
+            ("boundary", ["call", "showExpr", ["at", "pre", "s"], 2], ["call", "put", 0]),
         ]:
             changed = mutate_body(name, needle, replacement)
-            rejects(lambda: check_argument_layout(changed), name + ": invalid argument selection")
+            rejects(lambda: check_argument_layout(changed, graph["functions"]), name + ": invalid argument selection")
         for name, needle, replacement in [
             ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
