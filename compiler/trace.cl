@@ -305,7 +305,7 @@ unverified proc traceContract(s) uses [pre,traceExpr,traceEmit,preLine,updateLin
     [traceExpr,post,s] traceExpr(post[s],0,1,0);
     [traceEmit,multiResult,s,postLine,post] return traceEmit(multiResult[s] ? "allows" : "ensures",postLine[s],0,0,"contract",0,post[s],0);
 }
-unverified proc traceNodes(f) uses [nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,localIndex,splitLine] {
+unverified proc traceNodes(f) uses [splitSlot,issue,nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,splitLine] {
     [] var j = 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var d = order[f*32+j];
@@ -315,7 +315,8 @@ unverified proc traceNodes(f) uses [nodeCount,order,traceExpr,nodeExpr,traceRef,
         [j] j = j+1;
     }
     [split,f] if (split[f]) {
-        [localIndex,f,arity,split,splitLine] var idx = localIndex(f,arity[f],split[f],splitLine[f]);
+        [splitSlot,f] var idx = splitSlot[f];
+        [idx] if (idx<0) { [issue,splitLine,f,split] issue(splitLine[f],"unknown-value",split[f]); }
         [traceRef,traceSlots,idx] traceRef(traceSlots[idx],1);
         [traceEmit,splitLine,f] traceEmit("split",splitLine[f],0,0,"proof",0,0,0);
     }

@@ -50,6 +50,36 @@ reject("${broken}" "postcondition|proof-required|output-range")
 string(REPLACE "used[0] = position + 1;" "used[0] = position + 0;" broken "${original}")
 reject("${broken}" "update-value")
 # Exercise each new obligation before the seed or its children emit C.
+string(REPLACE "        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;"
+  "        word[0] / 64 * 64 + position : position * 64 + word[0] % 63;" broken "${original}")
+reject("${broken}" "update-value word")
+string(REPLACE "[pos,visible] if (pos >= visible)"
+  "[pos,visible] if (pos > visible)" broken "${original}")
+reject("${broken}" "proof-required LocalIndex")
+string(REPLACE "[names,pos,key] return names[pos] == key ? pos : -1;"
+  "[names,pos,key] return names[pos] != key ? pos : -1;" broken "${original}")
+reject("${broken}" "proof-required LocalIndex")
+string(REPLACE "[names,used,key] names[used] = key;"
+  "[names,used,key] names[63 - used] = key;" broken "${original}")
+reject("${broken}" "update-index names")
+string(REPLACE "[hiCell,right] hiCell[0] = right;"
+  "[hiCell,left] hiCell[0] = left;" broken "${original}")
+reject("${broken}" "update-value hiCell")
+string(REPLACE "owner * 32 + (reference - 2 - params);"
+  "owner * 32 + (reference - 1 - params);" broken "${original}")
+reject("${broken}" "proof-required DataParent")
+string(REPLACE "[status,old] status[0] = old > 0 ? old : -1;"
+  "[status,old] status[0] = old > 0 ? old : 0;" broken "${original}")
+reject("${broken}" "update-value status")
+string(REPLACE "[prior,predecessor] = prior <= predecessor ? predecessor + 1 : prior;"
+  "[prior,predecessor] = prior < predecessor ? predecessor + 1 : prior;" broken "${original}")
+reject("${broken}" "output-range nextWave")
+string(REPLACE "[scheduleCell,rowId] scheduleCell[0] = rowId;"
+  "[scheduleCell,rowId] scheduleCell[0] = rowId - 1;" broken "${original}")
+reject("${broken}" "update-value scheduleCell")
+string(REPLACE "[specId,position,width] = width > 0 ? 8192 + specId * 8 + position : 0;"
+  "[specId,position,width] = width > 0 ? 8192 + specId * 8 + 7 - position : 0;" broken "${original}")
+reject("${broken}" "proof-required ViewSlot")
 string(REPLACE "[sourceCell,position] sourceCell[0] = position;" "[sourceCell,position] sourceCell[0] = position - 1;" broken "${original}")
 reject("${broken}" "update-value sourceCell")
 string(REPLACE "[edgeCell,operand] edgeCell[0] = operand;" "[edgeCell,operand] edgeCell[0] = operand - 1;" broken "${original}")

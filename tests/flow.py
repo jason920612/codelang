@@ -2568,6 +2568,91 @@ unverified proc main() uses [Twice,cell] { [Twice,cell] return Twice(cell[0]); }
     invoke(clc, "check", graph, error="duplicate")
 
 
+def check_local_schedule():
+    src, graph = work / "schedule.cl", work / "schedule.json"
+    # Fill all 32 nodes. The edges run opposite to declaration and expression
+    # order, with one callee, one parameter and two references to v0.
+    leaves = [f"v{i}" for i in range(30)]
+    deps = [leaves[-1], "step", "y", *leaves[-2::-1]]
+    lets = "\n".join(f"    let {v} [x] = x+{i};" for i, v in enumerate(leaves))
+    # Both branches reuse the last live slot (63) with different bindings.
+    names = ["x"] + [f"p{i}" for i in range(1, 63)]
+    chain = "\n".join(f"    [{a}] var {b} = {a};" for a, b in zip(names, names[1:]))
+    program = f"""intent Fold(x:0..5, y:0..5) -> 436..596 {{
+    uses [Step]; ensures result == 31*x + y + 436;
+}}
+fn fold implements Fold {{
+    let total [{','.join(deps)}] = step(v0) + y + {'+'.join(leaves)};
+{lets}
+    return [total] = total;
+}}
+intent Step(x:0..5) -> 1..6 {{ uses []; ensures result == x+1; }}
+proc step implements Step {{
+{chain}
+    [p62] if (p62 == 0) {{
+        [] var v29 = 1;
+        [v29] return v29;
+    }} else {{
+        [p62] var v29 = p62+1;
+        [v29] return v29;
+    }}
+}}"""
+    src.write_text(program)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert invoke(clc, "graph", graph, "--strict") == graph.read_bytes()
+    step, fold = json.loads(graph.read_bytes())["functions"]
+    assert [step["fn"], fold["fn"]] == ["step", "fold"]
+    assert [n["id"] for n in fold["nodes"]] == leaves[::-1] + ["total", "result"]
+    assert fold["nodes"][-2]["depends"] == deps
+    for path, order in ((src, leaves), (graph, leaves[::-1])):
+        ctx = json.loads(invoke(clc, "context", path, "fold", "--strict"))
+        assert ctx["waves"] == [order, ["total"], ["result"]]
+        assert int(invoke(clc, "run", path, "fold", "0", "5", "--strict")) == 441
+        assert int(invoke(clc, "run", path, "fold", "5", "1", "--strict")) == 592
+
+    def assignments(mode):
+        code = invoke(clc, mode, src, "fold", "--strict")
+        body = code.split(b"f_fold(", 1)[1].split(b"return v", 1)[0]
+        return [int(slot) for slot in re.findall(rb"\bv(\d+)\s*=", body)]
+
+    assert assignments("emit-c") == [*range(32, 2, -1), 2, 33]
+    assert assignments("emit-parallel") == [*range(3, 33), 2, 33]
+    view = json.loads(invoke(clc, "context", src, "step", "v29", "--links", "--strict"))
+    left, read_left, right, read_right = view["sites"]
+    assert left["writes"] == read_left["reads"] == [65]
+    assert right["writes"] == read_right["reads"] == [66]
+    for before, after, error in [
+        ("v29,step,", "step,", "missing-dependency v29"),
+        ("[v29,step", "[x,v29,step", "unused-dependency x"),
+        ("let v29 [x] = x+29;", "let v29 [total] = total;", "cycle total"),
+        ("let v29", "let v28", "duplicate v28"),
+        ("var v29 = p62+1", "var other = p62+1", "unknown-value v29"),
+        ("[] var v29", "[] var more = 0; [] var v29", "limit v29"),
+    ]:
+        src.write_text(program.replace(before, after))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A split must resolve only against the parameters of its own function.
+    # Reuse x in a different position before requesting the dependency graph.
+    split = """intent Pick(buf[2]:-1..1, x:-1..1) -> -1..1 { uses []; ensures result == x; }
+fn pick implements Pick {
+    let tmp [x] = x;
+    return [tmp] = tmp;
+    proof { split x at 0; }
+}
+intent Echo(x:-1..1) -> -1..1 { uses []; ensures result == x; }
+fn echo implements Echo { return [x] = x; }
+"""
+    src.write_text(split)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    for path in (src, graph):
+        view = json.loads(invoke(clc, "context", path, "pick", "x", "--links", "--strict"))
+        assert view["sites"][-1]["kind"] == "split" and view["sites"][-1]["reads"] == [2]
+    for name in ("tmp", "buf", "missing"):
+        src.write_text(split.replace("split x at", f"split {name} at"))
+        invoke(clc, "check", src, "--strict", error=f"invalid-proof {name}")
+
+
 def check_dependency_lists():
     # A call and each buffer need independent entries in uses and at
     # each site. Alternate 9, 8 and 10 names in different orders.
@@ -3588,6 +3673,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lengths()
     check_dimensions()
     check_name_binding()
+    check_local_schedule()
     check_dependency_lists()
     check_expression_capacity()
     check_tables()

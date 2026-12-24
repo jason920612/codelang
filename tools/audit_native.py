@@ -158,7 +158,10 @@ TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "trac
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "productEnd", "hull", "hasBound")
-EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
+EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
+                   "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "bindFlow",
+                   "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
+                   "traceNodes", "verifyOne", "emitWaves", "showWaves")
 ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
@@ -1814,6 +1817,157 @@ def check_edge_index(procedures):
         ["while", entry, [
             guard(["!", at("seen", "list")], ["do", call("issue", "at", ["text", "unused-dependency"], entry)]),
             ["set", "list", ["+", "list", 1]]]], ["return", 0]], "exact: incomplete dependency check")
+    check_scope_index(bodies)
+
+
+def check_scope_index(bodies):
+    """Check which row is borrowed and how a proved lookup reaches the DFS."""
+    from prove_runtime import require
+
+    def blocks(body):
+        yield body
+        for stmt in body:
+            if stmt[0] in ("if", "while"):
+                for branch in stmt[2:]:
+                    yield from blocks(branch)
+
+    def sequence(owner, *expected):
+        return sum(block[i:i + len(expected)] == list(expected)
+                   for block in blocks(bodies[owner]) for i in range(len(block))) == 1
+
+    def guard(condition, action):
+        return ["if", condition, [action], []]
+
+    def issue(line, code, key):
+        return ["do", call("issue", line, ["text", code], key)]
+
+    row = ["slice", "local", ["*", "f", 64], 64]
+    arity, count = at("arity", "f"), at("nodeCount", "f")
+    prefix = ["-", ["+", arity, count], 1]
+    slot, split = at("slot", "e"), at("split", "f")
+
+    def lookup(key, visible="n"):
+        return call("localIndex", row, visible, key, at("nameSlots", ["/", key, 2]))
+
+    def declare(key, used="n"):
+        return call("addLocal", row, used, key, cell("nameSlots", ["/", key, 2]))
+
+    def miss(dest, key, line="at"):
+        return guard(["<", dest, 0], issue(line, "unknown-value", key))
+
+    for owner in ("readProcs", "graphProcs"):
+        require(sequence(owner, ["var", "key", call("ident")], ["var", "added", declare("key", arity)],
+                         ["set", arity, "added"], guard(["!", arity], issue("at", "duplicate", "key"))),
+                owner + ": wrong parameter slot")
+    for owner, key in (("bindFlow", "name"), ("checkBlock", at("variable", "i"))):
+        require(sequence(owner, guard([">=", "n", 64], issue(at("varLine", "i"), "limit", key)),
+                         ["set", "n", declare(key)],
+                         guard(["!", "n"], issue(at("varLine", "i"), "duplicate", key))),
+                owner + ": wrong declaration slot")
+    for owner, dest, key, line in (
+            ("bindFlow", at("slot", "l"), at("val", "l"), "at"),
+            ("checkBlock", at("slot", "l"), at("val", "l"), at("loc", "l")),
+            ("checkProcExpr", slot, "name", at("loc", "e")),
+            ("transition", "j", "name", "at"), ("bindLength", at("lengthSlot", "i"), "name", "at")):
+        visible = arity if owner == "bindLength" else "n"
+        require(sequence(owner, ["var" if dest == "j" else "set", dest, lookup(key, visible)],
+                         miss(dest, key, line)), owner + ": wrong visible slot")
+
+    key = ["var", "key", at("local", ["+", ["*", "f", 64], "j"])]
+    install = ["do", call("indexLocal", cell("nameSlots", ["/", "key", 2]), "key", "j")]
+    advance = ["set", "j", ["+", "j", 1]]
+    require(sequence("checkProcs", ["var", "j", 0], ["while", ["<", "j", arity], [
+        key, guard(call("globalName", "key"), issue(at("argLine", ["+", ["*", "f", 8], "j"]), "reserved", "key")),
+        install, advance]]), "checkProcs: stale parameter slots")
+    param = ["+", ["*", "s", 8], "n"]
+    node = ["-", ["+", ["*", "f", 32], "n"], arity]
+    is_arg = ["<", "n", arity]
+    require(sequence("link", ["set", arity, at("inputs", "s")], ["var", "n", 0],
+                     ["while", ["<", "n", prefix], [
+        ["var", "name", ["?:", is_arg, at("parameter", param), at("nodeName", node)]],
+        ["var", "at", ["?:", is_arg, at("argLine", param), at("nodeIdLine", node)]],
+        guard(["||", ["==", "name", ["text", "result"]], at("fnIndex", "name")], issue("at", "reserved", "name")),
+        ["if", is_arg, [["var", "p", param], ["var", "d", ["+", 8192, "p"]],
+            guard(at("extent", "d"), ["do", call("linkView", cell("varLo", "d"), cell("varHi", "d"),
+                cell("varUnit", "d"), at("lower", "p"), at("upper", "p"), at("paramUnit", "p"))])], []],
+        ["set", "n", declare("name")], guard(["!", "n"], issue("at", "duplicate", "name"))]],
+        ["set", at("local", ["+", ["*", "f", 64], "n"]), ["text", "result"]]),
+        "link: incorrect scope row or view")
+
+    def extent(position):
+        return at("extent", ["+", ["+", 8192, ["*", "s", 8]], position])
+
+    require(sequence("resolve", ["var", "s", at("spec", "f")], ["var", "j", 0],
+        ["while", ["<", "j", prefix], [key, install,
+            guard(["<", "j", arity], ["set", at("declSlot", "j"), call("viewSlot", "s", "j", extent("j"))]),
+            advance]], guard(split, ["set", at("splitSlot", "f"), lookup(split, arity)])),
+        "resolve: stale local or view slot")
+    idx = ["var", "idx", at("splitSlot", "f")]
+    cut = at("cut", "f")
+    require(sequence("verifyOne", idx, guard(["||", ["||", ["||", ["<", "idx", 0], extent("idx")],
+        ["<=", cut, at("low", "idx")]], [">", cut, at("high", "idx")]],
+        issue(at("fnLine", "f"), "invalid-proof", split))),
+        "verifyOne: incorrect split parameter")
+    require(sequence("traceNodes", idx, miss("idx", split, at("splitLine", "f")),
+                     ["do", call("traceRef", at("traceSlots", "idx"), 1)]),
+            "traceNodes: incorrect split parameter")
+
+    deps = at("nodeDeps", "ctx")
+    edge_list = ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], deps]
+    reference = ["+", slot, 2]
+    require(sequence("bind", ["var", "n", arity],
+        guard([">", "ctx", 0], ["set", "n", ["-", ["+", "n", count], 1]]),
+        ["set", slot, lookup("v")],
+        guard([">", "ctx", 0], ["do", call("requireEdge", deps, "v", "at", reference, 0)]),
+        miss(slot, "v"), guard(["&&", ["<", slot, arity], at("declSlot", slot)], issue("at", "type", "v"))),
+        "bind: wrong local dependency")
+    require(sequence("bindReference", ["var", "n", ["?:", ["<", "ctx", -1], at("flowScope"), arity]],
+        ["set", slot, lookup("name")],
+        guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("requireEdge", edge_list, "name", "at",
+            ["?:", ["<", "ctx", 0], 1, reference], 0)]), miss(slot, "name"),
+        ["var", "d", at("declSlot", slot)], ["set", at("target", "e"), "d"]),
+        "bindReference: wrong view dependency")
+    callee = at("spec", "g")
+    require(sequence("bindCall", ["do", call("requireEdge", edge_list, "name", "at", 1, 0)],
+                     ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee),
+                                 "at", callee, 1)]), "bindCall: incorrect call marker")
+    check_node_order(bodies, sequence, guard, issue)
+
+
+def check_node_order(bodies, sequence, guard, issue):
+    from prove_runtime import require
+    count, first = at("nodeCount", "f"), ["*", "f", 32]
+    line, name, deps = at("nodeLine", "i"), at("nodeName", "i"), at("nodeDeps", "i")
+    edge = at("edge", "d")
+    require(bodies["visit"] == [
+        ["var", "stateId", call("beginNode", cell("wave", "i"))],
+        guard([">", "stateId", 0], ["return", "placed"]),
+        guard(["<", "stateId", 0], issue(line, "cycle", name)),
+        guard(call("bind", at("nodeExpr", "i"), "f", "i"), issue(line, "type", name)),
+        ["do", call("exact", deps, line)], ["var", "d", deps], ["var", "level", 1],
+        ["while", edge, [
+            ["var", "parent", call("dataParent", "f", at("arity", "f"), count, at("seen", "d"))],
+            guard(["||", ["<", "parent", 0], ["&&", "parent", ["!=", at("nodeName", "parent"), edge]]],
+                  ["do", call("error", ["text", "internal-edge"])]),
+            ["if", "parent", [["set", "placed", call("visit", "f", "parent", "placed")],
+                ["set", "level", call("nextWave", "level", at("wave", "parent"))]], []],
+            ["set", "d", ["+", "d", 1]]]],
+        ["return", call("finishNode", cell("wave", "i"), cell("order", ["+", first, "placed"]),
+                        "f", "i", "placed", count, "level")]], "visit: incorrect local schedule")
+    body = at("body", "f")
+    require(sequence("resolve", ["if", body, [
+        guard(["!", call("bindFlow", "f", body, at("arity", "f"), 0, 0)],
+              issue(at("fnLine", "f"), "missing-return", at("fnName", "f")))],
+        [["do", call("visit", "f", ["-", ["+", first, count], 1], 0)]]],
+        ["var", "i", ["?:", body, count, 0]], ["while", ["<", "i", count], [
+            ["var", "n", ["+", first, "i"]],
+            guard(["!", at("wave", "n")], issue(at("nodeLine", "n"), "dead-node", at("nodeName", "n"))),
+            ["set", "i", ["+", "i", 1]]]]), "resolve: wrong root or incomplete schedule")
+    for owner in ("emitWaves", "showWaves"):
+        loops = [s for s in bodies[owner] if s[:2] == ["while", ["<=", "level", at("wave", ["-", "limit", 1])]]]
+        require(len(loops) == 1 and sequence(owner, ["var", "level", 1], loops[0])
+                and loops[0][2][-1:] == [["set", "level", ["+", "level", 1]]],
+                owner + ": incorrect wave bounds")
 
 
 def minor(a, b, c, d):
@@ -2110,11 +2264,26 @@ def audit_compiler(clc):
         check_equation_projection(procedures)
         check_write_history(procedures)
         check_step_meter(procedures)
+        strict = exempt = statements = allows = 0
+        for definition in (*parsed["functions"], *procedures):
+            if definition["unverified"]:
+                exempt += 1
+                if "nodes" in definition:
+                    statements += len(definition["nodes"])
+                else:
+                    statements += sum(1 for _ in graph_statements(definition["body"]))
+            elif "allows" in definition:
+                allows += 1
+            else:
+                strict += 1
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
-          "symbolic comparisons, arithmetic terms, product bounds, dependency lists, entry witnesses, equation projections, "
+          "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
+          "entry witnesses, equation projections, "
           "expression construction, write histories and step charges.")
+    print(f"Compiler graph: {strict} strict definitions, {allows} allows definitions, "
+          f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")
 
 
 def tree(node):

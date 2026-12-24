@@ -253,3 +253,134 @@ intent TraceOperand(operands[8]: 0..65535, parentId: 1..65535,
 proc traceOperand implements TraceOperand {
     [operands,position] return operands[position];
 }
+
+// Two adjacent interned names share a word. Each of its two 6-bit
+// fields is a candidate slot, never proof that the name is in scope.
+intent IndexLocal(word[1]: 0..4095, key: 1..65535, position: 0..63) -> 0..63 {
+    uses [];
+    updates word[0] = key % 2 == 0 ? word[0] / 64 * 64 + position : position * 64 + word[0] % 64;
+    ensures result == position;
+}
+proc indexLocal implements IndexLocal {
+    [word,key,position] word[0] = key % 2 == 0 ?
+        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;
+    [position] return position;
+}
+
+// Only the active prefix of this function's row is visible. When a
+// sibling reuses a slot the previous key must no longer find that slot.
+intent LocalIndex<i64>(names[64]: -9223372036854775808..9223372036854775807,
+                       visible: 0..64, key: 1..65535, word: 0..4095) -> -1..63 {
+    uses [];
+    ensures result == (key % 2 == 0 ?
+        (word % 64 < visible && names[word % 64] == key ? word % 64 : -1) :
+        (word / 64 < visible && names[word / 64] == key ? word / 64 : -1));
+}
+proc localIndex implements LocalIndex {
+    [key,word] var pos: 0..63 = key % 2 == 0 ? word % 64 : word / 64;
+    [pos,visible] if (pos >= visible) { [] return -1; }
+    [names,pos,key] return names[pos] == key ? pos : -1;
+}
+
+// A duplicate preserves the active row and the slot directory. A new
+// declaration publishes its name and position in the same operation.
+intent AddLocal<i64>(names[64]: -9223372036854775808..9223372036854775807,
+                     used: 0..63, key: 1..65535, word[1]: 0..4095) -> 0..64 {
+    uses [LocalIndex,IndexLocal];
+    updates names[used] = (key % 2 == 0 ?
+        (word[0] % 64 < used && names[word[0] % 64] == key ? names[used] : key) :
+        (word[0] / 64 < used && names[word[0] / 64] == key ? names[used] : key));
+    updates word[0] = (key % 2 == 0 ?
+        (word[0] % 64 < used && names[word[0] % 64] == key ? word[0] : word[0] / 64 * 64 + used) :
+        (word[0] / 64 < used && names[word[0] / 64] == key ? word[0] : used * 64 + word[0] % 64));
+    ensures result == (key % 2 == 0 ?
+        (word[0] % 64 < used && names[word[0] % 64] == key ? 0 : used + 1) :
+        (word[0] / 64 < used && names[word[0] / 64] == key ? 0 : used + 1));
+}
+proc addLocal implements AddLocal {
+    [localIndex,names,used,key,word] var existing = localIndex(names,used,key,word[0]);
+    [existing] if (existing >= 0) {
+        [word] word[0] = word[0];
+        [names,used] names[used] = names[used];
+        [] return 0;
+    }
+    [names,used,key] names[used] = key;
+    [indexLocal,word,key,used] var pos = indexLocal(word,key,used);
+    [pos] return pos + 1;
+}
+
+// Copy only the chosen parameter's declared bounds and unit. The binding
+// phase decides which row to borrow, before checking forward calls.
+intent LinkView<i64>(loCell[1]: -9223372036854775808..9223372036854775807,
+                     hiCell[1]: -9223372036854775808..9223372036854775807,
+                     unitCell[1]: 0..65535, left: -9223372036854775808..9223372036854775807,
+                     right: -9223372036854775808..9223372036854775807, unitId: 0..65535) -> 0..0 {
+    uses [];
+    requires left <= right;
+    updates loCell[0] = left;
+    updates hiCell[0] = right;
+    updates unitCell[0] = unitId;
+    ensures result == 0;
+}
+proc linkView implements LinkView {
+    [loCell,left] loCell[0] = left;
+    [hiCell,right] hiCell[0] = right;
+    [unitCell,unitId] unitCell[0] = unitId;
+    [] return 0;
+}
+
+// Reference 1 denotes a call. Local slots are recorded as slot + 2.
+// A parameter has no producer node. The result may not be an input.
+intent DataParent(owner: 1..512, params: 0..8, total: 1..32, reference: 1..40) -> -1..16414 {
+    uses [];
+    ensures result == (reference > params + total ? -1 : reference <= params + 1 ?
+        0 : owner * 32 + reference - params - 2);
+}
+proc dataParent implements DataParent {
+    [reference,params,total] if (reference > params + total) { [] return -1; }
+    [params,reference] if (reference < params + 2) { [] return 0; }
+    [owner,reference,params] return owner * 32 + (reference - 2 - params);
+}
+
+// Positive waves are complete. Zero is unseen and -1 is on the DFS stack.
+intent BeginNode(status[1]: -1..32) -> -1..32 {
+    uses [];
+    updates status[0] = status[0] == 0 ? -1 : status[0];
+    ensures result == status[0];
+}
+proc beginNode implements BeginNode {
+    [status] var old: -1..32 = status[0];
+    [status,old] status[0] = old > 0 ? old : -1;
+    [old] return old;
+}
+intent NextWave(prior: 1..32, predecessor: 1..31) -> 2..32 {
+    uses [];
+    ensures result == (prior > predecessor ? prior : predecessor + 1) &&
+        result >= prior && result > predecessor;
+}
+fn nextWave implements NextWave {
+    return [prior,predecessor] = prior <= predecessor ? predecessor + 1 : prior;
+}
+intent FinishNode(status[1]: -1..32, scheduleCell[1]: 0..16415,
+                  owner: 1..512, rowId: 32..16415, placed: 0..31, total: 1..32,
+                  level: 1..32) -> 1..32 {
+    uses [];
+    requires status[0] == -1 && scheduleCell[0] == 0 && placed < total &&
+        rowId >= owner * 32 && rowId < owner * 32 + total && level <= placed + 1;
+    updates status[0] = level;
+    updates scheduleCell[0] = rowId;
+    ensures result == placed + 1 && level <= result && result <= total;
+}
+proc finishNode implements FinishNode {
+    [status,level] status[0] = level;
+    [scheduleCell,rowId] scheduleCell[0] = rowId;
+    [placed] return placed + 1;
+}
+
+intent ViewSlot(specId: 1..512, position: 0..7, width: 0..1024) -> 0..12295 {
+    uses [];
+    ensures result == (width == 0 ? 0 : 8192 + specId * 8 + position);
+}
+fn viewSlot implements ViewSlot {
+    return [specId,position,width] = width > 0 ? 8192 + specId * 8 + position : 0;
+}

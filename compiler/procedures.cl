@@ -98,7 +98,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,c
     }
     [start] return start;
 }
-unverified proc readProcs() uses [readBuffer,peek,take,ident,builtin,error,row,need,newFn,fnName,arity,argLine,addLocal,uses,edges,body,procBlock] {
+unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,error,row,need,newFn,fnName,arity,argLine,addLocal,uses,edges,body,procBlock] {
     [peek] while (peek()) {
         [take] if (take("buffer")) {
             [readBuffer] readBuffer();
@@ -115,7 +115,10 @@ unverified proc readProcs() uses [readBuffer,peek,take,ident,builtin,error,row,n
                     [arity,f] if (arity[f]>=8) { [error] error("arity"); }
                     [row] var at = row();
                     [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                    [arity,f,addLocal,ident,at] arity[f] = addLocal(f,arity[f],ident(),at);
+                    [ident] var key = ident();
+                    [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
+                    [arity,f,added] arity[f] = added;
+                    [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
                     [take] more = take(",");
                 }
                 [need] need(")");
@@ -205,7 +208,7 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
 // binary operators save earlier operands. Lazy branches reuse the same slots.
 buffer scratch[513];
 buffer literalCount[513];
-unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pureCount,spec,viewCells,effectIndex,readsBuffer,writesBuffer,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
+unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,advanceTemp,pureCount,spec,viewCells,effectIndex,readsBuffer,writesBuffer,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [k,name] if (k=="text" && name) {
@@ -220,7 +223,8 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pur
     [k] if (k=="id" || k=="call" || k=="at") {
         [requireEdge,d,name,loc,e] requireEdge(d,name,loc[e],1,0);
         [k] if (k=="id") {
-            [slot,e,localIndex,f,n,name,loc] slot[e] = localIndex(f,n,name,loc[e]);
+            [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+            [slot,e] if (slot[e]<0) { [issue,loc,e,name] issue(loc[e],"unknown-value",name); }
         } else {
             [requireEdge,uses,f,name,loc,e] requireEdge(uses[f],name,loc[e],1,1);
             [k] if (k=="at") {
@@ -263,7 +267,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pur
 unverified proc globalName(name) uses [bufIndex,fnIndex,builtin] {
     [bufIndex,name,fnIndex,builtin] return bufIndex[name] || fnIndex[name] || builtin(name)>=0;
 }
-unverified proc checkBlock(f,i,n) uses [varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -272,7 +276,8 @@ unverified proc checkBlock(f,i,n) uses [varLine,writeRoot,issue,stLine,fnName,ac
         [] var held = 0;
         [l] if (l) {
             [op,l] if (op[l]=="id") {
-                [slot,l,localIndex,f,n,val,loc] slot[l] = localIndex(f,n,val[l],loc[l]);
+                [slot,l,localIndex,local,f,n,val,nameSlots] slot[l] = localIndex(local[f*64,64],n,val[l],nameSlots[val[l]/2]);
+                [slot,l] if (slot[l]<0) { [issue,loc,l,val] issue(loc[l],"unknown-value",val[l]); }
             } else {
                 [checkProcExpr,l,f,n,deps,i] var indexWords = checkProcExpr(l,f,n,deps[i],1);
                 [scratch,f,peak,indexWords] scratch[f] = peak(scratch[f],0,indexWords);
@@ -289,7 +294,9 @@ unverified proc checkBlock(f,i,n) uses [varLine,writeRoot,issue,stLine,fnName,ac
         [exact,deps,i,stLine] exact(deps[i],stLine[i]);
         [k] if (k=="var") {
             [globalName,variable,i] if (globalName(variable[i])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
-            [addLocal,f,n,variable,i,varLine] n = addLocal(f,n,variable[i],varLine[i]);
+            [n] if (n>=64) { [issue,varLine,i,variable] issue(varLine[i],"limit",variable[i]); }
+            [addLocal,local,f,n,variable,i,nameSlots] n = addLocal(local[f*64,64],n,variable[i],nameSlots[variable[i]/2,1]);
+            [n] if (!n) { [issue,varLine,i,variable] issue(varLine[i],"duplicate",variable[i]); }
         }
         [k] if (k=="if" || k=="while") {
             [checkBlock,f,yes,i,n] var left = checkBlock(f,yes[i],n);
@@ -302,7 +309,7 @@ unverified proc checkBlock(f,i,n) uses [varLine,writeRoot,issue,stLine,fnName,ac
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,issue,fnLine,nf,arity,local,globalName,nodeCount,checkBlock,body,exact,uses] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,issue,fnLine,nf,arity,local,globalName,nodeCount,checkBlock,body,exact,uses] {
     [] var f = 1;
     [f,pureCount] while (f<=pureCount[0]) {
         [currentFn,f] currentFn[0] = f;
@@ -320,7 +327,9 @@ unverified proc checkProcs() uses [argLine,nodeIdLine,spec,currentFn,checkFlowNa
         [bufIndex,fnName,f] if (bufIndex[fnName[f]]) { [issue,fnLine,f,fnName] issue(fnLine[f],"duplicate",fnName[f]); }
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
-            [globalName,local,f,j] if (globalName(local[f*64+j])) { [issue,argLine,f,local,j] issue(argLine[f*8+j],"reserved",local[f*64+j]); }
+            [local,f,j] var key = local[f*64+j];
+            [globalName,key] if (globalName(key)) { [issue,argLine,f,j,key] issue(argLine[f*8+j],"reserved",key); }
+            [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
             [j] j = j+1;
         }
         [checkBlock,f,body,arity] if (!checkBlock(f,body[f],arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }

@@ -144,7 +144,7 @@ unverified proc integer() uses [wire,tokenKind,tokens,cursor,pop,tokenText,decim
 // Each edge declaration is checked for exact set equality.
 buffer edge[65536];
 // Seen entries carry the resolved spec on a contract's uses list.
-// Other lists only need a nonzero marker.
+// Pure body reads carry slot + 2. Calls and other lists use marker 1.
 buffer seen[65536];
 buffer edgeTop[1];
 // Binding alternates between a statement and its function's uses.
@@ -354,20 +354,6 @@ unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.
 buffer argLine[4104];
-unverified proc addLocal(f,n,name,at) uses [local,issue] {
-    [n] if (n>=64) { [issue,at,name] issue(at,"limit",name); }
-    [] var i = 0;
-    [i,n] while (i<n) {
-        [local,f,i,name] if (local[f*64+i]==name) { [issue,at,name] issue(at,"duplicate",name); }
-        [i] i = i+1;
-    }
-    [local,f,n,name] local[f*64+n] = name;
-    [n] return n+1;
-}
-unverified proc localIndex(f,n,name,at) uses [local,issue] {
-    [n] while (n>0) {
-        [n] n = n-1;
-        [local,f,n,name] if (local[f*64+n]==name) { [n] return n; }
-    }
-    [issue,at,name] return issue(at,"unknown-value",name);
-}
+// Per-name slot hints are shared across functions. A hit must still match
+// the name and the active prefix of the current function's local row.
+buffer nameSlots[32768];

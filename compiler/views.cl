@@ -25,26 +25,18 @@ unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
     }
     [] return 0;
 }
-unverified proc linkView(f,s,j) uses [extent,declSlot,varLo,varHi,lower,upper,varUnit,paramUnit] {
-    [s,j] var p = s*8+j;
-    [p] var d = 8192+p;
-    [extent,d] if (extent[d]) {
-        [declSlot,f,j,d] declSlot[f*64+j] = d;
-        [varLo,d,lower,p] varLo[d] = lower[p];
-        [varHi,d,upper,p] varHi[d] = upper[p];
-        [varUnit,d,paramUnit,p] varUnit[d] = paramUnit[p];
-    }
-    [] return 0;
-}
-unverified proc bindReference(e,f,ctx,expected) uses [op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child] {
+unverified proc bindReference(e,f,ctx,expected) uses [local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
     [expected,k] if (expected && k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
-    [ctx] if (ctx && ctx!=-1) { [requireEdge,ctx,nodeDeps,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1,0); }
     [ctx,flowScope,arity,f] var n = ctx < -1 ? flowScope[0] : arity[f];
-    [slot,e,localIndex,f,n,name,at] slot[e] = localIndex(f,n,name,at);
-    [declSlot,f,slot,e] var d = declSlot[f*64+slot[e]];
+    [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+    [ctx] if (ctx && ctx!=-1) {
+        [requireEdge,ctx,nodeDeps,name,at,slot,e] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,ctx<0 ? 1 : slot[e]+2,0);
+    }
+    [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
+    [declSlot,slot,e] var d = declSlot[slot[e]];
     [target,e,d] target[e] = d;
     [d,accessState,slot,e] if (d && d<8192 && accessState[slot[e]]==3) { [issue,at,name] issue(at,"released",name); }
     [expected] if (expected) {

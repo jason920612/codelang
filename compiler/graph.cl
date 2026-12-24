@@ -46,7 +46,7 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [readBuffer,field,need,take,ident,builtin,error,row,comma,newFn,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek] {
+unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,ident,builtin,error,row,comma,newFn,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek] {
     [field] field("buffers"); [need] need("[");
     [take] if (!take("]")) {
         [] var more = 1;
@@ -70,7 +70,10 @@ unverified proc graphProcs() uses [readBuffer,field,need,take,ident,builtin,erro
                 [arity,f] if (arity[f]>=8) { [error] error("arity"); }
                 [row] var at = row();
                 [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                [arity,f,addLocal,ident,at] arity[f] = addLocal(f,arity[f],ident(),at);
+                [ident] var key = ident();
+                [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
+                [arity,f,added] arity[f] = added;
+                [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
                 [take] argsLeft = take(",");
             }
             [need] need("]");

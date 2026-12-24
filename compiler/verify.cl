@@ -1109,20 +1109,19 @@ unverified proc verify() uses [resultSides,extremeCount,pendingArms,commonExtrem
     [currentFn] currentFn[0] = 0;
     [] return 0;
 }
-unverified proc verifyOne(f,s) uses [proofStart,steps,activeWidth,wide,extent,witness,arity,low,lower,high,upper,split,parameter,cut,issue,fnLine,checkBox,intentLine,intentName] {
+unverified proc verifyOne(f,s) uses [proofStart,steps,activeWidth,wide,extent,witness,arity,low,lower,high,upper,split,splitSlot,cut,issue,fnLine,checkBox,intentLine,intentName] {
     [proofStart,steps] proofStart[0] = steps[0];
     [activeWidth,wide,s] activeWidth[0] = wide[s];
     [witness] witness[0] = 0;
-    [] var idx = -1;
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [low,j,lower,s] low[j] = lower[s*8+j];
         [high,j,upper,s] high[j] = upper[s*8+j];
-        [split,f,parameter,s,j,extent] if (split[f]==parameter[s*8+j] && !extent[8192+s*8+j]) { [j] idx = j; }
         [j] j = j+1;
     }
     [split,f] if (split[f]) {
-        [idx,cut,f,low,high] if (idx<0 || cut[f]<=low[idx] || cut[f]>high[idx]) { [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]); }
+        [splitSlot,f] var idx = splitSlot[f];
+        [idx,extent,s,cut,f,low,high] if (idx<0 || extent[8192+s*8+idx] || cut[f]<=low[idx] || cut[f]>high[idx]) { [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]); }
         [high,idx] var old = high[idx];
         [high,idx,cut,f] high[idx] = cut[f]-1;
         [checkBox,f] checkBox(f);

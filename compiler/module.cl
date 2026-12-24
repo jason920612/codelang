@@ -139,7 +139,7 @@ unverified proc emitWaves(f) uses [nodeCount,put,num,arity,wave,showExpr,nodeExp
         [put] put("    long long v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(";\n");
         [i] i = i+1;
     }
-    [] var level = 0;
+    [] var level = 1;
     [level,wave,limit] while (level<=wave[limit-1]) {
         [] var width = 0;
         [first] i = first;
@@ -169,9 +169,9 @@ unverified proc showWaves(f) uses [nodeCount,wave,put,quote,nodeName] {
     [f] var first = f*32;
     [first,nodeCount,f] var limit = first+nodeCount[f];
     [put] put(",\"waves\":[");
-    [] var level = 0;
+    [] var level = 1;
     [level,wave,limit] while (level<=wave[limit-1]) {
-        [level] if (level) { [put] put(","); }
+        [level] if (level>1) { [put] put(","); }
         [put] put("[");
         [] var found = 0;
         [first] var i = first;

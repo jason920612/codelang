@@ -9,7 +9,8 @@ buffer lengthName[12296];
 buffer lengthSlot[12296];
 buffer typed[8192];
 buffer varSlot[8192];
-buffer declSlot[32832];
+// Temporary descriptors for the current lexical scope only.
+buffer declSlot[64];
 buffer memOffset[8192];
 buffer cellsUsed[513];
 buffer invDeps[8192];
@@ -108,7 +109,7 @@ unverified proc checkFlowNames(i) uses [variable,globalName,issue,varLine,yes,no
     }
     [] return 0;
 }
-unverified proc bindFlow(f,i,n,depth,used) uses [varLine,requireWrite,writeRoot,loopDepth,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used) uses [local,nameSlots,varLine,requireWrite,writeRoot,loopDepth,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -119,8 +120,9 @@ unverified proc bindFlow(f,i,n,depth,used) uses [varLine,requireWrite,writeRoot,
         [lhs,i] var l = lhs[i];
         [l] if (l) {
             [op,l] if (op[l]=="id") {
-                [slot,l,localIndex,f,n,val,at] slot[l] = localIndex(f,n,val[l],at);
-                [target,l,declSlot,f,slot] target[l] = declSlot[f*64+slot[l]];
+                [slot,l,localIndex,local,f,n,val,nameSlots] slot[l] = localIndex(local[f*64,64],n,val[l],nameSlots[val[l]/2]);
+                [slot,l] if (slot[l]<0) { [issue,at,val,l] issue(at,"unknown-value",val[l]); }
+                [target,l,declSlot,slot] target[l] = declSlot[slot[l]];
                 [target,l,extent] if (!target[l] || extent[target[l]]) { [issue,at,val,l] issue(at,"immutable",val[l]); }
             } else {
                 [bind,l,f,deps,i] bind(l,f,-1-deps[i]);
@@ -147,8 +149,10 @@ unverified proc bindFlow(f,i,n,depth,used) uses [varLine,requireWrite,writeRoot,
             [variable,i] var name = variable[i];
             [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,varLine,i,name] issue(varLine[i],"reserved",name); }
             [varSlot,i,n] varSlot[i] = n;
-            [addLocal,f,n,name,varLine,i] n = addLocal(f,n,name,varLine[i]);
-            [declSlot,f,n,i] declSlot[f*64+n-1] = i;
+            [n] if (n>=64) { [issue,varLine,i,name] issue(varLine[i],"limit",name); }
+            [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
+            [n] if (!n) { [issue,varLine,i,name] issue(varLine[i],"duplicate",name); }
+            [declSlot,n,i] declSlot[n-1] = i;
             [accessState,n,extent,i] accessState[n-1] = extent[i] ? 1 : 0;
             [extent,i] if (extent[i]) {
                 [op,rhs,i,val] if (op[rhs[i]]!="num" || val[rhs[i]]!=0) { [issue,at,name] issue(at,"zero-initializer",name); }
@@ -187,11 +191,12 @@ buffer axes[1];
 buffer havocTag[8192];
 buffer epoch[1];
 
-unverified proc bindLength(f,i) uses [lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
+unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
     [lengthName,i] var name = lengthName[i];
     [stLine,i] var at = stLine[i];
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
-    [lengthSlot,i,localIndex,f,arity,name,at] lengthSlot[i] = localIndex(f,arity[f],name,at);
+    [lengthSlot,i,localIndex,local,f,arity,name,nameSlots] lengthSlot[i] = localIndex(local[f*64,64],arity[f],name,nameSlots[name/2]);
+    [lengthSlot,i] if (lengthSlot[i]<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [spec,f,lengthSlot,i] var p = spec[f]*8+lengthSlot[i];
     [extent,p] if (extent[8192+p]) { [issue,at,name] issue(at,"array-length",name); }
     [lower,p,upper] if (lower[p]<0 || upper[p]<1 || upper[p]>1024) { [issue,at,name] issue(at,"array-size",name); }
@@ -433,14 +438,15 @@ unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,p
 buffer accessState[64];
 buffer entryState[3136];
 buffer leftState[3136];
-unverified proc transition(f,i,n) uses [changeAccess,rhs,stLine,op,issue,val,slot,localIndex,target,declSlot,extent,requireEdge,deps,action,accessState] {
+unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,op,issue,val,slot,localIndex,target,declSlot,extent,requireEdge,deps,action,accessState] {
     [rhs,i] var e = rhs[i];
     [stLine,i] var at = stLine[i];
     [op,e] if (op[e]!="id") { [issue,at] issue(at,"resource","array name required"); }
     [val,e] var name = val[e];
-    [localIndex,f,n,name,at] var j = localIndex(f,n,name,at);
+    [localIndex,local,f,n,name,nameSlots] var j = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+    [j] if (j<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [slot,e,j] slot[e] = j;
-    [target,e,declSlot,f,j] target[e] = declSlot[f*64+j];
+    [target,e,declSlot,j] target[e] = declSlot[j];
     [extent,target,e] if (target[e]>=8192 || !extent[target[e]]) { [issue,at,name] issue(at,"resource",name); }
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [action,i] var sealOnly = action[i]=="seal";

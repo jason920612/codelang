@@ -1,7 +1,7 @@
 """Independently reconstruct the compiler's direct binding graph from JSON.
 
-Run one graph export and both versions of the batched local contexts.
-Optionally compare every context against its individual query.
+Run one graph export, both batched local contexts and a single wave check.
+Optionally compare every local context against its individual query.
 """
 import argparse
 from collections import Counter
@@ -85,8 +85,38 @@ def source_index():
     return contracts, functions, buffers, line_counts
 
 
+def dataflow(name, nodes):
+    """Rebuild the schedule solely from source declarations and edge lists."""
+    require("result" in nodes, f"{name}: missing result")
+    lets = nodes.keys() - {"result"}
+    active, levels, order = set(), {}, []
+
+    def visit(key):
+        require(key not in active, f"{name}: cycle at {key}")
+        if key not in levels:
+            active.add(key)
+            # Only lets have a local producer. Parameters and calls
+            # introduce no scheduling edge within this function.
+            level = 0
+            for dep in nodes[key][1]:
+                if dep in lets:
+                    level = max(level, 1 + visit(dep))
+            active.remove(key)
+            levels[key] = level
+            order.append(key)
+        return levels[key]
+
+    depth = visit("result")
+    require(len(order) == len(nodes), f"{name}: unreachable nodes {nodes.keys() - levels.keys()}")
+    # Within a parallel wave, declarations retain source order.
+    waves = [[] for _ in range(depth + 1)]
+    for key in nodes:
+        waves[levels[key]].append(key)
+    return order, waves
+
+
 def anchors(definition, source):
-    """Binding IDs follow declarations. Dataflow sites follow graph order."""
+    """Binding IDs follow declarations. Pure sites follow source-derived DFS."""
     contracts, functions, buffers, _ = source
     name = definition.get("fn", definition.get("proc"))
     body, lines, exempt = functions[name]
@@ -111,7 +141,7 @@ def anchors(definition, source):
 
     uses, end = edges(header, header.index("uses", last) + 1)
     require(uses == definition["uses"], f"{name}: declared uses")
-    sites = []
+    sites, waves = [], []
     if contracted:
         for i in range(end+1, len(header)-1):
             if header[i-1] == ";":
@@ -132,12 +162,15 @@ def anchors(definition, source):
                 split = lines[i+1]
             elif kind in ("let", "return"):
                 key = body[i+1] if kind == "let" else "result"
+                require(key not in nodes, f"{name}: duplicate node {key}")
                 bindings.append((key, "let" if kind == "let" else "result",
                                  lines[i+1] if kind == "let" else lines[i]))
                 nodes[key] = (lines[i], edges(body, body.index("[", i))[0])
-        ordered = [n["id"] for n in definition["nodes"]]
-        require(len(nodes) == len(ordered) and set(nodes) == set(ordered), f"{name}: nodes")
-        sites.extend(nodes[key] for key in ordered)
+        order, waves = dataflow(name, nodes)
+        want = [(key, nodes[key][1]) for key in order]
+        got = [(node["id"], node["depends"]) for node in definition["nodes"]]
+        require(got == want, f"{name}: expected DFS and edges {want}, got {got}")
+        sites.extend(nodes[key] for key in order)
         require((split is not None) == ("split" in definition), f"{name}: split declaration")
         if split is not None:
             sites.append((split, []))
@@ -154,7 +187,7 @@ def anchors(definition, source):
             sites.append((lines[i-1 if proof else i], deps))
             if body[first] == "var":
                 bindings.append((body[first+1], "local", lines[first+1]))
-    return bindings, sites
+    return bindings, sites, waves
 
 
 @lru_cache(maxsize=None)
@@ -175,7 +208,7 @@ def inspect(definition, view, signatures, source, intents, totals):
     require(view["function"] == name and view["unverified"] is definition["unverified"]
             and view["variable"] is None, name)
     bindings = view["bindings"]
-    expected, positions = anchors(definition, source)
+    expected, positions, waves = anchors(definition, source)
     ids = list(range(1, len(expected)+1))
     require(len(bindings) == len(expected) and view["matches"] == ids
             and all(type(i) is int for i in view["matches"]), f"{name}: binding IDs")
@@ -337,21 +370,24 @@ def inspect(definition, view, signatures, source, intents, totals):
             check("updates", inputs, value, update_index=index, targets=[inputs[target]], arm="contract")
         kind = "ensures" if "ensures" in definition else "allows"
         check(kind, dict(inputs, result=known["result"]), definition[kind], arm="contract")
-    scope = known.copy()
-    if contracted:
-        del scope["result"]
+    # Declarations assign IDs up front. An expression may read a let
+    # only after the producer has run in the independently checked order.
+    scope = inputs.copy() if contracted else known.copy()
     for node in definition.get("nodes", []):
         kind = "return" if node["id"] == "result" else "let"
         check(kind, scope, node["expr"], defines=known[node["id"]], deps=node["depends"])
+        if kind == "let":
+            scope[node["id"]] = known[node["id"]]
     if "split" in definition:
         check("split", inputs, split=inputs[definition["split"][0]], arm="proof")
     block(definition.get("body", []), scope)
     require(next(sites, None) is None and next(declared, None) is None, f"{name}: extra entries")
     require(len(used) == len(definition["uses"]) and used == set(definition["uses"]),
             f"{name}: actual uses {used} differ from the declaration")
+    return waves
 
 
-def audit(graph, batch, linked, individual=None):
+def audit(graph, batch, linked, individual=None, context=None):
     for version, data in ((1, batch), (2, linked)):
         require(type(data["version"]) is int and data["version"] == version
                 and isinstance(data["functions"], list), f"unexpected v{version} context format")
@@ -373,19 +409,29 @@ def audit(graph, batch, linked, individual=None):
     definitions = {f.get("fn", f.get("proc")): f for f in graph["functions"] + graph["procedures"]}
     signatures = {name: signature(f) for name, f in definitions.items()}
     totals = Counter()
+    schedules = {}
     binding_count = site_count = 0
     for plain, view in zip(batch["functions"], linked["functions"]):
         name = view["function"]
         projected = dict(view, sites=[{k: v for k, v in site.items() if k != "links"}
                                       for site in view["sites"]])
         require(same_json(plain, projected), f"{name}: --links changed the --locals context")
-        inspect(definitions[name], view, signatures, source, intents, totals)
+        waves = inspect(definitions[name], view, signatures, source, intents, totals)
+        if len(waves) > 1:
+            schedules[name] = waves
         if individual is not None:
             for flag, expected in (("--locals", plain), ("--links", view)):
                 require(same_json(expected, individual(name, flag)),
                         f"{name}: batch and individual {flag} contexts differ")
         binding_count += len(view["bindings"])
         site_count += len(view["sites"])
+    # The batch formats omit waves. Query only the largest nontrivial DAG.
+    if context is not None and schedules:
+        name = max(schedules, key=lambda n: sum(map(len, schedules[n])))
+        result = context(name)
+        require(same_json(result["definition"], definitions[name]), f"{name}: context definition")
+        require(same_json(result["waves"], schedules[name]),
+                f"{name}: expected waves {schedules[name]}, got {result['waves']}")
     print(f"Matched {len(definitions)} definitions, {binding_count} bindings, {site_count} sites, "
           f"{totals['nodes']} nodes, {totals['calls']} calls and {totals['parameters']} parameters.")
 
@@ -407,7 +453,7 @@ def main():
         return invoke("context", name, flag)
 
     audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
-          individual if cli.compare_individual else None)
+          individual if cli.compare_individual else None, context=lambda name: invoke("context", name))
 
 
 if __name__ == "__main__":

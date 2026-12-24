@@ -23,6 +23,7 @@ buffer nodeLine[16416];
 buffer nodeExpr[16416];
 buffer nodeDeps[16416];
 buffer split[513];
+buffer splitSlot[513];
 buffer cut[513];
 buffer splitLine[513];
 buffer preLine[513];
@@ -257,17 +258,15 @@ unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tokenTe
 
 // Bind values and calls without expanding a callee. Local and global
 // topological orders are independent.
-buffer mark[16416];
 buffer order[16416];
 buffer wave[16416];
-buffer ordered[513];
 buffer state[513];
 buffer visitParent[513];
 buffer schedule[513];
 buffer scheduled[1];
 buffer sawResult[1];
 
-unverified proc link() uses [argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
+unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [intentIndex,contract,f] var s = intentIndex[contract[f]];
@@ -280,8 +279,15 @@ unverified proc link() uses [argLine,nodeIdLine,linkView,nf,ns,intentName,intent
             [n,arity,f,parameter,s,nodeName] var name = n<arity[f] ? parameter[s*8+n] : nodeName[f*32+n-arity[f]];
             [n,arity,f,argLine,s,nodeIdLine] var at = n<arity[f] ? argLine[s*8+n] : nodeIdLine[f*32+n-arity[f]];
             [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,at,name] issue(at,"reserved",name); }
-            [n,arity,f] if (n<arity[f]) { [linkView,f,s,n] linkView(f,s,n); }
-            [addLocal,f,n,name,at] n = addLocal(f,n,name,at);
+            [n,arity,f] if (n<arity[f]) {
+                [s,n] var p = s*8+n;
+                [p] var d = 8192+p;
+                [extent,d] if (extent[d]) {
+                    [linkView,varLo,d,varHi,varUnit,lower,p,upper,paramUnit] linkView(varLo[d,1],varHi[d,1],varUnit[d,1],lower[p],upper[p],paramUnit[p]);
+                }
+            }
+            [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
+            [n] if (!n) { [issue,at,name] issue(at,"duplicate",name); }
         }
         [local,f,n] local[f*64+n] = "result";
         [f] f = f+1;
@@ -296,7 +302,7 @@ unverified proc link() uses [argLine,nodeIdLine,linkView,nf,ns,intentName,intent
 
 // Context -1 is ensures, 0 is requires, positive values index body nodes.
 // In a checked block, -(edge list + 1) identifies the current statement.
-unverified proc bind(e,f,ctx) uses [wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,sawResult,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
+unverified proc bind(e,f,ctx) uses [local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,sawResult,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
@@ -315,9 +321,11 @@ unverified proc bind(e,f,ctx) uses [wide,spec,bindReference,bindCall,declSlot,op
             [] return 0;
         }
         [arity,f] var n = arity[f];
-        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; [requireEdge,nodeDeps,ctx,v,at] requireEdge(nodeDeps[ctx],v,at,1,0); }
-        [slot,e,localIndex,f,n,v,at] slot[e] = localIndex(f,n,v,at);
-        [slot,e,arity,f,declSlot] if (slot[e]<arity[f] && declSlot[f*64+slot[e]]) { [issue,at,v] issue(at,"type",v); }
+        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; }
+        [slot,e,localIndex,local,f,n,v,nameSlots] slot[e] = localIndex(local[f*64,64],n,v,nameSlots[v/2]);
+        [ctx] if (ctx>0) { [requireEdge,nodeDeps,ctx,v,at,slot,e] requireEdge(nodeDeps[ctx],v,at,slot[e]+2,0); }
+        [slot,e] if (slot[e]<0) { [issue,at,v] issue(at,"unknown-value",v); }
+        [slot,e,arity,f,declSlot] if (slot[e]<arity[f] && declSlot[slot[e]]) { [issue,at,v] issue(at,"type",v); }
         [] return 0;
     }
     [] var j = 0;
@@ -335,30 +343,26 @@ unverified proc bind(e,f,ctx) uses [wide,spec,bindReference,bindCall,declSlot,op
     [prec,byte,k] var strength = prec(byte(k,0),byte(k,1));
     [logic,strength] return logic || strength==4 || strength==5;
 }
-// Finish binding each expression before descending into another node.
-// Stack depth is bounded by the sum of graph and expression depths.
-unverified proc visit(f,i) uses [edge,visit,nodeCount,wave,max,mark,issue,nodeLine,nodeName,bind,nodeExpr,exact,nodeDeps,order,ordered] {
-    [mark,i] if (mark[i]==2) { [] return 0; }
-    [mark,i] if (mark[i]) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"cycle",nodeName[i]); }
-    [mark,i] mark[i] = 1;
+// Bind once, then follow the recorded slots in declared dependency order.
+// A shared predecessor has already published its wave and order position.
+unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arity,wave,issue,nodeLine,nodeName,bind,nodeExpr,exact,nodeDeps,order,dataParent,nextWave,finishNode,error] {
+    [beginNode,wave,i] var stateId = beginNode(wave[i,1]);
+    [stateId] if (stateId>0) { [placed] return placed; }
+    [stateId] if (stateId<0) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"cycle",nodeName[i]); }
     [bind,nodeExpr,i,f] if (bind(nodeExpr[i],f,i)) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"type",nodeName[i]); }
     [exact,nodeDeps,i,nodeLine] exact(nodeDeps[i],nodeLine[i]);
     [nodeDeps,i] var d = nodeDeps[i];
+    [] var level = 1;
     [edge,d] while (edge[d]) {
-        [f] var parent = f*32;
-        [parent,f,nodeCount] while (parent<f*32+nodeCount[f]-1) {
-            [nodeName,parent,edge,d] if (nodeName[parent]==edge[d]) {
-                [visit,f,parent] visit(f,parent);
-                [wave,i,max,parent] wave[i] = max(wave[i],wave[parent]+1);
-            }
-            [parent] parent = parent+1;
+        [dataParent,f,arity,nodeCount,seen,d] var parent = dataParent(f,arity[f],nodeCount[f],seen[d]);
+        [parent,nodeName,edge,d] if (parent<0 || (parent && nodeName[parent]!=edge[d])) { [error] error("internal-edge"); }
+        [parent] if (parent) {
+            [visit,f,parent,placed] placed = visit(f,parent,placed);
+            [nextWave,level,wave,parent] level = nextWave(level,wave[parent]);
         }
         [d] d = d+1;
     }
-    [mark,i] mark[i] = 2;
-    [order,f,ordered,i] order[f*32+ordered[f]] = i;
-    [ordered,f] ordered[f] = ordered[f]+1;
-    [] return 0;
+    [finishNode,wave,i,order,f,placed,nodeCount,level] return finishNode(wave[i,1],order[f*32+placed,1],f,i,placed,nodeCount[f],level);
 }
 // Advance the caller before descending. Finishing a callee resumes at
 // its next sibling, preserving declaration order without C recursion.
@@ -382,23 +386,38 @@ unverified proc sortFn(root) uses [error,intentIndex,intentName,state,visitParen
     }
     [] return 0;
 }
-unverified proc resolve() uses [bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,sawResult,post,visit,nodeCount,mark,nodeLine,nodeName,exact,uses,sortFn] {
+unverified proc resolve() uses [splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,sawResult,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
     [link] link();
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [currentFn,f] currentFn[0] = f;
         [spec,f] var s = spec[f];
+        // Install every let before binding forward references. No prior
+        // function's array descriptor may survive a scalar parameter.
+        [] var j = 0;
+        [j,arity,f,nodeCount] while (j<arity[f]+nodeCount[f]-1) {
+            [local,f,j] var key = local[f*64+j];
+            [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
+            [j,arity,f] if (j<arity[f]) {
+                [declSlot,j,viewSlot,s,extent] declSlot[j] = viewSlot(s,j,extent[8192+s*8+j]);
+            }
+            [j] j = j+1;
+        }
+        // The proof and its dependency report refer to the same parameter.
+        [split,f] if (split[f]) {
+            [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
+        }
         [pre,s,bind,f] if (pre[s] && !bind(pre[s],f,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
         [bindUpdate,f,s] bindUpdate(f,s);
         [sawResult] sawResult[0] = 0;
         [bind,post,s,f,sawResult] if (!bind(post[s],f,-1) || !sawResult[0]) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
         [body,f] if (body[f]) {
             [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-        } else { [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1); }
+        } else { [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0); }
         [body,f,nodeCount] var i = body[f] ? nodeCount[f] : 0;
         [i,nodeCount,f] while (i<nodeCount[f]) {
             [f,i] var n = f*32+i;
-            [mark,n] if (!mark[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
+            [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
             [i] i = i+1;
         }
         [exact,uses,s,intentLine] exact(uses[s],intentLine[s]);
