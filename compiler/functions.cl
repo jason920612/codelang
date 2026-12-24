@@ -148,21 +148,21 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
         [nodeCount,f] nodeCount[f] = 1;
         [body,f,procBlock] body[f] = procBlock(0,1);
         [body,f] if (!body[f]) { [error] error("missing-return"); }
-        [] return 0;
-    }
-    [need] need("{");
-    [] var last = 0;
-    [last] while (!last) {
-        [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
-        [i] if (!i) { [error] error("limit"); }
-        [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken);
-        [take] last = take("return");
-        [last] if (last) { [nodeName,i] nodeName[i] = "result"; }
-        else { [need] need("let"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident(); [declaredUnit,i,readUnit] declaredUnit[i] = readUnit(); }
-        [nodeDeps,i,edges] nodeDeps[i] = edges();
-        [need] need("=");
-        [nodeExpr,i,expr] nodeExpr[i] = expr();
-        [need] need(";");
+    } else {
+        [need] need("{");
+        [] var last = 0;
+        [last] while (!last) {
+            [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
+            [i] if (!i) { [error] error("limit"); }
+            [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken);
+            [take] last = take("return");
+            [last] if (last) { [nodeName,i] nodeName[i] = "result"; }
+            else { [need] need("let"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident(); [declaredUnit,i,readUnit] declaredUnit[i] = readUnit(); }
+            [nodeDeps,i,edges] nodeDeps[i] = edges();
+            [need] need("=");
+            [nodeExpr,i,expr] nodeExpr[i] = expr();
+            [need] need(";");
+        }
     }
     [take] if (take("proof")) {
         [need] need("{"); [need] need("split"); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident();
@@ -203,27 +203,27 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
         [nodeCount,f] nodeCount[f] = 1;
         [body,f,graphBlock] body[f] = graphBlock(0,1);
         [body,f] if (!body[f]) { [error] error("missing-return"); }
-        [need] return need("}");
-    }
-    [form] if (form!="nodes") { [error] error("expected-field"); }
-    [need] need("[");
-    [] var more = 1;
-    [more] while (more) {
-        [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
-        [i] if (!i) { [error] error("limit"); }
-        [need] need("{"); [field] field("id"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident();
-        [need] need(",");
-        [tokenText,currentToken] if (tokenText(currentToken[0])=="unit") {
-            [nodeName,i] if (nodeName[i]=="result") { [error] error("unit-on-result"); }
-            [field] field("unit"); [declaredUnit,i,dimension] declaredUnit[i] = dimension(); [need] need(",");
+    } else {
+        [form] if (form!="nodes") { [error] error("expected-field"); }
+        [need] need("[");
+        [] var more = 1;
+        [more] while (more) {
+            [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
+            [i] if (!i) { [error] error("limit"); }
+            [need] need("{"); [field] field("id"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident();
+            [need] need(",");
+            [tokenText,currentToken] if (tokenText(currentToken[0])=="unit") {
+                [nodeName,i] if (nodeName[i]=="result") { [error] error("unit-on-result"); }
+                [field] field("unit"); [declaredUnit,i,dimension] declaredUnit[i] = dimension(); [need] need(",");
+            }
+            [field] field("depends"); [nodeDeps,i,edges] nodeDeps[i] = edges();
+            [comma] comma("expr"); [nodeExpr,i,graphExpr] nodeExpr[i] = graphExpr(1);
+            [need] need("}");
+            [take] more = take(",");
         }
-        [field] field("depends"); [nodeDeps,i,edges] nodeDeps[i] = edges();
-        [comma] comma("expr"); [nodeExpr,i,graphExpr] nodeExpr[i] = graphExpr(1);
-        [need] need("}");
-        [take] more = take(",");
+        [nodeName,f,nodeCount] if (nodeName[f*32+nodeCount[f]-1]!="result") { [error] error("missing-return"); }
+        [need] need("]");
     }
-    [nodeName,f,nodeCount] if (nodeName[f*32+nodeCount[f]-1]!="result") { [error] error("missing-return"); }
-    [need] need("]");
     [take] if (take(",")) {
         [field] field("split"); [need] need("["); [splitLine,f,row,currentToken] splitLine[f] = row(currentToken); [split,f,ident] split[f] = ident(); [need] need(",");
         [cut,f,integer] cut[f] = integer(); [need] need("]");

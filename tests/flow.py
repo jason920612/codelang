@@ -3793,6 +3793,98 @@ def check_assertions():
         invoke(clc, "emit-c", src, "store", "--strict", error=err)
 
 
+def check_procedure_splits():
+    src, graph = work / "split.cl", work / "split.json"
+    program = (root / "examples/split_index.cl").read_text(encoding="utf8")
+    suffix = "proof { split x at 2; }"
+    src.write_text(program)
+    assert b"2 symbolic paths, checked split" in invoke(clc, "check", src, "--strict")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert json.loads(graph.read_bytes())["functions"][0]["split"] == ["x", 2]
+    code = invoke(clc, "emit-c", src, "pick", "--strict")
+    for path in (src, graph):
+        sites = json.loads(invoke(clc, "context", path, "pick", "--links", "--strict"))["sites"]
+        assert [s["kind"] for s in sites] == ["ensures", "var", "return", "split"]
+        assert sites[-1]["reads"] == [2] and sites[-1]["arm"] == "proof" and not sites[-1]["writes"]
+        assert not sites[-1]["links"]["nodes"]
+        assert invoke(clc, "emit-c", path, "pick", "--strict") == code
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for x in range(5):
+        result = invoke(clc, "run", src, "pick", *map(str, range(21)), str(x), "--strict")
+        assert int(result) == x*x + (4-x)*(4-x)
+    for clause, error in [("", "index-range"), ("proof { split x at 1; }", "index-range"),
+                          ("proof { split x at 0; }", "invalid-proof x"),
+                          ("proof { split x at 5; }", "invalid-proof x"),
+                          ("proof { split values at 2; }", "invalid-proof values"),
+                          ("proof { split index at 2; }", "invalid-proof index"),
+                          (suffix + suffix, "expected")]:
+        src.write_text(program.replace(suffix, clause))
+        invoke(clc, "emit-c", src, "pick", "--strict", error=error)
+    src.write_text(program.replace("at 2;", "at 3;"))
+    assert invoke(clc, "emit-c", src, "pick", "--strict") == code
+
+    # The entire union shares a single nonempty-domain requirement.
+    # Both halves must still be proved, including the cut and endpoints.
+    base = """intent Value(x: -2..2) -> -2..2 { uses []; ensures result == x; }
+proc value implements Value {
+    [x] return x;
+    proof { split x at 0; }
+}
+"""
+    for guard in ("x < 0", "x >= 0"):
+        src.write_text(base.replace("ensures", f"requires {guard}; ensures"))
+        invoke(clc, "check", src, "--strict")
+    src.write_text(base.replace("ensures", "requires x > 2; ensures"))
+    invoke(clc, "check", src, "--strict", error="empty-domain")
+    for x in (-2, -1, 0, 1, 2):
+        src.write_text(base.replace("[x] return x;", f"[x] assert x != {x}; [x] return x;"))
+        invoke(clc, "emit-c", src, "value", "--strict", error="assertion")
+
+    # Each independent predicate doubles the paths within each half.
+    # The second check must consume the same 1024-path allowance.
+    branches = """intent Branch(a[10]:0..1, x:0..1) -> 0..1 { uses []; ensures result == x; }
+proc branch implements Branch {
+"""
+    for j in range(10):
+        branches += f"    [a] if (a[{j}] == 1) {{ [] assert 0 == 0; }}\n"
+        if j == 8:
+            src.write_text(branches + "    [x] return x; proof { split x at 1; } }")
+            assert b"1024 symbolic paths" in invoke(clc, "check", src, "--strict")
+    src.write_text(branches + "    [x] return x; }")
+    assert b"1024 symbolic paths" in invoke(clc, "check", src, "--strict")
+    src.write_text(branches + "    [x] return x; proof { split x at 1; } }")
+    invoke(clc, "emit-c", src, "branch", "--strict", error="budget paths")
+
+    # Updating the only cell is valid on either side. A wrong write on
+    # either side must fail even if the other half has already succeeded.
+    change = """intent Write(a[1]:-2..2, x:-2..2) -> -2..2 {
+    uses []; updates a[0] = x; ensures result == x;
+}
+proc write implements Write {
+    [a,x] a[0] = x;
+    [x] return x;
+    proof { split x at 0; }
+}
+"""
+    src.write_text(change)
+    invoke(clc, "check", src, "--strict")
+    for cond in ("x < 0", "x >= 0"):
+        src.write_text(change.replace("[a,x] a[0] = x;", f"[a,x] a[0] = {cond} ? x : 0;"))
+        invoke(clc, "emit-c", src, "write", "--strict", error="update-value")
+
+    lo, hi = -(1 << 63), (1 << 63) - 1
+    wide = base.replace("Value(x:", "Value<i64>(x:").replace("-2..2", f"{lo}..{hi}")
+    for point in (lo+1, hi):
+        src.write_text(wide.replace("at 0;", f"at {point};"))
+        assert b"checked split" in invoke(clc, "check", src, "--strict")
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        assert int(json.loads(graph.read_bytes())["functions"][0]["split"][1]) == point
+        invoke(clc, "check", graph, "--strict")
+    src.write_text(wide.replace("at 0;", f"at {lo};"))
+    invoke(clc, "check", src, "--strict", error="invalid-proof x")
+
+
 def check_proof_continuations():
     src, graph = work / "resume.cl", work / "resume.json"
     bare, bare_graph = work / "bare.cl", work / "bare.json"
@@ -4591,6 +4683,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_token_cursor()
     check_capacity()
     check_assertions()
+    check_procedure_splits()
     check_proof_continuations()
     check_lengths()
     check_dimensions()

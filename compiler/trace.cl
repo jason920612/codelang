@@ -309,8 +309,8 @@ unverified proc traceContract(s) uses [pre,traceExpr,traceEmit,preLine,updateLin
     [traceExpr,post,s] traceExpr(post[s],0,1,0);
     [traceEmit,multiResult,s,postLine,post] return traceEmit(multiResult[s] ? "allows" : "ensures",postLine[s],0,0,"contract",0,post[s],0);
 }
-unverified proc traceNodes(f) uses [splitSlot,issue,nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,splitLine] {
-    [] var j = 0;
+unverified proc traceNodes(f) uses [body,splitSlot,issue,nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,splitLine] {
+    [body,f,nodeCount] var j = body[f] ? nodeCount[f] : 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var d = order[f*32+j];
         [traceExpr,nodeExpr,d] traceExpr(nodeExpr[d],0,1,0);
@@ -337,7 +337,7 @@ unverified proc localGraph(f,name,links) uses [traceFilter,startTrace,traceName,
     [traceFilter,links,s] traceFilter[1] = links ? (s ? 1 : 2) : 0;
     [s] if (s) { [traceContract,s] traceContract(s); }
     [body,f] if (body[f]) { [traceBlock,f,body,arity,s] traceBlock(f,body[f],arity[f],!s,0,"body"); }
-    else { [traceNodes,f] traceNodes(f); }
+    [s] if (s) { [traceNodes,f] traceNodes(f); }
     [put] return put("]}");
 }
 unverified proc variableContext(owner,name,batch,links) uses [fnIndex,issue,put,nf,localGraph] {

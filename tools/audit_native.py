@@ -757,7 +757,7 @@ TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "take": (0, 1), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
     "primary": (1, 0), "parseExpr": (3, 2), "newFn": (1, 0), "readBuffer": (1, 0),
-    "procBlock": (2, 1), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
+    "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
     "newSpec": (1, 0), "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
     "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
@@ -1104,11 +1104,13 @@ def check_token_storage(procedures, buffers):
     reserve = ["var", "i", call("node", "f", cell("nodeCount", "f"),
                                ["slice", "nodeLine", ["*", "f", 32], 32], row)]
     reject = ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]
-    clients = {"readFn": ["!", "last"], "graphFn": "more"}
+    clients = {"readFn": ("seqForm", ["!", "last"]), "graphFn": (["==", "form", ["text", "body"]], "more")}
     require({p["proc"] for p in procedures if "node" in p["uses"]} == clients.keys(),
             "unexpected node allocator client")
-    for name, condition in clients.items():
-        loops = [s[2] for s in bodies[name] if s[:2] == ["while", condition]]
+    for name, (branch, condition) in clients.items():
+        # Both forms share the proof suffix. Only the dataflow form allocates nodes.
+        require(bodies[name][-3][:2] == ["if", branch], name + ": incorrect definition form")
+        loops = [s[2] for s in bodies[name][-3][3] if s[:2] == ["while", condition]]
         statements = list(graph_statements(next(p["body"] for p in procedures if p["proc"] == name)))
         require(len(loops) == 1 and loops[0][:2] == [reserve, reject]
                 and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "f"] ==
@@ -1337,7 +1339,7 @@ def check_write_history(procedures):
         ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
         ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "applyUpdate", "proveLoop"}),
-        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval"}),
+        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval", "checkPath"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -1923,10 +1925,9 @@ def check_replay(bodies):
     """Only a completed path can select a new prefix, including early returns."""
     from prove_runtime import require
     path = operations(bodies["checkPath"])
-    count = at("paths", "f")
     require(path[:5] == [
-        ["set", count, ["+", count, 1]],
-        ["if", [">", count, 1024], [["do", call("issue", at("fnLine", "f"),
+        ["var", "pathId", call("storeRow", cell("paths", "f"), 1024)],
+        ["if", ["!", "pathId"], [["do", call("issue", at("fnLine", "f"),
             ["text", "budget"], ["text", "paths"])]], []],
         ["do", call("resetPath", "top", "termCount", "orderCount", "choiceGroups",
                     "readCount", "regionCount", "disjointCount", "axes")],
@@ -2438,6 +2439,14 @@ def check_trace_storage(procedures, functions):
     def block(name):
         return operations(bodies[name])
 
+    require(block("localGraph")[5:] == [
+        ["if", "s", [["do", call("traceContract", "s")]], []],
+        ["if", at("body", "f"), [["do", call("traceBlock", "f", at("body", "f"), at("arity", "f"),
+                                               ["!", "s"], 0, ["text", "body"])]], []],
+        ["if", "s", [["do", call("traceNodes", "f")]], []],
+        ["return", call("put", ["text", "]}"])]]
+        and block("traceNodes")[0] == ["var", "j", ["?:", at("body", "f"), at("nodeCount", "f"), 0]],
+        "localGraph: incorrect split or body order")
     require(block("localGraph")[:5] == [
         ["do", ["call", "startTrace", cell("traceName"), "traceSite", "tracePrinted",
                 at("traceRefs"), at("traceCalls")]],
@@ -3498,11 +3507,7 @@ def check_scope_index(bodies):
             advance]], guard(split, ["set", at("splitSlot", "f"), lookup(split, arity)])),
         "resolve: stale local or view slot")
     idx = ["var", "idx", at("splitSlot", "f")]
-    cut = at("cut", "f")
-    require(sequence("verifyOne", idx, guard(["||", ["||", ["||", ["<", "idx", 0], extent("idx")],
-        ["<=", cut, at("low", "idx")]], [">", cut, at("high", "idx")]],
-        issue(at("fnLine", "f"), "invalid-proof", split))),
-        "verifyOne: incorrect split parameter")
+    require(bodies["verifyOne"][0] == proof_selection(), "verifyOne: incorrect split parameter")
     require(sequence("traceNodes", idx, miss("idx", split, at("splitLine", "f")),
                      ["do", call("traceRef", at("traceSlots", "idx"), 1)]),
             "traceNodes: incorrect split parameter")
@@ -3567,6 +3572,54 @@ def check_node_order(bodies, sequence, guard, issue):
 
 def minor(a, b, c, d):
     return call("witnessDifference", call("witnessProduct", a, b), call("witnessProduct", c, d))
+
+
+PROOF_FUNCTIONS = ("beginProof", "loadDomain", "firstBox", "secondBox", "storeRow")
+
+
+def check_partition_rules(functions):
+    """A split must cover the full integer interval, including the cut."""
+    from prove_runtime import require
+    specs = {f["fn"]: f for f in functions if f["fn"] in PROOF_FUNCTIONS}
+    require(specs.keys() == set(PROOF_FUNCTIONS), "missing proof domain rule")
+
+    def rule(name, inputs, output, value, writes, pre=None, width="i32"):
+        spec = specs[name]
+        require(spec.get("unverified") is False and spec.get("uses") == []
+                and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
+                and spec["output"] == output and spec.get("requires") == pre
+                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                name + ": incorrect proof domain contract")
+
+    steps = [0, 1000000]
+    invalid = ["||", ["<", "position", 0], [">=", "position", "params"]]
+    rule("beginProof", [["initial", steps, [1]], ["active", [0, 1], [1]], ["found", [-1, 1], [1]],
+                        ["used", steps], ["width", [0, 1]], ["requested", [0, 65535]],
+                        ["position", [-1, 63]], ["params", [0, 8]]], [-2, 7],
+         ["?:", ["==", "requested", 0], -1, ["?:", invalid, -2, "position"]],
+         [["initial", 0, "used"], ["active", 0, "width"], ["found", 0, 0]])
+    full = [str(-(1 << 63)), str((1 << 63)-1)]
+    rule("loadDomain", [[name, full, [8]] for name in ("lowCell", "highCell", "lowInput", "highInput")],
+         [0, 0], 0, [[side+"Cell", j, at(side+"Input", j)] for side in ("low", "high") for j in range(8)],
+         width="i64")
+    valid = ["&&", ["&&", ["==", "length", 0], ["<", "floor", "point"]], ["<=", "point", at("ceiling")]]
+    rule("firstBox", [["ceiling", full, [1]], ["floor", full], ["point", full], ["length", [0, 1024]]],
+         [0, 1], ["?:", valid, 1, 0],
+         ["ceiling", 0, ["?:", valid, ["-", "point", 1], at("ceiling")]], width="i64")
+    left, right = at("leftCell"), at("rightCell")
+    adjacent = ["&&", ["&&", ["<=", left, right], ["<", right, "original"]],
+                ["==", "point", ["+", right, 1]]]
+    rule("secondBox", [["leftCell", full, [1]], ["rightCell", full, [1]], ["point", full], ["original", full]],
+         [0, 0], 0, [["leftCell", 0, "point"], ["rightCell", 0, "original"]], adjacent, "i64")
+    prior = at("cursorCell")
+    rule("storeRow", [["cursorCell", [0, 32767], [1]], ["rowLimit", [1, 32767]]], [0, 32767],
+         ["?:", [">=", prior, "rowLimit"], 0, ["+", prior, 1]],
+         ["cursorCell", 0, ["?:", ["<", prior, "rowLimit"], ["+", prior, 1], prior]])
+
+
+def proof_selection():
+    return ["var", "idx", call("beginProof", "proofStart", "activeWidth", "witness", at("steps"),
+                               at("wide", "s"), at("split", "f"), at("splitSlot", "f"), at("arity", "f"))]
 
 
 def check_entry_witness(procedures):
@@ -3763,19 +3816,24 @@ def check_entry_witness(procedures):
             ["set", at("top"), "scratchStart"]], []]], "checkPath: incorrect witness status")
     verify = bodies["verifyOne"]
     reason = ["?:", witness, ["text", "domain-unproved"], ["text", "empty-domain"]]
-    start = at("proofStart")
-    require(verify[0] == ["set", start, at("steps")] and
-            [s[2] for s in graph_statements(raw["verifyOne"]) if s[1] == "set" and s[2] == start] == [start],
-            "verifyOne: missing or repeated proof start")
-    require(verify[1:3] == [["set", at("activeWidth"), at("wide", "s")], ["set", witness, 0]]
-            and verify[-3:] == [["do", call("checkBox", "f")],
-                                ["if", pending, [["do", call("issue", at("intentLine", "s"), reason,
-                                                            at("intentName", "s"))]], []],
-                                ["return", 0]]
-            and returns("verifyOne") == [0], "verifyOne: missing witness requirement")
-    for name in ("checkPath", "verifyOne"):
-        writes = [s[2] for s in graph_statements(raw[name]) if s[1] == "set" and s[2] == witness]
-        require(writes == [witness], name + ": extra witness write")
+    # Only the chosen parameter may change between the two checks.
+    # The witness belongs to the union, while the path budget is shared.
+    invalid = [["do", call("issue", at("fnLine", "f"), ["text", "invalid-proof"], at("split", "f"))]]
+    start = ["*", "s", 8]
+    cut = at("cut", "f")
+    run = ["do", call("checkBox", "f")]
+    require(verify == [
+        proof_selection(), ["if", ["==", "idx", -2], invalid, []],
+        ["do", call("loadDomain", "low", "high", ["slice", "lower", start, 8], ["slice", "upper", start, 8])],
+        ["if", [">=", "idx", 0], [
+            ["var", "p", ["+", start, "idx"]],
+            ["var", "valid", call("firstBox", cell("high", "idx"), at("low", "idx"), cut, at("extent", ["+", 8192, "p"]))],
+            ["if", ["!", "valid"], invalid, []], run,
+            ["do", call("secondBox", cell("low", "idx"), cell("high", "idx"), cut, at("upper", "p"))]], []],
+        run, ["if", pending, [["do", call("issue", at("intentLine", "s"), reason, at("intentName", "s"))]], []],
+        ["return", 0]], "verifyOne: incorrect proof domain or entry witness")
+    writes = [s[2] for s in graph_statements(raw["checkPath"]) if s[1] == "set" and s[2] == witness]
+    require(writes == [witness], "checkPath: extra witness write")
 
 
 def check_equation_projection(procedures):
@@ -3919,6 +3977,7 @@ def audit_compiler(clc):
         check_value_arguments(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)
+        check_partition_rules(parsed["functions"])
         check_entry_witness(procedures)
         check_equation_projection(procedures)
         check_write_history(procedures)

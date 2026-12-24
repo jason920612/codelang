@@ -37,7 +37,9 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     [need] need("{");
     [] var start = 0;
     [] var tail = 0;
-    [take] while (!take("}")) {
+    // At the outer checked block the reader owns the optional proof
+    // and closing brace. Every ordinary statement starts with its edges.
+    [safe,depth,peek,currentToken,take] while (safe && !depth ? peek(currentToken,"$string")=="[" : !take("}")) {
         [nextIndex,stTop] var i = nextIndex(stTop[0],8192);
         [i] if (!i) { [error] error("limit"); }
         [stTop,i] stTop[0] = i;

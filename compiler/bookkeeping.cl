@@ -275,3 +275,105 @@ proc peek implements Peek {
     [tokenKind,current] if (tokenKind(current[0]) == 3) { [marker] return marker; }
     [tokenText,current] return tokenText(current[0]);
 }
+
+// Select only an input slot of this implementation. A missing request
+// returns -1, an unresolved or out-of-scope parameter returns -2.
+intent BeginProof(initial[1]: 0..1000000, active[1]: 0..1, found[1]: -1..1,
+                  used: 0..1000000, width: 0..1, requested: 0..65535,
+                  position: -1..63, params: 0..8) -> -2..7 {
+    uses [];
+    updates initial[0] = used;
+    updates active[0] = width;
+    updates found[0] = 0;
+    ensures result == (requested == 0 ? -1 :
+        position < 0 || position >= params ? -2 : position);
+}
+proc beginProof implements BeginProof {
+    [initial,used] initial[0] = used;
+    [active,width] active[0] = width;
+    [found] found[0] = 0;
+    [requested] if (requested == 0) { [] return -1; }
+    [position,params] if (position >= params) { [] return -2; }
+    [position] return position < 0 ? -2 : position;
+}
+
+// Copy the entire parameter frame, including unused slots. No earlier
+// split can narrow the starting interval of a different function.
+intent LoadDomain<i64>(lowCell[8]: -9223372036854775808..9223372036854775807,
+                       highCell[8]: -9223372036854775808..9223372036854775807,
+                       lowInput[8]: -9223372036854775808..9223372036854775807,
+                       highInput[8]: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    updates lowCell[0] = lowInput[0];
+    updates lowCell[1] = lowInput[1];
+    updates lowCell[2] = lowInput[2];
+    updates lowCell[3] = lowInput[3];
+    updates lowCell[4] = lowInput[4];
+    updates lowCell[5] = lowInput[5];
+    updates lowCell[6] = lowInput[6];
+    updates lowCell[7] = lowInput[7];
+    updates highCell[0] = highInput[0];
+    updates highCell[1] = highInput[1];
+    updates highCell[2] = highInput[2];
+    updates highCell[3] = highInput[3];
+    updates highCell[4] = highInput[4];
+    updates highCell[5] = highInput[5];
+    updates highCell[6] = highInput[6];
+    updates highCell[7] = highInput[7];
+    ensures result == 0;
+}
+proc loadDomain implements LoadDomain {
+    [lowCell,lowInput] lowCell[0] = lowInput[0];
+    [lowCell,lowInput] lowCell[1] = lowInput[1];
+    [lowCell,lowInput] lowCell[2] = lowInput[2];
+    [lowCell,lowInput] lowCell[3] = lowInput[3];
+    [lowCell,lowInput] lowCell[4] = lowInput[4];
+    [lowCell,lowInput] lowCell[5] = lowInput[5];
+    [lowCell,lowInput] lowCell[6] = lowInput[6];
+    [lowCell,lowInput] lowCell[7] = lowInput[7];
+    [highCell,highInput] highCell[0] = highInput[0];
+    [highCell,highInput] highCell[1] = highInput[1];
+    [highCell,highInput] highCell[2] = highInput[2];
+    [highCell,highInput] highCell[3] = highInput[3];
+    [highCell,highInput] highCell[4] = highInput[4];
+    [highCell,highInput] highCell[5] = highInput[5];
+    [highCell,highInput] highCell[6] = highInput[6];
+    [highCell,highInput] highCell[7] = highInput[7];
+    [] return 0;
+}
+
+// Only scalars with two nonempty integer intervals may be split.
+// Rejection preserves the upper bound even for an i64 minimum cut.
+intent FirstBox<i64>(ceiling[1]: -9223372036854775808..9223372036854775807,
+                     floor: -9223372036854775808..9223372036854775807,
+                     point: -9223372036854775808..9223372036854775807,
+                     length: 0..1024) -> 0..1 {
+    uses [];
+    updates ceiling[0] = length == 0 && floor < point && point <= ceiling[0] ?
+        point - 1 : ceiling[0];
+    ensures result == (length == 0 && floor < point && point <= ceiling[0] ? 1 : 0);
+}
+proc firstBox implements FirstBox {
+    [length,point,floor,ceiling] var valid = length == 0 && point > floor && point <= ceiling[0] ? 1 : 0;
+    [ceiling,point,valid] ceiling[0] = valid == 1 ? point - 1 : ceiling[0];
+    [valid] return valid;
+}
+
+// The second interval starts exactly one integer after the last input
+// of the first. Its other end is the original declared upper bound.
+intent SecondBox<i64>(leftCell[1]: -9223372036854775808..9223372036854775807,
+                      rightCell[1]: -9223372036854775808..9223372036854775807,
+                      point: -9223372036854775808..9223372036854775807,
+                      original: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    requires leftCell[0] <= rightCell[0] && rightCell[0] < original &&
+        point == rightCell[0] + 1;
+    updates leftCell[0] = point;
+    updates rightCell[0] = original;
+    ensures result == 0;
+}
+proc secondBox implements SecondBox {
+    [leftCell,rightCell] leftCell[0] = rightCell[0] + 1;
+    [rightCell,original] rightCell[0] = original;
+    [] return 0;
+}

@@ -225,6 +225,16 @@ fn second implements Second { return [x] = x; }
     flow = (ROOT / "examples/count.cl").read_text(encoding="utf-8")
     emit(flow, ["countTo", "store"], ["countTo", "store"], "store")
     emit(flow, [], [], "store")
+    # A split changes the proof, never the procedure's code or contract.
+    partition = flow.replace("[i] return i;", "[i] return i; proof { split n at 500000000; }")
+    emit(partition, ["countTo"], [], "store")
+    assert "cache=unchanged" in emit(partition, [], [], "store")
+    emit(partition.replace("at 500000000", "at 1"), ["countTo"], [], "store")
+    before = cache.read_bytes()
+    source.write_text(partition.replace("at 500000000", "at 0"))
+    out, log = execute(CLC, "emit-c", source, "store", "--incremental", cache, ok=False)
+    assert not out and "invalid-proof n" in log and cache.read_bytes() == before
+    emit(flow, ["countTo"], [], "store")
     stronger = flow.replace("i <= n;", "i <= n && i >= 0;")
     emit(stronger, ["countTo"], [], "store")
     emit(stronger.replace("[i] return i;", "[i,n] assert i == n; [i] return i;"),

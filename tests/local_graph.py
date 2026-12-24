@@ -177,7 +177,11 @@ def anchors(definition, source):
     else:
         # Only a statement or a loop proof starts a dependency list.
         # Array subscripts and type declarations never start a statement.
+        split = None
         for i in range(start, len(body)-1):
+            if body[i-1:i+1] == ["{", "split"] and i >= 2 and body[i-2] == "proof":
+                require(contracted and split is None, f"{name}: unexpected procedure split")
+                split = lines[i+1]
             if body[i] != "[":
                 continue
             proof = body[i-1] in ("invariant", "decreases") and body[i-2] in (")", ";")
@@ -187,6 +191,9 @@ def anchors(definition, source):
             sites.append((lines[i-1 if proof else i], deps))
             if body[first] == "var":
                 bindings.append((body[first+1], "local", lines[first+1]))
+        require((split is not None) == ("split" in definition), f"{name}: procedure split declaration")
+        if split is not None:
+            sites.append((split, []))
     return bindings, sites, waves
 
 
@@ -378,9 +385,9 @@ def inspect(definition, view, signatures, source, intents, totals):
         check(kind, scope, node["expr"], defines=known[node["id"]], deps=node["depends"])
         if kind == "let":
             scope[node["id"]] = known[node["id"]]
+    block(definition.get("body", []), scope)
     if "split" in definition:
         check("split", inputs, split=inputs[definition["split"][0]], arm="proof")
-    block(definition.get("body", []), scope)
     require(next(sites, None) is None and next(declared, None) is None, f"{name}: extra entries")
     require(len(used) == len(definition["uses"]) and used == set(definition["uses"]),
             f"{name}: actual uses {used} differ from the declaration")

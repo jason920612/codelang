@@ -135,8 +135,11 @@ unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,n
         }
         [json,executable,statementAfter,after,i] i = json==2 ? executable(after[i],statementAfter[after[i]]) : after[i];
     }
-    [json] if (!json) { [indent,d] indent(d); }
-    [put,json] return put(json ? "]" : "}");
+    // Outer source blocks are closed by their owner after any proof.
+    [json] if (json) { [put] return put("]"); }
+    [d] if (!d) { [] return 0; }
+    [indent,d] indent(d);
+    [put] return put("}");
 }
 unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,uses,showBlock,body] {
     [json] if (json) {
@@ -153,7 +156,7 @@ unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,us
     [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
     [put,json] put(json ? ",\"body\":" : " ");
     [showBlock,body,f,json] showBlock(body[f],json,0);
-    [put,json] put(json ? "}" : "\n");
+    [put,json] put(json ? "}" : "}\n");
     [] return 0;
 }
 unverified proc reportProcs(command) uses [report,put,num,nf,pureCount,nb,showGraph,schedule,spec,quote,bufName,size,showProc] {

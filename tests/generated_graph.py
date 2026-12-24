@@ -13,7 +13,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_cursor_contracts, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
-                          check_propagation, check_step_meter, check_term_evidence,
+                          check_partition_rules, check_propagation, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1675,6 +1675,11 @@ def check_symbol_writes(procedures, specs, buffers):
     cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
+    domain_writers = {("verifyOne", "beginProof"): {"proofStart", "activeWidth", "witness"},
+                      ("verifyOne", "loadDomain"): {"low", "high"}, ("verifyOne", "firstBox"): {"high"},
+                      ("verifyOne", "secondBox"): {"low", "high"}, ("checkPath", None): {"witness"},
+                      ("checkPath", "storeRow"): {"paths"}, ("reuseProof", "restoreProof"): {
+                          "paths", "steps", "proofHits", "interfaceMatch"}}
     call_writers = {("traceExpr", "traceCall"): {"traceBits", "traceCalls"}}
     clears = {"traceBits", "traceCalls"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
@@ -1735,17 +1740,14 @@ def check_symbol_writes(procedures, specs, buffers):
                 require((caller, callee) in replay_writers and writes == expected,
                         f"{caller}: wrong replay write targets")
                 replay_writers.remove((caller, callee))
-        if "proofStart" in writes:
-            require(caller == "verifyOne" and callee is None and
-                    stmt[1:] == ["set", ["at", "proofStart", 0], ["at", "steps", 0]],
-                    f"{caller}: unexpected proof start writer")
+        if writes & {"proofStart", "low", "high", "witness", "paths"}:
+            require(domain_writers.pop((caller, callee), None) == writes, f"{caller}: unexpected proof domain write")
         if "steps" in writes:
             require(callee == "chargeSteps" or (caller, callee) == ("reuseProof", "restoreProof") or
                     (caller == "runPure" and stmt[1:] == ["set", ["at", "steps", 0], 0]),
                     f"{caller}: unchecked step counter write")
-        if "witness" in writes:
-            require(caller in ("checkPath", "verifyOne") and callee is None and stmt[2] == ["at", "witness", 0],
-                    f"{caller}: unexpected witness writer")
+        if "activeWidth" in writes and caller != "verifyOne":
+            require(caller == "symbolicCall" and callee is None, f"{caller}: unexpected arithmetic width write")
         # check_edge_index checks the complete bodies of both writers.
         if writes & edge_tables.keys():
             require(caller in ("has", "edges"), f"{caller}: unexpected dependency index writer")
@@ -1756,6 +1758,7 @@ def check_symbol_writes(procedures, specs, buffers):
             sites[caller] = stmt
     require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
+    require(not domain_writers, "missing proof domain write")
     require(not call_writers and not clears, "missing call list publication or cleanup")
     require(not node_writers, "missing node allocation")
     require(not effect_writers, "missing effect update")
@@ -1851,6 +1854,7 @@ def check(source, graph, effects):
     check_term_evidence(graph["procedures"])
     check_product_evidence(graph["procedures"], graph["functions"])
     check_edge_index(graph["procedures"])
+    check_partition_rules(graph["functions"])
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
     check_equation_projection(graph["procedures"])
@@ -2164,6 +2168,11 @@ def check(source, graph, effects):
             ("checkPath", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["at", "steps", 0], 0),
+            ("verifyOne", ["slice", "lower", ["*", "s", 8], 8], ["slice", "upper", ["*", "s", 8], 8]),
+            ("verifyOne", [">=", "idx", 0], [">", "idx", 0]),
+            ("verifyOne", ["at", "extent", ["+", 8192, "p"]], 0),
+            ("verifyOne", ["at", "upper", "p"], ["at", "high", "idx"]),
+            ("verifyOne", ["slice", "low", "idx", 1], ["slice", "high", "idx", 1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_entry_witness(changed), name + ": unconfirmed entry witness")
@@ -2364,6 +2373,10 @@ def check(source, graph, effects):
         writable = [dict(f, updates=["operands", "position", "parentId"]) if f["fn"] == "traceOperand" else f
                     for f in graph["functions"]]
         rejects(lambda: check_trace_storage(graph["procedures"], writable), "writable expression view")
+        for name, field in (("beginProof", "ensures"), ("loadDomain", "updates"), ("firstBox", "ensures"),
+                            ("secondBox", "requires"), ("storeRow", "updates")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_partition_rules(changed), name + ": missing proof domain rule")
         for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures"),
                             ("traceCall", "arithmetic"), ("callMask", "arithmetic")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2381,6 +2394,8 @@ def check(source, graph, effects):
                 body[-6][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")
         for name, needle, replacement in [
+            ("checkPath", ["call", "storeRow", ["slice", "paths", "f", 1], 1024],
+             ["call", "storeRow", ["slice", "paths", "f", 1], 2048]),
             ("checkBox", ["at", "facts", 2], ["at", "facts", 1]),
             ("checkBox", ["slice", "direction", "pivot", 1], ["slice", "direction", 0, 1]),
             ("checkBox", ["at", "choiceKind", "pivot"], ["at", "choiceKind", 0]),

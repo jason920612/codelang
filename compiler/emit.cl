@@ -107,20 +107,20 @@ unverified proc showGraph(f,s) uses [declaredUnit,body,showBlock,showContract,pu
     [showContract,f,s] showContract(f,s,1);
     [body,f] if (body[f]) {
         [put] put(",\"body\":"); [showBlock,body,f] showBlock(body[f],1,0);
-        [put] return put("}");
+    } else {
+        [put] put(",\"nodes\":[");
+        [] var j = 0;
+        [j,nodeCount,f] while (j<nodeCount[f]) {
+            [order,f,j] var n = order[f*32+j];
+            [j] if (j) { [put] put(","); }
+            [put] put("{\"id\":"); [quote,nodeName,n] quote(nodeName[n]);
+            [declaredUnit,n] if (declaredUnit[n]) { [put] put(",\"unit\":"); [quote,declaredUnit,n] quote(declaredUnit[n]); }
+            [put] put(",\"depends\":"); [showEdges,nodeDeps,n] showEdges(nodeDeps[n],1);
+            [put] put(",\"expr\":"); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],1); [put] put("}");
+            [j] j = j+1;
+        }
+        [put] put("]");
     }
-    [put] put(",\"nodes\":[");
-    [] var j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var n = order[f*32+j];
-        [j] if (j) { [put] put(","); }
-        [put] put("{\"id\":"); [quote,nodeName,n] quote(nodeName[n]);
-        [declaredUnit,n] if (declaredUnit[n]) { [put] put(",\"unit\":"); [quote,declaredUnit,n] quote(declaredUnit[n]); }
-        [put] put(",\"depends\":"); [showEdges,nodeDeps,n] showEdges(nodeDeps[n],1);
-        [put] put(",\"expr\":"); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],1); [put] put("}");
-        [j] j = j+1;
-    }
-    [put] put("]");
     [split,f] if (split[f]) { [put] put(",\"split\":["); [quote,split,f] quote(split[f]); [put] put(","); [showNumber,cut,f] showNumber(cut[f],1); [put] put("]"); }
     [put] return put("}");
 }
@@ -144,16 +144,16 @@ unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,p
     [body,f] if (body[f]) {
         [put] put("proc "); [put,fnName,f] put(fnName[f]); [put] put(" implements "); [put,intentName,s] put(intentName[s]); [put] put(" ");
         [showBlock,body,f] showBlock(body[f],0,0);
-        [put] return put("\n\n");
-    }
-    [put] put("fn "); [put,fnName,f] put(fnName[f]); [put] put(" implements "); [put,intentName,s] put(intentName[s]); [put] put(" {\n");
-    [] j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var n = order[f*32+j];
-        [j,nodeCount,f] if (j+1==nodeCount[f]) { [put] put("    return "); }
-        else { [put] put("    let "); [put,nodeName,n] put(nodeName[n]); [showUnit,declaredUnit,n] showUnit(declaredUnit[n],0); [put] put(" "); }
-        [showEdges,nodeDeps,n] showEdges(nodeDeps[n],0); [put] put(" = "); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],0); [put] put(";\n");
-        [j] j = j+1;
+    } else {
+        [put] put("fn "); [put,fnName,f] put(fnName[f]); [put] put(" implements "); [put,intentName,s] put(intentName[s]); [put] put(" {\n");
+        [] j = 0;
+        [j,nodeCount,f] while (j<nodeCount[f]) {
+            [order,f,j] var n = order[f*32+j];
+            [j,nodeCount,f] if (j+1==nodeCount[f]) { [put] put("    return "); }
+            else { [put] put("    let "); [put,nodeName,n] put(nodeName[n]); [showUnit,declaredUnit,n] showUnit(declaredUnit[n],0); [put] put(" "); }
+            [showEdges,nodeDeps,n] showEdges(nodeDeps[n],0); [put] put(" = "); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],0); [put] put(";\n");
+            [j] j = j+1;
+        }
     }
     [split,f] if (split[f]) { [put] put("    proof { split "); [put,split,f] put(split[f]); [put] put(" at "); [num,cut,f] num(cut[f]); [put] put("; }\n"); }
     [put] return put("}\n\n");
