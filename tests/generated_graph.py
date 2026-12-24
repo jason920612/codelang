@@ -2338,10 +2338,13 @@ def check(source, graph, effects):
              ["call", "traceExpr", "a", "raw", 1, "pass"]),
             ("traceExpr", ["at", "traceGlobal", "g"], ["at", "traceGlobal", "e"]),
             ("traceExpr", ["==", "inputMode", 3], ["==", "inputMode", 1]),
-            ("traceExpr", ["slice", "traceBits", ["/", "key", 8], 1], ["slice", "traceBits", ["/", "key", 16], 1]),
-            ("traceExpr", ["call", "callMask", ["%", "key", 8]], ["call", "callMask", ["%", "key", 7]]),
+            ("traceExpr", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
+             ["slice", "traceBits", ["/", "key", 32], 1]),
+            ("traceExpr", ["call", "callMask", ["%", ["-", "key", 1], 32]],
+             ["call", "callMask", ["%", ["-", "key", 1], 31]]),
             ("traceExpr", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
-            ("traceEmit", ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 8]], ["at", "traceBits", "j"]),
+            ("traceEmit", ["at", "traceBits", ["/", ["-", ["at", "traceCalls", "j"], 1], 32]],
+             ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 32]]),
             ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
              ["call", "traceExpr", "dest", "raw", 1, 1]),
             ("traceBlock", ["?:", "subject", 0, ["at", "rhs", "i"]], ["at", "rhs", "i"]),
@@ -2361,7 +2364,8 @@ def check(source, graph, effects):
         writable = [dict(f, updates=["operands", "position", "parentId"]) if f["fn"] == "traceOperand" else f
                     for f in graph["functions"]]
         rejects(lambda: check_trace_storage(graph["procedures"], writable), "writable expression view")
-        for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures")):
+        for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures"),
+                            ("traceCall", "arithmetic"), ("callMask", "arithmetic")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
         for name in ("localGraph", "traceDeclare", "traceRef", "traceEmit"):

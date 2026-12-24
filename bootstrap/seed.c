@@ -243,7 +243,7 @@ static V b_traceFilter[2];
 static V b_traceRefs[578];
 static V b_traceMode[8713];
 static V b_traceCalls[1057];
-static V b_traceBits[8192];
+static V b_traceBits[2048];
 static V b_traceSite[1];
 static V b_tracePrinted[1];
 static V b_projectPolicy[3];
@@ -3417,11 +3417,11 @@ if(v4<1LL||v4>1056LL) cl_stop("argument-range");
 if(!(((v3 == (v0[(0LL)] + (1LL))) && (v3 <= v4)))) cl_stop("precondition");
 return f_appendTrace(v0,v1,v2,v3,v4);}
 static long long f_callMask(long long v0) {
-    long long v1 = ((v0 == (0LL)) ? (1LL) : ((v0 == (1LL)) ? (2LL) : ((v0 == (2LL)) ? (4LL) : ((v0 == (3LL)) ? (8LL) : ((v0 == (4LL)) ? (16LL) : ((v0 == (5LL)) ? (32LL) : ((v0 == (6LL)) ? (64LL) : (128LL))))))));
+    long long v1 = ((((((1LL) + (v0 % (2LL))) * ((1LL) + ((3LL) * ((v0 / (2LL)) % (2LL))))) * ((1LL) + ((15LL) * ((v0 / (4LL)) % (2LL))))) * ((1LL) + ((255LL) * ((v0 / (8LL)) % (2LL))))) * ((1LL) + ((65535LL) * ((v0 / (16LL)) % (2LL)))));
     return v1;
 }
 static V z_callMask(V v0){
-if(v0<0LL||v0>7LL) cl_stop("argument-range");
+if(v0<0LL||v0>31LL) cl_stop("argument-range");
 return f_callMask(v0);}
 static long long f_traceCall(long long v0[1], long long v1, long long v2[1], long long v3[1], long long v4, long long v5) {
 long long v6=((v0[(0LL)] / v1) % (2LL));
@@ -3431,13 +3431,13 @@ v2[(0LL)]=((v6 == (0LL)) ? v5 : v2[(0LL)]);
 return v6;
 }
 static V z_traceCall(V v0[1],V v1,V v2[1],V v3[1],V v4,V v5){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>255LL) cl_stop("argument-range");
-if(v1<1LL||v1>128LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>4294967295LL) cl_stop("argument-range");
+if(v1<1LL||v1>2147483648LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>1056LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>65535LL) cl_stop("argument-range");
 if(v4<1LL||v4>65535LL) cl_stop("argument-range");
 if(v5<1LL||v5>1056LL) cl_stop("argument-range");
-if(!((((v5 == (v2[(0LL)] + (1LL))) && (v1 == (((v4 % (8LL)) == (0LL)) ? (1LL) : (((v4 % (8LL)) == (1LL)) ? (2LL) : (((v4 % (8LL)) == (2LL)) ? (4LL) : (((v4 % (8LL)) == (3LL)) ? (8LL) : (((v4 % (8LL)) == (4LL)) ? (16LL) : (((v4 % (8LL)) == (5LL)) ? (32LL) : (((v4 % (8LL)) == (6LL)) ? (64LL) : (128LL)))))))))) && ((((v0[(0LL)] / v1) % (2LL)) == (1LL)) || (v0[(0LL)] <= ((255LL) - v1)))))) cl_stop("precondition");
+if(!((((v5 == (v2[(0LL)] + (1LL))) && (v1 == ((((((1LL) + ((v4 - (1LL)) % (2LL))) * ((1LL) + ((3LL) * (((v4 - (1LL)) / (2LL)) % (2LL))))) * ((1LL) + ((15LL) * (((v4 - (1LL)) / (4LL)) % (2LL))))) * ((1LL) + ((255LL) * (((v4 - (1LL)) / (8LL)) % (2LL))))) * ((1LL) + ((65535LL) * (((v4 - (1LL)) / (16LL)) % (2LL))))))) && ((((v0[(0LL)] / v1) % (2LL)) == (1LL)) || (v0[(0LL)] <= ((4294967295LL) - v1)))))) cl_stop("precondition");
 return f_traceCall(v0,v1,v2,v3,v4,v5);}
 static long long f_traceSiteId(long long v0[1], long long v1) {
 v0[(0LL)]=(v0[(0LL)] + (1LL));
@@ -11853,7 +11853,7 @@ V v_rowId=(t[0]=AT(b_traceCalls,(0LL)),t[1]=(1057LL),z_nextIndex(t[0],t[1]));
 if((!v_rowId)){
 (t[0]=(1LL),t[1]=cl_literal(&l[4],"limit"),t[2]=cl_literal(&l[5],"callees"),z_issue(t[0],t[1],t[2]));
 }
-(t[0]=cl_index((t[0]=v_key,t[1]=(8LL),cl_div(t[0],t[1])),sizeof(b_traceBits)/sizeof(b_traceBits[0])-1+1),t[1]=(t[1]=(t[1]=v_key,t[2]=(8LL),cl_mod(t[1],t[2])),z_callMask(t[1])),t[2]=cl_index((0LL),sizeof(b_traceCalls)/sizeof(b_traceCalls[0])-1+1),t[3]=cl_index(v_rowId,sizeof(b_traceCalls)/sizeof(b_traceCalls[0])-1+1),t[4]=v_key,t[5]=v_rowId,((t[2]+1<=t[3]||t[3]+1<=t[2])?0:cl_stop("update-alias")),z_traceCall(b_traceBits+t[0],t[1],b_traceCalls+t[2],b_traceCalls+t[3],t[4],t[5]));
+(t[0]=cl_index((t[0]=(t[0]=v_key,t[1]=(1LL),cl_sub(t[0],t[1])),t[1]=(32LL),cl_div(t[0],t[1])),sizeof(b_traceBits)/sizeof(b_traceBits[0])-1+1),t[1]=(t[1]=(t[1]=(t[1]=v_key,t[2]=(1LL),cl_sub(t[1],t[2])),t[2]=(32LL),cl_mod(t[1],t[2])),z_callMask(t[1])),t[2]=cl_index((0LL),sizeof(b_traceCalls)/sizeof(b_traceCalls[0])-1+1),t[3]=cl_index(v_rowId,sizeof(b_traceCalls)/sizeof(b_traceCalls[0])-1+1),t[4]=v_key,t[5]=v_rowId,((t[2]+1<=t[3]||t[3]+1<=t[2])?0:cl_stop("update-alias")),z_traceCall(b_traceBits+t[0],t[1],b_traceCalls+t[2],b_traceCalls+t[3],t[4],t[5]));
 }
 if((v_g&&(t[0]=v_g,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1]))){
 v_calleeSpec=AT(b_spec,v_g);
@@ -12034,7 +12034,7 @@ t[0]=CL_INDEX(b_traceRefs,(0LL));
 b_traceRefs[t[0]]=(0LL);
 v_j=AT(b_traceCalls,(0LL));
 while(v_j){
-t[0]=CL_INDEX(b_traceBits,(t[0]=AT(b_traceCalls,v_j),t[1]=(8LL),cl_div(t[0],t[1])));
+t[0]=CL_INDEX(b_traceBits,(t[0]=(t[0]=AT(b_traceCalls,v_j),t[1]=(1LL),cl_sub(t[0],t[1])),t[1]=(32LL),cl_div(t[0],t[1])));
 b_traceBits[t[0]]=(0LL);
 v_j=(t[0]=v_j,t[1]=(1LL),cl_sub(t[0],t[1]));
 }

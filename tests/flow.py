@@ -3607,10 +3607,10 @@ proc f1023 implements I1023 {
     site = json.loads(invoke(clc, "context", src, "p1023", "--links"))["sites"][0]
     assert site["calls"] == names
 
-    # Adjacent names share a byte. A repeated call stays in the operand
+    # Adjacent names share a row. A repeated call stays in the operand
     # graph but never displaces the first occurrence in the site summary.
     # A filtered-out site must clear all flags before the next site.
-    callees = [f"callee{i}" for i in range(24)] + ["nargs"]
+    callees = [f"callee{i}" for i in range(64)] + ["nargs"]
     order = callees[::-1] + callees + callees[::-1]
     def tree(items):
         if len(items) == 1:
@@ -3630,14 +3630,19 @@ proc f1023 implements I1023 {
     assert all_sites[0]["calls"] == callees and chosen[0]["calls"] == callees[::-1]
     assert [n["callee"] for n in chosen[0]["links"]["nodes"] if n["op"] == "call"] == order
 
-    # Highest name, highest bit, last candidate. A duplicate preserves
-    # both the next row and the count even when the slot is nonempty.
-    def mark(flags, mask):
-        return invoke(clc, "run", root / "compiler/core.cl", "traceCall", str(flags), str(mask),
-                      "1055", "91", "65535", "1056", "--strict").split()
-    assert mark(127, 128) == [b"0", b"255", b"1056", b"65535"]
-    assert mark(255, 128) == [b"1", b"255", b"1055", b"91"]
-    invoke(clc, "run", root / "compiler/core.cl", "traceCall", "0", "64", "0", "0", "65535", "1",
+    # The first 32 names fill a row. The last row lacks its high bit.
+    # A duplicate preserves the next slot and the count even at capacity.
+    def mark(key, flags, mask):
+        out = invoke(clc, "run", root / "compiler/core.cl", "traceCall", str(flags), str(mask),
+                     "1055", "91", str(key), "1056", "--strict")
+        return list(map(int, out.split()))
+
+    full = (1 << 32) - 1
+    for key in (1, 32, 33, 65504, 65535):
+        mask = 1 << ((key - 1) % 32)
+        assert mark(key, full - mask, mask) == [0, full, 1056, key]
+        assert mark(key, full, mask) == [1, full, 1055, 91]
+    invoke(clc, "run", root / "compiler/core.cl", "traceCall", "0", "2147483648", "0", "0", "65535", "1",
            "--strict", error="precondition")
 
     # Function 1024 writes buffer 512 and reads all buffers at one site.

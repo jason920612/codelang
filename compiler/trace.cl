@@ -99,8 +99,8 @@ buffer traceRefs[578];
 buffer traceMode[8713];
 buffer traceCalls[1057];
 // One bit per possible name. The ordered call list also tells us exactly
-// which bytes to clear once the site has been consumed, even if filtered.
-buffer traceBits[8192];
+// which rows to clear once the site has been consumed, even if filtered.
+buffer traceBits[2048];
 buffer traceSite[1];
 buffer tracePrinted[1];
 
@@ -135,7 +135,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,
             [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],1057);
             [rowId] if (!rowId) { [issue] issue(1,"limit","callees"); }
             [traceCall,traceBits,key,callMask,traceCalls,rowId] traceCall(
-                traceBits[key/8,1],callMask(key%8),traceCalls[0,1],traceCalls[rowId,1],key,rowId);
+                traceBits[(key-1)/32,1],callMask((key-1)%32),traceCalls[0,1],traceCalls[rowId,1],key,rowId);
         }
         [g,pureCount] if (g && g<=pureCount[0]) { [spec,g] calleeSpec = spec[g]; }
     }
@@ -254,7 +254,7 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
     [traceRefs] traceRefs[0] = 0;
     [traceCalls] j = traceCalls[0];
     [j] while (j) {
-        [traceBits,traceCalls,j] traceBits[traceCalls[j]/8] = 0;
+        [traceBits,traceCalls,j] traceBits[(traceCalls[j]-1)/32] = 0;
         [j] j = j-1;
     }
     [traceCalls] traceCalls[0] = 0;

@@ -327,7 +327,7 @@ def check_definition_storage(buffers):
         frames * 1024: "flowMemory",
         1024: "entryMemory",
         rows + 32: "traceCalls",
-        8192: "traceBits",
+        (65535 + 31) // 32: "traceBits",
     }
     for size, names in layout.items():
         for name in names.split():
@@ -2380,39 +2380,47 @@ def check_contract_import(procedures):
 
 
 def check_trace_membership(functions):
-    """The low three bits select one place in a logical byte."""
+    """The five low bits of the zero-based name index select one bit in a row."""
     from prove_runtime import require
 
     def mask(index):
-        result = 128
-        for bit in reversed(range(7)):
-            result = ["?:", ["==", index, bit], 1 << bit, result]
+        result = ["+", 1, ["%", index, 2]]
+        for weight in (2, 4, 8, 16):
+            digit = ["%", ["/", index, weight], 2]
+            result = ["*", result, ["+", 1, ["*", (1 << weight) - 1, digit]]]
         return result
 
-    # For weight m, write byte = 2*m*q + m*b + r with 0 <= r < m.
-    # Setting b to one leaves q and r unchanged. The largest result
-    # for any q is still in the same byte, so every valid mask satisfies
-    # the addition precondition even on a previously empty bit.
-    for bit in range(8):
+    # Adding a multiple of 32 to the index changes each quotient by
+    # an even number. Compare the product on every residue with 1 << bit.
+    limit = 1 << 32
+    for bit in range(32):
+        product = 1
+        for weight in (1, 2, 4, 8, 16):
+            require(32 % (2 * weight) == 0, "non-periodic trace bit selector")
+            product *= 1 + ((1 << weight) - 1) * (bit // weight % 2)
         m = 1 << bit
-        blocks, rem = divmod(256, 2*m)
-        require(rem == 0 and 2*m*(blocks-1) + m + (m-1) == 255, "incorrect trace bit partition")
+        require(product == m, "incorrect trace bit selector")
+        # Given row = 2*m*q + m*b + r, 0 <= r < m, setting b to
+        # one preserves q and r, even in the highest possible block.
+        blocks, rem = divmod(limit, 2*m)
+        require(rem == 0 and 2*m*(blocks-1) + m + (m-1) == limit-1, "incorrect trace bit partition")
 
     def checked(name, args, result, value, pre=None, writes=None):
         spec = next((f for f in functions if f["fn"] == name), None)
         require(spec and spec.get("unverified") is False and spec["uses"] == [] and
-                spec["inputs"] == args and spec["output"] == result and spec.get("requires") == pre
+                spec.get("arithmetic") == "i64" and spec["inputs"] == args and spec["output"] == result
+                and spec.get("requires") == pre
                 and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
                 name + ": incorrect membership contract")
 
-    checked("callMask", [["bit", [0, 7]]], [1, 128], mask("bit"))
+    checked("callMask", [["bit", [0, 31]]], [1, 1 << 31], mask("bit"))
     flags, total = at("flags"), at("total")
     present = ["%", ["/", flags, "mask"], 2]
-    valid = ["&&", ["&&", ["==", "rowId", ["+", total, 1]], ["==", "mask", mask(["%", "key", 8])]],
-             ["||", ["==", present, 1], ["<=", flags, ["-", 255, "mask"]]]]
+    valid = ["&&", ["&&", ["==", "rowId", ["+", total, 1]], ["==", "mask", mask(["-", "key", 1])]],
+             ["||", ["==", present, 1], ["<=", flags, ["-", limit-1, "mask"]]]]
     writes = [[name, 0, ["?:", ["==", present, 0], value, at(name)]]
               for name, value in (("flags", ["+", flags, "mask"]), ("entry", "key"), ("total", "rowId"))]
-    checked("traceCall", [["flags", [0, 255], [1]], ["mask", [1, 128]], ["total", [0, 1056], [1]],
+    checked("traceCall", [["flags", [0, limit-1], [1]], ["mask", [1, 1 << 31]], ["total", [0, 1056], [1]],
                           ["entry", [0, 65535], [1]], ["key", [1, 65535]], ["rowId", [1, 1056]]],
             [0, 1], present, valid, writes)
 
@@ -2465,9 +2473,10 @@ def check_trace_storage(procedures, functions):
     # The next free row is always available, even for a duplicate at
     # the last possible site. Each distinct name is a function or builtin.
     require(1024 + len(BUILTINS) < 1056, "trace call list needs another candidate row")
+    index = ["-", "key", 1]
     record = [["var", "key", at("val", "e")],
               *reserve("traceCalls", "rowId", 1056, [1, ["text", "limit"], ["text", "callees"]]),
-              ["do", call("traceCall", cell("traceBits", ["/", "key", 8]), call("callMask", ["%", "key", 8]),
+              ["do", call("traceCall", cell("traceBits", ["/", index, 32]), call("callMask", ["%", index, 32]),
                           cell("traceCalls"), cell("traceCalls", "rowId"), "key", "rowId")]]
     require({p["proc"] for p in procedures if "traceBits" in p["uses"]} == {"traceExpr", "traceEmit"},
             "unexpected trace bit access")
@@ -2479,7 +2488,7 @@ def check_trace_storage(procedures, functions):
                 ["set", "j", at("traceRefs")],
                 ["while", "j", [["set", at("traceMode", at("traceRefs", "j")), 0], decrement]],
                 ["set", at("traceRefs"), 0], ["set", "j", at("traceCalls")],
-                ["while", "j", [["set", at("traceBits", ["/", at("traceCalls", "j"), 8]), 0], decrement]],
+                ["while", "j", [["set", at("traceBits", ["/", ["-", at("traceCalls", "j"), 1], 32]), 0], decrement]],
                 ["set", at("traceCalls"), 0], ["return", "current"]]
             and sum(s[1] == "return" for s in graph_statements(bodies["traceEmit"])) == 1,
             "traceEmit: stale site state or invalid parent")

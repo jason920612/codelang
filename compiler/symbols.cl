@@ -179,27 +179,30 @@ proc appendTrace implements AppendTrace {
     [rowId] return rowId;
 }
 
-// Each logical byte covers eight distinct interned names. A name's
-// remainder selects exactly one of its eight positions.
-intent CallMask(bit: 0..7) -> 1..128 {
+// Each of the five binary digits of bit contributes a factor of
+// 1 or 2^(2^i). Their product is 2^bit, with no path per mask.
+intent CallMask<i64>(bit: 0..31) -> 1..2147483648 {
     uses [];
-    ensures result == (bit == 0 ? 1 : bit == 1 ? 2 : bit == 2 ? 4 : bit == 3 ? 8 :
-        bit == 4 ? 16 : bit == 5 ? 32 : bit == 6 ? 64 : 128);
+    ensures result == (1 + bit % 2) * (1 + 3 * (bit / 2 % 2)) *
+        (1 + 15 * (bit / 4 % 2)) * (1 + 255 * (bit / 8 % 2)) *
+        (1 + 65535 * (bit / 16 % 2));
 }
 fn callMask implements CallMask {
-    return [bit] = bit == 0 ? 1 : bit == 1 ? 2 : bit == 2 ? 4 : bit == 3 ? 8 :
-        bit == 4 ? 16 : bit == 5 ? 32 : bit == 6 ? 64 : 128;
+    return [bit] = (1 + bit % 2) * (1 + 3 * (bit / 2 % 2)) *
+        (1 + 15 * (bit / 4 % 2)) * (1 + 255 * (bit / 8 % 2)) *
+        (1 + 65535 * (bit / 16 % 2));
 }
 
-// The low three bits of the name determine its one-bit mask.
-// A duplicate leaves both the next available slot and the count intact.
-intent TraceCall(flags[1]: 0..255, mask: 1..128, total[1]: 0..1056,
-                 entry[1]: 0..65535, key: 1..65535, rowId: 1..1056) -> 0..1 {
+// Names start at 1. The low five bits of key - 1 select the bit
+// in its row. A duplicate preserves both the next slot and the count.
+intent TraceCall<i64>(flags[1]: 0..4294967295, mask: 1..2147483648, total[1]: 0..1056,
+                      entry[1]: 0..65535, key: 1..65535, rowId: 1..1056) -> 0..1 {
     uses [];
     requires rowId == total[0] + 1 &&
-        mask == (key % 8 == 0 ? 1 : key % 8 == 1 ? 2 : key % 8 == 2 ? 4 : key % 8 == 3 ? 8 :
-            key % 8 == 4 ? 16 : key % 8 == 5 ? 32 : key % 8 == 6 ? 64 : 128) &&
-        (flags[0] / mask % 2 == 1 || flags[0] <= 255 - mask);
+        mask == (1 + (key - 1) % 2) * (1 + 3 * ((key - 1) / 2 % 2)) *
+            (1 + 15 * ((key - 1) / 4 % 2)) * (1 + 255 * ((key - 1) / 8 % 2)) *
+            (1 + 65535 * ((key - 1) / 16 % 2)) &&
+        (flags[0] / mask % 2 == 1 || flags[0] <= 4294967295 - mask);
     updates flags[0] = flags[0] / mask % 2 == 0 ? flags[0] + mask : flags[0];
     updates entry[0] = flags[0] / mask % 2 == 0 ? key : entry[0];
     updates total[0] = flags[0] / mask % 2 == 0 ? rowId : total[0];
