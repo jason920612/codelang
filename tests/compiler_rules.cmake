@@ -56,6 +56,32 @@ reject("${broken}" "update-value")
 string(REPLACE "        word[0] / 64 * 64 + position : position * 64 + word[0] % 64;"
   "        word[0] / 64 * 64 + position : position * 64 + word[0] % 63;" broken "${original}")
 reject("${broken}" "update-value word")
+# Rank comparisons must reject a reversed sign, an inexact unit step,
+# subtraction with exchanged operands, or a weak premise treated as strict.
+string(REPLACE "return minus != reverse ? -1 : 1;"
+  "return minus == reverse ? -1 : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StepOrder")
+string(REPLACE "if (minus == 1 || matchY == 0)"
+  "if (minus == 1 && matchY == 0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StepOrder")
+string(REPLACE "[hiY] if (hiY < 0)"
+  "[hiY] if (hiY <= 0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StepOrder")
+string(REPLACE "if (lowEnd != highEnd) { [] return 0; }"
+  "if (lowEnd < highEnd) { [] return 0; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) UnitStep")
+string(REPLACE "[k,stepX,y] return k == 1 ? stepX * y : 0;"
+  "[k,stepX,y] return k != 0 ? stepX * y : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdjacentRow")
+string(REPLACE "[k,stepY,x] return k * stepY * x;"
+  "[k,stepY,x] return -k * stepY * x;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdjacentRow")
+string(REPLACE "if (prior == -step) { [step] return -2 * step; }"
+  "if (prior == -step) { [step] return -step; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdjacentOrder")
+string(REPLACE "[step,prior] return step * prior >= 0 ? step : 3;"
+  "[step,prior] return step * prior != 0 ? step : 3;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdjacentOrder")
 # A duplicate must leave the reserved row empty, including its location.
 string(REPLACE "location[0] = prior == 0 ? at : 0;"
   "location[0] = prior == 0 ? at : at;" broken "${original}")

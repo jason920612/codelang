@@ -936,6 +936,59 @@ proc drain implements Drain {{
     invoke(clc, "check", src, error="loop-decreases")
 
 
+def check_integer_steps():
+    src, graph = work / "step.cl", work / "step.json"
+    high = (1 << 63) - 1
+    wide = (root / "examples/count_wide.cl").read_text(encoding="utf-8")
+    src.write_text(wide)
+    data = json.loads(invoke(clc, "graph", src, "--strict"))
+    update = data["functions"][0]["body"][1][-1][0]
+    assert update[-1] == ["+", 1, "i"]
+    # The full i64 proof is independent of the concrete loop length.
+    for expression, node, error in (
+            ("1 + i", ["+", 1, "i"], None),
+            ("i + 1", ["+", "i", 1], None),
+            ("i - (-1)", ["-", "i", -1], None),
+            ("0 + i", ["+", 0, "i"], "loop-decreases"),
+            ("2 + i", ["+", 2, "i"], "overflow"),
+            ("1 - i", ["-", 1, "i"], "local-range")):
+        src.write_text(wide.replace("1 + i", expression))
+        update[-1] = node
+        graph.write_text(json.dumps(data))
+        for path in (src, graph):
+            invoke(clc, "check", path, "--strict", error=error)
+            if not error:
+                for n in (0, 1, 9):
+                    assert int(invoke(clc, "run", path, "countWide", str(n), "--strict")) == n
+    # Leave room to move by two, so the invariant itself must reject it.
+    limited = wide.replace(str(high), str(high - 1), 1)
+    for change in (limited.replace("1 + i", "2 + i"),
+                   limited.replace("while (i < n)", "while (i <= n)")):
+        src.write_text(change)
+        invoke(clc, "emit-c", src, "countWide", "--strict", error="loop-invariant")
+
+    # Fill the term table with distinct earlier arithmetic. A rank still
+    # has direct operand edges even if there is no free table position.
+    drain = f"""intent Drain<i64>(x: 0..{high}, k: 1..1) -> 0..0 {{ uses []; ensures result == 0; }}
+proc drain implements Drain {{
+    [x] var n: 0..{high} = x;
+    [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; {{
+        FILL
+        STEP
+    }}
+    [n] return n;
+}}"""
+    fill = "\n".join(f"[n] assert n - {j} >= -{j};" for j in range(2, 98))
+    for earlier in ("", fill):
+        for statement in ("[n] n = n-1;", "[n] n = -1+n;", "[n,k] n = n-k;"):
+            src.write_text(drain.replace("FILL", earlier).replace("STEP", statement))
+            graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+            assert invoke(clc, "emit-c", src, "drain", "--strict") == invoke(
+                clc, "emit-c", graph, "drain", "--strict")
+        src.write_text(drain.replace("FILL", earlier).replace("STEP", "[n,k] n = n-k;").replace("k: 1", "k: 0"))
+        invoke(clc, "emit-c", src, "drain", "--strict", error="loop-decreases")
+
+
 def check_correlated_products():
     src, graph = work / "product.cl", work / "product.json"
 
@@ -4818,6 +4871,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_exact_equations()
     check_multiples()
     check_i64()
+    check_integer_steps()
     check_correlated_products()
     check_partial_products()
     check_division_forms()

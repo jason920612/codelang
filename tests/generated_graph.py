@@ -1974,6 +1974,13 @@ def check(source, graph, effects):
             rejects(lambda: check_snapshot_lookup(changed), "snapshotCell: invalid read evidence")
         for needle, replacement in [
             (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
+            (["%", "probe", 2], 0),
+            (["at", "formA", "source"], ["at", "formB", "source"]),
+            (["?:", "flip", "a", "b"], ["?:", "flip", "b", "a"]),
+            (["||", ["==", ["at", "formKind", "source"], ["text", "+"]],
+                    ["==", ["at", "formKind", "source"], ["text", "-"]]], 1),
+            (["?:", ["<", "probe", 2], ["at", "formRow", "value"], ["at", "identity", "value"]],
+             ["at", "identity", "value"]),
             (["call", "nextWalk", "reverse", "fromB", "equalityOnly", "tail"],
              ["call", "nextWalk", "reverse", "equalityOnly", "fromB", "tail"]),
             (["call", "followRange", "joined", ["at", "lo", "dest"], ["at", "hi", "dest"], "goalLo", "goalHi"],
@@ -1995,6 +2002,8 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
         for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
+                            ("stepOrder", "inputs"), ("stepOrder", "ensures"), ("unitStep", "ensures"),
+                            ("adjacentRow", "ensures"), ("adjacentOrder", "ensures"),
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
                             ("followRange", "output"), ("orderTouch", "ensures"), ("equalValue", "ensures"),
                             ("readBucket", "ensures"),
@@ -2381,6 +2390,11 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
         for name, needle, replacement in [
+            ("offsetEvidence", ["call", "unitStep", ["at", "lo", "b"], ["at", "hi", "b"]],
+                               ["call", "unitStep", ["at", "lo", "b"], ["at", "lo", "b"]]),
+            ("offsetEvidence", ["call", "knownOrder", ["call", "abs", "shifted"], "wanted", 0],
+                               ["call", "knownOrder", "wanted", ["call", "abs", "shifted"], 0]),
+            ("offsetEvidence", ["call", "sign", "shifted"], 1),
             ("offsetEvidence", ["*", 2, ["at", "orderCount", 0]], ["at", "orderCount", 0]),
             ("offsetEvidence", ["at", "formRow", "term"], "term"),
             ("offsetEvidence", ["call", "knownOrder", "a", "b", 0], ["call", "knownOrder", "b", "a", 0]),
@@ -2530,6 +2544,10 @@ def check(source, graph, effects):
             ("refineOrder", ["call", "excludePoint", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1], ["at", "lo", "fixed"]],
                             ["call", "excludePoint", ["slice", "lo", "v", 1], ["slice", "hi", "peer", 1], ["at", "lo", "fixed"]]),
             ("compareValues", ["!", "e"], ["==", "e", 1]),
+            ("compareValues", ["<", ["at", "hi", ["call", "add", "a", "b", -1, "at"]], 0],
+                              ["<=", ["at", "hi", ["call", "add", "a", "b", -1, "at"]], 0]),
+            ("compareValues", ["call", "knownOrder", "originalLeft", "originalRight", 0],
+                              ["call", "knownOrder", "originalRight", "originalLeft", 0]),
             ("compareValues", ["at", "formA", "firstRoot"], ["at", "formB", "firstRoot"]),
             ("compareValues", ["at", "formB", "lastRoot"], ["at", "formA", "lastRoot"]),
             ("compareValues", ["==", "inclusive", -2], ["==", "inclusive", 2]),

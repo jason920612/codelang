@@ -226,6 +226,70 @@ proc initialOrder implements InitialOrder {
     [loA,hiB] return loA > hiB ? 1 : 3;
 }
 
+// Establish a strict relation to one operand of a completed sum or
+// difference without evaluating the difference again. Zero step or
+// an interval that includes zero gives no strict evidence (3).
+intent StepOrder<i64>(minus: 0..1, matchX: 0..1, matchY: 0..1, reverse: 0..1,
+    loX: -9223372036854775808..9223372036854775807, hiX: -9223372036854775808..9223372036854775807,
+    loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807) -> -1..3 {
+    uses [];
+    ensures result == (loX > hiX || loY > hiY ? 3 :
+        matchX == 1 ? (loY > 0 ? (minus == reverse ? 1 : -1) :
+                       hiY < 0 ? (minus == reverse ? -1 : 1) : 3) :
+        minus == 0 && matchY == 1 ? (loX > 0 ? (reverse == 0 ? 1 : -1) :
+                                     hiX < 0 ? (reverse == 0 ? -1 : 1) : 3) : 3);
+}
+proc stepOrder implements StepOrder {
+    [loX,hiX,loY,hiY] if (loX > hiX || loY > hiY) { [] return 3; }
+    [matchX] if (matchX == 1) {
+        [loY] if (loY > 0) { [minus,reverse] return minus != reverse ? -1 : 1; }
+        [hiY] if (hiY < 0) { [minus,reverse] return minus != reverse ? 1 : -1; }
+        [] return 3;
+    }
+    [minus,matchY] if (minus == 1 || matchY == 0) { [] return 3; }
+    [loX] if (loX > 0) { [reverse] return reverse == 1 ? -1 : 1; }
+    [hiX] if (hiX < 0) { [reverse] return reverse == 1 ? 1 : -1; }
+    [] return 3;
+}
+
+// Return only the exact signed unit, with no negation of an input.
+intent UnitStep<i64>(lowEnd: -9223372036854775808..9223372036854775807,
+    highEnd: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result == (lowEnd == 1 && highEnd == 1 ? 1 :
+        lowEnd == -1 && highEnd == -1 ? -1 : 0);
+}
+proc unitStep implements UnitStep {
+    [lowEnd,highEnd] if (lowEnd != highEnd) { [] return 0; }
+    [lowEnd] return lowEnd == 1 ? 1 : lowEnd == -1 ? -1 : 0;
+}
+
+// Pick the other operand only for an exact unit step. The magnitude
+// identifies its row, the sign says whether to add one or subtract one.
+intent AdjacentRow(k: -1..1, x: 33..32767, y: 33..32767,
+                   stepX: -1..1, stepY: -1..1) -> -32767..32767 {
+    uses [];
+    ensures result == (stepY != 0 ? k * stepY * x : k == 1 ? stepX * y : 0);
+}
+proc adjacentRow implements AdjacentRow {
+    [stepY] if (stepY == 0) { [k,stepX,y] return k == 1 ? stepX * y : 0; }
+    [k,stepY,x] return k * stepY * x;
+}
+
+// Over integers, x < y implies x+1 <= y. A weak bound alone
+// gives no such conclusion when moving toward the other endpoint.
+intent AdjacentOrder(step: -1..1, prior: -2..3) -> -2..3 {
+    uses [];
+    ensures result == (prior == 3 || step == 0 ? 3 :
+        step == 1 ? (prior >= 0 ? 1 : prior == -1 ? -2 : 3) :
+        prior <= 0 ? -1 : prior == 1 ? 2 : 3);
+}
+proc adjacentOrder implements AdjacentOrder {
+    [step,prior] if (step == 0 || prior == 3) { [] return 3; }
+    [step,prior] if (prior == -step) { [step] return -2 * step; }
+    [step,prior] return step * prior >= 0 ? step : 3;
+}
+
 // Prefer the original orientation when both ends match. Zero is
 // reserved for a miss and cannot name a value row.
 intent OrderEndpoint(oriented[1]: -2..2, x: 1..32767, y: 1..32767,

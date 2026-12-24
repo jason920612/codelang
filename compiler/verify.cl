@@ -91,13 +91,20 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
 // With no requested row, accumulate numeric bounds for a+k*b. With a requested row,
 // only a comparison against that exact value may answer the query.
 // No new order edges are published and no arithmetic gets replayed.
-unverified proc offsetEvidence(a,b,k,wanted) uses [opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
+unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacentOrder,abs,opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
     // Affine operands already carry exact coefficients. For opaque
     // operands use recorded order endpoints and completed terms only.
     [wanted,opaque,a,b,orderCount,termCount] var i =
         (wanted || opaque[a] || opaque[b]) && orderCount[0] ? termCount[0]+2*orderCount[0] : 0;
     [] var best = 3;
-    [wanted] if (!wanted) { [beginSum,sumLimits,k,i,knownOrder,a,b] beginSum(sumLimits,k<0 && i ? knownOrder(a,b,0) : 3); }
+    [wanted] if (!wanted) { [beginSum,sumLimits,k,i,knownOrder,a,b] beginSum(sumLimits,k<0 && i ? knownOrder(a,b,0) : 3); } else {
+        [adjacentRow,k,a,b,unitStep,lo,hi] var shifted =
+            adjacentRow(k,a,b,unitStep(lo[a],hi[a]),unitStep(lo[b],hi[b]));
+        [shifted] if (shifted) {
+            [adjacentOrder,sign,shifted,knownOrder,abs,wanted] best =
+                adjacentOrder(sign(shifted),knownOrder(abs(shifted),wanted,0));
+        }
+    }
     [i] while (i) {
         [i] i = i-1;
         [boundRow,termValue,orderLeft,orderRight,termCount,orderCount,i] var term =

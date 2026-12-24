@@ -589,9 +589,8 @@ def check_step_meter(procedures):
 
 
 VALUE_PAIRS = {
-    "knownOrder": [("from", "x"), ("from", "y"), ("dest", "goal")],
+    "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
-    "strictlyLess": [("a", at("termValue", "i")), ("b", at("termA", "i"))],
     "sameTermOperand": [("a", "b")],
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
                        (at("termA", "i"), "b"), (at("termB", "i"), "a")],
@@ -773,7 +772,8 @@ def check_peak_rules(functions):
          uses=["IncludePeak"])
 
 
-LOOKUP_FUNCTIONS = ("orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
+LOOKUP_FUNCTIONS = ("stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
+                    "orderTouch", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
                     "sameSnapshot", "readSlot", "recordRead", "publishRead", "resetPath")
@@ -795,6 +795,31 @@ def check_lookup_rules(functions):
          + [["equalityOnly", bit]], [-1, 3],
          ["?:", ["||", ["==", "idA", "idB"], fixed], 0, ["?:", ["==", "equalityOnly", 1], 3,
           ["?:", ["<", "hiA", "loB"], -1, ["?:", [">", "loA", "hiB"], 1, 3]]]], uses=["SameValue"], width="i64")
+    def signed_step(slot, straight):
+        up, down = ["?:", straight, 1, -1], ["?:", straight, -1, 1]
+        return ["?:", [">", "lo" + slot, 0], up, ["?:", ["<", "hi" + slot, 0], down, 3]]
+
+    bad = ["||", [">", "loX", "hiX"], [">", "loY", "hiY"]]
+    commuted = ["&&", ["==", "minus", 0], ["==", "matchY", 1]]
+    rule("stepOrder", [[key, bit] for key in ("minus", "matchX", "matchY", "reverse")] +
+         [[key, full] for key in ("loX", "hiX", "loY", "hiY")], [-1, 3],
+         ["?:", bad, 3, ["?:", ["==", "matchX", 1], signed_step("Y", ["==", "minus", "reverse"]),
+                        ["?:", commuted, signed_step("X", ["==", "reverse", 0]), 3]]], width="i64")
+    def unit(n):
+        return ["&&", ["==", "lowEnd", n], ["==", "highEnd", n]]
+
+    step = [-1, 1]
+    rule("unitStep", [["lowEnd", full], ["highEnd", full]], step,
+         ["?:", unit(1), 1, ["?:", unit(-1), -1, 0]], width="i64")
+    rule("adjacentRow", [["k", step], ["x", [33, 32767]], ["y", [33, 32767]],
+                         ["stepX", step], ["stepY", step]], [-32767, 32767],
+         ["?:", ["!=", "stepY", 0], ["*", ["*", "k", "stepY"], "x"],
+          ["?:", ["==", "k", 1], ["*", "stepX", "y"], 0]])
+    rule("adjacentOrder", [["step", step], ["prior", [-2, 3]]], [-2, 3],
+         ["?:", ["||", ["==", "prior", 3], ["==", "step", 0]], 3,
+          ["?:", ["==", "step", 1], ["?:", [">=", "prior", 0], 1, ["?:", ["==", "prior", -1], -2, 3]],
+           ["?:", ["<=", "prior", 0], -1, ["?:", ["==", "prior", 1], 2, 3]]]])
+
     sign, evidence = [-2, 2], [-2, 3]
     flip = ["&&", ["==", "matchX", 0], ["==", "matchY", 1]]
     rule("orderEndpoint", [["oriented", sign, [1]], ["x", row], ["y", row], ["side", sign],
@@ -963,8 +988,27 @@ def check_order_search(procedures):
               ["var", "head", 0], ["var", "tail", 0], ["var", "remaining", 0],
               ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
               ["set", "reverse", call("nextWalk", "reverse", "fromB", "equalityOnly", "tail")]]
+    # At most two direct rows and their distinct canonical owners.
+    # Never exchange the operands of subtraction or infer a sign for
+    # an equality-only query. Bind all four endpoints to the saved row.
+    kind = at("formKind", "source")
+    minus = ["==", kind, ["text", "-"]]
+    live = ["||", ["<", "probe", 2], ["!=", "source", at("formRow", "value")]]
+    step = call("stepOrder", minus, value_comparison("stepLeft", "base"),
+                value_comparison("stepRight", "base"), "flip",
+                *[at(bound, key) for key in ("stepLeft", "stepRight") for bound in ("lo", "hi")])
+    inspect = [["var", "flip", ["%", "probe", 2]],
+               ["var", "value", ["?:", "flip", "b", "a"]],
+               ["var", "source", ["?:", ["<", "probe", 2], at("formRow", "value"), at("identity", "value")]],
+               ["if", ["&&", live, ["||", ["==", kind, ["text", "+"]], minus]], [
+                   ["var", "base", ["?:", "flip", "a", "b"]],
+                   ["var", "stepLeft", at("formA", "source")], ["var", "stepRight", at("formB", "source")],
+                   ["var", "step", step], stop(["!=", "step", 3], "step")], []],
+               ["set", "probe", ["+", "probe", 1]]]
     expected = [["var", "inclusive", call("initialOrder", *value_comparison("a", "b")[2:], "equalityOnly")],
                 stop(["!=", "inclusive", 3], "inclusive"),
+                ["var", "probe", 0],
+                ["while", ["&&", ["!", "equalityOnly"], ["<", "probe", 4]], inspect],
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
                 ["var", "fromB", ["==", at("lo", "b"), at("hi", "b")]],
                 ["var", "reverse", 0],
@@ -2341,13 +2385,18 @@ def check_replay(bodies):
     signed = operations(bodies["compareValues"])
     reduced = ["||", ["!=", "a", "originalLeft"], ["!=", "b", "originalRight"]]
     equality = ["||", ["==", "k", 2], ["==", "k", 5]]
+    def less(a, b):
+        both = ["&&", ["!", at("opaque", a)], ["!", at("opaque", b)]]
+        difference = at("hi", call("add", a, b, -1, "at"))
+        return ["||", ["&&", both, ["<", difference, 0]], ["==", call("knownOrder", a, b, 0), -1]]
+
     # A zero expression is a strict-order query only. Disequality after
     # cancellation can decide == or !=, but cannot decide an ordering.
     require(signed[:2] == [["var", "originalLeft", "a"], ["var", "originalRight", "b"]]
             and signed[4:6] == [
         ["if", ["!", "e"], [
-            ["if", call("strictlyLess", "a", "b", "at"), [["return", 1]], []],
-            ["return", ["&&", reduced, call("strictlyLess", "originalLeft", "originalRight", "at")]]], []],
+            ["if", less("a", "b"), [["return", 1]], []],
+            ["return", ["&&", reduced, less("originalLeft", "originalRight")]]], []],
         ["if", ["&&", ["&&", equality, reduced], call("distinctIndices", "a", "b")],
          [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
     # The same derivation may answer a comparison directly, but only
@@ -3469,9 +3518,13 @@ def check_product_evidence(procedures, functions):
                 ["var", "u", at("formA", "root")], ["var", "w", at("formB", "root")],
                 ["var", "rule", key], ["if", "rule", pairs, []]], []]]
     initial = ["?:", ["&&", sub, "i"], call("knownOrder", "a", "b", 0), 3]
+    unit = lambda key: call("unitStep", at("lo", key), at("hi", key))
+    other = call("knownOrder", call("abs", "shifted"), "wanted", 0)
+    adjacent = [["var", "shifted", call("adjacentRow", "k", "a", "b", unit("a"), unit("b"))],
+                ["if", "shifted", [["set", "best", call("adjacentOrder", call("sign", "shifted"), other)]], []]]
     require(bodies["offsetEvidence"] == [
         ["var", "i", size], ["var", "best", 3],
-        ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], []],
+        ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], adjacent],
         ["while", "i", scan], ["return", "best"]], "offsetEvidence: incorrect offset evidence")
     require(bodies["add"] == [
         stop(["&&", sub, value_comparison("a", "b")], call("constVal", 0)),

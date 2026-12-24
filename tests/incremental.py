@@ -511,6 +511,16 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_edge_index, "incorrect local frame peak"),
         ("effectRecord", "num(peakCells[f]);", "num(peakCells[0 * f]);",
          check_edge_index, "incorrect frame peak"),
+        ("knownOrder", "var base = (flip ? a : b);", "var base = (flip ? b : a);",
+         check_order_search, "incorrect order search"),
+        ("knownOrder", 'stepOrder((formKind[source] == "-"),', 'stepOrder((formKind[source] == "+"),',
+         check_order_search, "incorrect order search"),
+        ("offsetEvidence", "unitStep(lo[b], hi[b])", "unitStep(lo[b], hi[a])",
+         check_product_evidence, "incorrect offset evidence"),
+        ("offsetEvidence", "knownOrder(abs(shifted), wanted, 0)", "knownOrder(wanted, abs(shifted), 0)",
+         check_product_evidence, "incorrect offset evidence"),
+        ("compareValues", "hi[add(a, b, -1, at)] < 0", "hi[add(a, b, -1, at)] <= 0",
+         check_contract_import, "wrong reduced comparison"),
         ("knownOrder", "mergeOrder(inclusive, orderSeen[j], side, joined, reverse, atGoal)",
          "mergeOrder(inclusive, orderSeen[j], joined, side, reverse, atGoal)",
          check_order_search, "incorrect order search"),
@@ -1781,6 +1791,28 @@ def verify_withdrawal(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_step_order(work):
+    src, cache = work / "step.cl", work / "step.clcache"
+    code = (ROOT / "examples/count_wide.cl").read_text(encoding="utf-8")
+    src.write_text(code)
+    cold = [CLC, "emit-c", src, "countWide", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    original, log = execute(*warm)
+    assert original == execute(*cold)[0] and "verified=1 proof_hits=0" in log, log
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for statement, error in (("i + 0", "loop-decreases"), ("i + 2", "overflow"), ("1 - i", "local-range")):
+        src.write_text(code.replace("1 + i", statement))
+        bad, log = execute(*warm, ok=False)
+        assert not bad and error in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == before, log
+    src.write_text(code)
+    restored, log = execute(*warm)
+    assert restored == original and "proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    src.write_text(code.replace("1 + i", "i + 1"))
+    changed, log = execute(*warm)
+    assert changed == execute(*cold)[0] and "verified=1 proof_hits=0 emitted=1" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_direct_return(work):
     src, cache = work / "total.cl", work / "total.clcache"
     terms = [f"v[{i}]" for i in range(128)]
@@ -1905,7 +1937,8 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_direct_return, verify_call_peaks, verify_elapsed,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_step_order,
+              verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,

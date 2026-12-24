@@ -24,10 +24,31 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [initialOrder,orderEndpoint,nextWalk,orderTouch,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderTouch,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
         initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
+    // Inspect the saved form of each value, then its canonical owner
+    // only if different. Do not search the bounded term cache for a rank.
+    [] var probe = 0;
+    [equalityOnly,probe] while (!equalityOnly && probe<4) {
+        [probe] var flip = probe%2;
+        [flip,b,a] var value = flip ? b : a;
+        [probe,formRow,value,identity] var source = probe<2 ? formRow[value] : identity[value];
+        [probe,source,formRow,value,formKind] if ((probe<2 || source!=formRow[value]) &&
+            (formKind[source]=="+" || formKind[source]=="-")) {
+            [flip,a,b] var base = flip ? a : b;
+            [formA,source] var stepLeft = formA[source];
+            [formB,source] var stepRight = formB[source];
+            [stepOrder,formKind,source,equalValue,identity,stepLeft,base,lo,hi,stepRight,flip] var step =
+                stepOrder(formKind[source]=="-",
+                    equalValue(identity[stepLeft],identity[base],lo[stepLeft],hi[stepLeft],lo[base],hi[base]),
+                    equalValue(identity[stepRight],identity[base],lo[stepRight],hi[stepRight],lo[base],hi[base]),
+                    flip,lo[stepLeft],hi[stepLeft],lo[stepRight],hi[stepRight]);
+            [step] if (step!=3) { [step] return step; }
+        }
+        [probe] probe = probe+1;
+    }
     // A numeric gap can occur anywhere on an order chain. After walking
     // from A, carry its tightest implied bounds into a walk from B. Keep
     // these bounds local to the query and invert the answer on return.
@@ -137,7 +158,7 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -194,8 +215,11 @@ unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,
     // Bounds and loop ranks must hold on this path. A zero node asks
     // only for strict order, never permission to introduce a new fact.
     [e] if (!e) {
-        [strictlyLess,a,b,at] if (strictlyLess(a,b,at)) { [] return 1; }
-        [a,originalLeft,b,originalRight,strictlyLess,at] return (a!=originalLeft || b!=originalRight) && strictlyLess(originalLeft,originalRight,at);
+        [opaque,a,b,hi,add,at,knownOrder] if ((!opaque[a] && !opaque[b] && hi[add(a,b,-1,at)]<0) ||
+            knownOrder(a,b,0)==-1) { [] return 1; }
+        [a,originalLeft,b,originalRight,opaque,hi,add,at,knownOrder] return (a!=originalLeft || b!=originalRight) &&
+            ((!opaque[originalLeft] && !opaque[originalRight] && hi[add(originalLeft,originalRight,-1,at)]<0) ||
+            knownOrder(originalLeft,originalRight,0)==-1);
     }
     // Cancellation preserves inequality of the two operands. It does
     // not turn a disequality into a directed order.
@@ -275,25 +299,6 @@ unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,
     } else { [corner] corner[0] = 0; }
     [relation,k,direction,j] return relation(k,direction[j]);
 }
-unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,termValue,termOp,equalValue,identity,lo,termA,termB] {
-    [opaque,a,b] if (opaque[a] || opaque[b]) {
-        [knownOrder,a,b] if (knownOrder(a,b,0)==-1) { [] return 1; }
-        // For a loop rank, (previous - positive) is decreasing even when
-        // the new interval overlaps almost all of the old interval.
-        [termCount] var i = termCount[0];
-        [i] while (i) {
-            [i] i = i-1;
-            [equalValue,identity,lo,hi,a,termValue,i,b,termA] if (equalValue(identity[a],identity[termValue[i]],lo[a],hi[a],lo[termValue[i]],hi[termValue[i]]) && equalValue(identity[b],identity[termA[i]],lo[b],hi[b],lo[termA[i]],hi[termA[i]])) {
-                [termOp,i,lo,termB] if (termOp[i]=="-" && lo[termB[i]]>0) { [] return 1; }
-                [termOp,i,hi,termB] if (termOp[i]=="+" && hi[termB[i]]<0) { [] return 1; }
-            }
-        }
-        [] return 0;
-    }
-    // The local difference may not eliminate every intermediate name.
-    [hi,add,a,b,at,knownOrder] return hi[add(a,b,-1,at)]<0 || knownOrder(a,b,0)==-1;
-}
-
 // Repeated arithmetic on the very same symbolic operands denotes the
 // same value. Keep up to 96 opaque terms per path. Missing entries lose
 // precision safely. No table access, call or fresh loop value is interned.
