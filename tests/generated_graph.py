@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_contract_import, check_dispatch_tables,
                           check_edge_index, check_entry_witness,
                           check_equation_projection, check_frame_access, check_term_evidence,
-                          check_trace_storage, check_value_arguments, graph_statements, refs, value_comparison)
+                          check_trace_storage, check_value_arguments, check_write_history, graph_statements,
+                          refs, value_comparison)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -1500,6 +1501,7 @@ def check(source, graph, effects):
     check_edge_index(graph["procedures"])
     check_entry_witness(graph["procedures"])
     check_equation_projection(graph["procedures"])
+    check_write_history(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
@@ -1586,6 +1588,22 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_argument_layout(changed), name + ": invalid argument selection")
+        for name, needle, replacement in [
+            ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
+            ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
+            ("checkStore", ["call", "recordWrite", "i", 0, "d", "x", "v"],
+             ["call", "recordWrite", "i", 0, "d", "v", "x"]),
+            ("recordWrite", ["slice", "remainingWrites", "position", 1], ["slice", "remainingWrites", "k", 1]),
+            ("recordWrite", ["slice", "priorStore", "id", 1], ["slice", "priorStore", "i", 1]),
+            ("planUpdates", ["at", "plannedValue", "k"], ["at", "plannedValue", 0]),
+            ("applyUpdate", ["at", "plannedKey", "k"], ["at", "plannedKey", "j"]),
+            ("findStore", ["at", "priorStore", "head"], ["at", "priorStore", "id"]),
+            ("proveUpdate", ["at", "remainingWrites", "j"], 0),
+            ("proveUpdate", ["<", "h", "k"], ["<", "h", 0]),
+            ("proveUpdate", ["at", "storeValue", "id"], ["at", "storeValue", "k"]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_write_history(changed), name + ": invalid update proof")
         pre = ["at", "pre", "s"]
         evaluated = ["call", "evaluateGuard", pre]
         accepted = ["at", "evalValue", pre]

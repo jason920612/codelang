@@ -434,6 +434,25 @@ string(REPLACE "right - left >= leftWidth" "right - left > leftWidth" broken "${
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "[width] if (width == 0) { [] return -1; }" "[width] if (width == 0) { [] return 0; }" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
+# Each caller-owned write must consume exactly one declared change.
+string(REPLACE "countCell[0] == 0 ? owners[0] + 1 : owners[0]"
+               "countCell[0] == 0 ? owners[0] : owners[0]" broken "${original}")
+reject("${broken}" "update-value owners")
+string(REPLACE "descriptor - (8192 + owner * 8)"
+               "descriptor - (8192 + owner * 8) + 1" broken "${original}")
+reject("${broken}" "output-range writePosition")
+string(REPLACE "[remaining,declared] remaining[0] = declared;"
+               "[remaining,declared] remaining[0] = 16 - declared;" broken "${original}")
+reject("${broken}" "update-value remaining")
+string(REPLACE "[remaining] remaining[0] = remaining[0] - 1;"
+               "[remaining] remaining[0] = remaining[0];" broken "${original}")
+reject("${broken}" "update-value remaining")
+string(REPLACE "[valueCell,valueId] valueCell[0] = valueId;"
+               "[valueCell,indexId] valueCell[0] = indexId;" broken "${original}")
+reject("${broken}" "update-value valueCell")
+string(REPLACE "[saved,remaining] return saved[0] > 0 && remaining == 0"
+               "[saved,remaining] return saved[0] > 0 || remaining == 0" broken "${original}")
+reject("${broken}" "proof-required FinishWrites")
 # Keep contracts fixed. Change frame ownership, entry bounds and the
 # packing of alias checks independently of their declarations.
 string(REPLACE "[baseFrame,position] = baseFrame + position;"

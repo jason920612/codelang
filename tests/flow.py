@@ -1329,6 +1329,37 @@ proc local implements Local {
         src.write_text(trade + swap.replace(old, new))
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Each path owes two writes to a and one to b. On just one path,
+    # both writes to a come from a single call through disjoint slices.
+    split = """intent Split(a[5]: 0..9, k: 0..1, b[2]: 0..9) -> 0..9 {
+    uses [Trade];
+    updates a[4] = a[0]; updates b[0] = a[4]; updates a[0] = a[4];
+    ensures result == a[4];
+}
+proc split implements Split {
+    [a] var old = a[4];
+    [k] if (k == 1) {
+        [b,old] b[0] = old;
+        [trade,a] return trade(a[0,2],a[2,3]);
+    }
+    [a] a[4] = a[0]; [a,old] a[0] = old;
+    [b,old] b[0] = old;
+    [old] return old;
+}
+"""
+    src.write_text(trade + split)
+    for k in ("0", "1"):
+        out = invoke(clc, "run", src, "split", "1", "2", "3", "4", "5", k, "6", "7", "--strict")
+        assert out.splitlines() == [b"5 5 2 3 4 1 5 7"]
+    store = "[b,old] b[0] = old;"
+    for replacement, error in [
+        ("", "update-required b"),
+        (store + " [b,old] b[1] = old;", "update-multiple b"),
+        ("[a,old] a[1] = old;", "update-multiple a"),  # Still three writes in total.
+    ]:
+        src.write_text(trade + split.replace(store, replacement, 1))
+        invoke(clc, "check", src, "--strict", error=error)
+
     # For two single cells, distinct values at entry prove the addresses
     # differ even without an ordering fact about the indices.
     singles = trade.replace("x[2]", "x[1]").replace("y[3]", "y[1]").replace("y[2]", "y[0]")

@@ -317,6 +317,125 @@ def check_argument_layout(procedures):
         "emitPure: incorrect argument layout")
 
 
+HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "recordWrite", "planUpdates",
+                      "applyUpdate", "findStore", "proveUpdate")
+
+
+def check_write_history(procedures):
+    """Connect the verified counter and history operations to actual owners."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in HISTORY_PROCEDURES}
+    require(bodies.keys() == set(HISTORY_PROCEDURES), "missing write history procedure")
+    for resource, owners in (
+        ("remainingWrites", {"checkPath", "recordWrite", "proveUpdate"}),
+        ("recordWrite", {"checkStore", "applyUpdate"}), ("planUpdates", {"applyUpdate", "proveUpdate"}),
+        ("updateHead", {"proveUpdate"}), ("linkStore", {"recordWrite"})):
+        require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
+                resource + ": incorrect write history dependencies")
+
+    def action(name, *args):
+        return ["do", call(name, *args)]
+
+    def fail(condition, line, code, detail):
+        return ["if", condition, [action("issue", line, ["text", code], detail)], []]
+
+    def advance(i):
+        return ["set", i, ["+", i, 1]]
+
+    def loop(i, end, *body):
+        return ["while", ["<", i, end], [*body, advance(i)]]
+
+    start, base = ["*", "s", 8], ["*", "s", 16]
+    param, clause = ["+", start, "j"], ["+", base, "k"]
+    inputs, total = at("inputs", "s"), at("updateSize", "s")
+    desc, name = ["+", 8192, "p"], at("parameter", "p")
+    require(bodies["readClause"][:9] == [
+        fail([">=", total, 16], "at", "update-limit", at("intentName", "s")),
+        ["var", "name", call("ident")], ["var", "j", 0],
+        ["while", ["&&", ["<", "j", inputs], ["!=", at("parameter", param), "name"]], [advance("j")]],
+        ["var", "p", param], fail(["||", ["==", "j", inputs], ["!", at("extent", desc)]],
+                                   "at", "update-parameter", "name"),
+        ["var", "u", call("declareWrite", cell("updateSize", "s"), cell("writeCount", "s"),
+                          cell("updateCount", "p"), "s")],
+        ["set", at("updateLine", "u"), "at"], ["set", at("updateParam", "u"), "p"]],
+        "readClause: incorrect write declaration")
+
+    path = bodies["checkPath"]
+    init = path[18][2]
+    require(path[17] == ["var", "j", 0] and path[18][:2] == ["while", ["<", "j", at("arity", "f")]]
+            and len(init) == 3 and init[0] == ["var", "descriptor", ["+", ["+", 8192, start], "j"]]
+            and init[1][:3] == ["if", at("extent", "descriptor"), [
+                action("beginWrites", cell("lastStore", "descriptor"), cell("remainingWrites", "j"),
+                       at("updateCount", param)), ["set", at("env", "j"), "descriptor"]]]
+            and init[2] == advance("j") and path[27] == action("proveUpdate", "s"),
+            "checkPath: incorrect write initialization or exit")
+
+    direct = bodies["checkStore"]
+    require(direct[:2] == [["var", "l", at("lhs", "i")], ["var", "d", ["?:", "l", at("target", "l"), "i"]]]
+            and direct[3] == ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
+                [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [
+                    ["var", "x", call("proveIndex", "l", call("symbolic", at("child", ["*", "l", 8]), 0))],
+                    action("recordWrite", "i", 0, "d", "x", "v")]]]], "checkStore: incorrect direct store")
+
+    require(bodies["recordWrite"] == [
+        ["if", [">=", "d", 8192], [
+            ["var", "position", call("writePosition", at("spec", at("currentFn")), "d")],
+            ["var", "allowed", call("spendWrite", cell("remainingWrites", "position"))],
+            fail(["!", "allowed"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", 8192]))], []],
+        ["var", "id", call("storeRow", "i", "k")],
+        ["return", call("linkStore", cell("lastStore", "d"), cell("priorStore", "id"), cell("storeKey", "id"),
+                        cell("storeValue", "id"), "id", "x", "v")]], "recordWrite: incorrect owner or history row")
+
+    # Resolve every index and value before recording any callee write.
+    line, key, value = at("updateLine", "u"), at("plannedKey", "k"), at("plannedValue", "k")
+    header = [["var", "u", clause], ["var", "p", at("updateParam", "u")]]
+    done = ["return", 0]
+    empty = ["if", ["!", total], [done], []]
+    require(bodies["planUpdates"] == [["var", "k", 0], loop("k", total, *header,
+        ["var", "x", call("symbolic", at("updateIndex", "u"), "base")],
+        fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
+        ["var", "v", call("symbolic", at("updateValue", "u"), "base")],
+        fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
+        ["set", key, ["?:", "base", call("shiftIndex", ["-", ["+", "base", "p"], start], "x", line), "x"]],
+        ["set", value, "v"]), done], "planUpdates: incorrect entry expression or offset")
+    require(bodies["applyUpdate"] == [empty, ["var", "i", at("writeSite", "e")], action("planUpdates", "s", "base"),
+        ["var", "k", 0], loop("k", total,
+            ["var", "j", ["-", at("updateParam", clause), start]],
+            ["var", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
+            fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", at("env", ["+", "base", "j"]), "d"]],
+                 at("loc", "e"), "update-context", ["text", "borrow"]),
+            action("recordWrite", "i", "k", "d", key, value)), done], "applyUpdate: incorrect forwarded write")
+
+    def scan(i, match):
+        return ["while", [">", i, 0], [["if", match, [["return", i]], []], ["set", i, at("priorStore", i)]]]
+
+    require(bodies["findStore"] == [["var", "id", "head"],
+        scan("id", ["==", call("matchCell", at("storeKey", "id"), "x", at("loc", "a")), 1]),
+        scan("head", call("compareReads", at("storeKey", "head"), "x", ["text", "=="], at("loc", "a"), "a")),
+        done], "findStore: incorrect history match")
+    finish = call("finishWrites", cell("lastStore", ["+", 8192, "paramId"]),
+                  cell("updateHead", "j"), at("remainingWrites", "j"))
+    restore = loop("j", inputs, ["var", "paramId", param], ["if", at("updateCount", "paramId"), [
+        ["var", "fulfilled", finish], fail(["!", "fulfilled"], at("intentLine", "s"), "update-required",
+                                           at("parameter", "paramId"))], []])
+    line = at("loc", "keyExpr")
+    other = at("plannedKey", "h")
+    shared = ["==", at("updateParam", ["+", base, "h"]), "owner"]
+    unknown = ["!=", call("matchCell", key, other, line), 0]
+    apart = call("compareReads", key, other, ["text", "!="], line, "keyExpr")
+    distinct = loop("k", total, ["var", "owner", at("updateParam", clause)],
+                    ["var", "keyExpr", at("updateIndex", clause)], ["var", "h", 0],
+                    loop("h", "k", fail(["&&", ["&&", shared, unknown], ["!", apart]],
+                                        line, "update-overlap", at("parameter", "owner"))))
+    match = loop("k", total, *header, ["var", "a", at("updateIndex", "u")], ["var", "b", at("updateValue", "u")],
+                 ["var", "id", call("findStore", at("updateHead", ["-", "p", start]), key, "a")],
+                 fail(["!", "id"], at("loc", "a"), "update-index", name),
+                 fail(["!", call("compareReads", at("storeValue", "id"), value, ["text", "=="], at("loc", "b"), "b")],
+                      at("loc", "b"), "update-value", name))
+    require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("planUpdates", "s", 0),
+            ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
+
+
 def check_frame_access(procedures):
     """Bind each concrete access to its frame, parameter or local declaration."""
     from prove_runtime import require
@@ -1287,10 +1406,12 @@ def audit_compiler(clc):
         check_edge_index(procedures)
         check_entry_witness(procedures)
         check_equation_projection(procedures)
+        check_write_history(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, concrete frame accesses, argument layout, contract imports, local graph storage, "
-          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses and equation projections.")
+          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections "
+          "and write histories.")
 
 
 def tree(node):

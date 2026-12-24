@@ -198,6 +198,7 @@ static V b_disjointRight[32];
 static V b_updateSize[513];
 static V b_writeCount[513];
 static V b_updateCount[4104];
+static V b_remainingWrites[8];
 static V b_updateParam[8208];
 static V b_updateIndex[8208];
 static V b_updateValue[8208];
@@ -2003,6 +2004,77 @@ if(v2<0LL||v2>1023LL) cl_stop("argument-range");
 if(v3<1LL||v3>1024LL) cl_stop("argument-range");
 if(!(((v0 <= v1) && (v2 < v3)))) cl_stop("precondition");
 return f_outsideRegion(v0,v1,v2,v3);}
+static long long f_declareWrite(long long v0[1], long long v1[1], long long v2[1], long long v3) {
+long long v4=((v3 * (16LL)) + v0[(0LL)]);
+v1[(0LL)]=((v2[(0LL)] == (0LL)) ? (v1[(0LL)] + (1LL)) : v1[(0LL)]);
+v2[(0LL)]=(v2[(0LL)] + (1LL));
+v0[(0LL)]=(v0[(0LL)] + (1LL));
+return v4;
+}
+static V z_declareWrite(V v0[1],V v1[1],V v2[1],V v3){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>16LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>8LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>16LL) cl_stop("argument-range");
+if(v3<1LL||v3>512LL) cl_stop("argument-range");
+if(!((((v0[(0LL)] < (16LL)) && (v2[(0LL)] <= v0[(0LL)])) && ((v2[(0LL)] != (0LL)) || (v1[(0LL)] < (8LL)))))) cl_stop("precondition");
+return f_declareWrite(v0,v1,v2,v3);}
+static long long f_writePosition(long long v0, long long v1) {
+    long long v2 = (v1 - ((8192LL) + (v0 * (8LL))));
+    return v2;
+}
+static V z_writePosition(V v0,V v1){
+if(v0<1LL||v0>512LL) cl_stop("argument-range");
+if(v1<8200LL||v1>12295LL) cl_stop("argument-range");
+if(!(((((8192LL) + (v0 * (8LL))) <= v1) && (v1 < ((8200LL) + (v0 * (8LL))))))) cl_stop("precondition");
+return f_writePosition(v0,v1);}
+static long long f_beginWrites(long long v0[1], long long v1[1], long long v2) {
+v0[(0LL)]=(0LL);
+v1[(0LL)]=v2;
+return (0LL);
+}
+static V z_beginWrites(V v0[1],V v1[1],V v2){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131056LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>16LL) cl_stop("argument-range");
+if(v2<0LL||v2>16LL) cl_stop("argument-range");
+return f_beginWrites(v0,v1,v2);}
+static long long f_spendWrite(long long v0[1]) {
+if((v0[(0LL)] == (0LL))){
+v0[(0LL)]=(0LL);
+return (0LL);
+}
+v0[(0LL)]=(v0[(0LL)] - (1LL));
+return (1LL);
+}
+static V z_spendWrite(V v0[1]){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>16LL) cl_stop("argument-range");
+return f_spendWrite(v0);}
+static long long f_linkStore(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5, long long v6) {
+v2[(0LL)]=v5;
+v3[(0LL)]=v6;
+v1[(0LL)]=v0[(0LL)];
+v0[(0LL)]=v4;
+return (0LL);
+}
+static V z_linkStore(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5,V v6){
+for(int j=0;j<1;++j) if(v0[j]<-16383LL||v0[j]>131056LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<-16383LL||v1[j]>131056LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>32767LL) cl_stop("argument-range");
+if(v4<1LL||v4>131056LL) cl_stop("argument-range");
+if(v5<33LL||v5>32767LL) cl_stop("argument-range");
+if(v6<33LL||v6>32767LL) cl_stop("argument-range");
+if(!((v0[(0LL)] < v4))) cl_stop("precondition");
+return f_linkStore(v0,v1,v2,v3,v4,v5,v6);}
+static long long f_finishWrites(long long v0[1], long long v1[1], long long v2) {
+v1[(0LL)]=v0[(0LL)];
+v0[(0LL)]=(0LL);
+return (((v1[(0LL)] > (0LL)) && (v2 == (0LL))) ? (1LL) : (0LL));
+}
+static V z_finishWrites(V v0[1],V v1[1],V v2){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131056LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>131056LL) cl_stop("argument-range");
+if(v2<0LL||v2>16LL) cl_stop("argument-range");
+return f_finishWrites(v0,v1,v2);}
 static long long f_effectIndex(long long v0, long long v1) {
     long long v2 = ((v0 * (513LL)) + v1);
     return v2;
@@ -2838,7 +2910,6 @@ static V z_bindUpdate(V v_f,V v_s);
 static V z_requireWrite(V v_e);
 static V z_bindWriteCall(V v_e,V v_s);
 static V z_proveLoans(V v_e,V v_s,V v_base);
-static V z_countStores(V v_head);
 static V z_recordWrite(V v_i,V v_k,V v_d,V v_x,V v_v);
 static V z_planUpdates(V v_s,V v_base);
 static V z_applyUpdate(V v_e,V v_s,V v_base);
@@ -6496,9 +6567,8 @@ b_axes[t[0]]=(0LL);
 V v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
 V v_descriptor=(t[0]=(t[0]=(8192LL),t[1]=(t[1]=v_s,t[2]=(8LL),cl_mul(t[1],t[2])),cl_add(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
-t[0]=CL_INDEX(b_lastStore,v_descriptor);
-b_lastStore[t[0]]=(0LL);
 if(AT(b_extent,v_descriptor)){
+(t[0]=cl_index(v_descriptor,sizeof(b_lastStore)/sizeof(b_lastStore[0])-1+1),t[1]=cl_index(v_j,sizeof(b_remainingWrites)/sizeof(b_remainingWrites[0])-1+1),t[2]=AT(b_updateCount,(t[2]=(t[2]=v_s,t[3]=(8LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),z_beginWrites(b_lastStore+t[0],b_remainingWrites+t[1],t[2]));
 t[0]=CL_INDEX(b_env,v_j);
 b_env[t[0]]=v_descriptor;
 }
@@ -8096,13 +8166,11 @@ b_disjointCount[t[0]]=(t[1]=v_j,t[2]=(1LL),cl_add(t[1],t[2]));
 return cl_leave(v_answer);
 }
 }
-static V z_readClause(V v_s,V v_at,V v_json){V t[3];cl_enter();
+static V z_readClause(V v_s,V v_at,V v_json){V t[4];cl_enter();
 {
-V v_k=AT(b_updateSize,v_s);
-if((t[0]=v_k,t[1]=(16LL),t[0]>=t[1])){
+if((t[0]=AT(b_updateSize,v_s),t[1]=(16LL),t[0]>=t[1])){
 (t[0]=v_at,t[1]=cl_s("update-limit"),t[2]=AT(b_intentName,v_s),z_issue(t[0],t[1],t[2]));
 }
-V v_u=(t[0]=(t[0]=v_s,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_k,cl_add(t[0],t[1]));
 V v_name=(z_ident());
 V v_j=(0LL);
 while(((t[0]=v_j,t[1]=AT(b_inputs,v_s),t[0]<t[1])&&(t[0]=AT(b_parameter,(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),t[1]=v_name,t[0]!=t[1]))){
@@ -8112,14 +8180,7 @@ V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
 if(((t[0]=v_j,t[1]=AT(b_inputs,v_s),t[0]==t[1])||(!AT(b_extent,(t[0]=(8192LL),t[1]=v_p,cl_add(t[0],t[1])))))){
 (t[0]=v_at,t[1]=cl_s("update-parameter"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
-if((!AT(b_updateCount,v_p))){
-t[0]=CL_INDEX(b_writeCount,v_s);
-b_writeCount[t[0]]=(t[1]=AT(b_writeCount,v_s),t[2]=(1LL),cl_add(t[1],t[2]));
-}
-t[0]=CL_INDEX(b_updateCount,v_p);
-b_updateCount[t[0]]=(t[1]=AT(b_updateCount,v_p),t[2]=(1LL),cl_add(t[1],t[2]));
-t[0]=CL_INDEX(b_updateSize,v_s);
-b_updateSize[t[0]]=(t[1]=v_k,t[2]=(1LL),cl_add(t[1],t[2]));
+V v_u=(t[0]=cl_index(v_s,sizeof(b_updateSize)/sizeof(b_updateSize[0])-1+1),t[1]=cl_index(v_s,sizeof(b_writeCount)/sizeof(b_writeCount[0])-1+1),t[2]=cl_index(v_p,sizeof(b_updateCount)/sizeof(b_updateCount[0])-1+1),t[3]=v_s,z_declareWrite(b_updateSize+t[0],b_writeCount+t[1],b_updateCount+t[2],t[3]));
 t[0]=CL_INDEX(b_updateLine,v_u);
 b_updateLine[t[0]]=v_at;
 t[0]=CL_INDEX(b_updateParam,v_u);
@@ -8315,34 +8376,17 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_countStores(V v_head){V t[2];cl_enter();
+static V z_recordWrite(V v_i,V v_k,V v_d,V v_x,V v_v){V t[7];cl_enter();
 {
-V v_n=(0LL);
-while((t[0]=v_head,t[1]=(0LL),t[0]>t[1])){
-v_n=(t[0]=v_n,t[1]=(1LL),cl_add(t[0],t[1]));
-if((t[0]=v_n,t[1]=(16LL),t[0]>t[1])){
-(t[0]=cl_s("update-limit"),z_error(t[0]));
-}
-v_head=AT(b_priorStore,v_head);
-}
-return cl_leave(v_n);
-}
-}
-static V z_recordWrite(V v_i,V v_k,V v_d,V v_x,V v_v){V t[4];cl_enter();
-{
-if(((t[0]=v_d,t[1]=(8192LL),t[0]>=t[1])&&(t[0]=(t[0]=AT(b_lastStore,v_d),z_countStores(t[0])),t[1]=AT(b_updateCount,(t[1]=v_d,t[2]=(8192LL),cl_sub(t[1],t[2]))),t[0]>=t[1]))){
+if((t[0]=v_d,t[1]=(8192LL),t[0]>=t[1])){
+V v_position=(t[0]=AT(b_spec,AT(b_currentFn,(0LL))),t[1]=v_d,z_writePosition(t[0],t[1]));
+V v_allowed=(t[0]=cl_index(v_position,sizeof(b_remainingWrites)/sizeof(b_remainingWrites[0])-1+1),z_spendWrite(b_remainingWrites+t[0]));
+if((!v_allowed)){
 (t[0]=AT(b_stLine,v_i),t[1]=cl_s("update-multiple"),t[2]=AT(b_parameter,(t[2]=v_d,t[3]=(8192LL),cl_sub(t[2],t[3]))),z_issue(t[0],t[1],t[2]));
 }
+}
 V v_id=(t[0]=v_i,t[1]=v_k,z_storeRow(t[0],t[1]));
-t[0]=CL_INDEX(b_storeKey,v_id);
-b_storeKey[t[0]]=v_x;
-t[0]=CL_INDEX(b_storeValue,v_id);
-b_storeValue[t[0]]=v_v;
-t[0]=CL_INDEX(b_priorStore,v_id);
-b_priorStore[t[0]]=AT(b_lastStore,v_d);
-t[0]=CL_INDEX(b_lastStore,v_d);
-b_lastStore[t[0]]=v_id;
-return cl_leave((0LL));
+return cl_leave((t[0]=cl_index(v_d,sizeof(b_lastStore)/sizeof(b_lastStore[0])-1+1),t[1]=cl_index(v_id,sizeof(b_priorStore)/sizeof(b_priorStore[0])-1+1),t[2]=cl_index(v_id,sizeof(b_storeKey)/sizeof(b_storeKey[0])-1+1),t[3]=cl_index(v_id,sizeof(b_storeValue)/sizeof(b_storeValue[0])-1+1),t[4]=v_id,t[5]=v_x,t[6]=v_v,z_linkStore(b_lastStore+t[0],b_priorStore+t[1],b_storeKey+t[2],b_storeValue+t[3],t[4],t[5],t[6])));
 }
 }
 static V z_planUpdates(V v_s,V v_base){V t[4];cl_enter();
@@ -8415,11 +8459,8 @@ V v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_inputs,v_s),t[0]<t[1])){
 V v_paramId=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
 if(AT(b_updateCount,v_paramId)){
-t[0]=CL_INDEX(b_updateHead,v_j);
-b_updateHead[t[0]]=AT(b_lastStore,(t[1]=(8192LL),t[2]=v_paramId,cl_add(t[1],t[2])));
-t[0]=CL_INDEX(b_lastStore,(t[0]=(8192LL),t[1]=v_paramId,cl_add(t[0],t[1])));
-b_lastStore[t[0]]=(0LL);
-if((t[0]=(t[0]=AT(b_updateHead,v_j),z_countStores(t[0])),t[1]=AT(b_updateCount,v_paramId),t[0]!=t[1])){
+V v_fulfilled=(t[0]=cl_index((t[0]=(8192LL),t[1]=v_paramId,cl_add(t[0],t[1])),sizeof(b_lastStore)/sizeof(b_lastStore[0])-1+1),t[1]=cl_index(v_j,sizeof(b_updateHead)/sizeof(b_updateHead[0])-1+1),t[2]=AT(b_remainingWrites,v_j),z_finishWrites(b_lastStore+t[0],b_updateHead+t[1],t[2]));
+if((!v_fulfilled)){
 (t[0]=AT(b_intentLine,v_s),t[1]=cl_s("update-required"),t[2]=AT(b_parameter,v_paramId),z_issue(t[0],t[1],t[2]));
 }
 }

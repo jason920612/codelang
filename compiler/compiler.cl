@@ -10,6 +10,7 @@ project [
     "extrema.cl",
     "uniqueness.cl",
     "loops.cl",
+    "history.cl",
     "bookkeeping.cl",
     "frames.cl",
     "division.cl",

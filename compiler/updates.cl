@@ -3,23 +3,21 @@
 buffer updateSize[513];
 buffer writeCount[513];
 buffer updateCount[4104];
+buffer remainingWrites[8];
 buffer updateParam[8208];
 buffer updateIndex[8208];
 buffer updateValue[8208];
 buffer updateLine[8208];
 
-unverified proc readClause(s,at,json) uses [updateSize,issue,intentName,ident,inputs,parameter,extent,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
-    [updateSize,s] var k = updateSize[s];
-    [k] if (k>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
-    [s,k] var u = s*16+k;
+unverified proc readClause(s,at,json) uses [updateSize,issue,intentName,ident,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
+    [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
     [ident] var name = ident();
     [] var j = 0;
     [j,inputs,s,parameter,name] while (j<inputs[s] && parameter[s*8+j]!=name) { [j] j = j+1; }
     [s,j] var p = s*8+j;
     [j,inputs,s,extent,p] if (j==inputs[s] || !extent[8192+p]) { [issue,at,name] issue(at,"update-parameter",name); }
-    [updateCount,p] if (!updateCount[p]) { [writeCount,s] writeCount[s] = writeCount[s]+1; }
-    [updateCount,p] updateCount[p] = updateCount[p]+1;
-    [updateSize,s,k] updateSize[s] = k+1;
+    [declareWrite,updateSize,s,writeCount,updateCount,p] var u =
+        declareWrite(updateSize[s,1],writeCount[s,1],updateCount[p,1],s);
     [updateLine,u,at] updateLine[u] = at;
     [updateParam,u,p] updateParam[u] = p;
     [need,json] need(json ? "," : "[");
@@ -184,25 +182,17 @@ unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCo
 
 // Distinct statement/ordinal pairs must never share a history record.
 // Old reads keep their original head even after another call or store.
-unverified proc countStores(head) uses [priorStore,error] {
-    [] var n = 0;
-    [head] while (head>0) {
-        [n] n = n+1;
-        [n] if (n>16) { [error] error("update-limit"); }
-        [priorStore,head] head = priorStore[head];
-    }
-    [n] return n;
-}
-unverified proc recordWrite(i,k,d,x,v) uses [countStores,lastStore,updateCount,issue,stLine,parameter,storeRow,storeKey,storeValue,priorStore] {
-    [d,countStores,lastStore,updateCount] if (d>=8192 && countStores(lastStore[d])>=updateCount[d-8192]) {
-        [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]);
+unverified proc recordWrite(i,k,d,x,v) uses [writePosition,spec,currentFn,spendWrite,remainingWrites,lastStore,issue,stLine,parameter,storeRow,linkStore,storeKey,storeValue,priorStore] {
+    [d] if (d>=8192) {
+        [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
+        [spendWrite,remainingWrites,position] var allowed = spendWrite(remainingWrites[position,1]);
+        [allowed] if (!allowed) {
+            [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]);
+        }
     }
     [storeRow,i,k] var id = storeRow(i,k);
-    [storeKey,id,x] storeKey[id] = x;
-    [storeValue,id,v] storeValue[id] = v;
-    [priorStore,id,lastStore,d] priorStore[id] = lastStore[d];
-    [lastStore,d,id] lastStore[d] = id;
-    [] return 0;
+    [linkStore,lastStore,d,priorStore,id,storeKey,storeValue,x,v] return linkStore(
+        lastStore[d,1],priorStore[id,1],storeKey[id,1],storeValue[id,1],id,x,v);
 }
 
 // Contract expressions cannot call procedures. Stage every index and
@@ -254,16 +244,16 @@ unverified proc findStore(head,x,a) uses [matchCell,storeKey,loc,priorStore,comp
     }
     [] return 0;
 }
-unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,updateHead,lastStore,countStores,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,storeValue,plannedValue] {
+unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,storeValue,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     // Restore all entry views together, including for the scalar postcondition.
     [] var j = 0;
     [j,inputs,s] while (j<inputs[s]) {
         [s,j] var paramId = s*8+j;
         [updateCount,paramId] if (updateCount[paramId]) {
-            [updateHead,j,lastStore,paramId] updateHead[j] = lastStore[8192+paramId];
-            [lastStore,paramId] lastStore[8192+paramId] = 0;
-            [countStores,updateHead,j,updateCount,paramId] if (countStores(updateHead[j])!=updateCount[paramId]) {
+            [finishWrites,lastStore,paramId,updateHead,j,remainingWrites] var fulfilled =
+                finishWrites(lastStore[8192+paramId,1],updateHead[j,1],remainingWrites[j]);
+            [fulfilled] if (!fulfilled) {
                 [issue,intentLine,s,parameter,paramId] issue(intentLine[s],"update-required",parameter[paramId]);
             }
         }

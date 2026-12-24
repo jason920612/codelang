@@ -246,6 +246,17 @@ proc relay implements Relay {
     effects = json.loads(execute(CLC, "effects", source)[0])
     assert [f["updates"] for f in effects["functions"]] == ["right", "right"]
 
+    # Keep right writable in both contracts. Only Store drops its second
+    # write, so the unchanged Relay must prove both writes again.
+    before = cache.read_bytes()
+    source.write_text(moved[:moved.index("intent Relay")] + same[same.index("intent Relay"):])
+    for flags in (("--incremental", cache), ()):
+        out, log = execute(CLC, "emit-c", source, "relay", *flags, ok=False)
+        assert not out and "update-required right" in log and cache.read_bytes() == before, log
+        if flags:
+            assert [s[7:] for s in log.splitlines() if s.startswith("verify ")] == symbols, log
+    assert "proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in emit(same, [], [], "relay")
+
     # Moving just the second clause makes left writable. The public
     # effects and returned arrays follow parameter order, even here.
     both = same.replace("right[0]", "left[0]").replace("[right] left[0]", "[left] left[0]")

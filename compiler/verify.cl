@@ -851,7 +851,7 @@ unverified proc projectEquations(a,b,n) uses [steps,error,opaque,delta,equationC
     [] return 1;
 }
 
-unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,replay,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,replay,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [paths,f] paths[f] = paths[f]+1;
     [paths,f] if (paths[f]>1024) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [top] top[0] = 32;
@@ -874,8 +874,11 @@ unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var descriptor = 8192+s*8+j;
-        [lastStore,descriptor] lastStore[descriptor] = 0;
-        [extent,descriptor] if (extent[descriptor]) { [env,j,descriptor] env[j] = descriptor; }
+        [extent,descriptor] if (extent[descriptor]) {
+            [beginWrites,lastStore,descriptor,remainingWrites,j,updateCount,s] beginWrites(
+                lastStore[descriptor,1],remainingWrites[j,1],updateCount[s*8+j]);
+            [env,j,descriptor] env[j] = descriptor;
+        }
         else {
             [constVal,low,j] var v = constVal(low[j]);
             [hi,v,high,j] hi[v] = high[j];
