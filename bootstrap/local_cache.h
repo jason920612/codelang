@@ -10,6 +10,8 @@
 // At most 512 contract/proof pairs and 512 C bodies. A check-only run
 // may carry over all C bodies from a different, previously emitted graph.
 enum { CACHE_BYTES=2*1024*1024, CACHE_RECORDS=3*512, CACHE_GROUPS=5 };
+_Static_assert(PTRDIFF_MAX>=2147483647 && sizeof(DWORD)==4 && sizeof(unsigned long)==4,
+               "cache offsets and file lengths require Windows widths");
 static const char cache_tag[]="CLMEMO01";
 typedef struct {
     unsigned group;
@@ -22,7 +24,7 @@ typedef struct {
     unsigned count,written,touched[CACHE_GROUPS];
     unsigned char *next;
     size_t used;
-    int overflow;
+    int overflow,committed;
     char *pending_key;
     const char *cached_body;
     V pending_group,pending_name;
@@ -50,7 +52,7 @@ static int cache_image(void) {
         store.image.cbData=(DWORD)n;
         ok=store.image.pbData && fread(store.image.pbData,1,(size_t)n,exe)==(size_t)n;
     }
-    fclose(exe);
+    if (fclose(exe)) ok=0;
     return ok;
 }
 // Sort the fixed row index only. The original byte image stays intact for
@@ -61,7 +63,7 @@ static int cache_order(const void *left,const void *right) {
     return strcmp(a->name,b->name);
 }
 static int cache_parse(void) {
-    if (!store.old.pbData || !store.old.cbData) return 0;
+    if (!store.old.pbData || !store.old.cbData || store.old.cbData>CACHE_BYTES || store.count) return 0;
     const char *p=(const char *)store.old.pbData;
     const char *end=p+store.old.cbData;
     while (p<end) {
@@ -70,6 +72,7 @@ static int cache_parse(void) {
         r->group=(unsigned)*p++;
         const char **fields[]={&r->name,&r->key,&r->data};
         for (int i=0;i<3;i++) {
+            if (p==end) return 0;
             *fields[i]=p;
             const char *zero=memchr(p,0,(size_t)(end-p));
             if (!zero || zero==p) return 0;
@@ -95,33 +98,40 @@ static V z_cacheOpen(V path) {
     if (store.path || n<=8 || strcmp(file+n-8,".clcache")) return cl_stop("expected PATH.clcache");
     store.path=file;
     if (atexit(cache_close) || !cache_image()) return 0;
-    store.next=malloc(CACHE_BYTES);
-    if (!store.next) return 0;
     FILE *in=fopen(file,"rb");
-    if (!in) return errno==ENOENT;
-    char magic[8];
-    if (fread(magic,1,8,in)!=8 || memcmp(magic,cache_tag,8)) {
-        fclose(in);
-        fprintf(stderr,"cache: unknown file, leaving it intact\n");
-        return 0;
+    if (!in) {
+        if (errno!=ENOENT) return 0;
+    } else {
+        char magic[8];
+        if (fread(magic,1,8,in)!=8 || memcmp(magic,cache_tag,8)) {
+            fclose(in);
+            fprintf(stderr,"cache: unknown file, leaving it intact\n");
+            return 0;
+        }
+        DWORD limit=CACHE_BYTES+4096;
+        DATA_BLOB sealed={0,malloc(limit)};
+        if (!sealed.pbData) { fclose(in); return 0; }
+        sealed.cbData=(DWORD)fread(sealed.pbData,1,limit,in);
+        int bad=ferror(in);
+        if (fclose(in)) bad=1;
+        if (bad) { free(sealed.pbData); return 0; }
+        DATA_BLOB loaded={0};
+        int ok=sealed.cbData<limit && sealed.cbData>0 &&
+            CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&loaded);
+        free(sealed.pbData);
+        if (ok) store.old=loaded;
+        if (!ok || !cache_parse()) {
+            fprintf(stderr,"cache: stale or damaged, rebuilding\n");
+            store.count=0;
+            store.old.cbData=0;
+        }
     }
-    DWORD limit=CACHE_BYTES+4096;
-    DATA_BLOB sealed={0,malloc(limit)};
-    if (!sealed.pbData) { fclose(in); return 0; }
-    sealed.cbData=(DWORD)fread(sealed.pbData,1,limit,in);
-    int ok=!ferror(in) && sealed.cbData<limit && sealed.cbData>0;
-    fclose(in);
-    ok=ok && CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&store.old);
-    free(sealed.pbData);
-    if (!ok || store.old.cbData>CACHE_BYTES || !cache_parse()) {
-        fprintf(stderr,"cache: stale or damaged, rebuilding\n");
-        store.count=0;
-        store.old.cbData=0;
-    }
-    return 1;
+    // Only successful opens may enable lookups, writes or publication.
+    store.next=malloc(CACHE_BYTES);
+    return store.next!=NULL;
 }
 static V z_cacheGet(V group,V name,V key) {
-    if (group<1 || group>=CACHE_GROUPS || !store.next) return cl_stop("invalid cache group");
+    if (group<1 || group>=CACHE_GROUPS || !store.next || store.committed) return cl_stop("invalid cache group");
     if (store.pending_key) return cl_stop("unfinished cache record");
     store.touched[group]=1;
     const char *id=cl_ptr(name);
@@ -148,7 +158,7 @@ static V z_cacheGet(V group,V name,V key) {
 static void cache_append(unsigned group,const char *name,const char *key,const char *data) {
     const char *fields[]={name,key,data};
     if (store.overflow) return;
-    if (store.written>=CACHE_RECORDS || store.used>=CACHE_BYTES) { store.overflow=1; return; }
+    if (store.written>=CACHE_RECORDS || store.used>=CACHE_BYTES || !*name || !*key || !*data) { store.overflow=1; return; }
     ++store.written;
     store.next[store.used++]=(unsigned char)group;
     for (int i=0;i<3;i++) {
@@ -159,7 +169,7 @@ static void cache_append(unsigned group,const char *name,const char *key,const c
     }
 }
 static V z_cachePut(V group,V name,V key,V data) {
-    if (group<1 || group>=CACHE_GROUPS || !store.next) return cl_stop("invalid cache group");
+    if (group<1 || group>=CACHE_GROUPS || !store.next || store.committed) return cl_stop("invalid cache group");
     store.touched[group]=1;
     if (key) {
         if (store.pending_key) return cl_stop("unfinished cache record");
@@ -212,14 +222,15 @@ static int cache_replace(DATA_BLOB sealed) {
         ok=WriteFile(out,cache_tag,8,&written,NULL) && written==8 &&
            WriteFile(out,sealed.pbData,sealed.cbData,&written,NULL) && written==sealed.cbData;
         if (!CloseHandle(out)) ok=0;
-        if (ok) ok=MoveFileExA(pending,store.path,MOVEFILE_REPLACE_EXISTING);
+        if (ok) ok=MoveFileExA(pending,store.path,MOVEFILE_REPLACE_EXISTING)!=0;
         if (!ok) DeleteFileA(pending);
     }
     free(pending);
     return ok;
 }
 static V z_cacheCommit(void) {
-    if (!store.next || store.pending_key || cl_capture || fflush(stdout) || ferror(stdout)) return 0;
+    if (!store.next || store.committed || store.pending_key || cl_capture || fflush(stdout) || ferror(stdout)) return 0;
+    store.committed=1;
     // Treat the two code groups as one snapshot. Checking without emitting
     // preserves code, while emitting replaces both groups even when the new
     // project has no functions or no procedures in one of them.
@@ -258,8 +269,8 @@ static V z_cacheCommit(void) {
     }
     DATA_BLOB plain={(DWORD)store.used,store.next},sealed={0};
     if (!CryptProtectData(&plain,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&sealed)) return 0;
-    int ok=cache_replace(sealed);
-    LocalFree(sealed.pbData);
+    int ok=sealed.pbData && sealed.cbData && sealed.cbData<CACHE_BYTES+4096 && cache_replace(sealed);
+    if (sealed.pbData) LocalFree(sealed.pbData);
     return ok;
 }
 #endif

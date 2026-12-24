@@ -7,16 +7,20 @@ from prove_capture_cache import check_cache_layout, check_cache_protocol
 
 def check_cache_mutations(ast):
     functions = {f.decl.name: f for f in ast.ext if isinstance(f, c.FuncDef)}
-    check_cache_layout(ast)
-    check_cache_protocol(functions)
+    capacity = check_cache_layout(ast)
+
+    def protocol(definitions):
+        return check_cache_protocol(definitions, capacity)
+
+    protocol(functions)
 
     def rejected(check, value, reason):
         try:
             check(value)
         except ValueError as error:
-            assert reason in str(error), error
+            assert (reason or "C proof failed") in str(error), error
             return
-        raise AssertionError("accepted cache mutation: " + reason)
+        raise AssertionError("accepted cache mutation: " + str(reason))
 
     def layout(name, change, reason):
         # Clone only the altered declaration, keeping the input for the
@@ -34,6 +38,7 @@ def check_cache_mutations(ast):
 
     layout("store", lambda d: setattr(d, "storage", [] if d.storage else ["static"]), "ownership of store")
     layout("store", lambda d: setattr(d, "init", c.InitList([c.Constant("int", "1")])), "ownership of store")
+    layout("cache_tag", lambda d: setattr(d.init, "value", '"CLMEMO02"'), "cache format tag")
     layout("LocalCache", lambda d: setattr(next(f for f in d.type.type.decls if f.name == "used").type.type,
                                           "names", ["unsigned", "short"]), "layout of LocalCache")
     reduced = copy(ast)
@@ -46,16 +51,35 @@ def check_cache_mutations(ast):
                     value.value = c.Constant("int", "2097151")
     rejected(check_cache_layout, reduced, "capacity")
 
-    def change(name, mutate, reason):
+    def change(name, mutate, reason=None):
         altered = functions.copy()
         altered[name] = deepcopy(functions[name])
         mutate(altered[name].body.block_items)
-        rejected(check_cache_protocol, altered, reason)
+        rejected(protocol, altered, reason)
 
     get, put = "z_cacheGet", "z_cachePut"
     change("z_cacheOpen", lambda b: b.pop(4), "single owner initialization")
-    change("z_cacheOpen", lambda b: setattr(b[5].rvalue.args.exprs[0], "name", "CACHE_RECORDS"),
-           "single owner initialization")
+    change("z_cacheOpen", lambda b: setattr(b[7].rvalue.args.exprs[0], "name", "CACHE_RECORDS"),
+           "enable only after successful open")
+    change("z_cacheOpen", lambda b: b.insert(5, b.pop(7)), "single owner initialization")
+    change("z_cacheOpen", lambda b: setattr(b[8].expr, "op", "=="), "enable only after successful open")
+    change("z_cacheOpen", lambda b: setattr(b[6].iftrue.block_items[0].cond, "op", "=="), "missing file only")
+
+    def loading(mutate, reason):
+        change("z_cacheOpen", lambda b: mutate(b[6].iffalse.block_items), reason)
+
+    loading(lambda b: setattr(b[1].cond, "op", "&&"), "tag and input")
+    loading(lambda b: setattr(b[2].init.right, "value", "0"), "tag and input")
+    loading(lambda b: setattr(b[5].rvalue.expr.args.exprs[1], "value", "2"), "read and close")
+    loading(lambda b: setattr(b[7].iftrue.rvalue, "value", "0"), "read and close")
+    loading(lambda b: b[8].iftrue.block_items.pop(), "read and close")
+    loading(lambda b: setattr(b[10].init.left.left, "op", "<="), "adoption and rollback")
+    loading(lambda b: setattr(b[12].iftrue.rvalue, "name", "sealed"), "adoption and rollback")
+    loading(lambda b: setattr(b[13].cond, "op", "&&"), "adoption and rollback")
+    loading(lambda b: b[13].iftrue.block_items.pop(1), "adoption and rollback")
+    loading(lambda b: b[13].iftrue.block_items.pop(2), "adoption and rollback")
+    change(get, lambda b: setattr(b[0], "cond", b[0].cond.left), "key transfer")
+    change(put, lambda b: setattr(b[0], "cond", b[0].cond.left), "record pairing")
     change(get, lambda b: b.pop(1), "key transfer")
     change(get, lambda b: setattr(b[4].iftrue.block_items[0], "rvalue", c.ID("cl_capture")), "key transfer")
     change(get, lambda b: setattr(b[8].iftrue.block_items[0].iftrue.block_items[0].rvalue.field, "name", "key"),
@@ -78,20 +102,19 @@ def check_cache_mutations(ast):
     change(put, lambda b: b.insert(7, b.pop(8)), "release order")
     change(put, lambda b: setattr(b[8].args.exprs[0], "name", "value"), "release order")
     change(put, lambda b: b.pop(10), "release order")
-    change("cache_close", lambda b: setattr(b[0].args.exprs[0].field, "name", "cached_body"), "exit cleanup")
+    change("cache_close", lambda b: setattr(b[0].args.exprs[0].field, "name", "cached_body"))
 
-    change("cache_append", lambda b: setattr(b[2].cond.right, "op", ">"), "record reservation")
+    change("cache_append", lambda b: setattr(b[2].cond.left.left.left.right, "op", ">"), "record reservation")
+    change("cache_append", lambda b: setattr(b[2], "cond", b[2].cond.left), "record reservation")
     change("cache_append", lambda b: setattr(b[5].stmt.block_items[0].init.right, "value", "0"),
            "bounded field copy")
     change("cache_append", lambda b: setattr(b[5].stmt.block_items[1].cond.right, "op", "+"),
            "bounded field copy")
     change("cache_append", lambda b: setattr(b[5].stmt.block_items[2].args.exprs[2], "name", "cl_written"),
            "bounded field copy")
-    change("z_cacheCommit", lambda b: b.pop(0), "publish only complete records")
-    change("z_cacheCommit", lambda b: b.pop(2), "publish only complete records")
-    change("cache_parse", lambda b: b.insert(0, c.UnaryOp("p++", c.ID("cl_written"))),
-           "unexpected transfer in cache_parse")
-    change("cache_parse", lambda b: b.insert(0, deepcopy(functions["cache_close"].body.block_items[-1])),
-           "unexpected release in cache_parse")
-    change("cache_replace", lambda b: b.insert(0, c.UnaryOp("&", c.ID("store"))),
-           "whole store in cache_replace")
+    change("z_cacheCommit", lambda b: b.pop(0))
+    change("z_cacheCommit", lambda b: b.pop(2))
+    change("cache_parse", lambda b: b.insert(0, c.UnaryOp("p++", c.ID("cl_written"))))
+    change("cache_parse", lambda b: b.insert(0, deepcopy(functions["cache_close"].body.block_items[-1])))
+    change("cache_replace", lambda b: b.insert(0, c.UnaryOp("&", c.ID("store"))))
+    change("z_warn", lambda b: b.insert(0, c.UnaryOp("&", c.ID("store"))), "unexpected cache access")

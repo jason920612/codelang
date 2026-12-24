@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "f1effacff38c07c3d52b2f86d59096a451baa0f839d56bb2e4f2c9980467959e"
+AUDITED_GRAPH = "702edc8e77fd3be2378a66b0b32542db093f8133e9558261ebcbbb1eb6930464"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -1486,10 +1486,10 @@ def check_disabled_cache(f):
 def cache_functions(ast):
     from pycparser import c_ast as c
     return {f.decl.name: tree(f) for f in ast.ext
-            if isinstance(f, c.FuncDef) and f.decl.name in CACHE_STUBS}
+            if isinstance(f, c.FuncDef) and (f.decl.name in CACHE_STUBS or f.decl.name.startswith("cache_"))}
 
 
-def runtime_variant(ast, mode=None, expected=None, cache=None):
+def runtime_variant(ast, mode=None, expected=None, cache=None, verified=None):
     """Check ownership separately from the common proof over the default AST."""
     from pycparser import c_ast as c
     from prove_runtime import ARG_STORAGE, CAPTURE_STORAGE, PROVEN, TEXT_STORAGE, require, runtime_layout, text_type
@@ -1547,15 +1547,18 @@ def runtime_variant(ast, mode=None, expected=None, cache=None):
         require(not TEXT_STORAGE.intersection(symbols), "unexpected direct text table access")
     require(builtins == BUILTINS.keys(), "missing runtime builtin")
     require(functions.keys() == PROVEN, "missing native definition")
+    if cache is not None:
+        from prove_capture_cache import cache_widths, check_cache_layout, check_cache_protocol
+        require(assumptions and assumptions.pop() == tree(cache_widths()), "cache pointer and file widths")
     result = (functions, limits, assumptions)
     if expected is not None:
         require(result == expected, "runtime variant changes a verified definition or capacity")
     if cache is not None:
-        from prove_capture_cache import check_cache_layout, check_cache_protocol
-        require(cache.keys() == CACHE_STUBS and cache_functions(ast) == cache,
-                "enabled cache differs from reviewed implementation")
-        check_cache_layout(ast)
-        check_cache_protocol(full)
+        require(cache_functions(ast) == cache, "enabled cache differs from reviewed implementation")
+        rules = check_cache_protocol(full, check_cache_layout(ast))
+        require(cache.keys() == rules.keys(), "missing cache function rule")
+        if verified is not None:
+            verified.update(rules)
     return result
 
 
@@ -1619,8 +1622,14 @@ def inspect(cc, name, approved):
         check_macros(source(name))
         prove(ast)
         check_runtime_variants(cc, ast)
-    elif name == RUNTIME[1] and (TEXT_STORAGE | ARG_STORAGE).intersection(refs(ast)):
-        raise ValueError("unexpected direct text table access in local_cache.h")
+    elif name == RUNTIME[1]:
+        if (TEXT_STORAGE | ARG_STORAGE).intersection(refs(ast)):
+            raise ValueError("unexpected direct text table access in local_cache.h")
+        # The standalone dependency graph must describe exactly the code
+        # checked with the runtime storage and the target assumptions.
+        cache_proofs = {}
+        enabled = syntax(cc, RUNTIME[0], ("_WIN32", "CLC_LOCAL_CACHE"))
+        runtime_variant(enabled, cache=cache_functions(ast), verified=cache_proofs)
     for n in ast.ext:
         if isinstance(n, c.FuncDef):
             symbol = n.decl.name
@@ -1636,6 +1645,8 @@ def inspect(cc, name, approved):
                     status["assumes"] = ASSUMPTIONS[symbol]
             elif name == RUNTIME[0] and symbol in CACHE_STUBS:
                 status = dict(proof=symbol, assumes=["local cache disabled"])
+            elif name == RUNTIME[1] and symbol in cache_proofs:
+                status = dict(proof=symbol, assumes=cache_proofs[symbol])
             elif approved.get(symbol, {}).get("unverified") is True:
                 status = dict(unverified=True)
             else:

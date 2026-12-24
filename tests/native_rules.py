@@ -10,13 +10,20 @@ from prove_runtime import ASSUMPTIONS, PROVEN, check_macros, prove
 from intern_rules import check_intern
 from capture_rules import check_capture
 from capture_cache_rules import check_cache_mutations
+from cache_row_rules import check_row_mutations
+from cache_file_rules import check_file_mutations
+from cache_commit_rules import check_commit_mutations
 from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
 cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
-assert cache["z_cacheGet"].get("proof_required") is True and "unverified" not in cache["z_cacheGet"]
+for name, row in cache.items():
+    if not row.get("storage"):
+        assert row.get("proof") == name and row["assumes"] and "unverified" not in row
+reference = audit_native.inspect(cc, "src/main.c", {})["declarations"]
+assert reference["main"].get("proof_required") is True and "unverified" not in reference["main"]
 assert {name for name, row in unknown.items() if not row.get("storage")} == PROVEN | audit_native.CACHE_STUBS
 assert unknown["cl_add"]["proof"] == "cl_add"
 for name in audit_native.CACHE_STUBS:
@@ -180,6 +187,9 @@ part_ast = audit_native.syntax(cc, audit_native.RUNTIME[0], ("CL_PART",))
 owner_ast = audit_native.syntax(cc, audit_native.RUNTIME[0], ("CL_OWNER", "_WIN32", "CLC_LOCAL_CACHE"))
 cache_api = audit_native.cache_functions(audit_native.syntax(cc, audit_native.RUNTIME[1]))
 check_cache_mutations(owner_ast)
+check_row_mutations(owner_ast)
+check_file_mutations(owner_ast)
+check_commit_mutations(owner_ast)
 
 
 def reject_variant(ast, mode, symbol, change, reason):

@@ -20,6 +20,26 @@ def execute(*argv, ok=True):
     return p.stdout, log
 
 
+def verify_store_protocol(work):
+    exe = work / "protocol.exe"
+    path = work / "record.clcache"
+    execute(GCC, "-std=c11", "-I", ROOT / "bootstrap", ROOT / "tests/cache_protocol.c",
+            "-lcrypt32", "-o", exe)
+    execute(exe, "rows")
+    path.write_bytes(b"unrelated file")
+    execute(exe, "unknown", path)
+    assert path.read_bytes() == b"unrelated file"
+    path.unlink()
+    execute(exe, "empty", path)
+    assert not path.exists()
+    execute(exe, "first", path)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    for operation in ("late-read", "late-write"):
+        assert "invalid cache group" in execute(exe, operation, path, ok=False)[1]
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    assert set(work.iterdir()) == {exe, path}
+
+
 def verify_cache(work):
     source = work / "program.cl"
     cache = work / "latest.clcache"
@@ -794,6 +814,7 @@ def verify_cc_identity(work):
     for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py",
                  "tools/prove_stream.py", "tools/prove_capture.py", "tools/prove_strings.py",
                  "tools/prove_capture_cache.py",
+                 "tools/prove_cache_file.py", "tools/prove_cache_rows.py", "tools/prove_cache_commit.py",
                  "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json",
                  "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "examples/checkout.cl"):
         (work / name).parent.mkdir(exist_ok=True)
@@ -844,6 +865,9 @@ def verify_cc_identity(work):
                          (work / "tools/prove_capture.py", ".clcache"),
                          (work / "tools/prove_strings.py", ".clpack"),
                          (work / "tools/prove_capture_cache.py", ".clcache"),
+                         (work / "tools/prove_cache_file.py", ".clpack"),
+                         (work / "tools/prove_cache_rows.py", ".clcache"),
+                         (work / "tools/prove_cache_commit.py", ".clpack"),
                          (work / "tools/prove_intern.py", ".clpack")]:
         alias = Path(str(target) + suffix)
         os.link(item, alias)
@@ -1274,7 +1298,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
         assert stable == {p: p.read_bytes() for p in work.iterdir()}
 
 
-for check in (verify_cache, verify_module_reuse, verify_choice_reuse, verify_entry_witness, verify_path_replay,
+for check in (verify_store_protocol, verify_cache, verify_module_reuse, verify_choice_reuse, verify_entry_witness, verify_path_replay,
               verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_capacity, verify_large_output):

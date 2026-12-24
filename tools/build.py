@@ -204,7 +204,8 @@ def run(args):
               Path(__file__), Path(audit_native.__file__), audit_native.RECORD,
               TOOLS / "prove_runtime.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
               TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
-              TOOLS / "prove_capture_cache.py"}
+              TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
+              TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py"}
     inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
     if effects:
         inputs.add(effects.resolve())

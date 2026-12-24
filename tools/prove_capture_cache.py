@@ -1,14 +1,25 @@
-"""Check ownership transfers between the C capture stream and the Windows cache.
+"""Check the sequential Windows cache protocol and its runtime boundary.
 
 These are structural rules on the preprocessed AST. They cover normal returns
 in a sequential process. cl_stop terminates it, and the runtime checks establish
 the contracts of cl_take_capture, cl_write and cl_ptr. Keys and generated C are
-NUL-free before termination. A successful cache_parse supplies immutable,
-terminated fields in store.old until cache_close. The snapshot parser, OS I/O
-and error-exit reclamation of temporary local allocations are outside this rule.
+NUL-free before termination. The row proof establishes that old fields
+remain readable until cache_close. OS operations are contracts, including
+the lifetime and length of buffers returned by Windows.
 """
 from functools import lru_cache
 from pycparser import c_ast as c, c_parser
+
+TRANSFER_ASSUMPTIONS = {
+    "z_cacheOpen": ["zero-initialized private store", "immutable cl_ptr path",
+                    "standard file and allocation operations", "Windows returns a readable owned span on success"],
+    "z_cacheGet": ["sequential store", "cl_ptr and cl_take_capture preconditions",
+                   "standard bsearch and strcmp on the validated sorted index"],
+    "z_cachePut": ["sequential store", "valid capture or immutable borrowed field",
+                   "cl_ptr and cl_write preconditions", "standard free and strlen"],
+    "cache_append": ["private destination", "valid group and disjoint terminated fields",
+                     "standard strlen and memcpy"],
+}
 
 
 def require(ok, detail):
@@ -35,7 +46,9 @@ def rules(source):
 
 @lru_cache(maxsize=None)
 def statements(source):
-    f = rules("typedef int CacheEntry; void rule(void) {" + source + "}")[-1]
+    f = rules("typedef int CacheEntry; typedef int FILE; typedef unsigned long DWORD;"
+              "typedef int wchar_t; typedef void *HANDLE;"
+              "void rule(void) {" + source + "}")[-1]
     return tuple(map(shape, f.body.block_items))
 
 
@@ -84,6 +97,12 @@ def append_bounds(limit, text, rows):
     entails(cursor + (remaining + ONE - width,), (end + ONE - after,), "cache overflow guard")
 
 
+def cache_widths():
+    return rules('''typedef unsigned long DWORD;
+        _Static_assert(PTRDIFF_MAX>=2147483647 && sizeof(DWORD)==4 && sizeof(unsigned long)==4,
+                       "cache offsets and file lengths require Windows widths");''')[-1]
+
+
 def check_cache_layout(ast):
     """The host independently checks cl_ac linkage for each build mode."""
     layout = rules("""
@@ -98,7 +117,7 @@ def check_cache_layout(ast):
             unsigned count, written, touched[CACHE_GROUPS];
             unsigned char *next;
             size_t used;
-            int overflow;
+            int overflow, committed;
             char *pending_key;
             const char *cached_body;
             V pending_group, pending_name;
@@ -107,7 +126,11 @@ def check_cache_layout(ast):
     constants = {}
     objects = {}
     expected = {"store", "cl_ac", "cl_capture", "cl_written", "cl_capacity", "cl_body_limit"}
+    tag = rules('static const char cache_tag[]="CLMEMO01";')[0]
+    found = []
     for node in ast.ext:
+        if isinstance(node, c.Decl) and node.name == "cache_tag":
+            found.append(shape(node))
         if isinstance(node, c.Decl) and isinstance(node.type, c.Enum) and node.type.values:
             for item in node.type.values.enumerators:
                 if item.name in {"CACHE_BYTES", "CACHE_RECORDS", "CACHE_GROUPS", "STR_BYTES"}:
@@ -118,6 +141,9 @@ def check_cache_layout(ast):
             objects[node.name] = node
         if not isinstance(node, c.FuncDef):
             require({"store", "cache_close", "cache_append"}.isdisjoint(names(node)), "global store alias")
+    require(found == [shape(tag)], "cache format tag")
+    require(any(isinstance(d, c.StaticAssert) and shape(d) == shape(cache_widths()) for d in ast.ext),
+            "cache pointer and file widths")
     require(constants.get("CACHE_BYTES") == 2*1024*1024 and constants.get("CACHE_RECORDS") == 3*512
             and constants.get("CACHE_GROUPS") == 5 and "STR_BYTES" in constants, "capacity")
     append_bounds(constants["CACHE_BYTES"], constants["STR_BYTES"], constants["CACHE_RECORDS"])
@@ -131,6 +157,7 @@ def check_cache_layout(ast):
             "LocalCache store", "char *cl_capture", "size_t cl_written", "size_t cl_capacity",
             "V cl_body_limit")))[1:]:
         require(shape(objects[decl.name]) == shape(decl), "ownership of " + decl.name)
+    return constants["STR_BYTES"]
 
 
 def body(functions, name, prototype):
@@ -142,7 +169,7 @@ def body(functions, name, prototype):
 
 
 VALID_GROUP = """
-    if (group<1 || group>=CACHE_GROUPS || !store.next) return cl_stop("invalid cache group");
+    if (group<1 || group>=CACHE_GROUPS || !store.next || store.committed) return cl_stop("invalid cache group");
 """
 NO_PENDING = 'if (store.pending_key) return cl_stop("unfinished cache record");'
 
@@ -226,7 +253,9 @@ def check_append(functions):
     check(append[:5], """
         const char *fields[]={name,key,data};
         if (store.overflow) return;
-        if (store.written>=CACHE_RECORDS || store.used>=CACHE_BYTES) { store.overflow=1; return; }
+        if (store.written>=CACHE_RECORDS || store.used>=CACHE_BYTES || !*name || !*key || !*data) {
+            store.overflow=1; return;
+        }
         ++store.written;
         store.next[store.used++]=(unsigned char)group;
     """, "record reservation")
@@ -243,95 +272,106 @@ def check_append(functions):
     """, "bounded field copy")
 
 
-def outside_transfer(node, owner, fields):
-    """Allow specific fields only. Reject bare store references and aliases."""
-    if isinstance(node, c.StructRef) and isinstance(node.name, c.ID) and node.name.name == "store":
-        require(node.type == "." and isinstance(node.field, c.ID) and node.field.name in fields,
-                "unexpected field in " + owner)
-        return
-    if isinstance(node, c.ID):
-        require(node.name != "store", "whole store in " + owner)
-    if owner == "z_cacheCommit":
-        # The remaining commit code may compare or publish the completed
-        # buffer. It may not advance the cursor or release the snapshot.
-        if isinstance(node, c.Assignment):
-            require("store" not in names(node.lvalue), "snapshot mutation")
-        if isinstance(node, c.UnaryOp) and node.op in {"++", "--", "p++", "p--"}:
-            require("store" not in names(node.expr), "snapshot mutation")
-        if isinstance(node, c.FuncCall):
-            require(isinstance(node.name, c.ID) and node.name.name in {
-                "memcmp", "strlen", "bsearch", "strcmp", "CryptProtectData", "cache_replace", "LocalFree"},
-                "unexpected publication operation")
-    for _, child in node.children():
-        outside_transfer(child, owner, fields)
+def open_bounds(capacity):
+    """The suffix, sealed input and published row extents all fit on Win32."""
+    from prove_runtime import ONE, LEN, N, POS, entails
+    zero = ONE.times(0)
+    size = ONE.times(2**32 - 1)
+    suffix = ONE.times(8)
+    pool = ONE.times(capacity)
+    limit = ONE.times(2*1024*1024 + 4096)
+    # The path is a terminated table entry. Subtract only after n>8,
+    # and compare through the original terminator, never beyond the pool.
+    path = (suffix + ONE - LEN, LEN + ONE - pool)
+    begin = LEN - suffix
+    entails(path, (ONE - begin, begin + suffix + ONE - pool, LEN - size), "cache filename span")
+    # fread returns a byte count bounded by the allocation. The cast to
+    # DWORD is exact, and neither a zero nor a full read reaches the API.
+    read = (zero - N, N - limit)
+    entails(read, (limit - size, N - size), "cache input length")
+    accepted = read + (ONE - N, N + ONE - limit)
+    entails(accepted, (ONE - N, N - limit), "sealed input span")
+    # The group must be a nonzero byte before indexing touched[] and
+    # before casting to the cache's unsigned group and byte representations.
+    entails((ONE - POS, POS + ONE - ONE.times(5)), (zero - POS, POS - ONE.times(4),
+             POS - ONE.times(255)), "cache group range")
 
 
-def check_cache_protocol(functions):
-    """Check the capture boundary, leaving unrelated snapshot operations opaque."""
-    check_lookup(functions)
-    check_transfer(functions)
-    check_append(functions)
-    check(body(functions, "cache_close", "void cache_close(void)"), """
-        free(store.pending_key);
-        free(store.image.pbData);
-        free(store.next);
-        if (store.old.pbData) LocalFree(store.old.pbData);
-    """, "exit cleanup")
+def check_open(functions, capacity):
     opening = body(functions, "z_cacheOpen", "V z_cacheOpen(V path)")
-    check(opening[:7], """
+    check(opening[:6], """
         const char *file=cl_ptr(path);
         size_t n=strlen(file);
         if (store.path || n<=8 || strcmp(file+n-8,".clcache")) return cl_stop("expected PATH.clcache");
         store.path=file;
         if (atexit(cache_close) || !cache_image()) return 0;
-        store.next=malloc(CACHE_BYTES);
-        if (!store.next) return 0;
+        FILE *in=fopen(file,"rb");
     """, "single owner initialization")
-    commit = body(functions, "z_cacheCommit", "V z_cacheCommit(void)")
-    check(commit[:3], """
-        if (!store.next || store.pending_key || cl_capture || fflush(stdout) || ferror(stdout)) return 0;
-        if (!store.touched[3] && !store.touched[4]) {
-            for (unsigned i=0;i<store.count;i++) {
-                const CacheEntry *r=&store.rows[i];
-                if (r->group==3 || r->group==4) cache_append(r->group,r->name,r->key,r->data);
-            }
+    require(len(opening) == 9 and isinstance(opening[6], c.If) and
+            isinstance(opening[6].iftrue, c.Compound) and isinstance(opening[6].iffalse, c.Compound),
+            "cache open control flow")
+    from prove_intern import term
+    require(term(opening[6].cond) == ("!", "in"), "cache file presence")
+    check(opening[6].iftrue.block_items or (), "if (errno!=ENOENT) return 0;", "missing file only")
+    read = opening[6].iffalse.block_items or ()
+    check(read[:5], r"""
+        char magic[8];
+        if (fread(magic,1,8,in)!=8 || memcmp(magic,cache_tag,8)) {
+            fclose(in);
+            fprintf(stderr,"cache: unknown file, leaving it intact\n");
+            return 0;
         }
-        if (store.overflow) return 0;
-    """, "publish only complete records")
+        DWORD limit=CACHE_BYTES+4096;
+        DATA_BLOB sealed={0,malloc(limit)};
+        if (!sealed.pbData) { fclose(in); return 0; }
+    """, "cache tag and input allocation")
+    check(read[5:9], """
+        sealed.cbData=(DWORD)fread(sealed.pbData,1,limit,in);
+        int bad=ferror(in);
+        if (fclose(in)) bad=1;
+        if (bad) { free(sealed.pbData); return 0; }
+    """, "cache read and close")
+    # Only the OS success path transfers a span into store.old. A failed
+    # parse can leave partial pointers, but resetting count makes them
+    # unreachable by bsearch and the carry-forward loop.
+    check(read[9:], r"""
+        DATA_BLOB loaded={0};
+        int ok=sealed.cbData<limit && sealed.cbData>0 &&
+            CryptUnprotectData(&sealed,NULL,&store.image,NULL,NULL,CRYPTPROTECT_UI_FORBIDDEN,&loaded);
+        free(sealed.pbData);
+        if (ok) store.old=loaded;
+        if (!ok || !cache_parse()) {
+            fprintf(stderr,"cache: stale or damaged, rebuilding\n");
+            store.count=0;
+            store.old.cbData=0;
+        }
+    """, "cache adoption and rollback")
+    check(opening[7:], """
+        store.next=malloc(CACHE_BYTES);
+        return store.next!=NULL;
+    """, "enable only after successful open")
+    open_bounds(capacity)
 
-    # Prevent unreviewed capture operations in helpers and the remaining
-    # file-I/O paths, including taking the address of private state.
-    transfers = {"cache_close", "cache_append", "z_cacheGet", "z_cachePut", "z_cacheOpen", "z_cacheCommit"}
-    restricted = transfers | {"cl_capture", "cl_written", "cl_capacity", "cl_body_limit", "cl_take_capture",
-                              "cl_write", "z_capture", "z_finish", "z_matchFile", "z_put", "z_num", "z_quote",
-                              "atexit", "realloc"}
-    fields = {"cache_image": {"image"}, "cache_parse": {"old", "rows", "count"},
-              "cache_replace": {"path"}, "z_cacheOpen": {"image", "old", "count"},
-              "z_cacheCommit": {"image", "old", "used", "next", "written", "count", "rows"}}
-    releases = {"z_cacheOpen": "free(sealed.pbData);", "cache_replace": "free(pending);",
-                "z_cacheCommit": "LocalFree(sealed.pbData);"}
+
+def check_cache_protocol(functions, capacity):
+    """Check every cache definition, then seal the state against other users."""
+    from prove_cache_commit import COMMIT_ASSUMPTIONS, prove_commit
+    from prove_cache_file import FILE_ASSUMPTIONS, prove_files
+    from prove_cache_rows import ROW_ASSUMPTIONS, prove_rows
+
+    check_open(functions, capacity)
+    check_lookup(functions)
+    check_transfer(functions)
+    check_append(functions)
+    prove_rows(functions)
+    prove_files(functions, capacity)
+    prove_commit(functions)
+    proofs = {**TRANSFER_ASSUMPTIONS, **ROW_ASSUMPTIONS, **FILE_ASSUMPTIONS, **COMMIT_ASSUMPTIONS}
+    require(set(proofs) == {"cache_image", "cache_order", "cache_parse", "cache_close", "cache_append",
+                            "cache_replace", "z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"},
+            "incomplete cache rule set")
+    private = set(proofs) | {"store", "cache_tag"}
     for name, fn in functions.items():
-        if name in {"z_cacheGet", "z_cachePut", "cache_append", "cache_close"}:
-            continue
-        if name == "z_cacheOpen":
-            rest = opening[7:]
-        elif name == "z_cacheCommit":
-            rest = commit[3:]
-        elif name.startswith(("cache_", "z_cache")):
-            rest = fn.body.block_items or ()
-        else:
-            require((transfers | {"store"}).isdisjoint(names(fn.body)), "unexpected store access in " + name)
-            continue
-        # Only the exit handler releases the old snapshot and the new byte
-        # store. Other cache helpers may release their own temporary data.
-        released = []
-        for stmt in rest:
-            referenced = set(names(stmt))
-            require(restricted.isdisjoint(referenced), "unexpected transfer in " + name)
-            if referenced & {"free", "LocalFree"}:
-                released.append(stmt)
-            outside_transfer(stmt, name, fields.get(name, ()))
-        if name in releases:
-            check(released, releases[name], "temporary release in " + name)
-        else:
-            require(not released, "unexpected release in " + name)
+        if name not in proofs:
+            require(private.isdisjoint(names(fn.body)), "unexpected cache access in " + name)
+    return proofs
