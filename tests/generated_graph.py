@@ -2045,7 +2045,12 @@ def check(source, graph, effects):
                             ("literalOffset", "inputs")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
-        for name, field in (("guardTruth", "ensures"), ("zeroPredicate", "ensures"),
+        for name, field in (("guardKind", "ensures"), ("guardKind", "uses"),
+                            ("guardChild", "ensures"), ("guardChild", "requires"),
+                            ("traceOperand", "ensures"), ("traceOperand", "requires"),
+                            ("guardBranch", "ensures"), ("guardBranch", "uses"),
+                            ("guardInput", "ensures"), ("guardInput", "inputs"),
+                            ("guardTruth", "ensures"), ("zeroPredicate", "ensures"),
                             ("guardExcludesZero", "ensures"), ("excludesZero", "ensures"),
                             ("relation", "ensures"), ("orderSign", "ensures"), ("comparisonCode", "requires"),
                             ("cancellation", "ensures"), ("exchangeable", "ensures"),
@@ -2756,23 +2761,28 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_contract_import(changed), name + ": incorrect proof replay")
         for name, needle, replacement in [
-            ("guardedFactor", ["call", "guardTruth", ["call", "guardedFactor", "a", "multiplier"], -1, 1],
-             ["call", "guardTruth", ["call", "guardedFactor", "a", "multiplier"], 1, -1]),
-            ("guardedFactor", ["call", "guardedFactor", ["at", "child", ["+", ["*", "e", 8], 2]], "multiplier"],
-             ["call", "guardedFactor", "b", "multiplier"]),
+            ("guardedFactor", ["at", "count", "e"], 2),
+            ("guardedFactor", ["call", "guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", 1, "test"],
+             ["call", "guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", 1, 1]),
+            ("guardedFactor", ["call", "guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", 2, "test"], "b"),
+            ("guardedFactor", ["?:", "b", ["call", "guardedFactor", "b", "multiplier"], 0], 1),
+            ("guardedFactor", ["==", "kind", 4], ["==", "kind", 3]),
+            ("guardedFactor", ["slice", "child", ["*", "subject", 8], 8],
+             ["slice", "child", ["*", "multiplier", 8], 8]),
             ("guardedFactor", ["call", "identical", "b", "right"], ["call", "identical", "a", "right"]),
             ("guardedFactor", ["call", "identical", "subject", "multiplier"], 1),
             ("guardedFactor", ["at", "val", "literal"], ["at", "val", "subject"]),
             ("isolate", ["<", ["call", "guardedFactor", ["at", "pre", "s"], "basis"], 0],
              ["<=", ["call", "guardedFactor", ["at", "pre", "s"], "basis"], 0]),
-            ("isolate", ["call", "excludesZero", ["at", "lower", "p"], ["at", "upper", "p"]], 1),
+            ("isolate", ["slice", "upper", ["*", "s", 8], 8], ["slice", "lower", ["*", "s", 8], 8]),
+            ("isolate", ["at", "slot", "basis"], ["at", "slot", "common"]),
             ("isolate", [["common"], "var", "basis", "common"], [["next"], "var", "basis", "next"]),
             ("isolate", ["call", "cancellation", ["call", "byte", "k", 0], "nz"],
              ["call", "cancellation", ["call", "byte", "k", 0], 1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_contract_import(changed), name + ": incorrect zero evidence")
-        for name in ("symbolicCall", "importBounds", "guardedFactor"):
+        for name in ("symbolicCall", "importBounds"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
             if name == "symbolicCall":

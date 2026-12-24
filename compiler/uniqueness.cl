@@ -135,6 +135,20 @@ fn excludesZero implements ExcludesZero {
     return [left,right] = left > 0 || right < 0 ? 1 : 0;
 }
 
+// Only a direct reference to an input or one of its cells can
+// borrow that input's bounds. An unused slot cannot lend a proof.
+intent GuardInput<i64>(direct: 0..1, position: 0..63, total: 0..8,
+                       lowInput[8]: -9223372036854775808..9223372036854775807,
+                       highInput[8]: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [ExcludesZero];
+    ensures result == (direct == 1 && position < total &&
+        (lowInput[position] > 0 || highInput[position] < 0) ? 1 : 0);
+}
+proc guardInput implements GuardInput {
+    [direct,position,total] if (direct == 0 || position >= total) { [] return 0; }
+    [excludesZero,lowInput,position,highInput] return excludesZero(lowInput[position],highInput[position]);
+}
+
 // A mandatory comparison excludes zero exactly when substituting zero
 // for the factor falsifies it. Compare directly, even at signed extrema.
 intent GuardExcludesZero<i64>(predicate: 1..6 @Predicate, literalFirst: 0..1,
@@ -154,6 +168,46 @@ proc guardExcludesZero implements GuardExcludesZero {
     [relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;
 }
 
+// The guard walker consumes only typed Boolean nodes. Codes 1..4
+// denote !, &&, ||, ?: and 5 dispatches the six integer comparisons.
+intent GuardKind(head: 0..255, tail: 0..255, width: 0..8) -> 0..5 {
+    uses [OperatorClass];
+    ensures result == (head == 33 && tail == 0 && width == 1 ? 1 :
+        head == 38 && tail == 38 && width == 2 ? 2 :
+        head == 124 && tail == 124 && width == 2 ? 3 :
+        head == 63 && tail == 58 && width == 3 ? 4 :
+        width == 2 && ((head == 60 || head == 62) && (tail == 0 || tail == 61) ||
+        (head == 33 || head == 61) && tail == 61) ? 5 : 0);
+}
+proc guardKind implements GuardKind {
+    [operatorClass,head,tail] var family = operatorClass(head,tail);
+    [width] if (width == 1) { [family] return family == 5 ? 1 : 0; }
+    [width] if (width == 3) { [family] return family == 1 ? 4 : 0; }
+    [width] if (width != 2) { [] return 0; }
+    [family] if (family == 2) { [head] return head == 38 ? 2 : 3; }
+    [family] return family == 3 ? 5 : 0;
+}
+
+// Zero is the absent or irrelevant edge. Every recursive descent
+// follows an actual earlier node in the same postorder expression.
+intent GuardChild(operands[3]: 0..65535, parentId: 1..65535, kind: 1..5,
+                  position: 0..2, test: -1..1) -> 0..65534 {
+    uses [];
+    requires operands[position] < parentId && (operands[position] > 0 ||
+        position == 1 && kind == 1 || position == 2 && kind != 4);
+    ensures result < parentId && result == (position == 0 ? operands[0] :
+        position == 1 && (kind == 5 || (kind == 2 || kind == 4) && test != -1 ||
+        kind == 3 && test != 1) ? operands[1] :
+        position == 2 && kind == 4 && test != 1 ? operands[2] : 0);
+}
+proc guardChild implements GuardChild {
+    [position] if (position == 0) { [operands] return operands[0]; }
+    [position] if (position == 2) { [kind,test,operands] return kind == 4 && test <= 0 ? operands[2] : 0; }
+    [kind] if (kind == 1) { [] return 0; }
+    [kind,test] if (kind == 3 && test == 1 || (kind == 2 || kind == 4) && test == -1) { [] return 0; }
+    [operands] return operands[1];
+}
+
 // Truth of a guard under the hypothesis that the multiplier is zero.
 // -1 means false, 0 is unknown, 1 means true. If the test is unknown,
 // only agreement of both branches can force a value.
@@ -165,6 +219,22 @@ intent GuardTruth(test: -1..1, positive: -1..1, negative: -1..1) -> -1..1 {
 proc guardTruth implements GuardTruth {
     [positive,negative] if (positive == negative) { [positive] return positive; }
     [test,negative,positive] return test < 0 ? negative : test > 0 ? positive : 0;
+}
+
+// A false conjunction and a true disjunction are final regardless
+// of the second truth. Unselected arguments may be left unknown.
+intent GuardBranch(kind: 1..4, test: -1..1, second: -1..1, third: -1..1) -> -1..1 {
+    uses [GuardTruth];
+    ensures result == (kind == 1 ? -test :
+        kind == 2 ? (test < second ? test : second) :
+        kind == 3 ? (test > second ? test : second) :
+        test == 1 ? second : test == -1 ? third : second == third ? second : 0);
+}
+proc guardBranch implements GuardBranch {
+    [kind] if (kind == 1) { [guardTruth,test] return guardTruth(test,-1,1); }
+    [kind] if (kind == 2) { [guardTruth,test,second] return guardTruth(test,second,-1); }
+    [kind] if (kind == 3) { [guardTruth,test,second] return guardTruth(test,1,second); }
+    [guardTruth,test,second,third] return guardTruth(test,second,third);
 }
 
 // If a-b is zero, either orientation of a comparison of a and b

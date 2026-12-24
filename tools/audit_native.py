@@ -329,8 +329,12 @@ EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "parseExpr",
                          "expr", "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
-def trace_operand():
-    return call("traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", at("count", "e"))
+def trace_operand(node="e", position="j"):
+    return call("traceOperand", ["slice", "child", ["*", node, 8], 8], node, position, at("count", node))
+
+
+def guard_child(position):
+    return call("guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", position, "test" if position else 0)
 
 
 def check_definition_storage(buffers):
@@ -509,14 +513,17 @@ def check_expression_storage(procedures, buffers):
     # arrays and slices as well as assignment targets and nested calls.
     roots = {}
     internal = {"make", "append", "primary", "parseExpr", "readOperands"}
+    views = {"traceExpr": [trace_operand()], "isolate": [trace_operand("basis", 0)],
+             "guardedFactor": [trace_operand("subject", 0), trace_operand("multiplier", 0),
+                               trace_operand("multiplier", 1), *(guard_child(i) for i in range(3))]}
 
     def inspect(expr):
         if not isinstance(expr, list) or expr[0] == "text":
             return
         if expr[0] == "call":
             require(expr[1] not in internal, owner + ": unexpected expression constructor")
-            if expr[1] == "traceOperand":
-                require(owner == "traceExpr" and expr == trace_operand(), owner + ": incorrect operand view")
+            if expr[1] in ("traceOperand", "guardChild"):
+                require(expr in views.get(owner, ()), owner + ": incorrect operand view")
                 return
             if expr[1] == "graphExpr":
                 require(expr == call("graphExpr", 1), owner + ": incorrect graph root depth")
@@ -754,12 +761,13 @@ def contract_rule(functions, names, area, arithmetic="i32"):
     specs = {f["fn"]: f for f in functions if f["fn"] in names}
     require(specs.keys() == set(names), "missing " + area + " rule")
 
-    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width=arithmetic):
+    def rule(name, inputs, output, value, pre=None, writes=None, uses=None, width=arithmetic, *, full_post=False):
         spec = specs[name]
+        post = value if full_post else ["==", "result", value]
         require(spec.get("unverified") is False and spec.get("uses") == (uses or [])
                 and spec.get("arithmetic", "i32") == width and spec["inputs"] == inputs
                 and spec["output"] == output and spec.get("requires") == pre
-                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                and spec.get("updates") == writes and spec.get("ensures") == post,
                 name + ": incorrect " + area + " contract")
     return rule
 
@@ -2837,7 +2845,8 @@ def check_identity(bodies):
         "bindUpdate: result-dependent write")
 
 
-FACTOR_FUNCTIONS = ("guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
+FACTOR_FUNCTIONS = ("guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
+                    "guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
                     "comparisonCode", "relation", "orderSign", "cancellation", "exchangeable")
 
 
@@ -2861,6 +2870,52 @@ def check_factor_rules(functions):
 
     def head(c):
         return ["==", "head", ord(c)]
+
+    # A guard must be a complete Boolean operator of the expected arity.
+    def both(*terms):
+        return reduce(lambda a, b: ["&&", a, b], terms)
+
+    def kind(n):
+        return ["==", "kind", n]
+
+    bare, suffix = ["==", "tail", 0], ["==", "tail", ord("=")]
+    compare = either(both(either(head("<"), head(">")), either(bare, suffix)),
+                     both(either(head("!"), head("=")), suffix))
+    dispatch = choose(both(["==", "width", 2], compare), 5)
+    for i, symbol, count in ((4, "?:", 3), (3, "||", 2), (2, "&&", 2), (1, "!", 1)):
+        tail = ord(symbol[1]) if len(symbol) > 1 else 0
+        dispatch = choose(both(head(symbol[0]), ["==", "tail", tail], ["==", "width", count]), i, dispatch)
+    rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch,
+         uses=["OperatorClass"])
+
+    # The first child is required. Only a decisive truth can drop a live edge.
+    pos = [["==", "position", i] for i in range(3)]
+    edge = at("operands", "position")
+    present = either([">", edge, 0], both(pos[1], kind(1)), both(pos[2], ["!=", "kind", 4]))
+    second = either(kind(5), both(either(kind(2), kind(4)), ["!=", "test", -1]),
+                    both(kind(3), ["!=", "test", 1]))
+    third = both(pos[2], kind(4), ["!=", "test", 1])
+    selected = choose(pos[0], at("operands", 0), choose(both(pos[1], second), at("operands", 1),
+                                                       choose(third, at("operands", 2))))
+    earlier = ["<", "result", "parentId"]
+    rule("guardChild", [["operands", [0, 65535], [3]], ["parentId", [1, 65535]],
+                        ["kind", [1, 5]], ["position", [0, 2]], ["test", truth]], [0, 65534],
+         both(earlier, ["==", "result", selected]), both(["<", edge, "parentId"], present), full_post=True)
+    rule("traceOperand", [["operands", [0, 65535], [8]], ["parentId", [1, 65535]],
+                          ["position", [0, 7]], ["total", [1, 8]]], [1, 65534],
+         both(["==", "result", edge], earlier),
+         both(["<", "position", "total"], [">", edge, 0], ["<", edge, "parentId"]), full_post=True)
+    conditional = choose(["==", "test", 1], "second", choose(["==", "test", -1], "third",
+                         choose(["==", "second", "third"], "second")))
+    rule("guardBranch", [["kind", [1, 4]], ["test", truth], ["second", truth], ["third", truth]], truth,
+         choose(kind(1), ["-", "test"], choose(kind(2), choose(["<", "test", "second"], "test", "second"),
+                choose(kind(3), choose([">", "test", "second"], "test", "second"), conditional))),
+         uses=["GuardTruth"])
+    rule("guardInput", [["direct", bit], ["position", [0, 63]], ["total", [0, 8]],
+                        ["lowInput", full, [8]], ["highInput", full, [8]]], bit,
+         choose(both(["==", "direct", 1], ["<", "position", "total"],
+                     either([">", at("lowInput", "position"), 0], ["<", at("highInput", "position"), 0]))),
+         uses=["ExcludesZero"], width="i64")
 
     # Comparison codes are bit masks, in order <, =, >. A zero
     # difference satisfies exactly the predicates with bit 1 set.
@@ -3454,44 +3509,46 @@ def check_contract_import(procedures):
             ["set", "proof", call("finish")]]
         and reuse[15] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
 
-    # Check all subexpressions under the SAME zero hypothesis. A logical
-    # operator is a conditional with one or two constant branches.
+    # Keep the same zero hypothesis for each selected child.
     def rec(node):
         return call("guardedFactor", node, "multiplier")
-
-    def branch(tag, yes, no):
-        return ["if", ["==", "k", ["text", tag]], [["return", call("guardTruth", rec("a"), yes, no)]], []]
 
     def tag_at(name, kind):
         return ["==", at("op", name), ["text", kind]]
 
     def unsigned(name):
-        return ["while", tag_at(name, "neg"), [["set", name, at("child", ["*", name, 8])]]]
+        return ["while", tag_at(name, "neg"), [["set", name, trace_operand(name, 0)]]]
 
     def same_pair(x, y):
         return ["&&", call("identical", "a", x), call("identical", "b", y)]
 
     excluded = call("guardExcludesZero", "predicate", "literalFirst", at("val", "literal"))
-    edges = ["*", "multiplier", 8]
-    other = at("child", ["+", ["*", "e", 8], 2])
-    allowed = skip_other_operators("!=", "==", "<", ">", "<=", ">=")[1]
+    second = ["?:", "b", rec("b"), 0]
+    third = ["?:", ["==", "kind", 4], rec(guard_child(2)), 0]
+    logical = ["<", "kind", 5]
     require(operations(bodies["guardedFactor"]) == [
-        ["if", ["!", "e"], [["return", 0]], []], *operands("a", "b"),
-        branch("!", -1, 1), branch("&&", rec("b"), -1), branch("||", 1, rec("b")),
-        branch("?:", rec("b"), rec(other)), ["if", allowed, [["return", 0]], []],
+        ["if", ["!", "e"], [["return", 0]], []], ["var", "k", at("op", "e")],
+        ["var", "kind", call("guardKind", call("byte", "k", 0), call("byte", "k", 1), at("count", "e"))],
+        ["if", ["!", "kind"], [["return", 0]], []],
+        ["var", "a", guard_child(0)], ["var", "test", ["?:", logical, rec("a"), 0]],
+        ["var", "b", guard_child(1)],
+        ["if", logical, [["return", call("guardBranch", "kind", "test", second, third)]], []],
         ["var", "predicate", predicate], ["var", "literalFirst", tag_at("a", "num")],
         ["var", "literal", ["?:", "literalFirst", "a", "b"]],
         ["var", "subject", ["?:", "literalFirst", "b", "a"]], unsigned("subject"),
         ["var", "matched", ["&&", tag_at("literal", "num"), call("identical", "subject", "multiplier")]],
-        ["var", "left", at("child", edges)], ["var", "right", at("child", ["+", edges, 1])],
-        ["var", "paired", ["&&", tag_at("multiplier", "-"),
+        ["var", "left", ["?:", tag_at("multiplier", "-"), trace_operand("multiplier", 0), 0]],
+        ["var", "right", ["?:", "left", trace_operand("multiplier", 1), 0]],
+        ["var", "paired", ["&&", "left",
                            ["||", same_pair("left", "right"), same_pair("right", "left")]]],
         ["return", call("zeroPredicate", "predicate", "paired", "matched", excluded)]],
         "guardedFactor: incorrect zero hypothesis")
 
     # Use the original operand for cancellation. Stripping negations is
     # valid only while checking for zero, never for matching both sides.
-    slot = at("slot", "basis")
+    direct = ["||", tag_at("basis", "id"), tag_at("basis", "at")]
+    bounded = call("guardInput", direct, at("slot", "basis"), at("inputs", "s"),
+                   ["slice", "lower", ["*", "s", 8], 8], ["slice", "upper", ["*", "s", 8], 8])
     key = ["+", ["*", "b", 8], "j"]
     opposite = ["-", ["+", ["*", "b", 8], 1], "j"]
     sub = lambda pos: at("child", pos)
@@ -3501,10 +3558,7 @@ def check_contract_import(procedures):
         ["var", "nz", ["!=", "coefficient", 0]],
         ["if", ["&&", ["==", "k", ["text", "*"]], ["!", "coefficient"]], [
             ["var", "basis", "common"], unsigned("basis"),
-            ["if", ["&&", ["||", tag_at("basis", "id"), tag_at("basis", "at")], ["<", slot, at("inputs", "s")]], [
-                ["var", "p", ["+", ["*", "s", 8], slot]],
-                ["set", "nz", call("excludesZero", at("lower", "p"), at("upper", "p"))]], []],
-            ["set", "nz", ["||", "nz", ["<", call("guardedFactor", at("pre", "s"), "basis"), 0]]]], []],
+            ["set", "nz", ["||", bounded, ["<", call("guardedFactor", at("pre", "s"), "basis"), 0]]]], []],
         ["var", "how", call("cancellation", call("byte", "k", 0), "nz")],
         ["if", ["!", "how"], [["return", 0]], []],
         ["if", ["&&", ["&&", ["!", "coefficient"], "b"], ["==", at("op", "b"), "k"]], [

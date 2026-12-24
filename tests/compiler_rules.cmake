@@ -1093,6 +1093,37 @@ reject("${broken}" "proof-required.*ScaleLimit")
 string(REPLACE "[relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;"
                "[relation,predicate,side] return relation(predicate,side) == 1 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*GuardExcludesZero")
+# Keep the operand order and the unknown branch when pruning a guard.
+string(REPLACE "direct == 0 || position >= total"
+               "direct == 1 || position >= total" broken "${original}")
+reject("${broken}" "proof-required.*GuardInput")
+string(REPLACE "direct == 0 || position >= total"
+               "direct == 0 || position > total" broken "${original}")
+reject("${broken}" "index-range.*lowInput")
+string(REPLACE "family == 5 ? 1 : 0"
+               "family == 3 ? 1 : 0" broken "${original}")
+reject("${broken}" "proof-required.*GuardKind")
+string(REPLACE "head == 38 ? 2 : 3"
+               "head == 38 ? 3 : 2" broken "${original}")
+reject("${broken}" "proof-required.*GuardKind")
+string(REPLACE "kind == 4 && test <= 0 ? operands[2]"
+               "kind == 4 && test < 0 ? operands[2]" broken "${original}")
+reject("${broken}" "proof-required.*GuardChild")
+string(REPLACE "kind == 3 && test == 1 || (kind == 2"
+               "kind == 3 && test == -1 || (kind == 2" broken "${original}")
+reject("${broken}" "proof-required.*GuardChild")
+string(REPLACE "[operands] return operands[1];"
+               "[operands] return operands[0];" broken "${original}")
+reject("${broken}" "output-range.*guardChild")
+string(REPLACE "guardTruth(test,second,-1)"
+               "guardTruth(test,second,1)" broken "${original}")
+reject("${broken}" "proof-required.*GuardBranch")
+string(REPLACE "guardTruth(test,1,second)"
+               "guardTruth(test,-1,second)" broken "${original}")
+reject("${broken}" "proof-required.*GuardBranch")
+string(REPLACE "guardTruth(test,second,third)"
+               "guardTruth(test,third,second)" broken "${original}")
+reject("${broken}" "proof-required.*GuardBranch")
 # Branch agreement is required when the guard's condition is unknown.
 string(REPLACE "positive == negative) { [positive] return positive;"
                "positive != negative) { [positive] return positive;" broken "${original}")
