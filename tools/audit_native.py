@@ -158,7 +158,7 @@ TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "trac
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
-PRODUCT_PROCEDURES = ("multiply", "hull", "hasBound")
+PRODUCT_PROCEDURES = ("multiply", "hasBound")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
                    "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
@@ -1853,11 +1853,6 @@ def check_product_evidence(procedures, functions):
         x = [op, "first", "second"]
         return ["?:", ["<", x, 0], ["-", x], x]
 
-    def clip(name, op, edge):
-        current = at(name)
-        applicable = ["&&", [op, "side", 0], [">=", "bound", 0]]
-        return [name, 0, ["?:", ["&&", applicable, [op, current, edge]], edge, current]]
-
     axis = [str(-(1 << 54)), str(1 << 54)]
     span = [0, str(1 << 55)]
     direction, peak = ["side", [-1, 1]], [-1, str(PEAK)]
@@ -1866,8 +1861,17 @@ def check_product_evidence(procedures, functions):
              ["?:", ["<", "side", 0], magnitude("-"), magnitude("+")], ["!=", "side", 0])
     contract("productPeak", [["m", span]], peak,
              ["?:", [">", "m", LIMIT], -1, ["*", ["/", "m", 2], ["/", ["+", "m", 1], 2]]])
-    contract("productClip", [["lowerCell", full, [1]], ["upperCell", full, [1]], direction, ["bound", peak]],
-             [0, 0], 0, updates=[clip("lowerCell", "<", ["-", "bound"]), clip("upperCell", ">", "bound")])
+    def hull_end(i, op):
+        def pick(a, b):
+            return ["?:", [op, a, b], a, b]
+        return ["ends", i, pick(pick("a", "b"), pick("c", "d"))]
+
+    contract("hull", [["ends", full, [2]], *[[k, full] for k in "abcd"]], [0, 0], 0,
+             updates=[hull_end(0, "<="), hull_end(1, ">=")])
+    contract("narrow", [["left", full, [1]], ["right", full, [1]], ["minimum", full], ["maximum", full]],
+             [0, 0], 0, updates=[
+                 ["left", 0, ["?:", ["<", at("left"), "minimum"], "minimum", at("left")]],
+                 ["right", 0, ["?:", [">", at("right"), "maximum"], "maximum", at("right")]]])
 
     positive = ["&&", ["&&", [">", "dLo", 0], [">=", "mLo", 0]],
                 ["||", ["<=", "mHi", "dLo"], ["<=", "side", 0]]]
@@ -1877,25 +1881,46 @@ def check_product_evidence(procedures, functions):
                                 ["mLo", full], ["mHi", full], ["side", [-2, 3]]],
              [0, 32767], ["?:", ["||", positive, negative], "source", 0])
 
-    limits = ["limits", full, [3]]
-    contract("beginProduct", [limits, ["covered", [-1, 2]]], [0, 0], 0, updates=[
-        ["limits", 0, ["?:", ["||", ["==", "covered", -1], ["==", "covered", 2]], str(MIN), 1]],
-        ["limits", 1, ["?:", [">", "covered", 0], str(MAX), -1]], ["limits", 2, 1]])
+    limits = ["limits", full, [5]]
+    partial = ["==", "covered", 2]
+    below = ["&&", ["==", "covered", -1], [">=", "bound", 0]]
+    above = ["&&", ["==", "covered", 1], [">=", "bound", 0]]
+    contract("beginProduct", [limits, ["covered", [-1, 2]], ["bound", peak], ["lowX", full], ["highX", full]],
+             [0, 0], 0, updates=[
+                 ["limits", 0, ["?:", partial, ["?:", ["<", "lowX", 0], "lowX", 0],
+                                ["?:", below, ["-", "bound"], str(MIN)]]],
+                 ["limits", 1, ["?:", partial, ["?:", [">", "highX", 0], "highX", 0],
+                                ["?:", above, "bound", str(MAX)]]],
+                 ["limits", 2, 1], ["limits", 3, ["?:", ["||", partial, below], 1, 0]],
+                 ["limits", 4, ["?:", ["||", partial, above], 1, 0]]])
     contract("productSense", [["left", full], ["right", full], direction], [-1, 1],
              ["?:", [">", "left", 0], "side", ["?:", ["<", "right", 0], ["-", "side"], 0]])
     contract("guardDirection", [["sense", [-1, 1]], ["cmp", [-2, 3]]], [-2, 3],
              ["?:", ["||", ["==", "sense", 0], ["==", "cmp", 3]], 3,
               ["?:", ["<", "sense", 0], ["-", "cmp"], "cmp"]])
 
-    def fence(i, num, skip, toward, sign, op, better):
-        old = at("limits", i)
-        adjusted = ["?:", [toward, num, 0], 0, ["?:", ["==", "way", sign], [op, num, 1], num]]
-        replace = ["||", [better, old, 0], [skip, old, adjusted]]
-        return ["limits", i, ["?:", ["||", ["==", "way", 3], [skip, "way", 0]], old,
-                              ["?:", replace, adjusted, old]]]
+    pos = ["&&", [">", "dLo", 0], [">", "dHi", 0]]
+    neg = ["&&", ["<", "dHi", 0], ["<", "dLo", 0]]
+    contract("productRadius", [["dLo", full], ["dHi", full]], [0, str(MAX)],
+             ["?:", pos, ["-", "dHi", 1], ["?:", neg, ["-", ["+", "dLo", 1]], 0]])
 
-    contract("limitProduct", [limits, ["numerLo", full], ["numerHi", full], ["way", [-2, 3]]], [0, 0], 0,
-             updates=[fence(0, "numerLo", "<", ">=", 1, "+", ">"), fence(1, "numerHi", ">", "<=", -1, "-", "<")])
+    def fence(upper):
+        i, better, toward = (1, "<", ">=") if upper else (0, ">", "<=")
+        old = at("limits", i)
+        strict, limit, move = (-1, str(MIN), "-") if upper else (1, str(MAX), "+")
+        skip = [">", "way", 0] if upper else ["||", ["<", "way", 0], ["==", "way", 3]]
+        use = ["<=", "way", 0] if upper else ["&&", [">=", "way", 0], ["<=", "way", 2]]
+        radius = ["-", "radius"] if upper else "radius"
+        rounded = ["?:", [toward, "n", 0], "n", ["?:", [toward, "n", radius], 0,
+                    ["+" if upper else "-", "n", "radius"]]]
+        adjusted = ["?:", ["==", "way", strict],
+                    ["?:", ["==", "n", limit], "n", [move, "n", 1]], rounded]
+        return [["limits", i, ["?:", skip, old, ["?:", [better, adjusted, old], adjusted, old]]],
+                ["limits", i+3, ["?:", use, 1, at("limits", i+3)]]]
+
+    params = [limits, ["n", full], ["radius", [0, str(MAX)]], ["way", [-2, 3]]]
+    contract("lowerProduct", params, [0, 0], 0, updates=fence(False))
+    contract("upperProduct", params, [0, 0], 0, updates=fence(True))
 
     def corner(status):
         # For positive x select MAX/y or MIN/x. A negative x reverses
@@ -1905,23 +1930,15 @@ def check_product_evidence(procedures, functions):
             fits = [comparison, name, ["/", end, divisor]]
             if not status:
                 return ["?:", fits, ["*", "x", "y"], end]
-            valid = [">=", "upperGuard", 0] if positive else ["<=", "lowerGuard", 0]
+            valid = ["==", "upperGuard" if positive else "lowerGuard", 1]
             return ["?:", ["||", fits, valid], at("safe"), 0]
         return ["?:", ["==", "x", 0], at("safe") if status else 0, ["?:", [">", "x", 0],
                 ["?:", [">", "y", 0], branch("x", "y", True, "<="), branch("y", "x", False, ">=")],
                 ["?:", [">", "y", 0], branch("x", "y", False, ">="), branch("y", "x", True, ">=")]]]
 
-    contract("productEnd", [["safe", [0, 1], [1]], ["lowerGuard", [str(MIN), 1]],
-                            ["upperGuard", [-1, str(MAX)]], ["x", full], ["y", full]], full,
+    contract("productEnd", [["safe", [0, 1], [1]], ["lowerGuard", [0, 1]],
+                            ["upperGuard", [0, 1]], ["x", full], ["y", full]], full,
              corner(False), updates=["safe", 0, corner(True)])
-
-    def intersect(name, i, present, better):
-        end = at("limits", i)
-        test = ["&&", [present, end, 0], [better, end, at(name)]]
-        return [name, 0, ["?:", test, end, at(name)]]
-
-    contract("intersectProduct", [["lowerCell", full, [1]], ["upperCell", full, [1]], limits],
-             [0, 0], 0, updates=[intersect("lowerCell", 0, "<=", ">"), intersect("upperCell", 1, ">=", "<")])
 
     def absolute(value):
         return ["?:", ["<", value, 0], ["-", value], value]
@@ -1946,22 +1963,9 @@ def check_product_evidence(procedures, functions):
              updates=["dest", 0, ["?:", outside, at("dest"), scaled]],
              extra=["||", ["==", "result", 0], fit])
 
-    def partial_edge(name, x, keep, better):
-        old = at(name)
-        return [name, 0, ["?:", ["||", [keep, old, x], [keep, old, 0]], old, ["?:", [better, x, 0], x, 0]]]
-
-    contract("clipPartial", [["lowCell", full, [1]], ["highCell", full, [1]], ["lowX", full], ["highX", full]],
-             [0, 0], 0, updates=[partial_edge("lowCell", "lowX", ">=", "<"),
-                                  partial_edge("highCell", "highX", "<=", ">")])
-
     def stop(condition, value):
         return ["if", condition, [["return", value]], []]
 
-    def end(op):
-        return call(op, call(op, "a", "b"), call(op, "c", "d"))
-
-    require(bodies["hull"] == [["return", call("interval", end("min"), end("max"), 0)]],
-            "hull: missing product corner")
     require(bodies["hasBound"] == [
         ["var", "i", at("termCount")],
         ["while", "i", [["set", "i", ["-", "i", 1]], ["var", "t", at("termA", "i")],
@@ -1974,16 +1978,20 @@ def check_product_evidence(procedures, functions):
             "hasBound: incorrect overflow premise")
     require({p["proc"] for p in procedures if "productLimits" in p["uses"]} == {"multiply"},
             "unexpected product scratch access")
+    require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"divide", "multiply"},
+            "unexpected corner range access")
     match = ["?:", value_comparison("d", "b"), "a", ["?:", value_comparison("d", "a"), "b", 0]]
-    apply = [["var", "n", at("termA", "i")], ["var", "cmp", call("knownOrder", "x", at("termValue", "i"), 0)],
-             ["var", "sense", call("productSense", at("lo", "d"), at("hi", "d"), 1)],
-             ["do", call("limitProduct", "productLimits", at("lo", "n"), at("hi", "n"),
-                         call("guardDirection", "sense", "cmp"))]]
+    sign = call("productSense", at("lo", "d"), at("hi", "d"), 1)
+    cmp = call("knownOrder", "x", at("termValue", "i"), 0)
+    apply = [["var", "n", at("termA", "i")], ["var", "way", call("guardDirection", sign, cmp)],
+             ["var", "radius", call("productRadius", at("lo", "d"), at("hi", "d"))],
+             ["do", call("lowerProduct", "productLimits", at("lo", "n"), "radius", "way")],
+             ["do", call("upperProduct", "productLimits", at("hi", "n"), "radius", "way")]]
     scan = [["set", "i", ["-", "i", 1]],
             ["if", ["==", at("termOp", "i"), ["text", "/"]], [
                 ["var", "d", at("termB", "i")], ["var", "x", match], ["if", "x", apply, []]], []]]
-    corners = [["var", name, call("productEnd", cell("productLimits", 2), at("productLimits"),
-                                  at("productLimits", 1), at(x, "a"), at(y, "b"))]
+    corners = [["var", name, call("productEnd", cell("productLimits", 2), at("productLimits", 3),
+                                  at("productLimits", 4), at(x, "a"), at(y, "b"))]
                for name, x, y in (("ll", "lo", "lo"), ("lh", "lo", "hi"), ("hl", "hi", "lo"), ("hh", "hi", "hi"))]
     terms = [["slice", "delta", ["*", row, 16], 16] for row in ("a", "b")]
     left, right = at("opaque", "a"), at("opaque", "b")
@@ -2001,17 +2009,17 @@ def check_product_evidence(procedures, functions):
             ["if", call("sameIndex", 0, left, right, 0, 0, *terms), [["set", "covered", -1]],
              [["if", call("zeroMultiple", -1, 0, 0, *terms), [["set", "covered", 1]], []]]],
             ["if", "covered", [
-                ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))],
-                ["if", ["<", "bound", 0], [["set", "covered", 0]], []]], []]], []],
-        ["do", call("beginProduct", "productLimits", "covered")], ["var", "i", at("termCount")],
+                ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))]],
+             []]], []],
+        ["var", "source", ["?:", "partial", "partial", "a"]],
+        ["do", call("beginProduct", "productLimits", "covered", "bound", at("lo", "source"), at("hi", "source"))],
+        ["var", "i", at("termCount")],
         ["while", "i", scan], *corners,
         ["if", ["!", at("productLimits", 2)], [
             ["do", call("issue", "at", ["text", "overflow"], ["text", "i64 multiplication"])]], []],
-        ["var", "v", call("hull", "ll", "lh", "hl", "hh")],
-        ["do", call("intersectProduct", cell("lo", "v"), cell("hi", "v"), "productLimits")],
-        ["if", "partial", [["do", call("clipPartial", cell("lo", "v"), cell("hi", "v"),
-                                      at("lo", "partial"), at("hi", "partial"))]],
-            [["if", "covered", [["do", call("productClip", cell("lo", "v"), cell("hi", "v"), "covered", "bound")]], []]]],
+        ["do", call("hull", "cornerRange", "ll", "lh", "hl", "hh")],
+        ["var", "v", call("interval", at("cornerRange"), at("cornerRange", 1), 0)],
+        ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), at("productLimits"), at("productLimits", 1))],
         ["set", at("lo", "v"), call("productFloor", at("lo", "v"), value_comparison("a", "b"))],
         stop(["||", ["||", variable, left], right], "v"),
         ["var", "cap", call("scaleLimit", "k", at("origin", "a"))], stop(["<", "cap", 0], "v"),
@@ -2252,9 +2260,26 @@ def check_term_evidence(procedures):
         ["var", "exactRow", call("unpackDigit", "x", "y", "modulo", at("loc", "e"))],
         stop("exactRow", "exactRow")], "divide: missing or incorrect division guard")
 
-    require(bodies["divide"][-4] == stop(["==", "mode", 4], call("interval",
-        call("remainderRange", x0, *bounds("y"), 0),
-        call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)), "divide: incorrect remainder range")
+    # The order of the four endpoint pairs, the hull and its immediate
+    # consumer are shared with multiplication. An intervening write to
+    # the scratch pair would invalidate the certified extrema.
+    quotients = [["/", a, b] for a in bounds("x") for b in bounds("y")]
+    base = ["*", "e", 8]
+    square = ["&&", ["&&", ["&&", ["==", at("op", "a"), ["text", "*"]],
+               ["==", at("op", "b"), ["text", "id"]]],
+               call("identical", at("child", ["*", "a", 8]), "b")],
+              call("identical", at("child", ["+", ["*", "a", 8], 1]), "b")]
+    require(bodies["divide"][9:] == [
+        ["var", "a", at("child", base)], ["var", "b", at("child", ["+", base, 1])],
+        ["var", "square", square],
+        ["var", "mode", call("divisionMode", *bounds("x"), *bounds("y"), "modulo", "square")],
+        stop(["==", "mode", 3], ["?:", "modulo", "x", call("constVal", 0)]),
+        stop(["==", "mode", 4], call("interval", call("remainderRange", x0, *bounds("y"), 0),
+                                     call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)),
+        stop(["==", "mode", 5], "x"), stop(["==", "mode", 1], "y"),
+        ["do", call("hull", "cornerRange", *quotients)],
+        ["return", call("interval", at("cornerRange"), at("cornerRange", 1), 0)]],
+        "divide: incorrect division or remainder range")
 
     def partial(condition, form, other):
         return ["if", condition, [["var", "d", at("formB", form)], ["set", "partial",

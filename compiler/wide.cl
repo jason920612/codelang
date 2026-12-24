@@ -31,7 +31,7 @@ unverified proc sumEnd(a,b,k,side,at) uses [lo,hi,additionFits,subtractionFits,s
 }
 // One multiplication at a time. The bound scan only reads previously
 // completed terms and order premises. It cannot reenter multiplication.
-buffer productLimits[3];
+buffer productLimits[5];
 
 // Keep imported non-strict orders separate from the signed affine
 // differences. Zero is equality, +/-1 strict, +/-2 inclusive, 3 unknown.

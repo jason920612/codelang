@@ -119,10 +119,10 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
     [dropped] if (dropped) { [v] return v; }
     [refine,v,at] return refine(v,at);
 }
-unverified proc hull(a,b,c,d) uses [interval,min,max] {
-    [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)),0);
-}
-unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,limitProduct,guardDirection,intersectProduct,issue,clipPartial,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
+// Products and quotients consume both ends immediately. No calls between
+// selecting the extrema and passing the pair to interval may reuse them.
+buffer cornerRange[2];
+unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,lowerProduct,upperProduct,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -140,13 +140,13 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
         }
         [covered] if (covered) {
             [productPeak,productSpan,origin,a,b,covered] bound = productPeak(productSpan(origin[a],origin[b],covered));
-            [bound] if (bound<0) { [] covered = 0; }
         }
     }
     // A prior comparison with n/d can constrain x*d. Only a division
     // by this very factor counts. Query the other factor against that
     // quotient, never against the numerator or another division.
-    [beginProduct,productLimits,covered] beginProduct(productLimits,covered);
+    [partial,a] var source = partial ? partial : a;
+    [beginProduct,productLimits,covered,bound,lo,source,hi] beginProduct(productLimits,covered,bound,lo[source],hi[source]);
     [termCount] var i = termCount[0];
     [i] while (i) {
         [i] i = i-1;
@@ -157,25 +157,22 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
                 equalValue(identity[d],identity[a],lo[d],hi[d],lo[a],hi[a]) ? b : 0;
             [x] if (x) {
                 [termA,i] var n = termA[i];
-                [knownOrder,x,termValue,i] var cmp = knownOrder(x,termValue[i],0);
-                [productSense,lo,d,hi] var sense = productSense(lo[d],hi[d],1);
-                [limitProduct,productLimits,lo,n,hi,guardDirection,sense,cmp]
-                    limitProduct(productLimits,lo[n],hi[n],guardDirection(sense,cmp));
+                [guardDirection,productSense,lo,d,hi,knownOrder,x,termValue,i] var way =
+                    guardDirection(productSense(lo[d],hi[d],1),knownOrder(x,termValue[i],0));
+                [productRadius,lo,d,hi] var radius = productRadius(lo[d],hi[d]);
+                [lowerProduct,productLimits,lo,n,radius,way] lowerProduct(productLimits,lo[n],radius,way);
+                [upperProduct,productLimits,hi,n,radius,way] upperProduct(productLimits,hi[n],radius,way);
             }
         }
     }
-    [productEnd,productLimits,lo,a,b] var ll = productEnd(productLimits[2,1],productLimits[0],productLimits[1],lo[a],lo[b]);
-    [productEnd,productLimits,lo,a,hi,b] var lh = productEnd(productLimits[2,1],productLimits[0],productLimits[1],lo[a],hi[b]);
-    [productEnd,productLimits,hi,a,lo,b] var hl = productEnd(productLimits[2,1],productLimits[0],productLimits[1],hi[a],lo[b]);
-    [productEnd,productLimits,hi,a,b] var hh = productEnd(productLimits[2,1],productLimits[0],productLimits[1],hi[a],hi[b]);
+    [productEnd,productLimits,lo,a,b] var ll = productEnd(productLimits[2,1],productLimits[3],productLimits[4],lo[a],lo[b]);
+    [productEnd,productLimits,lo,a,hi,b] var lh = productEnd(productLimits[2,1],productLimits[3],productLimits[4],lo[a],hi[b]);
+    [productEnd,productLimits,hi,a,lo,b] var hl = productEnd(productLimits[2,1],productLimits[3],productLimits[4],hi[a],lo[b]);
+    [productEnd,productLimits,hi,a,b] var hh = productEnd(productLimits[2,1],productLimits[3],productLimits[4],hi[a],hi[b]);
     [productLimits] if (!productLimits[2]) { [issue,at] issue(at,"overflow","i64 multiplication"); }
-    [hull,ll,lh,hl,hh] var v = hull(ll,lh,hl,hh);
-    [intersectProduct,lo,v,hi,productLimits] intersectProduct(lo[v,1],hi[v,1],productLimits);
-    [partial] if (partial) {
-        [clipPartial,lo,v,hi,partial] clipPartial(lo[v,1],hi[v,1],lo[partial],hi[partial]);
-    } else {
-        [covered] if (covered) { [productClip,lo,hi,v,covered,bound] productClip(lo[v,1],hi[v,1],covered,bound); }
-    }
+    [hull,cornerRange,ll,lh,hl,hh] hull(cornerRange,ll,lh,hl,hh);
+    [interval,cornerRange] var v = interval(cornerRange[0],cornerRange[1],0);
+    [narrow,lo,v,hi,productLimits] narrow(lo[v,1],hi[v,1],productLimits[0],productLimits[1]);
     [lo,v,productFloor,equalValue,identity,hi,a,b] lo[v] = productFloor(lo[v],equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]));
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);
@@ -704,7 +701,7 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
     [] return 0;
 }
 
-unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,constVal,op,child,identical,hull] {
+unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,constVal,op,child,identical,hull,cornerRange] {
     [excludesZero,lo,y,hi,knownOrder,x] var same = excludesZero(lo[y],hi[y]) && knownOrder(x,y,0)==0;
     [divisionSafety,lo,x,hi,y,same,activeWidth] var safety = divisionSafety(lo[x],hi[x],lo[y],hi[y],same,activeWidth[0]);
     [safety] if (safety== -1) { [issue,loc,e] issue(loc[e],"division-by-zero","divisor may be zero"); }
@@ -723,7 +720,8 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
         remainderRange(lo[x],lo[y],hi[y],0),remainderRange(hi[x],lo[y],hi[y],1),0); }
     [mode] if (mode==5) { [x] return x; }
     [mode] if (mode==1) { [y] return y; }
-    [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
+    [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
+    [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
 unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);

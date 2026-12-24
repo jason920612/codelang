@@ -657,6 +657,22 @@ proc restore implements Restore {{
     program("x*k", "x:0..1000000000, k:1..1000000000", "x,k",
             guard="requires x <= 1000000/k;", bounds="0..1000000")
     invoke(clc, "check", src, "--strict")
+    # A quotient guard can establish an entirely positive or negative
+    # range. At |k| = 4 the largest remainder of 15 is 3. A strict
+    # comparison must move past 15 itself. All eight bounds are attained.
+    for factors, ge, le, sign in [("2..4", ">=", "<=", 1), ("-4..-2", "<=", ">=", -1)]:
+        for expr, first, last, lo, hi, x in [
+                ("x*k", f"x {ge} 15/k", f"x {le} 100/k", 12, 100, 3),
+                ("k*x", f"x {ge} -100/k", f"x {le} -15/k", -100, -12, -3),
+                ("k*x", f"x {ge[0]} 15/k", f"x {le} 100/k", 16, 100, 4),
+                ("x*k", f"x {ge} -100/k", f"x {le[0]} -15/k", -100, -16, -4)]:
+            inputs = f"x:{full}, k:{factors}"
+            guard = f"requires {first} && {last};"
+            program(expr, inputs, "x,k", guard=guard, bounds=f"{lo}..{hi}")
+            assert int(invoke(clc, "run", src, "value", str(x*sign), str(4*sign), "--strict")) == x*4
+            program(expr, inputs, "x,k", guard=guard, bounds=f"{lo+(lo > 0)}..{hi-(hi < 0)}")
+            invoke(clc, "emit-c", src, "value", "--strict", error="output-range")
+
     # Truncation toward zero gives (-5 / 2) * 2 == -4. The upper
     # bound is zero, not -5. Its mirror must not certify +5 either.
     for num, bounds in [(-5, "-100..-5"), (5, "5..100")]:

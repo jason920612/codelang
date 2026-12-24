@@ -129,23 +129,41 @@ def _quotient_guard():
         value = _mul(x, divisor).times(side)
         require(numerator.times(ns) == _mul(q, d) + _mul(r, ONE),
                 "truncated quotient decomposition")
-        # For an upper bound use max(n,0), for a lower bound min(n,0).
-        # A strict comparison improves this by one toward zero. Never
-        # assume n/d*d == n for a nonzero remainder.
+        # For a non-strict guard, orient the whole-multiple bound as
+        # min(0,side*n+radius) when the numerator points away from it.
+        # radius uses the farther endpoint, hence it dominates r.
         aligned = side == ns
-        bound = numerator.times(side) if aligned else _mul(ZERO, ONE)
-        residual = _mul(r, ONE) if aligned else _mul(q, d)
-        require(bound-value-_mul(step, ONE) ==
-                residual + _mul(gap-step, d) + _mul(step, d-ONE),
-                "oriented quotient gap")
-        entails(box, (ZERO-q, ZERO-r, ONE-d, ZERO-d, step-gap, ZERO-step),
+        oriented = numerator.times(side)
+        radius = POS
+        box = (*box, d-ONE-radius)
+        entails(box, (ZERO-q, ZERO-r, ONE-d, ZERO-d, step-gap, r-radius, r+ONE-d),
                 "nonnegative quotient gap factors")
-        # Intersecting with a prior bound, or weakening a negative
-        # oriented bound to zero, preserves the certified inequality.
-        p, h, old, endpoint = ID, LAST, OFF, LEN
-        valid = (p+step-h, h-endpoint, p-old)
-        entails(valid, (p+step-endpoint, p-old), "quotient bound intersection")
-        entails((*valid, endpoint-step), (p,), "zero-clamped quotient bound")
+        if aligned:
+            require(oriented-value-_mul(step, ONE) ==
+                    _mul(r, ONE) + _mul(gap-step, d) + _mul(step, d-ONE),
+                    "quotient gap in numerator direction")
+        elif strict:
+            require(oriented-value-_mul(ONE, ONE) ==
+                    _mul(d-ONE-r, ONE) + _mul(gap-ONE, d),
+                    "strict gap exceeds the entire remainder")
+        else:
+            require(_mul(ZERO, ONE)-value == _mul(q, d) + _mul(gap, d) and
+                    oriented+_mul(radius, ONE)-value == _mul(radius-r, ONE) + _mul(gap, d),
+                    "whole multiple respects zero and the remainder bound")
+
+    # A nonzero divisor lies within the indicated endpoints. Its
+    # magnitude minus one fits even when the divisor is MIN.
+    left, right, divisor = ID, LAST, OFF
+    box = (ONE.times(MIN)-left, left-divisor, divisor-right, right-ONE.times(MAX))
+    for sign, premise, radius in [(1, ONE-left, right-ONE), (-1, right+ONE, ZERO-(left+ONE))]:
+        entails((*box, premise), (divisor.times(sign)-ONE-radius, ZERO-radius, radius-ONE.times(MAX)),
+                "far divisor endpoint bounds the remainder")
+    # Clamping a strict extreme to the extreme itself only weakens it.
+    # Intersect the new bound with the previous one even if it is negative.
+    p, old, fresh = ID, LAST, OFF
+    entails((p+ONE-fresh,), (p-fresh,), "strict extreme")
+    for end, order in ((old, old-fresh), (fresh, fresh-old)):
+        entails((p-old, p-fresh, order), (p-end, end-old, end-fresh), "quotient intersection")
 
     # The affine caller uses cap = floor(M/abs(scale)) once per row.
     # For either sign the two thresholds are -cap and cap. If

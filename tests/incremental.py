@@ -477,7 +477,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
-        ("multiply", "guardDirection(sense, cmp)", "guardDirection(sense, -cmp)",
+        ("multiply", "productRadius(lo[d], hi[d])", "productRadius(hi[d], lo[d])",
          check_product_evidence, "incorrect product evidence"),
         ("multipleRange", "v = copyVal(v, 0);", "v = copyVal(v, 1);",
          check_copy_sources, "incorrect copy source or destination"),
@@ -1563,6 +1563,29 @@ def verify_product_bounds(work):
             assert not code and reason in log, log
             assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
     source.write_text(program, encoding="utf-8")
+    code, log = execute(*warm)
+    assert code == expected and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {source, cache}
+
+
+    # Keep the same names while changing the guard or the required bound.
+    # A non-strict comparison admits the rounded product itself.
+    signed = """intent Signed<i64>(x: -9223372036854775808..9223372036854775807, d: -4..-2) -> 16..100 {
+    uses []; requires x < 15/d && x >= 100/d; ensures result == d*x;
+}
+fn crossPairs implements Signed { return [x,d] = d*x; }
+"""
+    source.write_text(signed, encoding="utf-8")
+    expected = execute(*args)[0]
+    assert execute(*warm)[0] == expected
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for invalid in [signed.replace("x < 15/d", "x <= 15/d"), signed.replace("16..100", "17..100")]:
+        source.write_text(invalid, encoding="utf-8")
+        for cmd in (warm, args):
+            code, log = execute(*cmd, ok=False)
+            assert not code and "output-range" in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+    source.write_text(signed, encoding="utf-8")
     code, log = execute(*warm)
     assert code == expected and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
     assert set(work.iterdir()) == {source, cache}

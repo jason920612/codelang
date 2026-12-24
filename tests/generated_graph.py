@@ -1291,8 +1291,12 @@ def check_symbolic_rows(procedures, specs, buffers):
     require(not expected, "incomplete symbolic row writes")
     limits = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
               if "productLimits" in writes]
-    require(buffers.get("productLimits") == 3 and limits == [("multiply", k) for k in
-            ["beginProduct", "limitProduct", *(4 * ["productEnd"])]], "incorrect product scratch writes")
+    require(buffers.get("productLimits") == 5 and limits == [("multiply", k) for k in
+            ["beginProduct", "lowerProduct", "upperProduct", *(4 * ["productEnd"])]], "incorrect product scratch writes")
+    corners = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
+               if "cornerRange" in writes]
+    require(buffers.get("cornerRange") == 2 and sorted(corners) == [("divide", "hull"), ("multiply", "hull")],
+            "incorrect corner range writes")
 
 
 def check_order_projection(procedures, specs, buffers):
@@ -1986,6 +1990,9 @@ def check(source, graph, effects):
             ("rejoinParts", ["?:", "side", "a", "b"], ["?:", "side", "b", "a"]),
             ("rejoinParts", ["call", "sameTermOperand", ["at", "formB", "pair"], ["at", "formB", "other"]], 1),
             ("divide", ["==", "safety", -2], ["==", "safety", -1]),
+            ("divide", ["/", ["at", "hi", "x"], ["at", "lo", "y"]],
+             ["/", ["at", "lo", "x"], ["at", "lo", "y"]]),
+            ("divide", ["at", "cornerRange", 0], ["at", "cornerRange", 1]),
             ("divide", ["call", "excludesZero", ["at", "lo", "y"], ["at", "hi", "y"]], 1),
             ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "leftForm"], "y"], 1),
@@ -2012,13 +2019,18 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
         for name, needle, replacement in [
-            ("hull", ["call", "min", "c", "d"], ["call", "min", "c", "b"]),
             ("hasBound", ["call", "knownOrder", "a", ["at", "termValue", "i"], 0],
              ["call", "knownOrder", "b", ["at", "termValue", "i"], 0]),
-            ("multiply", ["call", "beginProduct", "productLimits", "covered"],
-             ["call", "beginProduct", "productLimits", 2]),
-            ("multiply", ["call", "guardDirection", "sense", "cmp"],
-             ["call", "guardDirection", "sense", ["-", "cmp"]]),
+            ("multiply", ["?:", "partial", "partial", "a"], ["?:", "partial", "a", "partial"]),
+            ("multiply", ["call", "productRadius", ["at", "lo", "d"], ["at", "hi", "d"]],
+             ["call", "productRadius", ["at", "hi", "d"], ["at", "lo", "d"]]),
+            ("multiply", ["call", "productSense", ["at", "lo", "d"], ["at", "hi", "d"], 1],
+             ["call", "productSense", ["at", "lo", "d"], ["at", "hi", "d"], -1]),
+            ("multiply", ["call", "lowerProduct", "productLimits", ["at", "lo", "n"], "radius", "way"],
+             ["call", "lowerProduct", "productLimits", ["at", "lo", "n"], 0, "way"]),
+            ("multiply", ["call", "hull", "cornerRange", "ll", "lh", "hl", "hh"],
+             ["call", "hull", "cornerRange", "ll", "lh", "hl", "hl"]),
+            ("multiply", ["at", "cornerRange", 1], ["at", "cornerRange", 0]),
             ("multiply", ["call", "knownOrder", "x", ["at", "termValue", "i"], 0],
              ["call", "knownOrder", "x", ["at", "termA", "i"], 0]),
             ("multiply", ["at", "termB", "i"], ["at", "termA", "i"]),
@@ -2026,14 +2038,14 @@ def check(source, graph, effects):
             ("multiply", ["!", ["at", "opaque", "b"]], ["!", ["at", "opaque", "a"]]),
             ("multiply", ["call", "productSpan", ["at", "origin", "a"], ["at", "origin", "b"], "covered"],
              ["call", "productSpan", ["at", "lo", "a"], ["at", "lo", "b"], "covered"]),
-            ("multiply", ["<", "bound", 0], [">", "bound", 0]),
+            ("multiply", ["at", "productLimits", 0], ["at", "productLimits", 1]),
             ("multiply", [[], "set", "covered", -1], [[], "set", "covered", 1]),
-            ("multiply", ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 0],
-                          ["at", "productLimits", 1], ["at", "hi", "a"], ["at", "lo", "b"]],
-             ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 0],
-              ["at", "productLimits", 1], ["at", "hi", "a"], ["at", "hi", "b"]]),
+            ("multiply", ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 3],
+                          ["at", "productLimits", 4], ["at", "hi", "a"], ["at", "lo", "b"]],
+             ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 3],
+              ["at", "productLimits", 4], ["at", "hi", "a"], ["at", "hi", "b"]]),
             ("multiply", ["?:", "partial", 2, 0], ["?:", "partial", 2, 2]),
-            ("multiply", ["at", "hi", "partial"], ["at", "lo", "partial"]),
+            ("multiply", ["at", "hi", "source"], ["at", "lo", "source"]),
             ("multiply", ["!", ["at", "productLimits", 2]], ["!", ["at", "productLimits", 1]]),
             ("multiply", ["call", "scaleCoordinate", ["slice", "origin", "v", 1], ["at", "origin", "a"],
                           "k", ["-", "cap"], "cap"],
@@ -2044,12 +2056,13 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
-        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("productClip", "updates"),
-                            ("partialProduct", "ensures"), ("clipPartial", "updates"),
+        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("hull", "updates"),
+                            ("partialProduct", "ensures"), ("narrow", "updates"),
                             ("beginProduct", "updates"), ("guardDirection", "ensures"),
-                            ("productSense", "ensures"), ("limitProduct", "updates"),
+                            ("productSense", "ensures"), ("productRadius", "ensures"),
+                            ("lowerProduct", "updates"), ("upperProduct", "updates"),
                             ("productEnd", "updates"), ("productEnd", "ensures"),
-                            ("intersectProduct", "updates"), ("scaleLimit", "ensures"),
+                            ("scaleLimit", "ensures"),
                             ("scaleCoordinate", "requires"), ("scaleCoordinate", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")

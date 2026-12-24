@@ -446,33 +446,69 @@ reject("${broken}" "output-range traceOperand")
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")
 # Require independent evidence for every clipped corner and scale operation.
-string(REPLACE "covered == 2 || covered < 0 ? -9223372036854775808 : 1"
-               "covered == 2 || covered <= 0 ? -9223372036854775808 : 1" broken "${original}")
+string(REPLACE "ends[0] = min(min(a,b),min(c,d));"
+               "ends[0] = min(min(a,b),min(c,d)==c ? d : c);" broken "${original}")
+reject("${broken}" "update-value ends")
+string(REPLACE "ends[1] = max(max(a,b),max(c,d));"
+               "ends[1] = max(max(a,b),max(c,d)==d ? c : d);" broken "${original}")
+reject("${broken}" "update-value ends")
+string(REPLACE "var lowerKnown = covered < 0 && bound >= 0 ? 1 : 0;"
+               "var lowerKnown = covered <= 0 && bound >= 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "var upperKnown = covered > 0 && bound >= 0 ? 1 : 0;"
+               "var upperKnown = covered > 0 && bound >= -1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "lowerKnown == 1 ? -bound : -9223372036854775808;"
+               "lowerKnown == 1 ? bound : -9223372036854775808;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "upperKnown == 1 ? bound : 9223372036854775807;"
+               "upperKnown == 1 ? -bound : 9223372036854775807;" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "limits[0] = min(lowX,0);"
+               "limits[0] = min(lowX,1);" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "limits[1] = max(highX,0);"
+               "limits[1] = max(highX,-1);" broken "${original}")
 reject("${broken}" "update-value limits")
 string(REPLACE "[cmp,sense] return cmp*sense;"
                "[cmp,sense] return -cmp*sense;" broken "${original}")
 reject("${broken}" "GuardDirection")
-string(REPLACE "[way] if (way != 3)"
-               "[way] if (way != 2)" broken "${original}")
+string(REPLACE "[remainderBound,dHi] return remainderBound(dHi);"
+               "[remainderBound,dLo] return remainderBound(dLo);" broken "${original}")
+reject("${broken}" "ProductRadius")
+string(REPLACE "[remainderBound,dLo] return remainderBound(dLo);"
+               "[remainderBound,dHi] return remainderBound(dHi);" broken "${original}")
+reject("${broken}" "ProductRadius")
+string(REPLACE "[way] if (way >= 0 && way != 3)"
+               "[way] if (way >= 0 && way != 2)" broken "${original}")
 reject("${broken}" "update-value limits")
-string(REPLACE "numerLo >= 0 ? 0 : way == 1 ? numerLo+1 : numerLo;"
-               "numerLo >= 0 ? 0 : way == 2 ? numerLo+1 : numerLo;" broken "${original}")
+string(REPLACE "way != 1 ? wholeEdge(n,radius,0)"
+               "way != 2 ? wholeEdge(n,radius,0)" broken "${original}")
 reject("${broken}" "update-value limits")
-string(REPLACE "numerHi <= 0 ? 0 : way == -1 ? numerHi-1 : numerHi;"
-               "numerHi <= 0 ? numerHi : way == -1 ? numerHi-1 : numerHi;" broken "${original}")
+string(REPLACE "way != -1 ? wholeEdge(n,radius,1)"
+               "way != -2 ? wholeEdge(n,radius,1)" broken "${original}")
 reject("${broken}" "update-value limits")
-string(REPLACE "[upperGuard,safe] safe[0] = upperGuard < 0 ? 0 : safe[0];"
-               "[upperGuard,safe] safe[0] = upperGuard < 0 ? 0 : 1;" broken "${original}")
+string(REPLACE "n < 9223372036854775807 ? n+1 : n;"
+               "n <= 9223372036854775807 ? n+1 : n;" broken "${original}")
+reject("${broken}" "overflow")
+string(REPLACE "n > -9223372036854775808 ? n-1 : n;"
+               "n >= -9223372036854775808 ? n-1 : n;" broken "${original}")
+reject("${broken}" "overflow")
+string(REPLACE "var certified = limits[3];"
+               "var certified = limits[4];" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "var certified = limits[4];"
+               "var certified = limits[3];" broken "${original}")
+reject("${broken}" "update-value limits")
+string(REPLACE "[upperGuard,safe] safe[0] = upperGuard == 0 ? 0 : safe[0];"
+               "[upperGuard,safe] safe[0] = upperGuard == 0 ? 0 : 1;" broken "${original}")
 reject("${broken}" "update-value safe")
-string(REPLACE "[lowerGuard,safe] safe[0] = lowerGuard > 0 ? 0 : safe[0];"
-               "[lowerGuard,safe] safe[0] = lowerGuard < 0 ? 0 : safe[0];" broken "${original}")
+string(REPLACE "[lowerGuard,safe] safe[0] = lowerGuard == 0 ? 0 : safe[0];"
+               "[lowerGuard,safe] safe[0] = lowerGuard == 1 ? 0 : safe[0];" broken "${original}")
 reject("${broken}" "update-value safe")
 string(REPLACE "[productFits,x,y] if (productFits(x,y) == 1)"
                "[productFits,x,y] if (productFits(x,y) == 0)" broken "${original}")
 reject("${broken}" "overflow")
-string(REPLACE "limits[1] < 0 ? upperCell[0] : min(limits[1],upperCell[0]);"
-               "limits[1] < 0 ? upperCell[0] : min(limits[0],upperCell[0]);" broken "${original}")
-reject("${broken}" "update-value upperCell")
 string(REPLACE "[dest,value,scale] dest[0] = value*scale;"
                "[dest,value,scale] dest[0] = value*scale+1;" broken "${original}")
 reject("${broken}" "update-value dest")
@@ -483,10 +519,6 @@ string(REPLACE "[m] if (m >= 6074001000)" "[m] if (m >= 6074000999)" broken "${o
 reject("${broken}" "proof-required.*ProductPeak")
 string(REPLACE "[m] return ((m + 1) / 2) * (m / 2);" "[m] return (m / 2) * (m / 2);" broken "${original}")
 reject("${broken}" "proof-required.*ProductPeak")
-string(REPLACE "max(lowerCell[0],-bound)" "max(lowerCell[0],bound)" broken "${original}")
-reject("${broken}" "update-value lowerCell")
-string(REPLACE "min(upperCell[0],bound)" "min(upperCell[0],-bound)" broken "${original}")
-reject("${broken}" "update-value upperCell")
 string(REPLACE "[total,side] total[2] = side == 0 ? 1 : total[2];"
                "[total,side] total[2] = side != 0 ? 1 : total[2];" broken "${original}")
 reject("${broken}" "update-value total")
@@ -624,9 +656,6 @@ reject("${broken}" "proof-required PartialProduct")
 string(REPLACE "mLo < dHi && (side < 0 || side == 3)"
   "mLo < dHi && (side < 0 || side == 2)" broken "${original}")
 reject("${broken}" "proof-required PartialProduct")
-string(REPLACE "[lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,0));"
-  "[lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,1));" broken "${original}")
-reject("${broken}" "update-value lowCell")
 string(REPLACE "remainderBound(dLo < 0 ? dLo : dHi);"
   "remainderBound(dLo < 0 ? dHi : dLo);" broken "${original}")
 reject("${broken}" "proof-required RemainderRange")

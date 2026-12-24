@@ -47,23 +47,6 @@ proc partialProduct implements PartialProduct {
     [] return 0;
 }
 
-// Intersect the independent corner products with the interval
-// between the dividend and zero, even when a corner overflowed.
-intent ClipPartial<i64>(lowCell[1]: -9223372036854775808..9223372036854775807,
-    highCell[1]: -9223372036854775808..9223372036854775807,
-    lowX: -9223372036854775808..9223372036854775807,
-    highX: -9223372036854775808..9223372036854775807) -> 0..0 {
-    uses [Minimum,Maximum];
-    updates lowCell[0] = lowCell[0] >= lowX || lowCell[0] >= 0 ? lowCell[0] : (lowX < 0 ? lowX : 0);
-    updates highCell[0] = highCell[0] <= highX || highCell[0] <= 0 ? highCell[0] : (highX > 0 ? highX : 0);
-    ensures result == 0;
-}
-proc clipPartial implements ClipPartial {
-    [lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,0));
-    [highCell,min,max,highX] highCell[0] = min(highCell[0],max(highX,0));
-    [] return 0;
-}
-
 // With a nonzero divisor interval the greatest possible |d|-1
 // comes from the endpoint farther from zero. Avoid negating MIN.
 intent RemainderRange<i64>(endpoint: -9223372036854775808..9223372036854775807,
