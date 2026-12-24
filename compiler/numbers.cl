@@ -79,6 +79,19 @@ fn quoteInteger implements JsonStringRequired {
     return [x] = x < -9007199254740991 || x > 9007199254740991 ? 1 : 0;
 }
 
+// Modes are source, graph and C. Styles are decimal, quoted decimal,
+// signed long long and the minimum integer written as a subtraction.
+// Its positive magnitude cannot be written as a signed C literal.
+intent IntegerStyle<i64>(x: -9223372036854775808..9223372036854775807, mode: 0..2) -> 0..3 {
+    uses [JsonStringRequired];
+    ensures result == (mode == 2 ? (x == -9223372036854775808 ? 3 : 2) :
+        mode == 1 && (x < -9007199254740991 || x > 9007199254740991) ? 1 : 0);
+}
+fn integerStyle implements IntegerStyle {
+    return [mode,x,quoteInteger] = mode == 0 ? 0 : mode == 1 ? quoteInteger(x) :
+        x > -9223372036854775808 ? 2 : 3;
+}
+
 // The bounds below use truncation towards zero. Each guarded subtraction
 // and division must itself be safe for every input in the chosen branch.
 intent AdditionFits<i64>(a: -9223372036854775808..9223372036854775807, b: -9223372036854775808..9223372036854775807) -> 0..1 {

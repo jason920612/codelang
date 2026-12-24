@@ -65,7 +65,7 @@ unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,emitLiteral] {
+unverified proc emitModule(f,mode) uses [writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
@@ -102,9 +102,9 @@ unverified proc emitModule(f,mode) uses [writeCount,updateCount,extent,showC,pur
             [put] put(".data;\n    for (int j=0; j<"); [num,width] num(width); [put] put("; ++j)\n");
         }
         [put] put("    if (v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
-        [put] put(" < "); [emitLiteral,lower,p] emitLiteral(lower[p]);
+        [put] put(" < "); [showNumber,lower,p] showNumber(lower[p],2);
         [put] put(" || v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
-        [put] put(" > "); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") return r;\n");
+        [put] put(" > "); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") return r;\n");
         [i] i = i+1;
     }
     [pre,s] if (pre[s]) {

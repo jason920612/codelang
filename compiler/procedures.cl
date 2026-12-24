@@ -379,11 +379,11 @@ unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,advanceTemp,op,t
 }
 // Lower side effects left-to-right. Only short-circuit operators and
 // conditionals use C evaluation order directly.
-unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,put,emitLiteral,val,cname,emitBytes,procExpr,tmp,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
+unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,put,showNumber,val,cname,emitBytes,procExpr,tmp,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
-    [k] if (k=="num") { [put] put("("); [emitLiteral,val,e] emitLiteral(val[e]); [put] return put(")"); }
+    [k] if (k=="num") { [put] put("("); [showNumber,val,e] showNumber(val[e],2); [put] return put(")"); }
     [k] if (k=="id") { [cname,val,e] return cname("v_",val[e]); }
     [k] if (k=="text") {
         [val,e] if (!val[e]) { [put] return put("(0LL)"); }
@@ -521,7 +521,7 @@ unverified proc emitProcs(entry) uses [arity,error,put,nb,cname,bufName,num,size
 }
 
 // Recheck a contract's inputs when entering from unverified code.
-unverified proc boundary(f) uses [rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,emitLiteral] {
+unverified proc boundary(f) uses [rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,showNumber] {
     [spec,f] var s = spec[f];
     [cname,fnName,f] cname("static V z_",fnName[f]); [put] put("(");
     [] var j = 0;
@@ -543,9 +543,9 @@ unverified proc boundary(f) uses [rangeGuard,extent,updateCount,spec,cname,fnNam
             [extent,p] var width = extent[8192+p];
             [width] if (width) { [put] put("for(int j=0;j<"); [num,width] num(width); [put] put(";++j) "); }
             [put] put("if(v"); [num,j] num(j); [width] if (width) { [put] put("[j]"); }
-            [put] put("<"); [emitLiteral,lower,p] emitLiteral(lower[p]); [put] put("||v"); [num,j] num(j);
+            [put] put("<"); [showNumber,lower,p] showNumber(lower[p],2); [put] put("||v"); [num,j] num(j);
             [width] if (width) { [put] put("[j]"); }
-            [put] put(">"); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") cl_stop(\"argument-range\");\n");
+            [put] put(">"); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") cl_stop(\"argument-range\");\n");
         }
         [j] j = j+1;
     }

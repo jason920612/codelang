@@ -298,9 +298,23 @@ def debit(cost, variable="charged", reason="proof-budget"):
             ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
 
 
+# Each listed pair is a value and the requested spelling mode. Include
+# every writer in incremental compiler auditing, even on a warm cache.
+INTEGER_OUTPUTS = {
+    "procExpr": [(at("val", "e"), 2)],
+    "showRange": [(at(k, "i"), "json") for k in ("varLo", "varHi")],
+    "showExpr": [("v", 2), ("v", "mode")],
+    "showContract": [(at(k, "p"), 1) for k in ("lower", "upper")] +
+                    [(at(k, "s"), 1) for k in ("outLo", "outHi")],
+    "showGraph": [(at("cut", "f"), 1)],
+    "traceExpr": [(at("val", "e"), 1)],
+    "diagnosticError": [(at("low", "j"), 1)],
+    **{name: [(at(k, "p"), 2) for k in ("lower", "upper")]
+       for name in ("boundary", "emitInput", "emitModule")},
+}
 GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
 EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
-                         "expr", "graphExpr", "showExpr", "showNumber", *GRAPH_ROOTS)
+                         "expr", "graphExpr", "decimalValue", "showNumber", *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand():
@@ -527,11 +541,36 @@ def check_graph_expression(procedures):
         return ["==", "k", ["text", name]]
 
     number = owners["showNumber"]
-    quotes = guard("asText", put('"'))
-    require(number["args"] == ["x", "json"] and operations(number["body"]) == [
-        ["var", "asText", ["&&", "json", call("quoteInteger", "x")]],
-        quotes, ["do", call("num", "x")], quotes, ["return", 0]],
+    quoted = ["==", "style", 1]
+    minimum = ["text", "(-9223372036854775807LL - 1LL)"]
+    suffix = ["?:", quoted, ["text", '"'], ["text", "LL"]]
+    require(number["args"] == ["x", "mode"] and operations(number["body"]) == [
+        ["var", "style", call("integerStyle", "x", "mode")],
+        guard(["==", "style", 3], ["return", call("put", minimum)]),
+        guard(quoted, put('"')), ["do", call("num", "x")],
+        guard("style", ["do", call("put", suffix)]), ["return", 0]],
         "showNumber: incorrect graph integer serialization")
+
+    # The parser accumulates a non-positive magnitude. The JSON threshold
+    # is symmetric, so it must check the spelling before restoring the sign.
+    reader = owners.get("decimalValue", {})
+    require(reader.get("args") == ["raw", "neg", "json", "quotedNum"] and operations(reader["body"][-2:]) == [
+        guard(["&&", "json", ["!=", call("quoteInteger", "x"), "quotedNum"]],
+              ["do", call("error", ["text", "range"])]),
+        ["return", ["?:", "neg", "x", ["-", "x"]]]], "decimalValue: incorrect graph integer input")
+
+    def writes(node):
+        if isinstance(node, list):
+            if node[:2] == ["call", "showNumber"]:
+                yield node
+            for child in node:
+                yield from writes(child)
+
+    require({n for n, p in owners.items() if "showNumber" in p["uses"]} == INTEGER_OUTPUTS.keys(),
+            "unexpected integer output procedure")
+    for name, sites in INTEGER_OUTPUTS.items():
+        require(list(writes(owners[name]["body"])) == [call("showNumber", *args) for args in sites],
+                name + ": incorrect integer output mode or value")
 
     # Each mode-1 path returns within this prefix. Unary minus and binary
     # subtraction share a tag but have distinct operand counts.
@@ -542,7 +581,7 @@ def check_graph_expression(procedures):
     require(expr["args"] == ["e", "mode"] and operations(expr["body"][:5]) == [
         ["var", "k", at("op", "e")], ["var", "v", at("val", "e")],
         guard(tag("num"),
-              guard(native, put("("), ["do", call("emitLiteral", "v")], ["return", call("put", ["text", ")"])]),
+              guard(native, put("("), ["do", call("showNumber", "v", 2)], ["return", call("put", ["text", ")"])]),
               ["return", call("showNumber", "v", "mode")]),
         guard(tag("id"), guard(graph, ["return", call("quote", "v")]),
               guard(native, put("v"), ["return", call("num", at("slot", "e"))]),
@@ -682,6 +721,22 @@ def contract_rule(functions, names, area, arithmetic="i32"):
                 and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
                 name + ": incorrect " + area + " contract")
     return rule
+
+
+INTEGER_FUNCTIONS = ("quoteInteger", "integerStyle")
+
+
+def check_integer_rules(functions):
+    """Keep parser and emitter in agreement over the entire signed range."""
+    rule = contract_rule(functions, INTEGER_FUNCTIONS, "integer spelling", "i64")
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    limit = (1 << 53) - 1
+    safe = ["&&", ["<=", -limit, "x"], ["<=", "x", limit]]
+    rule("quoteInteger", [["x", full]], [0, 1], ["?:", safe, 0, 1])
+    quoted = ["&&", ["==", "mode", 1], ["||", ["<", "x", -limit], [">", "x", limit]]]
+    native = ["?:", ["==", "x", full[0]], 3, 2]
+    rule("integerStyle", [["x", full], ["mode", [0, 2]]], [0, 3],
+         ["?:", ["==", "mode", 2], native, ["?:", quoted, 1, 0]], uses=["JsonStringRequired"])
 
 
 DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
@@ -1803,8 +1858,8 @@ def check_argument_layout(procedures, functions):
                          put("; ++j) {\n")], [put(";\n")]),
         put("    errno=0;\n    v"), *value, put("=strtoll(argv["), *index,
         put("],&end,10);\n    if (errno || end==argv["), *index, put("] || *end || v"), *value,
-        put("<"), action("emitLiteral", at("lower", "p")), put(" || v"), *value,
-        put(">"), action("emitLiteral", at("upper", "p")), put(") return 2;\n"),
+        put("<"), action("showNumber", at("lower", "p"), 2), put(" || v"), *value,
+        put(">"), action("showNumber", at("upper", "p"), 2), put(") return 2;\n"),
         branch("width", [put("    }\n")]), ["return", 0]], "emitInput: incorrect argument decoding")
 
     reset = ["set", "i", 0]
@@ -1843,8 +1898,8 @@ def check_argument_layout(procedures, functions):
     element = [num("j"), branch("width", [put("[j]")])]
     left, right = at("lower", "p"), at("upper", "p")
     bounds = [view, branch("width", [put("for(int j=0;j<"), num("width"), put(";++j) ")]),
-              put("if(v"), *element, put("<"), action("emitLiteral", left), put("||v"), *element,
-              put(">"), action("emitLiteral", right), put(') cl_stop("argument-range");\n')]
+              put("if(v"), *element, put("<"), action("showNumber", left, 2), put("||v"), *element,
+              put(">"), action("showNumber", right, 2), put(') cl_stop("argument-range");\n')]
     require(bodies["boundary"] == [
         declaration, action("cname", ["text", "static V z_"], at("fnName", "f")), put("("),
         ["var", "j", 0], branch(["!", arity], [put("void")]),
@@ -4812,6 +4867,7 @@ def audit_compiler(clc):
         check_window_rules(parsed["functions"])
         check_windows(procedures)
         check_peak_rules(parsed["functions"])
+        check_integer_rules(parsed["functions"])
         check_definition_rules(parsed["functions"])
         check_snapshot_lookup(procedures)
         check_propagation(procedures)

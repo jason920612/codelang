@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
-                          check_lookup_rules, check_peak_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
+                          check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1217,6 +1217,16 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("showExpr", ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], 1],
          ["call", "showExpr", ["at", "child", ["*", "e", 8]], 1]),
         ("showNumber", ["call", "num", "x"], ["call", "num", 0]),
+        ("showNumber", ["call", "integerStyle", "x", "mode"], ["call", "integerStyle", "x", 1]),
+        ("showNumber", ["text", "(-9223372036854775807LL - 1LL)"], ["text", "(-9223372036854775807LL)"]),
+        ("showNumber", ["text", "LL"], ["text", "L"]),
+        ("decimalValue", ["call", "quoteInteger", "x"], ["call", "quoteInteger", 0]),
+        ("procExpr", ["call", "showNumber", ["at", "val", "e"], 2],
+         ["call", "showNumber", ["at", "val", "e"], 1]),
+        ("showContract", ["call", "showNumber", ["at", "upper", "p"], 1],
+         ["call", "showNumber", ["at", "lower", "p"], 1]),
+        ("emitModule", ["call", "showNumber", ["at", "lower", "p"], 2],
+         ["call", "showNumber", ["at", "lower", "p"], 0]),
         ("append", ["at", "height", "a"], ["at", "height", "e"]),
         ("append", ["call", "childEdge", "e", "n"], ["call", "childEdge", "a", "n"]),
         ("readOperands", ["call", "pendingSlot", "level", "j"],
@@ -1881,6 +1891,7 @@ def check(source, graph, effects):
     check_step_meter(graph["procedures"])
     check_lookup_rules(graph["functions"])
     check_peak_rules(graph["functions"])
+    check_integer_rules(graph["functions"])
     check_definition_rules(graph["functions"])
     check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
@@ -2018,6 +2029,10 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body("knownOrder", needle, replacement)
             rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
+        for name, field in [("quoteInteger", "ensures"), ("integerStyle", "uses"),
+                            ("integerStyle", "inputs"), ("integerStyle", "ensures")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
         for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),
                             ("returnExpression", "ensures"), ("directPost", "ensures"),
                             ("advanceTemp", "inputs"), ("advanceTemp", "requires"), ("tempUse", "requires")]:

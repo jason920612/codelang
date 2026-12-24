@@ -11,28 +11,23 @@ unverified proc emitDefinition(i) uses [pureCount,showC,signature,put,capacity,s
 }
 
 
-// Keep graph values exact for readers that store JSON numbers as doubles.
-unverified proc showNumber(x,json) uses [put,num,quoteInteger] {
-    [x,json,quoteInteger] var asText = json && quoteInteger(x);
-    [asText] if (asText) { [put] put("\""); }
+// Only the actual writes need the output stream. The checked rule
+// chooses the spelling for the complete signed range in each mode.
+unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
+    [integerStyle,x,mode] var style = integerStyle(x,mode);
+    [style] if (style==3) { [put] return put("(-9223372036854775807LL - 1LL)"); }
+    [style] if (style==1) { [put] put("\""); }
     [num,x] num(x);
-    [asText] if (asText) { [put] put("\""); }
+    [style] if (style) { [put,style] put(style==1 ? "\"" : "LL"); }
     [] return 0;
 }
 
-// The C lexer reads the positive magnitude before applying unary minus.
-unverified proc emitLiteral(x) uses [put,num] {
-    [x] if (x==-9223372036854775808) { [put] return put("(-9223372036854775807LL - 1LL)"); }
-    [num,x] num(x);
-    [put] return put("LL");
-}
-
 // Print expressions as source (0), graph (1), or C for verified inputs (2).
-unverified proc showExpr(e,mode) uses [op,val,put,num,quote,slot,count,showExpr,child,emitLiteral,showNumber] {
+unverified proc showExpr(e,mode) uses [op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [k] if (k=="num") {
-        [mode] if (mode==2) { [put] put("("); [emitLiteral,v] emitLiteral(v); [put] return put(")"); }
+        [mode] if (mode==2) { [put] put("("); [showNumber,v] showNumber(v,2); [put] return put(")"); }
         [showNumber,v,mode] return showNumber(v,mode);
     }
     [k] if (k=="id") {
@@ -277,7 +272,7 @@ unverified proc emitFlow(i) uses [executable,statementAfter,put,action,showExpr,
     [put] return put("}\n");
 }
 
-unverified proc emitInput(i,p,offset) uses [extent,put,num,lower,upper,emitLiteral] {
+unverified proc emitInput(i,p,offset) uses [extent,put,num,lower,upper,showNumber] {
     [extent,p] var width = extent[8192+p];
     [put] put("    long long v"); [num,i] num(i);
     [width] if (width) {
@@ -292,9 +287,9 @@ unverified proc emitInput(i,p,offset) uses [extent,put,num,lower,upper,emitLiter
     [width] if (width) { [put] put("+j"); }
     [put] put("] || *end || v"); [num,i] num(i);
     [width] if (width) { [put] put("[j]"); }
-    [put] put("<"); [emitLiteral,lower,p] emitLiteral(lower[p]); [put] put(" || v"); [num,i] num(i);
+    [put] put("<"); [showNumber,lower,p] showNumber(lower[p],2); [put] put(" || v"); [num,i] num(i);
     [width] if (width) { [put] put("[j]"); }
-    [put] put(">"); [emitLiteral,upper,p] emitLiteral(upper[p]); [put] put(") return 2;\n");
+    [put] put(">"); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") return 2;\n");
     [width] if (width) { [put] put("    }\n"); }
     [] return 0;
 }

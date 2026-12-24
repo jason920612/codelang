@@ -732,6 +732,13 @@ static long long f_quoteInteger(long long v0) {
 }
 static V z_quoteInteger(V v0){
 return f_quoteInteger(v0);}
+static long long f_integerStyle(long long v0, long long v1) {
+    long long v2 = ((v1 == (0LL)) ? (0LL) : ((v1 == (1LL)) ? f_quoteInteger(v0) : ((v0 > ((-9223372036854775807LL - 1LL))) ? (2LL) : (3LL))));
+    return v2;
+}
+static V z_integerStyle(V v0,V v1){
+if(v1<0LL||v1>2LL) cl_stop("argument-range");
+return f_integerStyle(v0,v1);}
 static long long f_additionFits(long long v0, long long v1) {
 if(((v1 < (0LL)) && (v0 < (((-9223372036854775807LL - 1LL)) - v1)))){
 return (0LL);
@@ -4515,8 +4522,7 @@ static V z_remember(V v_name);
 static V z_summarize(V v_entry);
 static V z_showEffects(V v_f);
 static V z_emitDefinition(V v_i);
-static V z_showNumber(V v_x,V v_json);
-static V z_emitLiteral(V v_x);
+static V z_showNumber(V v_x,V v_mode);
 static V z_showExpr(V v_e,V v_mode);
 static V z_showContract(V v_f,V v_s,V v_includeUses);
 static V z_showGraph(V v_f,V v_s);
@@ -5551,7 +5557,7 @@ V v_x=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])));
 V v_y=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1])));
 if((t[0]=v_k,t[1]=cl_literal(&l[0],"num"),t[0]==t[1])){
 (t[0]=cl_literal(&l[1],"("),z_put(t[0]));
-(t[0]=AT(b_val,v_e),z_emitLiteral(t[0]));
+(t[0]=AT(b_val,v_e),t[1]=(2LL),z_showNumber(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[2],")"),z_put(t[0])));
 }
 if((t[0]=v_k,t[1]=cl_literal(&l[3],"id"),t[0]==t[1])){
@@ -5832,14 +5838,14 @@ if(v_width){
 (t[0]=cl_literal(&l[12],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[13],"<"),z_put(t[0]));
-(t[0]=AT(b_lower,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_lower,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[14],"||v"),z_put(t[0]));
 (t[0]=v_j,z_num(t[0]));
 if(v_width){
 (t[0]=cl_literal(&l[15],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[16],">"),z_put(t[0]));
-(t[0]=AT(b_upper,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_upper,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[17],") cl_stop(\042argument-range\042);\012"),z_put(t[0]));
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
@@ -10508,26 +10514,20 @@ if(AT(b_literalCount,v_i)){
 return cl_leave((0LL));
 }
 }
-static V z_showNumber(V v_x,V v_json){V t[1];static V l[2];cl_enter();
+static V z_showNumber(V v_x,V v_mode){V t[2];static V l[4];cl_enter();
 {
-V v_asText=(v_json&&(t[0]=v_x,z_quoteInteger(t[0])));
-if(v_asText){
-(t[0]=cl_literal(&l[0],"\042"),z_put(t[0]));
-}
-(t[0]=v_x,z_num(t[0]));
-if(v_asText){
-(t[0]=cl_literal(&l[1],"\042"),z_put(t[0]));
-}
-return cl_leave((0LL));
-}
-}
-static V z_emitLiteral(V v_x){V t[2];static V l[2];cl_enter();
-{
-if((t[0]=v_x,t[1]=((-9223372036854775807LL - 1LL)),t[0]==t[1])){
+V v_style=(t[0]=v_x,t[1]=v_mode,z_integerStyle(t[0],t[1]));
+if((t[0]=v_style,t[1]=(3LL),t[0]==t[1])){
 return cl_leave((t[0]=cl_literal(&l[0],"(-9223372036854775807LL - 1LL)"),z_put(t[0])));
 }
+if((t[0]=v_style,t[1]=(1LL),t[0]==t[1])){
+(t[0]=cl_literal(&l[1],"\042"),z_put(t[0]));
+}
 (t[0]=v_x,z_num(t[0]));
-return cl_leave((t[0]=cl_literal(&l[1],"LL"),z_put(t[0])));
+if(v_style){
+(t[0]=((t[0]=v_style,t[1]=(1LL),t[0]==t[1])?cl_literal(&l[2],"\042"):cl_literal(&l[3],"LL")),z_put(t[0]));
+}
+return cl_leave((0LL));
 }
 }
 static V z_showExpr(V v_e,V v_mode){V t[2];static V l[42];cl_enter();
@@ -10537,7 +10537,7 @@ V v_v=AT(b_val,v_e);
 if((t[0]=v_k,t[1]=cl_literal(&l[0],"num"),t[0]==t[1])){
 if((t[0]=v_mode,t[1]=(2LL),t[0]==t[1])){
 (t[0]=cl_literal(&l[1],"("),z_put(t[0]));
-(t[0]=v_v,z_emitLiteral(t[0]));
+(t[0]=v_v,t[1]=(2LL),z_showNumber(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[2],")"),z_put(t[0])));
 }
 return cl_leave((t[0]=v_v,t[1]=v_mode,z_showNumber(t[0],t[1])));
@@ -11041,14 +11041,14 @@ if(v_width){
 (t[0]=cl_literal(&l[12],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[13],"<"),z_put(t[0]));
-(t[0]=AT(b_lower,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_lower,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[14]," || v"),z_put(t[0]));
 (t[0]=v_i,z_num(t[0]));
 if(v_width){
 (t[0]=cl_literal(&l[15],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[16],">"),z_put(t[0]));
-(t[0]=AT(b_upper,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_upper,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[17],") return 2;\012"),z_put(t[0]));
 if(v_width){
 (t[0]=cl_literal(&l[18],"    }\012"),z_put(t[0]));
@@ -11226,14 +11226,14 @@ if(v_width){
 (t[0]=cl_literal(&l[12],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[13]," < "),z_put(t[0]));
-(t[0]=AT(b_lower,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_lower,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[14]," || v"),z_put(t[0]));
 (t[0]=v_i,z_num(t[0]));
 if(v_width){
 (t[0]=cl_literal(&l[15],"[j]"),z_put(t[0]));
 }
 (t[0]=cl_literal(&l[16]," > "),z_put(t[0]));
-(t[0]=AT(b_upper,v_p),z_emitLiteral(t[0]));
+(t[0]=AT(b_upper,v_p),t[1]=(2LL),z_showNumber(t[0],t[1]));
 (t[0]=cl_literal(&l[17],") return r;\012"),z_put(t[0]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }

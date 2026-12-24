@@ -39,6 +39,23 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# The spelling is part of the compiled value. Check JSON precision, source
+# mode, C signed suffixes and the one magnitude that cannot be negated.
+string(REPLACE "x < -9007199254740991 || x > 9007199254740991 ? 1 : 0"
+  "x < -9007199254740991 || x >= 9007199254740991 ? 1 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JsonStringRequired")
+string(REPLACE "mode == 0 ? 0 : mode == 1 ? quoteInteger(x)"
+  "mode == 0 ? 0 : mode == 1 ? quoteInteger(0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerStyle")
+string(REPLACE "mode == 0 ? 0 : mode == 1 ? quoteInteger(x)"
+  "mode == 0 ? 1 : mode == 1 ? quoteInteger(x)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerStyle")
+string(REPLACE "x > -9223372036854775808 ? 2 : 3"
+  "x >= -9223372036854775808 ? 2 : 3" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerStyle")
+string(REPLACE "x > -9223372036854775808 ? 2 : 3"
+  "x > -9223372036854775808 ? 0 : 3" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) IntegerStyle")
 string(REPLACE "fn identity" "unverified fn identity" exempt "${base}")
 reject("${exempt}" "unverified-forbidden.*identity" --strict)
 string(REPLACE "return [n] = n;" "return [n] = 1 / n;" broken "${exempt}")

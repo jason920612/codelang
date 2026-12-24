@@ -563,6 +563,26 @@ def check_i64():
 fn value implements Value {{ return [{deps}] = {expr}; }}
 """)
 
+    # The graph reader, source writer and C emitter must agree on both
+    # sides of the JSON precision boundary and at the signed extremes.
+    limit = (1 << 53) - 1
+    for n in (low, -limit - 1, -limit, 0, limit, limit + 1, high):
+        program(str(n), bounds=f"{n}..{n}")
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        doc = json.loads(graph.read_bytes())
+        fn = doc["functions"][0]
+        stored = str(n) if abs(n) > limit else n
+        assert fn["output"] == [stored, stored]
+        assert fn["ensures"][2] == fn["nodes"][0]["expr"] == stored
+        src.write_bytes(invoke(clc, "source", graph, "--strict"))
+        assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+        literal = "(-9223372036854775807LL - 1LL)" if n == low else f"{n}LL"
+        for cmd in ("emit-c", "emit-module"):
+            assert literal.encode() in invoke(clc, cmd, graph, "value", "--strict")
+        fn["output"][0] = n if isinstance(stored, str) else str(n)
+        graph.write_text(json.dumps(doc))
+        invoke(clc, "emit-c", graph, "value", "--strict", error="range")
+
     # Comparing opposite endpoints must not form their signed difference.
     # A negative remainder also detects unsigned emission of the MIN literal.
     program(f"mode == 0 ? (a < b ? a : b) : mode == 1 ? (a > b ? a : b) : a % ({low})",
