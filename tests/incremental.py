@@ -468,7 +468,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
     from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
-                              check_trace_storage, check_value_arguments, check_write_history)
+                              check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
+                              check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -476,6 +477,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("symbolic", "knownOrder(y, d, 0)", "knownOrder(d, y, 0)",
+         check_term_evidence, "inconsistent arithmetic evidence"),
+        ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",
+         check_entry_witness, "incorrect affine evaluation"),
+        ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
+         check_contract_import, "wrong comparison choice"),
         ("havocBlock", "regionHistory[regionCount[0], 1]", "regionHistory[0 * regionCount[0], 1]",
          check_write_history, "incorrect loop range"),
         ("storedCell", "historyFirst(entry)", "historyFirst(entry + 1)",

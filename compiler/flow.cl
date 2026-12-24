@@ -293,7 +293,7 @@ unverified proc savedValue(v,at) uses [clone,facts,readCount,resolveRead,identit
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateParam,callWrite,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,arbitrary,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateParam,callWrite,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -331,7 +331,7 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
                 } else {
                     [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {
                         [havocTag,d,epoch] havocTag[d] = epoch[0];
-                        [env,varSlot,d,arbitrary,varLo,varHi] env[varSlot[d]] = arbitrary(varLo[d],varHi[d]);
+                        [env,varSlot,d,interval,varLo,varHi] env[varSlot[d]] = interval(varLo[d],varHi[d],1);
                     }
                 }
             }

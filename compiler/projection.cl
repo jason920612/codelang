@@ -36,6 +36,115 @@ proc projectBound implements ProjectBound {
     [prior] return prior;
 }
 
+// A fixed or opaque coordinate can use either endpoint but has no
+// affine displacement. Its unit divisor is paired with distance zero.
+// On linear axes keep both endpoints relative to the original base.
+intent TrialAxis<i64>(baseCell[1]: -9223372036854775808..9223372036854775807,
+    ceilCell[1]: -9223372036854775808..9223372036854775807,
+    minCell[1]: -9223372036854775808..9223372036854775807, maxCell[1]: -9223372036854775808..9223372036854775807,
+    start: -9223372036854775808..9223372036854775807, width: 0..18014398509481984,
+    left: -9223372036854775808..9223372036854775807, right: -9223372036854775808..9223372036854775807)
+    -> 1..18014398509481984 {
+    uses [];
+    requires left <= right && (width == 0 ||
+        start >= -9007199254740992 && start <= 9007199254740992 &&
+        left >= start && right <= start + width);
+    updates baseCell[0] = width == 0 ? left : start;
+    updates ceilCell[0] = width == 0 ? right : start;
+    updates minCell[0] = width == 0 ? 0 : left - start;
+    updates maxCell[0] = width == 0 ? 0 : right - start;
+    ensures result == (width == 0 ? 1 : width);
+}
+proc trialAxis implements TrialAxis {
+    [baseCell,width,left,start] baseCell[0] = width == 0 ? left : start;
+    [ceilCell,width,right,start] ceilCell[0] = width == 0 ? right : start;
+    [minCell,width,left,start] minCell[0] = width == 0 ? 0 : left - start;
+    [maxCell,width,right,start] maxCell[0] = width == 0 ? 0 : right - start;
+    [width] return width == 0 ? 1 : width;
+}
+
+// Two candidate indices with nonzero relative slope can coincide
+// at only one integer offset. Up to 16 coordinates have 120 pairs.
+// -1 means there is no forbidden position in the 121-slot window.
+intent ExcludeOffset<i64>(span: -36028797018963968..36028797018963968,
+    width: 1..18014398509481984, gap: -612489549322387456..612489549322387456,
+    distance: 0..18014398509481984, minimum: 0..18014398509481984) -> -1..120 {
+    uses [];
+    ensures result == (span / width == 0 || span % width != 0 || gap % (span / width) != 0 ? -1 :
+        distance - gap / (span / width) - minimum < 0 || distance - gap / (span / width) - minimum > 120 ?
+            -1 : distance - gap / (span / width) - minimum);
+}
+proc excludeOffset implements ExcludeOffset {
+    [span,width] if (span / width == 0 || span % width != 0) { [] return -1; }
+    [span,width] var slope = span/width;
+    [gap,slope] if (gap % slope != 0) { [] return -1; }
+    [distance,gap,slope,minimum] var point = distance - gap/slope - minimum;
+    [point] return point >= 0 && point <= 120 ? point : -1;
+}
+
+// A candidate evaluates a normalized affine expression at one concrete
+// point. Each distance is in [0,width], so truncation makes every term
+// at most 2^54 in magnitude. The complete sum is bounded by 17 * 2^54.
+// Unused axes and fixed coordinates use a unit width with zero distance.
+intent EntryValue<i64>(base: -18014398509481984..18014398509481984,
+    span[16]: -18014398509481984..18014398509481984,
+    width[16]: 1..18014398509481984, distance[16]: 0..18014398509481984)
+    -> -306244774661193728..306244774661193728 {
+    uses [];
+    requires distance[0] <= width[0] &&
+        distance[1] <= width[1] &&
+        distance[2] <= width[2] &&
+        distance[3] <= width[3] &&
+        distance[4] <= width[4] &&
+        distance[5] <= width[5] &&
+        distance[6] <= width[6] &&
+        distance[7] <= width[7] &&
+        distance[8] <= width[8] &&
+        distance[9] <= width[9] &&
+        distance[10] <= width[10] &&
+        distance[11] <= width[11] &&
+        distance[12] <= width[12] &&
+        distance[13] <= width[13] &&
+        distance[14] <= width[14] &&
+        distance[15] <= width[15];
+    ensures result == base +
+        span[0] / width[0] * distance[0] +
+        span[1] / width[1] * distance[1] +
+        span[2] / width[2] * distance[2] +
+        span[3] / width[3] * distance[3] +
+        span[4] / width[4] * distance[4] +
+        span[5] / width[5] * distance[5] +
+        span[6] / width[6] * distance[6] +
+        span[7] / width[7] * distance[7] +
+        span[8] / width[8] * distance[8] +
+        span[9] / width[9] * distance[9] +
+        span[10] / width[10] * distance[10] +
+        span[11] / width[11] * distance[11] +
+        span[12] / width[12] * distance[12] +
+        span[13] / width[13] * distance[13] +
+        span[14] / width[14] * distance[14] +
+        span[15] / width[15] * distance[15];
+}
+fn entryValue implements EntryValue {
+    return [base,span,width,distance] = base +
+        span[0] / width[0] * distance[0] +
+        span[1] / width[1] * distance[1] +
+        span[2] / width[2] * distance[2] +
+        span[3] / width[3] * distance[3] +
+        span[4] / width[4] * distance[4] +
+        span[5] / width[5] * distance[5] +
+        span[6] / width[6] * distance[6] +
+        span[7] / width[7] * distance[7] +
+        span[8] / width[8] * distance[8] +
+        span[9] / width[9] * distance[9] +
+        span[10] / width[10] * distance[10] +
+        span[11] / width[11] * distance[11] +
+        span[12] / width[12] * distance[12] +
+        span[13] / width[13] * distance[13] +
+        span[14] / width[14] * distance[14] +
+        span[15] / width[15] * distance[15];
+}
+
 // Only exact equality facts carry affine coefficients. Discrete choices
 // also use direction zero and must never be treated as equations.
 intent EquationFact(factType: 0..3, side: -1..7) -> 0..1 {

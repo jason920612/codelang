@@ -164,7 +164,7 @@ EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
                    "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
-ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
+ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
 
@@ -480,6 +480,8 @@ VALUE_PAIRS = {
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "strictlyLess": [("a", at("termValue", "i")), ("b", at("termA", "i"))],
     "sameTermOperand": [("a", "b")],
+    "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
+                       (at("termA", "i"), "b"), (at("termB", "i"), "a")],
     "add": [("a", "b")],
     "multiply": [("a", "b")],
     "symbolic": [("x", "y")],
@@ -897,7 +899,7 @@ def check_region_history(bodies):
                     "regionCount", "site", "span")]]
     tag = at("havocTag", "d")
     scalar = when(["!=", tag, at("epoch")], ["set", tag, at("epoch")],
-                  ["set", at("env", slot), call("arbitrary", at("varLo", "d"), at("varHi", "d"))])
+                  ["set", at("env", slot), call("interval", at("varLo", "d"), at("varHi", "d"), 1)])
     outer = ["&&", ["&&", "d", ["<", "d", 8192]], ["<", slot, "n"]]
     require(bodies["havocBlock"] == [["while", "i", [
         ["var", "e", at("rhs", "i")],
@@ -1156,11 +1158,16 @@ def check_replay(bodies):
             ["return", ["&&", reduced, call("strictlyLess", "originalLeft", "originalRight", "at")]]], []],
         ["if", ["&&", ["&&", equality, reduced], call("distinctIndices", "a", "b")],
          [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
-    require(signed[16:19] == [
+    digit = at("direction", "j")
+    require(signed[16:23] == [
+        ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
+        ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
+        ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
         ["var", "j", ["+", at("facts"), 1]],
         ["if", [">", "j", 32], [["do", call("issue", "at", ["text", "budget"],
             ["text", "conditions"])]], []],
-        choice_record("j", "first", "last", ["!", "diff"])], "compareValues: wrong comparison choice")
+        choice_record("j", "first", "last", ["!", "diff"]),
+        ["var", "evidence", ["?:", digit, digit, "inclusive"]]], "compareValues: wrong comparison choice")
     # Check every access that can publish another choice or change its identity.
     # A second write inside the same procedure leaves its effect list unchanged.
     writers = {"compareValues", "compareReads", "importBounds"}
@@ -1244,8 +1251,8 @@ def check_contract_import(procedures):
                        ["do", call("narrow", ["slice", "lo", "out", 1], ["slice", "hi", "out", 1],
                                    at("outLo", "s"), at("outHi", "s"))]] and
             fallback[0] == ["set", at("corner", 0), 0] and
-            len(fallback) == 3 and fallback[1] == ["set", "out", call("arbitrary", at("outLo", "s"),
-                                                                      at("outHi", "s"))] and
+            len(fallback) == 3 and fallback[1] == ["set", "out", call("interval", at("outLo", "s"),
+                                                                      at("outHi", "s"), 1)] and
             fallback[2][:2] == ["if", ["==", "eq", 0]] and not fallback[2][3] and
             strip(fallback[2][2]) == [
                 ["var", "resultSlot", call("retSlot", at("arity", "f"), at("nodeCount", "f"))],
@@ -1718,13 +1725,29 @@ def check_product_evidence(procedures, functions):
     contract("productClip", [["lowerCell", full, [1]], ["upperCell", full, [1]], direction, ["bound", peak]],
              [0, 0], 0, updates=[clip("lowerCell", "<", ["-", "bound"]), clip("upperCell", ">", "bound")])
 
+    positive = ["&&", ["&&", [">", "dLo", 0], [">=", "mLo", 0]],
+                ["||", ["<=", "mHi", "dLo"], ["<=", "side", 0]]]
+    negative = ["&&", ["&&", ["<", "dHi", 0], ["<=", "mHi", 0]],
+                ["||", [">=", "mLo", "dHi"], ["&&", [">=", "side", 0], ["<=", "side", 2]]]]
+    contract("partialProduct", [["source", [33, 32767]], ["dLo", full], ["dHi", full],
+                                ["mLo", full], ["mHi", full], ["side", [-2, 3]]],
+             [0, 32767], ["?:", ["||", positive, negative], "source", 0])
+
+    def partial_edge(name, x, keep, better):
+        old = at(name)
+        return [name, 0, ["?:", ["||", [keep, old, x], [keep, old, 0]], old, ["?:", [better, x, 0], x, 0]]]
+
+    contract("clipPartial", [["lowCell", full, [1]], ["highCell", full, [1]], ["lowX", full], ["highX", full]],
+             [0, 0], 0, updates=[partial_edge("lowCell", "lowX", ">=", "<"),
+                                  partial_edge("highCell", "highX", "<=", ">")])
+
     def stop(condition, value):
         return ["if", condition, [["return", value]], []]
 
     def end(op):
         return call(op, call(op, "a", "b"), call(op, "c", "d"))
 
-    require(bodies["hull"] == [["return", call("interval", end("min"), end("max"))]],
+    require(bodies["hull"] == [["return", call("interval", end("min"), end("max"), 0)]],
             "hull: missing product corner")
     require(bodies["hasBound"] == [
         ["var", "i", at("termCount")],
@@ -1744,14 +1767,14 @@ def check_product_evidence(procedures, functions):
         stop(call("productFits", "x", "y"), ["*", "x", "y"]),
         ["var", "side", ["*", call("sign", "x"), call("sign", "y")]],
         ["var", "limit", ["?:", [">", "side", 0], str(MAX), str(MIN)]],
-        stop(["==", "side", "covered"], "limit"), *guard,
+        stop(["||", ["==", "side", "covered"], ["==", "covered", 2]], "limit"), *guard,
         ["return", call("issue", "at", ["text", "overflow"], ["text", "i64 multiplication"])]],
         "productEnd: wrong overflow direction")
 
     terms = [["slice", "delta", ["*", row, 16], 16] for row in ("a", "b")]
     left, right = at("opaque", "a"), at("opaque", "b")
     variable = ["!=", "k", at("hi", "b")]
-    pair = ["&&", ["&&", ["&&", variable, ["!=", at("lo", "a"), at("hi", "a")]], ["!", left]], ["!", right]]
+    varies = ["!=", at("lo", "a"), at("hi", "a")]
     corners = [call("productEnd", "a", "b", at(x, "a"), at(y, "b"), "at", "covered")
                for x in ("lo", "hi") for y in ("lo", "hi")]
     source, target = [at("delta", ["+", ["*", row, 16], "j"]) for row in ("a", "v")]
@@ -1760,15 +1783,17 @@ def check_product_evidence(procedures, functions):
         ["if", ["==", at("lo", "a"), at("hi", "a")],
          [["var", "swap", "a"], ["set", "a", "b"], ["set", "b", "swap"]], []],
         ["var", "k", at("lo", "b")], stop(["&&", ["==", "k", 1], ["==", at("hi", "b"), 1]], "a"),
-        ["var", "covered", 0], ["var", "bound", -1],
-        ["if", pair, [
+        ["var", "covered", ["?:", "partial", 2, 0]], ["var", "bound", -1],
+        ["if", ["&&", ["&&", ["&&", ["&&", ["!", "partial"], variable], varies], ["!", left]], ["!", right]], [
             ["if", call("sameIndex", 0, left, right, 0, 0, *terms), [["set", "covered", -1]],
              [["if", call("zeroMultiple", -1, 0, 0, *terms), [["set", "covered", 1]], []]]],
             ["if", "covered", [
                 ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))],
                 ["if", ["<", "bound", 0], [["set", "covered", 0]], []]], []]], []],
         ["var", "v", call("hull", *corners)],
-        ["if", "covered", [["do", call("productClip", cell("lo", "v"), cell("hi", "v"), "covered", "bound")]], []],
+        ["if", "partial", [["do", call("clipPartial", cell("lo", "v"), cell("hi", "v"),
+                                      at("lo", "partial"), at("hi", "partial"))]],
+            [["if", "covered", [["do", call("productClip", cell("lo", "v"), cell("hi", "v"), "covered", "bound")]], []]]],
         ["set", at("lo", "v"), call("productFloor", at("lo", "v"), value_comparison("a", "b"))],
         stop(["||", ["||", variable, left], right], "v"),
         ["var", "cap", call("scaleLimit", "k", at("origin", "a"))], stop(["<", "cap", 0], "v"),
@@ -1805,7 +1830,9 @@ def check_term_evidence(procedures):
         ["if", [">=", "v", 32768], [["do", call("error", ["text", "proof-budget"])]], []],
         ["set", at("top"), "v"], ["set", at("formRow", "v"), "v"],
         ["set", at("formKind", "v"), 0], ["set", at("formA", "v"), 0],
-        ["do", call("clearTerms", terms("v"))], ["return", call("initInterval", *fresh, "v", "a", "b")]],
+        ["do", call("clearTerms", terms("v"))], ["do", call("initInterval", *fresh, "v", "a", "b")],
+        ["if", "fresh", [["do", call("arbitrary", "axes", cell("opaque", "v"),
+            cell("delta", ["+", ["*", "v", 16], ["%", at("axes"), 16]]), "a", "b")]], []], ["return", "v"]],
         "interval: stale symbolic row")
     require(bodies["copyVal"] == [
         ["set", at("formRow", "b"), at("formRow", "a")],
@@ -1847,21 +1874,26 @@ def check_term_evidence(procedures):
         ["var", "head", call("byte", "k", 0)], ["var", "commute", call("exchangeable", "head")],
         ["var", "i", at("termCount")]], "arithmeticTerm: incorrect normalization")
 
-    def same(table, row):
-        return call("sameTermOperand", at(table, "i"), row)
+    def paired(x, y):
+        left, right = at("termA", "i"), at("termB", "i")
+        return ["?:", "direct", ["&&", value_comparison(left, x), value_comparison(right, y)],
+                ["&&", call("sameTermOperand", left, x), call("sameTermOperand", right, y)]]
 
-    both = ["&&", same("termA", "a"), same("termB", "b")]
-    crossed = ["&&", ["&&", ["&&", ["!", "aligned"], "commute"], same("termA", "b")], same("termB", "a")]
+    both = paired("a", "b")
+    crossed = ["&&", ["&&", ["!", "aligned"], "commute"], paired("b", "a")]
     match = [["var", "aligned", both], ["var", "crossed", crossed],
              ["var", "found", call("shareTerm", cell("identity", "v"), at("termValue", "i"),
                                    at("termOp", "i"), "k", "head", "aligned", "crossed")],
              stop("found", call("refineOrder", "v"))]
     slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
     require(term[10:] == [
-        ["while", "i", [["set", "i", ["-", "i", 1]], ["if", ["==", at("termOp", "i"), "k"], match, []]]],
+        ["var", "direct", call("probeLimit", at("termCount", 1), at("orderCount", 2))],
+        ["while", "i", [["set", "i", ["-", "i", 1]], ["if", ["==", at("termOp", "i"), "k"], match, []],
+                        ["if", ["&&", ["!", "i"], "direct"],
+                         [["set", "direct", 0], ["set", "i", at("termCount")]], []]]],
         ["set", "i", at("termCount")],
-        ["if", ["<", "i", 64], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
-                               ["set", at("termCount"), call("nextIndex", "i", 65)]], []],
+        ["if", ["<", "i", 96], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
+                               ["set", at("termCount"), call("nextIndex", "i", 97)]], []],
         ["return", "v"]], "arithmeticTerm: incorrect term pairing")
 
     # Both lookups must establish ownership independently. The second
@@ -1963,6 +1995,15 @@ def check_term_evidence(procedures):
         ["var", "exactRow", call("unpackDigit", "x", "y", "modulo", at("loc", "e"))],
         stop("exactRow", "exactRow")], "divide: missing or incorrect division guard")
 
+    require(bodies["divide"][-4] == stop(["==", "mode", 4], call("interval",
+        call("remainderRange", x0, *bounds("y"), 0),
+        call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)), "divide: incorrect remainder range")
+
+    def partial(condition, form, other):
+        return ["if", condition, [["var", "d", at("formB", form)], ["set", "partial",
+            call("partialProduct", at("formA", form), *bounds("d"), *bounds(other),
+                 call("knownOrder", other, "d", 0))]], []]
+
     # Validate both original operands before any inverse law is used.
     left_match = ["&&", "leftQuotient", same_value(at("formB", "leftForm"), "y")]
     right_match = ["&&", ["&&", ["!", "matchedLeft"], "rightQuotient"],
@@ -1974,7 +2015,9 @@ def check_term_evidence(procedures):
         ["var", "pair", call("quotientPair", "leftForm", "rightForm", "leftQuotient", "rightQuotient",
                              "matchedLeft", right_match)],
         stop("pair", checked(call("multipleRange", "pair", "x", "y", "at"))),
-        ["return", checked(call("arithmeticTerm", call("multiply", "x", "y", "at"), "k", "x", "y"))]]
+        ["var", "partial", 0], partial("leftQuotient", "leftForm", "y"),
+        partial(["&&", ["!", "partial"], "rightQuotient"], "rightForm", "x"),
+        ["return", checked(call("arithmeticTerm", call("multiply", "x", "y", "at", "partial"), "k", "x", "y"))]]
     mod = ["==", "k", ["text", "%"]]
     division = [
         ["var", "value", call("divide", "e", "x", "y")], ["var", "source", at("formRow", "x")],
@@ -2407,6 +2450,36 @@ def check_entry_witness(procedures):
         ["return", ["&&", call("evaluateGuard", pre), at("evalValue", pre)]]],
         "confirmEntry: missing concrete precondition")
 
+    # Every normalized width comes from its registered original row.
+    # Reinitialize the unused tail before using the full 16-slot formula.
+    base = at("origin", "original")
+    left, right = at("lo", "bound"), at("hi", "bound")
+    slots = [cell(t, "j") for t in ("axisBase", "axisCeil", "axisMin", "axisMax")]
+    width, distance = at("axisWidth", "j"), at("axisOffset", "j")
+    require(bodies["entryWitness"][:4] == [
+        ["var", "j", 0], ["var", "hasWideAxis", 0],
+        ["while", ["<", "j", "n"], [
+            ["var", "original", at("axisRow", "j")],
+            ["var", "bound", call("refine", call("clone", "original"), at("intentLine", "s"))],
+            reject([">", left, right]), ["var", "width", at("delta", ["+", ["*", "original", 16], "j"])],
+            ["var", "unit", call("trialAxis", *slots, base, "width", left, right)],
+            ["set", width, "unit"],
+            ["if", ["&&", ["!", "width"], ["!=", left, right]], [["set", "hasWideAxis", 1]], []],
+            ["set", distance, at("axisMin", "j")], step]],
+        ["while", ["<", "j", 16], [["set", width, 1], ["set", distance, 0], step]]],
+        "entryWitness: invalid coordinate initialization")
+
+    def evaluation(row):
+        return call("entryValue", at("origin", row), ["slice", "delta", ["*", row, 16], 16],
+                    "axisWidth", "axisOffset")
+
+    for owner, row in (("entryWitness", "i"), ("separateIndices", "indexRow")):
+        require([s[-1] for s in graph_statements(raw[owner]) if "entryValue" in s[0]] == [evaluation(row)],
+                owner + ": incorrect affine evaluation")
+    require([s[-1] for s in graph_statements(raw["separateIndices"]) if "excludeOffset" in s[0]] ==
+            [call("excludeOffset", "span", "width", "gap", distance, at("axisMin", "j"))],
+            "separateIndices: wrong excluded position")
+
     # Treat all candidate generation as untrusted. Only confirmation may
     # return success. Keep the original symbolic state for the body.
     confirmed = either(call("confirmEntry", "n", "s", 0), ["&&", "hasWideAxis", call("confirmEntry", "n", "s", 1)])
@@ -2418,6 +2491,10 @@ def check_entry_witness(procedures):
     witness = at("witness")
     pending = ["!=", witness, 1]
     path = bodies["checkPath"]
+    require(path[6][2][1][3] == [
+        ["var", "axis", at("axes")], ["var", "v", call("interval", at("low", "j"), at("high", "j"), 1)],
+        ["var", "nextAxis", call("entryAxis", "axisRow", "axisSource", "axisKey", "axis", "v", ["-", -1, "j"], 0)],
+        ["set", at("axes"), "nextAxis"], ["set", at("env", "j"), "v"]], "checkPath: wrong scalar axis")
     require(path[7:9] == [
         ["if", pre, [
             ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0))],

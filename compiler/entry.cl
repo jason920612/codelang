@@ -11,9 +11,6 @@ buffer axisCeil[16];
 buffer axisSample[16];
 buffer chosenCell[1024];
 
-// The width is the original row's own coefficient. That row is live
-// through entryWitness, so no second table can disagree with it.
-
 // Evaluate just the guard with concrete arguments, using the interpreter's
 // operand order and integer semantics. No path facts or symbolic reads are
 // consulted. All reads of the same concrete address use the first value,
@@ -108,19 +105,9 @@ unverified proc confirmEntry(n,s,useUpper) uses [argumentSlot,reserveCells,input
 buffer axisOffset[16];
 buffer axisMin[16];
 buffer axisMax[16];
-unverified proc entryValue(i,n) uses [origin,axisRow,delta,axisOffset] {
-    [origin,i] var value = origin[i];
-    [] var j = 0;
-    [j,n] while (j<n) {
-        [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
-        [width] if (width) {
-            [delta,i,j] var span = delta[i*16+j];
-            [value,span,width,axisOffset,j] value = value+(span/width)*axisOffset[j];
-        }
-        [j] j = j+1;
-    }
-    [value] return value;
-}
+// Only entryValue uses normalized widths. Rebuild every slot on each
+// trial, including any unused tail left by a larger input domain.
+buffer axisWidth[16];
 // k = +1 or -1 keeps the single-coordinate sum/difference shortcut.
 // If neither eliminates enough terms, k = 0 keeps both original rows.
 // All offsets refer to the same lower corner, even for negative inputs.
@@ -195,7 +182,7 @@ unverified proc pinEquations(a,b,k,n) uses [chargeSteps,steps,error,origin,delta
 // This only proposes another witness, never a premise for the body.
 buffer excluded[121];
 buffer projected[16];
-unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,chargeSteps,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
+unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,chargeSteps,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
     [] var changed = 0;
     [] var j = 0;
     [j,n] while (j<n) {
@@ -214,7 +201,8 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
             [a,n] while (a<n) {
                 [axisKey,a] var indexRow = axisKey[a];
                 [indexRow,opaque] if (indexRow && !opaque[indexRow]) {
-                    [projected,a,entryValue,indexRow,n] projected[a] = entryValue(indexRow,n);
+                    [projected,a,entryValue,origin,indexRow,delta,axisWidth,axisOffset] projected[a] =
+                        entryValue(origin[indexRow],delta[indexRow*16,16],axisWidth,axisOffset);
                 }
                 [a] a = a+1;
             }
@@ -230,15 +218,11 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
                     [y,opaque,axisSample,a,b,target,axisSource] if (y && !opaque[y] && axisSample[a]!=axisSample[b] &&
                         target[axisSource[a]]==target[axisSource[b]]) {
                         [delta,x,j,y] var span = delta[x*16+j]-delta[y*16+j];
-                        [span,width] if (span && span%width==0) {
-                            [span,width] var slope = span/width;
-                            [projected,a,b] var gap = projected[a]-projected[b];
-                            [gap] if (!gap) { [] collision = 1; }
-                            [gap,slope] if (gap%slope==0) {
-                                [axisOffset,j,gap,slope,axisMin] var forbidden = axisOffset[j]-gap/slope-axisMin[j];
-                                [forbidden] if (forbidden>=0 && forbidden<=120) { [excluded,forbidden] excluded[forbidden] = 1; }
-                            }
-                        }
+                        [projected,a,b] var gap = projected[a]-projected[b];
+                        [span,width,gap] if (span && span%width==0 && !gap) { [] collision = 1; }
+                        [excludeOffset,span,width,gap,axisOffset,j,axisMin] var forbidden =
+                            excludeOffset(span,width,gap,axisOffset[j],axisMin[j]);
+                        [forbidden] if (forbidden>=0) { [excluded,forbidden] excluded[forbidden] = 1; }
                     }
                     [b] b = b+1;
                 }
@@ -257,7 +241,7 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -265,20 +249,18 @@ unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axi
         [axisRow,j] var original = axisRow[j];
         [refine,clone,original,intentLine,s] var bound = refine(clone(original),intentLine[s]);
         [lo,bound,hi] if (lo[bound]>hi[bound]) { [] return 0; }
-        [delta,axisRow,j] if (delta[axisRow[j]*16+j]) {
-            [origin,original] var start = origin[original];
-            [axisBase,j,start] axisBase[j] = start;
-            [axisCeil,j,start] axisCeil[j] = start;
-            [axisMin,j,lo,bound,start] axisMin[j] = lo[bound]-start;
-            [axisMax,j,hi,bound,start] axisMax[j] = hi[bound]-start;
-        } else {
-            [axisBase,j,lo,bound] axisBase[j] = lo[bound];
-            [axisCeil,j,hi,bound] axisCeil[j] = hi[bound];
-            [lo,bound,hi] if (lo[bound]!=hi[bound]) { [] hasWideAxis = 1; }
-            [axisMin,j] axisMin[j] = 0;
-            [axisMax,j] axisMax[j] = 0;
-        }
+        [delta,original,j] var width = delta[original*16+j];
+        [trialAxis,axisBase,j,axisCeil,axisMin,axisMax,origin,original,width,lo,bound,hi] var unit =
+            trialAxis(axisBase[j,1],axisCeil[j,1],axisMin[j,1],axisMax[j,1],
+                      origin[original],width,lo[bound],hi[bound]);
+        [axisWidth,j,unit] axisWidth[j] = unit;
+        [width,lo,bound,hi] if (!width && lo[bound]!=hi[bound]) { [] hasWideAxis = 1; }
         [axisOffset,j,axisMin] axisOffset[j] = axisMin[j];
+        [j] j = j+1;
+    }
+    [j] while (j<16) {
+        [axisWidth,j] axisWidth[j] = 1;
+        [axisOffset,j] axisOffset[j] = 0;
         [j] j = j+1;
     }
     [] var a = 1;
@@ -309,7 +291,7 @@ unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axi
                 [rangeSize,delta,i,j] if (rangeSize && delta[i*16+j]%rangeSize) { [] return 0; }
                 [j] j = j+1;
             }
-            [entryValue,i,n] var v = entryValue(i,n);
+            [entryValue,origin,i,delta,axisWidth,axisOffset] var v = entryValue(origin[i],delta[i*16,16],axisWidth,axisOffset);
             [direction,i] var side = direction[i];
             [] j = 0;
             [j,n,sign,v,side] while (j<n && sign(v)!=side) {

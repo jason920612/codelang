@@ -23,6 +23,66 @@ proc residualFits implements ResidualFits {
         (highPart <= 0 || lowDigit >= 0) ? 1 : 0;
 }
 
+// Truncation toward zero gives |trunc(x/d)*m| <= |x| whenever
+// 0 <= m <= d or d <= m <= 0. In either case the nonzero result
+// has the dividend's sign. Order compares m against d, never x.
+// A return value of zero supplies no bound on the product.
+intent PartialProduct<i64>(source: 33..32767,
+    dLo: -9223372036854775808..9223372036854775807,
+    dHi: -9223372036854775808..9223372036854775807,
+    mLo: -9223372036854775808..9223372036854775807,
+    mHi: -9223372036854775808..9223372036854775807,
+    side: -2..3) -> 0..32767 {
+    uses [];
+    ensures result == (dLo > 0 && mLo >= 0 && (mHi <= dLo || side <= 0) ||
+        dHi < 0 && mHi <= 0 && (mLo >= dHi || side >= 0 && side <= 2) ? source : 0);
+}
+proc partialProduct implements PartialProduct {
+    [dLo,mLo] if (dLo > 0 && mLo >= 0) {
+        [mHi,dLo,side,source] return mHi > dLo && side > 0 ? 0 : source;
+    }
+    [dHi,mHi] if (dHi < 0 && mHi <= 0) {
+        [mLo,dHi,side,source] return mLo < dHi && (side < 0 || side == 3) ? 0 : source;
+    }
+    [] return 0;
+}
+
+// Intersect the independent corner products with the interval
+// between the dividend and zero, even when a corner overflowed.
+intent ClipPartial<i64>(lowCell[1]: -9223372036854775808..9223372036854775807,
+    highCell[1]: -9223372036854775808..9223372036854775807,
+    lowX: -9223372036854775808..9223372036854775807,
+    highX: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [Minimum,Maximum];
+    updates lowCell[0] = lowCell[0] >= lowX || lowCell[0] >= 0 ? lowCell[0] : (lowX < 0 ? lowX : 0);
+    updates highCell[0] = highCell[0] <= highX || highCell[0] <= 0 ? highCell[0] : (highX > 0 ? highX : 0);
+    ensures result == 0;
+}
+proc clipPartial implements ClipPartial {
+    [lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,0));
+    [highCell,min,max,highX] highCell[0] = min(highCell[0],max(highX,0));
+    [] return 0;
+}
+
+// With a nonzero divisor interval the greatest possible |d|-1
+// comes from the endpoint farther from zero. Avoid negating MIN.
+intent RemainderRange<i64>(endpoint: -9223372036854775808..9223372036854775807,
+    dLo: -9223372036854775808..9223372036854775807,
+    dHi: -9223372036854775808..9223372036854775807,
+    upperEnd: 0..1) -> -9223372036854775807..9223372036854775807 {
+    uses [RemainderBound,RemainderEdge];
+    requires dLo <= dHi && (dLo > 0 || dHi < 0);
+    ensures result == (upperEnd == 1 ?
+        (endpoint <= 0 ? 0 : dLo > 0 ? (endpoint > dHi-1 ? dHi-1 : endpoint) :
+            (endpoint > -(dLo+1) ? -(dLo+1) : endpoint)) :
+        (endpoint >= 0 ? 0 : dLo > 0 ? (endpoint < -(dHi-1) ? -(dHi-1) : endpoint) :
+            (endpoint < dLo+1 ? dLo+1 : endpoint)));
+}
+proc remainderRange implements RemainderRange {
+    [dLo,dHi,remainderBound] var limit: 0..9223372036854775807 = remainderBound(dLo < 0 ? dLo : dHi);
+    [remainderEdge,endpoint,limit,upperEnd] return remainderEdge(endpoint,limit,upperEnd);
+}
+
 // For p = (x/d)*d, truncation moves x toward zero by at most |d|-1.
 // This uses neither abs(INT64_MIN) nor any out-of-range endpoint.
 intent WholeEdge<i64>(endpoint: -9223372036854775808..9223372036854775807,

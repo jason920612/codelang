@@ -165,7 +165,7 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
     [top,savedTop] top[0] = savedTop;
     [match] return match;
 }
-unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,clone,readValue,arbitrary,varLo,varHi,interval] {
+unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,clone,readValue,varLo,varHi,interval] {
     [] var j = 0;
     [j,readCount] while (j<readCount[0]) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
@@ -177,11 +177,11 @@ unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,re
         }
         [j] j = j+1;
     }
-    [j] if (j>=1024) { [interval,varLo,d,varHi] return interval(varLo[d],varHi[d]); }
+    [j] if (j>=1024) { [interval,varLo,d,varHi] return interval(varLo[d],varHi[d],0); }
     [readOwner,j,d] readOwner[j] = d;
     [readIndex,j,x] readIndex[j] = x;
     [readHead,j,head] readHead[j] = head;
-    [head,interval,arbitrary,varLo,d,varHi] var v = head>0 ? interval(varLo[d],varHi[d]) : arbitrary(varLo[d],varHi[d]);
+    [interval,varLo,d,varHi,head] var v = interval(varLo[d],varHi[d],head<=0);
     [recordRead,readValue,j,formA,v] var active = recordRead(readValue[j,1],formA[v,1],j,v);
     [readCount,active] readCount[0] = active;
     [v] return v;

@@ -93,6 +93,27 @@ def _corners():
                 "four-corner product enclosure")
 
 
+def _partial():
+    # Let q, r be the magnitudes of the checked quotient and remainder.
+    # Truncation gives |x| = q*|d| + r and r >= 0. Use mathematical
+    # magnitudes only here, so MIN needs no machine negation.
+    q, r, d, m = ID, LAST, OFF, LEN
+    for divisor_sign, dividend_sign in product((-1, 1), repeat=2):
+        absolute_d, absolute_m = d.times(divisor_sign), m.times(divisor_sign)
+        same_side = (ONE-absolute_d, ZERO-absolute_m, absolute_m-absolute_d)
+        gap = absolute_d-absolute_m
+        entails((*same_side, ZERO-q, ZERO-r, r+ONE-absolute_d),
+                (ZERO-q, ZERO-r, ZERO-gap, ZERO-absolute_m), "partial product factors")
+        quotient = q.times(divisor_sign*dividend_sign)
+        x = _mul(quotient, d) + _mul(r.times(dividend_sign), ONE)
+        value = _mul(quotient, m)
+        # Both oriented distances, from zero and from x, are sums
+        # of products of the nonnegative factors established above.
+        require(value.times(dividend_sign) == _mul(q, absolute_m) and
+                (x-value).times(dividend_sign) == _mul(q, gap) + _mul(r, ONE),
+                "partial multiple lies between zero and the dividend")
+
+
 def _clip():
     # Orient each end as an upper bound: p = side*a*b, c its dominating
     # corner, h the maximum of all four oriented, clipped corners.
@@ -122,6 +143,7 @@ def prove_products():
     _span()
     _extrema()
     _corners()
+    _partial()
     _clip()
 
 

@@ -488,9 +488,55 @@ string(REPLACE "eligible == 1 && accepted == 0 ? 0 : own"
                "eligible == 0 && accepted == 0 ? 0 : own" broken "${original}")
 reject("${broken}" "update-value.*published")
 # Corrupt the last coordinate and the scale boundary while retaining dependencies.
-string(REPLACE "fitsQuotient(dst[15]) == 0"
-               "fitsQuotient(dst[15]) == 1" broken "${original}")
-reject("${broken}" "proof-required.*DifferenceTerms")
+string(REPLACE "excessBit(dst[15]) == 0"
+  "excessBit(dst[14]) == 0" broken "${original}")
+reject("${broken}" "proof-required DifferenceTerms")
+string(REPLACE "[fitsCoefficient,x] = 1 - fitsCoefficient(x);"
+  "[fitsCoefficient,x] = fitsCoefficient(x);" broken "${original}")
+reject("${broken}" "proof-required ExcessBit")
+# Change one axis, order, signed bound or candidate at a time.
+string(REPLACE "small == 1 && countCell[0] < 16 && left != right ? 1 : 0"
+  "small == 1 && countCell[0] < 15 && left != right ? 1 : 0" broken "${original}")
+reject("${broken}" "update-value countCell")
+string(REPLACE "fresh == 1 ? right-left : 0;"
+  "fresh == 1 ? left-right : 0;" broken "${original}")
+reject("${broken}" "update-value coefficient")
+string(REPLACE "predicate == 6 ? 2 : predicate == 3 ? -2 : 0;"
+  "predicate == 6 ? -2 : predicate == 3 ? 2 : 0;" broken "${original}")
+reject("${broken}" "proof-required EntryOrder")
+string(REPLACE "if (linear == 1 || collectingGuard == 0)"
+  "if (linear == 1 && collectingGuard == 0)" broken "${original}")
+reject("${broken}" "proof-required EntryOrder")
+string(REPLACE "mHi > dLo && side > 0 ? 0 : source;"
+  "mHi > dLo && side > 1 ? 0 : source;" broken "${original}")
+reject("${broken}" "proof-required PartialProduct")
+string(REPLACE "mLo < dHi && (side < 0 || side == 3)"
+  "mLo < dHi && (side < 0 || side == 2)" broken "${original}")
+reject("${broken}" "proof-required PartialProduct")
+string(REPLACE "[lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,0));"
+  "[lowCell,max,min,lowX] lowCell[0] = max(lowCell[0],min(lowX,1));" broken "${original}")
+reject("${broken}" "update-value lowCell")
+string(REPLACE "remainderBound(dLo < 0 ? dLo : dHi);"
+  "remainderBound(dLo < 0 ? dHi : dLo);" broken "${original}")
+reject("${broken}" "proof-required RemainderRange")
+string(REPLACE "[minCell,width,left,start] minCell[0] = width == 0 ? 0 : left - start;"
+  "[minCell,width,left,start] minCell[0] = width == 0 ? 1 : left - start;" broken "${original}")
+reject("${broken}" "update-value minCell")
+string(REPLACE "[width] return width == 0 ? 1 : width;"
+  "[width] return width == 0 ? 2 : width;" broken "${original}")
+reject("${broken}" "proof-required TrialAxis")
+string(REPLACE "var point = distance - gap/slope - minimum;"
+  "var point = distance + gap/slope - minimum;" broken "${original}")
+reject("${broken}" "proof-required ExcludeOffset")
+string(REPLACE "point >= 0 && point <= 120 ? point : -1;"
+  "point >= 0 && point < 120 ? point : -1;" broken "${original}")
+reject("${broken}" "proof-required ExcludeOffset")
+string(REPLACE "return [base,span,width,distance] = base +\n        span[0] / width[0] * distance[0]"
+  "return [base,span,width,distance] = base +\n        span[0] / width[1] * distance[0]" broken "${original}")
+reject("${broken}" "overflow i64 multiplication")
+string(REPLACE "span[15] / width[15] * distance[15];\n}\n\n// Only exact equality"
+  "span[14] / width[15] * distance[15];\n}\n\n// Only exact equality" broken "${original}")
+reject("${broken}" "proof-required EntryValue")
 string(REPLACE "residualTerm(a[15],b[15],0,k,0)"
                "residualTerm(a[15],b[15],0,-k,0)" broken "${original}")
 reject("${broken}" "update-value.*dst")
@@ -712,7 +758,7 @@ reject("${broken}" "proof-required FinishWrites")
 string(REPLACE "[baseFrame,position] = baseFrame + position;"
                "[baseFrame,position] = baseFrame + (position == 63 ? 0 : position);" broken "${original}")
 reject("${broken}" "proof-required.*FrameSlot")
-string(REPLACE "width == 0 ? 1 : width;" "width == 0 ? 2 : width;" broken "${original}")
+string(REPLACE "return [width] = width == 0 ? 1 : width;" "return [width] = width == 0 ? 2 : width;" broken "${original}")
 reject("${broken}" "postcondition.*InputWidth")
 string(REPLACE "inputWidth(widths[7])" "inputWidth(widths[6])" broken "${original}")
 reject("${broken}" "proof-required.*EntryOffset")

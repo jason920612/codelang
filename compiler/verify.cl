@@ -32,7 +32,7 @@ buffer witness[1];
 buffer low[8];
 buffer high[8];
 
-unverified proc interval(a,b) uses [formRow,formKind,formA,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
+unverified proc interval(a,b,fresh) uses [arbitrary,axes,formRow,formKind,formA,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
     [top] var v = top[0]+1;
     [v] if (v>=32768) { [error] error("proof-budget"); }
     [top,v] top[0] = v;
@@ -40,10 +40,14 @@ unverified proc interval(a,b) uses [formRow,formKind,formA,clearTerms,initInterv
     [formKind,v] formKind[v] = 0;
     [formA,v] formA[v] = 0;
     [clearTerms,delta,v] clearTerms(delta[v*16,16]);
-    [initInterval,lo,hi,origin,opaque,identity,v,a,b] return initInterval(
+    [initInterval,lo,hi,origin,opaque,identity,v,a,b] initInterval(
         lo[v,1],hi[v,1],origin[v,1],opaque[v,1],identity[v,1],v,a,b);
+    [fresh] if (fresh) {
+        [arbitrary,axes,opaque,v,delta,a,b] arbitrary(axes,opaque[v,1],delta[v*16+axes[0]%16,1],a,b);
+    }
+    [v] return v;
 }
-unverified proc constVal(x) uses [interval] { [interval,x] return interval(x,x); }
+unverified proc constVal(x) uses [interval] { [interval,x] return interval(x,x,0); }
 // A fresh destination or a reserved path-fact row never aliases the
 // source row. Each checked transfer borrows only its own fields.
 unverified proc copyVal(a,b) uses [formRow,copyTag,copyRange,copyTerms,lo,hi,origin,opaque,delta,identity] {
@@ -102,7 +106,7 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
     [k,opaque,b,lo,a,hi] if (k>0 && opaque[b] && lo[a]==0 && hi[a]==0) { [b] return b; }
     [sumEnd,a,b,k,at] var left = sumEnd(a,b,k,-1,at);
     [sumEnd,a,b,k,at] var right = sumEnd(a,b,k,1,at);
-    [interval,left,right] var v = interval(left,right);
+    [interval,left,right] var v = interval(left,right,0);
     [opaque,a,b] if (opaque[a] || opaque[b]) { [v] return v; }
     // Coefficients can outgrow the affine budget even when every value
     // is representable. Keep the safe interval without a linear identity.
@@ -118,17 +122,19 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
     [refine,v,at] return refine(v,at);
 }
 unverified proc hull(a,b,c,d) uses [interval,min,max] {
-    [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)));
+    [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)),0);
 }
-unverified proc multiply(a,b,at) uses [lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [clipPartial,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
     // Only exact rows share affine coordinates. Compare all sixteen axes
     // before treating either the difference (-1) or sum (+1) as fixed.
-    [] var covered = 0;
+    // +/-1 covers one extremum of a fixed sum or difference.
+    // A proved partial multiple covers both overflowing corners.
+    [partial] var covered = partial ? 2 : 0;
     [] var bound = -1;
-    [k,hi,b,lo,a,opaque] if (k!=hi[b] && lo[a]!=hi[a] && !opaque[a] && !opaque[b]) {
+    [partial,k,hi,b,lo,a,opaque] if (!partial && k!=hi[b] && lo[a]!=hi[a] && !opaque[a] && !opaque[b]) {
         [sameIndex,opaque,a,b,delta] if (sameIndex(0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) {
             [] covered = -1;
         } else {
@@ -142,8 +148,10 @@ unverified proc multiply(a,b,at) uses [lo,hi,opaque,sameIndex,zeroMultiple,produ
     [hull,productEnd,lo,hi,a,b,at,covered] var v = hull(
         productEnd(a,b,lo[a],lo[b],at,covered),productEnd(a,b,lo[a],hi[b],at,covered),
         productEnd(a,b,hi[a],lo[b],at,covered),productEnd(a,b,hi[a],hi[b],at,covered));
-    [covered] if (covered) {
-        [productClip,lo,hi,v,covered,bound] productClip(lo[v,1],hi[v,1],covered,bound);
+    [partial] if (partial) {
+        [clipPartial,lo,v,hi,partial] clipPartial(lo[v,1],hi[v,1],lo[partial],hi[partial]);
+    } else {
+        [covered] if (covered) { [productClip,lo,hi,v,covered,bound] productClip(lo[v,1],hi[v,1],covered,bound); }
     }
     [lo,v,productFloor,equalValue,identity,hi,a,b] lo[v] = productFloor(lo[v],equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]));
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
@@ -209,16 +217,6 @@ unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,chil
         [b] b = b-1;
     }
     [] return 1;
-}
-// Distinct calls and different loop heads must not share a symbolic axis.
-unverified proc arbitrary(a,b) uses [smallBox,interval,axes,opaque,delta] {
-    [interval,a,b] var v = interval(a,b);
-    [axes,opaque,v,smallBox,a,b] if (axes[0]<16 && opaque[v] && smallBox(a,b)) {
-        [opaque,v] opaque[v] = 0;
-        [delta,v,axes,a,b] delta[v*16+axes[0]] = b-a;
-        [axes] axes[0] = axes[0]+1;
-    }
-    [v] return v;
 }
 // Keep pending expressions separate from bound input identities. Even
 // after a failed scan the full row slice must fit the symbolic domain.
@@ -506,7 +504,7 @@ unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,
     [l,isolate,a,b,s,r] return l ? isolate(a,b,s,r) : 0;
 }
 // Calls consume a public contract. An exempt postcondition is never assumed.
-unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,viewStart,bindStart,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,arbitrary,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
+unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,viewStart,bindStart,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,interval,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
     [target,e] var f = target[e];
     [spec,f] var s = spec[f];
     [nextFrame] var base = nextFrame[0];
@@ -537,7 +535,7 @@ unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoan
     }
     else {
         [corner] corner[0] = 0;
-        [arbitrary,outLo,s,outHi] out = arbitrary(outLo[s],outHi[s]);
+        [interval,outLo,s,outHi] out = interval(outLo[s],outHi[s],1);
         [eq] if (eq==0) {
             [retSlot,arity,f,nodeCount] var resultSlot = retSlot(arity[f],nodeCount[f]);
             [env,base,resultSlot,out] env[base+resultSlot] = out;
@@ -626,14 +624,14 @@ unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,
     [formKind,pair] if (formKind[pair]=="/") {
         [productFits,lo,a,b,hi] if (productFits(lo[a],lo[b]) && productFits(lo[a],hi[b]) &&
             productFits(hi[a],lo[b]) && productFits(hi[a],hi[b])) {
-            [multiply,a,b,at] v = multiply(a,b,at);
+            [multiply,a,b,at] v = multiply(a,b,at,0);
         }
     } else {
         [subtractionFits,lo,a,hi,b] if (subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
             [add,a,b,at] v = add(a,b,-1,at);
         }
     }
-    [v] if (!v) { [interval,left,right] v = interval(left,right); }
+    [v] if (!v) { [interval,left,right] v = interval(left,right,0); }
     else {
         [v,a,b] if (v==a || v==b) { [clone,v] v = clone(v); }
         [narrow,lo,v,hi,left,right] narrow(lo[v,1],hi[v,1],left,right);
@@ -677,11 +675,7 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
     [] return 0;
 }
 
-unverified proc remainderRange(x,y) uses [max,remainderBound,lo,hi,interval,remainderEdge] {
-    [max,remainderBound,lo,y,hi] var m = max(remainderBound(lo[y]),remainderBound(hi[y]));
-    [interval,remainderEdge,lo,x,m,hi] return interval(remainderEdge(lo[x],m,0),remainderEdge(hi[x],m,1));
-}
-unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,constVal,op,child,identical,hull] {
+unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,constVal,op,child,identical,hull] {
     [excludesZero,lo,y,hi,knownOrder,x] var same = excludesZero(lo[y],hi[y]) && knownOrder(x,y,0)==0;
     [divisionSafety,lo,x,hi,y,same,activeWidth] var safety = divisionSafety(lo[x],hi[x],lo[y],hi[y],same,activeWidth[0]);
     [safety] if (safety== -1) { [issue,loc,e] issue(loc[e],"division-by-zero","divisor may be zero"); }
@@ -696,12 +690,13 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [op,a,b,identical,child] var square = op[a]=="*" && op[b]=="id" && identical(child[a*8],b) && identical(child[a*8+1],b);
     [divisionMode,lo,x,hi,y,modulo,square] var mode = divisionMode(lo[x],hi[x],lo[y],hi[y],modulo,square);
     [mode] if (mode==3) { [modulo,x,constVal] return modulo ? x : constVal(0); }
-    [mode] if (mode==4) { [remainderRange,x,y] return remainderRange(x,y); }
+    [mode] if (mode==4) { [interval,remainderRange,lo,x,y,hi] return interval(
+        remainderRange(lo[x],lo[y],hi[y],0),remainderRange(hi[x],lo[y],hi[y],1),0); }
     [mode] if (mode==5) { [x] return x; }
     [mode] if (mode==1) { [y] return y; }
     [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
 }
-unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -769,7 +764,18 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
             quotientPair(leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,
                 !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x));
         [pair] if (pair) { [checked,multipleRange,pair,x,y,at] return checked(multipleRange(pair,x,y,at),at); }
-        [checked,arithmeticTerm,multiply,x,y,at,k] return checked(arithmeticTerm(multiply(x,y,at),k,x,y),at);
+        [] var partial = 0;
+        [leftQuotient] if (leftQuotient) {
+            [formB,leftForm] var d = formB[leftForm];
+            [partialProduct,formA,leftForm,lo,d,hi,y,knownOrder] partial =
+                partialProduct(formA[leftForm],lo[d],hi[d],lo[y],hi[y],knownOrder(y,d,0));
+        }
+        [partial,rightQuotient] if (!partial && rightQuotient) {
+            [formB,rightForm] var d = formB[rightForm];
+            [partialProduct,formA,rightForm,lo,d,hi,x,knownOrder] partial =
+                partialProduct(formA[rightForm],lo[d],hi[d],lo[x],hi[x],knownOrder(x,d,0));
+        }
+        [checked,arithmeticTerm,multiply,x,y,at,partial,k] return checked(arithmeticTerm(multiply(x,y,at,partial),k,x,y),at);
     }
     [k] if (k=="/" || k=="%") {
         // Check the operation as written before using any whole-part law.
@@ -788,10 +794,10 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
 // an independent arbitrary result, keeping the very same inputs and path
 // facts. Every path satisfying the postcondition must force equality.
 // A definition independent of result or a singleton range already does.
-unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,chargeSteps,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,arbitrary,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
+unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,chargeSteps,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,interval,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
     [multiResult,s,outLo,outHi,solution,f] if (multiResult[s] || outLo[s]==outHi[s] || solution[f]) { [] return 0; }
     [retSlot,arity,f,nodeCount] var idx = retSlot(arity[f],nodeCount[f]);
-    [arbitrary,outLo,s,outHi] var other = arbitrary(outLo[s],outHi[s]);
+    [interval,outLo,s,outHi] var other = interval(outLo[s],outHi[s],1);
     [env,idx,other] env[idx] = other;
     [lo,symbolic,post,s] var accepts = lo[symbolic(post[s],0)];
     [env,idx,actual] env[idx] = actual;
@@ -927,7 +933,7 @@ unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,del
     [] return 1;
 }
 
-unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,interval,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,low,high,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [paths,f] paths[f] = paths[f]+1;
     [paths,f] if (paths[f]>1024) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [resetPath,top,termCount,orderCount,choiceGroups,readCount,regionCount,disjointCount,axes]
@@ -943,12 +949,9 @@ unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,
             [env,j,descriptor] env[j] = descriptor;
         }
         else {
-            [constVal,low,j] var v = constVal(low[j]);
-            [hi,v,high,j] hi[v] = high[j];
-            [smallBox,low,j,high] var affine = smallBox(low[j],high[j]);
-            [opaque,v,affine] opaque[v] = !affine;
-            [delta,v,axes,affine,high,j,low] delta[v*16+axes[0]] = affine ? high[j]-low[j] : 0;
-            [axes,entryAxis,axisRow,axisSource,axisKey,v,j] var nextAxis = entryAxis(axisRow,axisSource,axisKey,axes[0],v,-1-j,0);
+            [axes] var axis = axes[0];
+            [interval,low,j,high] var v = interval(low[j],high[j],1);
+            [entryAxis,axisRow,axisSource,axisKey,axis,v,j] var nextAxis = entryAxis(axisRow,axisSource,axisKey,axis,v,-1-j,0);
             [axes,nextAxis] axes[0] = nextAxis;
             [env,j,v] env[j] = v;
         }

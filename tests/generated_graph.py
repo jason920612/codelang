@@ -1304,10 +1304,11 @@ def check_order_projection(procedures, specs, buffers):
             and updates == [["set", "a", select(["?:", pos, 1, 2])],
                             ["set", "b", select(["?:", pos, 2, 1])]], "wrong orientation")
     publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
-    require(body[publish-1][1:] == choice_record("j", "first", "last", ["!", "diff"]) and
-            body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", sign, 0)]
+    require(body[publish-2][1:] == choice_record("j", "first", "last", ["!", "diff"]) and
+            body[publish-1][1:] == ["var", "evidence", ["?:", sign, sign, "inclusive"]] and
+            body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", "evidence", 0)]
             and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
-            and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", sign, 0)]],
+            and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", "evidence", 0)]],
             "original and derived orders must share one path choice")
     imported = next(stmt for p, stmt in writes if p == "importBounds")
     require(imported == ["do", call("addOrder", *rows, "a", "b", "bound", 1)],
@@ -1623,6 +1624,9 @@ def check(source, graph, effects):
     for name in ("op", "val", "loc", "count", "height", "slot", "target", "evalValue", "parentEdge", "writeSite"):
         require(buffers.get(name) == 65536, name + ": incomplete expression storage")
     require(buffers.get("child") == 8 * 65536, "incomplete operand storage")
+    for name in ("termOp", "termA", "termB", "termValue"):
+        require(buffers.get(name) == 96, name + ": wrong arithmetic table capacity")
+    require(buffers.get("axisWidth") == buffers.get("axisOffset") == 16, "wrong coordinate table size")
     specs, access = tables(graph, effects)
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph["procedures"])
@@ -1843,6 +1847,14 @@ def check(source, graph, effects):
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
             ("entryWitness", ["call", "separateIndices", "n"], ["call", "separateIndices", 0]),
+            ("entryWitness", ["slice", "axisMax", "j", 1], ["slice", "axisMax", 0, 1]),
+            ("entryWitness", ["<", "j", 16], ["<", "j", 15]),
+            ("entryWitness", ["slice", "delta", ["*", "i", 16], 16], ["slice", "delta", 0, 16]),
+            ("separateIndices", ["slice", "delta", ["*", "indexRow", 16], 16], ["slice", "delta", 0, 16]),
+            ("separateIndices", ["call", "excludeOffset", "span", "width", "gap", ["at", "axisOffset", "j"],
+                                 ["at", "axisMin", "j"]], 0),
+            ("checkPath", ["call", "interval", ["at", "low", "j"], ["at", "high", "j"], 1],
+                          ["call", "interval", ["at", "low", "j"], ["at", "high", "j"], 0]),
             ("checkPath", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["at", "steps", 0], 0),
@@ -1885,6 +1897,17 @@ def check(source, graph, effects):
             rejects(lambda: check_contract_import(changed), "proveUnique: invalid multiple evidence")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
+            ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
+            ("arithmeticTerm", ["call", "nextIndex", "i", 97], ["call", "nextIndex", "i", 96]),
+            ("arithmeticTerm", value_comparison(["at", "termA", "i"], "a"),
+                               value_comparison(["at", "termA", "i"], "b")),
+            ("arithmeticTerm", value_comparison(["at", "termB", "i"], "a"),
+                               value_comparison(["at", "termA", "i"], "a")),
+            ("arithmeticTerm", ["&&", ["!", "i"], "direct"], ["&&", ["!", "i"], ["!", "direct"]]),
+            ("divide", ["call", "remainderRange", ["at", "lo", "x"], ["at", "lo", "y"], ["at", "hi", "y"], 0], 0),
+            ("symbolic", ["call", "knownOrder", "y", "d", 0], ["call", "knownOrder", "d", "y", 0]),
+            ("symbolic", ["call", "knownOrder", "x", "d", 0], ["call", "knownOrder", "y", "d", 0]),
+            ("symbolic", ["call", "multiply", "x", "y", "at", "partial"], ["call", "multiply", "x", "y", "at", "x"]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("sameTermOperand", ["at", "termCount", 1], ["at", "steps", 0]),
@@ -1935,13 +1958,16 @@ def check(source, graph, effects):
             ("multiply", [[], "set", "covered", -1], [[], "set", "covered", 1]),
             ("multiply", ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "lo", "b"], "at", "covered"],
              ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "hi", "b"], "at", "covered"]),
-            ("multiply", ["slice", "hi", "v", 1], ["slice", "hi", "a", 1]),
+            ("multiply", ["?:", "partial", 2, 0], ["?:", "partial", 2, 2]),
+            ("multiply", ["at", "hi", "partial"], ["at", "lo", "partial"]),
+            ("productEnd", ["==", "covered", 2], ["==", "covered", 0]),
             ("multiply", ["call", "scaleLimit", "k", ["at", "origin", "a"]],
              ["call", "scaleLimit", "k", ["at", "origin", "b"]]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
-        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("productClip", "updates")]:
+        for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("productClip", "updates"),
+                            ("partialProduct", "ensures"), ("clipPartial", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")
         for name, needle, replacement in [
@@ -2000,6 +2026,9 @@ def check(source, graph, effects):
             ("compareValues", ["slice", "choiceInfo", ["*", "j", 3], 3], ["slice", "choiceInfo", "j", 3]),
             ("compareValues", ["at", "activeCall", 0], 0),
             ("compareValues", ["!", "e"], ["==", "e", 1]),
+            ("compareValues", ["==", "inclusive", -2], ["==", "inclusive", 2]),
+            ("compareValues", ["?:", ["at", "direction", "j"], ["at", "direction", "j"], "inclusive"],
+                              ["at", "direction", "j"]),
             ("compareValues", ["call", "distinctIndices", "a", "b"], ["call", "distinctIndices", "a", "a"]),
             ("compareValues", ["||", ["==", "k", 2], ["==", "k", 5]], ["||", ["==", "k", 2], ["==", "k", 4]]),
             ("compareReads", ["at", "activeCall", 0], 0),

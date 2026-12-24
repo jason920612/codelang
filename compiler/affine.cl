@@ -62,6 +62,33 @@ proc initInterval implements InitInterval {
     [rowId] return rowId;
 }
 
+// A fresh independent interval can use one of the sixteen affine
+// coordinates. A singleton needs no axis. If none remains or the
+// endpoints exceed the exact box, keep the opaque representation.
+// Only the selected coefficient in the freshly zeroed row is borrowed.
+intent Arbitrary<i64>(countCell[1]: 0..16, flags[1]: 0..1,
+    coefficient[1]: -9223372036854775808..9223372036854775807,
+    left: -9223372036854775808..9223372036854775807,
+    right: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [AffineBox];
+    requires left <= right;
+    updates countCell[0] = countCell[0] < 16 && left != right &&
+        left >= -9007199254740992 && right <= 9007199254740992 ? countCell[0]+1 : countCell[0];
+    updates coefficient[0] = countCell[0] < 16 && left != right &&
+        left >= -9007199254740992 && right <= 9007199254740992 ? right-left : 0;
+    updates flags[0] = (countCell[0] < 16 || left == right) &&
+        left >= -9007199254740992 && right <= 9007199254740992 ? 0 : 1;
+    ensures result == 0;
+}
+proc arbitrary implements Arbitrary {
+    [smallBox,left,right] var small = smallBox(left,right);
+    [small,countCell,left,right] var fresh = small == 1 && countCell[0] < 16 && left != right ? 1 : 0;
+    [flags,fresh,small,left,right] flags[0] = fresh == 1 || small == 1 && left == right ? 0 : 1;
+    [coefficient,fresh,right,left] coefficient[0] = fresh == 1 ? right-left : 0;
+    [countCell,fresh] countCell[0] = countCell[0] + fresh;
+    [] return 0;
+}
+
 // A negative source encodes a scalar argument and a positive source denotes
 // an expression reading a cell. In the latter case the key is a value row.
 intent EntryAxis(rows[16]: 0..32767, sources[16]: -8..65535, keys[16]: 0..32767,
@@ -127,15 +154,16 @@ proc sameIndex implements SameIndex {
     [] return 1;
 }
 
-// Let M = 2^54. Truncation towards zero gives x/(M+1) == 0 exactly
-// for -M <= x <= M. One zero test per coordinate keeps all boundary
-// cases on the same success path. Only comparisons run in native code.
-intent FitsQuotient<i64>(x: -54043195528445952..54043195528445952) -> 0..1 {
+// For a difference in [-2M,2M], M = 2^54, truncation by M+1
+// gives -1, 0 or 1. Its square is exactly the out-of-range bit.
+// Sum those bits so that opposite signs cannot cancel. The executable
+// checks the bound directly, without dividing any coefficients.
+intent ExcessBit<i64>(x: -36028797018963968..36028797018963968) -> 0..1 {
     uses [FitsCoefficient];
-    ensures result == (x / 18014398509481985 == 0 ? 1 : 0);
+    ensures result == (x / 18014398509481985) * (x / 18014398509481985);
 }
-fn fitsQuotient implements FitsQuotient {
-    return [fitsCoefficient,x] = fitsCoefficient(x);
+fn excessBit implements ExcessBit {
+    return [fitsCoefficient,x] = 1 - fitsCoefficient(x);
 }
 
 // A - k*B is a residual with a zero second weight. Every coordinate
@@ -145,7 +173,7 @@ fn fitsQuotient implements FitsQuotient {
 intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
                             a[16]: -18014398509481984..18014398509481984,
                             b[16]: -18014398509481984..18014398509481984, k: -1..1) -> 0..1 {
-    uses [ResidualTerm,FitsQuotient];
+    uses [ResidualTerm,ExcessBit];
     updates dst[0] = a[0] - k*b[0];
     updates dst[1] = a[1] - k*b[1];
     updates dst[2] = a[2] - k*b[2];
@@ -162,22 +190,23 @@ intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
     updates dst[13] = a[13] - k*b[13];
     updates dst[14] = a[14] - k*b[14];
     updates dst[15] = a[15] - k*b[15];
-    ensures result == ((a[0] - k*b[0]) / 18014398509481985 == 0 &&
-        (a[1] - k*b[1]) / 18014398509481985 == 0 &&
-        (a[2] - k*b[2]) / 18014398509481985 == 0 &&
-        (a[3] - k*b[3]) / 18014398509481985 == 0 &&
-        (a[4] - k*b[4]) / 18014398509481985 == 0 &&
-        (a[5] - k*b[5]) / 18014398509481985 == 0 &&
-        (a[6] - k*b[6]) / 18014398509481985 == 0 &&
-        (a[7] - k*b[7]) / 18014398509481985 == 0 &&
-        (a[8] - k*b[8]) / 18014398509481985 == 0 &&
-        (a[9] - k*b[9]) / 18014398509481985 == 0 &&
-        (a[10] - k*b[10]) / 18014398509481985 == 0 &&
-        (a[11] - k*b[11]) / 18014398509481985 == 0 &&
-        (a[12] - k*b[12]) / 18014398509481985 == 0 &&
-        (a[13] - k*b[13]) / 18014398509481985 == 0 &&
-        (a[14] - k*b[14]) / 18014398509481985 == 0 &&
-        (a[15] - k*b[15]) / 18014398509481985 == 0 ? 0 : 1);
+    ensures result == (
+        ((a[0] - k*b[0]) / 18014398509481985) * ((a[0] - k*b[0]) / 18014398509481985) +
+        ((a[1] - k*b[1]) / 18014398509481985) * ((a[1] - k*b[1]) / 18014398509481985) +
+        ((a[2] - k*b[2]) / 18014398509481985) * ((a[2] - k*b[2]) / 18014398509481985) +
+        ((a[3] - k*b[3]) / 18014398509481985) * ((a[3] - k*b[3]) / 18014398509481985) +
+        ((a[4] - k*b[4]) / 18014398509481985) * ((a[4] - k*b[4]) / 18014398509481985) +
+        ((a[5] - k*b[5]) / 18014398509481985) * ((a[5] - k*b[5]) / 18014398509481985) +
+        ((a[6] - k*b[6]) / 18014398509481985) * ((a[6] - k*b[6]) / 18014398509481985) +
+        ((a[7] - k*b[7]) / 18014398509481985) * ((a[7] - k*b[7]) / 18014398509481985) +
+        ((a[8] - k*b[8]) / 18014398509481985) * ((a[8] - k*b[8]) / 18014398509481985) +
+        ((a[9] - k*b[9]) / 18014398509481985) * ((a[9] - k*b[9]) / 18014398509481985) +
+        ((a[10] - k*b[10]) / 18014398509481985) * ((a[10] - k*b[10]) / 18014398509481985) +
+        ((a[11] - k*b[11]) / 18014398509481985) * ((a[11] - k*b[11]) / 18014398509481985) +
+        ((a[12] - k*b[12]) / 18014398509481985) * ((a[12] - k*b[12]) / 18014398509481985) +
+        ((a[13] - k*b[13]) / 18014398509481985) * ((a[13] - k*b[13]) / 18014398509481985) +
+        ((a[14] - k*b[14]) / 18014398509481985) * ((a[14] - k*b[14]) / 18014398509481985) +
+        ((a[15] - k*b[15]) / 18014398509481985) * ((a[15] - k*b[15]) / 18014398509481985) == 0 ? 0 : 1);
 }
 proc differenceTerms implements DifferenceTerms {
     [dst,residualTerm,a,b,k] dst[0] = residualTerm(a[0],b[0],0,k,0);
@@ -196,23 +225,22 @@ proc differenceTerms implements DifferenceTerms {
     [dst,residualTerm,a,b,k] dst[13] = residualTerm(a[13],b[13],0,k,0);
     [dst,residualTerm,a,b,k] dst[14] = residualTerm(a[14],b[14],0,k,0);
     [dst,residualTerm,a,b,k] dst[15] = residualTerm(a[15],b[15],0,k,0);
-    [fitsQuotient,dst] if (fitsQuotient(dst[0]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[1]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[2]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[3]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[4]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[5]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[6]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[7]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[8]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[9]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[10]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[11]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[12]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[13]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[14]) == 0) { [] return 1; }
-    [fitsQuotient,dst] if (fitsQuotient(dst[15]) == 0) { [] return 1; }
-    [] return 0;
+    [excessBit,dst] return excessBit(dst[0]) +
+        excessBit(dst[1]) +
+        excessBit(dst[2]) +
+        excessBit(dst[3]) +
+        excessBit(dst[4]) +
+        excessBit(dst[5]) +
+        excessBit(dst[6]) +
+        excessBit(dst[7]) +
+        excessBit(dst[8]) +
+        excessBit(dst[9]) +
+        excessBit(dst[10]) +
+        excessBit(dst[11]) +
+        excessBit(dst[12]) +
+        excessBit(dst[13]) +
+        excessBit(dst[14]) +
+        excessBit(dst[15]) == 0 ? 0 : 1;
 }
 
 // For a nonzero scale, |x| <= floor(M/|scale|) implies |x*scale| <= M.

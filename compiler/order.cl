@@ -276,6 +276,22 @@ proc orderSlope implements OrderSlope {
     [right,left] return right < 0 ? -1 : left > 0 ? 1 : 0;
 }
 
+// For an opaque entry comparison, merge the two true signs of <=
+// or >= into one inclusive premise. A later query can still separate
+// equality from strict inequality. A nonzero marker replaces only the
+// zero choice. Affine comparisons retain all their exact signed rows.
+intent EntryOrder(predicate: 1..6 @Predicate, collectingGuard: 0..1,
+    linear: 0..1, first: -1..1, last: -1..1) -> -2..2 {
+    uses [];
+    ensures result == (collectingGuard == 1 && linear == 0 && first == -1 && last == 1 ?
+        (predicate == 3 ? -2 : predicate == 6 ? 2 : 0) : 0);
+}
+proc entryOrder implements EntryOrder {
+    [linear,collectingGuard] if (linear == 1 || collectingGuard == 0) { [] return 0; }
+    [first,last] if (first != -1 || last != 1) { [] return 0; }
+    [predicate] return predicate == 6 ? 2 : predicate == 3 ? -2 : 0;
+}
+
 // Choices can contribute up to 64 edges. The other 32 slots hold
 // unconditional callee guarantees, which never create path choices.
 // total[0] counts all entries, total[1] counts only imported entries.
@@ -285,7 +301,7 @@ intent AddOrder(total[3]: 0..96, leftRows[97]: 0..32767,
                 a: 33..32767, b: 33..32767, side: -2..2, imported: 0..1) -> 1..96 {
     uses [];
     requires total[1] <= total[0] && total[1] + imported <= 32 &&
-        total[0] - total[1] < 64 + imported && (imported == 1 || side >= -1 && side <= 1);
+        total[0] - total[1] < 64 + imported;
     updates leftRows[total[0]+1] = a;
     updates rightRows[total[0]+1] = b;
     updates signs[total[0]+1] = side;

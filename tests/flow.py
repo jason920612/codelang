@@ -363,6 +363,53 @@ def check_multiples():
     compare(0, [0] * 17, wanted)
 
 
+def check_partial_products():
+    src, graph = work / "part.cl", work / "part.json"
+    positive = (root / "examples/partial.cl").read_text()
+    minimum, maximum = -(1 << 63), (1 << 63) - 1
+
+    def verify(program, error=None):
+        src.write_text(program)
+        if error:
+            invoke(clc, "check", src, "--strict", error=error)
+        else:
+            graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+            return invoke(clc, "check", graph, "--strict")
+
+    negative = positive.replace(f"parts: 1..{maximum}", f"parts: {minimum}..-2").replace(
+        f"takeCount: 0..{maximum}", f"takeCount: {minimum}..0").replace("takeCount <= parts", "takeCount >= parts")
+    for program, cases in [
+        (positive, [(minimum, 1, 1), (maximum, maximum, maximum), (-17, 5, 4), (maximum, 1, 0)]),
+        (negative, [(minimum, minimum, minimum), (maximum, -2, -2), (-17, -5, -4), (minimum, -2, 0)]),
+    ]:
+        for expr in ("(total / parts) * takeCount", "takeCount * (total / parts)"):
+            assert b"2 symbolic paths" in verify(program.replace("(total / parts) * takeCount", expr))
+            for x, d, m in cases:
+                q = abs(x) // abs(d)
+                expected = (-q if (x < 0) != (d < 0) else q) * m
+                for file in (src, graph):
+                    assert int(invoke(clc, "run", file, "shares", str(x), str(d), str(m), "--strict")) == expected
+            data = json.loads(graph.read_bytes())
+            data["functions"][0]["requires"] = None
+            graph.write_text(json.dumps(data))
+            invoke(clc, "check", graph, "--strict", error="overflow")
+        verify(re.sub(r"requires [^;]*;", "", program), "overflow")
+    verify(positive.replace("takeCount <= parts", "parts <= takeCount"), "overflow")
+    verify(positive.replace("takeCount: 0..", "takeCount: -1.."), "overflow")
+    verify(positive.replace("parts: 1..", "parts: 0.."), "division-by-zero")
+    verify(negative.replace("..-2,", "..-1,"), "overflow")
+    # Folding the two true signs must preserve equality and strict cases.
+    guard = """intent Guard<i64>(a: 0..9223372036854775807, b: 0..9223372036854775807) -> 0..1 {
+    uses []; requires a <= b; ensures result == 1;
+}
+fn guard implements Guard { return [a,b] = a < b ? 1 : 0; }
+"""
+    for op, false_claim in (("<=", "<"), ("<=", "=="), (">=", ">"), (">=", "==")):
+        variant = guard.replace("a <= b", f"a {op} b")
+        verify(variant.replace("a < b ?", f"a {op} b ?"))
+        verify(variant.replace("a < b ?", f"a {false_claim} b ?"), "proof-required")
+
+
 def check_division_forms():
     src = work / "division.cl"
     low, high = -(2**63), 2**63-1
@@ -3966,6 +4013,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_multiples()
     check_i64()
     check_correlated_products()
+    check_partial_products()
     check_division_forms()
     check_order()
     check_order_reductions()

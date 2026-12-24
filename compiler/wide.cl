@@ -37,7 +37,7 @@ unverified proc productEnd(a,b,x,y,at,covered) uses [productFits,sign,productSen
     [side] var limit = side>0 ? 9223372036854775807 : -9223372036854775808;
     // This corner is outside the machine range, but all feasible products
     // on this side have a tighter bound. The opposite side still needs proof.
-    [side,covered] if (side==covered) { [limit] return limit; }
+    [side,covered] if (side==covered || covered==2) { [limit] return limit; }
     [productSense,lo,b,hi,side] var sense = productSense(lo[b],hi[b],side);
     [sense,hasBound,a,b,limit] if (sense && hasBound(a,b,"/",limit,sense)) { [limit] return limit; }
     [productSense,lo,a,hi,side] sense = productSense(lo[a],hi[a],side);
@@ -160,7 +160,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -252,15 +252,19 @@ unverified proc compareValues(a,b,k,at,e) uses [distinctIndices,choiceSite,activ
         [decideRelation,k,first,last] answer = decideRelation(k,first,last);
         [answer] if (answer!=2) { [answer] return answer; }
     }
+    [entryOrder,k,collecting,diff,first,last] var inclusive = entryOrder(k,collecting[0],diff!=0,first,last);
+    [inclusive] if (inclusive==-2) { [] first = 0; }
+    [inclusive] if (inclusive==2) { [] last = 0; }
     [facts] var j = facts[0]+1;
     [j] if (j>32) { [issue,at] issue(at,"budget","conditions"); }
     [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,first,last,diff] recordChoice(
         facts,choiceInfo[j*3,3],choiceKind[j,1],direction[j,1],choiceSite(activeCall[0],e),first,last,!diff);
-    [addOrder,orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,direction,j]
-        addOrder(orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,direction[j],0);
+    [direction,j,inclusive] var evidence = direction[j] ? direction[j] : inclusive;
+    [addOrder,orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence]
+        addOrder(orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence,0);
     [a,originalLeft,b,originalRight] if (a!=originalLeft || b!=originalRight) {
-        [addOrder,orderCount,orderLeft,orderRight,orderDir,a,b,direction,j]
-            addOrder(orderCount,orderLeft,orderRight,orderDir,a,b,direction[j],0);
+        [addOrder,orderCount,orderLeft,orderRight,orderDir,a,b,evidence]
+            addOrder(orderCount,orderLeft,orderRight,orderDir,a,b,evidence,0);
     }
     [diff] if (diff) {
         [copyVal,diff,j] copyVal(diff,j);
@@ -288,15 +292,15 @@ unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,te
 }
 
 // Repeated arithmetic on the very same symbolic operands denotes the
-// same value. Keep only 64 opaque terms per path. Missing entries lose
+// same value. Keep up to 96 opaque terms per path. Missing entries lose
 // precision safely. No table access, call or fresh loop value is interned.
 // The first cell counts stored terms, the second limits optional
 // equality work on this path. Neither survives path replay.
 buffer termCount[2];
-buffer termOp[64];
-buffer termA[64];
-buffer termB[64];
-buffer termValue[64];
+buffer termOp[96];
+buffer termA[96];
+buffer termB[96];
+buffer termValue[96];
 
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
@@ -323,7 +327,7 @@ unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,orig
     [top,saved] top[0] = saved;
     [equal] return equal;
 }
-unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte] {
+unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
     // Simplification may return an existing operand or a clone. Do not
     // change its identity or overwrite a relation on a previous row.
     [v,a,b] if (v<=a || v<=b) { [v] return v; }
@@ -341,21 +345,34 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
     [byte,k] var head = byte(k,0);
     [exchangeable,head] var commute = exchangeable(head);
     [termCount] var i = termCount[0];
+    // Look for identical operands before paying for equality searches
+    // on unrelated rows. Skip this pass when no searches are available.
+    [probeLimit,termCount,orderCount] var direct = probeLimit(termCount[1],orderCount[2]);
     [i] while (i) {
         [i] i = i-1;
         [termOp,i,k] if (termOp[i]==k) {
-            [sameTermOperand,termA,i,a,termB,b] var aligned = sameTermOperand(termA[i],a) && sameTermOperand(termB[i],b);
-            [aligned,commute,sameTermOperand,termA,i,b,termB,a] var crossed =
-                !aligned && commute && sameTermOperand(termA[i],b) && sameTermOperand(termB[i],a);
+            [direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,a,termB,b] var aligned = direct ?
+                equalValue(identity[termA[i]],identity[a],lo[termA[i]],hi[termA[i]],lo[a],hi[a]) &&
+                equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b]) :
+                sameTermOperand(termA[i],a) && sameTermOperand(termB[i],b);
+            [aligned,commute,direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,b,termB,a] var crossed =
+                !aligned && commute && (direct ?
+                equalValue(identity[termA[i]],identity[b],lo[termA[i]],hi[termA[i]],lo[b],hi[b]) &&
+                equalValue(identity[termB[i]],identity[a],lo[termB[i]],hi[termB[i]],lo[a],hi[a]) :
+                sameTermOperand(termA[i],b) && sameTermOperand(termB[i],a));
             [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
                 shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
             [found] if (found) { [refineOrder,v] return refineOrder(v); }
         }
+        [i,direct] if (!i && direct) {
+            [] direct = 0;
+            [termCount] i = termCount[0];
+        }
     }
     [termCount] i = termCount[0];
-    [i] if (i<64) {
+    [i] if (i<96) {
         [storeTerm,termOp,i,termA,termB,termValue,k,a,b,v] storeTerm(termOp[i,1],termA[i,1],termB[i,1],termValue[i,1],k,a,b,v);
-        [termCount,nextIndex,i] termCount[0] = nextIndex(i,65);
+        [termCount,nextIndex,i] termCount[0] = nextIndex(i,97);
     }
     [v] return v;
 }
