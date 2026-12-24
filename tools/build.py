@@ -72,7 +72,8 @@ def partition(code, dispatch=None):
     if main is None:
         raise ValueError("missing generated entry")
     if dispatch is not None:
-        audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
+        audited = (*audit_native.DISPATCH_PROCEDURES, *audit_native.DISPATCH_FUNCTIONS,
+                   *audit_native.FRAME_PROCEDURES,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
                    *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
                    *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,
@@ -81,8 +82,10 @@ def partition(code, dispatch=None):
                    *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
                    *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES, "isolate")
         # Several checks share the same entry and frame procedures.
-        for procedure in dict.fromkeys(audited):
-            name = "z_" + procedure
+        symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
+        # The checked bodies and their raw boundary guards are separate definitions.
+        symbols.extend("f_" + procedure for procedure in audit_native.DISPATCH_FUNCTIONS)
+        for name in symbols:
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)
             dispatch[name] = digest(definitions[name])

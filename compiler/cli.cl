@@ -87,7 +87,11 @@ unverified proc compareLock(lock,access) uses [capture,contracts,effects,matchFi
     }
     [] return 0;
 }
-unverified proc main() uses [diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,reportProcs,report,fnIndex,issue,emitProcs,emitPure,runPure] {
+buffer builtinNames[21];
+unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,reportProcs,report,fnIndex,issue,emitProcs,emitPure,runPure] {
+    [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
+    [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
+    [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
     [nargs] var argc = nargs();
     [argc] if (argc<3) {
         [warn] warn("clc check|diagnose|contracts|effects|graph|source FILE\nclc preview-contracts|preview-effects FILE\nclc context FILE SYMBOL|--locals\nclc context FILE FUNCTION VARIABLE|--locals\nclc context FILE [FUNCTION [VARIABLE]] --links\nclc run FILE FUNCTION [ARGS]\nclc emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\n");

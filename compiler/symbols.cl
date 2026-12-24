@@ -384,3 +384,112 @@ intent ViewSlot(specId: 1..512, position: 0..7, width: 0..1024) -> 0..12295 {
 fn viewSlot implements ViewSlot {
     return [specId,position,width] = width > 0 ? 8192 + specId * 8 + position : 0;
 }
+
+// Install a block once. Zero denotes an unbound slot, never a valid name.
+intent InstallNames(names[7]: 0..65535,
+                    a: 1..65535, b: 1..65535, c: 1..65535, d: 1..65535, e: 1..65535, f: 1..65535, g: 1..65535) -> 7..7 {
+    uses [];
+    requires names[0] == 0 && names[1] == 0 && names[2] == 0 && names[3] == 0 && names[4] == 0 && names[5] == 0 && names[6] == 0;
+    updates names[0] = a;
+    updates names[1] = b;
+    updates names[2] = c;
+    updates names[3] = d;
+    updates names[4] = e;
+    updates names[5] = f;
+    updates names[6] = g;
+    ensures result == 7;
+}
+proc installNames implements InstallNames {
+    [names,a] names[0] = a;
+    [names,b] names[1] = b;
+    [names,c] names[2] = c;
+    [names,d] names[3] = d;
+    [names,e] names[4] = e;
+    [names,f] names[5] = f;
+    [names,g] names[6] = g;
+    [] return 7;
+}
+
+// Keys are interned spellings. Group candidates by byte length so that
+// the proof only compares names that can occur together on one path.
+intent Builtin(key: 0..65535, width: 0..2147483647, names[21]: 1..65535) -> -1..4 {
+    uses [];
+    ensures result == (
+        width == 3 ? (key == names[0] ? 1 : key == names[1] ? 1 :
+            key == names[2] ? 1 : key == names[3] ? 1 : -1) :
+        width == 4 ? (key == names[4] ? 1 : key == names[5] ? 1 :
+            key == names[6] ? 2 : key == names[7] ? 3 : -1) :
+        width == 5 ? (key == names[8] ? 0 : key == names[9] ? 1 : -1) :
+        width == 6 ? (key == names[10] ? 0 : key == names[11] ? 1 :
+            key == names[12] ? 1 : key == names[13] ? 3 : -1) :
+        width == 7 ? (key == names[14] ? 0 : key == names[15] ? 1 : -1) :
+        width == 8 ? (key == names[16] ? 3 : key == names[17] ? 4 : -1) :
+        width == 9 ? (key == names[18] ? 1 : key == names[19] ? 1 : -1) :
+        width == 11 ? (key == names[20] ? 0 : -1) :
+        -1);
+}
+proc builtin implements Builtin {
+    [width] if (width == 3) {
+        [key,names] if (key == names[0]) { [] return 1; }
+        [key,names] if (key == names[1]) { [] return 1; }
+        [key,names] if (key == names[2]) { [] return 1; }
+        [key,names] if (key == names[3]) { [] return 1; }
+        [] return -1;
+    }
+    [width] if (width == 4) {
+        [key,names] if (key == names[4]) { [] return 1; }
+        [key,names] if (key == names[5]) { [] return 1; }
+        [key,names] if (key == names[6]) { [] return 2; }
+        [key,names] if (key == names[7]) { [] return 3; }
+        [] return -1;
+    }
+    [width] if (width == 5) {
+        [key,names] if (key == names[8]) { [] return 0; }
+        [key,names] if (key == names[9]) { [] return 1; }
+        [] return -1;
+    }
+    [width] if (width == 6) {
+        [key,names] if (key == names[10]) { [] return 0; }
+        [key,names] if (key == names[11]) { [] return 1; }
+        [key,names] if (key == names[12]) { [] return 1; }
+        [key,names] if (key == names[13]) { [] return 3; }
+        [] return -1;
+    }
+    [width] if (width == 7) {
+        [key,names] if (key == names[14]) { [] return 0; }
+        [key,names] if (key == names[15]) { [] return 1; }
+        [] return -1;
+    }
+    [width] if (width == 8) {
+        [key,names] if (key == names[16]) { [] return 3; }
+        [key,names] if (key == names[17]) { [] return 4; }
+        [] return -1;
+    }
+    [width] if (width == 9) {
+        [key,names] if (key == names[18]) { [] return 1; }
+        [key,names] if (key == names[19]) { [] return 1; }
+        [] return -1;
+    }
+    [width] if (width == 11) {
+        [key,names] if (key == names[20]) { [] return 0; }
+        [] return -1;
+    }
+    [] return -1;
+}
+
+// Only a single ASCII operator can select a checked native helper.
+intent MathOp(width: 0..2147483647, head: 0..255,
+              plus: 1..65535, minus: 1..65535, times: 1..65535, divideBy: 1..65535, remainder: 1..65535) -> 0..65535 {
+    uses [];
+    ensures result == (width != 1 ? 0 :
+        head == 43 ? plus : head == 45 ? minus : head == 42 ? times : head == 47 ? divideBy : head == 37 ? remainder : 0);
+}
+proc mathOp implements MathOp {
+    [width] if (width != 1) { [] return 0; }
+    [head] if (head == 43) { [plus] return plus; }
+    [head] if (head == 45) { [minus] return minus; }
+    [head] if (head == 42) { [times] return times; }
+    [head] if (head == 47) { [divideBy] return divideBy; }
+    [head] if (head == 37) { [remainder] return remainder; }
+    [] return 0;
+}

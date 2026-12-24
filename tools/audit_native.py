@@ -100,50 +100,104 @@ BUILTINS = {"capture": 0, "finish": 0, "cacheCommit": 0, "cacheOpen": 1, "matchF
 CACHE_STUBS = {"z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"}
 
 
-def check_dispatch(proc, expected, default):
-    """Prove every declared key and the complement, not just keys used by this seed."""
-    from prove_runtime import require
-    name, args, body = proc["proc"], proc["args"], proc["body"]
-    require(len(args) == 1 and not proc["uses"] and body, name + ": dispatch signature")
-
-    def keys(expr):
-        require(isinstance(expr, list) and len(expr) == 3, name + ": dispatch predicate")
-        op, left, right = expr
-        if op == "||":
-            yield from keys(left)
-            yield from keys(right)
-            return
-        if right == args[0]:
-            left, right = right, left
-        require(op == "==" and left == args[0] and isinstance(right, list) and len(right) == 2
-                and right[0] == "text" and isinstance(right[1], str), name + ": dispatch comparison")
-        yield right[1]
-
-    # cl_intern gives one handle per distinct text. An OR of equalities
-    # selects exactly its literal keys. Disjoint arms plus the final
-    # constant return cover every input without enumerating string IDs.
-    seen = set()
-    for s in body[:-1]:
-        require(len(s) == 5 and s[:2] == [args, "if"] and s[4] == [], name + ": dispatch arm")
-        for key in keys(s[2]):
-            require(key in expected and key not in seen, name + ": unexpected or repeated key " + key)
-            seen.add(key)
-            require(s[3] == [[[], "return", expected[key]]] and type(s[3][0][2]) is type(expected[key]),
-                    name + ": incorrect mapping for " + key)
-    require(seen == expected.keys() and body[-1] == [[], "return", default],
-            name + ": missing mapping or incorrect fallback")
+DISPATCH_FUNCTIONS = ("installNames", "builtin", "mathOp")
+BUILTIN_KEYS = {"readBuffer": "name", "readProcs": ["at", "fnName", "f"],
+                "checkProcExpr": "name", "globalName": "name",
+                "checkProcs": ["at", "fnName", "f"], "graphProcs": ["at", "fnName", "f"]}
+DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS)
 
 
-def check_dispatch_tables(procedures):
+def check_dispatch_tables(graph):
+    """Tie both strict decisions to the actual runtime names and every raw call."""
     from prove_runtime import ARITH, require
-    by_name = {p["proc"]: p for p in procedures}
-    require(len(by_name) == len(procedures), "repeated compiler procedure")
-    operations = {op: ["text", fn] for fn, op in ARITH.items()}
-    require(len(operations) == len(ARITH), "duplicate native arithmetic operation")
-    for name, expected, default in (("builtin", BUILTINS, -1), ("mathOp", operations, ["text", ""])):
-        require(name in by_name, "missing compiler dispatch " + name)
-        proc = by_name[name]
-        check_dispatch(proc, expected, default)
+    procedures, functions = graph["procedures"], graph["functions"]
+    raw = {p["proc"]: p["body"] for p in procedures}
+    specs = {f["fn"]: f for f in functions}
+    require(len(raw) == len(procedures) and set(DISPATCH_PROCEDURES) <= raw.keys()
+            and len(specs) == len(functions) and set(DISPATCH_FUNCTIONS) <= specs.keys()
+            and set(DISPATCH_FUNCTIONS).isdisjoint(raw), "missing or repeated compiler dispatch")
+    require(dict(graph["buffers"]).get("builtinNames") == len(BUILTINS) == 21,
+            "incorrect builtin table extent")
+
+    def contract(name, inputs, output, answer, body, pre=None, updates=None):
+        f = specs[name]
+        require(f.get("unverified") is False and not f["uses"] and f["inputs"] == inputs
+                and f["output"] == output and f.get("requires") == pre and f.get("updates") == updates
+                and f.get("ensures") == ["==", "result", answer] and operations(f["body"]) == body,
+                name + ": wrong dispatch contract or implementation")
+
+    # Each handle is installed in exactly one fresh cell before the first
+    # lookup. The order within a length group is immaterial if both the
+    # contract and the implementation use the installed index.
+    handle = [1, 65535]
+    width = ["width", [0, 2147483647]]
+    args = list("abcdefg")
+    updates = [["names", i, arg] for i, arg in enumerate(args)]
+    pre = ["==", at("names"), 0]
+    for i in range(1, 7):
+        pre = ["&&", pre, ["==", at("names", i), 0]]
+    contract("installNames", [["names", [0, 65535], [7]], *[[x, handle] for x in args]],
+             [7, 7], 7, [["set", at(n, i), x] for n, i, x in updates] + [["return", 7]], pre, updates)
+    names = []
+    prefix = operations(raw["main"][:3])
+    for statement in prefix:
+        require(statement[0] == "do" and statement[1][:3] ==
+                call("installNames", ["slice", "builtinNames", len(names), 7])
+                and len(statement[1]) == 10, "incorrect builtin table initialization")
+        for literal in statement[1][3:]:
+            require(isinstance(literal, list) and len(literal) == 2 and literal[0] == "text"
+                    and literal[1] in BUILTINS, "unknown builtin name")
+            names.append(literal[1])
+    require(len(names) == len(set(names)) == len(BUILTINS), "duplicate or missing builtin name")
+
+    # Construct both forms from the runtime prototypes, including the
+    # complement of each length group and all other lengths.
+    def leaf(value):
+        return value, [["return", value]]
+
+    def decide(arms, default):
+        answer, body = leaf(default)
+        for condition, (value, branch) in reversed(arms):
+            answer = ["?:", condition, value, answer]
+            body.insert(0, ["if", condition, branch, []])
+        return answer, body
+
+    groups = []
+    for size in sorted({len(n) for n in names}):
+        cases = [(["==", "key", at("names", i)], leaf(BUILTINS[n]))
+                 for i, n in enumerate(names) if len(n) == size]
+        groups.append((["==", "width", size], decide(cases, -1)))
+    contract("builtin", [["key", [0, 65535]], width, ["names", handle, [21]]], [-1, 4],
+             *decide(groups, -1))
+
+    helpers = ["plus", "minus", "times", "divideBy", "remainder"]
+    require(len(set(ARITH.values())) == len(ARITH) == len(helpers), "incorrect arithmetic helpers")
+    cases = [(["!=", "width", 1], leaf(0))]
+    cases.extend((["==", "head", ord(op)], leaf(param)) for op, param in zip(ARITH.values(), helpers))
+    contract("mathOp", [width, ["head", [0, 255]], *[[x, handle] for x in helpers]],
+             [0, 65535], *decide(cases, 0))
+
+    # Scan each operand once. Literal text is data, never a buffer
+    # reference. Reject extra reads, aliases, calls or subsequent writes.
+    def accesses(expr):
+        if not isinstance(expr, list):
+            if expr == "builtinNames":
+                yield expr
+        elif expr and expr[0] != "text":
+            if expr[0] == "call" and expr[1] in DISPATCH_FUNCTIONS:
+                yield expr
+            for node in expr[1:]:
+                yield from accesses(node)
+
+    math = call("mathOp", call("len", "k"), call("byte", "k", 0), *[["text", n] for n in ARITH])
+    expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
+                "procExpr": [math]}
+    for owner, key in BUILTIN_KEYS.items():
+        expected[owner] = [call("builtin", key, call("len", key), "builtinNames"), "builtinNames"]
+    for owner, body in raw.items():
+        found = [ref for s in graph_statements(body) for expr in (s[2:3] if s[1] in ("if", "while") else s[2:])
+                 for ref in accesses(expr)]
+        require(found == expected.get(owner, []), owner + ": incorrect dispatch operands")
 
 
 # A warm native build reuses this check only for the same concrete
@@ -3222,7 +3276,7 @@ def audit_compiler(clc):
         parsed = json.loads(graph)
         procedures = parsed["procedures"]
         check_expression_storage(procedures, dict(parsed["buffers"]))
-        check_dispatch_tables(procedures)
+        check_dispatch_tables(parsed)
         check_literal_layout(procedures)
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)

@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import subprocess
 import sys
+import tempfile
 
 from pycparser import c_ast as c, c_parser
 
@@ -1247,22 +1248,81 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         rejects(lambda: check_expression_storage(procedures, smaller), name + ": truncated expression table")
 
 
-def check_dispatch_mutations(procedures):
-    for proc in procedures:
-        if proc["proc"] not in ("builtin", "mathOp"):
-            continue
+def check_builtin_calls(clc):
+    """Resolve the entire runtime vocabulary without executing any builtins."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "calls.cl"
 
-        def reject_change(change):
-            copy = json.loads(json.dumps(proc))
-            change(copy["body"])
-            changed = [copy if p is proc else p for p in procedures]
-            rejects(lambda: check_dispatch_tables(changed), "changed " + proc["proc"] + " table")
+        def program(calls, error=None):
+            source = ["unverified proc main() uses [" + ",".join(calls) + "] {"]
+            for name, arity in calls.items():
+                source.append(f"    [{name}] {name}(" + ",".join(["0"] * arity) + ");")
+            path.write_text("\n".join([*source, "    [] return 0;", "}"]), encoding="ascii")
+            result = subprocess.run([clc, "emit-c", path, "main"], capture_output=True, text=True)
+            if error:
+                require(result.returncode == 1 and not result.stdout and error in result.stderr,
+                        f"expected {error}, got {result.stderr}")
+            else:
+                require(result.returncode == 0 and all("z_" + name + "(" in result.stdout for name in calls),
+                        "missing builtin call: " + result.stderr)
 
-        reject_change(lambda b: b[0][3][0].__setitem__(2, b[1][3][0][2]))
-        reject_change(lambda b: b.pop(0))
-        reject_change(lambda b: b.insert(0, b[0]))
-        reject_change(lambda b: b[-1].__setitem__(2, b[0][3][0][2]))
-        reject_change(lambda b: b[0][2].__setitem__(0, "!="))
+        program(BUILTINS)
+        for name, arity in BUILTINS.items():
+            program({name: arity + 1}, "arity " + name)
+        # A nonmember of a populated length group and two absent lengths.
+        for name in ("cachePet", "xx", "cacheCommitX"):
+            program({name: 0}, "unknown-function " + name)
+
+
+def check_dispatch_mutations(graph):
+    def reject_change(key, name, change):
+        field = "fn" if key == "functions" else "proc"
+        proc = next(p for p in graph[key] if p[field] == name)
+        clone = json.loads(json.dumps(proc))
+        change(clone)
+        changed = {**graph, key: [clone if p is proc else p for p in graph[key]]}
+        rejects(lambda: check_dispatch_tables(changed), "changed " + name + " dispatch")
+
+    def alter(name, change):
+        reject_change("functions", name, lambda p: change(p["body"]))
+
+    for name in ("installNames", "builtin", "mathOp"):
+        reject_change("functions", name, lambda f: f.update(unverified=True))
+        reject_change("functions", name, lambda f: f.update(ensures=["==", "result", 0]))
+        alter(name, lambda b: b.pop(0))
+        alter(name, lambda b: b.insert(0, b[0]))
+        alter(name, lambda b: b[-1].__setitem__(2, 1))
+    alter("installNames", lambda b: b[0].__setitem__(3, "b"))
+    alter("builtin", lambda b: b[0][2].__setitem__(2, 4))
+    alter("builtin", lambda b: b[0][3][0][2][2].__setitem__(2, 1))
+    alter("builtin", lambda b: b[0][3][0][3][0].__setitem__(2, 2))
+    alter("builtin", lambda b: b[0][3][-1].__setitem__(2, 0))
+    alter("mathOp", lambda b: b[0][2].__setitem__(0, "=="))
+    alter("mathOp", lambda b: b[1][3][0].__setitem__(2, "minus"))
+
+    def startup(change):
+        reject_change("procedures", "main", lambda p: change(p["body"]))
+
+    startup(lambda b: b[1][2][2].__setitem__(2, 6))
+    startup(lambda b: b[0][2].__setitem__(3, b[0][2][4]))
+    startup(lambda b: b[0][2].__setitem__(3, ["text", "argx"]))
+    startup(lambda b: b.insert(3, b[0]))
+    startup(lambda b: b.insert(3, [["builtinNames"], "set", ["at", "builtinNames", 0], 0]))
+    startup(lambda b: b.insert(3, [["builtinNames"], "do", ["call", "other", "builtinNames"]]))
+    rejects(lambda: check_dispatch_tables({**graph, "buffers": [
+        [k, 20 if k == "builtinNames" else n] for k, n in graph["buffers"]]}), "short builtin table")
+
+    def change_call(name, callee, index, value):
+        def replace(p):
+            stmt = next(s for s in graph_statements(p["body"]) if callee in s[0])
+            stmt[3][index] = value
+        reject_change("procedures", name, replace)
+
+    change_call("checkProcExpr", "builtin", 3, ["call", "len", "k"])
+    change_call("checkProcExpr", "builtin", 4, "other")
+    change_call("procExpr", "mathOp", 2, 1)
+    change_call("procExpr", "mathOp", 3, ["call", "byte", "k", 1])
+    change_call("procExpr", "mathOp", 4, ["text", "cl_sub"])
 
 
 def graph_writes(procedures, specs, buffers):
@@ -1689,7 +1749,7 @@ def check(source, graph, effects):
     require(buffers.get("axisWidth") == buffers.get("axisOffset") == 16, "wrong coordinate table size")
     specs, access = tables(graph, effects)
     check_symbol_writes(graph["procedures"], specs, buffers)
-    check_dispatch_tables(graph["procedures"])
+    check_dispatch_tables(graph)
     check_literal_layout(graph["procedures"])
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
@@ -1762,7 +1822,7 @@ def check(source, graph, effects):
         check_erasure()
         check_i64()
         check_operator_pairs()
-        check_dispatch_mutations(graph["procedures"])
+        check_dispatch_mutations(graph)
 
         def mutate_body(name, needle, replacement):
             # Share unrelated definitions without changing the original graph.
@@ -2318,6 +2378,7 @@ graph = json.loads(subprocess.check_output([sys.argv[1], "graph", project, "--re
 effects = json.loads((ROOT / "compiler/effects.json").read_text(encoding="utf-8"))
 source_path = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "bootstrap/seed.c"
 check(source_path.read_text(encoding="utf-8"), graph, effects)
+check_builtin_calls(sys.argv[1])
 
 
 def output_positions(spec):
