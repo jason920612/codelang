@@ -332,7 +332,7 @@ unverified proc bind(e,f,ctx) uses [wide,spec,bindReference,bindCall,declSlot,op
             [] return 0;
         }
         [arity,f] var n = arity[f];
-        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; [requireEdge,nodeDeps,ctx,v,at] requireEdge(nodeDeps[ctx],v,at,1); }
+        [ctx] if (ctx>0) { [n,nodeCount,f] n = n+nodeCount[f]-1; [requireEdge,nodeDeps,ctx,v,at] requireEdge(nodeDeps[ctx],v,at,1,0); }
         [slot,e,localIndex,f,n,v,at] slot[e] = localIndex(f,n,v,at);
         [slot,e,arity,f,declSlot] if (slot[e]<arity[f] && declSlot[f*64+slot[e]]) { [issue,at,v] issue(at,"type",v); }
         [] return 0;

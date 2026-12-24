@@ -2141,6 +2141,79 @@ unverified proc main() uses [Twice,cell] { [Twice,cell] return Twice(cell[0]); }
     invoke(clc, "check", graph, error="duplicate")
 
 
+def check_dependency_lists():
+    # A call and each buffer need independent entries in uses and at
+    # each site. Alternate 9, 8 and 10 names in different orders.
+    src, graph = work / "edges.cl", work / "edges.json"
+    buffers = [f"b{i}" for i in range(9)]
+    uses = buffers[::-1] + ["one"]
+    sites = [buffers[:8] + ["one"], buffers[7::-1], ["one"] + buffers]
+    lines = [f"buffer {b}[1];" for b in buffers + ["spare"]]
+    lines.append("unverified proc one() uses [] { [] return 1; }")
+    lines.append(f"unverified proc main() uses [{','.join(uses)}] {{")
+    for deps, action in zip(sites, ["b0[0] =", "b0[0] =", "return"]):
+        expr = "+".join("one()" if b == "one" else f"{b}[0]" for b in reversed(deps))
+        lines.append(f"    [{','.join(deps)}] {action} {expr};")
+    src.write_text("\n".join(lines + ["}"]))
+    baseline = invoke(clc, "graph", src)
+    graph.write_bytes(baseline)
+    assert invoke(clc, "graph", graph) == baseline
+    doc = json.loads(baseline)
+    main = doc["procedures"][-1]
+    lists = [main["uses"]] + [stmt[0] for stmt in main["body"]]
+    declared = [uses, *sites]
+    assert lists == declared
+
+    # Mutate only one list in the graph, leaving all expressions intact.
+    for index, changed, error in [
+        (0, uses[:-1], "missing-dependency one"),
+        (1, sites[0][:-1], "missing-dependency one"),
+        (3, sites[2][1:], "missing-dependency one"),
+        (1, buffers[:8] + ["b0"], "duplicate b0"),
+        (0, uses[:-1] + ["b0"], "duplicate b0"),
+        (2, sites[1] + ["b8"], "unused-dependency b8"),
+        (0, uses + ["spare"], "unused-dependency spare"),
+    ]:
+        lists[index][:] = changed
+        graph.write_text(json.dumps(doc))
+        invoke(clc, "check", graph, error=error)
+        lists[index][:] = declared[index]
+
+    # Traversal starts at the return, so the previous query for y left a
+    # later position in the index. It cannot satisfy the earlier list.
+    earlier = """intent F(x:0..1,g:0..1,h:0..1,m:0..1,n:0..1,o:0..1,z:0..1,y:0..1)->0..16 {
+        uses []; ensures result==(x+g+h+m+n+o+z+y)*2;
+    }
+    fn f implements F {
+        let p []=0; let q []=0;
+        let a [x,g,h,m,n,o,z,p,q]=x+g+h+m+n+o+z+p+q+y;
+        return [a,x,g,h,m,n,o,z,y]=a+x+g+h+m+n+o+z+y;
+    }"""
+    src.write_text(earlier)
+    invoke(clc, "check", src, error="missing-dependency y")
+    src.write_text(earlier.replace("p,q]", "p,q,y]"))
+    invoke(clc, "check", src, "--strict")
+
+    # 255 * (127 + 65 + 65) = 65535, including the three terminators
+    # per procedure. Check both a long and an empty final list.
+    names = [f"f{i}" for i in range(126)]
+    left, right = names[:63], names[63:]
+
+    def chain(group, value):
+        return "(".join(group + [value]) + ")" * len(group)
+
+    tail = f"[{','.join(right)},v] return {chain(right, 'v')}; }}"
+    body = (f" uses [{','.join(names)}] {{ "
+            f"[{','.join(left)},t] var v={chain(left, 't')}; " + tail)
+    full = "\n".join(f"unverified proc f{i}(t)" + body for i in range(255))
+    src.write_text(full)
+    invoke(clc, "check", src)
+    src.write_text(full + "\nunverified proc extra() uses [] { [] return 0; }")
+    invoke(clc, "check", src, error="limit")
+    src.write_text(full[:-len(tail)] + f"[{','.join(right)}] {chain(right, '0')}; [] return 0; }}")
+    invoke(clc, "check", src)
+
+
 def check_tables():
     def forward(i, target):
         return (f"intent I{i}(v: 0..1) -> 0..1 {{ uses [I{target}]; ensures result == v; }} "
@@ -2852,5 +2925,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lengths()
     check_dimensions()
     check_name_binding()
+    check_dependency_lists()
     check_tables()
     check_depth_and_roundtrip()

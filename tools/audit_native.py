@@ -155,6 +155,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "verify", "reducedFormula")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
 TERM_PROCEDURES = ("interval", "copyVal", "sameValue", "sameTermOperand", "arithmeticTerm", "unpackDigit")
+EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
 
 
 def graph_statements(body):
@@ -782,6 +783,67 @@ def check_term_evidence(procedures):
             "unpackDigit: unproved doubled dividend")
 
 
+def check_edge_index(procedures):
+    """Tie the proved one-cell operations to the exact list, key and marker."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in EDGE_PROCEDURES}
+    require(bodies.keys() == set(EDGE_PROCEDURES), "missing dependency procedure")
+
+    def guard(condition, action):
+        return ["if", condition, [action], []]
+
+    def fail(code):
+        return ["do", call("error", ["text", code])]
+
+    def take(token):
+        return call("take", ["text", token])
+
+    def need(token):
+        return ["do", call("need", ["text", token])]
+
+    # Parsing can resume after a lookup. Invalidate the cached statement
+    # before overwriting its positions and reserve a zero terminator.
+    require(bodies["edges"] == [
+        need("["), ["var", "base", call("nextIndex", at("edgeTop"), 65536)],
+        guard(["!", "base"], fail("limit")), ["var", "i", "base"],
+        ["if", ["!", take("]")], [
+            ["set", at("edgeWindow"), 0], ["var", "more", 1],
+            ["while", "more", [
+                ["var", "name", call("ident")],
+                ["set", "i", call("declareEdge", cell("edgeIndex", "name"), cell("edge", "i"), "base", "i", "name")],
+                guard(["<", "i", 0], ["do", call("issue", call("row"), ["text", "duplicate"], "name")]),
+                guard(["!", "i"], fail("limit")), ["set", "more", take(",")]]],
+            need("]")], []],
+        ["set", at("edgeTop"), "i"], ["return", "base"]], "edges: wrong declaration position")
+
+    key = at("edge", "d")
+    advance = ["set", "d", ["+", "d", 1]]
+    stop = at("edgeWindow", ["+", "owner", 2])
+    require(bodies["has"] == [
+        guard(["!", "list"], ["return", 0]),
+        ["if", ["!=", at("edgeWindow", "owner"), "list"], [
+            ["var", "d", "list"],
+            ["while", ["&&", ["<", "d", ["+", "list", 8]], key], [
+                guard(["==", key, "name"], ["return", "d"]), advance]],
+            guard(["!", key], ["return", 0]),
+            ["set", "d", "list"],
+            ["while", key, [["do", call("indexEdge", cell("edgeIndex", key), "owner", "d")], advance]],
+            ["do", call("openEdgeList", "edgeWindow", "owner", "list", "d")]], []],
+        ["var", "slotId", call("indexedEdge", at("edgeIndex", "name"), "owner", "list", stop)],
+        guard(["&&", "slotId", ["!=", at("edge", "slotId"), "name"]], fail("internal-edge")),
+        ["return", "slotId"]], "has: incorrect dependency window")
+    require(bodies["requireEdge"] == [
+        ["var", "k", call("has", "list", "name", "owner")],
+        ["var", "ok", call("recordDependency", cell("seen", "k"), at("edge", "k"), "name", "reference")],
+        guard(["!", "ok"], ["do", call("issue", "at", ["text", "missing-dependency"], "name")]),
+        ["return", "k"]], "requireEdge: incorrect dependency marker")
+    entry = at("edge", "list")
+    require(bodies["exact"] == [
+        ["while", entry, [
+            guard(["!", at("seen", "list")], ["do", call("issue", "at", ["text", "unused-dependency"], entry)]),
+            ["set", "list", ["+", "list", 1]]]], ["return", 0]], "exact: incomplete dependency check")
+
+
 def audit_compiler(clc):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
@@ -794,9 +856,11 @@ def audit_compiler(clc):
         check_contract_import(procedures)
         check_trace_storage(procedures)
         check_term_evidence(procedures)
+        check_edge_index(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage and arithmetic terms.")
+    print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage, "
+          "arithmetic terms and dependency lists.")
 
 
 def tree(node):

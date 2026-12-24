@@ -192,6 +192,25 @@ reject("${broken}" "update-value used")
 string(REPLACE "[modulo,firstRow] return modulo == 0 ? firstRow : -1;"
                "[modulo,firstRow] return modulo == 1 ? firstRow : -1;" broken "${original}")
 reject("${broken}" "proof-required.*DoubleDivision")
+# Keep both positions independent and the list's exclusive upper bound intact.
+string(REPLACE "owner == 0 ? ownerPos * 65536 + position"
+               "owner == 1 ? ownerPos * 65536 + position" broken "${original}")
+reject("${broken}" "update-value positions")
+string(REPLACE "var duplicate = previous >= first"
+               "var duplicate = previous > first" broken "${original}")
+reject("${broken}" "update-value entry")
+string(REPLACE "duplicate == 0 && position < 65535"
+               "duplicate == 0 && position < 65534" broken "${original}")
+reject("${broken}" "update-value entry")
+string(REPLACE "position < first || position >= stop"
+               "position < first || position > stop" broken "${original}")
+reject("${broken}" "output-range indexedEdge")
+string(REPLACE "[owner,packed] var position: 0..65535 = owner == 1"
+               "[owner,packed] var position: 0..65535 = owner == 0" broken "${original}")
+reject("${broken}" "proof-required IndexedEdge")
+string(REPLACE "[active,owner,stop] active[owner+2] = stop;"
+               "[active,owner,stop] active[3-owner] = stop;" broken "${original}")
+reject("${broken}" "update-index active")
 string(REPLACE "if (remaining == 3)"
                "if (remaining == 4)" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")

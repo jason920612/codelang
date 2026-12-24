@@ -108,6 +108,42 @@ fn second implements Second { return [x] = x; }
     out, log = execute(CLC, "check", source, "--incremental", cache, ok=False)
     assert not out and "precondition Second" in log and cache.read_bytes() == before, log
 
+    # Both dependency lists cross eight entries. Calls visit the new imports
+    # in reverse order, each with a distinct required argument.
+    indices = range(1, 9)
+    parts = [f"part{i}" for i in indices]
+    leaves = [f"intent Part{i}(x: 0..100) -> 0..100 {{ uses []; requires x == {i}; ensures result == x; }}\n"
+              f"fn part{i} implements Part{i} {{ return [x] = x; }}\n" for i in indices]
+    uses = ["Leaf", *(name.title() for name in parts)]
+    deps = ["x", "leaf", *parts]
+    calls = " + ".join(f"part{i}({i})" for i in reversed(indices))
+    caller = reordered_nodes.replace("uses [Leaf]", f"uses [{','.join(uses)}]").replace(
+        "fn middle implements Middle { return [x,leaf] = leaf(x); }",
+        f"proc middle implements Middle {{ [{','.join(deps)}] return leaf(x) + {calls} - {sum(indices)}; }}")
+    emit("".join(leaves) + caller, parts + ["middle"], parts + ["middle"])
+    joined = "".join(reversed(leaves)) + caller
+    emit(joined, [], [])
+    source.write_bytes(execute(CLC, "graph", source)[0])
+    expected = execute(CLC, "emit-c", source, "top")[0]
+    graph = json.loads(source.read_bytes())
+    middle = next(f for f in graph["functions"] if f["fn"] == "middle")
+    assert middle["uses"] == uses and middle["body"][0][0] == deps
+    middle["uses"].reverse()
+    middle["body"][0][0].reverse()
+    source.write_text(json.dumps(graph))
+    assert execute(CLC, "emit-c", source, "top")[0] == expected
+    changed = joined.replace("x == 8;", "x >= 8;")
+    emit(changed, ["part8", "middle"], [])
+    before = cache.read_bytes()
+    for invalid, reason in [
+            (changed.replace("x >= 8;", "x > 8;"), "precondition Part8"),
+            (changed.replace(",Part8]", "]"), "missing-dependency Part8"),
+            (changed.replace(",part8]", "]"), "missing-dependency part8")]:
+        source.write_text(invalid)
+        out, log = execute(CLC, "check", source, "--incremental", cache, ok=False)
+        assert not out and reason in log and cache.read_bytes() == before, log
+    emit(changed, [], [])
+
     flow = (ROOT / "examples/count.cl").read_text(encoding="utf-8")
     emit(flow, ["countTo", "store"], ["countTo", "store"], "store")
     emit(flow, [], [], "store")
@@ -334,7 +370,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import check_frame_access, check_trace_storage
+    from audit_native import check_edge_index, check_frame_access, check_trace_storage
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -342,6 +378,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("has", "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 2)])",
+         "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 1)])",
+         check_edge_index, "incorrect dependency window"),
     ]:
         assert compiler.count(old) == 1
         source.write_text(compiler.replace(old, new), encoding="utf-8")

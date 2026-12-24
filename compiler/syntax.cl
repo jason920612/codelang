@@ -150,25 +150,47 @@ buffer edge[65536];
 // Other lists only need a nonzero marker.
 buffer seen[65536];
 buffer edgeTop[1];
-unverified proc has(list,name) uses [edge] {
-    [edge,list] while (edge[list]) {
-        [edge,list,name] if (edge[list]==name) { [list] return list; }
-        [list] list = list+1;
+// Binding alternates between a statement and its function's uses.
+// Keep both indexes live without changing the original declaration order.
+buffer edgeIndex[65536];
+buffer edgeWindow[4];
+unverified proc has(list,name,owner) uses [edgeWindow,edge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
+    [list] if (!list) { [] return 0; }
+    [edgeWindow,owner,list] if (edgeWindow[owner]!=list) {
+        // Most lists are short. Stop at their own sentinel, even when
+        // that sentinel occupies the last cell of the entire table.
+        [list] var d = list;
+        [d,list,edge] while (d<list+8 && edge[d]) {
+            [edge,d,name] if (edge[d]==name) { [d] return d; }
+            [d] d = d+1;
+        }
+        [edge,d] if (!edge[d]) { [] return 0; }
+        [list] d = list;
+        [edge,d] while (edge[d]) {
+            [indexEdge,edgeIndex,edge,d,owner] indexEdge(edgeIndex[edge[d],1],owner,d);
+            [d] d = d+1;
+        }
+        [openEdgeList,edgeWindow,owner,list,d] openEdgeList(edgeWindow,owner,list,d);
     }
-    [] return 0;
+    [indexedEdge,edgeIndex,name,owner,list,edgeWindow] var slotId =
+        indexedEdge(edgeIndex[name],owner,list,edgeWindow[owner+2]);
+    [slotId,edge,name] if (slotId && edge[slotId]!=name) { [error] error("internal-edge"); }
+    [slotId] return slotId;
 }
-unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,has,issue,row,edge] {
+unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdge,edgeIndex,edgeWindow,issue,row,edge] {
     [need] need("[");
     [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
     [base] if (!base) { [error] error("limit"); }
     [base] var i = base;
     [take] if (!take("]")) {
+        // Parsing can resume after the contracted functions were bound.
+        // Only the statement half of each name is reused by the parser.
+        [edgeWindow] edgeWindow[0] = 0;
         [] var more = 1;
         [more] while (more) {
             [ident] var name = ident();
-            [has,base,name] if (has(base,name)) { [issue,row,name] issue(row(),"duplicate",name); }
-            [edge,i,name] edge[i] = name;
-            [nextIndex,i] i = nextIndex(i,65536);
+            [declareEdge,edgeIndex,name,edge,i,base] i = declareEdge(edgeIndex[name,1],edge[i,1],base,i,name);
+            [i] if (i<0) { [issue,row,name] issue(row(),"duplicate",name); }
             [i] if (!i) { [error] error("limit"); }
             [take] more = take(",");
         }
@@ -177,8 +199,8 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,has,issue,
     [edgeTop,i] edgeTop[0] = i;
     [base] return base;
 }
-unverified proc requireEdge(list,name,at,reference) uses [has,issue,seen,edge,recordDependency] {
-    [has,list,name] var k = has(list,name);
+unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,edge,recordDependency] {
+    [has,list,name,owner] var k = has(list,name,owner);
     [recordDependency,seen,k,edge,name,reference] var ok = recordDependency(seen[k,1],edge[k],name,reference);
     [ok] if (!ok) { [issue,at,name] issue(at,"missing-dependency",name); }
     [k] return k;

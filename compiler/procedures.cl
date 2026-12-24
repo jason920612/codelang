@@ -189,8 +189,8 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
             [b] if (!b) { [issue,loc,a,val,e] issue(loc[a],"array-boundary",val[e]); }
             [sliced,val,child,a] var window = sliced ? val[child[a*8+1]] : 0;
             [viewStarts,size,b,window,width] if (!viewStarts(size[b],window,width)) { [issue,loc,a,name] issue(loc[a],"array-length",name); }
-            [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1);
-            [requireEdge,uses,f,name,loc,a] requireEdge(uses[f],name,loc[a],1);
+            [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1,0);
+            [requireEdge,uses,f,name,loc,a] requireEdge(uses[f],name,loc[a],1,1);
             [target,a,b] target[a] = b;
             [effectIndex,f,b] var idx = effectIndex(f,b);
             [readsBuffer,idx] readsBuffer[idx] = 1;
@@ -213,11 +213,11 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pur
         [checkProcExpr,child,e,f,n,d] return checkProcExpr(child[e*8],f,n,d,0);
     }
     [k] if (k=="id" || k=="call" || k=="at") {
-        [requireEdge,d,name,loc,e] requireEdge(d,name,loc[e],1);
+        [requireEdge,d,name,loc,e] requireEdge(d,name,loc[e],1,0);
         [k] if (k=="id") {
             [slot,e,localIndex,f,n,name,loc] slot[e] = localIndex(f,n,name,loc[e]);
         } else {
-            [requireEdge,uses,f,name,loc,e] requireEdge(uses[f],name,loc[e],1);
+            [requireEdge,uses,f,name,loc,e] requireEdge(uses[f],name,loc[e],1,1);
             [k] if (k=="at") {
                 [target,e,bufIndex,name] target[e] = bufIndex[name];
                 [target,e] if (!target[e]) { [issue,loc,e,name] issue(loc[e],"unknown-buffer",name); }

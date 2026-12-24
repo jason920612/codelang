@@ -239,7 +239,7 @@ unverified proc context(name) uses [showWaves,body,showEffects,fnIndex,bufIndex,
     [] var i = 1;
     [] var found = 0;
     [i,nf] while (i<=nf[0]) {
-        [i,pureCount,pure,has,uses,spec,contract,f,name] var direct = i<=pureCount[0] ? (pure && has(uses[spec[i]],contract[f])) : has(uses[i],name);
+        [i,pureCount,pure,has,uses,spec,contract,f,name] var direct = i<=pureCount[0] ? (pure && has(uses[spec[i]],contract[f],1)) : has(uses[i],name,1);
         [direct] if (direct) {
             [found] if (found) { [put] put(","); }
             [describe,fnName,i] describe(fnName[i],i,0);

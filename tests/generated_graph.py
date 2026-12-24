@@ -8,7 +8,7 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables,
+from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index,
                           check_frame_access, check_term_evidence, check_trace_storage, graph_statements, refs)
 import translation
 
@@ -1403,10 +1403,15 @@ def check_symbol_writes(procedures, specs, buffers):
                 f"{index}: wrong table sizes")
     require(buffers.get("impl") == buffers.get("spec") == 513, "wrong definition table sizes")
     require(buffers.get("edge") == buffers.get("seen") == 65536, "wrong edge table sizes")
+    edge_tables = {"edgeTop": 1, "edgeWindow": 4, "edgeIndex": 65536, "edge": 65536}
+    require(all(buffers.get(k) == v for k, v in edge_tables.items()), "wrong dependency index sizes")
 
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        # check_edge_index checks the complete bodies of both writers.
+        if writes & edge_tables.keys():
+            require(caller in ("has", "edges"), f"{caller}: unexpected dependency index writer")
         if writes & protected or callee in ("registerSymbol", "linkDefinition", "recordDependency"):
             require(caller in writers and stmt[1] == "var" and caller not in sites
                     and writes == set(writers[caller]),
@@ -1422,11 +1427,11 @@ def check_symbol_writes(procedures, specs, buffers):
         if caller == "requireEdge":
             # The name checked against the declaration and the updated
             # marker must come from the same position in the same list.
-            base, name, _, target = definitions[caller]["args"]
+            base, name, _, target, owner = definitions[caller]["args"]
             require(len(call) == 6 and call[2][:2] == ["slice", "seen"]
                     and translation.identifier(call[2][2]), "wrong marker slice")
             slot = call[2][2]
-            origins = {slot: ["call", "has", base, name]}
+            origins = {slot: ["call", "has", base, name, owner]}
             expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
                         ["at", "edge", slot], name, target]
             error_code = "missing-dependency"
@@ -1482,6 +1487,7 @@ def check(source, graph, effects):
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"])
     check_term_evidence(graph["procedures"])
+    check_edge_index(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
@@ -1541,6 +1547,25 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph["procedures"])
+
+        def mutate_body(name, needle, replacement):
+            # Share unrelated definitions without changing the original graph.
+            owner = next(p for p in graph["procedures"] if p["proc"] == name)
+            encoded = json.dumps(owner["body"])
+            require(encoded.count(json.dumps(needle)) == 1, name + ": stale mutation")
+            altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
+            return [altered if p is owner else p for p in graph["procedures"]]
+
+        for name, needle, replacement in [
+            ("edges", ["slice", "edgeIndex", "name", 1], ["slice", "edgeIndex", "i", 1]),
+            ("edges", ["at", "edgeWindow", 0], ["at", "edgeWindow", 1]),
+            ("has", ["at", "edgeWindow", ["+", "owner", 2]], ["at", "edgeWindow", ["+", "owner", 1]]),
+            ("has", ["at", "edge", "slotId"], ["at", "edge", "list"]),
+            ("requireEdge", ["call", "has", "list", "name", "owner"], ["call", "has", "list", "name", 1]),
+            ("exact", ["at", "seen", "list"], ["at", "seen", 0]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_edge_index(changed), name + ": incorrect dependency list")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
@@ -1551,13 +1576,7 @@ def check(source, graph, effects):
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow"],
              ["call", "sameTermOperand", "product", "product"]),
         ]:
-            # This checker needs just the selected bodies. Keep unrelated
-            # definitions shared and never modify the original graph.
-            owner = next(p for p in graph["procedures"] if p["proc"] == name)
-            encoded = json.dumps(owner["body"])
-            require(encoded.count(json.dumps(needle)) == 1, name + ": stale mutation")
-            altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
-            changed = [altered if p is owner else p for p in graph["procedures"]]
+            changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
         for name in ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit"):
             changed = json.loads(json.dumps(graph["procedures"]))

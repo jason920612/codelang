@@ -39,7 +39,7 @@ unverified proc bindReference(e,f,ctx,expected) uses [op,val,loc,issue,requireEd
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
     [expected,k] if (expected && k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
-    [ctx] if (ctx && ctx!=-1) { [requireEdge,ctx,nodeDeps,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1); }
+    [ctx] if (ctx && ctx!=-1) { [requireEdge,ctx,nodeDeps,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1,0); }
     [ctx,flowScope,arity,f] var n = ctx < -1 ? flowScope[0] : arity[f];
     [slot,e,localIndex,f,n,name,at] slot[e] = localIndex(f,n,name,at);
     [declSlot,f,slot,e] var d = declSlot[f*64+slot[e]];
@@ -63,8 +63,8 @@ unverified proc bindCall(e,f,ctx) uses [bindWriteCall,val,loc,issue,fnIndex,requ
     [ctx] if (ctx==0 || ctx==-1) { [issue,at,name] issue(at,"contract",name); }
     [fnIndex,name] var g = fnIndex[name];
     [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
-    [requireEdge,nodeDeps,ctx,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1);
-    [requireEdge,uses,spec,f,intentName,g,at] requireEdge(uses[spec[f]],intentName[spec[g]],at,spec[g]);
+    [requireEdge,nodeDeps,ctx,name,at] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,1,0);
+    [requireEdge,uses,spec,f,intentName,g,at] requireEdge(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
     [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
     [target,e,g] target[e] = g;
     [] var j = 0;

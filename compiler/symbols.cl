@@ -52,6 +52,77 @@ proc recordDependency implements RecordDependency {
     [binding,reference] return binding[0] == reference ? 1 : 0;
 }
 
+// One word per interned name. The low half tracks the current statement
+// or list being parsed. The high half tracks the current function's uses.
+// Both positions are absolute. Zero denotes an empty index.
+intent IndexEdge<i64>(positions[1]: 0..4294967295, owner: 0..1,
+                      position: 1..65535) -> 0..65535 {
+    uses [];
+    updates positions[0] = owner == 1 ? position * 65536 + positions[0] % 65536 :
+        (positions[0] / 65536) * 65536 + position;
+    ensures result == (owner == 1 ? positions[0] / 65536 : positions[0] % 65536);
+}
+proc indexEdge implements IndexEdge {
+    [positions] var localPos: 0..65535 = positions[0] % 65536;
+    [positions] var ownerPos: 0..65535 = positions[0] / 65536;
+    [positions,owner,position,localPos,ownerPos] positions[0] =
+        owner == 0 ? ownerPos * 65536 + position : position * 65536 + localPos;
+    [owner,ownerPos,localPos] return owner == 0 ? localPos : ownerPos;
+}
+
+// Parsing advances monotonically. Any earlier position for this name
+// in the same list is a duplicate. Leave the terminator free on error.
+intent DeclareEdge<i64>(positions[1]: 0..4294967295, entry[1]: 0..65535,
+                        first: 1..65535, position: 1..65535, key: 1..65535) -> -1..65535 {
+    uses [];
+    requires entry[0] == 0 && first <= position && positions[0] % 65536 < position;
+    updates entry[0] = positions[0] % 65536 >= first || position == 65535 ? 0 : key;
+    updates positions[0] = positions[0] % 65536 >= first || position == 65535 ?
+        positions[0] : (positions[0] / 65536) * 65536 + position;
+    ensures result == (positions[0] % 65536 >= first ? -1 : position == 65535 ? 0 : position + 1);
+}
+proc declareEdge implements DeclareEdge {
+    [positions] var previous: 0..65535 = positions[0] % 65536;
+    [previous,first] var duplicate = previous >= first ? 1 : 0;
+    [duplicate,position] var accepted = duplicate == 0 && position < 65535 ? 1 : 0;
+    [entry,accepted,key] entry[0] = accepted == 1 ? key : 0;
+    [positions,accepted,position] positions[0] = accepted == 1 ?
+        (positions[0] / 65536) * 65536 + position : positions[0];
+    [duplicate] if (duplicate == 1) { [] return -1; }
+    [accepted,position] return accepted == 0 ? 0 : position + 1;
+}
+
+// List positions are disjoint half-open intervals. Binding can visit
+// lists in either direction, so both endpoints must be checked.
+intent IndexedEdge<i64>(packed: 0..4294967295, owner: 0..1,
+                        first: 1..65535, stop: 1..65535) -> 0..65534 {
+    uses [];
+    requires first <= stop;
+    ensures result == (owner == 0 ?
+        (first <= packed % 65536 && packed % 65536 < stop ? packed % 65536 : 0) :
+        (first <= packed / 65536 && packed / 65536 < stop ? packed / 65536 : 0));
+}
+proc indexedEdge implements IndexedEdge {
+    [owner,packed] var position: 0..65535 = owner == 1 ? packed / 65536 : packed % 65536;
+    [position,first,stop] if (position < first || position >= stop) { [] return 0; }
+    [position] return position;
+}
+
+// Both positions of the new interval are published to the same owner.
+intent OpenEdgeList(active[4]: 0..65535, owner: 0..1, first: 1..65535,
+                    stop: 1..65535) -> 0..0 {
+    uses [];
+    requires first < stop;
+    updates active[owner] = first;
+    updates active[owner+2] = stop;
+    ensures result == 0;
+}
+proc openEdgeList implements OpenEdgeList {
+    [active,owner,first] active[owner] = first;
+    [active,owner,stop] active[owner+2] = stop;
+    [] return 0;
+}
+
 // Local graphs reuse scratch storage. Only a completed site may hand off
 // to the next definition. At most 8191 statements with two proof clauses
 // each and 18 contract sites fit in one procedure.

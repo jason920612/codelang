@@ -190,7 +190,7 @@ buffer epoch[1];
 unverified proc bindLength(f,i) uses [lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
     [lengthName,i] var name = lengthName[i];
     [stLine,i] var at = stLine[i];
-    [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1);
+    [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [lengthSlot,i,localIndex,f,arity,name,at] lengthSlot[i] = localIndex(f,arity[f],name,at);
     [spec,f,lengthSlot,i] var p = spec[f]*8+lengthSlot[i];
     [extent,p] if (extent[8192+p]) { [issue,at,name] issue(at,"array-length",name); }
@@ -442,7 +442,7 @@ unverified proc transition(f,i,n) uses [changeAccess,rhs,stLine,op,issue,val,slo
     [slot,e,j] slot[e] = j;
     [target,e,declSlot,f,j] target[e] = declSlot[f*64+j];
     [extent,target,e] if (target[e]>=8192 || !extent[target[e]]) { [issue,at,name] issue(at,"resource",name); }
-    [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1);
+    [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [action,i] var sealOnly = action[i]=="seal";
     [changeAccess,accessState,j,sealOnly] var next = changeAccess(accessState[j],sealOnly);
     [next] if (!next) { [issue,at,name,accessState,j] issue(at,accessState[j]==3 ? "released" : "read-only",name); }
