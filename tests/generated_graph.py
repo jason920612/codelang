@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index, check_entry_witness,
                           check_equation_projection, check_frame_access, check_term_evidence,
-                          check_trace_storage, graph_statements, refs)
+                          check_trace_storage, check_value_arguments, graph_statements, refs, value_comparison)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -1188,16 +1188,16 @@ def check_order_projection(procedures, specs, buffers):
     candidate = descent[-1][3]
     names = ["p", "q", "u", "v"]
     shared = [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")]
-    pairs = lambda op: [call(op, a, b, 0) if op == "knownOrder" else call(op, a, b) for a, b in shared]
+    same = [value_comparison(a, b) for a, b in shared]
+    ordered = [["==", call("knownOrder", a, b, 0), 0] for a, b in shared]
     reads = [["var", x, ["at", table, root]] for x, table, root in zip(
         names, ["formA", "formB"] * 2, ["leftForm"] * 2 + ["rightForm"] * 2)]
     require(strip(candidate[-8:-2]) == [
         *reads, ["var", "headCode", call("byte", "operation", 0)],
-        ["var", "match", call("sharedOperand", "headCode", *pairs("sameValue"))]],
+        ["var", "match", call("sharedOperand", "headCode", *same)]],
         "wrong shared operand comparison")
     require(strip(candidate[-2][3]) ==
-            [["set", "match", call("sharedOperand", "headCode",
-                                    *[["==", x, 0] for x in pairs("knownOrder")])]]
+            [["set", "match", call("sharedOperand", "headCode", *ordered)]]
             and candidate[-1][1:3] == ["if", "match"], "shared operands must be equal")
     projection = candidate[-1][3]
     select = lambda index: call("operandRow", "match", index, *names)
@@ -1291,8 +1291,8 @@ def check_order_borrows(procedures, specs, buffers):
                ["if", ["!=", "across", 3], [["return", "across"]], []]]]
     visit = [["var", "y", ["at", "orderRight", "j"]], ["var", "side", ["at", "orderDir", "j"]],
              ["var", "dest", 0],
-             ["if", ["call", "sameValue", "from", "x"], [["set", "dest", "y"]],
-              [["if", ["call", "sameValue", "from", "y"],
+             ["if", value_comparison("from", "x"), [["set", "dest", "y"]],
+              [["if", value_comparison("from", "y"),
                 [["set", "dest", "x"], ["set", "side", ["-", "side"]]], []]]],
              ["if", "dest", [["var", "joined", ["call", "composeOrder", "prefix", "side"]],
                              ["if", ["!=", "joined", 3], [bridge, ["set", "tail", enqueue]], []]], []]]
@@ -1490,6 +1490,7 @@ def check(source, graph, effects):
     check_frame_access(graph["procedures"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"])
+    check_value_arguments(graph["procedures"])
     check_term_evidence(graph["procedures"])
     check_edge_index(graph["procedures"])
     check_entry_witness(graph["procedures"])
@@ -1602,9 +1603,23 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
+            ("add", ["at", "identity", "b"], ["at", "identity", "a"]),
+            ("distinctIndices", value_comparison("b", "y"), value_comparison("b", "x")),
+            ("rejoinParts", value_comparison("a", ["at", "formA", "other"]),
+             value_comparison("a", ["at", "formB", "other"])),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
+        for needle, replacement in [
+            (["slice", "delta", ["*", "diff", 16], 16], ["slice", "delta", ["*", "i", 16], 16]),
+            (["at", "direction", "i"], 0),
+            (["call", "fitsCoefficient", "scale"], 1),
+        ]:
+            changed = mutate_body("proveUnique", needle, replacement)
+            rejects(lambda: check_contract_import(changed), "proveUnique: invalid multiple evidence")
+        for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
-            ("sameValue", ["at", "identity", "b"], ["at", "identity", "a"]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),

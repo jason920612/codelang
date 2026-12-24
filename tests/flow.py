@@ -31,7 +31,8 @@ fn identity implements Identity { return [x] = x; }
                  "result >= x", "result == x || result == x + 1"]:
         src.write_text(template.replace("result == x", weak))
         invoke(clc, "check", src, error="intent-uniqueness-unproved")
-    for strong in ["result + 7 == x + 7", "result >= x && result <= x", "2 * result == x + x"]:
+    for strong in ["result + 7 == x + 7", "result >= x && result <= x", "2 * result == x + x",
+                   "3 * result == x + x + x", "x + x + x == 3 * result"]:
         src.write_text(template.replace("result == x", strong))
         invoke(clc, "check", src, "--strict")
 
@@ -250,6 +251,37 @@ fn pin implements Pin {{ return [{deps}] = {expr}; }}
     invoke(clc, "check", src, "--strict", error="proof-required Edit")
 
 
+def check_multiples():
+    # Compare the verified division rule with exact integer multiplication.
+    text = (root / "compiler/uniqueness.cl").read_text(encoding="utf-8")
+    start = text.index("intent ZeroMultiple")
+    end = text.index("\n}", text.index("fn zeroMultiple", start)) + 2
+    src = work / "multiple.cl"
+    src.write_text(text[start:end])
+
+    def compare(scale, fact, wanted):
+        args = [scale, fact[0], wanted[0], *fact[1:], *wanted[1:]]
+        expected = all(x == scale * y for x, y in zip(fact, wanted))
+        answer = invoke(clc, "run", src, "zeroMultiple", *map(str, args), "--strict",
+                        error=None if scale else "precondition ZeroMultiple")
+        if scale:
+            assert int(answer) == expected, args
+
+    wanted = [1, -1] + [0] * 14 + [1]
+    limit = 1 << 54
+    for scale in (2, -2, limit, -limit):
+        fact = [scale * y for y in wanted]
+        compare(scale, fact, wanted)
+        compare(scale, fact[:-1] + [0], wanted)
+        compare(scale, [0] + fact[1:], wanted)
+        if abs(scale) == 2:
+            # Opposite signed remainders sum to zero with truncating division.
+            odd = 3 if scale > 0 else -3
+            compare(scale, [scale, -odd] + [0] * 14 + [odd], wanted)
+            compare(scale, [odd, -odd] + [0] * 14 + [scale], wanted)
+    compare(0, [0] * 17, wanted)
+
+
 def check_division_forms():
     src = work / "division.cl"
     low, high = -(2**63), 2**63-1
@@ -281,6 +313,16 @@ fn d implements D {{ return [{deps}] = {expr}; }}
         prove(f"x: 10..10, y: {divisor}", expr, claim, bounds)
     prove("x: -10..-10, y: -3..-3", "x-x%y", "-9", "-9..-9")
     prove("x: -10..-10, y: -3..-3", "x-x/y*y", "-1", "-1..-1")
+
+    # Two folded constants and a fixed parameter can all denote 3.
+    # Sharing just one endpoint cannot identify a factor or a cell.
+    for limits, error in [("3..3", None), ("3..4", "proof-required"), ("2..3", "proof-required")]:
+        prove(f"x: -100..100, y: {limits}", "y*(x/(11/3)) + x%(7-4)", "x", error=error)
+        prove(f"a[5]: -100..100, y: {limits}", "a[y]/3*3 + a[7-4]%3", "a[y]", deps="a,y", error=error)
+
+    # Fixing one operand at the shared endpoint still allows MIN / -1.
+    prove(f"x: {low}..{low}, y: {low}..-1", "x/y", "x/y", error="overflow division")
+    prove(f"x: {low}..-1, y: -1..-1", "x%y", "x%y", error="overflow division")
 
     # Truncation toward zero keeps the dividend's sign on the remainder.
     for expr, claim in (("(x*11+y)/11", "x"), ("(y+11*x)%11", "y"),
@@ -3025,6 +3067,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_diagnostics()
     check_intent()
     check_exact_equations()
+    check_multiples()
     check_i64()
     check_division_forms()
     check_order()

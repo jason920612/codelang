@@ -154,7 +154,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "recordChoice", "reuseProof",
                        "verify", "reducedFormula")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
-TERM_PROCEDURES = ("interval", "copyVal", "sameValue", "sameTermOperand", "arithmeticTerm", "unpackDigit")
+TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
 ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
@@ -185,6 +185,47 @@ def cell(table, index=0):
 
 def call(name, *args):
     return ["call", name, *args]
+
+
+VALUE_PAIRS = {
+    "hasBound": [(at("termB", "i"), "b")],
+    "knownOrder": [("a", "b"), ("from", "x"), ("from", "y"), ("dest", "goal")],
+    "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
+    "strictlyLess": [("a", at("termValue", "i")), ("b", at("termA", "i"))],
+    "sameTermOperand": [("a", "b")],
+    "add": [("a", "b")],
+    "multiply": [("a", "b")],
+    "quotientPair": [(at("formB", "left"), "b"), (at("formB", "right"), "a")],
+    "unpackDigit": [("b", "y"), ("a", "y")],
+    "rejoinParts": [("a", at("formA", "other")), (at("formA", "pair"), at("formA", "other")),
+                    (at("formB", "pair"), at("formB", "other"))],
+    "symbolic": [("x", "y")],
+    "distinctIndices": [("a", "x"), ("b", "y"), ("a", "y"), ("b", "x")],
+    "matchCell": [("x", "y")],
+}
+
+
+def value_comparison(a, b):
+    return call("equalValue", at("identity", a), at("identity", b),
+                at("lo", a), at("hi", a), at("lo", b), at("hi", b))
+
+
+def check_value_arguments(procedures):
+    """Bind both identities and all four bounds to the intended rows at each use."""
+    from prove_runtime import require
+
+    def comparisons(node):
+        if isinstance(node, list):
+            if node[:2] == ["call", "equalValue"]:
+                yield node
+            for child in node:
+                yield from comparisons(child)
+
+    callers = {p["proc"]: p["body"] for p in procedures if "equalValue" in p["uses"]}
+    require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
+    for name, pairs in VALUE_PAIRS.items():
+        require(list(comparisons(callers[name])) == [value_comparison(a, b) for a, b in pairs],
+                f"{name}: incorrect symbolic value arguments")
 
 
 def check_frame_access(procedures):
@@ -547,6 +588,35 @@ def check_contract_import(procedures):
         stop(["||", ["==", "prior", 0], ["==", call("knownOrder", "other", "actual", 1), 0]]),
         ["var", "targetRow", at("identity", "actual")], covers(opposed, 0)], "incomplete uniqueness proof")
 
+    # The candidate ratio alone cannot certify a match. Check the complete
+    # evidence path, including the two distinct slices and the final failure.
+    def coefficients(row):
+        return ["slice", "delta", ["*", row, 16], 16]
+
+    def slope(row):
+        return at("delta", ["+", ["*", row, 16], "j"])
+
+    sources = [at("origin", "i"), at("origin", "diff")]
+    multiple = call("zeroMultiple", "scale", *sources, coefficients("i"), coefficients("diff"))
+    attempt = [
+        ["set", at("steps"), ["+", at("steps"), 17]],
+        ["if", [">", at("steps"), 1000000], [["do", call("error", ["text", "proof-budget"])]], []],
+        ["var", "scale", call("ratioStep", 0, *sources)], ["var", "j", 0],
+        ["while", ["&&", ["<", "j", 16], ["!", "scale"]], [
+            ["set", "scale", call("ratioStep", 0, slope("i"), slope("diff"))],
+            ["set", "j", ["+", "j", 1]]]],
+        stop(["&&", ["&&", "scale", call("fitsCoefficient", "scale")], multiple])]
+    scan = [["var", "i", 1], ["while", ["<=", "i", at("facts")], [
+        ["if", call("equationFact", at("choiceKind", "i"), at("direction", "i")), attempt, []],
+        ["set", "i", ["+", "i", 1]]]]]
+    failure = call("issue", "at", ["text", "intent-uniqueness-unproved"], at("intentName", "s"))
+    require(unique[6][2][8:] == [
+        stop(["||", at("opaque", "other"), at("opaque", "actual")], failure),
+        ["var", "diff", call("add", "other", "actual", -1, "at")],
+        stop(["||", call("inRange", "diff", 0, 0), [">", at("lo", "diff"), at("hi", "diff")]]),
+        ["if", ["!", at("opaque", "diff")], scan, []], ["do", failure]],
+        "proveUnique: incorrect multiple evidence")
+
     def either(name):
         return ["==", at("formKind", at("identity", name)), label]
 
@@ -718,12 +788,9 @@ def check_term_evidence(procedures):
         ["do", call("copyRange", *fields("lo", "hi", "origin"))],
         ["do", call("copyTerms", terms("b"), terms("a"))], ["return", "b"]],
         "copyVal: mixed symbolic rows")
-    require(bodies["sameValue"] == [
-        ["return", call("equalValue", at("identity", "a"), at("identity", "b"), *bounds("a"), *bounds("b"))]],
-        "sameValue: incorrect identity or bounds")
     a, b = at("opaque", "a"), at("opaque", "b")
     require(bodies["sameTermOperand"] == [
-        stop(call("sameValue", "a", "b"), 1),
+        stop(value_comparison("a", "b"), 1),
         stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameIndex", 0, a, b, 0, 0, terms("a"), terms("b"))],
@@ -1125,6 +1192,7 @@ def audit_compiler(clc):
         check_frame_access(procedures)
         check_contract_import(procedures)
         check_trace_storage(procedures)
+        check_value_arguments(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)
         check_entry_witness(procedures)
@@ -1132,7 +1200,7 @@ def audit_compiler(clc):
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage, "
-          "arithmetic terms, dependency lists, entry witnesses and equation projections.")
+          "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses and equation projections.")
 
 
 def tree(node):

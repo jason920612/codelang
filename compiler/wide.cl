@@ -4,12 +4,12 @@
 buffer activeWidth[1];
 // Accept a range bound only for the exact operand pair used to prove it.
 // side=1 seeks a <= limit op b, side=-1 seeks a >= limit op b.
-unverified proc hasBound(a,b,opName,limit,side) uses [termCount,termOp,termA,termB,termValue,lo,hi,sameValue,knownOrder] {
+unverified proc hasBound(a,b,opName,limit,side) uses [termCount,termOp,termA,termB,termValue,lo,hi,equalValue,identity,knownOrder] {
     [termCount] var i = termCount[0];
     [i] while (i) {
         [i] i = i-1;
         [termA,i] var t = termA[i];
-        [termOp,i,opName,lo,t,limit,hi,sameValue,termB,b] if (termOp[i]==opName && lo[t]==limit && hi[t]==limit && sameValue(termB[i],b)) {
+        [termOp,i,opName,lo,t,limit,hi,equalValue,identity,termB,b] if (termOp[i]==opName && lo[t]==limit && hi[t]==limit && equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b])) {
             [knownOrder,a,termValue,i] var cmp = knownOrder(a,termValue[i],0);
             [cmp,side] if (cmp==0 || cmp==-side || cmp==-2*side) { [] return 1; }
         }
@@ -49,9 +49,6 @@ buffer orderCount[3];
 buffer orderDir[97];
 buffer orderLeft[97];
 buffer orderRight[97];
-unverified proc sameValue(a,b) uses [equalValue,identity,lo,hi] {
-    [equalValue,identity,a,b,lo,hi] return equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]);
-}
 
 // Search only the active order premises on this path. The root has sign
 // zero. A traversed premise has both endpoints reached, so it can never
@@ -61,8 +58,8 @@ buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
 buffer orderForward[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderBound,followRange,enqueue,sameValue,hi,lo,orderCount,orderQueue,orderSide,orderSeen,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
-    [sameValue,a,b] if (sameValue(a,b)) { [] return 0; }
+unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+    [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 0; }
     [equalityOnly] if (!equalityOnly) {
         [hi,a,lo,b] if (hi[a]<lo[b]) { [] return -1; }
         [lo,a,hi,b] if (lo[a]>hi[b]) { [] return 1; }
@@ -101,9 +98,9 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
                     [orderRight,j] var y = orderRight[j];
                     [orderDir,j] var side = orderDir[j];
                     [] var dest = 0;
-                    [sameValue,from,x] if (sameValue(from,x)) { [y] dest = y; }
+                    [equalValue,identity,lo,hi,from,x] if (equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x])) { [y] dest = y; }
                     else {
-                        [sameValue,from,y] if (sameValue(from,y)) { [x] dest = x; [side] side = -side; }
+                        [equalValue,identity,lo,hi,from,y] if (equalValue(identity[from],identity[y],lo[from],hi[from],lo[y],hi[y])) { [x] dest = x; [side] side = -side; }
                     }
                     [dest] if (dest) {
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
@@ -115,7 +112,7 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
                                 [meetOrder,orderForward,j,side] var across = meetOrder(orderForward[j],side);
                                 [across] if (across!=3) { [across] return across; }
                             }
-                            [sameValue,dest,goal] if (sameValue(dest,goal)) {
+                            [equalValue,identity,lo,hi,dest,goal] if (equalValue(identity[dest],identity[goal],lo[dest],hi[dest],lo[goal],hi[goal])) {
                                 [reverse,joined] var answer = reverse ? -joined : joined;
                                 [answer] if (answer>=-1 && answer<=1) { [answer] return answer; }
                                 // Keep looking for a stronger fact. Opposite
@@ -160,7 +157,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,sameValue,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,lo,hi,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -184,8 +181,12 @@ unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,e
             [formA,rightForm] var u = formA[rightForm];
             [formB,rightForm] var v = formB[rightForm];
             [byte,operation] var headCode = byte(operation,0);
-            [sharedOperand,headCode,sameValue,p,q,u,v] var match =
-                sharedOperand(headCode,sameValue(p,u),sameValue(q,v),sameValue(p,v),sameValue(q,u));
+            [sharedOperand,headCode,equalValue,identity,lo,hi,p,q,u,v] var match =
+                sharedOperand(headCode,
+                    equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
+                    equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
+                    equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
+                    equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
             [match,orderCount] if (!match && orderCount[0]) {
                 [sharedOperand,headCode,knownOrder,p,q,u,v] match =
                     sharedOperand(headCode,knownOrder(p,u,0)==0,knownOrder(q,v,0)==0,knownOrder(p,v,0)==0,knownOrder(q,u,0)==0);
@@ -260,7 +261,7 @@ unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,steps,e
     } else { [corner] corner[0] = 0; }
     [relation,k,direction,j] return relation(k,direction[j]);
 }
-unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,termValue,termOp,sameValue,termA,termB,lo] {
+unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,termValue,termOp,equalValue,identity,lo,termA,termB] {
     [opaque,a,b] if (opaque[a] || opaque[b]) {
         [knownOrder,a,b] if (knownOrder(a,b,0)==-1) { [] return 1; }
         // For a loop rank, (previous - positive) is decreasing even when
@@ -268,7 +269,7 @@ unverified proc strictlyLess(a,b,at) uses [opaque,knownOrder,hi,add,termCount,te
         [termCount] var i = termCount[0];
         [i] while (i) {
             [i] i = i-1;
-            [sameValue,a,termValue,i,b,termA] if (sameValue(a,termValue[i]) && sameValue(b,termA[i])) {
+            [equalValue,identity,lo,hi,a,termValue,i,b,termA] if (equalValue(identity[a],identity[termValue[i]],lo[a],hi[a],lo[termValue[i]],hi[termValue[i]]) && equalValue(identity[b],identity[termA[i]],lo[b],hi[b],lo[termA[i]],hi[termA[i]])) {
                 [termOp,i,lo,termB] if (termOp[i]=="-" && lo[termB[i]]>0) { [] return 1; }
                 [termOp,i,hi,termB] if (termOp[i]=="+" && hi[termB[i]]<0) { [] return 1; }
             }
@@ -290,11 +291,11 @@ buffer termA[64];
 buffer termB[64];
 buffer termValue[64];
 
-// Keep sameValue independent of the order search. It is also the
+// Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [sameValue,hi,lo,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
-    [sameValue,a,b] if (sameValue(a,b)) { [] return 1; }
+unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
+    [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
     [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
     [opaque,a,b] var linear = !opaque[a] && !opaque[b];
     // When every coefficient agrees the difference is constant.

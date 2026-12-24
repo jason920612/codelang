@@ -124,17 +124,17 @@ unverified proc shiftIndex(j,x,at) uses [viewStart,arithmeticTerm,add] {
 buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
-unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRight,sameIndex,sameValue,opaque,origin,delta] {
+unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRight,sameIndex,equalValue,identity,lo,hi,opaque,origin,delta] {
     [disjointCount] var j = disjointCount[0];
     [j] while (j) {
         [j] j = j-1;
         [disjointLeft,j] var x = disjointLeft[j];
         [disjointRight,j] var y = disjointRight[j];
-        [sameIndex,sameValue,a,b,x,y,opaque,origin,delta] if (
-            (sameIndex(sameValue(a,x),opaque[a],opaque[x],origin[a],origin[x],delta[a*16,16],delta[x*16,16]) &&
-             sameIndex(sameValue(b,y),opaque[b],opaque[y],origin[b],origin[y],delta[b*16,16],delta[y*16,16])) ||
-            (sameIndex(sameValue(a,y),opaque[a],opaque[y],origin[a],origin[y],delta[a*16,16],delta[y*16,16]) &&
-             sameIndex(sameValue(b,x),opaque[b],opaque[x],origin[b],origin[x],delta[b*16,16],delta[x*16,16]))) {
+        [sameIndex,equalValue,identity,lo,hi,a,b,x,y,opaque,origin,delta] if (
+            (sameIndex(equalValue(identity[a],identity[x],lo[a],hi[a],lo[x],hi[x]),opaque[a],opaque[x],origin[a],origin[x],delta[a*16,16],delta[x*16,16]) &&
+             sameIndex(equalValue(identity[b],identity[y],lo[b],hi[b],lo[y],hi[y]),opaque[b],opaque[y],origin[b],origin[y],delta[b*16,16],delta[y*16,16])) ||
+            (sameIndex(equalValue(identity[a],identity[y],lo[a],hi[a],lo[y],hi[y]),opaque[a],opaque[y],origin[a],origin[y],delta[a*16,16],delta[y*16,16]) &&
+             sameIndex(equalValue(identity[b],identity[x],lo[b],hi[b],lo[x],hi[x]),opaque[b],opaque[x],origin[b],origin[x],delta[b*16,16],delta[x*16,16]))) {
             [] return 1;
         }
     }
@@ -142,7 +142,7 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 }
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,clone,sameValue] {
+unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,clone,equalValue] {
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
     [side] if (side>=-1 && side<=1) { [side] return side==0; }
@@ -163,7 +163,7 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
         [checked,refine,clone,a,at] var x = checked(refine(clone(a),at),at);
         [checked,refine,clone,b,at] var y = checked(refine(clone(b),at),at);
         [hi,x,lo,y] if (hi[x]<lo[y] || hi[y]<lo[x]) { [] match = 0; }
-        else { [sameValue,x,y] if (sameValue(x,y)) { [] match = 1; } }
+        else { [equalValue,identity,lo,hi,x,y] if (equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y])) { [] match = 1; } }
     }
     // As with a call's region proof, an intermediate name can separate
     // two cells even when neither endpoint alone is tightly bounded.

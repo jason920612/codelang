@@ -370,7 +370,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import check_edge_index, check_frame_access, check_trace_storage
+    from audit_native import check_edge_index, check_frame_access, check_trace_storage, check_value_arguments
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -381,9 +381,16 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("has", "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 2)])",
          "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 1)])",
          check_edge_index, "incorrect dependency window"),
+        ("add", "equalValue(identity[a], identity[b], lo[a], hi[a], lo[b], hi[b])",
+         "equalValue(identity[a], identity[a], lo[a], hi[a], lo[b], hi[b])",
+         check_value_arguments, "incorrect symbolic value arguments"),
     ]:
-        assert compiler.count(old) == 1
-        source.write_text(compiler.replace(old, new), encoding="utf-8")
+        # The same value comparison appears in several procedures.
+        start = compiler.index(f"unverified proc {owner}(")
+        end = compiler.index("\n}", start)
+        assert compiler.count(old, start, end) == 1, owner
+        changed = compiler[:start] + compiler[start:end].replace(old, new) + compiler[end:]
+        source.write_text(changed, encoding="utf-8")
         emitted, log = execute(CLC, "emit-c", source, "main", "--incremental", cache)
         assert "emitted=1 " in log and "emit " + owner in log, log
         altered = {}

@@ -71,7 +71,7 @@ def partition(code, dispatch=None):
     if dispatch is not None:
         audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
-                   *audit_native.TERM_PROCEDURES, *audit_native.EDGE_PROCEDURES,
+                   *audit_native.TERM_PROCEDURES, *audit_native.VALUE_PAIRS, *audit_native.EDGE_PROCEDURES,
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES)
         # Several checks share the same entry and frame procedures.
         for procedure in dict.fromkeys(audited):

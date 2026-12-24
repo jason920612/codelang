@@ -92,8 +92,8 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
     }
     [refineOrder,v] return refineOrder(v);
 }
-unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,sameValue,constVal,sumEnd,interval,lo,hi,opaque,origin,delta,refine] {
-    [k,sameValue,a,b] if (k<0 && sameValue(a,b)) { [constVal] return constVal(0); }
+unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,constVal,sumEnd,interval,opaque,origin,delta,refine] {
+    [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [constVal] return constVal(0); }
     [opaque,a,lo,b,hi] if (opaque[a] && lo[b]==0 && hi[b]==0) { [a] return a; }
     [k,opaque,b,lo,a,hi] if (k>0 && opaque[b] && lo[a]==0 && hi[a]==0) { [b] return b; }
     [sumEnd,a,b,k,at] var left = sumEnd(a,b,k,-1,at);
@@ -116,12 +116,12 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
 unverified proc hull(a,b,c,d) uses [interval,min,max] {
     [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)));
 }
-unverified proc multiply(a,b,at) uses [lo,hi,opaque,hull,productEnd,productFloor,sameValue,origin,scaleLimit,abs,delta,refine] {
+unverified proc multiply(a,b,at) uses [lo,hi,opaque,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
     [hull,productEnd,lo,hi,a,b,at] var v = hull(productEnd(a,b,lo[a],lo[b],at),productEnd(a,b,lo[a],hi[b],at),productEnd(a,b,hi[a],lo[b],at),productEnd(a,b,hi[a],hi[b],at));
-    [lo,v,productFloor,sameValue,a,b] lo[v] = productFloor(lo[v],sameValue(a,b));
+    [lo,v,productFloor,equalValue,identity,hi,a,b] lo[v] = productFloor(lo[v],equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]));
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);
     [cap] if (cap<0) { [v] return v; }
@@ -520,18 +520,18 @@ buffer formB[32768];
 // For (x / y) * y, return the operation containing the matching pair.
 // Either order of multiplication is legal. The divisor must be the
 // very same symbolic value, not merely one with similar bounds.
-unverified proc quotientPair(a,b) uses [formRow,formKind,sameValue,formB] {
+unverified proc quotientPair(a,b) uses [formRow,formKind,equalValue,identity,lo,hi,formB] {
     [formRow,a] var left = formRow[a];
-    [formKind,left,sameValue,formB,b] if (formKind[left]=="/" && sameValue(formB[left],b)) { [left] return left; }
+    [formKind,left,equalValue,identity,lo,hi,formB,b] if (formKind[left]=="/" && equalValue(identity[formB[left]],identity[b],lo[formB[left]],hi[formB[left]],lo[b],hi[b])) { [left] return left; }
     [formRow,b] var right = formRow[b];
-    [formKind,right,sameValue,formB,a] if (formKind[right]=="/" && sameValue(formB[right],a)) { [right] return right; }
+    [formKind,right,equalValue,identity,lo,hi,formB,a] if (formKind[right]=="/" && equalValue(identity[formB[right]],identity[a],lo[formB[right]],hi[formB[right]],lo[a],hi[a])) { [right] return right; }
     [] return 0;
 }
 
 // Recover a factor or a residual from a checked product with an optional
 // signed offset. Do not infer a match from the expression's spelling:
 // a variable may have been assigned a different value since the product.
-unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,sameValue,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision] {
+unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,equalValue,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision] {
     [formRow,x] var root = formRow[x];
     [formKind,root] var k = formKind[root];
     [k] if (k!="*" && k!="+" && k!="-") { [] return 0; }
@@ -551,7 +551,7 @@ unverified proc unpackDigit(x,y,modulo,at) uses [formRow,formKind,formA,formB,sa
         [formKind,pair] if (formKind[pair]=="*") {
             [formA,pair] var a = formA[pair];
             [formB,pair] var b = formB[pair];
-            [sameValue,b,y,a] var otherFactor = sameValue(b,y) ? a : sameValue(a,y) ? b : 0;
+            [equalValue,identity,lo,hi,b,y,a] var otherFactor = equalValue(identity[b],identity[y],lo[b],hi[b],lo[y],hi[y]) ? a : equalValue(identity[a],identity[y],lo[a],hi[a],lo[y],hi[y]) ? b : 0;
             [otherFactor] if (otherFactor) {
                 [min,remainderBound,lo,y,hi] var limit = min(remainderBound(lo[y]),remainderBound(hi[y]));
                 [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
@@ -603,18 +603,18 @@ unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,
 
 // Subtraction recovers the complementary part. Reconstruct the dividend
 // by addition only if both parts use the same dividend and divisor.
-unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameValue,refine,clone,multipleRange] {
+unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,equalValue,identity,lo,hi,refine,clone,multipleRange] {
     [formRow,a] var pair = formRow[a];
     [formRow,b] var other = formRow[b];
     [k] if (k=="-") {
-        [formKind,other,sameValue,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && sameValue(a,formA[other])) {
+        [formKind,other,equalValue,identity,lo,hi,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && equalValue(identity[a],identity[formA[other]],lo[a],hi[a],lo[formA[other]],hi[formA[other]])) {
             [multipleRange,other,a,b,at] return multipleRange(other,a,b,at);
         }
         [] return 0;
     }
     [formKind,pair] if (formKind[pair]=="%") { [other] pair = other; [formRow,a] other = formRow[a]; }
-    [formKind,pair,other,sameValue,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
-            sameValue(formA[pair],formA[other]) && sameValue(formB[pair],formB[other])) {
+    [formKind,pair,other,equalValue,identity,lo,hi,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
+            equalValue(identity[formA[pair]],identity[formA[other]],lo[formA[pair]],hi[formA[pair]],lo[formA[other]],hi[formA[other]]) && equalValue(identity[formB[pair]],identity[formB[other]],lo[formB[pair]],hi[formB[pair]],lo[formB[other]],hi[formB[other]])) {
         [refine,clone,formA,pair,at] return refine(clone(formA[pair]),at);
     }
     [] return 0;
@@ -644,7 +644,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [mode] if (mode==1) { [y] return y; }
     [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
 }
-unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,quotientPair,multipleRange,rejoinParts,sameValue,hi,savedValue,arithmeticTerm,readCell,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,lo,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [steps] steps[0] = steps[0]+1;
     [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -692,7 +692,7 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame);
     [k] if (k=="+" || k=="-") {
-        [k,sameValue,x,y,lo,hi] if (k=="+" || (!sameValue(x,y) && (lo[y]!=0 || hi[y]!=0))) {
+        [k,equalValue,identity,lo,hi,x,y] if (k=="+" || (!equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]) && (lo[y]!=0 || hi[y]!=0))) {
             [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at);
             [joined] if (joined) { [checked,joined,at] return checked(joined,at); }
         }
@@ -706,32 +706,11 @@ unverified proc symbolic(e,frame) uses [collectChoices,choiceTarget,containsRow,
     [k] if (k=="/" || k=="%") { [checked,arithmeticTerm,divide,e,x,y,k,at] return checked(arithmeticTerm(divide(e,x,y),k,x,y),at); }
     [constVal,compareReads,x,y,k,at,e] return constVal(compareReads(x,y,k,at,e));
 }
-// A zero equality can fix an entire affine expression to zero even if
-// all its coefficients are scaled. Compare ratios without multiplying.
-unverified proc zeroMultiple(v) uses [affineFact,choiceKind,opaque,facts,direction,origin,delta,steps,error,ratioStep,fitsCoefficient] {
-    [opaque,v] if (opaque[v]) { [] return 0; }
-    [] var i = 1;
-    [i,facts] while (i<=facts[0]) {
-        [affineFact,choiceKind,i,direction] if (affineFact(choiceKind[i]) && !direction[i]) {
-            [steps] steps[0] = steps[0]+1;
-            [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
-            [ratioStep,origin,i,v] var ratioK = ratioStep(0,origin[i],origin[v]);
-            [] var j = 0;
-            [j,fitsCoefficient,ratioK] while (j<16 && fitsCoefficient(ratioK)) {
-                [ratioStep,ratioK,delta,i,j,v] ratioK = ratioStep(ratioK,delta[i*16+j],delta[v*16+j]);
-                [j] j = j+1;
-            }
-            [ratioK,fitsCoefficient] if (ratioK && fitsCoefficient(ratioK)) { [] return 1; }
-        }
-        [i] i = i+1;
-    }
-    [] return 0;
-}
 // The implementation has produced a legal result on this path. Substitute
 // an independent arbitrary result, keeping the very same inputs and path
 // facts. Every path satisfying the postcondition must force equality.
 // A definition independent of result or a singleton range already does.
-unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,arbitrary,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
+unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,opposingBound,formA,readCount,resolveRead,readSlot,identity,snapshotCell,readOwner,readIndex,readHead,opaque,knownOrder,zeroMultiple,equationFact,choiceKind,direction,facts,steps,error,ratioStep,origin,delta,fitsCoefficient,hi,multiResult,outLo,outHi,solution,retSlot,arity,nodeCount,arbitrary,env,lo,symbolic,post,loc,add,inRange,issue,intentName] {
     [multiResult,s,outLo,outHi,solution,f] if (multiResult[s] || outLo[s]==outHi[s] || solution[f]) { [] return 0; }
     [retSlot,arity,f,nodeCount] var idx = retSlot(arity[f],nodeCount[f]);
     [arbitrary,outLo,s,outHi] var other = arbitrary(outLo[s],outHi[s]);
@@ -775,7 +754,30 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
         }
         [add,other,actual,at] var diff = add(other,actual,-1,at);
         // A contradictory combination of signs has no candidate value.
-        [inRange,diff,lo,hi,zeroMultiple] if (!inRange(diff,0,0) && lo[diff]<=hi[diff] && !zeroMultiple(diff)) { [issue,at,intentName,s] issue(at,"intent-uniqueness-unproved",intentName[s]); }
+        [inRange,diff,lo,hi] if (inRange(diff,0,0) || lo[diff]>hi[diff]) { [] return 0; }
+        // A ratio inferred from one term is only a proposal. A single
+        // checked call must cover the constant and all sixteen axes.
+        [opaque,diff] if (!opaque[diff]) {
+            [] var i = 1;
+            [i,facts] while (i<=facts[0]) {
+                [equationFact,choiceKind,direction,i] if (equationFact(choiceKind[i],direction[i])) {
+                    [steps] steps[0] = steps[0]+17;
+                    [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
+                    [ratioStep,origin,i,diff] var scale = ratioStep(0,origin[i],origin[diff]);
+                    [] var j = 0;
+                    [j,scale] while (j<16 && !scale) {
+                        [ratioStep,delta,i,j,diff] scale = ratioStep(0,delta[i*16+j],delta[diff*16+j]);
+                        [j] j = j+1;
+                    }
+                    [scale,fitsCoefficient,zeroMultiple,origin,i,diff,delta] if (scale && fitsCoefficient(scale) &&
+                        zeroMultiple(scale,origin[i],origin[diff],delta[i*16,16],delta[diff*16,16])) {
+                        [] return 0;
+                    }
+                }
+                [i] i = i+1;
+            }
+        }
+        [issue,at,intentName,s] issue(at,"intent-uniqueness-unproved",intentName[s]);
     }
     [] return 0;
 }
