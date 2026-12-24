@@ -6,10 +6,10 @@ buffer hi[32768];
 buffer origin[32768];
 buffer opaque[32768];
 buffer delta[524288];
-buffer replay[1];
-buffer choiceNode[33];
-buffer choiceStart[33];
-buffer choiceEnd[33];
+// Row 0 is reserved. The other rows store expression, first and last.
+buffer choiceInfo[99];
+// Nonzero only during evaluation of an imported contract.
+buffer activeCall[1];
 buffer choiceKind[33];
 // Scratch is private to a non-recursive scan. Each path owns up to 32
 // extended choices. Two-way choices need no table space.
@@ -17,11 +17,12 @@ buffer pendingArms[8];
 buffer choiceGroups[1];
 buffer choiceRows[256];
 buffer top[1];
-buffer facts[1];
+// Live fact count, required replay length, rightmost unfinished slot.
+buffer facts[3];
 buffer direction[33];
 buffer steps[1];
-// The opening balance is shared by optional search and cache accounting.
-// A verified call imports contracts only and never starts a nested proof.
+// The opening balance is used only to compute the cost of a cached proof.
+// Optional reasoning must be independent of work spent on previous paths.
 buffer proofStart[1];
 buffer env[32768];
 buffer nextFrame[1];
@@ -190,36 +191,6 @@ unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
     [activeWidth,inRange,v] if (!activeWidth[0] && !inRange(v,-2147483648,2147483647)) { [issue,at] issue(at,"overflow","cannot prove i32 intermediate"); }
     [v] return v;
 }
-// A path choice belongs to one comparison with one feasible sign range.
-// Refuse any change in the prefix instead of applying it to a later test.
-unverified proc recordChoice(j,e,first,last,form) uses [choiceRange,startChoice,replay,sameChoice,choiceNode,choiceKind,choiceStart,choiceEnd,direction,issue,loc] {
-    [choiceRange,form,first,last] if (!choiceRange(form,first,last)) {
-        [issue,loc,e] issue(loc[e],"proof-required","invalid choice range");
-    }
-    [j,replay] if (j<=replay[0]) {
-        [sameChoice,choiceNode,j,e,choiceKind,form,choiceStart,first,choiceEnd,last] var matches =
-            sameChoice(choiceNode[j],e,choiceKind[j],form,choiceStart[j],first,choiceEnd[j],last);
-        [matches,direction,j,first,last] if (!matches || direction[j]<first || direction[j]>last) {
-            [issue,loc,e] issue(loc[e],"proof-required","inconsistent proof replay");
-        }
-    } else {
-        [startChoice,direction,choiceNode,choiceStart,choiceEnd,j,e,first,last] var started =
-            startChoice(direction,choiceNode,choiceStart,choiceEnd,j,e,first,last);
-        [started] if (!started) { [issue,loc,e] issue(loc[e],"proof-required","inconsistent sign range"); }
-        [choiceKind,j,form] choiceKind[j] = form;
-    }
-    [] return 0;
-}
-unverified proc advance() uses [facts,stepChoice,choiceKind,direction,choiceStart,choiceEnd] {
-    [facts] while (facts[0]) {
-        [facts] var j = facts[0];
-        [stepChoice,direction,j,choiceKind,choiceStart,choiceEnd] var more = stepChoice(direction,j,choiceKind[j],choiceStart[j],choiceEnd[j]);
-        [more] if (more) { [] return 1; }
-        [facts,j] facts[0] = j-1;
-    }
-    [] return 0;
-}
-
 unverified proc mentions(e,n) uses [op,slot,count,mentions,child] {
     [op,e] if (op[e]=="id") { [slot,e,n] return slot[e]==n; }
     [] var j = 0;
@@ -325,7 +296,7 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
 // verified child are unconditional premises. Keep the original order
 // even if signed endpoints cannot be subtracted. Shift only the affine
 // copy, so <= never becomes a strict edge between the original values.
-unverified proc importBounds(e,frame,resultSlot) uses [pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
+unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -372,8 +343,9 @@ unverified proc importBounds(e,frame,resultSlot) uses [pendingArms,choiceGroups,
     [bound] if (bound==-2 || bound==2) { [add,v,constVal,side,at] v = add(v,constVal(side),1,at); }
     [opaque,v] if (opaque[v]) { [] return 0; }
     [facts] var j = facts[0]+1;
-    [recordChoice,j,e,side] recordChoice(j,e,side,side,2);
-    [facts,copyVal,v,j] facts[0] = copyVal(v,j);
+    [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,side] recordChoice(
+        facts,choiceInfo[j*3,3],choiceKind[j,1],direction[j,1],choiceSite(activeCall[0],e),side,side,2);
+    [copyVal,v,j] copyVal(v,j);
 
     [] return 0;
 }
@@ -536,7 +508,7 @@ unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,
     [l,isolate,a,b,s,r] return l ? isolate(a,b,s,r) : 0;
 }
 // Calls consume a public contract. An exempt postcondition is never assumed.
-unverified proc symbolicCall(e,frame) uses [callEvidence,hi,proveLoans,viewStart,bindStart,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,arbitrary,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
+unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,viewStart,bindStart,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,arbitrary,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
     [target,e] var f = target[e];
     [spec,f] var s = spec[f];
     [nextFrame] var base = nextFrame[0];
@@ -554,6 +526,8 @@ unverified proc symbolicCall(e,frame) uses [callEvidence,hi,proveLoans,viewStart
         [j] j = j+1;
     }
     [proveLoans,e,s,base] proveLoans(e,s,base);
+    [activeCall] var priorSite = activeCall[0];
+    [activeCall,e] activeCall[0] = e;
     [activeWidth] var callerWidth = activeWidth[0];
     [activeWidth,wide,s] activeWidth[0] = wide[s];
     [pre,s,lo,symbolic,base] if (pre[s] && !lo[symbolic(pre[s],base)]) { [issue,loc,e,contract,f] issue(loc[e],"precondition",contract[f]); }
@@ -574,6 +548,7 @@ unverified proc symbolicCall(e,frame) uses [callEvidence,hi,proveLoans,viewStart
         }
     }
     [applyUpdate,e,s,base] applyUpdate(e,s,base);
+    [activeCall,priorSite] activeCall[0] = priorSite;
     [activeWidth,callerWidth] activeWidth[0] = callerWidth;
     [nextFrame,base] nextFrame[0] = base;
     [checked,out,loc,e] return checked(out,loc[e]);
@@ -954,26 +929,13 @@ unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,del
     [] return 1;
 }
 
-unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,replay,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,smallBox,opaque,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,constVal,low,hi,high,delta,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [paths,f] paths[f] = paths[f]+1;
     [paths,f] if (paths[f]>1024) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
-    [top] top[0] = 32;
-    [termCount] termCount[0] = 0;
-    [termCount] termCount[1] = 0;
-    [orderCount] orderCount[0] = 0;
-    [orderCount] orderCount[1] = 0;
-    [orderCount] orderCount[2] = 0;
-    [choiceGroups] choiceGroups[0] = 0;
-    [readCount] readCount[0] = 0;
-    [regionCount] regionCount[0] = 0;
-    [disjointCount] disjointCount[0] = 0;
+    [resetPath,top,termCount,orderCount,choiceGroups,readCount,regionCount,disjointCount,axes]
+        resetPath(top,termCount,orderCount,choiceGroups,readCount,regionCount,disjointCount,axes);
     [nextFrame] nextFrame[0] = 64;
     [corner] corner[0] = 1;
-    // Reconstruct each premise when execution reaches it. No facts from
-    // a later guard are in scope when checking entry or earlier steps.
-    [replay,facts] replay[0] = facts[0];
-    [facts] facts[0] = 0;
-    [axes] axes[0] = 0;
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var descriptor = 8192+s*8+j;
@@ -1054,7 +1016,7 @@ unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,
     [exempt,f,byDefinition] if (!exempt[f] && !byDefinition) { [proveUnique,f,s,out] proveUnique(f,s,out); }
     [] return 0;
 }
-unverified proc checkBox(f) uses [facts,replay,issue,fnLine,body,solution,post,op,child,slot,directPost,retSlot,arity,identical,nodeExpr,nodeCount,checkPath,spec,advance] {
+unverified proc checkBox(f) uses [facts,direction,choiceInfo,choiceKind,issue,fnLine,body,solution,post,op,child,slot,directPost,retSlot,arity,identical,nodeExpr,nodeCount,checkPath,spec,advance] {
     [] var byDefinition = 0;
     [solution,f] var eq = solution[f];
     [post,spec,f] var e = post[spec[f]];
@@ -1069,8 +1031,10 @@ unverified proc checkBox(f) uses [facts,replay,issue,fnLine,body,solution,post,o
     [] var more = 1;
     [more] while (more) {
         [checkPath,f,spec,byDefinition] checkPath(f,spec[f],byDefinition);
-        [facts,replay] if (facts[0]<replay[0]) { [issue,fnLine,f] issue(fnLine[f],"proof-required","incomplete proof replay"); }
-        [advance] more = advance();
+        [facts] if (facts[0]<facts[1]) { [issue,fnLine,f] issue(fnLine[f],"proof-required","incomplete proof replay"); }
+        [facts] var pivot = facts[2];
+        [advance,facts,direction,pivot,choiceInfo,choiceKind] more =
+            advance(facts,direction[pivot,1],choiceInfo[pivot*3,3],choiceKind[pivot]);
     }
     [] return 0;
 }

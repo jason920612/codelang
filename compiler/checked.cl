@@ -111,37 +111,73 @@ fn affineFact implements AffineFact {
     return [factKind] = factKind == 1 || factKind == 3 ? 0 : 1;
 }
 
-intent ChoiceRange(factKind: 0..3, first: -1..7, last: -1..7) -> 0..1 {
+// The same imported expression can be visited at distinct call sites.
+// Reserve zero for the caller's own body, and preserve both coordinates.
+intent ChoiceSite<i64>(caller: 0..65535, expressionId: 1..65535) -> 1..4294967295 {
     uses [];
-    ensures result == (first > last ? 0 : factKind == 3 ? (first == 0 && last >= 1 ? 1 : 0) :
-        last > 1 || factKind == 2 && first != last ? 0 : 1);
+    ensures result == caller * 65536 + expressionId &&
+        result / 65536 == caller && result % 65536 == expressionId;
 }
-proc choiceRange implements ChoiceRange {
-    [factKind] if (factKind == 3) { [first,last] return first == 0 && last > 0 ? 1 : 0; }
-    [first,last] if (first > last || last >= 2) { [] return 0; }
-    [factKind,first,last] return factKind != 2 || first == last ? 1 : 0;
+fn choiceSite implements ChoiceSite {
+    return [caller,expressionId] = caller * 65536 + expressionId;
 }
 
-intent SameChoice(savedNode: 1..65535, nextNode: 1..65535, savedKind: 0..3, nextKind: 0..3,
-                  savedLo: -1..7, nextLo: -1..7, savedHi: -1..7, nextHi: -1..7) -> 0..1 {
+// progress = [live length, replay prefix, rightmost nonterminal choice].
+// A fresh slot starts at the lower endpoint. Replaying a slot requires
+// the same expression, kind and bounds, and a direction still in range.
+intent RecordChoice<i64>(progress[3]: 0..32, saved[3]: -1..4294967295,
+                    kinds[1]: 0..3, digits[1]: -1..7,
+                    siteId: 1..4294967295, first: -1..7, last: -1..7, factKind: 0..3) -> 1..32 {
     uses [];
-    ensures result == (savedNode == nextNode && savedKind == nextKind &&
-        savedLo == nextLo && savedHi == nextHi ? 1 : 0);
+    requires progress[0] < 32 && progress[2] <= progress[0] &&
+        first <= last && (factKind == 3 ? first == 0 && last >= 1 :
+        last <= 1 && (factKind != 2 || first == last)) &&
+        (progress[0] >= progress[1] ||
+            (saved[0] == siteId && saved[1] == first && saved[2] == last &&
+             kinds[0] == factKind && first <= digits[0] && digits[0] <= last));
+    updates saved[0] = siteId;
+    updates saved[1] = first;
+    updates saved[2] = last;
+    updates kinds[0] = factKind;
+    updates digits[0] = progress[0] < progress[1] ? digits[0] : first;
+    updates progress[2] = (progress[0] < progress[1] ? digits[0] : first) < last ?
+        progress[0] + 1 : progress[2];
+    updates progress[0] = progress[0] + 1;
+    ensures result == progress[0] + 1;
 }
-proc sameChoice implements SameChoice {
-    [savedNode,nextNode] if (savedNode != nextNode) { [] return 0; }
-    [savedKind,nextKind] if (savedKind != nextKind) { [] return 0; }
-    [savedLo,nextLo,savedHi,nextHi] return savedLo != nextLo || savedHi != nextHi ? 0 : 1;
+proc recordChoice implements RecordChoice {
+    [progress] var pos = progress[0] + 1;
+    [progress,digits,first] var selected = progress[0] >= progress[1] ? first : digits[0];
+    [saved,siteId] saved[0] = siteId;
+    [saved,first] saved[1] = first;
+    [saved,last] saved[2] = last;
+    [kinds,factKind] kinds[0] = factKind;
+    [digits,selected] digits[0] = selected;
+    [progress,selected,last,pos] progress[2] = selected < last ? pos : progress[2];
+    [progress,pos] progress[0] = pos;
+    [pos] return pos;
 }
 
-// Advance one sign or argument. Sentinel 8 means no further choice here.
-intent NextDirection(factKind: 0..3, previous: -1..7, ceiling: -1..7) -> -1..8 {
+// The last unfinished choice determines the next replay prefix.
+// Empty prefix means every digit was at its final selection.
+intent Advance<i64>(progress[3]: 0..32, digitCell[1]: -1..7, saved[3]: -1..4294967295, factKind: 0..3) -> 0..1 {
     uses [];
-    requires previous <= ceiling;
-    ensures result == (factKind == 2 || previous == ceiling ? 8 : previous + 1);
+    requires progress[1] <= progress[0] && progress[2] <= progress[0] &&
+        (progress[2] == 0 || (factKind != 2 && saved[1] <= digitCell[0] &&
+         digitCell[0] < saved[2] && saved[2] <= 7));
+    updates digitCell[0] = progress[2] == 0 ? digitCell[0] : digitCell[0] + 1;
+    updates progress[0] = 0;
+    updates progress[1] = progress[2];
+    updates progress[2] = 0;
+    ensures result == (progress[2] == 0 ? 0 : 1);
 }
-fn nextDirection implements NextDirection {
-    return [factKind,previous,ceiling] = factKind != 2 && previous < ceiling ? previous + 1 : 8;
+proc advance implements Advance {
+    [progress] var pivot = progress[2];
+    [digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1;
+    [progress] progress[0] = 0;
+    [progress,pivot] progress[1] = pivot;
+    [progress] progress[2] = 0;
+    [pivot] return pivot > 0 ? 1 : 0;
 }
 
 // A writable loan must be named by the caller's own update contract.
@@ -171,25 +207,38 @@ fn classifyOffset implements ClassifyOffset {
         leftEnd == 0 && rightEnd == 0 ? 1 : -1;
 }
 
-// A path owns 32 choice slots, with zero reserved. Only the requested
-// slot may change. Fixed or exhausted slots stay at their previous value.
-intent StepChoice(choices[33]: -1..7, position: 1..32, factKind: 0..3, first: -1..7, ceiling: -1..7) -> 0..1 {
-    uses [NextDirection];
-    requires first <= choices[position] && choices[position] <= ceiling &&
-        (factKind != 2 || first == ceiling);
-    updates choices[position] = (factKind != 2 && choices[position] < ceiling ?
-        choices[position] + 1 : choices[position]);
-    ensures result == (factKind == 2 || choices[position] == ceiling ? 0 : 1);
+// Every path starts with empty scratch tables. Prefix replay lives
+// outside those tables and is consumed only as each choice reappears.
+intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[3]: 0..96,
+                 groups[1]: 0..32, reads[1]: 0..1024, regions[1]: 0..8191,
+                 separations[1]: 0..32, coordinates[1]: 0..16) -> 0..0 {
+    uses [];
+    updates rows[0] = 32;
+    updates terms[0] = 0;
+    updates terms[1] = 0;
+    updates orders[0] = 0;
+    updates orders[1] = 0;
+    updates orders[2] = 0;
+    updates groups[0] = 0;
+    updates reads[0] = 0;
+    updates regions[0] = 0;
+    updates separations[0] = 0;
+    updates coordinates[0] = 0;
+    ensures result == 0;
 }
-proc stepChoice implements StepChoice {
-    [choices,position] var previous: -1..7 = choices[position];
-    [nextDirection,factKind,previous,ceiling] var next: -1..8 = nextDirection(factKind,previous,ceiling);
-    [next] if (next == 8) {
-        [choices,position,previous] choices[position] = previous;
-        [] return 0;
-    }
-    [choices,position,next] choices[position] = next;
-    [] return 1;
+proc resetPath implements ResetPath {
+    [rows] rows[0] = 32;
+    [terms] terms[0] = 0;
+    [terms] terms[1] = 0;
+    [orders] orders[0] = 0;
+    [orders] orders[1] = 0;
+    [orders] orders[2] = 0;
+    [groups] groups[0] = 0;
+    [reads] reads[0] = 0;
+    [regions] regions[0] = 0;
+    [separations] separations[0] = 0;
+    [coordinates] coordinates[0] = 0;
+    [] return 0;
 }
 
 // Each 1024-cell region belongs to a single call frame or to the
@@ -206,32 +255,6 @@ proc viewAddress implements ViewAddress {
     [viewBase,subscript] var absolute: 0..525311 = viewBase + subscript;
     [absolute,viewBase,width] assert absolute >= viewBase && absolute < viewBase + width;
     [absolute] return absolute;
-}
-
-// A proof choice and its replay metadata must refer to the same slot.
-// An inconsistent interval leaves all four arrays unchanged.
-intent StartChoice(choices[33]: -1..7, nodes[33]: 0..65535, starts[33]: -1..7, ends[33]: -1..7,
-                   position: 1..32, expressionId: 1..65535, first: -1..7, last: -1..7) -> 0..1 {
-    uses [];
-    updates choices[position] = (first <= last ? first : choices[position]);
-    updates nodes[position] = (first <= last ? expressionId : nodes[position]);
-    updates starts[position] = (first <= last ? first : starts[position]);
-    updates ends[position] = (first <= last ? last : ends[position]);
-    ensures result == (first <= last ? 1 : 0);
-}
-proc startChoice implements StartChoice {
-    [first,last] if (last < first) {
-        [choices,position] choices[position] = choices[position];
-        [nodes,position] nodes[position] = nodes[position];
-        [starts,position] starts[position] = starts[position];
-        [ends,position] ends[position] = ends[position];
-        [] return 0;
-    }
-    [choices,position,first] choices[position] = first;
-    [nodes,position,expressionId] nodes[position] = expressionId;
-    [starts,position,first] starts[position] = first;
-    [ends,position,last] ends[position] = last;
-    [] return 1;
 }
 
 // The witness solver moves one coordinate by a signed amount. Its closed

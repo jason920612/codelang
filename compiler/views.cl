@@ -191,7 +191,7 @@ unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,re
 }
 // Read identities retain a direct link to the version at the original
 // read. A clone remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e) uses [choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+unverified proc compareReads(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
     [resolveRead,a,at] a = resolveRead(a,at);
     [resolveRead,b,at] b = resolveRead(b,at);
     [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
@@ -215,8 +215,8 @@ unverified proc compareReads(a,b,k,at,e) uses [choiceCount,groupRow,groupOffset,
                 [formA,current] var tag = formA[current];
                 [formB,current] var payload = formB[current];
                 [choiceCount,tag,payload] var amount = choiceCount(tag,payload);
-                [recordChoice,next,e,amount] recordChoice(next,e,0,amount-1,3);
-                [facts,next] facts[0] = next;
+                [recordChoice,facts,choiceInfo,next,choiceKind,direction,choiceSite,activeCall,e,amount] recordChoice(
+                    facts,choiceInfo[next*3,3],choiceKind[next,1],direction[next,1],choiceSite(activeCall[0],e),0,amount-1,3);
                 [amount,choiceRow,current,tag,payload,direction,next,groupRow,choiceRows,groupOffset] var picked =
                     amount==2 ? choiceRow(current,tag,payload,direction[next]) :
                     groupRow(choiceRows[groupOffset(tag),8],current,amount,direction[next]);

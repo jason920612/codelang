@@ -149,30 +149,38 @@ string(REPLACE "a > 9223372036854775807 / b ? 0" "a >= 9223372036854775807 / b ?
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "neg == 0 || d == 9" "neg == 0 || d == 8" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "savedNode != nextNode" "savedNode == nextNode" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
-string(REPLACE "factKind != 2 && previous" "factKind < 1 && previous" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[saved,siteId] saved[0] = siteId;"
+               "[saved,siteId] saved[0] = siteId % 65536;" broken "${original}")
+reject("${broken}" "update-value saved")
+string(REPLACE "digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1"
+               "digitCell[0] = pivot == 32 ? digitCell[0] : digitCell[0] + 1" broken "${original}")
+reject("${broken}" "update-value digitCell")
 string(REPLACE "stateCode != 1 ? 0 : 1" "stateCode == 1 ? 0 : 1" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "rightEnd < 0 ? 0" "rightEnd <= 0 ? 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "choices[position] = next;" "choices[33 - position] = next;" broken "${original}")
-reject("${broken}" "update-index")
-string(REPLACE "choices[position] = next;" "choices[position] = -next;" broken "${original}")
-reject("${broken}" "update-value")
-string(REPLACE "choices[position] = first;" "choices[position] = -first;" broken "${original}")
-reject("${broken}" "update-value")
-string(REPLACE "nodes[position] = expressionId;" "nodes[33 - position] = expressionId;" broken "${original}")
-reject("${broken}" "update-index")
-string(REPLACE "[ends,position,last] ends[position] = last;" "" broken "${original}")
-reject("${broken}" "update-required")
+string(REPLACE "[progress,pivot] progress[1] = pivot;"
+               "[progress,pivot] progress[0] = pivot;" broken "${original}")
+reject("${broken}" "update-index progress")
+string(REPLACE "[digits,selected] digits[0] = selected;"
+               "[digits,selected] digits[0] = -selected;" broken "${original}")
+reject("${broken}" "update-value digits")
+string(REPLACE "[kinds,factKind] kinds[0] = factKind;"
+               "[kinds,factKind] kinds[0] = 3 - factKind;" broken "${original}")
+reject("${broken}" "update-value kinds")
+string(REPLACE "[saved,siteId] saved[0] = siteId;"
+               "[saved,siteId] saved[1] = siteId;" broken "${original}")
+reject("${broken}" "update-index saved")
+string(REPLACE "[saved,last] saved[2] = last;"
+               "" broken "${original}")
+reject("${broken}" "update-required saved")
 string(REPLACE "statement*16+ordinal-15" "statement*16-ordinal" broken "${original}")
 reject("${broken}" "proof-required|postcondition")
 string(REPLACE "viewBase % 1024 + width > 1024" "viewBase % 1024 + width >= 1024" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "first <= choices[position] && choices[position] <= ceiling" "first <= choices[position]" broken "${original}")
-reject("${broken}" "precondition")
+string(REPLACE "digitCell[0] < saved[2] && saved[2] <= 7"
+               "digitCell[0] < saved[2] && saved[2] <= 8" broken "${original}")
+reject("${broken}" "update-value digitCell")
 string(REPLACE "offsets[position] = changed;" "offsets[15-position] = changed;" broken "${original}")
 reject("${broken}" "update-index")
 string(REPLACE "offsets[position] = minimum;" "offsets[position] = 0;" broken "${original}")
@@ -224,13 +232,65 @@ reject("${broken}" "postcondition.*ChoiceInput|proof-required.*ChoiceInput")
 string(REPLACE "[selected,left,right] = selected == 1 ? right : left;"
                "[selected,left,right] = selected == 1 ? left : right;" broken "${original}")
 reject("${broken}" "postcondition.*ChoiceRow|proof-required.*ChoiceRow")
+# Two calls use the same contract expression at different sites. Near
+# the step limit, 1.45 could replay the second branch at the first call
+# and accept a return value outside the declared range.
+set(guards "")
+foreach(j RANGE 0 6)
+  string(APPEND guards "[pads] var p${j} = pads[${j}] == 0 ? 0 : 0;")
+endforeach()
+string(REPEAT "[] assert 1==1;" 2482 early)
+string(REPEAT "[] assert 1==1;" 700 late)
+reject("intent Negative(t:-4..4) -> 0..1 { uses []; ensures result == (t<0 ? 1 : 0); }
+fn negative implements Negative { return [t] = t<0 ? 1 : 0; }
+intent Replay(y:2..4,z:2..4,x:0..3,pads[7]:0..1) -> 0..0 { uses [Negative]; ensures result == 0; }
+proc main implements Replay {
+    [y,z] if (y<z) { ${guards}${early} [] return 0; }
+    [y,z] if (y==z) {
+        [negative,x,y,z] if (negative((x*y)%z-1)==1) {
+            [negative,x] if (negative(x%3-1)!=1) { [] return 1; }
+            ${late}
+        }
+    }
+    [] return 0;
+}" "output-range main" --strict)
 # A selected input is not a sign. Keep slot, group, and live width in sync.
 string(REPLACE "factKind == 1 || factKind == 3"
                "factKind == 1 || factKind == 2" broken "${original}")
 reject("${broken}" "proof-required.*AffineFact")
-string(REPLACE "first == 0 && last > 0 ?"
-               "first == 0 && last > 1 ?" broken "${original}")
-reject("${broken}" "proof-required.*ChoiceRange")
+# Each replay must preserve its origin, selected digit and unfinished prefix.
+string(REPLACE "[caller,expressionId] = caller * 65536 + expressionId;"
+               "[caller,expressionId] = caller * 65535 + expressionId;" broken "${original}")
+reject("${broken}" "proof-required ChoiceSite")
+string(REPLACE "var selected = progress[0] >= progress[1] ? first : digits[0];"
+               "var selected = progress[0] > progress[1] ? first : digits[0];" broken "${original}")
+reject("${broken}" "update-value digits")
+string(REPLACE "[saved,first] saved[1] = first;"
+               "[saved,last] saved[1] = last;" broken "${original}")
+reject("${broken}" "update-value saved")
+string(REPLACE "progress[2] = selected < last ? pos : progress[2];"
+               "progress[2] = selected <= last ? pos : progress[2];" broken "${original}")
+reject("${broken}" "update-value progress")
+string(REPLACE "[progress,pivot] progress[1] = pivot;"
+               "[progress,pivot] progress[1] = pivot % 32;" broken "${original}")
+reject("${broken}" "update-value progress")
+string(REPLACE "[digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1;"
+               "[digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 0;" broken "${original}")
+reject("${broken}" "update-value digitCell")
+string(REPLACE "[progress] progress[2] = 0;"
+               "[progress] progress[2] = progress[2];" broken "${original}")
+reject("${broken}" "update-value progress")
+string(REPLACE "[pivot] return pivot > 0 ? 1 : 0;"
+               "[pivot] return pivot > 1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required Advance")
+string(REPLACE "[orders] orders[2] = 0;"
+               "[orders] orders[2] = 1;" broken "${original}")
+reject("${broken}" "update-value orders")
+string(REPLACE "[terms] terms[1] = 0;
+    [orders] orders[0]"
+               "[terms] terms[1] = terms[1];
+    [orders] orders[0]" broken "${original}")
+reject("${broken}" "update-value terms")
 string(REPLACE "[tag,payload] = tag <= 32 ? payload : 2;"
                "[tag,payload] = tag < 32 ? payload : 2;" broken "${original}")
 reject("${broken}" "proof-required.*ChoiceCount")
@@ -287,12 +347,12 @@ reject("${broken}" "update-value ids")
 string(REPLACE "[secondRows,b] secondRows[0] = b;"
                "[secondRows,a] secondRows[0] = a;" broken "${original}")
 reject("${broken}" "update-value secondRows")
-string(REPLACE "consumed - start > 981376"
-               "consumed - start > 981377" broken "${original}")
+string(REPLACE "[used,equality] = equality == 0 || used >= 65536"
+               "[used,equality] = equality == 0 || used > 65536" broken "${original}")
 reject("${broken}" "proof-required.*ProbeLimit")
-string(REPLACE "consumed - start > 981376"
-               "consumed > 981376" broken "${original}")
-reject("${broken}" "proof-required.*ProbeLimit")
+string(REPLACE "[used,equality] = equality == 0 || used >= 65536"
+               "[used,equality] = equality == 1 || used >= 65536" broken "${original}")
+reject("${broken}" "postcondition.*ProbeLimit")
 string(REPLACE "anchor == right ? left : 0;" "anchor == right ? left : right;" broken "${original}")
 reject("${broken}" "postcondition|proof-required.*ChoicePeer")
 string(REPLACE "accepted == 1 ? meter[0] + cost : meter[0];"

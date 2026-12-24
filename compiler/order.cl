@@ -361,19 +361,17 @@ proc storeTerm implements StoreTerm {
     [v] return v;
 }
 
-// Optional equality queries can traverse at most 96 edges per queued
-// vertex, 96 vertices and one root in each direction. Reserve that
-// headroom in this proof alone. Moving an unrelated function cannot
-// change which equalities we try. The global meter still charges each
-// visit, including when the cost is restored from a saved proof.
-intent ProbeLimit(used: 0..84192, start: 0..1000000, consumed: 0..1000000, equality: 0..1) -> 0..1 {
+// An optional equality query depends only on the current path. One
+// charge is at most two walks of 97 vertices over 96 edges, one unit
+// for the query and at most 32 premises. The global step meter still
+// rejects any actual traversal that would cross its hard limit.
+intent ProbeLimit(used: 0..84192, equality: 0..1) -> 0..1 {
     uses [];
-    ensures result == (used < 65536 && start <= consumed &&
-        consumed - start + 2*97*96 <= 1000000 && equality == 1 ? 1 : 0);
+    ensures result == (used < 65536 && equality == 1 ? 1 : 0) &&
+        (result == 0 || used + 2*97*96 + 1 + 32 <= 84192);
 }
 fn probeLimit implements ProbeLimit {
-    return [used,start,consumed,equality] = equality == 0 || used >= 65536 ||
-        consumed < start || consumed - start > 981376 ? 0 : 1;
+    return [used,equality] = equality == 0 || used >= 65536 ? 0 : 1;
 }
 intent ChargeProbe(used[1]: 0..84192, work: 0..18624,
                    premises: 0..32) -> 1..84192 {

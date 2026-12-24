@@ -151,8 +151,8 @@ def check_dispatch_tables(procedures):
 FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "stepFlow",
                     "loadFrame", "nextRoot", "invoke", "checkPath")
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
-                       "collectChoices", "symbolic", "proveUnique", "recordChoice", "reuseProof",
-                       "verify", "reducedFormula")
+                       "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath",
+                       "compareValues", "reuseProof", "verify", "reducedFormula")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
@@ -399,7 +399,7 @@ def check_step_meter(procedures):
     # The compiler enforces exact statement dependencies. The other four
     # readers have their individual accesses checked with the corresponding
     # entry, term, reuse and interpreter rules below.
-    other = {"verifyOne": 1, "reuseProof": 2, "sameTermOperand": 3, "runPure": 1}
+    other = {"verifyOne": 1, "reuseProof": 2, "sameTermOperand": 2, "runPure": 1}
     clients = {p["proc"]: p for p in procedures if {"steps", "proofStart"} & set(p["uses"])}
     require(clients.keys() == STEP_COSTS.keys() | other.keys(), "unexpected step meter client")
     for name, proc in clients.items():
@@ -730,13 +730,13 @@ def check_write_history(procedures):
         "readClause: incorrect write declaration")
 
     path = bodies["checkPath"]
-    init = path[18][2]
-    require(path[17] == ["var", "j", 0] and path[18][:2] == ["while", ["<", "j", at("arity", "f")]]
+    init = path[6][2]
+    require(path[5] == ["var", "j", 0] and path[6][:2] == ["while", ["<", "j", at("arity", "f")]]
             and len(init) == 3 and init[0] == ["var", "descriptor", ["+", ["+", 8192, start], "j"]]
             and init[1][:3] == ["if", at("extent", "descriptor"), [
                 action("beginWrites", cell("lastStore", "descriptor"), cell("remainingWrites", "j"),
                        at("updateCount", param)), ["set", at("env", "j"), "descriptor"]]]
-            and init[2] == advance("j") and path[27] == action("proveUpdate", "s"),
+            and init[2] == advance("j") and path[15] == action("proveUpdate", "s"),
             "checkPath: incorrect write initialization or exit")
 
     direct = bodies["checkStore"]
@@ -913,11 +913,61 @@ def check_frame_access(procedures):
     require(seen == expected, "unexpected memory address calculation")
 
 
+def choice_record(position, first, last, kind):
+    return ["do", call("recordChoice", "facts", ["slice", "choiceInfo", ["*", position, 3], 3],
+                       cell("choiceKind", position), cell("direction", position),
+                       call("choiceSite", at("activeCall"), "e"), first, last, kind)]
+
+
+def check_replay(bodies):
+    """Only a completed path can select a new prefix, including early returns."""
+    from prove_runtime import require
+    path = operations(bodies["checkPath"])
+    count = at("paths", "f")
+    require(path[:5] == [
+        ["set", count, ["+", count, 1]],
+        ["if", [">", count, 1024], [["do", call("issue", at("fnLine", "f"),
+            ["text", "budget"], ["text", "paths"])]], []],
+        ["do", call("resetPath", "top", "termCount", "orderCount", "choiceGroups",
+                    "readCount", "regionCount", "disjointCount", "axes")],
+        ["set", at("nextFrame"), 64], ["set", at("corner"), 1]], "checkPath: stale proof path state")
+    box = operations(bodies["checkBox"])
+    require(len(box) == 7 and box[4:] == [
+        ["var", "more", 1], ["while", "more", [
+            ["do", call("checkPath", "f", at("spec", "f"), "byDefinition")],
+            ["if", ["<", at("facts"), at("facts", 1)], [
+                ["do", call("issue", at("fnLine", "f"), ["text", "proof-required"],
+                            ["text", "incomplete proof replay"])]], []],
+            ["var", "pivot", at("facts", 2)],
+            ["set", "more", call("advance", "facts", cell("direction", "pivot"),
+                                  ["slice", "choiceInfo", ["*", "pivot", 3], 3], at("choiceKind", "pivot"))]]],
+        ["return", 0]], "checkBox: incorrect replay prefix")
+    signed = operations(bodies["compareValues"])
+    require(signed[15:18] == [
+        ["var", "j", ["+", at("facts"), 1]],
+        ["if", [">", "j", 32], [["do", call("issue", "at", ["text", "budget"],
+            ["text", "conditions"])]], []],
+        choice_record("j", "first", "last", ["!", "diff"])], "compareValues: wrong comparison choice")
+    # Check every access that can publish another choice or change its identity.
+    # A second write inside the same procedure leaves its effect list unchanged.
+    writers = {"compareValues", "compareReads", "importBounds"}
+    for owner, body in bodies.items():
+        calls = [s[2][1] for s in graph_statements(body) if s[1] == "do" and
+                 s[2][:2] == ["call", "recordChoice"]]
+        require(len(calls) == int(owner in writers), owner + ": unexpected choice registration")
+        stores = [s[2][1] for s in graph_statements(body)
+                  if s[1] == "set" and isinstance(s[2], list) and
+                  s[2][1] in ("facts", "choiceInfo", "choiceKind", "direction", "activeCall")]
+        require(stores == (["activeCall", "activeCall"] if owner == "symbolicCall" else []),
+                owner + ": unexpected replay state write")
+
+
 def check_contract_import(procedures):
     """Check the proof source, entry state and operands at the unverified call sites."""
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
+    check_replay(bodies)
 
     def strip(body):
         return [s[1:] for s in body]
@@ -961,19 +1011,21 @@ def check_contract_import(procedures):
             assign == ["set", at("env", dest), "v"], "incorrect symbolic scalar argument")
     trusted = ["var", "eq", call("callEvidence", at("exempt", "f"), at("solution", "f"))]
     pre = at("pre", "s")
-    require(len(body) == 17 and body[:2] == [["var", "f", at("target", "e")], ["var", "s", at("spec", "f")]] and
-            body[6:9] == [["do", call("proveLoans", "e", "s", "base")],
+    require(len(body) == 20 and body[:2] == [["var", "f", at("target", "e")], ["var", "s", at("spec", "f")]] and
+            body[6:11] == [["do", call("proveLoans", "e", "s", "base")],
+                          ["var", "priorSite", at("activeCall")], ["set", at("activeCall"), "e"],
                           ["var", "callerWidth", at("activeWidth", 0)],
                           ["set", at("activeWidth", 0), at("wide", "s")]] and
-            body[-8][:2] == ["if", ["&&", pre, ["!", at("lo", call("symbolic", pre, "base"))]]] and
-            strip(body[-8][2]) == [["do", call("issue", at("loc", "e"), ["text", "precondition"],
-                                                at("contract", "f"))]] and not body[-8][3] and
-            body[-7:-5] == [["var", "out", 0], trusted] and body[-5][:2] == ["if", [">", "eq", 0]] and
-            body[-4:] == [["do", call("applyUpdate", "e", "s", "base")],
+            body[11][:2] == ["if", ["&&", pre, ["!", at("lo", call("symbolic", pre, "base"))]]] and
+            strip(body[11][2]) == [["do", call("issue", at("loc", "e"), ["text", "precondition"],
+                                                at("contract", "f"))]] and not body[11][3] and
+            body[12:14] == [["var", "out", 0], trusted] and body[14][:2] == ["if", [">", "eq", 0]] and
+            body[15:] == [["do", call("applyUpdate", "e", "s", "base")],
+                          ["set", at("activeCall"), "priorSite"],
                           ["set", at("activeWidth", 0), "callerWidth"],
                           ["set", at("nextFrame", 0), "base"],
                           ["return", call("checked", "out", at("loc", "e"))]], "invalid evidence source")
-    direct, fallback = map(strip, body[-5][2:])
+    direct, fallback = map(strip, body[14][2:])
     require(direct == [["set", "out", call("symbolic", "eq", "base")],
                        ["do", call("narrow", ["slice", "lo", "out", 1], ["slice", "hi", "out", 1],
                                    at("outLo", "s"), at("outHi", "s"))]] and
@@ -1029,8 +1081,8 @@ def check_contract_import(procedures):
             strip(shift[2]) == [["set", "v", call("add", "v", call("constVal", "side"), 1, "at")]]
             and not shift[3] and bounds[20:] == [
                 skip_if(at("opaque", "v")), ["var", "j", ["+", at("facts", 0), 1]],
-                ["do", call("recordChoice", "j", "e", "side", "side", 2)],
-                ["set", at("facts", 0), call("copyVal", "v", "j")], ["return", 0]],
+                choice_record("j", "side", "side", 2),
+                ["do", call("copyVal", "v", "j")], ["return", 0]],
             "incorrect affine contract difference or inclusive shift")
 
     def stop(condition, result=0):
@@ -1146,9 +1198,6 @@ def check_contract_import(procedures):
         ["var", "amount", call("collectChoices", "x", "y", "frame", "resultSlot")], stop(["!", "amount"]),
         ["if", ["==", "amount", 2], pair, many], ["set", at("formKind", "output"), label], ["return", 0]], []],
         "wrong result slot or incomplete choice")
-    initial = [["set", at("top"), 32], *[["set", at("termCount", i), 0] for i in range(2)],
-               *[["set", at("orderCount", i), 0] for i in range(3)], ["set", groups, 0]]
-    require(operations(bodies["checkPath"])[2:2+len(initial)] == initial, "stale proof path state")
 
     def header(current, count):
         return [["var", "tag", at("formA", current)], ["var", "payload", at("formB", current)],
@@ -1232,26 +1281,10 @@ def check_contract_import(procedures):
                                         ["<", at("facts", 0), 32]]], "incorrect choice operand")
     require(strip(split[2]) == [
         ["var", "next", ["+", at("facts", 0), 1]], *header("current", "amount"),
-        ["do", call("recordChoice", "next", "e", 0, ["-", "amount", 1], 3)],
-        ["set", at("facts", 0), "next"],
+        choice_record("next", 0, ["-", "amount", 1], 3),
         ["var", "picked", select("current", "amount", at("direction", "next"))],
         ["do", call("addOrder", *rows, "current", "picked", 0, 0)], ["set", at("formKind", "current"), 0],
         ["set", "current", at("identity", "picked")]], "unproved choice or missing replay arm")
-    def issue_if(test, why):
-        return ["if", test, [["do", call("issue", at("loc", "e"), ["text", "proof-required"], ["text", why])]], []]
-
-    # A missing arm cannot be replayed as an opaque sign judgment.
-    chosen = at("direction", "j")
-    replay = [["var", "matches", call("sameChoice", at("choiceNode", "j"), "e", at("choiceKind", "j"),
-                                         "form", at("choiceStart", "j"), "first", at("choiceEnd", "j"), "last")],
-              issue_if(["||", ["||", ["!", "matches"], ["<", chosen, "first"]], [">", chosen, "last"]],
-                       "inconsistent proof replay")]
-    fresh = [["var", "started", call("startChoice", "direction", "choiceNode", "choiceStart", "choiceEnd",
-                                      "j", "e", "first", "last")],
-             issue_if(["!", "started"], "inconsistent sign range"), ["set", at("choiceKind", "j"), "form"]]
-    require(operations(bodies["recordChoice"]) == [
-        issue_if(["!", call("choiceRange", "form", "first", "last")], "invalid choice range"),
-        ["if", ["<=", "j", at("replay", 0)], replay, fresh], ["return", 0]], "incorrect choice replay")
 
     # The proof key encodes the caller's body. Independently verify
     # every direct imported interface before restoring any counters.
@@ -1573,7 +1606,7 @@ def check_term_evidence(procedures):
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameIndex", 0, a, b, 0, 0, terms("a"), terms("b"))],
              ["==", at("origin", "a"), at("origin", "b")]),
-        stop(["!", call("probeLimit", at("termCount", 1), at("proofStart"), at("steps"), at("orderCount", 2))]),
+        stop(["!", call("probeLimit", at("termCount", 1), at("orderCount", 2))]),
         ["var", "before", at("steps")], ["var", "side", call("knownOrder", "a", "b", 1)],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
         stop(["==", "side", 0], 1),
@@ -2100,7 +2133,7 @@ def check_entry_witness(procedures):
     witness = at("witness")
     pending = ["!=", witness, 1]
     path = bodies["checkPath"]
-    require(path[19:21] == [
+    require(path[7:9] == [
         ["if", pre, [
             ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0))],
             ["set", at("collecting"), 0], reject(["!", "accepts"]),
@@ -2147,7 +2180,7 @@ def check_equation_projection(procedures):
     # outside that branch and visit only the currently reconstructed facts.
     path = bodies["checkPath"]
     invoke = call("projectEquations", "factId", "otherId", at("axes"))
-    require(path[21:23] == [
+    require(path[9:11] == [
         ["var", "factId", 1],
         ["while", ["&&", ["<=", "factId", at("facts")], at("axes")], [
             ["if", equation("factId"), [

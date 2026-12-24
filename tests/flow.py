@@ -1068,6 +1068,106 @@ proc cross implements Cross {
             invoke(clc, "check", src, "--strict", error=None if i == 15 else "output-range verifyMax")
 
 
+def check_path_replay():
+    src = work / "replay.cl"
+    # The negative branch imports two fixed facts before testing y. At
+    # x == 0 the entire suffix disappears. At x > 0 a remainder comparison
+    # and a possible three-way contract choice replace those same slots.
+    template = """intent Larger(a:0..5, b:0..5) -> 0..5 {
+    uses []; ensures result >= a && result >= b && (result == a || result == b);
+}
+fn larger implements Larger { return [a,b] = a >= b ? a : b; }
+intent Choose(a:0..2, b:0..2, c:0..2) -> 0..2 {
+    uses []; ensures result == c;
+}
+fn choose implements Choose { return [c] = c; }
+intent Probe(x:-1..1, y:0..1, z:-5..5, a:0..5, b:0..5) -> 0..0 {
+    uses [Larger,Choose]; ensures result == 0;
+}
+proc probe implements Probe {
+    [x] if (x < 0) {
+        [larger,a,b] var high = larger(a,b);
+        [high,a,b] assert high >= a && high >= b;
+        [y] return y == 0 ? y : y-1;
+    }
+    [x] if (x == 0) { [] return 0; }
+    [z] var r = z % 3;
+    [r] if (r < 0) { [] return 0; }
+    [r] if (r == 0) { [] return 0; }
+    [] var last = 2;
+    [choose,last] var picked = choose(0,1,last);
+    [picked,last] if (picked != last) { [] return 0; }
+    [y] return y == 0 ? y : FINAL;
+}"""
+    # x < 0 has two leaves, x == 0 has one. For x > 0 there are two
+    # early exits on r, one per non-final candidate, then two leaves on y.
+    for clause, candidates, flags in [
+        ("ensures result == c", 1, ["--strict"]),
+        ("allows result == a || (result == b || result == c)", 3, []),
+    ]:
+        program = template.replace("ensures result == c", clause)
+        paths = 2 + 1 + 2 + (candidates - 1) + 2
+        src.write_text(program.replace("FINAL", "y-1"))
+        report = invoke(clc, "check", src, *flags)
+        assert f"probe implements Probe ({paths} symbolic paths)".encode() in report, report
+        # Only x > 0, r > 0, picked == 2, y == 1 can reach the fault.
+        for expr, code in (("1/0", "division-by-zero"), ("1", "output-range probe")):
+            src.write_text(program.replace("FINAL", expr))
+            invoke(clc, "emit-c", src, "probe", *flags, error=code)
+
+
+    # In 1.45, earlier paths could suppress an equality query at the
+    # next visit to the same prefix. A choice in the second negative()
+    # then moved to the first call, and even a wrong return was accepted.
+    # At y=z=2 and x=1 the first call returns 1 and the second returns 0.
+    branch = "".join(f"[pads] var p{j} = pads[{j}] == 0 ? 0 : 0;" for j in range(7))
+    pad = "[] assert 1==1;"
+    calls = """intent Negative(t:-4..4) -> 0..1 { uses []; ensures result == (t<0 ? 1 : 0); }
+fn negative implements Negative { return [t] = t<0 ? 1 : 0; }
+intent Repeated(y:2..4,z:2..4,x:0..3,pads[7]:0..1) -> 0..0 {
+    uses [Negative]; ensures result == 0;
+}
+proc repeated implements Repeated {
+    [y,z] if (y<z) { PADDING [] return 0; }
+    [y,z] if (y==z) {
+        [negative,x,y,z] if (negative((x*y)%z-1)==1) {
+            [negative,x] if (negative(x%3-1)!=1) { [] return RESULT; }
+            TAIL
+        }
+    }
+    [] return 0;
+}
+""".replace("TAIL", pad * 700)
+    for count in (0, 2482):
+        program = calls.replace("PADDING", branch + pad * count)
+        src.write_text(program.replace("RESULT", "1"))
+        invoke(clc, "emit-c", src, "repeated", "--strict", error="output-range repeated")
+    src.write_text(program.replace("RESULT", "0"))
+    assert b"repeated implements Repeated (132 symbolic paths)" in invoke(clc, "check", src, "--strict")
+
+    # Exercise the last slot and the sentinel through the actual public
+    # contracts, independently of the compiler's private scratch tables.
+    def core(name, values, expected=None):
+        result = invoke(clc, "run", root / "compiler/core.cl", name, *map(str, values), "--strict",
+                        error="precondition " if expected is None else None)
+        if expected is not None:
+            assert list(map(int, result.split())) == expected, (name, values, result)
+
+    key = 2**32 - 1
+    core("choiceSite", [65535, 65535], [key])
+    core("recordChoice", [31, 31, 19, 0, 0, 0, 0, 0, key, 0, 7, 3],
+         [32, 32, 31, 32, key, 0, 7, 3, 0])
+    core("advance", [32, 32, 32, 6, key, 0, 7, 3], [1, 0, 32, 0, 7])
+    core("recordChoice", [31, 32, 19, key, 0, 7, 3, 7, key, 0, 7, 3],
+         [32, 32, 32, 19, key, 0, 7, 3, 7])
+    core("advance", [32, 32, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
+    core("advance", [31, 32, 12, 0, key, -1, 1, 0])  # Lost replay suffix.
+    core("advance", [32, 32, 32, 7, key, 0, 7, 3])  # Exhausted alternative.
+    for site, first, last, form in [(key-65536, 0, 7, 3), (key, 0, 6, 3),
+                                     (key, 0, 1, 2), (key, 1, 7, 3)]:
+        core("recordChoice", [31, 32, 19, key, 0, 7, 3, 0, site, first, last, form])
+
+
 def check_candidate_sets():
     src = work / "sets.cl"
     full = f"{-(2**63)}..{2**63 - 1}"
@@ -3657,6 +3757,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_order()
     check_order_reductions()
     check_contract_orders()
+    check_path_replay()
     check_candidate_sets()
     check_views()
     check_entry_arguments()

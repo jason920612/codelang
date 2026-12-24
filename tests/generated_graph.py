@@ -12,7 +12,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_product_evidence, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
-                          refs, value_comparison)
+                          choice_record, refs, value_comparison)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -1239,13 +1239,13 @@ def check_order_projection(procedures, specs, buffers):
     writes = [(p, stmt[1:]) for p, stmt, _, names in graph_writes(procedures, specs, buffers)
               if names.intersection(rows)]
     require(sorted(p for p, _ in writes) ==
-            ["checkPath", "checkPath", "checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
+            ["checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
              "propagateEntry", "propagateEntry"],
             "unexpected writer of order rows")
     reset = [stmt for p, stmt in writes if p == "checkPath"]
     path = [s[1:] for s in bodies["checkPath"]]
-    require(reset == [["set", ["at", "orderCount", k], 0] for k in range(3)] and
-            all(s in path[:path.index(["set", ["at", "facts", 0], 0])] for s in reset),
+    require(reset == [["do", ["call", "resetPath", "top", "termCount", "orderCount", "choiceGroups",
+                              "readCount", "regionCount", "disjointCount", "axes"]]] and path[2:3] == reset,
             "order rows must reset at path entry")
 
     def call(name, *args):
@@ -1298,7 +1298,7 @@ def check_order_projection(procedures, specs, buffers):
             and updates == [["set", "a", select(["?:", pos, 1, 2])],
                             ["set", "b", select(["?:", pos, 2, 1])]], "wrong orientation")
     publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
-    require(body[publish-1][1:] == ["set", ["at", "facts", 0], "j"] and
+    require(body[publish-1][1:] == choice_record("j", "first", "last", ["!", "diff"]) and
             body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", sign, 0)]
             and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
             and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", sign, 0)]],
@@ -1488,9 +1488,23 @@ def check_symbol_writes(procedures, specs, buffers):
     edge_tables = {"edgeTop": 1, "edgeWindow": 4, "edgeIndex": 65536, "edge": 65536}
     require(all(buffers.get(k) == v for k, v in edge_tables.items()), "wrong dependency index sizes")
 
+    replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
+    require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
+    replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
+                      ("importBounds", "recordChoice"), ("checkBox", "advance")}
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & replay_tables.keys():
+            if callee is None:
+                require(caller == "symbolicCall" and writes == {"activeCall"}, "unexpected direct replay write")
+            else:
+                expected = {"facts", "direction"}
+                if callee == "recordChoice":
+                    expected.update({"choiceKind", "choiceInfo"})
+                require((caller, callee) in replay_writers and writes == expected,
+                        f"{caller}: wrong replay write targets")
+                replay_writers.remove((caller, callee))
         if "proofStart" in writes:
             require(caller == "verifyOne" and callee is None and
                     stmt[1:] == ["set", ["at", "proofStart", 0], ["at", "steps", 0]],
@@ -1510,6 +1524,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     and writes == set(writers[caller]),
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
+    require(not replay_writers, "missing replay update")
     require(sites.keys() == writers.keys(), "missing or extra symbol table writer")
 
     definitions = {p["proc"]: p for p in procedures}
@@ -1773,7 +1788,7 @@ def check(source, graph, effects):
             rejects(lambda: check_step_meter(changed), name + ": missing or incorrect step charge")
         for name, needle, replacement in [
             ("checkPath", ["at", "direction", "otherId"], ["at", "direction", "factId"]),
-            ("checkPath", ["<=", "otherId", ["at", "facts", 0]], ["<=", "otherId", ["at", "replay", 0]]),
+            ("checkPath", ["<=", "otherId", ["at", "facts", 0]], ["<=", "otherId", ["at", "facts", 1]]),
             ("projectEquations", ["at", "axisRow", "y"], ["at", "axisRow", "x"]),
             ("projectEquations", ["==", "next", 3], [">", "next", 3]),
             ("projectEquations", ["!=", "j", "y"], ["!=", "j", "x"]),
@@ -1802,7 +1817,7 @@ def check(source, graph, effects):
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
-            ("sameTermOperand", ["at", "proofStart", 0], 0),
+            ("sameTermOperand", ["at", "termCount", 1], ["at", "steps", 0]),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
             ("rejoinParts", ["call", "sameTermOperand", "a", ["at", "formA", "other"]],
@@ -1901,12 +1916,30 @@ def check(source, graph, effects):
             else:
                 body[-4][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")
+        for name, needle, replacement in [
+            ("checkBox", ["at", "facts", 2], ["at", "facts", 1]),
+            ("checkBox", ["slice", "direction", "pivot", 1], ["slice", "direction", 0, 1]),
+            ("checkBox", ["at", "choiceKind", "pivot"], ["at", "choiceKind", 0]),
+            ("checkBox", ["<", ["at", "facts", 0], ["at", "facts", 1]], ["<", ["at", "facts", 0], 0]),
+            ("checkPath", ["call", "resetPath", "top", "termCount", "orderCount", "choiceGroups",
+                            "readCount", "regionCount", "disjointCount", "axes"],
+                          ["call", "resetPath", "top", "termCount", "orderCount", "choiceGroups",
+                            "readCount", "regionCount", "axes", "disjointCount"]),
+            ("symbolicCall", [["activeCall", "priorSite"], "set", ["at", "activeCall", 0], "priorSite"],
+                             [["activeCall"], "set", ["at", "activeCall", 0], 0]),
+            ("compareValues", ["slice", "choiceInfo", ["*", "j", 3], 3], ["slice", "choiceInfo", "j", 3]),
+            ("compareValues", ["at", "activeCall", 0], 0),
+            ("compareReads", ["at", "activeCall", 0], 0),
+            ("importBounds", ["at", "activeCall", 0], 0),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_contract_import(changed), name + ": incorrect proof replay")
         for name in ("symbolicCall", "importBounds", "guardedFactor"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
             if name == "symbolicCall":
                 # Import the postcondition even if the child was exempt.
-                body[-5][4][-1][2][0] = "<="
+                body[14][4][-1][2][0] = "<="
             else:
                 conjunction = next(s for s in body if s[1:3] == ["if", ["==", "k", ["text", "&&"]]])
                 conjunction[2][2][1] = "||"

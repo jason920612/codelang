@@ -467,7 +467,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import check_edge_index, check_frame_access, check_trace_storage, check_value_arguments
+    from audit_native import (check_contract_import, check_edge_index, check_frame_access,
+                              check_trace_storage, check_value_arguments)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -475,6 +476,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("checkBox", "var pivot = facts[2];", "var pivot = facts[1];",
+         check_contract_import, "incorrect replay prefix"),
         ("has", "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 2)])",
          "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 1)])",
          check_edge_index, "incorrect dependency window"),
@@ -1408,6 +1411,23 @@ proc goal implements Goal {
         assert not out and "proof-budget" in log and cache.read_bytes() == before, log
         if command is warm:
             assert [s for s in log.splitlines() if s.startswith("verify ")] == ["verify pad50"], log
+
+    # Earlier paths of the *same* proof must not decide whether to look
+    # for equality on a later path. The actual global limit still applies.
+    guards = "".join(f"[{v}] if ({v} == 0) {{ [] assert 1 == 1; }}\n" for v in "abcdef")
+    repeated = goal.replace("y: 0..100", "y: 0..100," + ",".join(v + ":0..1" for v in "abcdef"))
+    def load_paths(n):
+        src.write_text(repeated.replace("[x,y] assert", guards + "[] assert 1 == 1;\n"*n + "[x,y] assert"))
+
+    load_paths(5100)
+    out, log = execute(*warm)
+    assert b"66 symbolic paths" in out and out == execute(*args)[0], log
+    assert "verified=0 proof_hits=1" in execute(*warm)[1]
+    before = cache.read_bytes()
+    load_paths(5200)
+    for command in (warm, args):
+        out, log = execute(*command, ok=False)
+        assert not out and "proof-budget" in log and cache.read_bytes() == before, log
 
 
 def verify_capacity(work):

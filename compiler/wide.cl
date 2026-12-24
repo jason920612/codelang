@@ -160,7 +160,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -250,8 +250,8 @@ unverified proc compareValues(a,b,k,at,e) uses [orderAnswer,strictlyLess,chargeS
     }
     [facts] var j = facts[0]+1;
     [j] if (j>32) { [issue,at] issue(at,"budget","conditions"); }
-    [recordChoice,j,e,first,last,diff] recordChoice(j,e,first,last,!diff);
-    [facts,j] facts[0] = j;
+    [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,first,last,diff] recordChoice(
+        facts,choiceInfo[j*3,3],choiceKind[j,1],direction[j,1],choiceSite(activeCall[0],e),first,last,!diff);
     [addOrder,orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,direction,j]
         addOrder(orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,direction[j],0);
     [a,originalLeft,b,originalRight] if (a!=originalLeft || b!=originalRight) {
@@ -297,14 +297,14 @@ buffer termValue[64];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,proofStart,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
+unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
     [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
     [opaque,a,b] var linear = !opaque[a] && !opaque[b];
     // When every coefficient agrees the difference is constant.
     [linear,a,b,sameIndex,opaque,delta] if (linear && sameIndex(
         0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
-    [probeLimit,termCount,proofStart,steps,orderCount] if (!probeLimit(termCount[1],proofStart[0],steps[0],orderCount[2])) { [] return 0; }
+    [probeLimit,termCount,orderCount] if (!probeLimit(termCount[1],orderCount[2])) { [] return 0; }
     [steps] var before = steps[0];
     [knownOrder,a,b] var side = knownOrder(a,b,1);
     [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
