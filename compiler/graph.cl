@@ -85,7 +85,8 @@ unverified proc graphProcs() uses [readBuffer,field,need,take,ident,builtin,erro
     [] return 0;
 }
 unverified proc indent(n) uses [put] {
-    [n] while (n>0) { [put] put("    "); [n] n = n-1; }
+    // Deep blocks still gain a column without fourfold whitespace growth.
+    [n] while (n>0) { [put,n] put(n>8 ? " " : "    "); [n] n = n-1; }
     [] return 0;
 }
 unverified proc showBlock(i,json,d) uses [val,executable,extent,num,showRange,showProof,put,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {

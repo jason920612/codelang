@@ -376,8 +376,8 @@ unverified proc guardedFactor(e,multiplier) uses [op,child,guardedFactor,identic
 // The left expression contains result. The right side is independent
 // of result, or zero (no explicit solution left). Strip only injective
 // operations. Reaching result proves uniqueness even without a term
-// suitable for substitution. No expression here is evaluated or rebuilt.
-unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,val,inputs,lower,upper,excludesZero,guardedFactor,pre,cancellation,byte,squareSide,outLo,outHi] {
+// suitable for substitution. Keep the original nodes for safety checks.
+unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,val,inputs,lower,upper,excludesZero,guardedFactor,pre,cancellation,byte,squareSide,outLo,outHi,signedCoefficient,wide] {
     [op,a] var k = op[a];
     [k] if (k=="id") { [slot,a,r,b] return slot[a]==r ? (b ? b : -1) : 0; }
     [k] if (k=="neg") {
@@ -388,6 +388,7 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,
     [child,a,j] var next = child[a*8+j];
     [child,a,j] var common = child[a*8+1-j];
     [] var term = 0;
+    [] var coefficient = 0;
     [mentions,common,r] if (mentions(common,r)) {
         [identical,next,common] if (!identical(next,common)) { [] return 0; }
         // Use the declared result range only for a square of result
@@ -411,17 +412,34 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,
         [b,op,identical,child] if (b && op[b]=="+" && identical(child[b*8],child[b*8+1])) {
             [child,b] term = child[b*8];
         }
-        [b,op] if (b && op[b]=="*") {
-            [child,b] var x = child[b*8];
-            [child,b] var y = child[b*8+1];
-            [op,x,val] if (op[x]=="num" && val[x]==2) { [y] term = y; }
-            else { [op,y,val] if (op[y]=="num" && val[y]==2) { [x] term = x; } }
-        }
-        [isolate,next,term,s,r] return isolate(next,term,s,r);
+        [] coefficient = 2;
     }
-    [] var nz = 0;
+    // Compare literal factors without rewriting nodes. Position zero
+    // reads the common factor unless doubling already supplied it.
+    // Positions one and two inspect the opposite product's operands.
+    [coefficient,k,op,common] if (coefficient || (k=="*" && (op[common]=="num" || op[common]=="neg"))) {
+        [coefficient] var pos = coefficient ? 1 : 0;
+        [b,op] var last = b && op[b]=="*" ? 2 : 0;
+        [pos,last,term] while (pos<=last && !term) {
+            [pos,child,b,common] var atom = pos ? child[b*8+pos-1] : common;
+            [] var signs = 0;
+            [op,atom] while (op[atom]=="neg") {
+                [child,atom] atom = child[atom*8];
+                [signs] signs = signs+1;
+            }
+            [op,atom] if (op[atom]=="num") {
+                [signedCoefficient,val,atom,signs,wide,s] var m = signedCoefficient(val[atom],signs,wide[s]);
+                [pos] if (!pos) { [m] coefficient = m; }
+                else {
+                    [coefficient,m] if (coefficient && m==coefficient) { [child,b,pos] term = child[b*8+2-pos]; }
+                }
+            }
+            [pos] pos = pos+1;
+        }
+        [k] if (k=="+") { [isolate,next,term,s,r] return isolate(next,term,s,r); }
+    }
+    [coefficient] var nz = coefficient!=0;
     [k] if (k=="*") {
-        [op,common] if (op[common]=="num") { [val,common] nz = val[common]!=0; }
         // The mentions(common,r) case above already excluded result,
         // including any occurrence nested inside an array index.
         [op,common,slot,inputs,s] if ((op[common]=="id" || op[common]=="at") && slot[common]<inputs[s]) {
@@ -432,7 +450,7 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,
     }
     [cancellation,byte,k,nz] var how = cancellation(byte(k,0),nz);
     [how] if (!how) { [] return 0; }
-    [b,op,k] if (b && op[b]==k) {
+    [coefficient,b,op,k] if (!coefficient && b && op[b]==k) {
         [identical,common,child,b,j] if (identical(common,child[b*8+1-j])) { [child,b,j] term = child[b*8+j]; }
         else {
             [how,identical,common,child,b,j] if (how==2 && identical(common,child[b*8+j])) { [child,b,j] term = child[b*8+1-j]; }
@@ -440,8 +458,8 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,
     }
     // N*x equals a left-associated sum of exactly N copies. Walk
     // existing nodes only. A large numeric literal never drives expansion.
-    [b,k,op,common,val] if (b && k=="*" && op[common]=="num" && op[b]=="+" && val[common]>=2) {
-        [val,common] var remaining = val[common]-1;
+    [b,op,coefficient] if (b && op[b]=="+" && coefficient>=2) {
+        [coefficient] var remaining = coefficient-1;
         [child,b] var repeated = child[b*8+1];
         [b] var rest = b;
         [remaining,op,rest,identical,child,repeated] while (remaining && op[rest]=="+" && identical(child[rest*8+1],repeated)) {

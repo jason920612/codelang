@@ -1,8 +1,6 @@
 // Codelang compiler. Zero is the sentinel for empty lists and empty strings.
 // Token kinds: identifier, integer, quoted string, punctuation.
-buffer tok[393217];
-buffer kind[393217];
-buffer line[393217];
+buffer tokens[1048576];
 buffer cursor[1];
 buffer files[65];
 buffer tails[65];
@@ -15,12 +13,12 @@ unverified proc issue(at,code,detail) uses [diagnostics,diagnosticError,warn,fil
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
-unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,line,kind,tok,decode,part,alpha,digit] {
+unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,packToken,tokenHeader,decode,part,alpha,digit] {
     [] var i = 0;
     [] var lineIndex = 1;
     [sourcePosition,file,lineIndex] var lineNo = sourcePosition(file,lineIndex);
     [start] var n = start;
-    [n] if (n>393216) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
+    [n] if (n>1048575) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
     [byte,src] if (byte(src,0)==239 && byte(src,1)==187 && byte(src,2)==191) { [] i = 3; }
     [i,len,src] while (i < len(src)) {
         [i] var a = i;
@@ -35,26 +33,26 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,line,kin
             [c,byte,src,i] if (c==47 && byte(src,i)==47) {
                 [byte,src,i] while (byte(src,i) && byte(src,i)!=10) { [i] i = i+1; }
             } else {
-                [n] if (n >= 393216) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
-                [line,n,lineNo] line[n] = lineNo;
+                [n] if (n >= 1048575) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
+                [] var category = 4;
+                [] var spelling = 0;
                 [c] if (c == 34) {
                     [byte,src,i] while (byte(src,i) && byte(src,i)!=34) {
                         [byte,src,i] if (byte(src,i)==92) { [i] i = i+1; }
                         [i] i = i+1;
                     }
                     [byte,src,i] if (!byte(src,i)) { [issue,lineNo] issue(lineNo,"syntax","string"); }
-                    [kind,n] kind[n] = 3;
-                    [tok,n,decode,part,src,a,i] tok[n] = decode(part(src,a+1,i-a-1));
+                    [] category = 3;
+                    [decode,part,src,a,i] spelling = decode(part(src,a+1,i-a-1));
                     [i] i = i+1;
                 } else {
-                    [kind,n] kind[n] = 4;
                     [alpha,c] if (alpha(c)) {
-                        [kind,n] kind[n] = 1;
+                        [] category = 1;
                         [alpha,byte,src,i,digit] while (alpha(byte(src,i)) || digit(byte(src,i))) { [i] i = i+1; }
                         [i,a] if (i-a > 63) { [issue,lineNo] issue(lineNo,"limit","name"); }
                     } else {
                         [digit,c] if (digit(c)) {
-                            [kind,n] kind[n] = 2;
+                            [] category = 2;
                             [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
                         } else {
                             [i,len,src] if (i<len(src)) {
@@ -63,28 +61,27 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,line,kin
                             }
                         }
                     }
-                    [tok,n,part,src,a,i] tok[n] = part(src,a,i-a);
+                    [part,src,a,i] spelling = part(src,a,i-a);
                 }
+                [tokens,n,packToken,tokenHeader,lineNo,category,spelling] tokens[n] = packToken(tokenHeader(lineNo,category),spelling);
                 [n] n = n+1;
             }
         }
     }
-    [line,n,lineNo] line[n] = lineNo;
-    [tok,n] tok[n] = 0;
-    [kind,n] kind[n] = 0;
+    [tokens,n,packToken,tokenHeader,lineNo] tokens[n] = packToken(tokenHeader(lineNo,0),0);
     [n] return n;
 }
-unverified proc row() uses [line,cursor] { [line,cursor] return line[cursor[0]]; }
-unverified proc peek() uses [kind,cursor,tok] {
-    [kind,cursor] if (kind[cursor[0]]==3) { [] return "$string"; }
-    [tok,cursor] return tok[cursor[0]];
+unverified proc row() uses [tokenPosition,tokens,cursor] { [tokenPosition,tokens,cursor] return tokenPosition(tokens[cursor[0]]); }
+unverified proc peek() uses [tokenKind,tokens,cursor,tokenText] {
+    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==3) { [] return "$string"; }
+    [tokenText,tokens,cursor] return tokenText(tokens[cursor[0]]);
 }
-unverified proc error(code) uses [issue,row,tok,cursor] { [issue,row,code,tok,cursor] return issue(row(),code,tok[cursor[0]]); }
-unverified proc pop() uses [cursor,kind,error,tok] {
+unverified proc error(code) uses [issue,row,tokenText,tokens,cursor] { [issue,row,code,tokenText,tokens,cursor] return issue(row(),code,tokenText(tokens[cursor[0]])); }
+unverified proc pop() uses [cursor,tokenKind,tokens,error,tokenText] {
     [cursor] var i = cursor[0];
-    [kind,i] if (!kind[i]) { [error] error("unexpected-eof"); }
+    [tokenKind,tokens,i] if (!tokenKind(tokens[i])) { [error] error("unexpected-eof"); }
     [cursor,i] cursor[0] = i+1;
-    [tok,i] return tok[i];
+    [tokenText,tokens,i] return tokenText(tokens[i]);
 }
 unverified proc take(s) uses [peek,pop] {
     [peek,s] if (peek()!=s) { [] return 0; }
@@ -96,7 +93,7 @@ unverified proc need(s) uses [take,issue,row] {
     [] return 0;
 }
 buffer wire[1];
-unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,kind,cursor,pop] {
+unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,tokens,cursor,pop] {
     [wire] if (wire[0]) {
         [quoted] var id = quoted();
         [alpha,byte,id,len] if (!alpha(byte(id,0)) || len(id)>63) { [error] error("identifier"); }
@@ -107,7 +104,7 @@ unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,kind,cursor
         }
         [id] return id;
     }
-    [kind,cursor] if (kind[cursor[0]]!=1) { [error] error("expected-name"); }
+    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])!=1) { [error] error("expected-name"); }
     [pop] return pop();
 }
 // Accumulate non-positive digits to include the minimum integer.
@@ -127,16 +124,16 @@ unverified proc decimalValue(raw,neg,json,quotedNum) uses [decimalStep,quoteInte
     [json,x,quotedNum,quoteInteger] if (json && quoteInteger(x)!=quotedNum) { [error] error("range"); }
     [neg,x] return neg ? x : -x;
 }
-unverified proc signedNumber(neg) uses [kind,cursor,error,decimalValue,pop,wire,tok] {
-    [kind,cursor] if (kind[cursor[0]]!=2) { [error] error("expected-integer"); }
-    [decimalValue,tok,cursor,neg,wire] var x = decimalValue(tok[cursor[0]],neg,wire[0],0);
+unverified proc signedNumber(neg) uses [tokenKind,tokens,cursor,error,decimalValue,pop,wire,tokenText] {
+    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])!=2) { [error] error("expected-integer"); }
+    [decimalValue,tokenText,tokens,cursor,neg,wire] var x = decimalValue(tokenText(tokens[cursor[0]]),neg,wire[0],0);
     [pop] pop();
     [x] return x;
 }
 unverified proc natural() uses [signedNumber] { [signedNumber] return signedNumber(0); }
-unverified proc integer() uses [wire,kind,cursor,pop,tok,decimalValue,byte,signedNumber,take] {
-    [wire,kind,cursor] if (wire[0] && kind[cursor[0]]==3) {
-        [tok,cursor] var raw = tok[cursor[0]];
+unverified proc integer() uses [wire,tokenKind,tokens,cursor,pop,tokenText,decimalValue,byte,signedNumber,take] {
+    [wire,tokenKind,tokens,cursor] if (wire[0] && tokenKind(tokens[cursor[0]])==3) {
+        [tokenText,tokens,cursor] var raw = tokenText(tokens[cursor[0]]);
         [decimalValue,raw,byte] var x = decimalValue(raw,byte(raw,0)==45,1,1);
         [pop] pop();
         [x] return x;
@@ -233,91 +230,107 @@ buffer child[524288];
 buffer height[65536];
 buffer slot[65536];
 buffer target[65536];
-unverified proc make(k,v,at) uses [issue,nextIndex,eTop,op,val,loc,height] {
+unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,op,val,loc,height] {
     [nextIndex,eTop] var e = nextIndex(eTop[0],65536);
     [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
-    [eTop,e] eTop[0] = e;
-    [op,e,k] op[e] = k;
-    [val,e,v] val[e] = v;
-    [loc,e,at] loc[e] = at;
-    [height,e] height[e] = 1;
-    [e] return e;
+    [newExpression,eTop,op,e,val,loc,height,k,v,at] return newExpression(
+        eTop,op[e,1],val[e,1],loc[e,1],height[e,1],k,v,at);
 }
-unverified proc append(e,a) uses [count,issue,loc,height,child] {
-    [count,e] if (count[e]>=8) { [issue,loc,e] issue(loc[e],"arity","too many arguments"); }
-    [height,a] if (height[a]>=64) { [issue,loc,e] issue(loc[e],"limit","expression height"); }
-    [child,e,count,a] child[e*8+count[e]] = a;
-    [count,e] count[e] = count[e]+1;
-    [height,a,e] if (height[a]>=height[e]) { [height,e,a] height[e] = height[a]+1; }
-    [e] return e;
+unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachOperand,eTop] {
+    [count,e] var n = count[e];
+    [n] if (n>=8) { [issue,loc,e] issue(loc[e],"arity","too many arguments"); }
+    [height,a] var h = height[a];
+    [h] if (h>=64) { [issue,loc,e] issue(loc[e],"limit","expression height"); }
+    [childEdge,e,n] var edgeId = childEdge(e,n);
+    [attachOperand,count,e,height,child,edgeId,eTop,a,h] return attachOperand(
+        count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,h,edgeId);
 }
-// A slice can only be consumed by a fixed-width array parameter.
-// Source and graph share the same literal-length check.
-unverified proc makeSlice(name,at,idx,width) uses [op,val,issue,append,make] {
-    [op,width,val] if (op[width]!="num" || val[width]<1 || val[width]>1024) {
-        [issue,at,name] issue(at,"slice-length",name);
+
+// Children are finished before the parent is allocated. The current
+// level's slots cannot be reused by any nested expression. Both input
+// formats agree on edge order, unary minus and literal slice widths.
+buffer pendingArgs[512];
+unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append] {
+    [k] var indexed = k=="at" || k=="slice";
+    [json,indexed] var close = json || indexed ? "]" : ")";
+    [json,take,peek,close] var more = json ? take(",") : peek()!=close;
+    [] var n = 0;
+    [more] while (more) {
+        [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
+        [json,graphExpr,depth,parseExpr,level] var a = json ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1);
+        [pendingSlot,level,n] var p = pendingSlot(level,n);
+        [saveOperand,pendingArgs,p,n,a,eTop] n = saveOperand(pendingArgs[p,1],n,a,eTop[0]);
+        [take] more = take(",");
     }
-    [append,make,name,at,idx,width] return append(append(make("slice",name,at),idx),width);
+    [need,close] need(close);
+    [k,n] if (k=="-" && n==1) { [] k = "neg"; }
+    [json,indexed,n] if (!json && indexed && n==2) { [] k = "slice"; }
+    [k] var expected = k=="!" || k=="neg" || k=="at" ? 1 : k=="?:" ? 3 : 2;
+    [k,n,expected] if (k!="call" && n!=expected) { [issue,at,k] issue(at,"arity",k); }
+    [k] if (k=="slice") {
+        [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
+        [op,width,val] if (op[width]!="num" || val[width]<1 || val[width]>1024) {
+            [issue,at,name] issue(at,"slice-length",name);
+        }
+    }
+    [make,k,name,at] var e = make(k,name,at);
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [pendingSlot,level,j] var p = pendingSlot(level,j);
+        [takeOperand,pendingArgs,p,e] var a = takeOperand(pendingArgs[p,1],e);
+        [append,e,a] append(e,a);
+        [j] j = j+1;
+    }
+    [e] return e;
 }
-unverified proc primary(depth) uses [makeSlice,row,take,parseExpr,need,append,make,kind,cursor,natural,signedNumber,pop,ident] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,tokens,cursor,natural,signedNumber,pop,ident] {
     [row] var at = row();
     [take] if (take("(")) {
-        [parseExpr,depth] var sub = parseExpr(1,depth+1);
+        [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
         [need] need(")");
         [sub] return sub;
     }
-    [take] if (take("!")) { [append,make,at,parseExpr,depth] return append(make("!",0,at),parseExpr(8,depth+1)); }
+    [take] if (take("!")) {
+        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
+        [append,make,at,inner] return append(make("!",0,at),inner);
+    }
     [take] if (take("-")) {
-        [kind,cursor] if (kind[cursor[0]]==2) { [make,signedNumber,at] return make("num",signedNumber(1),at); }
-        [append,make,at,parseExpr,depth] return append(make("neg",0,at),parseExpr(8,depth+1));
+        [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==2) { [make,signedNumber,at] return make("num",signedNumber(1),at); }
+        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
+        [append,make,at,inner] return append(make("neg",0,at),inner);
     }
-    [kind,cursor] if (kind[cursor[0]]==2) { [make,natural,at] return make("num",natural(),at); }
-    [kind,cursor] if (kind[cursor[0]]==3) { [make,pop,at] return make("text",pop(),at); }
+    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==2) { [make,natural,at] return make("num",natural(),at); }
+    [tokenKind,tokens,cursor] if (tokenKind(tokens[cursor[0]])==3) { [make,pop,at] return make("text",pop(),at); }
     [ident] var name = ident();
-    [take] if (take("[")) {
-        [parseExpr,depth] var idx = parseExpr(1,depth+1);
-        [take] if (take(",")) {
-            [parseExpr,depth] var width = parseExpr(1,depth+1);
-            [need] need("]");
-            [makeSlice,name,at,idx,width] return makeSlice(name,at,idx,width);
-        }
-        [need] need("]");
-        [append,make,name,at,idx] return append(make("at",name,at),idx);
-    }
-    [take] if (!take("(")) { [make,name,at] return make("id",name,at); }
-    [make,name,at] var e = make("call",name,at);
-    [take] if (!take(")")) {
-        [] var more = 1;
-        [more] while (more) {
-            [append,e,parseExpr,depth] append(e,parseExpr(1,depth+1));
-            [take] more = take(",");
-        }
-        [need] need(")");
-    }
-    [e] return e;
+    [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }
+    [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
+    [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth) uses [error,primary,prec,byte,peek,row,pop,parseExpr,append,make,take,need] {
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,pop,parseExpr,append,make,need] {
+    [level] if (level>=64) { [issue,row] issue(row(),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
-    [primary,depth] var x = primary(depth);
+    [primary,depth,level] var x = primary(depth,level);
     [peek] var look = peek();
     [prec,byte,look] var strength = prec(byte(look,0),byte(look,1));
     [strength,p] while (strength>=p) {
         [row] var at = row();
         [pop] var k = pop();
-        [parseExpr,strength,depth] var y = parseExpr(strength+1,depth+1);
+        [parseExpr,strength,depth,level] var y = parseExpr(strength+1,depth+1,level+1);
         [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
         [peek] look = peek();
         [prec,byte,look] strength = prec(byte(look,0),byte(look,1));
     }
-    [p,take] if (p==1 && take("?")) {
-        [append,make,row,x] var e = append(make("?:",0,row()),x);
-        [append,e,parseExpr,depth] append(e,parseExpr(1,depth+1));
+    [p,look] if (p==1 && look=="?") {
+        [row] var at = row();
+        [pop] pop();
+        [parseExpr,depth,level] var whenTrue = parseExpr(1,depth+1,level+1);
         [need] need(":");
-        [append,e,parseExpr,depth] x = append(e,parseExpr(1,depth+1));
+        [parseExpr,depth,level] var whenFalse = parseExpr(1,depth+1,level+1);
+        [append,make,at,x,whenTrue,whenFalse] x = append(append(append(make("?:",0,at),x),whenTrue),whenFalse);
     }
     [x] return x;
 }
-unverified proc expr() uses [parseExpr] { [parseExpr] return parseExpr(1,0); }
+unverified proc expr() uses [parseExpr] { [parseExpr] return parseExpr(1,0,0); }
 
 // Common function index. Parameters and local slots are scoped per function.
 buffer nf[1];

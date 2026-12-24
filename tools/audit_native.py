@@ -206,6 +206,180 @@ def debit(cost, variable="charged", reason="proof-budget"):
             ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
 
 
+GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
+EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
+                         "expr", "graphExpr", *GRAPH_ROOTS)
+
+
+def check_expression_storage(procedures, buffers):
+    """Check the raw callers of the verified postorder allocation and edge operations."""
+    from prove_runtime import require
+    layout = dict.fromkeys(("op", "val", "loc", "height", "count"), 65536)
+    layout.update(eTop=1, child=65536 * 8, pendingArgs=64 * 8)
+    require(all(buffers.get(k) == n for k, n in layout.items()), "incorrect expression table capacity")
+    owners = {p["proc"]: p for p in procedures}
+    require(set(EXPRESSION_PROCEDURES) <= owners.keys(), "missing expression procedure")
+
+    def check(name, args, body):
+        proc = owners[name]
+        require(proc["args"] == args.split() and operations(proc["body"]) == body,
+                name + ": incorrect expression construction")
+
+    def text(s):
+        return ["text", s]
+
+    def guard(condition, *actions):
+        return ["if", condition, list(actions), []]
+
+    def fail(position, code, detail):
+        return ["do", call("issue", position, text(code), detail)]
+
+    def take(s):
+        return call("take", text(s))
+
+    def need(s):
+        return ["do", call("need", text(s))]
+
+    def tag(s):
+        return ["==", "k", text(s)]
+
+    def strength(name):
+        return call("prec", call("byte", name, 0), call("byte", name, 1))
+
+    top, position = at("eTop"), ["var", "at", call("row")]
+    full = text("too many arguments")
+    tall = text("expression height")
+    check("make", "k v at", [
+        ["var", "e", call("nextIndex", top, 65536)],
+        guard(["!", "e"], fail("at", "limit", text("expressions"))),
+        ["return", call("newExpression", "eTop", cell("op", "e"), cell("val", "e"),
+                        cell("loc", "e"), cell("height", "e"), "k", "v", "at")]])
+    check("append", "e a", [
+        ["var", "n", at("count", "e")],
+        guard([">=", "n", 8], fail(at("loc", "e"), "arity", full)),
+        ["var", "h", at("height", "a")],
+        guard([">=", "h", 64], fail(at("loc", "e"), "limit", tall)),
+        ["var", "edgeId", call("childEdge", "e", "n")],
+        ["return", call("attachOperand", cell("count", "e"), cell("height", "e"),
+                        cell("child", "edgeId"), "e", top, "a", "h", "edgeId")]])
+
+    # A recursive parse must finish before its slot is saved. A parent is
+    # allocated once, then consumes that level's slots in increasing order.
+    depth, level = ["+", "depth", 1], ["+", "level", 1]
+    subexpr = call("parseExpr", 1, depth, level)
+    pending = cell("pendingArgs", "p")
+    unary = ["||", ["||", tag("!"), tag("neg")], tag("at")]
+    width = at("val", "width")
+    check("readOperands", "k name at depth level json", [
+        ["var", "indexed", ["||", tag("at"), tag("slice")]],
+        ["var", "close", ["?:", ["||", "json", "indexed"], text("]"), text(")")]],
+        ["var", "more", ["?:", "json", take(","), ["!=", call("peek"), "close"]]],
+        ["var", "n", 0],
+        ["while", "more", [
+            guard([">=", "n", 8], fail("at", "arity", full)),
+            ["var", "a", ["?:", "json", call("graphExpr", depth), subexpr]],
+            ["var", "p", call("pendingSlot", "level", "n")],
+            ["set", "n", call("saveOperand", pending, "n", "a", top)],
+            ["set", "more", take(",")]]],
+        ["do", call("need", "close")],
+        guard(["&&", tag("-"), ["==", "n", 1]], ["set", "k", text("neg")]),
+        guard(["&&", ["&&", ["!", "json"], "indexed"], ["==", "n", 2]], ["set", "k", text("slice")]),
+        ["var", "expected", ["?:", unary, 1, ["?:", tag("?:"), 3, 2]]],
+        guard(["&&", ["!=", "k", text("call")], ["!=", "n", "expected"]], fail("at", "arity", "k")),
+        guard(tag("slice"), ["var", "width", at("pendingArgs", call("pendingSlot", "level", 1))],
+              guard(["||", ["||", ["!=", at("op", "width"), text("num")], ["<", width, 1]], [">", width, 1024]],
+                    fail("at", "slice-length", "name"))),
+        ["var", "e", call("make", "k", "name", "at")], ["var", "j", 0],
+        ["while", ["<", "j", "n"], [
+            ["var", "p", call("pendingSlot", "level", "j")],
+            ["var", "a", call("takeOperand", pending, "e")],
+            ["do", call("append", "e", "a")], ["set", "j", ["+", "j", 1]]]],
+        ["return", "e"]])
+
+    def leaf(kind, payload):
+        return ["return", call("make", text(kind), payload, "at")]
+
+    def operator(kind, *children):
+        node = call("make", kind, 0, "at")
+        for child in children:
+            node = call("append", node, child)
+        return node
+
+    token = at("tokens", at("cursor"))
+    kind = call("tokenKind", token)
+    inner = ["var", "inner", call("parseExpr", 8, depth, level)]
+    check("primary", "depth level", [
+        position,
+        guard(take("("), ["var", "sub", call("parseExpr", 1, depth, "level")], need(")"), ["return", "sub"]),
+        guard(take("!"), inner, ["return", operator(text("!"), "inner")]),
+        guard(take("-"), guard(["==", kind, 2], leaf("num", call("signedNumber", 1))),
+              inner, ["return", operator(text("neg"), "inner")]),
+        guard(["==", kind, 2], leaf("num", call("natural"))),
+        guard(["==", kind, 3], leaf("text", call("pop"))),
+        ["var", "name", call("ident")],
+        guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
+        guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
+        leaf("id", "name")])
+    check("expr", "", [["return", call("parseExpr", 1, 0, 0)]])
+    check("parseExpr", "p depth level", [
+        guard([">=", "level", 64], fail(call("row"), "limit", tall)),
+        guard([">", "depth", 128], ["do", call("error", text("limit"))]),
+        ["var", "x", call("primary", "depth", "level")], ["var", "look", call("peek")],
+        ["var", "strength", strength("look")],
+        ["while", [">=", "strength", "p"], [
+            position, ["var", "k", call("pop")],
+            ["var", "y", call("parseExpr", ["+", "strength", 1], depth, level)],
+            ["set", "x", operator("k", "x", "y")], ["set", "look", call("peek")],
+            ["set", "strength", strength("look")]]],
+        guard(["&&", ["==", "p", 1], ["==", "look", text("?")]],
+              position, ["do", call("pop")], ["var", "whenTrue", subexpr], need(":"),
+              ["var", "whenFalse", subexpr], ["set", "x", operator(text("?:"), "x", "whenTrue", "whenFalse")]),
+        ["return", "x"]])
+    invalid = ["||", [">", call("len", "k"), 2],
+               ["&&", ["&&", ["!", strength("k")], ["!=", "k", text("!")]], ["!=", "k", text("?:")]]]
+    check("graphExpr", "depth", [
+        position, guard([">", "depth", 64], fail("at", "limit", tall)),
+        guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
+              leaf("id", call("ident"))),
+        guard(["!", take("[")], leaf("num", call("integer"))),
+        ["var", "k", call("quoted")], ["var", "name", 0],
+        guard(["&&", ["==", at("wire"), 2], tag("text")], need(","), ["var", "value", call("quoted")],
+              need("]"), leaf("text", "value")),
+        ["if", ["||", ["||", tag("call"), tag("at")], tag("slice")],
+         [need(","), ["set", "name", call("ident")]], [guard(invalid, ["do", call("error", text("operator"))])]],
+        ["return", call("readOperands", "k", "name", "at", "depth", ["-", "depth", 1], 1)]])
+
+    # Outside these bodies, only indexed reads are needed. Inspect whole
+    # arrays and slices as well as assignment targets and nested calls.
+    roots = {}
+    internal = {"make", "append", "primary", "parseExpr", "readOperands"}
+
+    def inspect(expr):
+        if not isinstance(expr, list) or expr[0] == "text":
+            return
+        if expr[0] == "call":
+            require(expr[1] not in internal, owner + ": unexpected expression constructor")
+            if expr[1] == "graphExpr":
+                require(expr == call("graphExpr", 1), owner + ": incorrect graph root depth")
+                roots[owner] = roots.get(owner, 0) + 1
+            require(not any(isinstance(a, str) and a in layout for a in expr[2:]),
+                    owner + ": unexpected expression table argument")
+        if expr[0] == "slice":
+            require(expr[1] not in layout, owner + ": unexpected expression table slice")
+        for arg in expr[1:]:
+            inspect(arg)
+
+    for owner, proc in owners.items():
+        if owner in internal or owner in ("expr", "graphExpr"):
+            continue
+        for stmt in graph_statements(proc["body"]):
+            if stmt[1] == "set" and isinstance(stmt[2], list):
+                require(stmt[2][1] not in layout, owner + ": unexpected expression table write")
+            for expr in stmt[2:] if stmt[1] in ("var", "set") else stmt[2:3]:
+                inspect(expr)
+    require(roots == GRAPH_ROOTS, "incorrect external expression roots")
+
+
 def check_step_meter(procedures):
     from prove_runtime import require
 
@@ -278,6 +452,109 @@ def check_value_arguments(procedures):
     for name, pairs in VALUE_PAIRS.items():
         require(list(comparisons(callers[name])) == [value_comparison(a, b) for a, b in pairs],
                 f"{name}: incorrect symbolic value arguments")
+
+
+TOKEN_READERS = {
+    "error": ["tokenText"], "ident": ["tokenKind"], "quoted": ["tokenKind"],
+    "signedNumber": ["tokenKind", "tokenText"], "integer": ["tokenKind", "tokenText"],
+    "primary": ["tokenKind"] * 3, "procBlock": ["tokenKind", "tokenText", "tokenText"],
+    "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
+    "readPure": ["tokenText"], "readRange": ["tokenKind"],
+}
+TOKEN_PROCEDURES = ("lex", "row", "peek", "pop", *TOKEN_READERS)
+
+
+def check_token_storage(procedures, buffers):
+    """Check the boundary between the scanner and the proven packing functions."""
+    from prove_runtime import require
+    require(buffers.get("tokens") == 1048576, "incorrect token capacity")
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if "tokens" in p["uses"]}
+    require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
+    limit = ["do", call("issue", "lineNo", ["text", "limit"], ["text", "tokens"])]
+
+    def store(category, spelling):
+        return ["set", at("tokens", "n"), call("packToken", call("tokenHeader", "lineNo", category), spelling)]
+
+    lex = bodies["lex"]
+    require(len(lex) == 9 and lex[1:5] == [
+        ["var", "lineIndex", 1], ["var", "lineNo", call("sourcePosition", "file", "lineIndex")],
+        ["var", "n", "start"], ["if", [">", "n", 1048575], [limit], []]]
+        and lex[6][0] == "while" and lex[-2:] == [store(0, 0), ["return", "n"]],
+        "incorrect token start or EOF")
+    # Non-whitespace, non-comment branch. Reserve the EOF cell before scanning.
+    emit = lex[6][2][-1][3][0][3]
+    require(len(emit) == 6 and emit[:3] == [
+        ["if", [">=", "n", 1048575], [limit], []], ["var", "category", 4], ["var", "spelling", 0]]
+        and emit[3][:2] == ["if", ["==", "c", 34]]
+        and emit[-2:] == [store("category", "spelling"), ["set", "n", ["+", "n", 1]]],
+        "incorrect token reservation or packing")
+    writes = [s[2:] for p in procedures if "tokens" in p["uses"]
+              for s in graph_statements(p["body"]) if s[1] == "set" and
+              (s[2] in ("lineNo", "n", "category", "spelling") and p["proc"] == "lex"
+               or isinstance(s[2], list) and s[2][:2] == ["at", "tokens"])]
+    require(writes == [
+        ["lineNo", call("sourcePosition", "file", "lineIndex")],
+        ["category", 3], ["spelling", call("decode", call("part", "src", ["+", "a", 1],
+                                                        ["-", ["-", "i", "a"], 1]))],
+        ["category", 1], ["category", 2], ["spelling", call("part", "src", "a", ["-", "i", "a"])],
+        store("category", "spelling")[1:], ["n", ["+", "n", 1]], store(0, 0)[1:]],
+        "unexpected token write")
+    current = at("tokens", at("cursor"))
+    require(bodies["row"] == [["return", call("tokenPosition", current)]] and
+            bodies["peek"] == [
+                ["if", ["==", call("tokenKind", current), 3], [["return", ["text", "$string"]]], []],
+                ["return", call("tokenText", current)]] and
+            bodies["pop"] == [
+                ["var", "i", at("cursor")],
+                ["if", ["!", call("tokenKind", at("tokens", "i"))],
+                 [["do", call("error", ["text", "unexpected-eof"])]], []],
+                ["set", at("cursor"), ["+", "i", 1]], ["return", call("tokenText", at("tokens", "i"))]],
+            "incorrect token decoder or cursor")
+
+    # Every other read decodes one word at the cursor or the next slot.
+    # Raw table arguments, slices and unwrapped loads are forbidden.
+    def accesses(node):
+        if isinstance(node, list):
+            if node[:1] == ["text"]:
+                return
+            if node[:2] == ["at", "tokens"]:
+                yield node
+                return
+            if node[:1] == ["call"] and node[1] in ("tokenKind", "tokenText"):
+                yield node
+                return
+            for part in node:
+                yield from accesses(part)
+        else:
+            require(node != "tokens", "raw token table access")
+
+    require(list(accesses(lex)) == [at("tokens", "n")] * 2, "unexpected scanner token access")
+    for name, fields in TOKEN_READERS.items():
+        word = at("tokens", ["+", at("cursor"), 1]) if name in ("procBlock", "readPure") else current
+        require(list(accesses(bodies[name])) == [call(field, word) for field in fields],
+                name + ": incorrect token access")
+
+
+def check_coefficient(procedures):
+    """Accept only literal leaves reached through the counted unary signs."""
+    from prove_runtime import require
+    owners = [p for p in procedures if "signedCoefficient" in p["uses"]]
+    require([p["proc"] for p in owners] == ["isolate"], "unexpected signed coefficient client")
+    loops = [s for s in graph_statements(owners[0]["body"])
+             if s[1] == "while" and s[2] == ["&&", ["<=", "pos", "last"], ["!", "term"]]]
+    require(len(loops) == 1, "missing coefficient scan")
+    product = ["*", "b", 8]
+    require(operations(loops[0][3]) == [
+        ["var", "atom", ["?:", "pos", at("child", ["-", ["+", product, "pos"], 1]), "common"]],
+        ["var", "signs", 0],
+        ["while", ["==", at("op", "atom"), ["text", "neg"]], [
+            ["set", "atom", at("child", ["*", "atom", 8])], ["set", "signs", ["+", "signs", 1]]]],
+        ["if", ["==", at("op", "atom"), ["text", "num"]], [
+            ["var", "m", call("signedCoefficient", at("val", "atom"), "signs", at("wide", "s"))],
+            ["if", ["!", "pos"], [["set", "coefficient", "m"]], [
+                ["if", ["&&", "coefficient", ["==", "m", "coefficient"]],
+                 [["set", "term", at("child", ["-", ["+", product, 2], "pos"])]], []]]]], []],
+        ["set", "pos", ["+", "pos", 1]]], "incorrect signed coefficient scan")
 
 
 LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr")
@@ -1497,9 +1774,13 @@ def audit_compiler(clc):
                                      "--require-contracts", project / "contracts.json",
                                      "--require-effects", project / "effects.json"])
     try:
-        procedures = json.loads(graph)["procedures"]
+        parsed = json.loads(graph)
+        procedures = parsed["procedures"]
+        check_expression_storage(procedures, dict(parsed["buffers"]))
         check_dispatch_tables(procedures)
         check_literal_layout(procedures)
+        check_token_storage(procedures, dict(parsed["buffers"]))
+        check_coefficient(procedures)
         check_frame_access(procedures)
         check_argument_layout(procedures)
         check_contract_import(procedures)
@@ -1513,9 +1794,9 @@ def audit_compiler(clc):
         check_step_meter(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
+    print("Checked compiler dispatch, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections, "
-          "write histories and step charges.")
+          "expression construction, write histories and step charges.")
 
 
 def tree(node):

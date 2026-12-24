@@ -43,7 +43,7 @@ unverified proc builtin(name) uses [] {
     [name] if (name=="part" || name=="failAt") { [] return 3; }
     [] return -1;
 }
-unverified proc procBlock(depth,safe) uses [varLine,tok,kind,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,ident,op,lhs] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,ident,op,lhs] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -74,8 +74,8 @@ unverified proc procBlock(depth,safe) uses [varLine,tok,kind,cursor,nextIndex,re
                 [need] need("=");
                 [rhs,i,expr] rhs[i] = expr();
             } else {
-                [k,safe,kind,cursor] var transfer = safe && (k=="seal" || k=="release") && kind[cursor[0]+1]==1;
-                [safe,k,tok,cursor] var proofStep = safe && k=="assert" && tok[cursor[0]+1]!="=" && tok[cursor[0]+1]!="[";
+                [k,safe,tokenKind,tokens,cursor] var transfer = safe && (k=="seal" || k=="release") && tokenKind(tokens[cursor[0]+1])==1;
+                [safe,k,tokenText,tokens,cursor] var proofStep = safe && k=="assert" && tokenText(tokens[cursor[0]+1])!="=" && tokenText(tokens[cursor[0]+1])!="[";
                 [transfer,k,proofStep] if (transfer || k=="return" || proofStep) {
                     [action,i,pop] action[i] = pop();
                     [rhs,i,expr] rhs[i] = expr();

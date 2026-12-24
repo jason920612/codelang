@@ -8,10 +8,10 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_argument_layout, check_contract_import, check_dispatch_tables,
-                          check_edge_index, check_entry_witness, check_literal_layout,
+from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_dispatch_tables,
+                          check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_step_meter, check_term_evidence,
-                          check_trace_storage, check_value_arguments, check_write_history, graph_statements,
+                          check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           refs, value_comparison)
 import translation
 
@@ -1158,6 +1158,42 @@ def check_update_placement(contracts, buffers):
         rejects(lambda: inspect(invalid), f"hidden update in {invalid}")
 
 
+def check_expression_mutations(procedures, buffers, mutate_body):
+    for name, before, after in [
+        ("make", ["slice", "loc", "e", 1], ["slice", "loc", ["at", "eTop", 0], 1]),
+        ("append", ["at", "height", "a"], ["at", "height", "e"]),
+        ("append", ["call", "childEdge", "e", "n"], ["call", "childEdge", "a", "n"]),
+        ("readOperands", ["call", "pendingSlot", "level", "j"],
+         ["call", "pendingSlot", "level", ["-", ["-", "n", 1], "j"]]),
+        ("readOperands", ["call", "append", "e", "a"], ["call", "append", "a", "e"]),
+        ("primary", ["call", "parseExpr", 1, ["+", "depth", 1], "level"],
+         ["call", "parseExpr", 1, ["+", "depth", 1], ["+", "level", 1]]),
+        ("parseExpr", ["call", "make", ["text", "?:"], 0, "at"],
+         ["call", "make", ["text", "?:"], 0, ["call", "row"]]),
+        ("graphExpr", ["-", "depth", 1], "depth"),
+        ("expr", ["call", "parseExpr", 1, 0, 0], ["call", "parseExpr", 1, 0, 1]),
+    ]:
+        changed = mutate_body(name, before, after)
+        rejects(lambda: check_expression_storage(changed, buffers), name + ": wrong expression operands")
+
+    # A reader must not overwrite a row, lend its storage or attach a
+    # child through a second call site, even when nested in a branch.
+    reader = next(p for p in procedures if p["proc"] == "showExpr")
+    for stmt in [
+        [["op", "e"], "set", ["at", "op", "e"], 0],
+        [["takeOperand", "eTop", "e"], "do", ["call", "takeOperand", "eTop", "e"]],
+        [["takeOperand", "pendingArgs", "e"], "do", ["call", "takeOperand", ["slice", "pendingArgs", 0, 1], "e"]],
+        [["append", "e"], "do", ["call", "append", "e", 1]],
+    ]:
+        extra = [["e"], "if", "e", [stmt], []]
+        altered = dict(reader, body=[extra, *reader["body"]])
+        changed = [altered if p is reader else p for p in procedures]
+        rejects(lambda: check_expression_storage(changed, buffers), "extra expression writer")
+    for name in ("pendingArgs", "child"):
+        smaller = {**buffers, name: buffers[name] - 1}
+        rejects(lambda: check_expression_storage(procedures, smaller), name + ": truncated expression table")
+
+
 def check_dispatch_mutations(procedures):
     for proc in procedures:
         if proc["proc"] not in ("builtin", "mathOp"):
@@ -1541,10 +1577,13 @@ def check(source, graph, effects):
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph["procedures"])
     check_literal_layout(graph["procedures"])
+    check_token_storage(graph["procedures"], buffers)
+    check_coefficient(graph["procedures"])
     check_frame_access(graph["procedures"])
     check_argument_layout(graph["procedures"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"])
+    check_expression_storage(graph["procedures"], buffers)
     check_value_arguments(graph["procedures"])
     check_term_evidence(graph["procedures"])
     check_edge_index(graph["procedures"])
@@ -1616,6 +1655,7 @@ def check(source, graph, effects):
             altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
             return [altered if p is owner else p for p in graph["procedures"]]
 
+        check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name, needle, replacement in [
             ("checkProcExpr", ["slice", "literalCount", "f", 1], ["slice", "literalCount", 0, 1]),
             ("emitDefinition", ["call", "num", ["at", "literalCount", "i"]],
@@ -1624,6 +1664,23 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_literal_layout(changed), name + ": invalid literal storage")
+        for name, needle, replacement in [
+            ("lex", [">=", "n", 1048575], [">", "n", 1048575]),
+            ("lex", ["call", "tokenHeader", "lineNo", "category"], ["call", "tokenHeader", "lineNo", 0]),
+            ("lex", ["call", "tokenHeader", "lineNo", 0], ["call", "tokenHeader", "lineNo", 3]),
+            ("peek", ["text", "$string"], ["text", ""]),
+            ("pop", ["+", "i", 1], "i"),
+            ("readPure", ["+", ["at", "cursor", 0], 1], ["at", "cursor", 0]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_token_storage(changed, buffers), name + ": incorrect packed token access")
+        for needle, replacement in [
+            (["+", "signs", 1], ["+", "signs", 2]),
+            (["at", "val", "atom"], ["at", "val", "common"]),
+            (["==", "m", "coefficient"], ["!=", "m", "coefficient"]),
+        ]:
+            changed = mutate_body("isolate", needle, replacement)
+            rejects(lambda: check_coefficient(changed), "incorrect literal coefficient")
         for name, needle, replacement in [
             ("edges", ["slice", "edgeIndex", "name", 1], ["slice", "edgeIndex", "i", 1]),
             ("edges", ["at", "edgeWindow", 0], ["at", "edgeWindow", 1]),

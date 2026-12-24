@@ -78,6 +78,84 @@ fn childEdge implements ChildEdge {
     return [parentNode,position] = parentNode * 8 + position;
 }
 
+// Allocate after parsing the operands. Source text and imported graphs
+// share the same tables, including the full signed range of a literal.
+intent NewExpression<i64>(total[1]: 0..65535, kindCell[1]: 0..65535,
+    valueCell[1]: -9223372036854775808..9223372036854775807,
+    sourceCell[1]: 0..129048577, levelCell[1]: 0..64,
+    tag: 1..65535, payload: -9223372036854775808..9223372036854775807,
+    position: 1..129048577) -> 1..65535 {
+    uses [];
+    requires total[0] < 65535 && kindCell[0] == 0 && valueCell[0] == 0 &&
+        sourceCell[0] == 0 && levelCell[0] == 0;
+    updates total[0] = total[0] + 1;
+    updates kindCell[0] = tag;
+    updates valueCell[0] = payload;
+    updates sourceCell[0] = position;
+    updates levelCell[0] = 1;
+    ensures result == total[0] + 1;
+}
+proc newExpression implements NewExpression {
+    [kindCell,tag] kindCell[0] = tag;
+    [valueCell,payload] valueCell[0] = payload;
+    [sourceCell,position] sourceCell[0] = position;
+    [levelCell] levelCell[0] = 1;
+    [total] total[0] = total[0] + 1;
+    [total] return total[0];
+}
+
+// Only the newest node can gain operands. Each operand is already
+// complete and strictly older. Following any edge decreases its ID.
+intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: 1..64, edgeCell[1]: 0..65535,
+    parentNode: 1..65535, lastNode: 1..65535, operand: 1..65535,
+    subHeight: 1..63, offset: 8..524287) -> 1..65535 {
+    uses [];
+    requires parentNode == lastNode && operand < parentNode && sizeCell[0] < 8 &&
+        offset == parentNode * 8 + sizeCell[0] && edgeCell[0] == 0;
+    updates edgeCell[0] = operand;
+    updates levelCell[0] = levelCell[0] > subHeight ? levelCell[0] : subHeight + 1;
+    updates sizeCell[0] = sizeCell[0] + 1;
+    ensures result == parentNode && operand < result;
+}
+proc attachOperand implements AttachOperand {
+    [edgeCell,operand] edgeCell[0] = operand;
+    [levelCell,subHeight] levelCell[0] = subHeight >= levelCell[0] ? subHeight + 1 : levelCell[0];
+    [sizeCell] sizeCell[0] = sizeCell[0] + 1;
+    [parentNode] return parentNode;
+}
+
+// Variadic nodes keep eight slots per enclosing operator until their
+// closing delimiter. Parentheses alone do not consume an operator level.
+intent PendingSlot(level: 0..63, position: 0..7) -> 0..511 {
+    uses [];
+    ensures result / 8 == level && result % 8 == position && result == level * 8 + position;
+}
+fn pendingSlot implements PendingSlot {
+    return [level,position] = 8 * level + position;
+}
+intent SaveOperand(cell[1]: 0..65535, position: 0..7,
+                   operand: 1..65535, latest: 1..65535) -> 1..8 {
+    uses [];
+    requires cell[0] == 0 && operand == latest;
+    updates cell[0] = operand;
+    ensures result == position + 1;
+}
+proc saveOperand implements SaveOperand {
+    [cell,operand] cell[0] = operand;
+    [position] return position + 1;
+}
+intent TakeOperand(cell[1]: 0..65535, parentNode: 1..65535) -> 1..65534 {
+    uses [];
+    requires cell[0] > 0 && cell[0] < parentNode;
+    updates cell[0] = 0;
+    ensures result == cell[0] && result < parentNode;
+}
+proc takeOperand implements TakeOperand {
+    [cell] var saved: 1..65534 = cell[0];
+    [cell] cell[0] = 0;
+    [saved] return saved;
+}
+
 // A pending expression cannot be entered a second time. Completing a
 // child releases its edge. A root never needs an edge to return through.
 intent EnterNode(edgeSlot[1]: 0..524287, nodeId: 1..65535, linkId: 0..524287) -> 1..65535 {

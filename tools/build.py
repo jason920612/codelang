@@ -77,7 +77,8 @@ def partition(code, dispatch=None):
                    *audit_native.TERM_PROCEDURES, *audit_native.VALUE_PAIRS, *audit_native.EDGE_PROCEDURES,
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES,
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
-                   *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS)
+                   *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
+                   *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES, "isolate")
         # Several checks share the same entry and frame procedures.
         for procedure in dict.fromkeys(audited):
             name = "z_" + procedure

@@ -173,3 +173,44 @@ proc sourcePosition implements SourcePosition {
     [encoded] return encoded;
 }
 
+// A token is a location, a kind (including EOF), and an interned
+// spelling. The low 16 bits select the spelling. The next three bits
+// distinguish empty strings (kind 3, spelling 0) from file ends.
+intent TokenHeader(position: 1..129048577, category: 0..4) -> 8..1032388620 {
+    uses [];
+    ensures result == position * 8 + category &&
+        result / 8 == position && result % 8 == category;
+}
+fn tokenHeader implements TokenHeader {
+    return [position,category] = 8 * position + category;
+}
+intent PackToken<i64>(header: 8..1032388620, spelling: 0..65535) -> 524288..67658620665855 {
+    uses [];
+    ensures result == header * 65536 + spelling &&
+        result % 65536 == spelling && result / 65536 == header;
+}
+fn packToken implements PackToken {
+    return [header,spelling] = header * 65536 + spelling;
+}
+intent TokenText<i64>(word: 524288..67658620665855) -> 0..65535 {
+    uses [];
+    ensures result == word % 65536;
+}
+fn tokenText implements TokenText {
+    return [word] = word % 65536;
+}
+intent TokenKind<i64>(word: 524288..67658620665855) -> 0..7 {
+    uses [];
+    ensures result == (word / 65536) % 8;
+}
+fn tokenKind implements TokenKind {
+    return [word] = word / 65536 % 8;
+}
+intent TokenPosition<i64>(word: 524288..67658620665855) -> 1..129048577 {
+    uses [];
+    ensures result == word / 65536 / 8;
+}
+fn tokenPosition implements TokenPosition {
+    return [word] = word / 65536 / 8;
+}
+

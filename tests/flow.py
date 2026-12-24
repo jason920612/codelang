@@ -61,8 +61,19 @@ fn caller implements Caller {{ return [identity,x{forward}] = identity(x{forward
         wide(claim)
     # The parent can recover x from either form of doubling or a square
     # on a single half-axis, even at the largest representable square.
-    for claim in ["2 * result == x + x", "result + result == 2 * x", "result + result == x * 2"]:
+    for claim in ["2 * result == x + x", "result + result == 2 * x", "result + result == x * 2",
+                  "-(-2) * result == x + x", "result + result == x * -(-(2))"]:
         wide(claim, caller="x")
+    # Numeric cancellation is local to the proof. Keep unary nodes in the
+    # public graph even when the matching factor is a signed literal.
+    wide("result * -(1) == -(1) * x", caller="x")
+    wide("-(2) * result == x * -2", caller="x")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert json.loads(graph.read_bytes())["functions"][0]["ensures"] == [
+        "==", ["*", ["-", 2], "result"], ["*", "x", -2]]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    wide("result * -(1) == 1 * 1", bounds="-1..1", value="-1", caller="1", error="proof-required Caller")
     for bounds in ["0..3037000499", "-3037000499..0"]:
         wide("result * result == x * x", bounds=bounds, caller="x")
     # Opposite half-axes touch at zero. Only the nonnegative root is
@@ -90,6 +101,8 @@ fn caller implements Caller { return [root,x] = root(x); }
     wide("2 * (7 - result) == 0", value="7", caller="0", error="proof-required Caller")
 
     ambiguous = "intent-uniqueness-unproved"
+    wide("result * -(0) == -(0) * x", error=ambiguous)
+    wide("result * -(factor) == x * -(factor)", ", factor: -1..1", error=ambiguous)
     wide(product, ", factor: -3..3", error=ambiguous)
     wide(product, ", factor: -3..3", "requires factor != 0 || x == 0;", error=ambiguous)
     wide(product, ", factor: -3..3, z: -3..3", "requires z != 0;", error=ambiguous)
@@ -112,6 +125,12 @@ fn caller implements Caller { return [root,x] = root(x); }
     wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 8}")
     wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 7}", error="overflow")
     wide("result + 7 == x + 7", bounds=f"0..{(1 << 63) - 1}", error="overflow")
+    # The first negation must be defined even if a second one cancels it.
+    wide("result * -9223372036854775808 == x * -9223372036854775808", bounds="0..1", caller="x")
+    wide("result * -(-(-9223372036854775808)) == x * -(-(-9223372036854775808))",
+         bounds="0..1", error="overflow")
+    src.write_text(template.replace("result == x", "result * -(-2147483648) == x * -(-2147483648)"))
+    invoke(clc, "check", src, "--strict", error="overflow")
 
     src.write_text(template.replace("uses [];", "uses []; requires 2 * x == 123456;"))
     invoke(clc, "check", src, "--strict")
@@ -2299,6 +2318,21 @@ unverified proc main() uses [nargs,num,show,part,word] {
     invoke(clc, "emit-c", src, "main", error="limit expressions")
 
 
+def check_deep_source():
+    # Four spaces at every level used to push this output over the 1 MiB input limit.
+    src = work / "deep-source.cl"
+    src.write_text("unverified proc test(x) uses [] {" + "[] if(1){" * 48 +
+                   "[] x=0;" * 5110 + "}" * 48 + "[] return 0;}")
+    graph = invoke(clc, "graph", src)
+    source = invoke(clc, "source", src)
+    lines = [line for line in source.splitlines() if line.lstrip().startswith(b"[] if")]
+    assert [len(line) - len(line.lstrip()) for line in lines] == [
+        4 * min(level, 8) + max(0, level - 8) for level in range(1, 49)]
+    assert len(source) <= 1024 * 1024
+    src.write_bytes(source)
+    assert invoke(clc, "graph", src) == graph
+
+
 def check_depth_and_roundtrip():
     src = work / "depth.cl"
     base = "intent I(x: 0..1) -> 0..1 { uses []; ensures result == x; }"
@@ -2479,6 +2513,53 @@ def check_dependency_lists():
 def check_expression_capacity():
     src, graph = work / "expressions.cl", work / "expressions.json"
 
+    # Both inner calls have eight arguments in different orders. The first
+    # branch reaches height 64 (two calls, 61 negations and a literal).
+    # Appending the shallower siblings must preserve that maximum.
+    branch = "-(" * 61 + "1" + ")" * 61
+    nested = """intent Pick(a:-1..8,b:-1..8,c:-1..8,d:-1..8,e:-1..8,f:-1..8,g:-1..8,h:-1..8) -> -1..8 {
+    uses []; ensures result == a;
+}
+fn pick implements Pick { return [a] = a; }
+intent Outer() -> -1..8 { uses [Pick]; ensures result == -1; }
+fn outer implements Outer {
+    return [pick] = pick(pick(EXPR,2,3,4,5,6,7,8),2,3,4,5,6,7,pick(8,7,6,5,4,3,2,1));
+}""".replace("EXPR", branch)
+    src.write_text(nested)
+    encoded = invoke(clc, "graph", src, "--strict")
+    data = json.loads(encoded)
+    outer = data["functions"][-1]["nodes"][-1]["expr"]
+    deep = 1
+    for _ in range(61):
+        deep = ["-", deep]
+    assert outer == ["call", "pick", ["call", "pick", deep, *range(2, 9)],
+                     *range(2, 8), ["call", "pick", *range(8, 0, -1)]]
+    graph.write_bytes(encoded)
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == encoded
+    assert int(invoke(clc, "run", src, "outer", "--strict")) == -1
+
+    outer[-1].append(9)
+    graph.write_text(json.dumps(data))
+    src.write_text(nested.replace("2,1)", "2,1,9)"))
+    for path in (src, graph):
+        invoke(clc, "check", path, "--strict", error="arity too many arguments")
+    outer[-1].pop()
+    outer[2][2] = ["-", deep]
+    graph.write_text(json.dumps(data))
+    src.write_text(nested.replace(branch, f"-({branch})"))
+    for path in (src, graph):
+        invoke(clc, "check", path, "--strict", error="limit expression height")
+
+    # The ternary node belongs to the '?' token, before either arm.
+    src.write_text("""intent A(x:0..1) -> 0..1 { uses []; ensures result == x; }
+fn a implements A {
+    return [x] = x
+        ?
+        1 : 0;
+}""")
+    invoke(clc, "check", src, "--strict", error=":4: type ?:")
+
     # A balanced sum of n zeros has 2*n-1 nodes. Adding x and the
     # postcondition brings each identity to 2*n+4, well below the
     # per-path proof limit even when all eight share one syntax table.
@@ -2487,25 +2568,30 @@ def check_expression_capacity():
             return "0"
         return f"({zeros(n//2)}+{zeros(n-n//2)})"
 
-    # 7*8192 + 8182 + 9 = 65535. The final addition is allocated last
-    # in source order. Its right child calls another high-index tree.
-    trees = [zeros(4094)] * 7 + [zeros(4089)]
+    # 7*8192 + 8174 + 17 = 65535. In postorder the final call owns
+    # node 65535, so its eighth operand occupies child[524287].
+    trees = [zeros(4094)] * 7 + [zeros(4085)]
+    extra = "".join(f"{name}:0..10," for name in "abcdefg")
     program = "".join(
-        f"intent I{i}(x:0..10) -> 0..10 {{ uses []; ensures result == x; }}\n"
+        f"intent I{i}({extra if i == 7 else ''}x:0..20) -> 0..20 {{ uses []; ensures result == x; }}\n"
         f"fn f{i} implements I{i} {{ return [x] = x+{tree}; }}\n"
         for i, tree in enumerate(trees)
     ) + """intent Last(x:0..10) -> 0..20 { uses [I7]; ensures result == x+x; }
-fn last implements Last { return [x,f7] = x + f7(x); }
+fn last implements Last { return [x,f7] = f7(0,1,2,3,4,5,6,x - -x); }
 """
     src.write_text(program)
     assert b"VERIFIED last implements Last" in invoke(clc, "check", src, "--strict")
-    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    encoded = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(encoded)
+    assert invoke(clc, "graph", graph, "--strict") == encoded
     for path in (src, graph):
         assert int(invoke(clc, "run", path, "last", "7", "--strict")) == 14
 
     # A single unary negation adds one node without changing the result.
-    src.write_text(program.replace("x + f7(x)", "x - -f7(x)"))
-    invoke(clc, "check", src, "--strict", error="limit expressions")
+    src.write_text(program.replace("f7(0,", "f7(-(0),"))
+    graph.write_bytes(encoded.replace(b'["call","f7",0', b'["call","f7",["-",0]'))
+    for path in (src, graph):
+        invoke(clc, "check", path, "--strict", error="limit expressions")
 
     # An abandoned three-arm query must not leave a large expression ID
     # among the symbolic rows consumed by the next two-arm query.
@@ -2701,16 +2787,30 @@ def check_capacity():
     src.write_bytes(src.read_bytes() + b"\n")
     invoke(clc, "check", src, error="1 MiB")
 
-    # Exactly 393216 tokens. Parentheses add tokens without consuming AST slots.
+    # Approach the new bound without exhausting the statement or tree tables.
     def assignment(depth):
         return b"[x] x = -" + b"(" * depth + b"x" + b")" * depth + b";\n"
 
     tokens = (b"unverified proc main() uses [] { [] var x = -1;\n" +
-              assignment(44) * 4095 + assignment(32) + b"[x] return x; }")  # 24 + 4095*96 + 72
+              assignment(125) * 4000 + b"[x] return x; }")  # 1,032,024 tokens
+    assert len(tokens) <= limit
     src.write_bytes(tokens)
     invoke(clc, "check", src)
-    src.write_bytes(tokens.replace(b"return x", b"return -x"))
+    # Every file needs a final EOF cell. At the limit, syntax analysis
+    # still runs. One more token must fail before any out-of-bounds store.
+    src.write_bytes(b";" * (limit - 1))
+    invoke(clc, "check", src, error="expected fn")
+    src.write_bytes(b";" * limit)
     invoke(clc, "check", src, error="limit tokens")
+
+    # The old 393216-token ceiling rejected this graph despite fitting
+    # within the input size limit with over 200 KiB to spare.
+    src.write_bytes(b"unverified proc f(x) uses [] {[x] return x;} unverified proc m() uses [f] {" +
+                    (b"[f] " + b"f(" * 7 + b"0" + b")" * 7 + b";") * 7600 + b"[] return 0;}")
+    graph = invoke(clc, "graph", src)
+    assert len(graph) <= limit
+    src.write_bytes(graph)
+    assert invoke(clc, "graph", src) == graph
 
     # Verify that file and line information remain disjoint in a project.
     assert int(invoke(clc, "run", root / "compiler/contracts.cl", "sourceBase", "64", "--strict")) == 64 * 2000000
@@ -3238,4 +3338,5 @@ with tempfile.TemporaryDirectory() as tmp:
     check_expression_capacity()
     check_tables()
     check_literal_order()
+    check_deep_source()
     check_depth_and_roundtrip()

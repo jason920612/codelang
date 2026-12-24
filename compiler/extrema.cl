@@ -40,3 +40,20 @@ proc remainderEdge implements RemainderEdge {
     [endpoint] if (endpoint <= 0) { [] return 0; }
     [endpoint,limit] return endpoint > limit ? limit : endpoint;
 }
+
+// A numeric leaf with one or more minus signs must survive the first
+// negation even when an even number of signs would restore its value.
+// Zero cannot cancel a product and also marks an invalid coefficient.
+intent SignedCoefficient<i64>(value: -9223372036854775808..9223372036854775807,
+    signs: 0..64, wideMode: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (wideMode == 0 && (value < -2147483648 || value > 2147483647) ? 0 :
+        signs == 0 ? value : value == -9223372036854775808 || wideMode == 0 && value == -2147483648
+        ? 0 : signs % 2 == 1 ? -value : value);
+}
+proc signedCoefficient implements SignedCoefficient {
+    [wideMode,value] if (wideMode == 0 && (value < -2147483648 || value > 2147483647)) { [] return 0; }
+    [signs] if (signs == 0) { [value] return value; }
+    [value,wideMode] if (value == -9223372036854775808 || wideMode == 0 && value == -2147483648) { [] return 0; }
+    [signs,value] return signs % 2 == 1 ? -value : value;
+}
