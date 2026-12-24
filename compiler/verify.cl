@@ -163,7 +163,7 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
 // Products and quotients consume both ends immediately. No calls between
 // selecting the extrema and passing the pair to interval may reuse them.
 buffer cornerRange[2];
-unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -174,7 +174,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
     [partial] var covered = partial ? 2 : 0;
     [] var bound = -1;
     [partial,k,hi,b,lo,a,opaque] if (!partial && k!=hi[b] && lo[a]!=hi[a] && !opaque[a] && !opaque[b]) {
-        [sameIndex,opaque,a,b,delta] if (sameIndex(0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) {
+        [sameTerms,a,b,delta] if (sameTerms(delta[a*16,16],delta[b*16,16])) {
             [] covered = -1;
         } else {
             [zeroMultiple,delta,a,b] if (zeroMultiple(-1,0,0,delta[a*16,16],delta[b*16,16])) { [] covered = 1; }

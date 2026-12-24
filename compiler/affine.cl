@@ -99,14 +99,23 @@ proc entryAxis implements EntryAxis {
     [position] return position + 1;
 }
 
-// Apart from known equal values, only exact forms with identical
-// origins and all sixteen coefficients equal may share an index.
-intent SameIndex<i64>(common: 0..1, unknownA: 0..1, unknownB: 0..1,
-    baseA: -9223372036854775808..9223372036854775807, baseB: -9223372036854775808..9223372036854775807,
-    a[16]: -9223372036854775808..9223372036854775807, b[16]: -9223372036854775808..9223372036854775807) -> 0..1 {
+// Filter by both exactness flags and the constants before borrowing
+// any coefficient rows. Use zero for both constants to compare slopes.
+intent MatchBases<i64>(unknownA: 0..1, unknownB: 0..1,
+    baseA: -9223372036854775808..9223372036854775807, baseB: -9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
-    ensures result == (common == 1 || unknownA == 0 && unknownB == 0 && baseA == baseB &&
-        a[0] == b[0] &&
+    ensures result == (unknownA == 0 && unknownB == 0 && baseA == baseB ? 1 : 0);
+}
+fn matchBases implements MatchBases {
+    return [unknownA,unknownB,baseA,baseB] = unknownA != 0 || unknownB != 0 || baseA != baseB ? 0 : 1;
+}
+
+// Every axis matters, including the final one. Compare the complete
+// vectors only once the caller has established exact representations.
+intent SameTerms<i64>(a[16]: -9223372036854775808..9223372036854775807,
+                      b[16]: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (a[0] == b[0] &&
         a[1] == b[1] &&
         a[2] == b[2] &&
         a[3] == b[3] &&
@@ -123,10 +132,7 @@ intent SameIndex<i64>(common: 0..1, unknownA: 0..1, unknownB: 0..1,
         a[14] == b[14] &&
         a[15] == b[15] ? 1 : 0);
 }
-proc sameIndex implements SameIndex {
-    [common] if (common == 1) { [] return 1; }
-    [unknownA,unknownB] if (unknownA != 0 || unknownB != 0) { [] return 0; }
-    [baseA,baseB] if (baseA != baseB) { [] return 0; }
+proc sameTerms implements SameTerms {
     [a,b] if (a[0] != b[0]) { [] return 0; }
     [a,b] if (a[1] != b[1]) { [] return 0; }
     [a,b] if (a[2] != b[2]) { [] return 0; }

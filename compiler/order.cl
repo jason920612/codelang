@@ -44,6 +44,27 @@ proc samePair implements SamePair {
     [a,b,x,y] return b == x && a == y ? 1 : 0;
 }
 
+// An equality can pin one end of a previously excluded pair. Prefer
+// x if both sides are fixed. The opposite row must be checked against
+// the saved exclusion before dropping an endpoint of the target.
+intent FixedEnd<i64>(x: 1..32767, y: 1..32767,
+    loX: -9223372036854775808..9223372036854775807, hiX: -9223372036854775808..9223372036854775807,
+    loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807,
+    lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807) -> 0..32767 {
+    uses [];
+    ensures result == (lowEnd >= highEnd ? 0 :
+        loX == hiX ? (loX == lowEnd || loX == highEnd ? x : 0) :
+        loY == hiY && (loY == lowEnd || loY == highEnd) ? y : 0);
+}
+proc fixedEnd implements FixedEnd {
+    [lowEnd,highEnd] if (lowEnd >= highEnd) { [] return 0; }
+    [loX,hiX] if (loX == hiX) {
+        [loX,lowEnd,highEnd,x] return loX != lowEnd && loX != highEnd ? 0 : x;
+    }
+    [loY,hiY] if (loY != hiY) { [] return 0; }
+    [loY,lowEnd,highEnd,y] return loY == lowEnd || loY == highEnd ? y : 0;
+}
+
 // A later equality can fix the peer of a saved exclusion. Only an
 // excluded endpoint may be dropped. An interior hole leaves the hull.
 intent ExcludePoint<i64>(bottom[1]: -9223372036854775808..9223372036854775807,
@@ -314,14 +335,14 @@ fn nextWalk implements NextWalk {
     return [reverse,fromB,equalityOnly,tail] = reverse == 1 || fromB == 0 || equalityOnly == 1 && tail == 0 ? 2 : 1;
 }
 
-// Fast identity test for reverse walks. The caller also checks exact
-// affine aliases and permits singletons with different identities.
-intent OrderTouch(id: 1..32767, x: 1..32767, y: 1..32767) -> 0..1 {
+// A miss has no orientation. Matching the right operand reverses
+// the edge, including the tie where both identities are the same.
+intent OrderRoute(id: 1..32767, x: 1..32767, y: 1..32767) -> -1..1 {
     uses [];
-    ensures result == (id == x || id == y ? 1 : 0);
+    ensures result == (id == y ? -1 : id == x ? 1 : 0);
 }
-fn orderTouch implements OrderTouch {
-    return [id,x,y] = id != x && id != y ? 0 : 1;
+fn orderRoute implements OrderRoute {
+    return [id,x,y] = id != y ? (id != x ? 0 : 1) : -1;
 }
 
 // X < Y gives an upper bound for X, X > Y gives a lower bound.

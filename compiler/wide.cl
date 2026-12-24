@@ -24,13 +24,13 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [sameIndex,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderTouch,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
         initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
     // Compare constants only after both rows have the same exact linear
     // part on this path. The origin can differ, even for equal ranges.
-    [sameIndex,opaque,a,b,delta] if (sameIndex(0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) {
+    [sameTerms,matchBases,opaque,a,b,delta] if (matchBases(opaque[a],opaque[b],0,0) && sameTerms(delta[a*16,16],delta[b*16,16])) {
         [followAffine,origin,a,b,equalityOnly] return followAffine(0,origin[a],origin[b],equalityOnly);
     }
     // Inspect the saved form of each value, then its canonical owner
@@ -45,12 +45,12 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameIndex,opaque,origin,delta
             [flip,a,b] var base = flip ? a : b;
             [formA,source] var stepLeft = formA[source];
             [formB,source] var stepRight = formB[source];
-            [stepOrder,formKind,source,equalValue,identity,stepLeft,base,lo,hi,stepRight,flip,sameIndex,opaque,origin,delta] var step =
+            [stepOrder,formKind,source,equalValue,identity,stepLeft,base,lo,hi,stepRight,flip,sameTerms,matchBases,opaque,origin,delta] var step =
                 stepOrder(formKind[source]=="-",
                     equalValue(identity[stepLeft],identity[base],lo[stepLeft],hi[stepLeft],lo[base],hi[base]) ||
-                        sameIndex(0,opaque[stepLeft],opaque[base],origin[stepLeft],origin[base],delta[stepLeft*16,16],delta[base*16,16]),
+                        matchBases(opaque[stepLeft],opaque[base],origin[stepLeft],origin[base]) && sameTerms(delta[stepLeft*16,16],delta[base*16,16]),
                     equalValue(identity[stepRight],identity[base],lo[stepRight],hi[stepRight],lo[base],hi[base]) ||
-                        sameIndex(0,opaque[stepRight],opaque[base],origin[stepRight],origin[base],delta[stepRight*16,16],delta[base*16,16]),
+                        matchBases(opaque[stepRight],opaque[base],origin[stepRight],origin[base]) && sameTerms(delta[stepRight*16,16],delta[base*16,16]),
                     flip,lo[stepLeft],hi[stepLeft],lo[stepRight],hi[stepRight]);
             [step] if (step!=3) { [step] return step; }
         }
@@ -94,18 +94,18 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameIndex,opaque,origin,delta
                 [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
                     [head,reverse,fromB] if (!head && !reverse && !fromB) {
-                        [orderTouch,identity,b,x,y,sameIndex,opaque,origin,delta,linkForms] fromB =
-                            orderTouch(identity[b],identity[x],identity[y]) ||
-                            linkForms && !opaque[b] && (sameIndex(0,opaque[b],opaque[x],origin[b],origin[x],delta[b*16,16],delta[x*16,16]) ||
-                            sameIndex(0,opaque[b],opaque[y],origin[b],origin[y],delta[b*16,16],delta[y*16,16]));
+                        [orderRoute,identity,b,x,y,sameTerms,matchBases,opaque,origin,delta,linkForms] fromB =
+                            orderRoute(identity[b],identity[x],identity[y])!=0 ||
+                            linkForms && !opaque[b] && (matchBases(opaque[b],opaque[x],origin[b],origin[x]) && sameTerms(delta[b*16,16],delta[x*16,16]) ||
+                            matchBases(opaque[b],opaque[y],origin[b],origin[y]) && sameTerms(delta[b*16,16],delta[y*16,16]));
                     }
                     // The queue occupies slots 1..96. Slot zero holds only the current edge.
-                    [orderEndpoint,orderSide,x,y,orderDir,j,equalValue,identity,from,lo,hi,sameIndex,opaque,origin,delta,linkForms] var dest =
+                    [orderEndpoint,orderSide,x,y,orderDir,j,equalValue,identity,from,lo,hi,sameTerms,matchBases,opaque,origin,delta,linkForms] var dest =
                         orderEndpoint(orderSide[0,1],x,y,orderDir[j],
                             equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x]) ||
-                                linkForms && !opaque[from] && sameIndex(0,opaque[from],opaque[x],origin[from],origin[x],delta[from*16,16],delta[x*16,16]),
+                                linkForms && matchBases(opaque[from],opaque[x],origin[from],origin[x]) && sameTerms(delta[from*16,16],delta[x*16,16]),
                             equalValue(identity[from],identity[y],lo[from],hi[from],lo[y],hi[y]) ||
-                                linkForms && !opaque[from] && sameIndex(0,opaque[from],opaque[y],origin[from],origin[y],delta[from*16,16],delta[y*16,16]));
+                                linkForms && matchBases(opaque[from],opaque[y],origin[from],origin[y]) && sameTerms(delta[from*16,16],delta[y*16,16]));
                     [dest] if (dest) {
                         [orderSide] var side = orderSide[0];
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
@@ -116,8 +116,8 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameIndex,opaque,origin,delta
                                 mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
                             // A repeated linear expression may have a different
                             // row, operand order, grouping or constant term.
-                            [linkForms,atGoal,sameIndex,opaque,dest,goal,delta] if (linkForms && !atGoal &&
-                                sameIndex(0,opaque[dest],opaque[goal],0,0,delta[dest*16,16],delta[goal*16,16])) {
+                            [linkForms,atGoal,sameTerms,matchBases,opaque,dest,goal,delta] if (linkForms && !atGoal &&
+                                matchBases(opaque[dest],opaque[goal],0,0) && sameTerms(delta[dest*16,16],delta[goal*16,16])) {
                                 [mergeRange,inclusive,followAffine,joined,origin,dest,goal,equalityOnly,reverse] inclusive =
                                     mergeRange(inclusive,followAffine(joined,origin[dest],origin[goal],equalityOnly),reverse);
                             }
@@ -144,38 +144,34 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameIndex,opaque,origin,delta
     }
     [inclusive] return inclusive;
 }
-unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderEndpoint,orderSide,applyOrder,lo,hi] {
+unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderRoute,applyOrder,fixedEnd,lo,hi] {
     [] var j = 1;
     [j,orderCount] while (j<=orderCount[0]) {
         [orderLeft,j] var x = orderLeft[j];
         [orderRight,j] var y = orderRight[j];
         [orderDir,j] var side = orderDir[j];
-        // As in knownOrder, consume slot zero immediately. Present y
-        // first to retain the original tie break. x and y stay intact.
-        [x] if (x) {
-            [orderEndpoint,orderSide,y,x,side,identity,v] var other =
-                orderEndpoint(orderSide[0,1],y,x,-side,identity[v]==identity[y],identity[v]==identity[x]);
-            [other] if (other) {
-                [applyOrder,lo,v,hi,other,orderSide] applyOrder(lo[v,1],hi[v,1],lo[other],hi[other],orderSide[0]);
-            }
+        // Only a matching identity needs a peer lookup. No writes
+        // to the order search queue are needed during refinement.
+        [x,orderRoute,identity,v,y] var route = x ? orderRoute(identity[v],identity[x],identity[y]) : 0;
+        [route] if (route) {
+            [route,x,y] var other = route<0 ? x : y;
+            [applyOrder,lo,v,hi,other,route,side] applyOrder(lo[v,1],hi[v,1],lo[other],hi[other],route*side);
         }
         // Do not reenter the symbolic evaluator from interval refinement.
         // Match only the original identities of a saved unequal pair.
-        [x,side,disjointCount,lo,v,hi,y] if (x && !side && disjointCount[0] && lo[v]<hi[v] &&
-            (lo[x]==hi[x] || lo[y]==hi[y])) {
-            [lo,x,hi,y] var fixed = lo[x]==hi[x] ? x : y;
+        [x,side,disjointCount,fixedEnd,y,lo,hi,v] var fixed = x && !side && disjointCount[0] ?
+            fixedEnd(x,y,lo[x],hi[x],lo[y],hi[y],lo[v],hi[v]) : 0;
+        [fixed] if (fixed) {
             [fixed,x,y] var peer = fixed==x ? y : x;
-            [lo,fixed,v,hi] if (lo[fixed]==lo[v] || lo[fixed]==hi[v]) {
-                [disjointCount] var pos = disjointCount[0];
-                [chargeSteps,steps,pos] var charged = chargeSteps(steps,pos);
-                [charged] if (!charged) { [error] error("proof-budget"); }
-                [pos] while (pos) {
-                    [pos] pos = pos-1;
-                    [samePair,identity,v,peer,disjointLeft,pos,disjointRight] if (samePair(
-                        identity[v],identity[peer],identity[disjointLeft[pos]],identity[disjointRight[pos]])) {
-                        [excludePoint,lo,v,hi,fixed] excludePoint(lo[v,1],hi[v,1],lo[fixed]);
-                        [] pos = 0;
-                    }
+            [disjointCount] var pos = disjointCount[0];
+            [chargeSteps,steps,pos] var charged = chargeSteps(steps,pos);
+            [charged] if (!charged) { [error] error("proof-budget"); }
+            [pos] while (pos) {
+                [pos] pos = pos-1;
+                [samePair,identity,v,peer,disjointLeft,pos,disjointRight] if (samePair(
+                    identity[v],identity[peer],identity[disjointLeft[pos]],identity[disjointRight[pos]])) {
+                    [excludePoint,lo,v,hi,fixed] excludePoint(lo[v,1],hi[v,1],lo[fixed]);
+                    [] pos = 0;
                 }
             }
         }
@@ -341,13 +337,12 @@ buffer termValue[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameIndex,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
+unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
     [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
     [opaque,a,b] var linear = !opaque[a] && !opaque[b];
     // When every coefficient agrees the difference is constant.
-    [linear,a,b,sameIndex,opaque,delta] if (linear && sameIndex(
-        0,opaque[a],opaque[b],0,0,delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
+    [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
     [probeLimit,termCount,orderCount] if (!probeLimit(termCount[1],orderCount[2])) { [] return 0; }
     [steps] var before = steps[0];
     [knownOrder,a,b] var side = knownOrder(a,b,1);

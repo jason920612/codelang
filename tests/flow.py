@@ -1540,10 +1540,12 @@ proc opposite implements Opposite {{
     [] return 1;
 }}
 """
-            src.write_text(program)
-            invoke(clc, "check", src, "--strict")
-            src.write_text(program.replace(f"assert {y} == {other}", f"assert {y} == {point}"))
-            invoke(clc, "emit-c", src, "opposite", "--strict", error="assertion")
+            for condition in (f"{point} == {x}", f"{x} == {point}"):
+                case = program.replace(f"{point} == {x}", condition)
+                src.write_text(case)
+                invoke(clc, "check", src, "--strict")
+                src.write_text(case.replace(f"assert {y} == {other}", f"assert {y} == {point}"))
+                invoke(clc, "emit-c", src, "opposite", "--strict", error="assertion")
 
     # A hole in the interior, a different pair, or an unpinned endpoint
     # does not imply any particular direction or a narrower interval.

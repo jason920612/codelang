@@ -67,15 +67,30 @@ reject("${broken}" "(proof-required|postcondition) FollowAffine")
 string(REPLACE "return followRange(prefix,baseY,baseY,baseZ,baseZ);"
   "return followRange(prefix,baseZ,baseZ,baseY,baseY);" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) FollowAffine")
-string(REPLACE "[baseA,baseB] if (baseA != baseB) { [] return 0; }"
-  "[baseA,baseB] if (baseA > baseB) { [] return 0; }" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) SameIndex")
+string(REPLACE "unknownA != 0 || unknownB != 0 || baseA != baseB"
+  "unknownA != 0 || unknownB != 0 || baseA > baseB" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MatchBases")
+string(REPLACE "unknownA != 0 || unknownB != 0 || baseA != baseB"
+  "unknownA != 0 && unknownB != 0 || baseA != baseB" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MatchBases")
 string(REPLACE "[a,b] if (a[15] != b[15]) { [] return 0; }"
   "[a,b] if (a[14] != b[14]) { [] return 0; }" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) SameIndex")
-string(REPLACE "[unknownA,unknownB] if (unknownA != 0 || unknownB != 0)"
-  "[unknownA,unknownB] if (unknownA != 0 && unknownB != 0)" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) SameIndex")
+reject("${broken}" "(proof-required|postcondition) SameTerms")
+string(REPLACE "id != y ? (id != x ? 0 : 1) : -1;"
+  "id != y ? (id != x ? 0 : -1) : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OrderRoute")
+string(REPLACE "id != y ? (id != x ? 0 : 1) : -1;"
+  "id != x ? (id != y ? 0 : -1) : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OrderRoute")
+string(REPLACE "[lowEnd,highEnd] if (lowEnd >= highEnd) { [] return 0; }"
+  "[lowEnd,highEnd] if (lowEnd > highEnd) { [] return 0; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FixedEnd")
+string(REPLACE "loX != lowEnd && loX != highEnd ? 0 : x;"
+  "loX != lowEnd || loX != highEnd ? 0 : x;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FixedEnd")
+string(REPLACE "loY == lowEnd || loY == highEnd ? y : 0;"
+  "loY == lowEnd && loY == highEnd ? y : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FixedEnd")
 
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
@@ -1167,8 +1182,6 @@ string(REPLACE "highDigit > limit || lowDigit < -limit" "highDigit >= limit || l
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "if (endpoint > limit) { [endpoint,limit] return endpoint - limit;" "if (endpoint > limit) { [endpoint,limit] return endpoint - limit - 1;" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "id != x && id != y ? 0 : 1;" "id != x || id != y ? 0 : 1;" broken "${original}")
-reject("${broken}" "proof-required OrderTouch")
 string(REPLACE "    [reads] reads[1] = 0;" "    [reads] reads[1] = reads[1];" broken "${original}")
 reject("${broken}" "update-value reads")
 string(REPLACE "[minimum,owner] return (owner*17 + minimum) % 64;" "[minimum,owner] return (owner*17 + minimum) % 63;" broken "${original}")
