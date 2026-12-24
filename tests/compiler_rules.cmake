@@ -292,9 +292,21 @@ reject("${broken}" "proof-required.*ContractOrder")
 string(REPLACE "relation(predicate,known < 0 ? -1 : 1) != equal"
                "relation(predicate,known < 0 ? -1 : 1) == equal" broken "${original}")
 reject("${broken}" "postcondition.*OrderAnswer")
-string(REPLACE "backward == -1 && forward == 1 ? 1 :"
-               "backward == -1 && forward == -1 ? 1 :" broken "${original}")
-reject("${broken}" "postcondition.*MeetOrder|proof-required.*MeetOrder")
+string(REPLACE "stamp == 1 && side == -1 || stamp == -1 && side == 1"
+               "stamp == 1 && side == -2 || stamp == -1 && side == 1" broken "${original}")
+reject("${broken}" "postcondition.*MergeOrder|proof-required.*MergeOrder")
+string(REPLACE "[prior,answer] if (prior == -answer)"
+               "[prior,answer] if (prior == answer)" broken "${original}")
+reject("${broken}" "postcondition.*MergeOrder|proof-required.*MergeOrder")
+string(REPLACE "[reverse,joined] var answer = reverse == 1 ? -joined : joined;"
+               "[reverse,joined] var answer = reverse == 1 ? joined : -joined;" broken "${original}")
+reject("${broken}" "postcondition.*MergeOrder|proof-required.*MergeOrder")
+string(REPLACE "reverse == 1 ? -2 : side == -1 ? -1 : side == 1 ? 1 : 2;"
+               "reverse == 1 ? -2 : side == -1 ? -1 : side == 1 ? 1 : 1;" broken "${original}")
+reject("${broken}" "update-value.*seenCell")
+string(REPLACE "[seenCell,reverse,side] seenCell[0] = reverse == 1 ? -2"
+               "[seenCell,reverse,side] seenCell[0] = reverse == 1 ? 2" broken "${original}")
+reject("${broken}" "update-value.*seenCell")
 string(REPLACE "[total,imported] total[1] = total[1]+imported;"
                "[total,imported] total[1] = total[1]+(1-imported);" broken "${original}")
 reject("${broken}" "update-value.*total")

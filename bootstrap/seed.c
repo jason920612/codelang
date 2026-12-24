@@ -98,7 +98,6 @@ static V b_orderRight[97];
 static V b_orderQueue[97];
 static V b_orderSide[97];
 static V b_orderSeen[97];
-static V b_orderForward[97];
 static V b_termCount[2];
 static V b_termOp[96];
 static V b_termA[96];
@@ -858,14 +857,28 @@ static V z_composeOrder(V v0,V v1){
 if(v0<-2LL||v0>2LL) cl_stop("argument-range");
 if(v1<-2LL||v1>2LL) cl_stop("argument-range");
 return f_composeOrder(v0,v1);}
-static long long f_meetOrder(long long v0, long long v1) {
-    long long v2 = (((v1 == (-1LL)) && (v0 == (1LL))) ? (1LL) : (((v1 == (1LL)) && (v0 == (-1LL))) ? (-1LL) : (3LL)));
-    return v2;
+static long long f_mergeOrder(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+if((((v1 == (1LL)) && (v2 == (-1LL))) || ((v1 == (-1LL)) && (v2 == (1LL))))){
+return v1;
 }
-static V z_meetOrder(V v0,V v1){
-if(v0<-2LL||v0>2LL) cl_stop("argument-range");
-if(v1<-2LL||v1>2LL) cl_stop("argument-range");
-return f_meetOrder(v0,v1);}
+if((v5 == (0LL))){
+return v0;
+}
+long long v6=((v4 == (1LL)) ? -(v3) : v3);
+if((v0 == -(v6))){
+return (0LL);
+}
+return v6;
+}
+static V z_mergeOrder(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v0<-2LL||v0>3LL) cl_stop("argument-range");
+if(v1<-1LL||v1>2LL) cl_stop("argument-range");
+if(v2<-2LL||v2>2LL) cl_stop("argument-range");
+if(v3<-2LL||v3>2LL) cl_stop("argument-range");
+if(v4<0LL||v4>1LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+if(!(((((v0 == (3LL)) || (v0 == (-2LL))) || (v0 == (2LL))) && ((v4 == (1LL)) || (v1 == (0LL)))))) cl_stop("precondition");
+return f_mergeOrder(v0,v1,v2,v3,v4,v5);}
 static long long f_orderAnswer(long long v0, long long v1) {
 if((v1 == (3LL))){
 return (2LL);
@@ -969,21 +982,23 @@ if(v2<(-9223372036854775807LL - 1LL)||v2>9223372036854775807LL) cl_stop("argumen
 if(v3<(-9223372036854775807LL - 1LL)||v3>9223372036854775807LL) cl_stop("argument-range");
 if(v4<(-9223372036854775807LL - 1LL)||v4>9223372036854775807LL) cl_stop("argument-range");
 return f_followRange(v0,v1,v2,v3,v4);}
-static long long f_enqueue(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5) {
-v0[(0LL)]=(1LL);
+static long long f_enqueue(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5, long long v6, long long v7) {
+v0[(0LL)]=((v7 == (1LL)) ? (-2LL) : ((v6 == (-1LL)) ? (-1LL) : ((v6 == (1LL)) ? (1LL) : (2LL))));
 v1[(0LL)]=v4;
 v2[(0LL)]=v5;
 return (v3 + (1LL));
 }
-static V z_enqueue(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1LL) cl_stop("argument-range");
+static V z_enqueue(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5,V v6,V v7){
+for(int j=0;j<1;++j) if(v0[j]<-2LL||v0[j]>2LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>32767LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<-2LL||v2[j]>2LL) cl_stop("argument-range");
 if(v3<0LL||v3>95LL) cl_stop("argument-range");
 if(v4<1LL||v4>32767LL) cl_stop("argument-range");
 if(v5<-2LL||v5>2LL) cl_stop("argument-range");
-if(!((v0[(0LL)] == (0LL)))) cl_stop("precondition");
-return f_enqueue(v0,v1,v2,v3,v4,v5);}
+if(v6<-2LL||v6>2LL) cl_stop("argument-range");
+if(v7<0LL||v7>1LL) cl_stop("argument-range");
+if(!(((v7 == (0LL)) ? (v0[(0LL)] == (0LL)) : (v0[(0LL)] != (-2LL))))) cl_stop("precondition");
+return f_enqueue(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_sharedOperand(long long v0, long long v1, long long v2, long long v3, long long v4) {
 if((((v0 != (42LL)) && (v0 != (43LL))) && (v0 != (45LL)))){
 return (0LL);
@@ -5619,7 +5634,7 @@ return cl_leave(v_limit);
 return cl_leave((t[0]=v_at,t[1]=cl_literal(&l[2],"overflow"),t[2]=cl_literal(&l[3],"i64 multiplication"),z_issue(t[0],t[1],t[2])));
 }
 }
-static V z_knownOrder(V v_a,V v_b,V v_equalityOnly){V t[6];static V l[1];cl_enter();
+static V z_knownOrder(V v_a,V v_b,V v_equalityOnly){V t[8];static V l[1];cl_enter();
 {
 if((t[0]=AT(b_identity,v_a),t[1]=AT(b_identity,v_b),t[2]=AT(b_lo,v_a),t[3]=AT(b_hi,v_a),t[4]=AT(b_lo,v_b),t[5]=AT(b_hi,v_b),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))){
 return cl_leave((0LL));
@@ -5657,15 +5672,13 @@ V v_j=AT(b_orderCount,(0LL));
 while(v_j){
 V v_x=((v_equalityOnly&&AT(b_orderDir,v_j))?(0LL):AT(b_orderLeft,v_j));
 if(((!v_head)&&v_x)){
+if((!v_reverse)){
 t[0]=CL_INDEX(b_orderSeen,v_j);
 b_orderSeen[t[0]]=(0LL);
-if((!v_reverse)){
-t[0]=CL_INDEX(b_orderForward,v_j);
-b_orderForward[t[0]]=(0LL);
 }
 v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-if((v_x&&(!AT(b_orderSeen,v_j)))){
+if((v_x&&(v_reverse?(t[0]=AT(b_orderSeen,v_j),t[1]=(-2LL),t[0]!=t[1]):(!AT(b_orderSeen,v_j))))){
 V v_y=AT(b_orderRight,v_j);
 V v_side=AT(b_orderDir,v_j);
 V v_dest=(0LL);
@@ -5681,35 +5694,22 @@ v_side=cl_sub(0,v_side);
 if(v_dest){
 V v_joined=(t[0]=v_prefix,t[1]=v_side,z_composeOrder(t[0],t[1]));
 if((t[0]=v_joined,t[1]=(3LL),t[0]!=t[1])){
-if((!v_reverse)){
-t[0]=CL_INDEX(b_orderForward,v_j);
-b_orderForward[t[0]]=v_side;
+V v_atGoal=(t[0]=AT(b_identity,v_dest),t[1]=AT(b_identity,v_goal),t[2]=AT(b_lo,v_dest),t[3]=AT(b_hi,v_dest),t[4]=AT(b_lo,v_goal),t[5]=AT(b_hi,v_goal),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]));
+v_inclusive=(t[0]=v_inclusive,t[1]=AT(b_orderSeen,v_j),t[2]=v_side,t[3]=v_joined,t[4]=v_reverse,t[5]=v_atGoal,z_mergeOrder(t[0],t[1],t[2],t[3],t[4],t[5]));
+if(((t[0]=v_inclusive,t[1]=(-1LL),t[0]>=t[1])&&(t[0]=v_inclusive,t[1]=(1LL),t[0]<=t[1]))){
+return cl_leave(v_inclusive);
 }
-else {
-V v_across=(t[0]=AT(b_orderForward,v_j),t[1]=v_side,z_meetOrder(t[0],t[1]));
-if((t[0]=v_across,t[1]=(3LL),t[0]!=t[1])){
-return cl_leave(v_across);
-}
-}
-if((t[0]=AT(b_identity,v_dest),t[1]=AT(b_identity,v_goal),t[2]=AT(b_lo,v_dest),t[3]=AT(b_hi,v_dest),t[4]=AT(b_lo,v_goal),t[5]=AT(b_hi,v_goal),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))){
-V v_answer=(v_reverse?cl_sub(0,v_joined):v_joined);
-if(((t[0]=v_answer,t[1]=(-1LL),t[0]>=t[1])&&(t[0]=v_answer,t[1]=(1LL),t[0]<=t[1]))){
-return cl_leave(v_answer);
-}
-if((t[0]=v_inclusive,t[1]=cl_sub(0,v_answer),t[0]==t[1])){
-return cl_leave((0LL));
-}
-v_inclusive=v_answer;
-}
+if((!v_equalityOnly)){
 V v_inferred=(t[0]=v_joined,t[1]=AT(b_lo,v_dest),t[2]=AT(b_hi,v_dest),t[3]=v_goalLo,t[4]=v_goalHi,z_followRange(t[0],t[1],t[2],t[3],t[4]));
-if(((!v_equalityOnly)&&(t[0]=v_inferred,t[1]=(3LL),t[0]!=t[1]))){
+if((t[0]=v_inferred,t[1]=(3LL),t[0]!=t[1])){
 return cl_leave((v_reverse?cl_sub(0,v_inferred):v_inferred));
 }
 if((!v_reverse)){
 v_leftLo=(t[0]=v_leftLo,t[1]=AT(b_lo,v_dest),t[2]=v_joined,t[3]=(0LL),z_orderBound(t[0],t[1],t[2],t[3]));
 v_leftHi=(t[0]=v_leftHi,t[1]=AT(b_hi,v_dest),t[2]=v_joined,t[3]=(1LL),z_orderBound(t[0],t[1],t[2],t[3]));
 }
-v_tail=(t[0]=cl_index(v_j,sizeof(b_orderSeen)/sizeof(b_orderSeen[0])-1+1),t[1]=cl_index((t[1]=v_tail,t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_orderQueue)/sizeof(b_orderQueue[0])-1+1),t[2]=cl_index((t[2]=v_tail,t[3]=(1LL),cl_add(t[2],t[3])),sizeof(b_orderSide)/sizeof(b_orderSide[0])-1+1),t[3]=v_tail,t[4]=v_dest,t[5]=v_joined,z_enqueue(b_orderSeen+t[0],b_orderQueue+t[1],b_orderSide+t[2],t[3],t[4],t[5]));
+}
+v_tail=(t[0]=cl_index(v_j,sizeof(b_orderSeen)/sizeof(b_orderSeen[0])-1+1),t[1]=cl_index((t[1]=v_tail,t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_orderQueue)/sizeof(b_orderQueue[0])-1+1),t[2]=cl_index((t[2]=v_tail,t[3]=(1LL),cl_add(t[2],t[3])),sizeof(b_orderSide)/sizeof(b_orderSide[0])-1+1),t[3]=v_tail,t[4]=v_dest,t[5]=v_joined,t[6]=v_side,t[7]=v_reverse,z_enqueue(b_orderSeen+t[0],b_orderQueue+t[1],b_orderSide+t[2],t[3],t[4],t[5],t[6],t[7]));
 v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
 }
 }
@@ -5717,6 +5717,9 @@ v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
 v_j=(t[0]=v_j,t[1]=(1LL),cl_sub(t[0],t[1]));
 }
 v_head=(t[0]=v_head,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+if((v_equalityOnly&&(!v_tail))){
+return cl_leave((3LL));
 }
 v_reverse=(t[0]=v_reverse,t[1]=(1LL),cl_add(t[0],t[1]));
 }

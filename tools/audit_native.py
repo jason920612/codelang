@@ -494,6 +494,68 @@ def value_comparison(a, b):
                 at("lo", a), at("hi", a), at("lo", b), at("hi", b))
 
 
+def check_order_search(procedures):
+    """Bind the checked sign/queue operations to the exact search using them."""
+    from prove_runtime import require
+
+    def stop(condition, result):
+        return ["if", condition, [["return", result]], []]
+
+    # The forward and reverse scans share one stamp. The first visit
+    # records the edge's own orientation, never a prefix or composed sign.
+    seen = at("orderSeen", "j")
+    count = at("orderCount")
+    next_row = ["+", "tail", 1]
+    enqueue = call("enqueue", cell("orderSeen", "j"), cell("orderQueue", next_row),
+                   cell("orderSide", next_row), "tail", "dest", "joined", "side", "reverse")
+    tighten = [["set", name, call("orderBound", name, at(bound, "dest"), "joined", end)]
+               for end, (name, bound) in enumerate((("leftLo", "lo"), ("leftHi", "hi")))]
+    gap = [["var", "inferred", call("followRange", "joined", at("lo", "dest"), at("hi", "dest"),
+                                    "goalLo", "goalHi")],
+           stop(["!=", "inferred", 3], ["?:", "reverse", ["-", "inferred"], "inferred"]),
+           ["if", ["!", "reverse"], tighten, []]]
+    joined = [["var", "atGoal", value_comparison("dest", "goal")],
+              ["set", "inclusive", call("mergeOrder", "inclusive", seen, "side", "joined", "reverse", "atGoal")],
+              stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive"),
+              ["if", ["!", "equalityOnly"], gap, []], ["set", "tail", enqueue],
+              ["set", "remaining", ["-", "remaining", 1]]]
+    visit = [["var", "y", at("orderRight", "j")], ["var", "side", at("orderDir", "j")],
+             ["var", "dest", 0],
+             ["if", value_comparison("from", "x"), [["set", "dest", "y"]],
+              [["if", value_comparison("from", "y"),
+                [["set", "dest", "x"], ["set", "side", ["-", "side"]]], []]]],
+             ["if", "dest", [["var", "joined", call("composeOrder", "prefix", "side")],
+                             ["if", ["!=", "joined", 3], joined, []]], []]]
+    scan = [["var", "x", ["?:", ["&&", "equalityOnly", at("orderDir", "j")], 0, at("orderLeft", "j")]],
+            ["if", ["&&", ["!", "head"], "x"],
+             [["if", ["!", "reverse"], [["set", seen, 0]], []],
+              ["set", "remaining", ["+", "remaining", 1]]], []],
+            ["if", ["&&", "x", ["?:", "reverse", ["!=", seen, -2], ["!", seen]]], visit, []],
+            ["set", "j", ["-", "j", 1]]]
+    walk = [["var", "from", ["?:", "head", at("orderQueue", "head"), "root"]],
+            ["var", "prefix", ["?:", "head", at("orderSide", "head"), 0]],
+            ["if", ["||", "head", "reverse"], debit(count), []],
+            ["var", "j", count], ["while", "j", scan], ["set", "head", ["+", "head", 1]]]
+    # Both ends of all live equality edges have been tested before
+    # accepting an isolated root as unknown. An order query can still
+    # cross a numeric gap from the reverse side.
+    search = [["var", "root", ["?:", "reverse", "b", "a"]], ["var", "goal", ["?:", "reverse", "a", "b"]],
+              ["var", "goalLo", ["?:", "reverse", "leftLo", at("lo", "b")]],
+              ["var", "goalHi", ["?:", "reverse", "leftHi", at("hi", "b")]],
+              ["var", "head", 0], ["var", "tail", 0], ["var", "remaining", 0],
+              ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
+              stop(["&&", "equalityOnly", ["!", "tail"]], 3),
+              ["set", "reverse", ["+", "reverse", 1]]]
+    expected = [stop(value_comparison("a", "b"), 0),
+                ["if", ["!", "equalityOnly"], [stop(["<", at("hi", "a"), at("lo", "b")], -1),
+                                                stop([">", at("lo", "a"), at("hi", "b")], 1)], []],
+                ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
+                ["var", "inclusive", 3], ["var", "reverse", 0],
+                ["while", ["&&", ["<", "reverse", 2], count], search], ["return", "inclusive"]]
+    require([operations(p["body"]) for p in procedures if p["proc"] == "knownOrder"] == [expected],
+            "knownOrder: incorrect order search")
+
+
 def check_value_arguments(procedures):
     """Bind both identities and all four bounds to the intended rows at each use."""
     from prove_runtime import require
@@ -2732,6 +2794,7 @@ def audit_compiler(clc):
         check_equation_projection(procedures)
         check_write_history(procedures)
         check_step_meter(procedures)
+        check_order_search(procedures)
         strict = exempt = statements = allows = 0
         for definition in (*parsed["functions"], *procedures):
             if definition["unverified"]:

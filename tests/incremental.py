@@ -469,7 +469,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     from build import partition
     from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
-                              check_term_evidence)
+                              check_order_search, check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -477,6 +477,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("knownOrder", "mergeOrder(inclusive, orderSeen[j], side, joined, reverse, atGoal)",
+         "mergeOrder(inclusive, orderSeen[j], joined, side, reverse, atGoal)",
+         check_order_search, "incorrect order search"),
         ("symbolic", "knownOrder(y, d, 0)", "knownOrder(d, y, 0)",
          check_term_evidence, "inconsistent arithmetic evidence"),
         ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",

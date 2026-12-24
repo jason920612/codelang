@@ -940,6 +940,23 @@ proc opaque implements Opaque {
 }}
 proc budget implements Budget {{ [] var v=0; {fill} {retry} [v] return v-v; }}""")
 
+    # Each unrelated operand is isolated in the equality graph. Repeating
+    # a reverse search on all 64*63/2 pairs used to exhaust the per-path
+    # allowance before the final, relevant substitution.
+    unrelated = " && ".join(f"c==w[{i}]" for i in range(16))
+    fill = "".join(f"[z] v=z[{i}]%7;" for i in range(64))
+    isolated = f"""intent Probe(a:0..1000, b:0..1000, c:0..1000,
+    z[64]:0..1000, w[16]:0..1000) -> 0..0 {{
+    uses []; requires {unrelated} && a==b; ensures result == 0;
+}}
+proc probe implements Probe {{
+    [] var v = 0; {fill}
+    [a,b] return a%7-b%7;
+}}"""
+    verify(isolated)
+    verify(isolated.replace("a==b", "a<=b"), "output-range probe")
+    verify(isolated.replace("a==b", "b==a").replace("b%7", "b%6"), "output-range probe")
+
     # Keep the original order for transitive queries and retain the
     # original affine coefficients for a subsequent difference bound.
     verify("""intent Chain<i64>(a:0..4000000000000000000, b:0..4000000000000000000,

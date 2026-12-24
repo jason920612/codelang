@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_dispatch_tables,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
-                          check_equation_projection, check_frame_access, check_product_evidence, check_step_meter, check_term_evidence,
+                          check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
+                          check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
 import translation
@@ -1367,15 +1368,13 @@ def check_order_borrows(procedures, specs, buffers):
     """The checked kernels see individual cells. Verify the caller's row selection."""
     queue = {"orderSeen", "orderQueue", "orderSide"}
     require(buffers.get("orderCount") == 3
-            and all(buffers.get(name) == 97 for name in queue | {"orderLeft", "orderRight", "orderDir", "orderForward"})
+            and all(buffers.get(name) == 97 for name in queue | {"orderLeft", "orderRight", "orderDir"})
             and buffers.get("lo") == buffers.get("hi") == 32768, "wrong order table capacity")
     require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
             "enqueue: queue bounds disagree with the backing tables")
     sites = {("knownOrder", None): {"orderSeen"}, ("knownOrder", "enqueue"): queue,
              ("refineOrder", "applyOrder"): {"lo", "hi"}, ("propagateEntry", "applyOrder"): {"lo", "hi"}}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
-        if "orderForward" in writes:
-            require(caller == "knownOrder" and callee is None, "unexpected writer of forward edge")
         if writes & queue or callee in ("enqueue", "applyOrder"):
             require(sites.pop((caller, callee), None) == writes, f"{caller}: unexpected order writer")
     require(not sites, "missing order update")
@@ -1391,43 +1390,13 @@ def check_order_borrows(procedures, specs, buffers):
                     result.append([kind, args[0], *branches])
             elif kind in ("var", "set") and (args[0][1] if isinstance(args[0], list) else args[0]) in names:
                 result.append([kind, *args])
-            elif (kind == "do" and args[0][1] in ("applyOrder", "narrow")) or (kind == "return" and args[0] == "across"):
+            elif kind == "do" and args[0][1] in ("applyOrder", "narrow"):
                 result.append([kind, *args])
         return result
 
     bodies = {p["proc"]: p["body"] for p in procedures}
     count = ["at", "orderCount", 0]
-    seen = ["at", "orderSeen", "j"]
-    next_row = ["+", "tail", 1]
-    enqueue = ["call", "enqueue", ["slice", "orderSeen", "j", 1],
-               ["slice", "orderQueue", next_row, 1], ["slice", "orderSide", next_row, 1],
-               "tail", "dest", "joined"]
-    forward = ["at", "orderForward", "j"]
-    bridge = ["if", ["!", "reverse"], [["set", forward, "side"]],
-              [["var", "across", ["call", "meetOrder", forward, "side"]],
-               ["if", ["!=", "across", 3], [["return", "across"]], []]]]
-    visit = [["var", "y", ["at", "orderRight", "j"]], ["var", "side", ["at", "orderDir", "j"]],
-             ["var", "dest", 0],
-             ["if", value_comparison("from", "x"), [["set", "dest", "y"]],
-              [["if", value_comparison("from", "y"),
-                [["set", "dest", "x"], ["set", "side", ["-", "side"]]], []]]],
-             ["if", "dest", [["var", "joined", ["call", "composeOrder", "prefix", "side"]],
-                             ["if", ["!=", "joined", 3], [bridge, ["set", "tail", enqueue]], []]], []]]
-    scan = [["var", "x", ["?:", ["&&", "equalityOnly", ["at", "orderDir", "j"]], 0, ["at", "orderLeft", "j"]]],
-            ["if", ["&&", ["!", "head"], "x"],
-             [["set", seen, 0], ["if", ["!", "reverse"], [["set", forward, 0]], []]], []],
-            ["if", ["&&", "x", ["!", seen]], visit, []], ["set", "j", ["-", "j", 1]]]
-    walk = [["var", "from", ["?:", "head", ["at", "orderQueue", "head"], "root"]],
-            ["var", "prefix", ["?:", "head", ["at", "orderSide", "head"], 0]],
-            ["var", "j", count], ["while", "j", scan], ["set", "head", ["+", "head", 1]]]
-    search = [["var", "root", ["?:", "reverse", "b", "a"]], ["var", "head", 0], ["var", "tail", 0],
-              ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
-              ["set", "reverse", ["+", "reverse", 1]]]
-    names = queue | {"a", "b", "reverse", "root", "head", "tail", "from", "prefix",
-                     "j", "x", "y", "side", "dest", "joined", "orderForward", "across"}
-    require(project(bodies["knownOrder"], names) ==
-            [["var", "reverse", 0], ["while", ["&&", ["<", "reverse", 2], count], search]],
-            "knownOrder: mismatched premise, queue row or composed sign")
+    check_order_search(procedures)
 
     def bounds(kernel, dest, source, *args):
         return ["call", kernel, ["slice", "lo", dest, 1], ["slice", "hi", dest, 1],
@@ -1501,12 +1470,18 @@ def check_order_mutations(procedures, specs, buffers):
     extra = {"proc": "other", "body": [[["orderSide"], "set", ["at", "orderSide", 1], 0]]}
     rejects(lambda: check_order_borrows([*procedures, extra], specs, buffers), "extra queue writer")
     proc = next(p for p in procedures if p["proc"] == "knownOrder")
-    copy = json.loads(json.dumps(proc))
-    marker = next(s for s in graph_statements(copy["body"])
-                  if s[1:] == ["set", ["at", "orderForward", "j"], "side"])
-    marker[3] = "joined"
-    changed = [copy if p is proc else p for p in procedures]
-    rejects(lambda: check_order_borrows(changed, specs, buffers), "prefix sign instead of strict edge")
+    for kernel in ("enqueue", "mergeOrder"):
+        copy = json.loads(json.dumps(proc))
+        stmt = next(s for s in graph_statements(copy["body"]) if s[1] == "set" and isinstance(s[3], list) and s[3][:2] == ["call", kernel])
+        args = stmt[3]
+        args[args.index("side")] = "joined"
+        rejects(lambda: check_order_search([copy]), f"{kernel}: prefix sign instead of strict edge")
+    for guard, wrong in [(["&&", "equalityOnly", ["!", "tail"]], ["!", "tail"]),
+                         (["||", "head", "reverse"], "head")]:
+        copy = json.loads(json.dumps(proc))
+        stmt = next(s for s in graph_statements(copy["body"]) if s[1:3] == ["if", guard])
+        stmt[2] = wrong
+        rejects(lambda: check_order_search([copy]), "order search: missing reverse walk or charge")
 
 
 def check_symbol_writes(procedures, specs, buffers):

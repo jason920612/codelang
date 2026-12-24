@@ -60,8 +60,7 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-buffer orderForward[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 0; }
     [equalityOnly] if (!equalityOnly) {
         [hi,a,lo,b] if (hi[a]<lo[b]) { [] return -1; }
@@ -93,11 +92,10 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
             [j] while (j) {
                 [equalityOnly,orderDir,j,orderLeft] var x = equalityOnly && orderDir[j] ? 0 : orderLeft[j];
                 [head,x] if (!head && x) {
-                    [orderSeen,j] orderSeen[j] = 0;
-                    [reverse] if (!reverse) { [orderForward,j] orderForward[j] = 0; }
+                    [reverse] if (!reverse) { [orderSeen,j] orderSeen[j] = 0; }
                     [remaining] remaining = remaining+1;
                 }
-                [x,orderSeen,j] if (x && !orderSeen[j]) {
+                [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
                     [orderDir,j] var side = orderDir[j];
                     [] var dest = 0;
@@ -108,29 +106,21 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
                     [dest] if (dest) {
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
                         [joined] if (joined!=3) {
-                            // Both prefixes must compose with this very edge.
-                            // Save its orientation, not the sign of the prefix.
-                            [reverse] if (!reverse) { [orderForward,j,side] orderForward[j] = side; }
-                            else {
-                                [meetOrder,orderForward,j,side] var across = meetOrder(orderForward[j],side);
-                                [across] if (across!=3) { [across] return across; }
+                            [equalValue,identity,lo,hi,dest,goal] var atGoal =
+                                equalValue(identity[dest],identity[goal],lo[dest],hi[dest],lo[goal],hi[goal]);
+                            [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
+                                mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
+                            [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
+                            [equalityOnly] if (!equalityOnly) {
+                                [followRange,joined,lo,dest,hi,goalLo,goalHi] var inferred = followRange(joined,lo[dest],hi[dest],goalLo,goalHi);
+                                [inferred] if (inferred!=3) { [reverse,inferred] return reverse ? -inferred : inferred; }
+                                [reverse] if (!reverse) {
+                                    [orderBound,leftLo,lo,dest,joined] leftLo = orderBound(leftLo,lo[dest],joined,0);
+                                    [orderBound,leftHi,hi,dest,joined] leftHi = orderBound(leftHi,hi[dest],joined,1);
+                                }
                             }
-                            [equalValue,identity,lo,hi,dest,goal] if (equalValue(identity[dest],identity[goal],lo[dest],hi[dest],lo[goal],hi[goal])) {
-                                [reverse,joined] var answer = reverse ? -joined : joined;
-                                [answer] if (answer>=-1 && answer<=1) { [answer] return answer; }
-                                // Keep looking for a stronger fact. Opposite
-                                // inclusive bounds establish exact equality.
-                                [inclusive,answer] if (inclusive==-answer) { [] return 0; }
-                                [answer] inclusive = answer;
-                            }
-                            [followRange,joined,lo,dest,hi,goalLo,goalHi] var inferred = followRange(joined,lo[dest],hi[dest],goalLo,goalHi);
-                            [equalityOnly,inferred] if (!equalityOnly && inferred!=3) { [reverse,inferred] return reverse ? -inferred : inferred; }
-                            [reverse] if (!reverse) {
-                                [orderBound,leftLo,lo,dest,joined] leftLo = orderBound(leftLo,lo[dest],joined,0);
-                                [orderBound,leftHi,hi,dest,joined] leftHi = orderBound(leftHi,hi[dest],joined,1);
-                            }
-                            [enqueue,orderSeen,j,orderQueue,tail,orderSide,dest,joined] tail =
-                                enqueue(orderSeen[j,1],orderQueue[tail+1,1],orderSide[tail+1,1],tail,dest,joined);
+                            [enqueue,orderSeen,j,orderQueue,tail,orderSide,dest,joined,side,reverse] tail =
+                                enqueue(orderSeen[j,1],orderQueue[tail+1,1],orderSide[tail+1,1],tail,dest,joined,side,reverse);
                             [remaining] remaining = remaining-1;
                         }
                     }
@@ -139,6 +129,11 @@ unverified proc knownOrder(a,b,equalityOnly) uses [orderForward,meetOrder,orderB
             }
             [head] head = head+1;
         }
+        // A reverse equality path would need a final edge matching A.
+        // The first scan checks both endpoints of every active equality
+        // against A, including equal singleton intervals. With no match
+        // there can be no such last edge. Numeric gaps still need both walks.
+        [equalityOnly,tail] if (equalityOnly && !tail) { [] return 3; }
         [reverse] reverse = reverse+1;
     }
     [inclusive] return inclusive;

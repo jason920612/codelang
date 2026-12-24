@@ -70,17 +70,28 @@ proc composeOrder implements ComposeOrder {
     [suffix] return suffix;
 }
 
-// The two searches may meet on a strict edge even if a shorter,
-// inclusive path already consumed its neighbors. Zero also marks
-// an edge which the first search never reached.
-intent MeetOrder(forward: -2..2, backward: -2..2) -> -1..3 {
+// A forward search remembers the direction of strict edges. Meeting
+// that edge in the opposite direction is sufficient even when a
+// shorter inclusive path consumed its neighbors first. A direct hit
+// on the goal is oriented back toward the original query. Two opposing
+// non-strict paths force equality. The prior answer is never decisive.
+intent MergeOrder(prior: -2..3, stamp: -1..2, side: -2..2,
+                  joined: -2..2, reverse: 0..1, atGoal: 0..1) -> -2..3 {
     uses [];
-    ensures result == (forward == -1 && backward == 1 ? -1 :
-        forward == 1 && backward == -1 ? 1 : 3);
+    requires (prior == 3 || prior == -2 || prior == 2) && (reverse == 1 || stamp == 0);
+    ensures result == (stamp == -1 && side == 1 ? -1 :
+        stamp == 1 && side == -1 ? 1 : atGoal == 0 ? prior :
+        reverse == 0 ? (prior == -joined ? 0 : joined) :
+        prior == joined ? 0 : -joined);
 }
-fn meetOrder implements MeetOrder {
-    return [forward,backward] = backward == -1 && forward == 1 ? 1 :
-        backward == 1 && forward == -1 ? -1 : 3;
+proc mergeOrder implements MergeOrder {
+    [stamp,side] if (stamp == 1 && side == -1 || stamp == -1 && side == 1) {
+        [stamp] return stamp;
+    }
+    [atGoal] if (atGoal == 0) { [prior] return prior; }
+    [reverse,joined] var answer = reverse == 1 ? -joined : joined;
+    [prior,answer] if (prior == -answer) { [] return 0; }
+    [answer] return answer;
 }
 
 // A non-strict order is compatible with two signs. Discharge a
@@ -203,19 +214,20 @@ proc followRange implements FollowRange {
     [] return 3;
 }
 
-// A premise is consumed once per search. Its destination and composed
-// sign are written to the same queue position before advancing the tail.
-intent Enqueue(seenCell[1]: 0..1, nodeCell[1]: 0..32767, relationCell[1]: -2..2,
-               tail: 0..95, dest: 1..32767, joined: -2..2) -> 1..96 {
+// One stamp per premise suffices for both passes. Zero is untouched,
+// +/-1 records a forward strict edge, 2 any other forward visit and
+// -2 a reverse visit. The composed prefix cannot stand in for the edge.
+intent Enqueue(seenCell[1]: -2..2, nodeCell[1]: 0..32767, relationCell[1]: -2..2,
+               tail: 0..95, dest: 1..32767, joined: -2..2, side: -2..2, reverse: 0..1) -> 1..96 {
     uses [];
-    requires seenCell[0] == 0;
-    updates seenCell[0] = 1;
+    requires reverse == 0 ? seenCell[0] == 0 : seenCell[0] != -2;
+    updates seenCell[0] = reverse == 1 ? -2 : (side == 1 || side == -1 ? side : 2);
     updates nodeCell[0] = dest;
     updates relationCell[0] = joined;
     ensures result == tail + 1;
 }
 proc enqueue implements Enqueue {
-    [seenCell] seenCell[0] = 1;
+    [seenCell,reverse,side] seenCell[0] = reverse == 1 ? -2 : side == -1 ? -1 : side == 1 ? 1 : 2;
     [nodeCell,dest] nodeCell[0] = dest;
     [relationCell,joined] relationCell[0] = joined;
     [tail] return tail + 1;
