@@ -59,7 +59,7 @@ unverified proc traceBindings(f,s) uses [arity,traceSlots,traceSlot,traceParamet
     }
     [traceLocals,body,f] return traceLocals(body[f]);
 }
-unverified proc traceDictionary(f,name) uses [traceFilter,traceName,traceMatch,issue,fnLine,put,quote,fnName,pureCount,exempt,num,traceKind,showLocation,traceLine] {
+unverified proc traceDictionary(f,name) uses [isExempt,traceFilter,traceName,traceMatch,issue,fnLine,put,quote,fnName,pureCount,exempt,num,traceKind,showLocation,traceLine] {
     [traceFilter,name] traceFilter[0] = name;
     [] var j = 1;
     [j,traceName,traceMatch,name] while (j<=traceName[0] && !traceMatch(name,"--locals",traceName[j])) { [j] j = j+1; }
@@ -67,7 +67,7 @@ unverified proc traceDictionary(f,name) uses [traceFilter,traceName,traceMatch,i
     [put] put("{\"function\":"); [quote,fnName,f] quote(fnName[f]);
     [put] put(",\"variable\":");
     [name] if (name=="--locals") { [put] put("null"); } else { [quote,name] quote(name); }
-    [put] put(",\"unverified\":"); [put,f,pureCount,exempt] put(f>pureCount[0] || exempt[f] ? "true" : "false");
+    [put] put(",\"unverified\":"); [put,isExempt,f,pureCount,exempt] put(isExempt(1,f,pureCount[0],exempt[f]) ? "true" : "false");
     [put] put(",\"bindings\":[");
     [] j = 1;
     [j,traceName] while (j<=traceName[0]) {

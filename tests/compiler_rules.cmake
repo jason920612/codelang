@@ -959,6 +959,21 @@ reject("${broken}" "proof-required IndexedEdge")
 string(REPLACE "[active,owner,stop] active[owner+2] = stop;"
                "[active,owner,stop] active[3-owner] = stop;" broken "${original}")
 reject("${broken}" "update-index active")
+# A repeated callee must preserve the free slot and the queue length.
+string(REPLACE "prior == 1 ? 0 : callee" "prior == 1 ? callee : 0" broken "${original}")
+reject("${broken}" "update-value queueSlot")
+string(REPLACE "prior == 1 ? tail : tail + 1" "prior == 1 ? tail : 1" broken "${original}")
+reject("${broken}" "proof-required.*PushEffect")
+string(REPLACE "[seenCell] seenCell[0] = 1;" "[seenCell] seenCell[0] = 0;" broken "${original}")
+reject("${broken}" "update-value seenCell")
+# The closure, last contracted definition and opt-out are independent.
+set(selection "definition <= contractsEnd && optedOut == 0 ? 0 : selected")
+foreach(wrong "definition < contractsEnd && optedOut == 0 ? 0 : selected"
+              "definition <= contractsEnd && optedOut == 0 ? 0 : 1-selected"
+              "definition <= contractsEnd && optedOut == 1 ? 0 : selected")
+  string(REPLACE "${selection}" "${wrong}" broken "${original}")
+  reject("${broken}" "proof-required.*IsExempt")
+endforeach()
 # Elimination cannot round a fraction or use an overflowing intermediate.
 string(REPLACE "productFits(a,b) == 1 ? a*b"
                "productFits(a,b) == 0 ? a*b" broken "${original}")

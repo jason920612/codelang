@@ -65,12 +65,12 @@ unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
     [i,pureCount] while (i<=pureCount[0]) {
-        [reached,i,exempt] if (reached[i] && exempt[i]) { [issue,fnLine,i,fnName] issue(fnLine[i],"unverified-forbidden",fnName[i]); }
+        [isExempt,reached,i,pureCount,exempt] if (isExempt(reached[i],i,pureCount[0],exempt[i])) { [issue,fnLine,i,fnName] issue(fnLine[i],"unverified-forbidden",fnName[i]); }
         [i] i = i+1;
     }
     [moduleHeader,f] moduleHeader(f);

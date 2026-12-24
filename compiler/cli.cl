@@ -58,11 +58,11 @@ unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnNa
     }
     [put] return put("]}");
 }
-unverified proc enforce(strict,lock,accessLock,preview) uses [projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,compareLock] {
+unverified proc enforce(strict,lock,accessLock,preview) uses [isExempt,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,compareLock] {
     [strict,projectPolicy] if (strict || projectPolicy[0]) {
         [] var f = 1;
         [f,nf] while (f<=nf[0]) {
-            [f,pureCount,exempt] if (f>pureCount[0] || exempt[f]) {
+            [isExempt,f,pureCount,exempt] if (isExempt(1,f,pureCount[0],exempt[f])) {
                 [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]);
             }
             [spec,f] var s = spec[f];
@@ -116,13 +116,13 @@ unverified proc diagnosticError(at,code,detail) uses [put,showLocation,quote,cur
     }
     [put] return put("}\n");
 }
-unverified proc diagnosticOK() uses [multiResult,spec,put,num,pureCount,nf,exempt,quote,fnName] {
+unverified proc diagnosticOK() uses [isExempt,multiResult,spec,put,num,pureCount,nf,exempt,quote,fnName] {
     [put] put("{\"ok\":true,\"contracted\":"); [num,pureCount] num(pureCount[0]);
     [put] put(",\"exemptions\":[");
     [] var f = 1;
     [] var found = 0;
     [f,nf] while (f<=nf[0]) {
-        [f,pureCount,exempt] if (f>pureCount[0] || exempt[f]) {
+        [isExempt,f,pureCount,exempt] if (isExempt(1,f,pureCount[0],exempt[f])) {
             [found] if (found) { [put] put(","); }
             [quote,fnName,f] quote(fnName[f]);
             [] found = 1;

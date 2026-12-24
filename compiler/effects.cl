@@ -104,21 +104,11 @@ unverified proc effects() uses [put,nb,quote,bufName,num,size,nf,pureCount,sched
 }
 buffer reached[1025];
 buffer pending[1025];
-buffer intrinsic[64];
-buffer intrinsicCount[1];
-unverified proc remember(name) uses [intrinsicCount,intrinsic,error] {
-    [intrinsicCount] var j = intrinsicCount[0];
-    [j] while (j>0) {
-        [j] j = j-1;
-        [intrinsic,j,name] if (intrinsic[j]==name) { [] return 0; }
-    }
-    [intrinsicCount] if (intrinsicCount[0]>=64) { [error] error("limit"); }
-    [intrinsic,intrinsicCount,name] intrinsic[intrinsicCount[0]] = name;
-    [intrinsicCount] intrinsicCount[0] = intrinsicCount[0]+1;
-    [] return 0;
-}
+// A symbol query and a local graph query are separate commands. Use
+// the same ordered name set for builtins and for calls at a local site.
+// Module output traverses contracted definitions only.
 // Follow only declared edges, once per reachable function, including cycles.
-unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,reachableMode,mergeUse,edgeMode,remember] {
+unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,reachableMode,mergeUse,edgeMode,traceCall,traceBits,callMask,traceCalls] {
     [] var head = 0;
     [pushEffect,reached,entry,pending] var tail = pushEffect(reached[entry,1],pending[0,1],0,entry);
     [head,tail] while (head<tail) {
@@ -129,36 +119,39 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
         [edge,d] while (edge[d]) {
             [pure,impl,seen,d,fnIndex,edge] var g = pure ? impl[seen[d]] : fnIndex[edge[d]];
             [g] if (g) {
-                [reached,g] if (!reached[g]) {
-                    [pushEffect,reached,g,pending,tail] tail = pushEffect(reached[g,1],pending[tail,1],tail,g);
-                }
+                [pushEffect,reached,g,pending,tail] tail = pushEffect(reached[g,1],pending[tail,1],tail,g);
             } else {
                 [bufIndex,edge,d] var b = bufIndex[edge[d]];
                 [b] if (b) {
                     [reachableMode,b,mergeUse,edgeMode,d] reachableMode[b] = mergeUse(reachableMode[b],edgeMode[d]);
-                } else { [remember,edge,d] remember(edge[d]); }
+                } else {
+                    [edge,d] var key = edge[d];
+                    [traceCalls] var rowId = traceCalls[0]+1;
+                    [traceCall,traceBits,key,callMask,traceCalls,rowId] traceCall(
+                        traceBits[(key-1)/32,1],callMask((key-1)%32),traceCalls[0,1],traceCalls[rowId,1],key,rowId);
+                }
             }
             [d] d = d+1;
         }
     }
     [] return 0;
 }
-unverified proc showEffects(f) uses [summarize,put,effectRecord,accessSummary,intrinsicCount,quote,intrinsic,nf,reached,pureCount,exempt,fnName] {
+unverified proc showEffects(f) uses [isExempt,summarize,put,effectRecord,accessSummary,traceCalls,quote,nf,reached,pureCount,exempt,fnName] {
     [summarize,f] summarize(f);
     [put] put(",\"directEffects\":"); [effectRecord,f] effectRecord(f);
     [put] put(",\"reachableEffects\":{"); [accessSummary] accessSummary(0);
     [put] put(",\"builtins\":[");
-    [] var j = 0;
-    [j,intrinsicCount] while (j<intrinsicCount[0]) {
-        [j] if (j) { [put] put(","); }
-        [quote,intrinsic,j] quote(intrinsic[j]);
+    [] var j = 1;
+    [j,traceCalls] while (j<=traceCalls[0]) {
+        [j] if (j>1) { [put] put(","); }
+        [quote,traceCalls,j] quote(traceCalls[j]);
         [j] j = j+1;
     }
     [put] put("],\"exemptions\":[");
     [] j = 1;
     [] var found = 0;
     [j,nf] while (j<=nf[0]) {
-        [reached,j,pureCount,exempt] if (reached[j] && (j>pureCount[0] || exempt[j])) {
+        [isExempt,reached,j,pureCount,exempt] if (isExempt(reached[j],j,pureCount[0],exempt[j])) {
             [found] if (found) { [put] put(","); }
             [quote,fnName,j] quote(fnName[j]);
             [] found = 1;

@@ -238,7 +238,8 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
-                    "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
+                    "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
+                    "main", "context", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
@@ -3668,6 +3669,110 @@ def check_trace_membership(functions):
             [0, 1], present, valid, writes)
 
 
+def check_reachability(procedures, functions, block, record):
+    """Bind first-visit, first-use and exemption rules to the same traversal."""
+    from prove_runtime import require
+    specs = {f["fn"]: f for f in functions}
+    bit, count = [0, 1], [0, 1024]
+    first = ["==", at("seenCell"), 0]
+    selected = ["&&", ["==", "selected", 1],
+                ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]]
+    for name, args, out, pre, updates, result in (
+        ("pushEffect", [["seenCell", bit, [1]], ["queueSlot", count, [1]],
+                        ["tail", count], ["callee", [1, 1024]]], [1, 1024],
+         ["&&", ["==", at("queueSlot"), 0], ["?:", first, ["<", "tail", 1024], [">", "tail", 0]]],
+         [["seenCell", 0, 1], ["queueSlot", 0, ["?:", first, "callee", 0]]],
+         ["?:", first, ["+", "tail", 1], "tail"]),
+        ("isExempt", [["selected", bit], ["definition", [1, 1024]], ["contractsEnd", count],
+                      ["optedOut", bit]], bit, None, None, ["?:", selected, 1, 0])):
+        f = specs.get(name)
+        require(f and f.get("unverified") is False and f.get("uses") == [] and
+                f.get("arithmetic", "i32") == "i32" and f.get("inputs") == args and f.get("output") == out and
+                f.get("requires") == pre and f.get("updates") == updates and
+                f.get("ensures") == ["==", "result", result], name + ": incorrect reachability contract")
+
+    def advance(v):
+        return ["set", v, ["+", v, 1]]
+
+    def enqueue(key, pos):
+        return call("pushEffect", cell("reached", key), cell("pending", pos), pos, key)
+
+    # The initial entry consumes one slot. Each subsequent push consumes
+    # a slot iff previously unseen. The spare slot is valid at tail 1024.
+    edge = at("edge", "d")
+    mode = at("reachableMode", "b")
+    builtin = [["var", "key", edge], ["var", "rowId", ["+", at("traceCalls"), 1]], record]
+    other = [["var", "b", at("bufIndex", edge)],
+             ["if", "b", [["set", mode, call("mergeUse", mode, at("edgeMode", "d"))]], builtin]]
+    scan = [["var", "g", ["?:", "pure", at("impl", at("seen", "d")), at("fnIndex", edge)]],
+            ["if", "g", [["set", "tail", enqueue("g", "tail")]], other], advance("d")]
+    require(block("summarize") == [
+        ["var", "head", 0], ["var", "tail", enqueue("entry", 0)],
+        ["while", ["<", "head", "tail"], [
+            ["var", "f", at("pending", "head")], advance("head"),
+            ["var", "pure", ["<=", "f", at("pureCount")]],
+            ["var", "d", at("uses", ["?:", "pure", at("spec", "f"), "f"])],
+            ["while", edge, scan]]], ["return", 0]], "summarize: wrong reachable dependency traversal")
+
+    def exempt(i, active=1):
+        return call("isExempt", active, i, at("pureCount"), at("exempt", i))
+
+    def reject(test, i):
+        return ["if", test, [["do", call("issue", at("fnLine", i), ["text", "unverified-forbidden"],
+                                         at("fnName", i))]], []]
+
+    def comma(test):
+        return ["if", test, [["do", call("put", ["text", ","])]], []]
+
+    def listing(i, active):
+        return ["while", ["<=", i, at("nf")], [
+            ["if", exempt(i, active), [comma("found"), ["do", call("quote", at("fnName", i))],
+                                      ["set", "found", 1]], []], advance(i)]]
+
+    start = ["do", call("summarize", "f")]
+    show = block("showEffects")
+    require(show[0] == start and show[6:8] == [
+        ["var", "j", 1], ["while", ["<=", "j", at("traceCalls")], [
+            comma([">", "j", 1]), ["do", call("quote", at("traceCalls", "j"))], advance("j")]]]
+        and show[9:12] == [["set", "j", 1], ["var", "found", 0], listing("j", at("reached", "j"))],
+        "showEffects: wrong reachable builtin or exemption list")
+    require(block("diagnosticOK")[3:6] == [["var", "f", 1], ["var", "found", 0], listing("f", 1)]
+            and block("traceDictionary")[9] == ["do", call("put", ["?:", exempt("f"),
+                                                                      ["text", "true"], ["text", "false"]])],
+            "wrong global or local exemption selection")
+    require(block("enforce")[0] == ["if", ["||", "strict", at("projectPolicy")], [
+        ["var", "f", 1], ["while", ["<=", "f", at("nf")], [
+            reject(exempt("f"), "f"), ["var", "s", at("spec", "f")],
+            ["if", at("multiResult", "s"), [["do", call("issue", at("intentLine", "s"),
+                ["text", "unique-intent-required"], at("intentName", "s"))]], []], advance("f")]]], []],
+        "enforce: wrong strict exemption gate")
+    require(block("emitModule")[:5] == [
+        reject([">", "f", at("pureCount")], "f"), start, ["var", "i", 1],
+        ["while", ["<=", "i", at("pureCount")], [reject(exempt("i", at("reached", "i")), "i"), advance("i")]],
+        ["do", call("moduleHeader", "f")]], "emitModule: wrong module exemption gate")
+
+    # A single command owns the initially empty name set. Each route out
+    # of main returns immediately. No other caller can cross the two walks.
+    routes = {"context", "variableContext", "emitModule"}
+    owners = {"main": set(), **{n: {"main"} for n in routes},
+              "summarize": {"showEffects", "emitModule"}, "showEffects": {"context"},
+              "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
+              "traceBits": {"summarize", "traceExpr", "traceEmit"},
+              "traceCalls": {"summarize", "showEffects", "traceExpr", "traceEmit", "localGraph"},
+              "localGraph": {"variableContext"}, "traceBlock": {"localGraph", "traceBlock"},
+              "traceContract": {"localGraph"}, "traceNodes": {"localGraph"},
+              "traceEmit": {"traceBlock", "traceContract", "traceNodes"},
+              "traceExpr": {"traceEmit", "traceExpr", "traceBlock", "traceContract", "traceNodes"}}
+    for symbol, users in owners.items():
+        require({p["proc"] for p in procedures if symbol in p["uses"]} == users,
+                symbol + ": incompatible graph traversal")
+    main = next(p for p in procedures if p["proc"] == "main")
+    for stmt in graph_statements(main["body"]):
+        for name in routes.intersection(stmt[0]):
+            require(stmt[1] == "return" and stmt[2][:2] == ["call", "complete"] and
+                    stmt[2][2][:2] == ["call", name], name + ": graph traversal may fall through")
+
+
 def check_trace_storage(procedures, functions):
     """Bind the checked one-cell operations to the correct tables and rows."""
     from prove_runtime import require
@@ -3729,8 +3834,7 @@ def check_trace_storage(procedures, functions):
               *reserve("traceCalls", "rowId", 1056, [1, ["text", "limit"], ["text", "callees"]]),
               ["do", call("traceCall", cell("traceBits", ["/", index, 32]), call("callMask", ["%", index, 32]),
                           cell("traceCalls"), cell("traceCalls", "rowId"), "key", "rowId")]]
-    require({p["proc"] for p in procedures if "traceBits" in p["uses"]} == {"traceExpr", "traceEmit"},
-            "unexpected trace bit access")
+    check_reachability(procedures, functions, block, record[-1])
 
     # The release walk is unconditional, including filtered-out sites.
     emit = block("traceEmit")

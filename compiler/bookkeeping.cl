@@ -75,20 +75,31 @@ proc finishVisit implements FinishVisit {
     [resumeAt] return resumeAt;
 }
 
-// Borrow just the visited flag and the next queue slot. Each of the
-// 1024 functions may be enqueued once, including the initial entry.
+// pending[1024] is a spare slot. A back edge at full capacity
+// still checks the visited flag and leaves the spare slot empty.
 intent PushEffect(seenCell[1]: 0..1, queueSlot[1]: 0..1024,
-                  tail: 0..1023, callee: 1..1024) -> 1..1024 {
+                  tail: 0..1024, callee: 1..1024) -> 1..1024 {
     uses [];
-    requires seenCell[0] == 0;
+    requires queueSlot[0] == 0 && (seenCell[0] == 0 ? tail < 1024 : tail > 0);
     updates seenCell[0] = 1;
-    updates queueSlot[0] = callee;
-    ensures result == tail + 1;
+    updates queueSlot[0] = seenCell[0] == 0 ? callee : 0;
+    ensures result == (seenCell[0] == 0 ? tail + 1 : tail);
 }
 proc pushEffect implements PushEffect {
+    [seenCell] var prior: 0..1 = seenCell[0];
     [seenCell] seenCell[0] = 1;
-    [queueSlot,callee] queueSlot[0] = callee;
-    [tail] return tail + 1;
+    [queueSlot,callee,prior] queueSlot[0] = prior == 1 ? 0 : callee;
+    [tail,prior] return prior == 1 ? tail : tail + 1;
+}
+
+// Raw procedures follow all contracted definitions. A contracted
+// function can opt out independently. A closure selects only its members.
+intent IsExempt(selected: 0..1, definition: 1..1024, contractsEnd: 0..1024, optedOut: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (selected == 1 && (definition > contractsEnd || optedOut == 1) ? 1 : 0);
+}
+fn isExempt implements IsExempt {
+    return [selected,definition,contractsEnd,optedOut] = definition <= contractsEnd && optedOut == 0 ? 0 : selected;
 }
 
 // A rejected charge leaves the counter at its last valid value. Fresh

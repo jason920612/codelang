@@ -5008,6 +5008,43 @@ unverified proc raw(i) uses [pick,copy,a,put] {
 
 def check_effects():
     src, lock = work / "access.cl", work / "access.json"
+    # A back edge after the last slot is occupied leaves the spare intact.
+    core = root / "compiler/core.cl"
+    for seen, tail, callee, expected in ((0, 0, 1024, [1, 1, 1024]), (0, 1023, 1, [1024, 1, 1]),
+                                         (1, 1024, 1, [1024, 1, 0]), (1, 1, 1024, [1, 1, 0])):
+        result = invoke(clc, "run", core, "pushEffect", str(seen), "0", str(tail), str(callee), "--strict")
+        assert list(map(int, result.split())) == expected
+    for args in (("0", "0", "1024"), ("1", "0", "0"), ("0", "1", "0")):
+        invoke(clc, "run", core, "pushEffect", *args, "1", "--strict", error="precondition")
+
+    # These declarations are inspected, never executed. Builtins are listed
+    # in breadth-first dependency order, distinct from source and call order.
+    calls = {"capture": 0, "finish": 0, "cacheCommit": 0, "cacheOpen": 1, "matchFile": 1,
+             "cacheGet": 3, "cachePut": 4, "nargs": 0, "arg": 1, "len": 1, "number": 1,
+             "read": 1, "quote": 1, "decode": 1, "put": 1, "num": 1, "warn": 1,
+             "warnNum": 1, "byte": 2, "part": 3, "failAt": 3}
+
+    def inspect(name, deps):
+        body = " ".join(f"[{op}] {op}({','.join(['0'] * calls.get(op, 0))});" for op in reversed(deps))
+        return f"unverified proc {name}() uses [{','.join(deps)}] {{ {body} [] return 0; }}"
+
+    first, second = list(calls)[::2], list(calls)[1::2]
+    src.write_text("\n".join([
+        "intent I() -> 0..0 { uses []; ensures result == 0; }",
+        "unverified fn leaf implements I { return [] = 0; }",
+        "intent Good() -> 0..0 { uses []; ensures result == 0; }",
+        "fn good implements Good { return [] = 0; }",
+        inspect("unused", ["byte"]), inspect("right", ["left", *second, *first]),
+        inspect("left", ["leaf", "main", *first]), inspect("main", ["left", "right", "good", "part"])]))
+    ctx = json.loads(invoke(clc, "context", src, "main"))
+    assert ctx["reachableEffects"] == dict(reads=[], writes=[], builtins=list(dict.fromkeys(["part", *first, *second])),
+                                          exemptions=["leaf", "right", "left", "main"])
+    assert json.loads(invoke(clc, "diagnose", src))["exemptions"] == ["leaf", "unused", "right", "left", "main"]
+    assert json.loads(invoke(clc, "context", src, "leaf", "--locals"))["unverified"]
+    assert not json.loads(invoke(clc, "context", src, "good", "--locals"))["unverified"]
+    assert json.loads(invoke(clc, "context", src, "good"))["reachableEffects"]["exemptions"] == []
+    invoke(clc, "check", src, "--strict", error="unverified-forbidden")
+
     program = """
 buffer cell[2];
 buffer offset[1];

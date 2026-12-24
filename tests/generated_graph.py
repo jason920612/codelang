@@ -1774,7 +1774,7 @@ def check_symbol_writes(procedures, specs, buffers):
                       ("verifyOne", "secondBox"): {"low", "high"}, ("checkPath", None): {"witness"},
                       ("checkPath", "storeRow"): {"paths"}, ("reuseProof", "restoreProof"): {
                           "paths", "steps", "proofHits", "interfaceMatch"}}
-    call_writers = {("traceExpr", "traceCall"): {"traceBits", "traceCalls"}}
+    call_writers = {(owner, "traceCall"): {"traceBits", "traceCalls"} for owner in ("traceExpr", "summarize")}
     clears = {"traceBits", "traceCalls"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
@@ -2643,6 +2643,21 @@ def check(source, graph, effects):
             ("traceExpr", ["call", "callMask", ["%", ["-", "key", 1], 32]],
              ["call", "callMask", ["%", ["-", "key", 1], 31]]),
             ("traceExpr", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
+            ("summarize", ["slice", "reached", "g", 1], ["slice", "reached", "f", 1]),
+            ("summarize", ["slice", "pending", "tail", 1], ["slice", "pending", "head", 1]),
+            ("summarize", ["at", "impl", ["at", "seen", "d"]], ["at", "impl", "d"]),
+            ("summarize", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
+             ["slice", "traceBits", ["/", "key", 32], 1]),
+            ("summarize", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
+            ("showEffects", ["at", "traceCalls", "j"], ["at", "traceCalls", 0]),
+            ("showEffects", ["at", "reached", "j"], ["at", "reached", "f"]),
+            ("emitModule", ["at", "reached", "i"], ["at", "reached", "f"]),
+            ("diagnosticOK", ["call", "isExempt", 1, "f", ["at", "pureCount", 0], ["at", "exempt", "f"]],
+             ["at", "exempt", "f"]),
+            ("enforce", ["at", "exempt", "f"], ["at", "exempt", 0]),
+            ("traceDictionary", ["at", "exempt", "f"], ["at", "exempt", 0]),
+            ("main", ["call", "complete", ["call", "context", ["call", "arg", 3]]],
+             ["call", "context", ["call", "arg", 3]]),
             ("traceEmit", ["at", "traceBits", ["/", ["-", ["at", "traceCalls", "j"], 1], 32]],
              ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 32]]),
             ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
@@ -2669,7 +2684,9 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_partition_rules(changed), name + ": missing proof domain rule")
         for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures"),
-                            ("traceCall", "arithmetic"), ("callMask", "arithmetic")):
+                            ("traceCall", "arithmetic"), ("callMask", "arithmetic"),
+                            ("pushEffect", "updates"), ("pushEffect", "requires"),
+                            ("pushEffect", "ensures"), ("isExempt", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
         for name in ("localGraph", "traceDeclare", "traceRef", "traceEmit"):
