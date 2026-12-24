@@ -6,18 +6,22 @@ from pycparser import c_ast as c
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import audit_native
-from prove_runtime import check_macros, prove
+from prove_runtime import ASSUMPTIONS, PROVEN, check_macros, prove
 from intern_rules import check_intern
+from capture_rules import check_capture
+from capture_cache_rules import check_cache_mutations
+from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
-assert unknown["z_read"].get("proof_required") is True
-assert "unverified" not in unknown["z_read"]
+cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
+assert cache["z_cacheGet"].get("proof_required") is True and "unverified" not in cache["z_cacheGet"]
+assert {name for name, row in unknown.items() if not row.get("storage")} == PROVEN | audit_native.CACHE_STUBS
 assert unknown["cl_add"]["proof"] == "cl_add"
 for name in audit_native.CACHE_STUBS:
     assert unknown[name]["proof"] == name and unknown[name]["assumes"] == ["local cache disabled"]
-for name in ("cl_ptr", "z_len", "z_byte", "z_part", "cl_intern", "cl_s", "cl_literal", "z_arg", "z_nargs"):
+for name in ASSUMPTIONS:
     assert unknown[name]["proof"] == name and unknown[name]["assumes"]
 try:
     check_macros(audit_native.source(audit_native.RUNTIME[0]).replace("sizeof(a)/", "sizeof(a)+"))
@@ -27,6 +31,8 @@ else:
     raise AssertionError("incorrect bound macro accepted")
 original = audit_native.syntax(cc, audit_native.RUNTIME[0])
 check_intern(original, prove)
+check_capture(original, prove)
+check_strings(original, prove)
 
 
 def declaration(ast, name):
@@ -65,6 +71,34 @@ reject("cl_mul", lambda b: setattr(b[0].cond.iftrue.iftrue, "op", "<"))
 reject("cl_div", lambda b: setattr(b[0].cond, "op", "&&"))
 reject("cl_mod", lambda b: setattr(b[1].expr, "op", "/"))
 reject("cl_stop", lambda b: b[0].args.exprs.__setitem__(2, c.BinaryOp("+", c.ID("message"), c.Constant("int", "99999"))))
+reject("cl_enter", lambda b: setattr(b[0].cond, "op", ">"))
+reject("cl_leave", lambda b: setattr(b[0].cond, "op", "<"))
+reject("cl_leave", lambda b: setattr(b[1], "op", "++"))
+reject("cl_leave", lambda b: setattr(b[2].expr, "name", "cl_depth"))
+reject("z_number", lambda b: setattr(b[2].rvalue, "value", "1"))
+reject("z_number", lambda b: setattr(b[3].init.args.exprs[2], "value", "0"))
+reject("z_number", lambda b: setattr(b[4], "cond", b[4].cond.left))
+reject("z_num", lambda b: setattr(b[0].type.dim, "value", "20"))
+reject("z_num", lambda b: setattr(b[1].init.args.exprs[2], "value", '"%ld"'))
+reject("z_num", lambda b: setattr(b[2].cond.right, "op", ">"))
+reject("z_num", lambda b: setattr(b[3].expr.args.exprs[1], "expr", c.ID("x")))
+reject("z_warn", lambda b: b[0].args.exprs.__setitem__(0, c.ID("x")))
+reject("z_warnNum", lambda b: setattr(b[0].args.exprs[1], "value", '"%s"'))
+reject("z_failAt", lambda b: setattr(b[0].iftrue.args.exprs[2].cond, "op", ">="))
+reject("z_failAt", lambda b: setattr(b[2].args.exprs[0], "value", "0"))
+reject("z_read", lambda b: setattr(b[2].type.dim.right, "value", "0"))
+reject("z_read", lambda b: setattr(b[3].init.args.exprs[1], "value", "2"))
+reject("z_read", lambda b: setattr(b[5].iftrue.rvalue, "value", "0"))
+reject("z_read", lambda b: setattr(b[6].cond.left.right, "op", ">"))
+reject("z_read", lambda b: setattr(b[6], "cond", b[6].cond.left))
+reject("z_matchFile", lambda b: setattr(b[6].cond, "op", "<="))
+reject("z_matchFile", lambda b: setattr(b[6].stmt.block_items[0].init, "op", "+"))
+reject("z_matchFile", lambda b: setattr(b[6].stmt.block_items[1].cond, "op", "<"))
+reject("z_matchFile", lambda b: setattr(b[6].stmt.block_items[2].cond, "op", "&&"))
+reject("z_matchFile", lambda b: setattr(b[6].stmt.block_items[3], "op", "-="))
+reject("z_matchFile", lambda b: setattr(b[7].iftrue.block_items[-1].rvalue, "op", "!="))
+reject("z_matchFile", lambda b: setattr(b[10].args.exprs[0], "name", "block"))
+reject("z_matchFile", lambda b: setattr(b[11].cond, "name", "match"))
 reject_decl("cl_intern", lambda f: setattr(f.decl, "funcspec", ["_Noreturn"]))
 reject("cl_s", lambda b: setattr(b[0].expr.args.exprs[1], "name", c.ID("z_nargs")))
 reject("cl_literal", lambda b: setattr(b[0].cond, "op", "-"))
@@ -145,6 +179,7 @@ runtime_shape = audit_native.runtime_variant(original)
 part_ast = audit_native.syntax(cc, audit_native.RUNTIME[0], ("CL_PART",))
 owner_ast = audit_native.syntax(cc, audit_native.RUNTIME[0], ("CL_OWNER", "_WIN32", "CLC_LOCAL_CACHE"))
 cache_api = audit_native.cache_functions(audit_native.syntax(cc, audit_native.RUNTIME[1]))
+check_cache_mutations(owner_ast)
 
 
 def reject_variant(ast, mode, symbol, change, reason):
@@ -159,6 +194,15 @@ def reject_variant(ast, mode, symbol, change, reason):
 
 
 reject_variant(part_ast, "CL_PART", "cl_pool", lambda d: setattr(d, "storage", ["static"]), "ownership")
+reject_variant(part_ast, "CL_PART", "cl_capture", lambda d: setattr(d, "storage", ["static"]), "ownership")
+reject_variant(part_ast, "CL_PART", "cl_written", lambda d: setattr(d.type.type, "names", ["int"]), "layout")
+reject_variant(owner_ast, "CL_OWNER", "cl_capacity", lambda d: setattr(d, "init", c.Constant("int", "1")), "layout")
+reject_variant(owner_ast, "CL_OWNER", "cl_body_limit", lambda d: setattr(d.type.type, "names", ["size_t"]), "layout")
+reject_variant(owner_ast, "CL_OWNER", "cl_depth", lambda d: setattr(d, "storage", ["static"]), "ownership")
+reject_variant(original, None, "z_warn",
+               lambda f: f.body.block_items.insert(0, c.UnaryOp("++", c.ID("cl_depth"))), "depth access")
+reject_variant(original, None, "z_warn",
+               lambda f: f.body.block_items.insert(0, c.UnaryOp("&", c.ID("cl_capture"))), "capture state")
 reject_variant(part_ast, "CL_PART", "cl_off", lambda d: setattr(d.type.type.type, "names", ["unsigned"]), "layout")
 reject_variant(part_ast, "CL_PART", "cl_map", lambda d: setattr(d.type.dim, "name", "STR_COUNT"), "layout")
 reject_variant(part_ast, "CL_PART", "z_cacheGet",

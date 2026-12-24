@@ -792,6 +792,8 @@ unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
 def verify_cc_identity(work):
     # Exercise output collisions only on local copies of the build inputs.
     for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py",
+                 "tools/prove_stream.py", "tools/prove_capture.py", "tools/prove_strings.py",
+                 "tools/prove_capture_cache.py",
                  "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json",
                  "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "examples/checkout.cl"):
         (work / name).parent.mkdir(exist_ok=True)
@@ -838,6 +840,10 @@ def verify_cc_identity(work):
                          (work / "bootstrap/cl_runtime.h", ""), (driver, ".clpack"),
                          (work / "bootstrap/native.json", ".clcache"),
                          (work / "tools/prove_runtime.py", ".clcache"),
+                         (work / "tools/prove_stream.py", ".clpack"),
+                         (work / "tools/prove_capture.py", ".clcache"),
+                         (work / "tools/prove_strings.py", ".clpack"),
+                         (work / "tools/prove_capture_cache.py", ".clcache"),
                          (work / "tools/prove_intern.py", ".clpack")]:
         alias = Path(str(target) + suffix)
         os.link(item, alias)

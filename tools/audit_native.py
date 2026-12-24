@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "f818c1acf82e3e7be72344eb5febdd939346381240b2bdfb58dc7132631e1a31"
+AUDITED_GRAPH = "f1effacff38c07c3d52b2f86d59096a451baa0f839d56bb2e4f2c9980467959e"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -1452,24 +1452,6 @@ def tree(node):
             tuple((k, tree(child)) for k, child in node.children()))
 
 
-def check_put(f):
-    # This unverified I/O wrapper's only direct table access must follow
-    # validation of the very same handle. No effect can intervene.
-    from pycparser import c_ast as c
-    from prove_runtime import call_args, identifier, require, text_signature, text_type
-    text_signature(f, "V", [("x", "V")])
-    body = f.body.block_items
-    require(body and len(body) == 2 and isinstance(body[0], c.Decl) and body[0].name == "s"
-            and not body[0].storage and text_type(body[0].type) == "const char *"
-            and isinstance(body[1], c.Return), "z_put body")
-    x, = call_args(body[0].init, "cl_ptr", 1)
-    s, size = call_args(body[1].expr, "cl_write", 2)
-    require(identifier(x, "x") and identifier(s, "s") and isinstance(size, c.Cast)
-            and text_type(size.to_type.type) == "size_t" and isinstance(size.expr, c.ArrayRef)
-            and identifier(size.expr.name, "cl_len") and identifier(size.expr.subscript, "x"),
-            "z_put must read the validated length")
-
-
 def check_builtin(f, seen):
     from pycparser import c_ast as c
     from prove_runtime import require, text_type
@@ -1510,7 +1492,8 @@ def cache_functions(ast):
 def runtime_variant(ast, mode=None, expected=None, cache=None):
     """Check ownership separately from the common proof over the default AST."""
     from pycparser import c_ast as c
-    from prove_runtime import ARG_STORAGE, PROVEN, TEXT_STORAGE, require, runtime_layout, text_type
+    from prove_runtime import ARG_STORAGE, CAPTURE_STORAGE, PROVEN, TEXT_STORAGE, require, runtime_layout, text_type
+    from prove_stream import check_put
 
     class ReadOnlyCasts(c.NodeVisitor):
         # The two headers use pointer casts only to view bytes. Reject
@@ -1526,41 +1509,53 @@ def runtime_variant(ast, mode=None, expected=None, cache=None):
 
     ReadOnlyCasts().visit(ast)
     limits = runtime_layout(ast, mode)
-    protected = PROVEN | TEXT_ACCESS | {"cl_stop", "z_put"}
-    functions, assumptions, builtins = {}, [], set()
+    functions, assumptions, builtins, full = {}, [], set(), {}
+    capture_users = {"z_capture", "cl_write", "cl_take_capture", "z_finish", "z_matchFile"}
+    if cache is not None:
+        capture_users |= CACHE_STUBS
     for node in ast.ext:
+        name = node.decl.name if isinstance(node, c.FuncDef) else None
+        symbols = refs(node)
+        if name not in capture_users:
+            require(not (CAPTURE_STORAGE | {"cl_take_capture"}).intersection(symbols),
+                    "unexpected capture state access")
+        if name not in ("cl_enter", "cl_leave"):
+            require("cl_depth" not in symbols, "unexpected depth access")
         if isinstance(node, c.Decl):
-            require(node.name not in protected and not (node.name or "").startswith("z_"),
+            require(node.name not in PROVEN and not (node.name or "").startswith("z_"),
                     "unexpected native redeclaration")
         if isinstance(node, c.StaticAssert) or (isinstance(node, c.Typedef) and node.name == "V"):
             assumptions.append(tree(node))
         if isinstance(node, c.FuncDef):
-            name = node.decl.name
+            require(name not in full, name + " duplicate definition")
+            full[name] = node
             if name.startswith("z_"):
                 check_builtin(node, builtins)
             if name in CACHE_STUBS and cache is None:
                 check_disabled_cache(node)
-            if name in protected:
-                require(name not in functions, name + " duplicate definition")
+            if name in PROVEN:
                 functions[name] = tree(node)
             if name in TEXT_ACCESS:
                 continue  # Each is checked by prove() on the identical default AST.
             if name == "z_put":
                 check_put(node)
                 continue
-        if not (isinstance(node, c.FuncDef) and node.decl.name in ("z_nargs", "z_arg", "z_failAt")):
-            require(not ARG_STORAGE.intersection(refs(node)), "unexpected argument vector access")
+        if name not in ("z_nargs", "z_arg", "z_failAt"):
+            require(not ARG_STORAGE.intersection(symbols), "unexpected argument vector access")
         # Reject even taking the address of storage, including in a global
         # initializer. Inspect all references before subtracting local names.
-        require(not TEXT_STORAGE.intersection(refs(node)), "unexpected direct text table access")
+        require(not TEXT_STORAGE.intersection(symbols), "unexpected direct text table access")
     require(builtins == BUILTINS.keys(), "missing runtime builtin")
-    if cache is not None:
-        require(cache.keys() == CACHE_STUBS and cache_functions(ast) == cache,
-                "enabled cache differs from reviewed implementation")
-    require(functions.keys() == protected, "missing native definition")
+    require(functions.keys() == PROVEN, "missing native definition")
     result = (functions, limits, assumptions)
     if expected is not None:
         require(result == expected, "runtime variant changes a verified definition or capacity")
+    if cache is not None:
+        from prove_capture_cache import check_cache_layout, check_cache_protocol
+        require(cache.keys() == CACHE_STUBS and cache_functions(ast) == cache,
+                "enabled cache differs from reviewed implementation")
+        check_cache_layout(ast)
+        check_cache_protocol(full)
     return result
 
 
@@ -1616,7 +1611,7 @@ def operation(node, locals_, generator):
 
 def inspect(cc, name, approved):
     from pycparser import c_ast as c, c_generator
-    from prove_runtime import ARG_STORAGE, PROVEN, TEXT_ASSUMPTIONS, TEXT_STORAGE, check_macros, prove
+    from prove_runtime import ARG_STORAGE, PROVEN, ASSUMPTIONS, TEXT_STORAGE, check_macros, prove
     generator = c_generator.CGenerator()
     declarations = {}
     ast = syntax(cc, name)
@@ -1637,8 +1632,8 @@ def inspect(cc, name, approved):
             block = operation(n.body, local, generator)
             if name == RUNTIME[0] and symbol in PROVEN:
                 status = dict(proof=symbol)
-                if symbol in TEXT_ASSUMPTIONS:
-                    status["assumes"] = TEXT_ASSUMPTIONS[symbol]
+                if symbol in ASSUMPTIONS:
+                    status["assumes"] = ASSUMPTIONS[symbol]
             elif name == RUNTIME[0] and symbol in CACHE_STUBS:
                 status = dict(proof=symbol, assumes=["local cache disabled"])
             elif approved.get(symbol, {}).get("unverified") is True:

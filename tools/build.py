@@ -202,7 +202,9 @@ def run(args):
     # was started through a launcher symlink in another directory.
     inputs = {args.source.resolve(), clc.resolve(), cc_file, Path(sys.executable),
               Path(__file__), Path(audit_native.__file__), audit_native.RECORD,
-              TOOLS / "prove_runtime.py", TOOLS / "prove_intern.py", TOOLS / "translation.py"}
+              TOOLS / "prove_runtime.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
+              TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
+              TOOLS / "prove_capture_cache.py"}
     inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
     if effects:
         inputs.add(effects.resolve())

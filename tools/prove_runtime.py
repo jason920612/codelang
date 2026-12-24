@@ -16,6 +16,9 @@ from itertools import product
 from functools import lru_cache
 from operator import add, sub, mul
 import re
+from prove_capture import CAPTURE_ASSUMPTIONS
+from prove_stream import STREAM_ASSUMPTIONS
+from prove_strings import STRING_ASSUMPTIONS
 
 MIN, MAX = -(1 << 63), (1 << 63) - 1
 SIGNS = [(MIN, -1), (0, 0), (1, MAX)]
@@ -34,7 +37,8 @@ TEXT_ASSUMPTIONS = {
     "cl_literal": ["private zero-initialized V cell per nonempty literal",
                    "sequential calls with the same immutable string and table", "cl_s preconditions"],
 }
-PROVEN = {*ARITH, "cl_index", *TEXT_ASSUMPTIONS}
+ASSUMPTIONS = {**TEXT_ASSUMPTIONS, **CAPTURE_ASSUMPTIONS, **STREAM_ASSUMPTIONS, **STRING_ASSUMPTIONS}
+PROVEN = {*ARITH, "cl_index", *ASSUMPTIONS}
 
 
 def require(condition, message):
@@ -234,6 +238,8 @@ TEXT_ARRAYS = {"cl_pool": ("char", "STR_BYTES"), "cl_off": ("int", "STR_COUNT"),
 TEXT_COUNTERS = {"cl_used": 1, "cl_last": 0}
 TEXT_STORAGE = TEXT_ARRAYS.keys() | TEXT_COUNTERS.keys()
 ARG_STORAGE = {"cl_ac", "cl_av"}
+CAPTURE_STORAGE = {"cl_capture", "cl_written", "cl_capacity", "cl_body_limit"}
+RUNTIME_STORAGE = TEXT_STORAGE | ARG_STORAGE | CAPTURE_STORAGE | {"cl_depth"}
 
 
 def runtime_layout(ast, mode=None):
@@ -250,7 +256,7 @@ def runtime_layout(ast, mode=None):
                     require(v.name not in limits, "duplicate text capacity")
                     limits[v.name] = decimal(v.value)
         name = d.name
-        if name not in TEXT_STORAGE and name not in ARG_STORAGE:
+        if name not in RUNTIME_STORAGE:
             continue
         require(name not in tables and d.storage == storage, name + " ownership")
         tables.add(name)
@@ -262,13 +268,17 @@ def runtime_layout(ast, mode=None):
             require(text_type(d.type) == "int" and
                     (d.init is None if mode == "CL_PART" else decimal(d.init) == TEXT_COUNTERS[name]),
                     name + " initial state")
-        elif name == "cl_ac":
-            require(text_type(d.type) == "int" and not d.init, "argument count layout")
+        elif name == "cl_capture":
+            require(isinstance(d.type, c.PtrDecl) and not d.type.quals
+                    and text_type(d.type.type) == "char" and d.init is None, "capture pointer layout")
+        elif name != "cl_av":
+            kind = {"cl_body_limit": "V", "cl_capacity": "size_t", "cl_written": "size_t"}.get(name, "int")
+            require(text_type(d.type) == kind and d.init is None, name + " layout")
         else:
             require(isinstance(d.type, c.PtrDecl) and not d.type.quals
                     and isinstance(d.type.type, c.PtrDecl) and not d.type.type.quals
                     and text_type(d.type.type.type) == "char" and not d.init, "argument vector layout")
-    require(tables == TEXT_STORAGE | ARG_STORAGE, "incomplete runtime storage")
+    require(tables == RUNTIME_STORAGE, "incomplete runtime storage")
     # Compiler name indexes are keyed directly by handles 0 through 65535.
     require(limits.get("STR_COUNT") == 65536, "STR_COUNT must match compiler name indexes")
     require(limits.get("STR_BYTES", 0) >= 2 and limits.get("STR_BUCKETS", 0) >= limits["STR_COUNT"],
@@ -472,6 +482,7 @@ def target_assertions():
         _Static_assert(CHAR_BIT==8 && sizeof(V)==8 && LLONG_MAX==9223372036854775807LL
                        && LLONG_MIN==(-9223372036854775807LL-1), "");
         _Static_assert(sizeof(size_t)<=sizeof(unsigned long long), "");
+        _Static_assert(SIZE_MAX>=4294967295ULL, "");
         _Static_assert(CHAR_MIN==0 || CHAR_MIN==-128, "");
         _Static_assert(INT_MAX>=2147483647 && INT_MAX>=STR_BYTES && STR_COUNT<=STR_BUCKETS
                        && STR_BUCKETS<UINT_MAX, "");
@@ -482,10 +493,13 @@ def target_assertions():
 
 def prove(ast):
     from pycparser import c_ast as c, c_generator
+    from prove_capture import prove_capture
     from prove_intern import prove_intern
+    from prove_stream import prove_stream
+    from prove_strings import prove_strings
     gen = c_generator.CGenerator()
     functions = {}
-    protected = PROVEN | {"cl_stop"}
+    protected = PROVEN
     for n in ast.ext:
         if isinstance(n, c.FuncDef) and n.decl.name in protected:
             require(n.decl.name not in functions and not n.decl.funcspec,
@@ -498,16 +512,14 @@ def prove(ast):
             "unexpected V type")
     require(target_assertions() <= {gen.visit(n.cond) for n in ast.ext if isinstance(n, c.StaticAssert)},
             "missing C target assumptions")
-    text_signature(functions["cl_stop"], "V", [("message", "const char *")])
-    stop = functions["cl_stop"].body.block_items
-    require(stop and len(stop) == 2 and isinstance(stop[0], c.FuncCall)
-            and gen.visit(stop[0]) == r'fprintf(stderr, "runtime: %s\n", message)'
-            and gen.visit(stop[1]) == "exit(1)", "cl_stop must report and terminate")
     count, capacity, buckets = runtime_layout(ast)
     prove_arguments(functions)
     prove_intern(functions, count, capacity, buckets)
     prove_text(functions, count, capacity)
-    for name in sorted(PROVEN - TEXT_ASSUMPTIONS.keys()):
+    prove_capture(functions, capacity[0])
+    prove_stream(functions, capacity[0])
+    prove_strings(functions, capacity[0])
+    for name in sorted({*ARITH, "cl_index"}):
         f = functions[name]
         signature = "size_t cl_index(V k, size_t n)" if name == "cl_index" else f"V {name}(V a, V b)"
         require(gen.visit(f.decl) == "static " + signature, name + " signature")

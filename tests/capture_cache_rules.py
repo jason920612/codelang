@@ -1,0 +1,97 @@
+"""Small ownership and length mutations of the enabled Windows cache AST."""
+from copy import copy, deepcopy
+
+from pycparser import c_ast as c
+from prove_capture_cache import check_cache_layout, check_cache_protocol
+
+
+def check_cache_mutations(ast):
+    functions = {f.decl.name: f for f in ast.ext if isinstance(f, c.FuncDef)}
+    check_cache_layout(ast)
+    check_cache_protocol(functions)
+
+    def rejected(check, value, reason):
+        try:
+            check(value)
+        except ValueError as error:
+            assert reason in str(error), error
+            return
+        raise AssertionError("accepted cache mutation: " + reason)
+
+    def layout(name, change, reason):
+        # Clone only the altered declaration, keeping the input for the
+        # other linkage checks and all subsequent mutations.
+        altered = copy(ast)
+        altered.ext = list(ast.ext)
+        for i, node in enumerate(ast.ext):
+            if isinstance(node, (c.Decl, c.Typedef)) and node.name == name:
+                altered.ext[i] = deepcopy(node)
+                change(altered.ext[i])
+                break
+        else:
+            raise AssertionError("missing " + name)
+        rejected(check_cache_layout, altered, reason)
+
+    layout("store", lambda d: setattr(d, "storage", [] if d.storage else ["static"]), "ownership of store")
+    layout("store", lambda d: setattr(d, "init", c.InitList([c.Constant("int", "1")])), "ownership of store")
+    layout("LocalCache", lambda d: setattr(next(f for f in d.type.type.decls if f.name == "used").type.type,
+                                          "names", ["unsigned", "short"]), "layout of LocalCache")
+    reduced = copy(ast)
+    reduced.ext = list(ast.ext)
+    for i, node in enumerate(ast.ext):
+        if isinstance(node, c.Decl) and isinstance(node.type, c.Enum) and node.type.values:
+            reduced.ext[i] = deepcopy(node)
+            for value in reduced.ext[i].type.values.enumerators:
+                if value.name == "CACHE_BYTES":
+                    value.value = c.Constant("int", "2097151")
+    rejected(check_cache_layout, reduced, "capacity")
+
+    def change(name, mutate, reason):
+        altered = functions.copy()
+        altered[name] = deepcopy(functions[name])
+        mutate(altered[name].body.block_items)
+        rejected(check_cache_protocol, altered, reason)
+
+    get, put = "z_cacheGet", "z_cachePut"
+    change("z_cacheOpen", lambda b: b.pop(4), "single owner initialization")
+    change("z_cacheOpen", lambda b: setattr(b[5].rvalue.args.exprs[0], "name", "CACHE_RECORDS"),
+           "single owner initialization")
+    change(get, lambda b: b.pop(1), "key transfer")
+    change(get, lambda b: setattr(b[4].iftrue.block_items[0], "rvalue", c.ID("cl_capture")), "key transfer")
+    change(get, lambda b: setattr(b[8].iftrue.block_items[0].iftrue.block_items[0].rvalue.field, "name", "key"),
+           "body hit or miss")
+    change(get, lambda b: setattr(b[9].cond.right, "op", ">"), "body hit or miss")
+    change(get, lambda b: setattr(b[9].iftrue, "rvalue", c.ID("cl_written")), "body hit or miss")
+    change(put, lambda b: setattr(b[3].cond, "op", "&&"), "record pairing")
+
+    def transfer(mutate):
+        change(put, lambda b: mutate(b[6].iftrue.block_items), "code ownership or output length")
+
+    transfer(lambda code: code.pop(0))  # Disallow simultaneous old and active bodies.
+    transfer(lambda code: code[1].iftrue.block_items.pop(0))  # A spill invalidates the snapshot.
+    transfer(lambda code: setattr(code[1].iftrue.block_items[1], "rvalue",
+                                  c.StructRef(c.ID("store"), ".", c.ID("pending_key"))))
+    transfer(lambda code: setattr(code[1].iffalse.block_items[0], "cond", code[1].iffalse.block_items[0].cond.expr))
+    transfer(lambda code: code[1].iffalse.block_items[2].args.exprs.__setitem__(1, c.ID("cl_capacity")))
+    transfer(lambda code: code[1].iffalse.block_items.append(deepcopy(code[1].iffalse.block_items[2])))
+    transfer(lambda code: code.pop(2))  # The next key must start in ordinary capture mode.
+    change(put, lambda b: b.insert(7, b.pop(8)), "release order")
+    change(put, lambda b: setattr(b[8].args.exprs[0], "name", "value"), "release order")
+    change(put, lambda b: b.pop(10), "release order")
+    change("cache_close", lambda b: setattr(b[0].args.exprs[0].field, "name", "cached_body"), "exit cleanup")
+
+    change("cache_append", lambda b: setattr(b[2].cond.right, "op", ">"), "record reservation")
+    change("cache_append", lambda b: setattr(b[5].stmt.block_items[0].init.right, "value", "0"),
+           "bounded field copy")
+    change("cache_append", lambda b: setattr(b[5].stmt.block_items[1].cond.right, "op", "+"),
+           "bounded field copy")
+    change("cache_append", lambda b: setattr(b[5].stmt.block_items[2].args.exprs[2], "name", "cl_written"),
+           "bounded field copy")
+    change("z_cacheCommit", lambda b: b.pop(0), "publish only complete records")
+    change("z_cacheCommit", lambda b: b.pop(2), "publish only complete records")
+    change("cache_parse", lambda b: b.insert(0, c.UnaryOp("p++", c.ID("cl_written"))),
+           "unexpected transfer in cache_parse")
+    change("cache_parse", lambda b: b.insert(0, deepcopy(functions["cache_close"].body.block_items[-1])),
+           "unexpected release in cache_parse")
+    change("cache_replace", lambda b: b.insert(0, c.UnaryOp("&", c.ID("store"))),
+           "whole store in cache_replace")

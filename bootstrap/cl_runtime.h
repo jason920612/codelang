@@ -5,11 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <limits.h>
+#include <stdint.h>
 #include <errno.h>
 typedef long long V;
 _Static_assert(CHAR_BIT==8 && sizeof(V)==8 && LLONG_MAX==9223372036854775807LL
                && LLONG_MIN==(-9223372036854775807LL-1), "requires signed 64-bit V");
 _Static_assert(sizeof(size_t)<=sizeof(unsigned long long), "index comparison width");
+_Static_assert(SIZE_MAX>=4294967295ULL, "size_t must hold input and output capacities");
 // Only the entry unit owns runtime state in an incremental native build.
 #if defined(CL_PART)
 #define CL_DATA extern
@@ -25,9 +27,14 @@ static V cl_stop(const char *message) {
     exit(1);
 }
 static void cl_enter(void) {
-    if (++cl_depth>384) cl_stop("call depth");
+    if (cl_depth>=384) cl_stop("call depth");
+    ++cl_depth;
 }
-static V cl_leave(V x) { --cl_depth; return x; }
+static V cl_leave(V x) {
+    if (cl_depth<=0) return cl_stop("call depth");
+    --cl_depth;
+    return x;
+}
 static size_t cl_index(V k, size_t n) {
     if (k<0 || (unsigned long long)k>=n) cl_stop("buffer bounds");
     return (size_t)k;
@@ -126,7 +133,7 @@ static V z_read(V name) {
     static char bytes[1024*1024+1];
     size_t n=fread(bytes,1,sizeof bytes,f);
     int bad=ferror(f);
-    fclose(f);
+    if (fclose(f)) bad=1;
     if (bad || n==sizeof bytes || memchr(bytes,0,n)) return cl_stop("expected text up to 1 MiB without NUL");
     return cl_intern(bytes,n);
 }
@@ -253,21 +260,21 @@ static V z_quote(V x) {
 }
 static V z_decode(V raw) {
     const char *s=cl_ptr(raw);
-    char buf[4096];
+    unsigned char buf[4096];
     size_t n=0;
     while (*s) {
         int c=(unsigned char)*s++;
         if (c<32 || n>=sizeof buf) return cl_stop("invalid string literal");
         if (c=='\\') {
-            c=*s++;
+            c=(unsigned char)*s++;
             if (c=='n') c='\n';
             else if (c=='r') c='\r';
             else if (c=='t') c='\t';
             else if (c!='"' && c!='\\') return cl_stop("invalid escape");
         }
-        buf[n++]=(char)c;
+        buf[n++]=(unsigned char)c;
     }
-    return cl_intern(buf,n);
+    return cl_intern((const char *)buf,n);
 }
 #if defined(CLC_LOCAL_CACHE) && defined(_WIN32)
 #include "local_cache.h"

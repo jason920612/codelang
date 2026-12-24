@@ -166,9 +166,81 @@ assert_run(0 "^[?][?]=[?][?]/123$" "${work}/literal.exe")
 file(WRITE "${work}/intern.c" [=[
 #include "cl_runtime.h"
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"baseline")) {
+        char block[4096];
+        memset(block,'x',sizeof block);
+        z_capture();
+        cl_write(block,sizeof block);
+        cl_write("a",1);
+        V match=z_matchFile(cl_s(argv[2]));
+        if (cl_capture) return 2;
+        z_num(match);
+        return 0;
+    }
     if (argc != 2 || cl_s("") != 0) return 2;
     cl_ac=argc;
     cl_av=argv;
+    if (!strcmp(argv[1],"frames")) {
+        for (int i=0; i<384; ++i) cl_enter();
+        for (int i=0; i<384; ++i) if (cl_leave(LLONG_MIN)!=LLONG_MIN) return 2;
+        if (cl_depth) return 2;
+        fputs("unwound ",stderr);
+        cl_leave(0);
+        return 2;
+    }
+    if (!strcmp(argv[1],"depth")) {
+        for (int i=0; i<384; ++i) cl_enter();
+        fputs("full ",stderr);
+        cl_enter();
+        return 2;
+    }
+    if (!strcmp(argv[1],"stream")) {
+        z_capture();
+        z_num(LLONG_MIN);
+        if (z_number(z_finish())!=LLONG_MIN) return 2;
+        z_capture();
+        if (z_finish()!=0) return 2;
+        cl_body_limit=5;
+        z_capture();
+        z_put(cl_s("12345"));
+        if (!cl_capture || cl_written!=5) return 2;
+        z_num(6);
+        if (cl_capture || cl_body_limit!=-1) return 2;
+        z_put(cl_s("7"));
+        return 0;
+    }
+    if (!strcmp(argv[1],"capacity")) {
+        static char chunk[4096];
+        memset(chunk,'a',sizeof chunk);
+        z_capture();
+        for (int i=0; i<STR_BYTES/4096; ++i) cl_write(chunk,sizeof chunk);
+        char *out=cl_take_capture();
+        if (cl_written!=STR_BYTES || strlen(out)!=STR_BYTES || cl_capture) return 2;
+        free(out);
+        z_capture();
+        for (int i=0; i<STR_BYTES/4096; ++i) cl_write(chunk,sizeof chunk);
+        fputs("exact ",stderr);
+        cl_write("b",1);
+        return 2;
+    }
+    if (!strcmp(argv[1],"codec")) {
+        unsigned char payload[4096];
+        for (int i=0; i<4096; ++i) payload[i]=(unsigned char)(32+i%224);
+        payload[0]='\t'; payload[1]='\n'; payload[2]='\r';
+        V id=cl_intern((const char *)payload,sizeof payload);
+        z_capture();
+        z_quote(id);
+        V q=z_finish();
+        if (z_byte(q,0)!='"' || z_byte(q,z_len(q)-1)!='"') return 2;
+        V raw=z_part(q,1,z_len(q)-2);
+        if (z_decode(raw)!=id) return 2;
+        z_capture();
+        z_put(raw);
+        z_put(cl_s("a"));
+        fputs("decoded ",stderr);
+        z_decode(z_finish());
+        return 2;
+    }
     if (!strcmp(argv[1],"args")) {
         if (z_nargs()!=2 || strcmp(cl_ptr(z_arg(1)),"args")) return 2;
         z_arg(z_nargs());
@@ -205,6 +277,18 @@ int main(int argc, char **argv) {
 }
 ]=])
 native(intern)
+assert_run(1 "^unwound runtime: call depth" "${work}/intern.exe" frames)
+assert_run(1 "^full runtime: call depth" "${work}/intern.exe" depth)
+assert_run(0 "^1234567$" "${work}/intern.exe" stream)
+assert_run(1 "^exact runtime: capture capacity" "${work}/intern.exe" capacity)
+assert_run(1 "^decoded runtime: invalid string literal" "${work}/intern.exe" codec)
+string(REPEAT "x" 4096 prefix)
+file(WRITE "${work}/baseline" "${prefix}a\r\n")
+assert_run(0 "^1$" "${work}/intern.exe" baseline "${work}/baseline")
+foreach(suffix "" "b" "a\n!")
+  file(WRITE "${work}/baseline" "${prefix}${suffix}")
+  assert_run(0 "^0$" "${work}/intern.exe" baseline "${work}/baseline")
+endforeach()
 assert_run(1 "^runtime: buffer bounds" "${work}/intern.exe" args)
 assert_run(1 "^runtime: buffer bounds" "${work}/intern.exe" negative)
 assert_run(1 "^runtime: NUL in text" "${work}/intern.exe" nul)
