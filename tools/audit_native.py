@@ -153,7 +153,8 @@ FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "step
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "recordChoice", "reuseProof",
                        "verify", "reducedFormula")
-TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
+TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit",
+                    "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
@@ -210,6 +211,10 @@ def debit(cost, variable="charged", reason="proof-budget"):
 GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
 EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
                          "expr", "graphExpr", *GRAPH_ROOTS)
+
+
+def trace_operand():
+    return call("traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", at("count", "e"))
 
 
 def check_expression_storage(procedures, buffers):
@@ -360,6 +365,9 @@ def check_expression_storage(procedures, buffers):
             return
         if expr[0] == "call":
             require(expr[1] not in internal, owner + ": unexpected expression constructor")
+            if expr[1] == "traceOperand":
+                require(owner == "traceExpr" and expr == trace_operand(), owner + ": incorrect operand view")
+                return
             if expr[1] == "graphExpr":
                 require(expr == call("graphExpr", 1), owner + ": incorrect graph root depth")
                 roots[owner] = roots.get(owner, 0) + 1
@@ -1279,21 +1287,25 @@ def check_contract_import(procedures):
             "unproved factor or different array index")
 
 
-def check_trace_storage(procedures):
+def check_trace_storage(procedures, functions):
     """Bind the checked one-cell operations to the correct tables and rows."""
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
+    readers = [f for f in functions if f["fn"] == "traceOperand"]
+    require(len(readers) == 1 and not readers[0].get("updates") and not readers[0].get("unverified")
+            and readers[0]["inputs"][0] == ["operands", [0, 65535], [8]], "traceOperand: expected read-only view")
 
     def block(name):
         return operations(bodies[name])
 
-    require(block("localGraph")[:4] == [
+    require(block("localGraph")[:5] == [
         ["do", ["call", "startTrace", cell("traceName"), "traceSite", "tracePrinted",
                 at("traceRefs"), at("traceCalls")]],
         ["var", "s", ["?:", ["<=", "f", at("pureCount")], at("spec", "f"), 0]],
         ["do", ["call", "traceBindings", "f", "s"]],
-        ["do", ["call", "traceDictionary", "f", "name"]]],
+        ["do", ["call", "traceDictionary", "f", "name"]],
+        ["set", at("traceFilter", 1), ["?:", "links", ["?:", "s", 1, 2], 0]]],
         "localGraph: missing reset or wrong definition")
 
     def reserve(table, row, capacity, detail):
@@ -1334,6 +1346,90 @@ def check_trace_storage(procedures):
                 ["set", at("traceRefs"), 0], ["set", at("traceCalls"), 0], ["return", "current"]]
             and sum(s[1] == "return" for s in graph_statements(bodies["traceEmit"])) == 1,
             "traceEmit: stale site state or invalid parent")
+
+    # Check the wiring between the verified slot helpers and the raw
+    # traversals. A set of dependency names cannot detect permuted arguments.
+    def calls(owner, callee):
+        def walk(node):
+            if not isinstance(node, list):
+                return
+            if node[:2] == ["call", callee]:
+                yield node[2:]
+            for part in node:
+                yield from walk(part)
+        return list(walk(block(owner)))
+
+    require(calls("variableContext", "localGraph") == [
+        ["i", ["text", "--locals"], "links"], ["f", "name", "links"]],
+        "variableContext: wrong query mode")
+    advance = ["set", "j", ["+", "j", 1]]
+    require(block("traceBindings")[:2] == [
+        ["var", "j", 0], ["while", ["<", "j", at("arity", "f")], [
+            ["var", "pos", call("traceParameterCell", "f", "j", at("arity", "f"))],
+            ["var", "id", call("traceDeclare", at("local", "pos"), ["text", "parameter"],
+                               at("argLine", ["+", ["*", ["?:", "s", "s", "f"], 8], "j"]))],
+            ["do", call("traceSlot", "traceSlots", "j", "id", call("traceParameter", "j", at("arity", "f")))],
+            advance]]], "traceBindings: incorrect parameter order")
+
+    expr = block("traceExpr")
+    tag = lambda k: ["==", "k", ["text", k]]
+    limit = ["<", "j", at("count", "e")]
+    access = call("traceInputMode", "calleeSpec", at("updateCount", ["+", ["*", "calleeSpec", 8], "j"]))
+    require(expr[:3] == [["var", "k", at("op", "e")], ["var", "g", at("target", "e")], ["var", "binding", 0]]
+            and expr[3][1:3] == [["||", ["||", tag("id"), tag("at")], tag("slice")], [
+                ["set", "binding", ["?:", ["&&", "raw", "g"], at("traceGlobal", "g"), at("traceSlots", at("slot", "e"))]],
+                ["if", ["!", "pass"], [
+                    ["if", ["!=", "mode", 2], [["do", call("traceRef", "binding", 1)]], []],
+                    ["if", ["!=", "mode", 1], [["do", call("traceRef", "binding", 2)]], []]], []]]]
+            and expr[4:6] == [["var", "calleeSpec", 0], ["if", tag("call"), [
+                ["if", ["!", "pass"], [["do", call("traceCall", at("val", "e"))]], []],
+                ["if", ["&&", "g", ["<=", "g", at("pureCount")]], [["set", "calleeSpec", at("spec", "g")]], []]], []]],
+            "traceExpr: wrong binding or callee")
+    require(expr[6:9] == [["var", "j", 0], ["while", limit, [
+                ["var", "a", trace_operand()], ["var", "useMode", access],
+                ["do", call("traceExpr", "a", "raw", "useMode", "pass")],
+                ["if", "pass", [["set", "pass", 2]], []], advance]],
+                ["if", ["!", "pass"], [["return", 0]], []]]
+            and expr[17:19] == [["set", "j", 0], ["while", limit, [
+                ["if", "j", [["do", call("put", ["text", ","])]], []],
+                ["do", call("num", trace_operand())], advance]]],
+            "traceExpr: wrong operand order or mode")
+    params = expr[23][2]
+    read, write, both = (["text", mode] for mode in ("read", "write", "readwrite"))
+    require(expr[20][1] == "binding" and expr[20][2][1] == ["do", call("num", "binding")]
+            and expr[20][2][3] == ["do", call("quote", ["?:", ["==", "mode", 1], read,
+                                                       ["?:", ["==", "mode", 2], write, both]])]
+            and expr[23][1] == tag("call") and params[1] == ["do", call("quote", at("val", "e"))]
+            and params[5] == ["set", "j", 0] and params[6][:2] == ["while", ["&&", "g", limit]]
+            and params[6][2][2] == ["do", call("num", call("traceParameter", "j", at("arity", "g")))]
+            and params[6][2][4:6] == [
+                ["do", call("quote", at("local", call("traceParameterCell", "g", "j", at("arity", "g"))))],
+                ["var", "inputMode", access]]
+            and params[6][2][7] == ["do", call("quote", ["?:", ["==", "inputMode", 3], both, read])]
+            and params[6][2][-1] == advance,
+            "traceExpr: incorrect argument mapping")
+
+    links = emit[4][2][-2]
+    require(links[:2] == ["if", at("traceFilter", 1)] and links[2][:5] == [
+        ["var", "raw", ["==", at("traceFilter", 1), 2]],
+        ["var", "dest", ["?:", tag("set"), "extra", 0]],
+        ["var", "index", ["?:", tag("updates"), "extra", 0]],
+        ["var", "length", ["?:", ["&&", tag("var"), at("lengthName", "extra")],
+                           at("traceSlots", at("lengthSlot", "extra")), 0]],
+        ["var", "defines", ["?:", tag("var"), at("traceVar", "extra"),
+                            ["?:", ["||", tag("let"), tag("return")], "extra", 0]]]]
+        and calls("traceEmit", "traceExpr") == [
+            ["dest", "raw", 2, 1], ["index", 0, 1, 1], ["value", "raw", 1, ["?:", ["||", "dest", "index"], 2, 1]]],
+        "traceEmit: incorrect expression roots")
+    require(block("traceBlock")[0][2][7] == ["var", "extra", ["?:", tag("var"), "i",
+            ["?:", ["&&", tag("return"), ["!", "raw"]], ["+", at("arity", "f"), 1], at("lhs", "i")]]],
+            "traceBlock: incorrect definition or destination")
+    for owner, roots in {
+        "traceBlock": [[["?:", "subject", 0, at("rhs", "i")], "extra"], [at("invExpr", "i"), 0], [at("rankExpr", "i"), 0]],
+        "traceContract": [[at("pre", "s"), 0], [at("updateValue", "u"), at("updateIndex", "u")], [at("post", "s"), 0]],
+        "traceNodes": [[at("nodeExpr", "d"), at("traceSlots", ["-", ["+", at("arity", "f"), "d"], ["*", "f", 32]])], [0, 0]],
+    }.items():
+        require([args[-2:] for args in calls(owner, "traceEmit")] == roots, owner + ": incorrect site expression")
 
 
 def check_term_evidence(procedures):
@@ -1908,7 +2004,7 @@ def audit_compiler(clc):
         check_frame_access(procedures)
         check_argument_layout(procedures)
         check_contract_import(procedures)
-        check_trace_storage(procedures)
+        check_trace_storage(procedures, parsed["functions"])
         check_value_arguments(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)

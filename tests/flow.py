@@ -3233,6 +3233,127 @@ proc keep implements Keep {
         assert [s["kind"] for s in data["sites"]] == ["var", "set", "return"]
 
 
+def check_expression_links():
+    src, graph = work / "links.cl", work / "links.json"
+    src.write_text(r"""intent Copy(dst[2]:0..9, src[2]:0..9, i:0..1) -> 0..9 {
+    uses []; updates dst[i] = src[i]; ensures result == dst[i];
+}
+proc copy implements Copy {
+    [dst,i] var old = dst[i];
+    [dst,src,i] dst[i] = src[i];
+    [old] return old;
+}
+intent Pick(x:-1..1) -> -1..1 { uses []; ensures result == x; }
+fn pick implements Pick {
+    let value [x] = x;
+    return [value] = value;
+    proof { split x at 0; }
+}
+intent Temp(n:2..2) -> 0..9 { uses []; ensures result == 0; }
+proc temp implements Temp {
+    [n] var data[n]:0..9 = 0;
+    [data] seal data;
+    [data] release data;
+    [] return 0;
+}
+buffer a[5];
+unverified proc raw(i) uses [pick,copy,a,put] {
+    [pick,i] if (pick(i) ||
+                 pick(pick(i))) {
+        [i] var x = i;
+        [copy,a,x] return copy(a[x,2],a[x+2,2],x);
+    } else {
+        [] var x = -9223372036854775808;
+        [put] put("a\"b");
+        [x,i] return x == -i;
+    }
+}""", encoding="utf-8")
+    graph.write_text(json.dumps(json.loads(invoke(clc, "graph", src)), indent=2), encoding="utf-8")
+    invoke(clc, "context", src, "--links", "--strict", error="unverified-forbidden")
+    invoke(clc, "context", src, "raw", "missing", "--links", error="unknown-variable")
+
+    def expect(site, *expected, destination=0, index=0, length=0, defines=0):
+        links = site["links"]
+        # Compare by position in this site's postorder, independent of parser IDs.
+        order, actual = {}, []
+        for j, node in enumerate(links["nodes"], 1):
+            assert node["id"] > 0 and node["id"] not in order and 1 <= node["line"] <= len(lines)
+            op, args = node["op"], [order[child] for child in node["inputs"]]
+            order[node["id"]] = j
+            if op == "call":
+                name = node["callee"]
+                assert node["builtin"] is (name == "put")
+                params = {"pick": ["x"], "copy": ["dst", "src", "i"], "put": []}[name]
+                assert node["parameters"] == [
+                    dict(binding=k, name=p, access="readwrite" if p == "dst" else "read")
+                    for k, p in enumerate(params, 1)]
+                actual.append((op, name, *args))
+            elif op in ("id", "at", "slice"):
+                actual.append((op, node["binding"], node["access"], *args))
+            elif op in ("num", "text"):
+                actual.append((op, node["value"], *args))
+            else:
+                actual.append((op, *args))
+        assert actual == list(expected), (site, expected)
+        order[0] = 0
+        assert [order[links[key]] for key in ("value", "destination", "index")] == [
+            len(expected), destination, index]
+        assert (links["length"], links["defines"]) == (length, defines)
+
+    for path in (src, graph):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        batch = json.loads(invoke(clc, "context", path, "--links"))
+        assert batch["version"] == 2
+        copy, pick, temp, raw = batch["functions"]
+        assert raw == json.loads(invoke(clc, "context", path, "raw", "--links"))
+        view = json.loads(invoke(clc, "context", path, "raw", "x", "--links"))
+        cond, first, borrow, second, output, ret = raw["sites"]
+        assert view == dict(raw, variable="x", matches=[3, 4], sites=[first, borrow, second, ret])
+
+        # Contract and store have separate roots. Only the store writes a cell.
+        update, _, old, store, result = copy["sites"]
+        i = ("id", 3, "read")
+        expect(update, i, i, ("at", 2, "read", 2), index=1)
+        expect(store, i, ("at", 1, "write", 1), i, ("at", 2, "read", 3), destination=2)
+        expect(old, i, ("at", 1, "read", 1), defines=5)
+        expect(result, ("id", 5, "read"), defines=4)
+        _, let, result, split = pick["sites"]
+        expect(let, ("id", 1, "read"), defines=2)
+        expect(result, ("id", 2, "read"), defines=3)
+        _, data, seal, release, _ = temp["sites"]
+        expect(data, ("num", 0), length=1, defines=3)
+        for site in (split, seal, release):
+            expect(site)
+
+        # Three calls, including a nested pair on the short-circuit branch.
+        arg = ("id", 1, "read")
+        expect(cond, arg, ("call", "pick", 1), arg, ("call", "pick", 3),
+               ("call", "pick", 4), ("||", 2, 5))
+        calls = [n["line"] for n in cond["links"]["nodes"] if n["op"] == "call"]
+        if path == src:
+            line = cond["location"]["line"]
+            assert calls == [line, line + 1, line + 1]
+        else:
+            # The outer call starts before its nested argument in the JSON.
+            assert calls[0] < calls[2] < calls[1]
+            assert all(lines[n - 1].strip() == "[" and lines[n].strip() == '"call",' for n in calls)
+        expect(first, arg, defines=3)
+        # Same buffer, distinct offsets and different access at each argument.
+        x, two = ("id", 3, "read"), ("num", 2)
+        expect(borrow, x, two, ("slice", 2, "readwrite", 1, 2),
+               x, two, ("+", 4, 5), two, ("slice", 2, "read", 6, 7),
+               x, ("call", "copy", 3, 8, 9))
+        expect(second, ("num", "-9223372036854775808"), defines=4)
+        expect(output, ("text", 'a"b'), ("call", "put", 1))
+        expect(ret, ("id", 4, "read"), arg, ("neg", 2), ("==", 1, 3))
+
+        # Removing the extra field must recover the exact legacy response.
+        for fn in batch["functions"]:
+            for site in fn["sites"]:
+                del site["links"]
+        assert dict(batch, version=1) == json.loads(invoke(clc, "context", path, "--locals"))
+
+
 def check_effects():
     src, lock = work / "access.cl", work / "access.json"
     program = """
@@ -3385,6 +3506,7 @@ with tempfile.TemporaryDirectory() as tmp:
     test()
     check_units()
     check_local_context()
+    check_expression_links()
     check_effects()
     check_module()
     check_lifetimes()

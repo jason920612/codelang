@@ -197,3 +197,59 @@ intent TraceMatch(selector: 0..65535, wildcard: 1..65535, key: 1..65535) -> 0..1
 fn traceMatch implements TraceMatch {
     return [selector,wildcard,key] = selector == wildcard || selector == key ? 1 : 0;
 }
+
+// The first bindings are the declared parameters in source order.
+// Slot numbers may be reused in a different block. Binding IDs may not.
+intent TraceParameter(position: 0..7, total: 1..8) -> 1..8 {
+    uses [];
+    requires position < total;
+    ensures result == position + 1 && result <= total;
+}
+fn traceParameter implements TraceParameter {
+    return [position] = position + 1;
+}
+
+intent TraceParameterCell(callee: 1..512, position: 0..7, total: 1..8) -> 64..32775 {
+    uses [TraceParameter];
+    requires position < total;
+    ensures result == callee * 64 + position && result / 64 == callee &&
+        result % 64 == position;
+}
+proc traceParameterCell implements TraceParameterCell {
+    [traceParameter,position,total] var binding = traceParameter(position,total);
+    [callee,binding] return callee * 64 + (binding - 1);
+}
+
+intent TraceSlot(slots[64]: 0..8712, position: 0..63, binding: 1..8712,
+                 expected: 0..8) -> 1..8712 {
+    uses [];
+    requires expected == 0 || expected == binding;
+    updates slots[position] = binding;
+    ensures result == binding;
+}
+proc traceSlot implements TraceSlot {
+    [slots,position,binding] slots[position] = binding;
+    [binding] return binding;
+}
+
+// A write through an array argument is also a read of that argument.
+// Index expressions, literal widths and other operands are read only.
+intent TraceInputMode(contractId: 0..512, writes: 0..16) -> 1..3 {
+    uses [];
+    ensures result == (contractId != 0 && writes != 0 ? 3 : 1);
+}
+fn traceInputMode implements TraceInputMode {
+    return [contractId,writes] = contractId == 0 || writes == 0 ? 1 : 3;
+}
+
+// Every edge has an ordered position and a strictly earlier child.
+// The caller borrows just the eight cells belonging to the parent.
+intent TraceOperand(operands[8]: 0..65535, parentId: 1..65535,
+                    position: 0..7, total: 1..8) -> 1..65534 {
+    uses [];
+    requires position < total && operands[position] > 0 && operands[position] < parentId;
+    ensures result == operands[position] && result < parentId;
+}
+proc traceOperand implements TraceOperand {
+    [operands,position] return operands[position];
+}

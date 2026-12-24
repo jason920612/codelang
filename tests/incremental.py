@@ -495,7 +495,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            audit(graph["procedures"])
+            if audit is check_trace_storage:
+                audit(graph["procedures"], graph["functions"])
+            else:
+                audit(graph["procedures"])
         except ValueError as exc:
             assert owner + ": " + error in str(exc), exc
         else:
@@ -1090,14 +1093,17 @@ def verify_local_context(work):
     code = execute(*emit)[0]
     before = cache.read_bytes()
 
-    def query(owner, selector):
-        args = [CLC, "context", project, owner, selector]
+    def context(*selection):
+        args = [CLC, "context", project, *selection]
         warm, log = execute(*args, *flags)
         assert "verified=0 proof_hits=1" in log and "cache=unchanged" in log, log
         assert warm == execute(*args)[0]
-        data = json.loads(warm)
+        return json.loads(warm)
+
+    def query(owner, selector, *extra):
+        data = context(owner, selector, *extra)
         assert data["function"] == owner and data["unverified"] == (owner == "main")
-        assert data["variable"] == (None if selector == "--locals" else selector)
+        assert data["variable"] == (None if selector in ("--locals", "--links") else selector)
         return data
 
     def at(item, file, line):
@@ -1109,20 +1115,57 @@ def verify_local_context(work):
     moved.write_text("\n\n" + impl.read_text())
     project.write_text(project.read_text().replace("impl.cl", "moved.cl"))
     locals_ = query("keep", "--locals")
-    all_locals = [CLC, "context", project, "--locals"]
-    warm, log = execute(*all_locals, *flags)
-    assert "verified=0 proof_hits=1" in log and "cache=unchanged" in log, log
-    assert warm == execute(*all_locals)[0] and cache.read_bytes() == before
-    assert json.loads(warm) == {"version": 1, "functions": [locals_, query("main", "--locals")]}
+    assert context("--locals") == {"version": 1, "functions": [locals_, query("main", "--locals")]}
+    assert cache.read_bytes() == before
     bindings = {b["name"]: b for b in locals_["bindings"]}
     assert at(bindings["x"], api, 2) and at(bindings["copy"], moved, 4)
-    x, copy = bindings["x"]["id"], bindings["copy"]["id"]
+    x, y, copy = bindings["x"]["id"], bindings["y"]["id"], bindings["copy"]["id"]
     assert any(at(s, moved, 4) and x in s["reads"] for s in locals_["sites"])
     selected = query("keep", "copy")
     assert selected["matches"] == [copy]
     assert any(at(s, moved, 5) and copy in s["reads"] for s in selected["sites"])
     caller = query("main", "answer")
     assert any(at(s, main, 2) and s["calls"] == ["keep"] for s in caller["sites"])
+
+    # The initial a+b fixes the legacy read order. Swapping the same two
+    # calls leaves that whole view unchanged but reverses the actuals.
+    original = main.read_text()
+    files, stamp = set(work.iterdir()), cache.stat().st_mtime_ns
+    linked_keep = query("keep", "--links")
+    for first, second in (("a,b", "b,a"), ("b,a", "a,b")):
+        main.write_text(f"""unverified proc main() uses [keep] {{
+    [] var a = 2;
+    [] var b = 3;
+    [a,b,keep] var answer = a+b+keep({first})
+        - keep({second});
+    [answer] return answer;
+}}""")
+        legacy = query("main", "--locals")
+        view = query("main", "--links")
+        assert context("--links") == {"version": 2, "functions": [linked_keep, view]}
+        assert {**view, "sites": [{k: v for k, v in s.items() if k != "links"}
+                                   for s in view["sites"]]} == legacy
+        bindings = {b["name"]: b["id"] for b in view["bindings"]}
+        assert query("main", "answer", "--links") == {
+            **view, "variable": "answer", "matches": [bindings["answer"]], "sites": view["sites"][2:]}
+        links = view["sites"][2]["links"]
+        nodes = {node["id"]: node for node in links["nodes"]}
+        calls = [n for n in links["nodes"] if n["op"] == "call"]
+        left, right = nodes[links["value"]]["inputs"]
+        assert [nodes[left]["inputs"][-1], right] == [n["id"] for n in calls]
+        assert [(n["callee"], n["builtin"], n["line"]) for n in calls] == [
+            ("keep", False, 4), ("keep", False, 5)]
+        assert all(n["parameters"] == [{"binding": x, "name": "x", "access": "read"},
+                                       {"binding": y, "name": "y", "access": "read"}]
+                   for n in calls)
+        assert [[nodes[i]["binding"] for i in n["inputs"]] for n in calls] == [
+            [bindings[key] for key in args.split(",")] for args in (first, second)]
+        if first == "a,b":
+            old_legacy, old_links = legacy, links
+        else:
+            assert legacy == old_legacy and links != old_links
+    main.write_text(original)
+    assert set(work.iterdir()) == files and cache.read_bytes() == before and cache.stat().st_mtime_ns == stamp
 
     for file, old, new, name in [
         (api, "y:", "x:", "x"),
@@ -1139,13 +1182,17 @@ def verify_local_context(work):
     # A failed proof must not publish even the start of the combined JSON.
     original = moved.read_text()
     moved.write_text(original.replace("copy = x;", "copy = x + 1;"))
-    out, log = execute(*all_locals, *flags, ok=False)
-    assert not out and "output-range keep" in log and cache.read_bytes() == before, log
+    for mode in ("--locals", "--links"):
+        out, log = execute(CLC, "context", project, mode, *flags, ok=False)
+        assert not out and "output-range keep" in log and cache.read_bytes() == before, log
     # Create a pending proof change so committing a failed lookup is observable.
     moved.write_text(original.replace("copy = x;", "copy = x + 0;"))
-    for owner, selector, error in [("keep", "absent", "unknown-variable"),
-                                   ("absent", "--locals", "unknown-symbol")]:
-        out, log = execute(CLC, "context", project, owner, selector, *flags, ok=False)
+    for *selection, error in [("keep", "absent", "unknown-variable"),
+                              ("absent", "--locals", "unknown-symbol"),
+                              ("keep", "absent", "--links", "unknown-variable"),
+                              ("absent", "--links", "unknown-symbol"),
+                              ("--links", "--strict", "unverified-forbidden")]:
+        out, log = execute(CLC, "context", project, *selection, *flags, ok=False)
         assert not out and error in log and cache.read_bytes() == before, log
     moved.write_text(original)
     output, log = execute(*emit)
@@ -1236,6 +1283,14 @@ def verify_manifest_policy(work):
         if expected == "contract-mismatch":
             output, log = execute(CLC, "context", project, "--locals", "--incremental", cache, ok=False)
             assert not output and expected in log and "verify identity" not in log, log
+        output, log = execute(CLC, "context", project, "--links", "--incremental", cache, *extra, ok=False)
+        assert not output and expected in log and "verify identity" not in log, log
+        if expected == "contract-mismatch":
+            # Leave a newly proved body pending when the project lock fails.
+            src.write_text(text.replace("] = 10 - x;", "] = 10 - x + 0;"))
+            output, log = execute(CLC, "context", project, "identity", "x", "--links",
+                                  "--strict", "--incremental", cache, ok=False)
+            assert not output and expected in log and "verify identity" in log, log
         assert cache.read_bytes() == before
         assert [path.read_bytes() for path in policy.values()] == stored
 

@@ -90,7 +90,7 @@ unverified proc compareLock(lock,access) uses [capture,contracts,effects,matchFi
 unverified proc main() uses [diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,reportProcs,report,fnIndex,issue,emitProcs,emitPure,runPure] {
     [nargs] var argc = nargs();
     [argc] if (argc<3) {
-        [warn] warn("clc check|diagnose|contracts|effects|graph|source FILE\nclc preview-contracts|preview-effects FILE\nclc context FILE SYMBOL|--locals\nclc context FILE FUNCTION VARIABLE|--locals\nclc run FILE FUNCTION [ARGS]\nclc emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\n");
+        [warn] warn("clc check|diagnose|contracts|effects|graph|source FILE\nclc preview-contracts|preview-effects FILE\nclc context FILE SYMBOL|--locals\nclc context FILE FUNCTION VARIABLE|--locals\nclc context FILE [FUNCTION [VARIABLE]] --links\nclc run FILE FUNCTION [ARGS]\nclc emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\n");
         [warn] warn("Optional suffix: [--strict] [--require-contracts FILE] [--require-effects FILE] [--incremental PATH.clcache]\n");
         [] return 2;
     }
@@ -132,8 +132,10 @@ unverified proc main() uses [diagnostics,diagnosticOK,emitModule,effects,nargs,w
         [incremental,cacheOpen,cache] incremental[0] = cacheOpen(cache);
         [incremental] if (!incremental[0]) { [warn] warn("cache unavailable, full compilation\n"); }
     }
+    [command,arg,argc] var links = command=="context" && argc>3 && arg(argc-1)=="--links";
+    [links] if (links) { [argc] argc = argc-1; }
     [entry] if (entry) {
-        [argc,command] if (argc<4 || (command!="run" && argc!=4 && !(command=="context" && argc==5))) { [] return 2; }
+        [argc,command,links] if ((argc<4 && !links) || (command!="run" && argc!=4 && !(command=="context" && (argc==5 || (links && argc==3))))) { [] return 2; }
     } else {
         [argc,command] if (argc!=3 || (command!="check" && command!="diagnose" && command!="contracts" && command!="effects" && command!="source" && command!="graph")) { [] return 2; }
     }
@@ -150,8 +152,13 @@ unverified proc main() uses [diagnostics,diagnosticOK,emitModule,effects,nargs,w
     [command] if (command=="effects") { [effects] effects(); [complete,put] return complete(put("\n")); }
     [command] if (command=="contracts") { [contracts] contracts(); [complete,put] return complete(put("\n")); }
     [command] if (command=="context") {
-        [argc] if (argc==5) { [complete,variableContext,arg] return complete(variableContext(arg(3),arg(4),0)); }
-        [arg] if (arg(3)=="--locals") { [complete,variableContext] return complete(variableContext(0,0,1)); }
+        [links] if (links) {
+            [argc] if (argc==3) { [complete,variableContext] return complete(variableContext(0,0,1,1)); }
+            [arg,argc] if (arg(3)=="--locals" || arg(3)=="--links" || (argc==5 && (arg(4)=="--locals" || arg(4)=="--links"))) { [] return 2; }
+            [complete,variableContext,arg,argc] return complete(variableContext(arg(3),argc==5 ? arg(4) : "--locals",0,1));
+        }
+        [argc] if (argc==5) { [complete,variableContext,arg] return complete(variableContext(arg(3),arg(4),0,0)); }
+        [arg] if (arg(3)=="--locals") { [complete,variableContext] return complete(variableContext(0,0,1,0)); }
         [complete,context,arg] return complete(context(arg(3)));
     }
     [entry] if (!entry) { [complete,seq,reportProcs,command,report] return complete(seq ? reportProcs(command) : report(command)); }

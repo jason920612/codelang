@@ -224,6 +224,16 @@ string(REPLACE "[siteCount] siteCount[0] = siteCount[0] + 1;" "[siteCount] siteC
 reject("${broken}" "update-value siteCount")
 string(REPLACE "[selector,wildcard,key] = selector == wildcard || selector == key" "[selector,wildcard,key] = selector == wildcard && selector == key" broken "${original}")
 reject("${broken}" "proof-required.*TraceMatch")
+string(REPLACE "[position] = position + 1;" "[position] = 8 - position;" broken "${original}")
+reject("${broken}" "proof-required.*TraceParameter")
+string(REPLACE "callee * 64 + (binding - 1);" "callee * 64 + (8 - binding);" broken "${original}")
+reject("${broken}" "proof-required.*TraceParameterCell")
+string(REPLACE "[slots,position,binding] slots[position] = binding;" "[slots,position,binding] slots[63 - position] = binding;" broken "${original}")
+reject("${broken}" "update-index slots")
+string(REPLACE "contractId == 0 || writes == 0 ? 1 : 3;" "contractId == 0 && writes == 0 ? 1 : 3;" broken "${original}")
+reject("${broken}" "proof-required.*TraceInputMode")
+string(REPLACE "[operands,position] return operands[position];" "[operands,position] return operands[7 - position];" broken "${original}")
+reject("${broken}" "output-range traceOperand")
 # Arithmetic identity requires the exact operation, operands and path.
 string(REPLACE "[total,side] total[2] = side == 0 ? 1 : total[2];"
                "[total,side] total[2] = side != 0 ? 1 : total[2];" broken "${original}")

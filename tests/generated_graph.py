@@ -1159,7 +1159,10 @@ def check_update_placement(contracts, buffers):
 
 
 def check_expression_mutations(procedures, buffers, mutate_body):
+    view = ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", ["at", "count", "e"]]
     for name, before, after in [
+        ("traceExpr", ["call", "num", view],
+         ["call", "num", [*view[:2], ["slice", "child", ["*", "e", 7], 8], *view[3:]]]),
         ("make", ["slice", "loc", "e", 1], ["slice", "loc", ["at", "eTop", 0], 1]),
         ("append", ["at", "height", "a"], ["at", "height", "e"]),
         ("append", ["call", "childEdge", "e", "n"], ["call", "childEdge", "a", "n"]),
@@ -1582,7 +1585,7 @@ def check(source, graph, effects):
     check_frame_access(graph["procedures"])
     check_argument_layout(graph["procedures"])
     check_contract_import(graph["procedures"])
-    check_trace_storage(graph["procedures"])
+    check_trace_storage(graph["procedures"], graph["functions"])
     check_expression_storage(graph["procedures"], buffers)
     check_value_arguments(graph["procedures"])
     check_term_evidence(graph["procedures"])
@@ -1806,6 +1809,34 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")
+        for name, needle, replacement in [
+            ("traceBindings", ["call", "traceParameterCell", "f", "j", ["at", "arity", "f"]],
+             ["call", "traceParameterCell", "f", 0, ["at", "arity", "f"]]),
+            ("traceExpr", ["call", "traceParameterCell", "g", "j", ["at", "arity", "g"]],
+             ["call", "traceParameterCell", "e", "j", ["at", "arity", "g"]]),
+            ("traceExpr", ["call", "traceExpr", "a", "raw", "useMode", "pass"],
+             ["call", "traceExpr", "a", "raw", 1, "pass"]),
+            ("traceExpr", ["at", "traceGlobal", "g"], ["at", "traceGlobal", "e"]),
+            ("traceExpr", ["==", "inputMode", 3], ["==", "inputMode", 1]),
+            ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
+             ["call", "traceExpr", "dest", "raw", 1, 1]),
+            ("traceBlock", ["?:", "subject", 0, ["at", "rhs", "i"]], ["at", "rhs", "i"]),
+            ("traceContract", ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
+                               ["text", "contract"], ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
+                               ["at", "updateValue", "u"], ["at", "updateIndex", "u"]],
+             ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
+              ["text", "contract"], ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
+              ["at", "updateIndex", "u"], ["at", "updateValue", "u"]]),
+            ("traceNodes", ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0,
+                            ["text", "proof"], 0, 0, 0],
+             ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0, ["text", "proof"], 0, 1, 0]),
+            ("variableContext", ["call", "localGraph", "f", "name", "links"], ["call", "localGraph", "f", "name", 0]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect expression links")
+        writable = [dict(f, updates=["operands", "position", "parentId"]) if f["fn"] == "traceOperand" else f
+                    for f in graph["functions"]]
+        rejects(lambda: check_trace_storage(graph["procedures"], writable), "writable expression view")
         for name in ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
@@ -1819,7 +1850,7 @@ def check(source, graph, effects):
                 body[1][3][0][2][0] = "!="
             else:
                 body[-4][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
-            rejects(lambda: check_trace_storage(changed), name + ": incorrect local graph storage")
+            rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")
         for name in ("symbolicCall", "importBounds", "guardedFactor"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)

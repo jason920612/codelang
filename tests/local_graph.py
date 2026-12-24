@@ -1,9 +1,10 @@
 """Independently reconstruct the compiler's direct binding graph from JSON.
 
-Run one graph export and one batch of local contexts. Optionally compare
-every context against its individual query. No cache or extra files.
+Run one graph export and both versions of the batched local contexts.
+Optionally compare every context against its individual query.
 """
 import argparse
+from collections import Counter
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -18,6 +19,17 @@ def require(ok, detail):
         raise ValueError(detail)
 
 
+def same_json(a, b):
+    """JSON booleans must never stand in for integer IDs or literals."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def clauses(definition):
     updates = definition.get("updates")
     if updates is None:
@@ -25,16 +37,27 @@ def clauses(definition):
     return updates if isinstance(updates[0], list) else [updates]
 
 
+def signature(definition):
+    """Parameter IDs precede all other declarations in the target function."""
+    names = [p[0] for p in definition["inputs"]] if "fn" in definition else definition["args"]
+    changed = {target for target, *_ in clauses(definition)}
+    require(changed <= set(names), "unknown update target")
+    return [dict(binding=i, name=name, access="readwrite" if name in changed else "read")
+            for i, name in enumerate(names, 1)]
+
+
 def source_index():
     """Locate declarations in manifest order, ignoring comments and quoted code."""
     manifest = PROJECT.read_text(encoding="utf-8-sig")
     modules = json.loads(re.search(r"\bproject\s*(\[[^]]*])", manifest).group(1))
     token = re.compile(r'//.*|"(?:\\.|[^"\\])*"|\w+|\S')
-    contracts, functions, buffers = {}, {}, {}
+    contracts, functions, buffers, line_counts = {}, {}, {}, {}
     for module in modules:
         path = (PROJECT.parent / module).resolve()
         words, locations = [], []
-        for line, text in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        line_counts[path] = len(lines)
+        for line, text in enumerate(lines, 1):
             for word in token.findall(text):
                 if not word.startswith("//"):
                     words.append(word)
@@ -59,12 +82,12 @@ def source_index():
             require(name not in table, f"duplicate definition {name}")
             table[name] = (words[pos:end], locations[pos:end], exempt)
             pos = end
-    return contracts, functions, buffers
+    return contracts, functions, buffers, line_counts
 
 
 def anchors(definition, source):
     """Binding IDs follow declarations. Dataflow sites follow graph order."""
-    contracts, functions, buffers = source
+    contracts, functions, buffers, _ = source
     name = definition.get("fn", definition.get("proc"))
     body, lines, exempt = functions[name]
     contracted = "fn" in definition
@@ -145,9 +168,10 @@ def location(item):
     return resolved(loc["file"]), loc["line"]
 
 
-def inspect(definition, view, updates, source, intents):
+def inspect(definition, view, signatures, source, intents, totals):
     name = definition.get("fn", definition.get("proc"))
     contracted = "fn" in definition
+    line_counts = source[3]
     require(view["function"] == name and view["unverified"] is definition["unverified"]
             and view["variable"] is None, name)
     bindings = view["bindings"]
@@ -169,7 +193,8 @@ def inspect(definition, view, updates, source, intents):
             known[key] = i
     declared = iter(b for b in bindings if b["kind"] == "local")
 
-    def check(kind, scope, exprs, *, targets=(), writes=(), deps=(), parent=0, arm="body", store=None):
+    def check(kind, scope, value=None, *, targets=(), defines=0, destination=None,
+              update_index=None, length=0, split=0, deps=(), parent=0, arm="body"):
         index, site = next(sites)
         at, listed = positions[index-1]
         require(type(site["id"]) is int and site["id"] == index and type(site["parent"]) is int,
@@ -178,33 +203,86 @@ def inspect(definition, view, updates, source, intents):
                 f"{name}: site {index} expected {at} and {listed}, got {site}")
         actual = (site["kind"], site["parent"], site["arm"])
         require(actual == (kind, parent, arm), f"{name}: unexpected parent or kind {site}")
-        reads, write, calls = set(), set(writes), set()
+        label = f"{name}: site {index}"
+        links = site["links"]
+        require(isinstance(links["nodes"], list), f"{label} missing expression nodes")
+        nodes = iter(links["nodes"])
+        seen = set()
+        reads, write, calls = set(), set(), set()
+        if length or split:
+            reads.add(length or split)
+        if defines:
+            write.add(defines)
 
-        def visit(expr):
-            if isinstance(expr, str) and expr.isidentifier():
-                require(expr in scope, f"{name}: unknown binding {expr}")
-                reads.add(scope[expr])
-            if not isinstance(expr, list) or expr[0] == "text":
-                return
-            op, *args = expr
-            if op == "call":
-                callee, *args = args
-                calls.add(callee)
-                for j in updates.get(callee, ()):
-                    arg = args[j]
-                    write.add(scope[arg[1] if isinstance(arg, list) and arg[0] == "slice" else arg])
-            for arg in args:
-                visit(arg)
+        def visit(expr, access="read"):
+            # Traverse the exported program graph, not the links. Consume one
+            # node after all of its children. Unique IDs, exact input lists
+            # and the roots below suffice to reconstruct this site's forest.
+            if expr is None:
+                return 0
+            if isinstance(expr, list):
+                op, *args = expr
+                if op == "-" and len(args) == 1:
+                    op = "neg"
+            elif isinstance(expr, str) and expr.isidentifier():
+                op, args = "id", [expr]
+            else:
+                op, args = "num", [expr]
+            extra, params = {}, []
+            if op in ("id", "at", "slice"):
+                require(not (access == "write" and op == "slice" or access == "readwrite" and op == "at"),
+                        f"{label} unexpected {access} for {op}")
+                key, *args = args
+                require(key in scope, f"{label} unknown binding {key}")
+                binding = scope[key]
+                extra = dict(binding=binding, access=access)
+                if access != "write":
+                    reads.add(binding)
+                if access != "read":
+                    write.add(binding)
+            else:
+                require(access == "read", f"{label} invalid write to {expr}")
+                if op in ("num", "text"):
+                    literal, = args
+                    extra, args = dict(value=literal), []
+                elif op == "call":
+                    callee, *args = args
+                    calls.add(callee)
+                    builtin = callee not in signatures
+                    params = signatures.get(callee, [])
+                    require(builtin or len(args) == len(params), f"{label} arity of {callee}")
+                    extra = dict(callee=callee, builtin=builtin, parameters=params)
+                    totals["calls"] += 1
+                    totals["parameters"] += len(params)
+            # A writable slice still reads its offset and its width.
+            children = [visit(arg, params[j]["access"] if params else "read")
+                        for j, arg in enumerate(args)]
+            node = next(nodes, None)
+            require(isinstance(node, dict), f"{label} missing {op} node")
+            ident, line = node["id"], node["line"]
+            require(type(ident) is int and 1 <= ident <= 65535 and ident not in seen,
+                    f"{label} repeated or invalid node ID {ident}")
+            require(type(line) is int and 1 <= line <= line_counts[at[0]], f"{label} node line {line}")
+            seen.add(ident)
+            expected_node = dict(id=ident, op=op, line=line, inputs=children, **extra)
+            require(same_json(node, expected_node), f"{label} expected {expected_node}, got {node}")
+            return ident
 
-        for expr in exprs:
-            visit(expr)
+        dest = visit(destination, "write")
+        subscript = visit(update_index)
+        root = visit(value)
+        totals["nodes"] += len(seen)
+        require(len(seen) == len(links["nodes"]), f"{label} extra expression nodes")
+        roots = dict(value=root, destination=dest, index=subscript, length=length, defines=defines)
+        require(same_json({k: v for k, v in links.items() if k != "nodes"}, roots),
+                f"{label} expected links {roots}")
         # The declared list names what is consumed. A scalar assignment
         # only writes its destination, whereas an indexed store names the
         # array in the list even when its old value is never read.
         if arm != "contract" and kind != "split":
             names = {expected[i-1][0] for i in reads.union(targets)} | calls
-            if store is not None:
-                names.add(store)
+            if isinstance(destination, list):
+                names.add(destination[1])
             require(len(deps) == len(names) and set(deps) == names,
                     f"{name}: site {index} dependencies {deps} do not describe {names}")
         used.update(intents[c] if contracted else c for c in calls)
@@ -219,29 +297,24 @@ def inspect(definition, view, updates, source, intents):
 
     def block(statements, scope, parent=0, arm="body"):
         for deps, kind, *args in statements:
-            writes, targets, exprs = [], [], [args[-1]]
-            store = None
+            defines = length = 0
+            targets, value, destination = [], args[-1], None
             if kind == "var":
                 local = next(declared)
                 require(local["name"] == args[0], f"{name}: declaration order {local}")
-                writes.append(local["id"])
+                defines = local["id"]
                 if contracted and isinstance(args[1][0], str):
-                    exprs.append(args[1][0])  # Dynamic length.
+                    length = scope[args[1][0]]
             elif kind == "set":
-                lhs = args[0]
-                if isinstance(lhs, list):
-                    _, lhs, index = lhs
-                    store = lhs
-                    exprs.append(index)
-                writes.append(scope[lhs])
+                destination = args[0]
             elif kind == "return" and contracted:
-                writes.append(known["result"])
+                defines = known["result"]
             elif kind in ("seal", "release"):
-                targets, exprs = [scope[args[0]]], []
+                targets, value = [scope[args[0]]], None
             elif kind in ("if", "while"):
-                exprs = [args[0]]
-            index = check(kind, scope, exprs, targets=targets, writes=writes,
-                          deps=deps, parent=parent, arm=arm, store=store)
+                value = args[0]
+            index = check(kind, scope, value, targets=targets, defines=defines, destination=destination,
+                          length=length, deps=deps, parent=parent, arm=arm)
             if kind == "var":
                 scope[args[0]] = local["id"]
             elif kind == "if":
@@ -250,33 +323,40 @@ def inspect(definition, view, updates, source, intents):
             elif kind == "while":
                 if contracted:
                     inv, test, rank, measure = args[1]
-                    check("invariant", scope, [test], deps=inv, parent=index, arm="proof")
-                    check("decreases", scope, [measure], deps=rank, parent=index, arm="proof")
+                    check("invariant", scope, test, deps=inv, parent=index, arm="proof")
+                    check("decreases", scope, measure, deps=rank, parent=index, arm="proof")
                 block(args[-1], scope.copy(), index, "body")
 
     if contracted:
+        # A postcondition sees the inputs and result. Forward lets are
+        # visible to the implementation alone, and result is write-only there.
+        inputs = {p[0]: known[p[0]] for p in definition["inputs"]}
         if definition["requires"] is not None:
-            check("requires", known, [definition["requires"]], arm="contract")
-        for target, *exprs in clauses(definition):
-            check("updates", known, exprs, targets=[known[target]], arm="contract")
+            check("requires", inputs, definition["requires"], arm="contract")
+        for target, index, value in clauses(definition):
+            check("updates", inputs, value, update_index=index, targets=[inputs[target]], arm="contract")
         kind = "ensures" if "ensures" in definition else "allows"
-        check(kind, known, [definition[kind]], arm="contract")
+        check(kind, dict(inputs, result=known["result"]), definition[kind], arm="contract")
+    scope = known.copy()
+    if contracted:
+        del scope["result"]
     for node in definition.get("nodes", []):
         kind = "return" if node["id"] == "result" else "let"
-        check(kind, known, [node["expr"]], writes=[known[node["id"]]], deps=node["depends"])
+        check(kind, scope, node["expr"], defines=known[node["id"]], deps=node["depends"])
     if "split" in definition:
-        check("split", known, [definition["split"][0]], arm="proof")
-    block(definition.get("body", []), known.copy())
+        check("split", inputs, split=inputs[definition["split"][0]], arm="proof")
+    block(definition.get("body", []), scope)
     require(next(sites, None) is None and next(declared, None) is None, f"{name}: extra entries")
     require(len(used) == len(definition["uses"]) and used == set(definition["uses"]),
             f"{name}: actual uses {used} differ from the declaration")
 
 
-def audit(graph, batch, individual=None):
-    require(type(batch["version"]) is int and batch["version"] == 1
-            and isinstance(batch["functions"], list), "unexpected local context format")
+def audit(graph, batch, linked, individual=None):
+    for version, data in ((1, batch), (2, linked)):
+        require(type(data["version"]) is int and data["version"] == version
+                and isinstance(data["functions"], list), f"unexpected v{version} context format")
     source = source_index()
-    contracts, functions, buffers = source
+    contracts, functions, buffers, _ = source
     # The graph schedules contracts topologically. The batch instead
     # follows definition order, with contracted implementations first.
     names = [n for n, (tokens, _, _) in functions.items() if tokens[2] == "implements"]
@@ -287,27 +367,34 @@ def audit(graph, batch, individual=None):
             "contract coverage differs from source")
     require([f["proc"] for f in graph["procedures"]] == raw, "procedure coverage differs from source")
     require([b[0] for b in graph["buffers"]] == list(buffers), "buffer coverage differs from source")
-    require([v["function"] for v in batch["functions"]] == names + raw,
-            "missing, repeated or out-of-order local contexts")
+    for data in (batch, linked):
+        require([v["function"] for v in data["functions"]] == names + raw,
+                "missing, repeated or out-of-order local contexts")
     definitions = {f.get("fn", f.get("proc")): f for f in graph["functions"] + graph["procedures"]}
-    updates = {f["fn"]: {[p[0] for p in f["inputs"]].index(target) for target, *_ in clauses(f)}
-               for f in graph["functions"] if "updates" in f}
+    signatures = {name: signature(f) for name, f in definitions.items()}
+    totals = Counter()
     binding_count = site_count = 0
-    for view in batch["functions"]:
+    for plain, view in zip(batch["functions"], linked["functions"]):
         name = view["function"]
-        inspect(definitions[name], view, updates, source, intents)
+        projected = dict(view, sites=[{k: v for k, v in site.items() if k != "links"}
+                                      for site in view["sites"]])
+        require(same_json(plain, projected), f"{name}: --links changed the --locals context")
+        inspect(definitions[name], view, signatures, source, intents, totals)
         if individual is not None:
-            require(view == individual(name), f"{name}: batch and individual contexts differ")
+            for flag, expected in (("--locals", plain), ("--links", view)):
+                require(same_json(expected, individual(name, flag)),
+                        f"{name}: batch and individual {flag} contexts differ")
         binding_count += len(view["bindings"])
         site_count += len(view["sites"])
-    print(f"Matched {len(definitions)} definitions, {binding_count} bindings and {site_count} sites.")
+    print(f"Matched {len(definitions)} definitions, {binding_count} bindings, {site_count} sites, "
+          f"{totals['nodes']} nodes, {totals['calls']} calls and {totals['parameters']} parameters.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("clc", type=Path)
     parser.add_argument("--compare-individual", action="store_true",
-                        help="also compare each batched definition with a separate --locals query")
+                        help="also compare separate --locals and --links queries for every function")
     cli = parser.parse_args()
 
     def invoke(command, *args):
@@ -316,10 +403,10 @@ def main():
         require(run.returncode == 0, run.stderr.decode(errors="replace"))
         return json.loads(run.stdout)
 
-    def individual(name):
-        return invoke("context", name, "--locals")
+    def individual(name, flag):
+        return invoke("context", name, flag)
 
-    audit(invoke("graph"), invoke("context", "--locals"),
+    audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
           individual if cli.compare_individual else None)
 
 
