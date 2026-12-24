@@ -493,3 +493,24 @@ proc mathOp implements MathOp {
     [head] if (head == 37) { [remainder] return remainder; }
     [] return 0;
 }
+
+// A local declaration may not shadow any buffer, function or built-in.
+// The two index cells must be selected by the same key as the name table.
+intent GlobalName(key: 0..65535, width: 0..2147483647, names[21]: 1..65535,
+                  bufferRow[1]: 0..512, functionRow[1]: 0..512) -> 0..1 {
+    uses [Builtin];
+    ensures result == (bufferRow[0] != 0 || functionRow[0] != 0 ? 1 :
+        width == 3 ? (key == names[0] || key == names[1] || key == names[2] || key == names[3] ? 1 : 0) :
+        width == 4 ? (key == names[4] || key == names[5] || key == names[6] || key == names[7] ? 1 : 0) :
+        width == 5 ? (key == names[8] || key == names[9] ? 1 : 0) :
+        width == 6 ? (key == names[10] || key == names[11] || key == names[12] || key == names[13] ? 1 : 0) :
+        width == 7 ? (key == names[14] || key == names[15] ? 1 : 0) :
+        width == 8 ? (key == names[16] || key == names[17] ? 1 : 0) :
+        width == 9 ? (key == names[18] || key == names[19] ? 1 : 0) :
+        width == 11 ? (key == names[20] ? 1 : 0) : 0);
+}
+proc globalName implements GlobalName {
+    [bufferRow] if (bufferRow[0] != 0) { [] return 1; }
+    [functionRow] if (functionRow[0] != 0) { [] return 1; }
+    [builtin,key,width,names] return builtin(key,width,names) >= 0 ? 1 : 0;
+}

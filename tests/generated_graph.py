@@ -1274,6 +1274,36 @@ def check_builtin_calls(clc):
             program({name: 0}, "unknown-function " + name)
 
 
+def check_reserved_names(clc):
+    """Each of the four declaration sites must reject each namespace before emission."""
+    header = """intent Helper() -> 0..0 { uses []; ensures result == 0; }
+fn helper implements Helper { return [] = 0; }
+"""
+    forms = [
+        "unverified proc main() uses [] { [] var candidate = 0; [candidate] return candidate; }",
+        "unverified proc main(candidate) uses [] { [candidate] return candidate; }",
+        """intent Main(candidate: 0..1) -> 0..1 { uses []; ensures result == candidate; }
+fn main implements Main { return [candidate] = candidate; }""",
+        """intent Main() -> 0..0 { uses []; ensures result == 0; }
+proc main implements Main { [] var candidate: 0..1 = 0; [candidate] return candidate; }""",
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "reserved.cl"
+        for form in forms:
+            for name in ("items", "helper", "cacheGet", "cachePet"):
+                definition = form.replace("candidate", name) + "\n"
+                buffer = "buffer items[1];\n"
+                source = buffer + definition if form.startswith("unverified") else definition + buffer
+                path.write_text(header + source + "unverified proc entry() uses [] { [] return 0; }\n",
+                                encoding="ascii")
+                result = subprocess.run([clc, "emit-c", path, "entry"], capture_output=True, text=True)
+                if name == "cachePet":
+                    require(result.returncode == 0 and result.stdout, "nonmember rejected: " + result.stderr)
+                else:
+                    require(result.returncode == 1 and not result.stdout and "reserved " + name in result.stderr,
+                            f"missing collision for {name} in {form}: {result.stderr}")
+
+
 def check_dispatch_mutations(graph):
     def reject_change(key, name, change):
         field = "fn" if key == "functions" else "proc"
@@ -1286,7 +1316,7 @@ def check_dispatch_mutations(graph):
     def alter(name, change):
         reject_change("functions", name, lambda p: change(p["body"]))
 
-    for name in ("installNames", "builtin", "mathOp"):
+    for name in ("installNames", "builtin", "mathOp", "globalName"):
         reject_change("functions", name, lambda f: f.update(unverified=True))
         reject_change("functions", name, lambda f: f.update(ensures=["==", "result", 0]))
         alter(name, lambda b: b.pop(0))
@@ -1297,6 +1327,9 @@ def check_dispatch_mutations(graph):
     alter("builtin", lambda b: b[0][3][0][2][2].__setitem__(2, 1))
     alter("builtin", lambda b: b[0][3][0][3][0].__setitem__(2, 2))
     alter("builtin", lambda b: b[0][3][-1].__setitem__(2, 0))
+    alter("globalName", lambda b: b[1][2][1].__setitem__(1, "bufferRow"))
+    alter("globalName", lambda b: b[2][2][1].__setitem__(0, ">"))
+    reject_change("functions", "globalName", lambda f: f.update(uses=[]))
     alter("mathOp", lambda b: b[0][2].__setitem__(0, "=="))
     alter("mathOp", lambda b: b[1][3][0].__setitem__(2, "minus"))
 
@@ -1320,6 +1353,17 @@ def check_dispatch_mutations(graph):
 
     change_call("checkProcExpr", "builtin", 3, ["call", "len", "k"])
     change_call("checkProcExpr", "builtin", 4, "other")
+    def wrong_lookup(name, index, value):
+        def replace(p):
+            stmt = next(s for s in graph_statements(p["body"]) if "globalName" in s[0])
+            lookup = stmt[2][2] if name == "checkFlowNames" else stmt[2]
+            require(lookup[:2] == ["call", "globalName"], "missing global lookup")
+            lookup[index] = value
+        reject_change("procedures", name, replace)
+
+    wrong_lookup("checkBlock", 3, ["call", "len", "i"])
+    wrong_lookup("checkFlowNames", 5, ["slice", "bufIndex", "i", 1])
+    wrong_lookup("checkProcs", 6, ["slice", "bufIndex", "symbol", 1])
     change_call("procExpr", "mathOp", 2, 1)
     change_call("procExpr", "mathOp", 3, ["call", "byte", "k", 1])
     change_call("procExpr", "mathOp", 4, ["text", "cl_sub"])
@@ -1933,6 +1977,9 @@ def check(source, graph, effects):
             ("readProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("graphProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("checkProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
+            ("checkProcs", ["at", "local", ["+", ["*", "f", 64], "k"]], ["at", "local", "k"]),
+            ("checkFlowNames", ["text", "reserved"], ["text", "duplicate"]),
+            ("checkBlock", ["text", "reserved"], ["text", "duplicate"]),
             ("bindFlow", [">=", "n", 64], [">", "n", 64]),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),
             ("transition", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
@@ -2410,6 +2457,7 @@ effects = json.loads((ROOT / "compiler/effects.json").read_text(encoding="utf-8"
 source_path = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "bootstrap/seed.c"
 check(source_path.read_text(encoding="utf-8"), graph, effects)
 check_builtin_calls(sys.argv[1])
+check_reserved_names(sys.argv[1])
 
 
 def output_positions(spec):

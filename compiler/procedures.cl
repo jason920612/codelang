@@ -251,12 +251,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-// Each edge is a single name. A local and a callable with the same spelling
-// would let one declared edge cover two distinct reads in the same statement.
-unverified proc globalName(name) uses [bufIndex,fnIndex,builtin,len,builtinNames] {
-    [bufIndex,name,fnIndex,builtin,len,builtinNames] return bufIndex[name] || fnIndex[name] || builtin(name,len(name),builtinNames)>=0;
-}
-unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -282,7 +277,7 @@ unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,
         [scratch,f,required] scratch[f] = required;
         [exact,deps,i,stLine] exact(deps[i],stLine[i]);
         [k] if (k=="var") {
-            [globalName,variable,i] if (globalName(variable[i])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
+            [globalName,variable,i,len,builtinNames,bufIndex,fnIndex] if (globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
             [n] if (n>=64) { [issue,varLine,i,variable] issue(varLine[i],"limit",variable[i]); }
             [addLocal,local,f,n,variable,i,nameSlots] n = addLocal(local[f*64,64],n,variable[i],nameSlots[variable[i]/2,1]);
             [n] if (!n) { [issue,varLine,i,variable] issue(varLine[i],"duplicate",variable[i]); }
@@ -298,7 +293,7 @@ unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,nodeCount,checkBlock,body,exact,uses] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,exact,uses] {
     [] var f = 1;
     [f,pureCount] while (f<=pureCount[0]) {
         [currentFn,f] currentFn[0] = f;
@@ -306,7 +301,8 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
         [body,f] if (body[f]) { [checkFlowNames,body,f] checkFlowNames(body[f]); }
         [] var k = 0;
         [k,arity,f,nodeCount] while (k<arity[f]+nodeCount[f]-1) {
-            [globalName,local,f,k] if (globalName(local[f*64+k])) { [issue,k,arity,f,argLine,spec,nodeIdLine,local] issue(k<arity[f] ? argLine[spec[f]*8+k] : nodeIdLine[f*32+k-arity[f]],"reserved",local[f*64+k]); }
+            [local,f,k] var symbol = local[f*64+k];
+            [globalName,symbol,len,builtinNames,bufIndex,fnIndex] if (globalName(symbol,len(symbol),builtinNames,bufIndex[symbol,1],fnIndex[symbol,1])) { [issue,k,arity,f,argLine,spec,nodeIdLine,symbol] issue(k<arity[f] ? argLine[spec[f]*8+k] : nodeIdLine[f*32+k-arity[f]],"reserved",symbol); }
             [k] k = k+1;
         }
         [f] f = f+1;
@@ -317,7 +313,7 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
             [local,f,j] var key = local[f*64+j];
-            [globalName,key] if (globalName(key)) { [issue,argLine,f,j,key] issue(argLine[f*8+j],"reserved",key); }
+            [globalName,key,len,builtinNames,bufIndex,fnIndex] if (globalName(key,len(key),builtinNames,bufIndex[key,1],fnIndex[key,1])) { [issue,argLine,f,j,key] issue(argLine[f*8+j],"reserved",key); }
             [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
             [j] j = j+1;
         }
