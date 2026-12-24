@@ -1,7 +1,7 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
 buffer evalValue[65536];
-unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
+unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
     [k] if (k=="id" || k=="slice" || k=="at") {
@@ -18,7 +18,8 @@ unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,le
         [owner,memOffset,env,argumentSlot,frame,slot,e] var base = owner<8192 ? memOffset[owner] : env[argumentSlot(frame,slot[e])];
         [elementAt,owner,frame,base,available,idx] var address = elementAt(owner,frame,base,available,idx);
         [address] if (address<0) { [error] error("index-range"); }
-        [k,address,flowMemory] return k=="at" ? flowMemory[address] : address;
+        [k,address,flowMemory,entryMemory,entrySlot] return k=="at" ?
+            (address<1048576 ? flowMemory[address] : entryMemory[entrySlot(address)]) : address;
     }
     [evalValue,child,e] var x = evalValue[child[e*8]];
     [k] if (k=="!") { [x] return !x; }
@@ -35,12 +36,12 @@ unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,le
     [k] if (k=="&&" || k=="||") { [y] return y!=0; }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
-unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,flowMemory,steps,num,invoke,put,updateCount] {
+unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {
     [spec,f] var s = spec[f];
     [argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[8192+s*8,8])) { [] return 2; }
     [] var j = 0;
-    // Entry arrays occupy the region after all 512 local frames.
-    [] var base = 524288;
+    // Entry arrays occupy the region after all 1024 local frames.
+    [] var base = 1048576;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
         [extent,p] var width = extent[8192+p];
@@ -52,7 +53,7 @@ unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entry
                 [number,arg,offset,idx] var x = number(arg(offset+idx));
                 [x,lower,p,upper] if (x<lower[p] || x>upper[p]) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]); }
                 [entryCell,base,width,idx] var address = entryCell(base,width,idx);
-                [flowMemory,address,x] flowMemory[address] = x;
+                [entryMemory,entrySlot,address,x] entryMemory[entrySlot(address)] = x;
                 [idx] idx = idx+1;
             }
             [entryEnd,base,width] base = entryEnd(base,width);
@@ -72,7 +73,7 @@ unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entry
             [] var idx = 0;
             [idx,width] while (idx<width) {
                 [entryCell,base,width,idx] var current = entryCell(base,width,idx);
-                [put] put(" "); [num,flowMemory,current] num(flowMemory[current]);
+                [put] put(" "); [num,entryMemory,entrySlot,current] num(entryMemory[entrySlot(current)]);
                 [idx] idx = idx+1;
             }
         }
@@ -81,11 +82,12 @@ unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entry
     [put] return put("\n");
 }
 
-// Frame starts are multiples of 64 scalar slots. Each of 512 activations
+// Frame starts are multiples of 64 scalar slots. Each of 1024 activations
 // owns 1024 array cells. A final 1024-cell region holds entry arguments.
-buffer flowMemory[525312];
+buffer flowMemory[1048576];
+buffer entryMemory[1024];
 
-unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,executable,action,evalValue,rhs,yes,no,extent,flowMemory,cellAddress,memOffset,lengthSlot,lengthName,error,elementAt,env,varSlot,lhs,target,child,slot,statementAfter] {
+unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,executable,action,evalValue,rhs,yes,no,extent,flowMemory,entryMemory,entrySlot,cellAddress,memOffset,lengthSlot,lengthName,error,elementAt,env,varSlot,lhs,target,child,slot,statementAfter] {
     [action,i] var k = action[i];
     [evalValue,rhs,i] var x = evalValue[rhs[i]];
     [k] if (k=="if" || k=="while") {
@@ -117,7 +119,8 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
             [owner,memOffset,env,argumentSlot,frame,slot,l] var base = owner<8192 ? memOffset[owner] : env[argumentSlot(frame,slot[l])];
             [elementAt,owner,frame,base,available,idx] var address = elementAt(owner,frame,base,available,idx);
             [address] if (address<0) { [error] error("index-range"); }
-            [flowMemory,address,x] flowMemory[address] = x;
+            [address] if (address<1048576) { [flowMemory,address,x] flowMemory[address] = x; }
+            else { [entryMemory,entrySlot,address,x] entryMemory[entrySlot(address)] = x; }
         } else { [env,frameSlot,frame,slot,l,x] env[frameSlot(frame,slot[l])] = x; }
     }
     [statementAfter,i] return statementAfter[i];
@@ -125,9 +128,9 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
 
 // Acyclic calls have at most one live activation per function. The caller
 // and its pending expression survive the callee without a native C frame.
-buffer stepId[513];
-buffer returnPoint[513];
-buffer callParent[513];
+buffer stepId[1025];
+buffer returnPoint[1025];
+buffer callParent[1025];
 unverified proc loadFrame(f,frame) uses [argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody,stepId,body,rhs,nodeExpr,order,executable,statementAfter] {
     [spec,f] var s = spec[f];
     [] var j = 0;

@@ -1,7 +1,7 @@
 // The declaration counters describe all writes, the distinct owners
 // and the total declarations for this particular owner.
 intent DeclareWrite(total[1]: 0..16, owners[1]: 0..8, countCell[1]: 0..16,
-                    specId: 1..512) -> 16..8207 {
+                    specId: 1..1024) -> 16..16399 {
     uses [];
     requires total[0] < 16 && countCell[0] <= total[0] &&
         (countCell[0] != 0 || owners[0] < 8);
@@ -11,7 +11,7 @@ intent DeclareWrite(total[1]: 0..16, owners[1]: 0..8, countCell[1]: 0..16,
     ensures result == specId * 16 + total[0];
 }
 proc declareWrite implements DeclareWrite {
-    [specId,total] var clause: 16..8207 = specId * 16 + total[0];
+    [specId,total] var clause: 16..16399 = specId * 16 + total[0];
     [owners,countCell] owners[0] = countCell[0] == 0 ? owners[0] + 1 : owners[0];
     [countCell] countCell[0] = countCell[0] + 1;
     [total] total[0] = total[0] + 1;
@@ -20,7 +20,7 @@ proc declareWrite implements DeclareWrite {
 
 // Parameter owners are the eight consecutive descriptors of the
 // function being proved. Aliased slices spend the same owner's quota.
-intent WritePosition(owner: 1..512, descriptor: 1..12295) -> 0..8 {
+intent WritePosition(owner: 1..1024, descriptor: 1..16391) -> 0..8 {
     uses [];
     requires descriptor < 8192 || 8192 + owner * 8 <= descriptor && descriptor < 8200 + owner * 8;
     ensures result == (descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8));

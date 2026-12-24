@@ -150,7 +150,7 @@ def check_cache_layout(ast):
     require(found == [shape(tag)], "cache format tag")
     require(any(isinstance(d, c.StaticAssert) and shape(d) == shape(cache_widths()) for d in ast.ext),
             "cache pointer and file widths")
-    require(constants.get("CACHE_BYTES") == 2*1024*1024 and constants.get("CACHE_RECORDS") == 3*512
+    require(constants.get("CACHE_BYTES") == 2*1024*1024 and constants.get("CACHE_RECORDS") == 3*1024
             and constants.get("CACHE_GROUPS") == 5 and "STR_BYTES" in constants, "capacity")
     append_bounds(constants["CACHE_BYTES"], constants["STR_BYTES"], constants["CACHE_RECORDS"])
     require(objects.keys() == expected | {"LocalCache", "CacheEntry"}, "missing state")

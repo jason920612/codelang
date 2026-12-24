@@ -1,9 +1,8 @@
-// Binding records direct accesses, including the difference between an
-// indexed destination and a read of its subscript. Row zero is reserved
-// for the union at the single symbol selected by the context command.
-buffer readsBuffer[263169];
-buffer writesBuffer[263169];
-buffer peakCells[513];
+// Direct accesses use the exact dependency slot returned by requireEdge.
+// Slot zero is always empty. The context command accumulates its own union.
+buffer edgeMode[65536];
+buffer reachableMode[513];
+buffer peakCells[1025];
 
 unverified proc resources() uses [pureCount,schedule,uses,spec,edge,max,peakCells,impl,seen,cellsUsed] {
     [] var j = 0;
@@ -20,13 +19,13 @@ unverified proc resources() uses [pureCount,schedule,uses,spec,edge,max,peakCell
     }
     [] return 0;
 }
-unverified proc accessList(f,writing) uses [put,nb,effectIndex,writesBuffer,readsBuffer,quote,bufName] {
+unverified proc accessList(f,writing) uses [put,nb,edgeMode,has,uses,bufName,reachableMode,includesUse,quote] {
     [put] put("[");
     [] var b = 1;
     [] var found = 0;
     [b,nb] while (b<=nb[0]) {
-        [effectIndex,f,b] var idx = effectIndex(f,b);
-        [writing,writesBuffer,idx,readsBuffer] if (writing ? writesBuffer[idx] : readsBuffer[idx]) {
+        [f,edgeMode,has,uses,bufName,b,reachableMode] var mode = f ? edgeMode[has(uses[f],bufName[b],1)] : reachableMode[b];
+        [includesUse,mode,writing] if (includesUse(mode,writing)) {
             [found] if (found) { [put] put(","); }
             [quote,bufName,b] quote(bufName[b]);
             [] found = 1;
@@ -119,8 +118,8 @@ unverified proc effects() uses [resources,put,nb,quote,bufName,num,size,nf,pureC
     }
     [put] return put("]}");
 }
-buffer reached[513];
-buffer pending[513];
+buffer reached[1025];
+buffer pending[1025];
 buffer intrinsic[64];
 buffer intrinsicCount[1];
 unverified proc remember(name) uses [intrinsicCount,intrinsic,error] {
@@ -135,7 +134,7 @@ unverified proc remember(name) uses [intrinsicCount,intrinsic,error] {
     [] return 0;
 }
 // Follow only declared edges, once per reachable function, including cycles.
-unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,effectIndex,readsBuffer,writesBuffer,remember] {
+unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,reachableMode,mergeUse,edgeMode,remember] {
     [] var head = 0;
     [pushEffect,reached,entry,pending] var tail = pushEffect(reached[entry,1],pending[0,1],0,entry);
     [head,tail] while (head<tail) {
@@ -152,9 +151,7 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
             } else {
                 [bufIndex,edge,d] var b = bufIndex[edge[d]];
                 [b] if (b) {
-                    [effectIndex,f,b] var idx = effectIndex(f,b);
-                    [readsBuffer,idx] if (readsBuffer[idx]) { [readsBuffer,b] readsBuffer[b] = 1; }
-                    [writesBuffer,idx] if (writesBuffer[idx]) { [writesBuffer,b] writesBuffer[b] = 1; }
+                    [reachableMode,b,mergeUse,edgeMode,d] reachableMode[b] = mergeUse(reachableMode[b],edgeMode[d]);
                 } else { [remember,edge,d] remember(edge[d]); }
             }
             [d] d = d+1;

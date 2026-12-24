@@ -3493,10 +3493,10 @@ def check_tables():
         return (f"intent I{i}(v: 0..1) -> 0..1 {{ uses [I{target}]; ensures result == v; }} "
                 f"proc f{i} implements I{i} {{ [v,f{target}] return 0 + (0 + f{target}(v)); }}")
 
-    # Forward references force a single traversal to visit all 512 frames.
-    declarations = [forward(i, i+1) for i in range(511)]
-    declarations.append("""intent I511(v: 0..1) -> 0..1 { uses []; ensures result == v; }
-proc f511 implements I511 {
+    # Forward references force a single traversal to visit all 1024 frames.
+    declarations = [forward(i, i+1) for i in range(1023)]
+    declarations.append("""intent I1023(v: 0..1) -> 0..1 { uses []; ensures result == v; }
+proc f1023 implements I1023 {
     [] var a[1024]: 0..1 = 0;
     [a,v] a[1023] = v;
     [a] return a[1023];
@@ -3506,7 +3506,7 @@ proc f511 implements I511 {
     src.write_text(chain)
     invoke(clc, "check", src, "--strict")
     names = [row["fn"] for row in json.loads(invoke(clc, "contracts", src, "--strict"))["contracts"]]
-    assert names == sorted(f"f{i}" for i in range(512))
+    assert names == sorted(f"f{i}" for i in range(1024))
     ctx = json.loads(invoke(clc, "context", src, "f0", "--strict"))
     assert ctx["directEffects"]["peakCells"] == 1024
     assert invoke(clc, "run", src, "f0", "1", "--strict").strip() == b"1"
@@ -3516,13 +3516,13 @@ proc f511 implements I511 {
     else:
         invoke(cc, "-std=c11", "-O0", "table.c", "-o", "table.exe")
     assert invoke(work / "table.exe", "1").strip() == b"1"
-    src.write_text("\n".join(declarations[:-1] + [forward(511, 0)]))
+    src.write_text("\n".join(declarations[:-1] + [forward(1023, 0)]))
     invoke(clc, "check", src, "--strict", error="cycle")
     src.write_text(chain + "\nintent Z() -> 0..0 { uses []; ensures result == 0; } fn z implements Z { return [] = 0; }")
     invoke(clc, "check", src, error="limit")
 
     # Reborrow the root's first local cell and the last entry cell. Keep
-    # both absolute addresses live through 512 frames and a full last frame.
+    # both absolute addresses live through 1024 frames and a full last frame.
     swaps = ["""intent I0(data[1024]: 0..9, n: 0..512) -> -5..4 {
     uses [I1]; requires n == 512; updates data[1023] = 5; ensures result == data[1023] - 5;
 }
@@ -3536,15 +3536,15 @@ intent I1(x[512]: 0..9, y[512]: 0..9) -> 0..9 {
     uses [I2]; updates x[0] = y[511]; updates y[511] = x[0]; ensures result == x[0];
 }
 proc f1 implements I1 { [x,y,f2] return f2(x[0,1],y[511,1]); }"""]
-    for i in range(2, 511):
+    for i in range(2, 1023):
         swaps.append(f"""intent I{i}(x[1]: 0..9, y[1]: 0..9) -> 0..9 {{
     uses [I{i+1}]; updates x[0] = y[0]; updates y[0] = x[0]; ensures result == x[0];
 }}
 proc f{i} implements I{i} {{ [x,y,f{i+1}] return f{i+1}(x,y); }}""")
-    swaps.append("""intent I511(x[1]: 0..9, y[1]: 0..9) -> 0..9 {
+    swaps.append("""intent I1023(x[1]: 0..9, y[1]: 0..9) -> 0..9 {
     uses []; updates x[0] = y[0]; updates y[0] = x[0]; ensures result == x[0];
 }
-proc f511 implements I511 {
+proc f1023 implements I1023 {
     [] var own[1024]: 0..9 = 0;
     [own,x] own[0] = x[0];
     [own,y] own[1023] = y[0];
@@ -3557,7 +3557,36 @@ proc f511 implements I511 {
     out = invoke(clc, "run", src, "f0", *prefix, "8", "512", "--strict")
     assert out.decode().split() == ["3", *prefix, "5"]
 
-    # Function 512 writes buffer 512 and reads all buffers at one site.
+    # Last signature, last parameter, final node and deepest scalar frame.
+    slots = [f"a{i}" for i in range(8)]
+    args = ",".join(f"{a}: 0..1" for a in slots)
+    path = declarations[:-1]
+    path[-1] = path[-1].replace("f1023(v)", "f1023(0,0,0,0,0,0,0,v)")
+    names = ["a7"] + [f"v{i}" for i in range(31)]
+    lets = " ".join(f"let {b} [{a}] = {a};" for a, b in zip(names, names[1:]))
+    path.append(f"intent I1023({args}) -> 0..1 {{ uses []; ensures result == a7; }} "
+                f"fn f1023 implements I1023 {{ {lets} return [v30] = v30; }}")
+    src.write_text("\n".join(path))
+    assert invoke(clc, "run", src, "f0", "1", "--strict").strip() == b"1"
+    links = json.loads(invoke(clc, "context", src, "f1022", "--links", "--strict"))
+    nodes = links["sites"][-1]["links"]["nodes"]
+    assert [p["name"] for n in nodes if n["op"] == "call" for p in n["parameters"]] == slots
+
+    # One site can name every procedure, including itself. Only inspect
+    # this cyclic graph. The reachable closure must visit each owner once.
+    names = [f"p{i}" for i in range(1024)]
+    calls = [f"{name}()" for name in names]
+    while len(calls) > 1:
+        calls = [f"({a}+{b})" for a, b in zip(calls[::2], calls[1::2])]
+    deps = ",".join(names)
+    src.write_text("\n".join([f"unverified proc {name}() uses [] {{ [] return 0; }}" for name in names[:-1]]
+                             + [f"unverified proc p1023() uses [{deps}] {{ [{deps}] return {calls[0]}; }}"]))
+    ctx = json.loads(invoke(clc, "context", src, "p1023"))
+    assert ctx["reachableEffects"]["exemptions"] == names
+    site = json.loads(invoke(clc, "context", src, "p1023", "--links"))["sites"][0]
+    assert site["calls"] == names
+
+    # Function 1024 writes buffer 512 and reads all buffers at one site.
     # Balance the sum to stay below the expression height limit.
     names = [f"b{i}" for i in range(512)]
     terms = [f"{name}[0]" for name in names]
@@ -3569,7 +3598,7 @@ proc f511 implements I511 {
     src.write_text(mixed)
     baseline = invoke(clc, "effects", src)
     effects = json.loads(baseline)["functions"]
-    assert len(effects) == 512 and effects[-1]["reads"] == names and effects[-1]["writes"] == ["b511"]
+    assert len(effects) == 1024 and effects[-1]["reads"] == names and effects[-1]["writes"] == ["b511"]
     src.write_bytes(invoke(clc, "graph", src))
     assert invoke(clc, "effects", src) == baseline
     view = json.loads(invoke(clc, "context", src, "main", "b511"))
@@ -3577,7 +3606,7 @@ proc f511 implements I511 {
     assert view["matches"] == store["writes"] == [512]
     assert read["reads"] == list(range(1, 513))
     listing = json.loads(invoke(clc, "context", src, "--locals"))["functions"]
-    assert len(listing) == 512 and listing[-1]["function"] == "main"
+    assert len(listing) == 1024 and listing[-1]["function"] == "main"
     assert listing[-1]["bindings"] == view["bindings"] and listing[-1]["sites"] == view["sites"]
     src.write_text(mixed + "\nbuffer excess[1];")
     invoke(clc, "check", src, error="limit")

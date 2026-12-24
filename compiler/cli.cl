@@ -1,7 +1,7 @@
 // A reviewed contract snapshot lives outside the disposable cache. Compare
 // the public pure function interfaces even when every proof is reusable.
-buffer byName[513];
-buffer mergedNames[513];
+buffer byName[1025];
+buffer mergedNames[1025];
 unverified proc precedes(a,b) uses [byte] {
     [] var i = 0;
     [byte,a,i] var x = byte(a,i);
@@ -13,8 +13,8 @@ unverified proc precedes(a,b) uses [byte] {
     }
     [x,y] return x<y;
 }
-// Sort the index, never the declarations. Nine merge passes suffice
-// even for 512 reverse-ordered names with a long common prefix.
+// Sort the index, never the declarations. Ten merge passes suffice
+// even for 1024 reverse-ordered names with a long common prefix.
 unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnName,put,showContract,spec] {
     [] var i = 1;
     [i,pureCount] while (i<=pureCount[0]) {

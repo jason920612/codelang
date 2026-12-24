@@ -1,17 +1,15 @@
-// Row zero accumulates all reachable buffers. Function rows are 1..512
-// and column zero is unused in each 513-cell row.
-intent EffectIndex(owner: 0..512, buf: 1..512) -> 1..263168 {
+intent IncludesUse(mode: 0..3, writing: 0..1) -> 0..1 {
     uses [];
-    ensures result == owner * 513 + buf;
+    ensures result == (writing == 1 ? mode / 2 : mode % 2);
 }
-fn effectIndex implements EffectIndex {
-    return [owner,buf] = owner * 513 + buf;
+fn includesUse implements IncludesUse {
+    return [mode,writing] = writing == 1 ? mode / 2 : mode % 2;
 }
 
 // A function is unseen (0), scanning its next declared edge (positive),
 // or already scheduled (-1). A root has no parent.
-intent StartVisit(scanCell[1]: -1..65535, callerCell[1]: 0..512,
-                  caller: 0..512, callee: 1..512, firstEdge: 1..65535) -> 1..512 {
+intent StartVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
+                  caller: 0..1024, callee: 1..1024, firstEdge: 1..65535) -> 1..1024 {
     uses [];
     requires caller != callee && scanCell[0] == 0 && callerCell[0] == 0;
     updates scanCell[0] = firstEdge;
@@ -37,10 +35,10 @@ proc advanceVisit implements AdvanceVisit {
     [priorEdge] return priorEdge;
 }
 
-intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..512,
-                   orderCell[1]: 0..512, totalCell[1]: 0..512, current: 1..512) -> 0..512 {
+intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
+                   orderCell[1]: 0..1024, totalCell[1]: 0..1024, current: 1..1024) -> 0..1024 {
     uses [];
-    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 512;
+    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 1024;
     updates scanCell[0] = -1;
     updates callerCell[0] = 0;
     updates orderCell[0] = current;
@@ -48,7 +46,7 @@ intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..512,
     ensures result == callerCell[0];
 }
 proc finishVisit implements FinishVisit {
-    [callerCell] var resumeAt: 0..512 = callerCell[0];
+    [callerCell] var resumeAt: 0..1024 = callerCell[0];
     [scanCell] scanCell[0] = -1;
     [callerCell] callerCell[0] = 0;
     [orderCell,current] orderCell[0] = current;
@@ -57,9 +55,9 @@ proc finishVisit implements FinishVisit {
 }
 
 // Borrow just the visited flag and the next queue slot. Each of the
-// 512 functions may be enqueued once, including the initial entry.
-intent PushEffect(seenCell[1]: 0..1, queueSlot[1]: 0..512,
-                  tail: 0..511, callee: 1..512) -> 1..512 {
+// 1024 functions may be enqueued once, including the initial entry.
+intent PushEffect(seenCell[1]: 0..1, queueSlot[1]: 0..1024,
+                  tail: 0..1023, callee: 1..1024) -> 1..1024 {
     uses [];
     requires seenCell[0] == 0;
     updates seenCell[0] = 1;
@@ -99,7 +97,7 @@ fn packProof implements PackProof {
 
 // Only the terminal edge completes an import scan. A missed interface
 // (including an unvisited producer) or a mismatched binding stops it.
-intent NextImport(position: 1..65535, requested: 0..65535, binding: 0..512,
+intent NextImport(position: 1..65535, requested: 0..65535, binding: 0..1024,
                   registered: 0..65535, matched: 0..1) -> -1..65535 {
     uses [];
     ensures result == (requested == 0 && binding == 0 ? 0 :
@@ -115,10 +113,10 @@ proc nextImport implements NextImport {
 // Returning 0 requests a fresh proof. Only a valid hit consumes its
 // recorded cost. A hit over budget returns -1 without charging it.
 // Callers see this function's interface even if its body needs a proof.
-intent RestoreProof(savedPaths[1]: 0..1024, budget[1]: 0..1000000, hits[1]: 0..512,
+intent RestoreProof(savedPaths[1]: 0..1024, budget[1]: 0..1000000, hits[1]: 0..1024,
                     published[1]: 0..1, own: 0..1, imports: -1..0, packed: 0..1025001024) -> -1..1 {
     uses [Reuse,RemainingSteps];
-    requires savedPaths[0] == 0 && hits[0] < 512 && published[0] == 0 &&
+    requires savedPaths[0] == 0 && hits[0] < 1024 && published[0] == 0 &&
         (packed == 0 || packed >= 1000001);
     updates savedPaths[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
         packed / 1000001 : 0;

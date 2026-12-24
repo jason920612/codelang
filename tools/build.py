@@ -254,8 +254,8 @@ def run(args):
     # The compiler is the only program built with access to the proof store.
     compiler = os.name == "nt" and args.entry == "main" and compiler_source
     options = ["-DCLC_LOCAL_CACHE"] if compiler else []
-    # A checked chain may keep 512 frames of 1024 int64 cells live.
-    link_flags = ["-Wl,--stack,8388608"] if os.name == "nt" else []
+    # A checked chain may keep 1024 frames of 1024 int64 cells live.
+    link_flags = ["-Wl,--stack,16777216"] if os.name == "nt" else []
     libraries = ["-lcrypt32", "-lcabinet"] if compiler else []
     stamp = [options, str(cc_file), digest(cc_file.read_bytes()),
              digest(Path(__file__).read_bytes()), digest(clc.read_bytes()),
@@ -269,7 +269,7 @@ def run(args):
         code = subprocess.check_output([*command, "--incremental", snapshot])
         result = partition(code.replace(b"\r\n", b"\n"), dispatch)
         if compiler_source:
-            # New readers or writers of flowMemory change the effect lock
+            # New readers or writers of either memory table change the effect lock
             # even if none of the known frame procedures was edited.
             dispatch["effects"] = digest(effects.read_bytes())
             dispatch["contracts"] = digest(contract.read_bytes())

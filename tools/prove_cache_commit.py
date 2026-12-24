@@ -67,7 +67,7 @@ def sequence(expr, op, terms, reason):
 def bounds():
     from prove_runtime import ONE, OFF, ID, LEN, POS, LAST, N, entails
 
-    zero, capacity, rows = ONE.times(0), ONE.times(2*1024*1024), ONE.times(3*512)
+    zero, capacity, rows = ONE.times(0), ONE.times(2*1024*1024), ONE.times(3*1024)
     signed_max = ONE.times(2**31 - 1)
     # A nonempty old byte span is read only under equal sizes. A partial
     # reservation cannot reach this point. The row prefix consists of one

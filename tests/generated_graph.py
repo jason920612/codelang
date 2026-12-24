@@ -10,7 +10,7 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
-                          check_cursor_contracts, check_dispatch_tables, check_exclusion_contracts,
+                          check_cursor_contracts, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_propagation, check_step_meter, check_term_evidence,
@@ -1643,14 +1643,14 @@ def check_symbol_writes(procedures, specs, buffers):
     writers = {**tables, "link": ("impl", "spec"), "requireEdge": ("seen",)}
     protected = {name for group in writers.values() for name in group}
     for index, names, count in tables.values():
-        require([buffers.get(b) for b in (index, names, count)] == [65536, 513, 1],
+        require([buffers.get(b) for b in (index, names, count)] == [65536, 513 if count == "nb" else 1025, 1],
                 f"{index}: wrong table sizes")
-    require(buffers.get("impl") == buffers.get("spec") == 513, "wrong definition table sizes")
+    require(buffers.get("impl") == buffers.get("spec") == 1025, "wrong definition table sizes")
     require(buffers.get("edge") == buffers.get("seen") == 65536, "wrong edge table sizes")
     edge_tables = {"edgeTop": 1, "edgeWindow": 4, "edgeIndex": 65536, "edge": 65536}
     require(all(buffers.get(k) == v for k, v in edge_tables.items()), "wrong dependency index sizes")
 
-    exclusions = {"orderedUse": 513, "disjointCount": 1, "disjointLeft": 32, "disjointRight": 32}
+    exclusions = {"orderedUse": 1025, "disjointCount": 1, "disjointLeft": 32, "disjointRight": 32}
     require(all(buffers.get(k) == v for k, v in exclusions.items()), "wrong exclusion table sizes")
     pair = {"disjointCount", "disjointLeft", "disjointRight"}
     exclusions_by_site = {("checkPath", "resetPath"): {"disjointCount"},
@@ -1658,7 +1658,7 @@ def check_symbol_writes(procedures, specs, buffers):
                           **{(p, None): {"orderedUse"} for p in ("bind", "bindReference", "bindFlow")}}
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
-    require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 513,
+    require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 1025,
             "wrong statement table sizes")
     history = {"stores": 32768, "regionHistory": 8192, "regionCount": 3, "remainingWrites": 9,
                "loanCount": 1, "loopKind": 8192}
@@ -1674,9 +1674,15 @@ def check_symbol_writes(procedures, specs, buffers):
     cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
+    effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
+                      "summarize": ("reachableMode", "b")}
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & {"edgeMode", "reachableMode"}:
+            expected = effect_writers.pop(caller, None)
+            require(expected and callee is None and writes == {expected[0]} and
+                    stmt[1:3] == ["set", ["at", *expected]], f"{caller}: unexpected effect writer")
         if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
             require(history_writers.pop((caller, callee), None) == writes,
                     f"{caller}: unexpected write history targets")
@@ -1733,6 +1739,7 @@ def check_symbol_writes(procedures, specs, buffers):
             sites[caller] = stmt
     require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
+    require(not effect_writers, "missing effect update")
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
     require(not link_writers and not cursor_writers, "missing flow update")
@@ -1776,7 +1783,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     f"{caller}: expected separate key and row")
             expected = ["call", "registerSymbol", ["slice", index, key, 1],
                         ["slice", names, row, 1], count, key, row]
-            origins = {key: ["call", "ident"], row: ["call", "nextIndex", ["at", count, 0], 513]}
+            origins = {key: ["call", "ident"], row: ["call", "nextIndex", ["at", count, 0], 513 if count == "nb" else 1025]}
         require(call == expected and stmt in body, f"{caller}: wrong symbol table cells")
         pos = body.index(stmt)
         before = body[:pos]
@@ -1813,6 +1820,7 @@ def check(source, graph, effects):
     check_cursor_contracts(graph["functions"])
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
+    check_definition_storage(buffers)
     check_frame_access(graph["procedures"])
     check_argument_layout(graph["procedures"], graph["functions"])
     check_contract_import(graph["procedures"])
@@ -1901,6 +1909,19 @@ def check(source, graph, effects):
             return [altered if p is owner else p for p in graph["procedures"]]
 
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
+        for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "edgeMode",
+                     "env", "flowMemory", "entryMemory", "reachableMode"):
+            changed = dict(buffers, **{name: buffers[name] - 1})
+            rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
+        for name in ("applyValue", "stepFlow"):
+            for needle, replacement in [
+                (["<", "address", 1048576], ["<=", "address", 1048576]),
+                (["call", "entrySlot", "address"], "address"),
+                (["at", "entryMemory", ["call", "entrySlot", "address"]],
+                 ["at", "flowMemory", ["call", "entrySlot", "address"]]),
+            ]:
+                changed = mutate_body(name, needle, replacement)
+                rejects(lambda: check_frame_access(changed), name + ": redirected array access")
         for name, before, after in [
             ("identical", ["at", "slot", "b"], ["at", "slot", "a"]),
             ("identical", ["at", "child", ["+", ["*", "b", 8], "j"]], ["at", "child", ["*", "b", 8]]),
@@ -1969,6 +1990,15 @@ def check(source, graph, effects):
             ("has", ["at", "edge", "slotId"], ["at", "edge", "list"]),
             ("requireEdge", ["call", "has", "list", "name", "owner"], ["call", "has", "list", "name", 1]),
             ("exact", ["at", "seen", "list"], ["at", "seen", 0]),
+            ("checkProcExpr", ["?:", "writing", 2, 1], ["?:", "writing", 1, 2]),
+            ("bindBuffers", ["?:", ["at", "updateCount", "p"], 3, 1],
+             ["?:", ["at", "updateCount", "p"], 2, 1]),
+            ("bindBuffers", ["call", "requireEdge", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
+             ["call", "requireEdge", "d", "name", ["at", "loc", "a"], 1, 0]),
+            ("summarize", ["at", "edgeMode", "d"], ["at", "edgeMode", "b"]),
+            ("accessList", ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 1],
+             ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 0]),
+            ("accessList", ["at", "reachableMode", "b"], ["at", "reachableMode", 0]),
             ("visit", ["at", "seen", "d"], ["at", "seen", "i"]),
             ("visit", ["call", "visit", "f", "parent", "placed"], ["call", "visit", "f", "parent", 0]),
             ("visit", ["at", "wave", "parent"], ["at", "wave", "i"]),

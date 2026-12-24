@@ -1,8 +1,8 @@
 // Interned names are nonzero, stable handles for one compilation.
 // Borrow just the forward cell selected by the name and the next row
 // of the reverse table. A duplicate leaves both maps and the size intact.
-intent RegisterSymbol(forward[1]: 0..512, reverse[1]: 0..65535, total[1]: 0..512,
-                      key: 1..65535, id: 1..512) -> 0..512 {
+intent RegisterSymbol(forward[1]: 0..1024, reverse[1]: 0..65535, total[1]: 0..1024,
+                      key: 1..65535, id: 1..1024) -> 0..1024 {
     uses [];
     requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0;
     updates forward[0] = forward[0] == 0 ? id : forward[0];
@@ -11,7 +11,7 @@ intent RegisterSymbol(forward[1]: 0..512, reverse[1]: 0..65535, total[1]: 0..512
     ensures result == (forward[0] == 0 ? id : 0);
 }
 proc registerSymbol implements RegisterSymbol {
-    [forward] var prior: 0..512 = forward[0];
+    [forward] var prior: 0..1024 = forward[0];
     [forward,prior,id] forward[0] = prior == 0 ? id : prior;
     [reverse,prior,key] reverse[0] = prior == 0 ? key : 0;
     [total,prior,id] total[0] = prior == 0 ? id : total[0];
@@ -21,8 +21,8 @@ proc registerSymbol implements RegisterSymbol {
 
 // The selected contract must have the requested name. No implementation
 // may replace a previously linked one, even if both use the same intent.
-intent LinkDefinition(implementation[1]: 0..512, declaration[1]: 0..512,
-                      fnId: 1..512, specId: 1..512,
+intent LinkDefinition(implementation[1]: 0..1024, declaration[1]: 0..1024,
+                      fnId: 1..1024, specId: 1..1024,
                       requested: 1..65535, registered: 1..65535) -> 0..1 {
     uses [];
     requires declaration[0] == 0 && requested == registered;
@@ -31,7 +31,7 @@ intent LinkDefinition(implementation[1]: 0..512, declaration[1]: 0..512,
     ensures result == (implementation[0] == 0 ? 1 : 0);
 }
 proc linkDefinition implements LinkDefinition {
-    [implementation] var prior: 0..512 = implementation[0];
+    [implementation] var prior: 0..1024 = implementation[0];
     [implementation,prior,fnId] implementation[0] = prior == 0 ? fnId : prior;
     [declaration,prior,specId] declaration[0] = prior == 0 ? specId : 0;
     [prior] return prior == 0 ? 1 : 0;
@@ -39,14 +39,14 @@ proc linkDefinition implements LinkDefinition {
 
 // Each edge stores its resolved intent, or a nonzero mark on an ordinary
 // dependency list. A second occurrence must resolve to the same target.
-intent RecordDependency(binding[1]: 0..512, declared: 0..65535,
-                        requested: 1..65535, reference: 1..512) -> 0..1 {
+intent RecordDependency(binding[1]: 0..1024, declared: 0..65535,
+                        requested: 1..65535, reference: 1..1024) -> 0..1 {
     uses [];
     updates binding[0] = declared == requested && binding[0] == 0 ? reference : binding[0];
     ensures result == (declared == requested && (binding[0] == 0 || binding[0] == reference) ? 1 : 0);
 }
 proc recordDependency implements RecordDependency {
-    [binding] var prior: 0..512 = binding[0];
+    [binding] var prior: 0..1024 = binding[0];
     [binding,declared,requested,prior,reference] binding[0] = declared == requested && prior == 0 ? reference : prior;
     [declared,requested] if (declared != requested) { [] return 0; }
     [binding,reference] return binding[0] == reference ? 1 : 0;
@@ -127,7 +127,7 @@ proc openEdgeList implements OpenEdgeList {
 // to the next definition. At most 8191 statements with two proof clauses
 // each and 18 contract sites fit in one procedure.
 intent StartTrace(bindingCount[1]: 0..8712, siteCount[1]: 0..24591,
-                  printed[1]: 0..1, references: 0..577, callees: 0..544) -> 0..0 {
+                  printed[1]: 0..1, references: 0..577, callees: 0..1056) -> 0..0 {
     uses [];
     requires references == 0 && callees == 0;
     updates bindingCount[0] = 0;
@@ -165,8 +165,8 @@ proc publishBinding implements PublishBinding {
 
 // Both distinct lists reserve cell zero for the count. The upper bound
 // applies to both the new row and the published count.
-intent AppendTrace(total[1]: 0..577, entry[1]: 0..65535, value: 1..65535,
-                   rowId: 1..577, capacityLimit: 1..577) -> 1..577 {
+intent AppendTrace(total[1]: 0..1056, entry[1]: 0..65535, value: 1..65535,
+                   rowId: 1..1056, capacityLimit: 1..1056) -> 1..1056 {
     uses [];
     requires rowId == total[0] + 1 && rowId <= capacityLimit;
     updates entry[0] = value;
@@ -209,7 +209,7 @@ fn traceParameter implements TraceParameter {
     return [position] = position + 1;
 }
 
-intent TraceParameterCell(callee: 1..512, position: 0..7, total: 1..8) -> 64..32775 {
+intent TraceParameterCell(callee: 1..1024, position: 0..7, total: 1..8) -> 64..65543 {
     uses [TraceParameter];
     requires position < total;
     ensures result == callee * 64 + position && result / 64 == callee &&
@@ -234,7 +234,7 @@ proc traceSlot implements TraceSlot {
 
 // A write through an array argument is also a read of that argument.
 // Index expressions, literal widths and other operands are read only.
-intent TraceInputMode(contractId: 0..512, writes: 0..16) -> 1..3 {
+intent TraceInputMode(contractId: 0..1024, writes: 0..16) -> 1..3 {
     uses [];
     ensures result == (contractId != 0 && writes != 0 ? 3 : 1);
 }
@@ -331,7 +331,7 @@ proc linkView implements LinkView {
 
 // Reference 1 denotes a call. Local slots are recorded as slot + 2.
 // A parameter has no producer node. The result may not be an input.
-intent DataParent(owner: 1..512, params: 0..8, total: 1..32, reference: 1..40) -> -1..16414 {
+intent DataParent(owner: 1..1024, params: 0..8, total: 1..32, reference: 1..40) -> -1..32798 {
     uses [];
     ensures result == (reference > params + total ? -1 : reference <= params + 1 ?
         0 : owner * 32 + reference - params - 2);
@@ -361,8 +361,8 @@ intent NextWave(prior: 1..32, predecessor: 1..31) -> 2..32 {
 fn nextWave implements NextWave {
     return [prior,predecessor] = prior <= predecessor ? predecessor + 1 : prior;
 }
-intent FinishNode(status[1]: -1..32, scheduleCell[1]: 0..16415,
-                  owner: 1..512, rowId: 32..16415, placed: 0..31, total: 1..32,
+intent FinishNode(status[1]: -1..32, scheduleCell[1]: 0..32799,
+                  owner: 1..1024, rowId: 32..32799, placed: 0..31, total: 1..32,
                   level: 1..32) -> 1..32 {
     uses [];
     requires status[0] == -1 && scheduleCell[0] == 0 && placed < total &&
@@ -377,7 +377,7 @@ proc finishNode implements FinishNode {
     [placed] return placed + 1;
 }
 
-intent ViewSlot(specId: 1..512, position: 0..7, width: 0..1024) -> 0..12295 {
+intent ViewSlot(specId: 1..1024, position: 0..7, width: 0..1024) -> 0..16391 {
     uses [];
     ensures result == (width == 0 ? 0 : 8192 + specId * 8 + position);
 }
@@ -497,7 +497,7 @@ proc mathOp implements MathOp {
 // A local declaration may not shadow any buffer, function or built-in.
 // The two index cells must be selected by the same key as the name table.
 intent GlobalName(key: 0..65535, width: 0..2147483647, names[21]: 1..65535,
-                  bufferRow[1]: 0..512, functionRow[1]: 0..512) -> 0..1 {
+                  bufferRow[1]: 0..512, functionRow[1]: 0..1024) -> 0..1 {
     uses [Builtin];
     ensures result == (bufferRow[0] != 0 || functionRow[0] != 0 ? 1 :
         width == 3 ? (key == names[0] || key == names[1] || key == names[2] || key == names[3] ? 1 : 0) :

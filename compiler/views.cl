@@ -1,6 +1,6 @@
 // A fixed-length view is read-only unless its intent declares an update.
-// Parameter declarations use rows 8192..12295, disjoint from statement IDs.
-buffer viewCells[513];
+// Parameter declarations use rows 8192..16391, disjoint from statement IDs.
+buffer viewCells[1025];
 unverified proc readView(s,p) uses [wire,take,need,extent,natural,viewCells,error,indexUnit,readUnit] {
     [wire] var json = wire[0];
     [take,json] if (!take(json ? "," : "[")) { [] return 0; }

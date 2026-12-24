@@ -11,7 +11,7 @@ proc nextIndex implements NextIndex {
 
 // Each frame owns one 1024-cell region of the interpreter's memory.
 // Check both the declaration and the final region before computing the address.
-intent CellAddress(baseFrame: 0..32704, startCell: 0..1023, width: 1..1024, subscript: -2147483648..2147483647) -> -1..524287 {
+intent CellAddress(baseFrame: 0..65472, startCell: 0..1023, width: 1..1024, subscript: -2147483648..2147483647) -> -1..1048575 {
     uses [];
     requires baseFrame % 64 == 0;
     ensures result == (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
@@ -74,13 +74,13 @@ fn reserveCells implements ReserveCells {
 }
 
 // Zero is reserved for the root frame. A child has 64 scalar slots.
-intent PushFrame(baseFrame: 0..32704) -> 0..32704 {
+intent PushFrame(baseFrame: 0..65472) -> 0..65472 {
     uses [];
     requires baseFrame % 64 == 0;
-    ensures result == (baseFrame + 64 + 63 < 32768 ? baseFrame + 64 : 0);
+    ensures result == (baseFrame + 64 + 63 < 65536 ? baseFrame + 64 : 0);
 }
 fn pushFrame implements PushFrame {
-    return [baseFrame] = baseFrame <= 32640 ? baseFrame + 64 : 0;
+    return [baseFrame] = baseFrame <= 65408 ? baseFrame + 64 : 0;
 }
 
 // The resume slot is one past the last visited operand. For a conditional,
@@ -183,7 +183,7 @@ proc advance implements Advance {
 // Only a declared output may be written through a borrowed view.
 // Each site increments the tally once, even inside an inner branch.
 // A local write needs live mutable access and never affects this tally.
-intent WriteAccess(tally[1]: 0..65535, descriptor: 1..12295,
+intent WriteAccess(tally[1]: 0..65535, descriptor: 1..16391,
                    declared: 0..16, stateCode: 0..3) -> 0..1 {
     uses [];
     requires tally[0] < 65535;
@@ -250,16 +250,16 @@ proc resetPath implements ResetPath {
 
 // Each 1024-cell region belongs to a single call frame or to the
 // external argument block. No view may straddle two such regions.
-intent ViewAddress(viewBase: 0..525311, width: 1..1024, subscript: -2147483648..2147483647) -> -1..525311 {
+intent ViewAddress(viewBase: 0..1049599, width: 1..1024, subscript: -2147483648..2147483647) -> -1..1049599 {
     uses [];
-    ensures result == (viewBase + width <= 525312 && viewBase % 1024 + width <= 1024 &&
+    ensures result == (viewBase + width <= 1049600 && viewBase % 1024 + width <= 1024 &&
         subscript >= 0 && subscript < width ? viewBase + subscript : -1);
 }
 proc viewAddress implements ViewAddress {
-    [viewBase,width] if (viewBase + width > 525312) { [] return -1; }
+    [viewBase,width] if (viewBase + width > 1049600) { [] return -1; }
     [viewBase,width] if (viewBase % 1024 + width > 1024) { [] return -1; }
     [subscript,width] if (subscript < 0 || width <= subscript) { [] return -1; }
-    [viewBase,subscript] var absolute: 0..525311 = viewBase + subscript;
+    [viewBase,subscript] var absolute: 0..1049599 = viewBase + subscript;
     [absolute,viewBase,width] assert absolute >= viewBase && absolute < viewBase + width;
     [absolute] return absolute;
 }
@@ -319,7 +319,7 @@ proc storeRow implements StoreRow {
 
 // Positive versions are individual stores. Negative versions name loop heads.
 // Owner and version must both agree before relating two reads.
-intent SameSnapshot(ownerA: 1..12295, versionA: -1000000..131056, ownerB: 1..12295, versionB: -1000000..131056) -> 0..1 {
+intent SameSnapshot(ownerA: 1..16391, versionA: -1000000..131056, ownerB: 1..16391, versionB: -1000000..131056) -> 0..1 {
     uses [];
     ensures result == (ownerA == ownerB && versionA == versionB ? 1 : 0);
 }
@@ -327,13 +327,15 @@ fn sameSnapshot implements SameSnapshot {
     return [ownerA,versionA,ownerB,versionB] = versionA != versionB || ownerA != ownerB ? 0 : 1;
 }
 
-// Each site records a set of accesses. Zero is unseen, 1 read, 2 write,
-// 3 both. A repeated read or write must never erase the other access.
-intent MergeUse(priorMode: 0..3, accessMode: 1..2) -> 1..3 {
+// Access information follows the declared edge. Modes are 0 unseen,
+// 1 read, 2 write, 3 both. Reads and writes must survive the union independently.
+intent MergeUse(priorMode: 0..3, accessMode: 0..3) -> 0..3 {
     uses [];
-    ensures result == (priorMode == 0 || priorMode == accessMode ? accessMode : 3);
+    ensures result == (accessMode == 0 ? priorMode :
+        priorMode == 0 || priorMode == accessMode ? accessMode : 3);
 }
 proc mergeUse implements MergeUse {
+    [accessMode] if (accessMode == 0) { [priorMode] return priorMode; }
     [priorMode] if (priorMode == 0) { [accessMode] return accessMode; }
     [accessMode,priorMode] if (accessMode != priorMode) { [] return 3; }
     [accessMode] return accessMode;

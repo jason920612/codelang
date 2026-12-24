@@ -99,7 +99,7 @@ fn entryOffset implements EntryOffset {
 
 // Only aligned frames may index the scalar store. Arguments occupy a
 // prefix, while dataflow nodes follow that prefix in declaration order.
-intent FrameSlot(baseFrame: 0..32704, position: 0..63) -> 0..32767 {
+intent FrameSlot(baseFrame: 0..65472, position: 0..63) -> 0..65535 {
     uses [];
     requires baseFrame % 64 == 0;
     ensures result == baseFrame + position && result >= baseFrame && result < baseFrame + 64;
@@ -108,7 +108,7 @@ fn frameSlot implements FrameSlot {
     return [baseFrame,position] = baseFrame + position;
 }
 
-intent ArgumentSlot(baseFrame: 0..32704, position: 0..7) -> 0..32711 {
+intent ArgumentSlot(baseFrame: 0..65472, position: 0..7) -> 0..65479 {
     uses [FrameSlot];
     requires baseFrame % 64 == 0;
     ensures result == baseFrame + position && result < baseFrame + 8;
@@ -117,8 +117,8 @@ fn argumentSlot implements ArgumentSlot {
     return [frameSlot,baseFrame,position] = frameSlot(baseFrame,position);
 }
 
-intent DataSlot(baseFrame: 0..32704, params: 0..8, functionId: 1..512, rowId: 32..16415,
-                nodes: 1..32) -> 0..32743 {
+intent DataSlot(baseFrame: 0..65472, params: 0..8, functionId: 1..1024, rowId: 32..32799,
+                nodes: 1..32) -> 0..65511 {
     uses [FrameSlot];
     requires baseFrame % 64 == 0 && rowId >= functionId * 32 && rowId < functionId * 32 + nodes;
     ensures result == baseFrame + params + rowId - functionId * 32 &&
@@ -310,8 +310,8 @@ proc resumeNode implements ResumeNode {
 
 // The call graph is acyclic. A callee's two continuation cells are
 // vacant on entry, and hold its caller and call expression until return.
-intent EnterCall(parentSlot[1]: 0..512, pointSlot[1]: 0..65535,
-                 caller: 1..512, callee: 1..512, nodeId: 1..65535) -> 1..512 {
+intent EnterCall(parentSlot[1]: 0..1024, pointSlot[1]: 0..65535,
+                 caller: 1..1024, callee: 1..1024, nodeId: 1..65535) -> 1..1024 {
     uses [];
     requires caller != callee && parentSlot[0] == 0 && pointSlot[0] == 0;
     updates parentSlot[0] = caller;
@@ -326,9 +326,9 @@ proc enterCall implements EnterCall {
 
 // Pop a non-root frame only after the interpreter saved both links.
 // The return value may use the entire signed range of a Codelang value.
-intent LeaveCall<i64>(parentSlot[1]: 0..512, pointSlot[1]: 0..65535,
+intent LeaveCall<i64>(parentSlot[1]: 0..1024, pointSlot[1]: 0..65535,
     valueSlot[1]: -9223372036854775808..9223372036854775807,
-    completed: -9223372036854775808..9223372036854775807, activeFrame: 64..32704) -> 0..32640 {
+    completed: -9223372036854775808..9223372036854775807, activeFrame: 64..65472) -> 0..65408 {
     uses [];
     requires parentSlot[0] > 0 && pointSlot[0] > 0 && activeFrame % 64 == 0;
     updates parentSlot[0] = 0;

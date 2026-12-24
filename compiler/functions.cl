@@ -1,34 +1,34 @@
 // Intent contracts and pure dataflow nodes. Intent and implementation
 // names resolve after parsing, so either order is legal.
 buffer ns[1];
-buffer wide[513];
-buffer intentName[513];
-buffer intentLine[513];
-buffer impl[513];
-buffer spec[513];
-buffer contract[513];
-buffer exempt[513];
-buffer inputs[513];
-buffer parameter[4104];
-buffer lower[4104];
-buffer upper[4104];
-buffer outLo[513];
-buffer outHi[513];
-buffer pre[513];
-buffer post[513];
-buffer multiResult[513];
-buffer nodeCount[513];
-buffer nodeName[16416];
-buffer nodeLine[16416];
-buffer nodeExpr[16416];
-buffer nodeDeps[16416];
-buffer split[513];
-buffer splitSlot[513];
-buffer cut[513];
-buffer splitLine[513];
-buffer preLine[513];
-buffer postLine[513];
-buffer nodeIdLine[16416];
+buffer wide[1025];
+buffer intentName[1025];
+buffer intentLine[1025];
+buffer impl[1025];
+buffer spec[1025];
+buffer contract[1025];
+buffer exempt[1025];
+buffer inputs[1025];
+buffer parameter[8200];
+buffer lower[8200];
+buffer upper[8200];
+buffer outLo[1025];
+buffer outHi[1025];
+buffer pre[1025];
+buffer post[1025];
+buffer multiResult[1025];
+buffer nodeCount[1025];
+buffer nodeName[32800];
+buffer nodeLine[32800];
+buffer nodeExpr[32800];
+buffer nodeDeps[32800];
+buffer split[1025];
+buffer splitSlot[1025];
+buffer cut[1025];
+buffer splitLine[1025];
+buffer preLine[1025];
+buffer postLine[1025];
+buffer nodeIdLine[32800];
 
 unverified proc quoted() uses [tokenKind,error,pop,currentToken] {
     [tokenKind,currentToken] if (tokenKind(currentToken[0])!=3) { [error] error("graph-string"); }
@@ -63,7 +63,7 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
 }
 buffer intentIndex[65536];
 unverified proc newSpec() uses [ns,nextIndex,error,intentLine,row,intentName,ident,registerSymbol,intentIndex,issue,currentToken] {
-    [ns,nextIndex] var s = nextIndex(ns[0],513);
+    [ns,nextIndex] var s = nextIndex(ns[0],1025);
     [s] if (!s) { [error] error("limit"); }
     [intentLine,s,row,currentToken] intentLine[s] = row(currentToken);
     [ident] var name = ident();
@@ -258,11 +258,11 @@ unverified proc readPure() uses [wire,field,need,take,graphFn,peek,error,tokenTe
 
 // Bind values and calls without expanding a callee. Local and global
 // topological orders are independent.
-buffer order[16416];
-buffer wave[16416];
-buffer state[513];
-buffer visitParent[513];
-buffer schedule[513];
+buffer order[32800];
+buffer wave[32800];
+buffer state[1025];
+buffer visitParent[1025];
+buffer schedule[1025];
 buffer scheduled[1];
 
 unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
@@ -303,7 +303,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 // In a checked block, -(edge list + 1) identifies the current statement.
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
-buffer orderedUse[513];
+buffer orderedUse[1025];
 unverified proc bind(e,f,ctx) uses [orderedUse,local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];

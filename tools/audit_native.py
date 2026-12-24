@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "b36e01b1756c0d5e763d1202f954e03bedafa47c3ec6c2d48f7d3f8d9d134bb3"
+AUDITED_GRAPH = "82d0dfddca8a983563c4cd66968bd84b065b190bacb13a8d63432943f2c59c55"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -193,7 +193,7 @@ def check_dispatch_tables(graph):
     answer = ["?:", ["||", *checks], 1, decide(reserved, 0)[0]]
     body = [["if", condition, [["return", 1]], []] for condition in checks]
     body.append(["return", ["?:", [">=", call("builtin", "key", "width", "names"), 0], 1, 0]])
-    contract("globalName", inputs + [[row, [0, 512], [1]] for row in rows],
+    contract("globalName", inputs + [["bufferRow", [0, 512], [1]], ["functionRow", [0, 1024], [1]]],
              [0, 1], answer, body, uses=("Builtin",))
 
     helpers = ["plus", "minus", "times", "divideBy", "remainder"]
@@ -245,6 +245,7 @@ PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
                    "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
+                   "bindBuffers", "accessList", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
                    "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
@@ -304,6 +305,32 @@ EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr
 
 def trace_operand():
     return call("traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", at("count", "e"))
+
+
+def check_definition_storage(buffers):
+    """Every row includes a sentinel unless it uses a zero-based frame offset."""
+    from prove_runtime import require
+    rows, globals_, frames = 1024 + 1, 512 + 1, 1024
+    layout = {
+        rows: ("fnName fnLine arity uses body lastGuard scratch literalCount wide intentName intentLine "
+               "impl spec contract exempt inputs outLo outHi pre post multiResult nodeCount split splitSlot "
+               "cut splitLine preLine postLine state visitParent schedule orderedUse paths solution cellsUsed "
+               "viewCells updateSize writeCount outUnit peakCells reached pending stepId returnPoint "
+               "callParent interfaceMatch byName mergedNames"),
+        globals_: "bufName bufLine size traceGlobal reachableMode",
+        rows * 8: "argLine parameter lower upper updateCount paramUnit",
+        8192 + rows * 8: "varLo varHi extent lengthName lengthSlot lastStore varUnit indexUnit",
+        rows * 16: "updateParam updateIndex updateValue updateLine",
+        rows * 32: "nodeName nodeLine nodeExpr nodeDeps nodeIdLine order wave declaredUnit nodeUnit",
+        rows * 64: "local",
+        frames * 64: "env edge edgeMode edgeIndex seen",
+        frames * 1024: "flowMemory",
+        1024: "entryMemory",
+        rows + 32: "traceCalls",
+    }
+    for size, names in layout.items():
+        for name in names.split():
+            require(buffers.get(name) == size, f"{name}: incorrect capacity")
 
 
 def check_expression_storage(procedures, buffers):
@@ -966,16 +993,16 @@ def check_argument_layout(procedures, functions):
     reject = action("issue", at("fnLine", "f"), ["text", "argument-range"], at("parameter", "p"))
     read = loop("idx", "width", ["var", "x", call("number", call("arg", ["+", "offset", "idx"]))],
                 branch(invalid, [reject]), ["var", "address", cell_address],
-                ["set", at("flowMemory", "address"), "x"])
+                ["set", at("entryMemory", call("entrySlot", "address")), "x"])
     load = branch("width", [["set", arg, "base"], ["var", "idx", 0], read,
                             ["set", "base", call("entryEnd", "base", "width")]],
                   [["set", arg, call("number", call("arg", "offset"))]])
-    output = loop("idx", "width", ["var", "current", cell_address], put(" "), num(at("flowMemory", "current")))
+    output = loop("idx", "width", ["var", "current", cell_address], put(" "), num(at("entryMemory", call("entrySlot", "current"))))
     updates = branch(at("updateCount", "p"), [["set", "base", arg], ["var", "width", width],
                                               ["var", "idx", 0], output])
     require(bodies["runPure"] == [
         declaration, branch(["!=", "argc", offset(4, arity)], [["return", 2]]),
-        ["var", "j", 0], ["var", "base", 524288],
+        ["var", "j", 0], ["var", "base", 1048576],
         loop("j", arity, slot, ["var", "width", width], ["var", "offset", offset(4, "j")], load),
         ["set", at("steps"), 0], num(call("invoke", "f")), ["set", "j", 0],
         loop("j", arity, slot, updates), ["return", call("put", ["text", "\n"])]],
@@ -1352,7 +1379,7 @@ def check_frame_access(procedures):
     # the procedure called frameSlot somewhere would miss a swapped slot.
     def accesses(expr):
         if isinstance(expr, list):
-            if expr[0] in ("at", "slice") and expr[1] in ("env", "flowMemory"):
+            if expr[0] in ("at", "slice") and expr[1] in ("env", "flowMemory", "entryMemory"):
                 yield expr
             for child in expr[1:]:
                 yield from accesses(child)
@@ -1406,7 +1433,7 @@ def check_frame_access(procedures):
         call("leaveCall", ["slice", "callParent", "f", 1], ["slice", "returnPoint", "f", 1],
              ["slice", "evalValue", "savedNode", 1], at("evalValue", "e"), "frame")],
         "unexpected frame transition")
-    require(values("runPure", "base") == [524288, call("entryEnd", "base", "width"), env(arg(0, "j"))],
+    require(values("runPure", "base") == [1048576, call("entryEnd", "base", "width"), env(arg(0, "j"))],
             "incorrect entry cursor")
     require(values("stepFlow", "width") == [width("i")], "incorrect initialization width")
     for name, node in (("applyValue", "e"), ("stepFlow", "l")):
@@ -1414,33 +1441,38 @@ def check_frame_access(procedures):
         require(values(name, "owner") == [at("target", node)] and values(name, "base") == [base]
                 and values(name, "available") == [width("owner")], f"{name}: wrong array owner or length")
 
-    # Each address must be consumed immediately. A sentinel may never
-    # reach the store. EntryCell proves a nonnegative address directly.
-    entry = call("entryCell", "base", "width", "idx")
-    element = call("elementAt", "owner", "frame", "base", "available", "idx")
-    local = call("cellAddress", "frame", at("memOffset", "i"), "width", "j")
-    expected = {"runPure": [entry, entry], "applyValue": [element], "stepFlow": [local, element]}
+    # Reject unguarded aliases anywhere in the project, including slices.
+    # check_argument_layout separately checks both runPure cursor loops.
+    def entry(address):
+        return at("entryMemory", call("entrySlot", address))
+
+    local, external = at("flowMemory", "address"), entry("address")
     seen = {}
     for name, body in bodies.items():
-        for block in blocks(body):
-            for i, stmt in enumerate(block):
-                for field in (stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:]):
-                    for a in accesses(field):
-                        if a[1] != "flowMemory":
-                            continue
-                        require(a[0] == "at" and i > 0, f"{name}: unchecked memory access")
-                        prior = block[i-1]
-                        if name == "runPure" and prior[1:] == ["do", call("put", ["text", " "])]:
-                            require(i >= 2, "missing entry output address")
-                            prior = block[i-2]
-                        elif name != "runPure":
-                            require(i >= 2 and prior[1:3] == ["if", ["<", a[2], 0]] and
-                                    [s[1:] for s in prior[3]] == [["do", call("error", ["text", "index-range"])]] and
-                                    not prior[4], f"{name}: missing address rejection")
-                            prior = block[i-2]
-                        require(prior[1:3] == ["var", a[2]], f"{name}: address was replaced")
-                        seen.setdefault(name, []).append(prior[3])
-    require(seen == expected, "unexpected memory address calculation")
+        for stmt in graph_statements(body):
+            for field in (stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:]):
+                for a in accesses(field):
+                    if a[1] != "env":
+                        seen.setdefault(name, []).append(a)
+    require(seen == {"runPure": [external, entry("current")], "applyValue": [local, external],
+                     "stepFlow": [local, local, external]}, "unexpected memory access")
+
+    # The nonnegative test must dominate the split. A borrowed view can
+    # point to a caller's local frame, so ownership alone cannot select it.
+    def checked(name, address, use):
+        expected = [["var", "address", address],
+                    ["if", ["<", "address", 0], [["do", call("error", ["text", "index-range"])]], []], use]
+        return sum(block[i:i + 3] == expected for block in map(operations, blocks(bodies[name]))
+                   for i in range(len(block))) == 1
+
+    element = call("elementAt", "owner", "frame", "base", "available", "idx")
+    init = call("cellAddress", "frame", at("memOffset", "i"), "width", "j")
+    test = ["<", "address", 1048576]
+    read = ["?:", ["==", "k", ["text", "at"]], ["?:", test, local, external], "address"]
+    write = ["if", test, [["set", local, "x"]], [["set", external, "x"]]]
+    require(checked("applyValue", element, ["return", read])
+            and checked("stepFlow", init, ["set", local, 0])
+            and checked("stepFlow", element, write), "unchecked or misdirected array access")
 
 
 def choice_record(position, first, last, kind):
@@ -2145,7 +2177,7 @@ def check_trace_storage(procedures, functions):
     require(block("traceCall") == [
         ["var", "j", at("traceCalls")],
         ["while", "j", [["if", ["==", at("traceCalls", "j"), "name"], [["return", 0]], []],
-                        decrement]]] + append("traceCalls", 544, "callees", "name", "return"),
+                        decrement]]] + append("traceCalls", 1056, "callees", "name", "return"),
         "traceCall: incorrect direct callee list")
 
     # The release walk is unconditional, including filtered-out sites.
@@ -3054,6 +3086,37 @@ def check_scope_index(bodies):
     def issue(line, code, key):
         return ["do", call("issue", line, ["text", code], key)]
 
+    # The owner edge, never the site edge, holds the direct effect.
+    def record(node):
+        return ["var", "idx", call("requireEdge", at("uses", "f"), "name", at("loc", node), 1, 1)]
+
+    def merge(mode):
+        dest = at("edgeMode", "idx")
+        return ["set", dest, call("mergeUse", dest, ["?:", *mode])]
+
+    require(sequence("bindBuffers", record("a"), ["set", at("target", "a"), "b"],
+                     merge([at("updateCount", "p"), 3, 1])), "wrong loan effect")
+    target = at("target", "e")
+    require(any(block[i] == record("e") and block[i + 1][:3] == [
+        "if", ["==", "k", ["text", "at"]], [
+            ["set", target, at("bufIndex", "name")],
+            guard(["!", target], issue(at("loc", "e"), "unknown-buffer", "name")),
+            merge(["writing", 2, 1])]]
+        for block in blocks(bodies["checkProcExpr"]) for i in range(len(block) - 1)),
+        "wrong buffer effect")
+    union = at("reachableMode", "b")
+    direct = at("edgeMode", call("has", at("uses", "f"), at("bufName", "b"), 1))
+    listing = bodies["accessList"][3]
+    require(listing[:2] == ["while", ["<=", "b", at("nb")]] and
+            listing[2][0] == ["var", "mode", ["?:", "f", direct, union]] and
+            listing[2][1][:2] == ["if", call("includesUse", "mode", "writing")],
+            "wrong effect selection")
+    require(any(block[i] == ["var", "b", at("bufIndex", at("edge", "d"))] and
+                block[i + 1][:3] == ["if", "b", [
+                    ["set", union, call("mergeUse", union, at("edgeMode", "d"))]]]
+                for block in blocks(bodies["summarize"]) for i in range(len(block) - 1)),
+            "wrong reachable effects")
+
     row = ["slice", "local", ["*", "f", 64], 64]
     arity, count = at("arity", "f"), at("nodeCount", "f")
     prefix = ["-", ["+", arity, count], 1]
@@ -3535,6 +3598,7 @@ def audit_compiler(clc):
     try:
         parsed = json.loads(graph)
         procedures = parsed["procedures"]
+        check_definition_storage(dict(parsed["buffers"]))
         check_expression_storage(procedures, dict(parsed["buffers"]))
         check_dispatch_tables(parsed)
         check_exclusion_contracts(parsed["functions"])

@@ -1553,20 +1553,20 @@ def verify_capacity(work):
     # The last hit can restore all 1,024 paths and exactly one million
     # steps. A changed import discards even an unaffordable old proof.
     for used, imports, expected in [
-        (0, 0, b"1 1024 1000000 512 1"),
-        (1, 0, b"-1 0 1 511 0"),
-        (1, -1, b"0 0 1 511 1"),
+        (0, 0, b"1 1024 1000000 1024 1"),
+        (1, 0, b"-1 0 1 1023 0"),
+        (1, -1, b"0 0 1 1023 1"),
     ]:
         output, _ = execute(CLC, "run", ROOT / "compiler/core.cl", "restoreProof",
-                            "0", str(used), "511", "0", "1", str(imports), "1025001024", "--strict")
+                            "0", str(used), "1023", "0", "1", str(imports), "1025001024", "--strict")
         assert output.strip() == expected, output
 
-    # A check may retain 512 old C bodies alongside 512 new proof pairs.
-    # The following emit replaces both C groups and reuses all 512 proofs.
+    # A check may retain 1024 old C bodies alongside 1024 new proof pairs.
+    # The following emit replaces both C groups and reuses all 1024 proofs.
     src, cache = work / "table.cl", work / "latest.clcache"
-    procs = [f"unverified proc p{i}() uses [] {{ [] return 0; }}" for i in range(512)]
+    procs = [f"unverified proc p{i}() uses [] {{ [] return 0; }}" for i in range(1024)]
     functions = [f"intent I{i}() -> 0..0 {{ uses []; ensures result == 0; }} "
-                 f"fn f{i} implements I{i} {{ return [] = 0; }}" for i in range(512)]
+                 f"fn f{i} implements I{i} {{ return [] = 0; }}" for i in range(1024)]
 
     def build(declarations, entry, proofs):
         src.write_text("\n".join(declarations))
@@ -1576,7 +1576,7 @@ def verify_capacity(work):
         assert f"proof_hits={proofs} " in log and first == execute(*args[:-2])[0], log[-300:]
         second, log = execute(*args)
         assert first == second and "cache=unchanged" in log, log[-300:]
-        assert f"proof_hits={proofs} emitted=0 code_hits=512 " in log, log[-300:]
+        assert f"proof_hits={proofs} emitted=0 code_hits=1024 " in log, log[-300:]
         assert cache.stat().st_size < 2 * 1024 * 1024
 
     build(procs, "p0", 0)
@@ -1588,11 +1588,11 @@ def verify_capacity(work):
     before = cache.read_bytes()
     src.write_bytes(graph + b"\n")
     assert "1 MiB" in execute(*check, ok=False)[1] and cache.read_bytes() == before
-    build(functions, "f0", 512)
+    build(functions, "f0", 1024)
     before = cache.read_bytes()
-    build(list(reversed(functions)), "f0", 512)
+    build(list(reversed(functions)), "f0", 1024)
     assert cache.read_bytes() == before
-    build(functions[:128] + procs[:384], "p0", 128)
+    build(functions[:128] + procs[:896], "p0", 128)
     build(procs, "p0", 0)
     assert len(list(work.iterdir())) == 2
 

@@ -1,11 +1,11 @@
 // Optional nominal units are part of the contract. A plain integer value
 // has unit 0. Only integer literals can adapt to their expected unit.
-buffer paramUnit[4104];
-buffer outUnit[513];
-buffer declaredUnit[16416];
-buffer nodeUnit[16416];
-buffer varUnit[12296];
-buffer indexUnit[12296];
+buffer paramUnit[8200];
+buffer outUnit[1025];
+buffer declaredUnit[32800];
+buffer nodeUnit[32800];
+buffer varUnit[16392];
+buffer indexUnit[16392];
 
 unverified proc readUnit() uses [wire,take,dimension] {
     [take,wire] if (take(wire[0] ? "," : "@")) { [dimension] return dimension(); }

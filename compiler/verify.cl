@@ -24,9 +24,9 @@ buffer steps[1];
 // The opening balance is used only to compute the cost of a cached proof.
 // Optional reasoning must be independent of work spent on previous paths.
 buffer proofStart[1];
-buffer env[32768];
+buffer env[65536];
 buffer nextFrame[1];
-buffer paths[513];
+buffer paths[1025];
 buffer corner[1];
 buffer witness[1];
 buffer low[8];
@@ -531,7 +531,7 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,ide
 // only after proving the original postcondition on the implementation.
 // 0: no structural proof. -1: injective, but no substitution. Positive:
 // an expression in the original contract, evaluated on the entry state.
-buffer solution[513];
+buffer solution[1025];
 // Only the top-level conjunction is visited below. A conditional
 // comparison must never supply a bound for an entire contract.
 buffer resultSides[8];

@@ -121,15 +121,15 @@ proc knownAlias implements KnownAlias {
 // Declaration IDs 8192..8199 belong to the unused signature zero.
 // Borrowed views must still point into an ancestor or the entry block.
 // ViewAddress prevents the far end from spilling into the next frame.
-intent ElementAt(owner: 1..12295, baseFrame: 0..32704, startCell: 0..525311,
-    width: 0..1024, subscript: -2147483648..2147483647) -> -1..525311 {
+intent ElementAt(owner: 1..16391, baseFrame: 0..65472, startCell: 0..1049599,
+    width: 0..1024, subscript: -2147483648..2147483647) -> -1..1049599 {
     uses [CellAddress,ViewAddress];
     requires baseFrame % 64 == 0 && (owner >= 8200 || owner < 8192 && startCell <= 1023);
     ensures result == (width == 0 ? -1 :
         owner < 8192 ? (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
             baseFrame * 16 + startCell + subscript : -1) :
-        (startCell < baseFrame * 16 || startCell >= 524288) &&
-            startCell + width <= 525312 && startCell % 1024 + width <= 1024 &&
+        (startCell < baseFrame * 16 || startCell >= 1048576) &&
+            startCell + width <= 1049600 && startCell % 1024 + width <= 1024 &&
             subscript >= 0 && subscript < width ? startCell + subscript : -1);
 }
 proc elementAt implements ElementAt {
@@ -137,15 +137,15 @@ proc elementAt implements ElementAt {
     [owner] if (owner < 8192) {
         [cellAddress,baseFrame,startCell,width,subscript] return cellAddress(baseFrame,startCell,width,subscript);
     }
-    [startCell,baseFrame] if (startCell >= baseFrame * 16 && startCell < 524288) { [] return -1; }
+    [startCell,baseFrame] if (startCell >= baseFrame * 16 && startCell < 1048576) { [] return -1; }
     [viewAddress,startCell,width,subscript] return viewAddress(startCell,width,subscript);
 }
 
-// Entry arrays have a separate region even when all 512 frames are live.
+// Entry arrays have a separate region even when all 1024 frames are live.
 // The output path checks the stored base again before printing updates.
-intent EntryCell(startCell: 524288..525311, width: 1..1024, position: 0..1023) -> 524288..525311 {
+intent EntryCell(startCell: 1048576..1049599, width: 1..1024, position: 0..1023) -> 1048576..1049599 {
     uses [];
-    requires startCell + width <= 525312 && position < width;
+    requires startCell + width <= 1049600 && position < width;
     ensures result == startCell + position && result < startCell + width;
 }
 fn entryCell implements EntryCell {
@@ -153,11 +153,21 @@ fn entryCell implements EntryCell {
 }
 
 // A full region admits a one-past cursor, never an address for a load.
-intent EntryEnd(startCell: 524288..525311, width: 1..1024) -> 524289..525312 {
+intent EntryEnd(startCell: 1048576..1049599, width: 1..1024) -> 1048577..1049600 {
     uses [EntryCell];
-    requires startCell + width <= 525312;
+    requires startCell + width <= 1049600;
     ensures result == startCell + width;
 }
 fn entryEnd implements EntryEnd {
     return [entryCell,startCell,width] = entryCell(startCell,width,width - 1) + 1;
+}
+
+// Only the final region of the logical address space belongs to the
+// entry arguments. Its physical array has no overlap with a local frame.
+intent EntrySlot(address: 1048576..1049599) -> 0..1023 {
+    uses [];
+    ensures result + 1048576 == address;
+}
+fn entrySlot implements EntrySlot {
+    return [address] = address - 1048576;
 }

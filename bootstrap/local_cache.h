@@ -8,9 +8,9 @@
 #include <wincrypt.h>
 #include <compressapi.h>
 
-// At most 512 contract/proof pairs and 512 C bodies. A check-only run
+// At most 1024 contract/proof pairs and 1024 C bodies. A check-only run
 // may carry over all C bodies from a different, previously emitted graph.
-enum { CACHE_BYTES=2*1024*1024, CACHE_RECORDS=3*512, CACHE_GROUPS=5 };
+enum { CACHE_BYTES=2*1024*1024, CACHE_RECORDS=3*1024, CACHE_GROUPS=5 };
 _Static_assert(PTRDIFF_MAX>=2147483647 && sizeof(DWORD)==4 && sizeof(unsigned long)==4,
                "cache offsets and file lengths require Windows widths");
 static const char cache_tag[]="CLMEMO01";

@@ -195,7 +195,7 @@ string(REPLACE "if (a != b)" "if (a == b)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "needCells <= 1024 - prior" "needCells < 1024 - prior" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "baseFrame <= 32640" "baseFrame < 32640" broken "${original}")
+string(REPLACE "baseFrame <= 65408" "baseFrame < 65408" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "firstTrue == 0 ? 2 : 1" "firstTrue == 0 ? 1 : 2" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
@@ -944,7 +944,8 @@ string(REPLACE "[scanCell,priorEdge] scanCell[0] = priorEdge + 1;" "[scanCell,pr
 reject("${broken}" "update-value")
 string(REPLACE "[scanCell] scanCell[0] = -1;" "[scanCell] scanCell[0] = 0;" broken "${original}")
 reject("${broken}" "update-value")
-string(REPLACE "[owner,buf] = owner * 513 + buf;" "[owner,buf] = owner * 512 + buf;" broken "${original}")
+string(REPLACE "[mode,writing] = writing == 1 ? mode / 2 : mode % 2;"
+               "[mode,writing] = writing == 1 ? mode % 2 : mode / 2;" broken "${original}")
 reject("${broken}" "proof-required|postcondition")
 # Alter just the implementation. Duplicate registration must leave both
 # directions unchanged, and an edge must never be rebound to a new target.
@@ -1036,8 +1037,10 @@ reject("${broken}" "proof-required.*EntryCell")
 string(REPLACE "[entryCell,startCell,width] = entryCell(startCell,width,width - 1) + 1;"
                "[entryCell,startCell,width] = entryCell(startCell,width,width - 1);" broken "${original}")
 reject("${broken}" "output-range.*entryEnd")
-string(REPLACE "if (startCell >= baseFrame * 16 && startCell < 524288)"
-               "if (startCell > baseFrame * 16 && startCell < 524288)" broken "${original}")
+string(REPLACE "[address] = address - 1048576;" "[address] = 1049599 - address;" broken "${original}")
+reject("${broken}" "proof-required.*EntrySlot")
+string(REPLACE "if (startCell >= baseFrame * 16 && startCell < 1048576)"
+               "if (startCell > baseFrame * 16 && startCell < 1048576)" broken "${original}")
 reject("${broken}" "proof-required.*ElementAt")
 string(REPLACE "[identifier,owner] if (identifier == 1 && owner != 0)"
                "[identifier,owner] if (identifier == 1 || owner != 0)" broken "${original}")

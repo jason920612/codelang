@@ -330,16 +330,16 @@ unverified proc expr() uses [parseExpr] { [parseExpr] return parseExpr(1,0,0); }
 
 // Common function index. Parameters and local slots are scoped per function.
 buffer nf[1];
-buffer fnName[513];
-buffer fnLine[513];
-buffer arity[513];
-buffer uses[513];
-buffer local[32832];
+buffer fnName[1025];
+buffer fnLine[1025];
+buffer arity[1025];
+buffer uses[1025];
+buffer local[65600];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
 buffer fnIndex[65536];
 unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol,fnIndex,issue,fnName,currentToken] {
-    [nextIndex,nf] var f = nextIndex(nf[0],513);
+    [nextIndex,nf] var f = nextIndex(nf[0],1025);
     [f] if (!f) { [error] error("limit"); }
     [fnLine,f,row,currentToken] fnLine[f] = row(currentToken);
     [ident] var name = ident();
@@ -349,7 +349,7 @@ unverified proc newFn() uses [nextIndex,nf,error,fnLine,row,ident,registerSymbol
 }
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.
-buffer argLine[4104];
+buffer argLine[8200];
 // Per-name slot hints are shared across functions. A hit must still match
 // the name and the active prefix of the current function's local row.
 buffer nameSlots[32768];

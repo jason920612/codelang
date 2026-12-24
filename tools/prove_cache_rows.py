@@ -26,7 +26,7 @@ def row_bounds():
                                ID, OFF, POS, N as i, entails)
 
     # Bound by check_cache_layout on the same translation unit.
-    limit, rows = 2 * 1024 * 1024, ONE.times(3 * 512)
+    limit, rows = 2 * 1024 * 1024, ONE.times(3 * 1024)
     zero, image, uint = ONE.times(0), ONE.times(limit), ONE.times(2**32 - 1)
     valid = (ONE - end, end - image)
 

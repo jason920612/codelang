@@ -50,7 +50,7 @@
     "z_cachePut":{"proof":"z_cachePut","assumes":["local cache disabled"],"args":["kind","name","key","value"],"uses":[],"body":[["cast",["kind"]],["cast",["name"]],["cast",["key"]],["cast",["value"]],["return",[]]]},
     "z_cacheCommit":{"proof":"z_cacheCommit","assumes":["local cache disabled"],"args":[],"uses":[],"body":[["return",[]]]}
   }},
-  "bootstrap/local_cache.h":{"sha256":"19606ae806cf1f8e63d425c01aa5ecd3980b4f30ad81e2b5968046087ab2957d","declarations":{
+  "bootstrap/local_cache.h":{"sha256":"72a2f5437f2e09876cc3ade1181df08b0804f7999aed422eac4eb51faad357dd","declarations":{
     "cache_tag":{"storage":true,"uses":[]},
     "store":{"storage":true,"uses":[]},
     "cache_image":{"proof":"cache_image","assumes":["single initialization after cache_close registration","Windows module filename contract and standard binary I/O on a stable executable","32-bit DWORD, 16-bit wchar_t and enough stack for the module path"],"args":[],"uses":["GetModuleFileNameW","NULL","SEEK_END","SEEK_SET","_wfopen","fclose","fread","fseek","ftell","malloc","store"],"body":[["var","file",[]],["var","len",["GetModuleFileNameW","NULL","file"]],["if",["len"],["return",[]],[]],["var","exe",["_wfopen","file"]],["if",["exe"],["return",[]],[]],["var","n",["SEEK_END","exe","fseek","ftell"]],["var","ok",[]],["if",["SEEK_SET","exe","fseek","n"],[["=","store.image.pbData",["malloc","n","store"]],["=","store.image.cbData",["n","store"]],["=","ok",["exe","fread","n","store"]]],[]],["if",["exe","fclose"],["=","ok",[]],[]],["return",["ok"]]]},

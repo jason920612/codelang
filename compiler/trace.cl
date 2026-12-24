@@ -97,7 +97,7 @@ unverified proc traceDictionary(f,name) uses [traceFilter,traceName,traceMatch,i
 // 512 direct global buffers and a result. Calls are distinct by name.
 buffer traceRefs[578];
 buffer traceMode[8713];
-buffer traceCalls[545];
+buffer traceCalls[1057];
 buffer traceSite[1];
 buffer tracePrinted[1];
 
@@ -117,9 +117,9 @@ unverified proc traceCall(name) uses [traceCalls,nextIndex,issue,appendTrace] {
         [traceCalls,j,name] if (traceCalls[j]==name) { [] return 0; }
         [j] j = j-1;
     }
-    [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],545);
+    [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],1057);
     [rowId] if (!rowId) { [issue] issue(1,"limit","callees"); }
-    [appendTrace,traceCalls,rowId,name] return appendTrace(traceCalls[0,1],traceCalls[rowId,1],name,rowId,544);
+    [appendTrace,traceCalls,rowId,name] return appendTrace(traceCalls[0,1],traceCalls[rowId,1],name,rowId,1056);
 }
 // Pass zero collects the summary. Only selected sites get a second,
 // postorder walk. Pass one starts a list, pass two appends to a list.

@@ -4,7 +4,7 @@ buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
 buffer size[513];
-buffer body[513];
+buffer body[1025];
 buffer stTop[1];
 buffer action[8192];
 buffer stLine[8192];
@@ -123,7 +123,7 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ide
 // have at most 28 unordered pairs. Bit order is (0,1), (0,2), (1,2), ...
 // Both the C emitter and the cache key consume this same set of guards.
 buffer guardPairs[8192];
-buffer lastGuard[513];
+buffer lastGuard[1025];
 unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op,literalOffset,loanGuard,appendGuard,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
     [] var mask = 0;
     // Pack in reverse, including a zero for every pair with a scalar.
@@ -164,7 +164,7 @@ unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op
 
 // Keep the base buffer ID for effects and alias checks. Only the offset
 // may enter a numeric slot.
-unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,effectIndex,readsBuffer,updateCount,writesBuffer,planGuards] {
+unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards] {
     [] var j = 0;
     // The raw caller can skip a proof, but must keep a write visible.
     [writeCount,s,writeRoot,rhs,e] if (writeCount[s] && (!writeRoot[0] || rhs[writeRoot[0]]!=e)) {
@@ -182,11 +182,9 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
             [sliced,val,child,a] var window = sliced ? val[child[a*8+1]] : 0;
             [viewStarts,size,b,window,width] if (!viewStarts(size[b],window,width)) { [issue,loc,a,name] issue(loc[a],"array-length",name); }
             [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1,0);
-            [requireEdge,uses,f,name,loc,a] requireEdge(uses[f],name,loc[a],1,1);
+            [requireEdge,uses,f,name,loc,a] var idx = requireEdge(uses[f],name,loc[a],1,1);
             [target,a,b] target[a] = b;
-            [effectIndex,f,b] var idx = effectIndex(f,b);
-            [readsBuffer,idx] readsBuffer[idx] = 1;
-            [updateCount,p] if (updateCount[p]) { [writesBuffer,idx] writesBuffer[idx] = 1; }
+            [edgeMode,idx,mergeUse,updateCount,p] edgeMode[idx] = mergeUse(edgeMode[idx],updateCount[p] ? 3 : 1);
         }
         [j] j = j+1;
     }
@@ -195,9 +193,9 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
 }
 // Count temporary slots in the existing binding walk. Eager calls and
 // binary operators save earlier operands. Lazy branches reuse the same slots.
-buffer scratch[513];
-buffer literalCount[513];
-unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,advanceTemp,pureCount,spec,viewCells,effectIndex,readsBuffer,writesBuffer,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
+buffer scratch[1025];
+buffer literalCount[1025];
+unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,advanceTemp,pureCount,spec,viewCells,mergeUse,edgeMode,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [k,name] if (k=="text" && name) {
@@ -215,13 +213,11 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
             [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
             [slot,e] if (slot[e]<0) { [issue,loc,e,name] issue(loc[e],"unknown-value",name); }
         } else {
-            [requireEdge,uses,f,name,loc,e] requireEdge(uses[f],name,loc[e],1,1);
+            [requireEdge,uses,f,name,loc,e] var idx = requireEdge(uses[f],name,loc[e],1,1);
             [k] if (k=="at") {
                 [target,e,bufIndex,name] target[e] = bufIndex[name];
                 [target,e] if (!target[e]) { [issue,loc,e,name] issue(loc[e],"unknown-buffer",name); }
-                [effectIndex,f,target,e] var idx = effectIndex(f,target[e]);
-                [writing] if (writing) { [writesBuffer,idx] writesBuffer[idx] = 1; }
-                else { [readsBuffer,idx] readsBuffer[idx] = 1; }
+                [edgeMode,idx,mergeUse,writing] edgeMode[idx] = mergeUse(edgeMode[idx],writing ? 2 : 1);
             } else {
                 [fnIndex,name] var g = fnIndex[name];
                 [builtin,len,builtinNames,name] var a = builtin(name,len(name),builtinNames);
