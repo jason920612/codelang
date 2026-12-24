@@ -757,8 +757,8 @@ TOKEN_QUERIES = {
     "error": (1, 0), "take": (0, 1), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
     "primary": (1, 0), "parseExpr": (3, 2), "newFn": (1, 0), "readBuffer": (1, 0),
     "procBlock": (2, 1), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
-    "newSpec": (1, 0), "readParams": (1, 0), "readIntent": (2, 0), "node": (1, 0),
-    "readFn": (3, 0), "graphFn": (4, 0), "readPure": (0, 4), "readProof": (2, 0),
+    "newSpec": (1, 0), "readParams": (1, 0), "readIntent": (2, 0),
+    "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
     "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (2, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
@@ -767,7 +767,7 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
 def check_cursor_contracts(functions):
-    """Pin the proved interface used by the parser, including both writes."""
+    """Pin the cursor and node contracts used by the two parser front ends."""
     from prove_runtime import require
 
     specs = {f["fn"]: f for f in functions if f["fn"] in TOKEN_FUNCTIONS}
@@ -792,6 +792,24 @@ def check_cursor_contracts(functions):
     contract("row", [cur], [1, 129048577], ["TokenPosition"], ["/", header, 8])
     contract("peek", [cur, ["marker", [1, 65535]]], [0, 65535], ["TokenKind", "TokenText"],
              ["?:", ["==", kind, 3], "marker", spelling])
+
+    # Pin both the per-owner index and the full-table no-op. In particular,
+    # a zero result must leave the last line intact for diagnostics.
+    node = next((f for f in functions if f["fn"] == "node"), None)
+    used = at("used")
+    full = ["==", used, 32]
+    slots = ["+", ["*", "owner", 32], used]
+    require(node and node.get("unverified") is False and node.get("uses") == []
+            and node["inputs"] == [["owner", [1, 1024]], ["used", [0, 32], [1]],
+                                   ["lines", [0, 129048577], [32]], ["position", [1, 129048577]]]
+            and node["output"] == [0, 32799] and node.get("requires") is None
+            and node.get("updates") == [
+                ["lines", ["?:", full, 31, used], ["?:", full, at("lines", 31), "position"]],
+                ["used", 0, ["?:", full, 32, ["+", used, 1]]]]
+            and node.get("ensures") == ["&&", ["==", "result", ["?:", full, 0, slots]],
+                ["||", ["==", "result", 0], ["&&", ["==", ["/", "result", 32], "owner"],
+                                              ["==", ["%", "result", 32], used]]]],
+            "incorrect dataflow node contract")
 
 
 def check_token_storage(procedures, buffers):
@@ -866,6 +884,24 @@ def check_token_storage(procedures, buffers):
         ["while", ["<=", "j", at("fileCount")], [
             ["do", select(at("tails", "j"))], ["do", call("readProcs")],
             ["set", "j", ["+", "j", 1]]]]], "incorrect tail restoration")
+
+    # Both readers must stop before indexing with a rejected allocation.
+    # Check the row origin as well as the extent. A shifted window may fit
+    # in the global table while silently writing another function's line.
+    reserve = ["var", "i", call("node", "f", cell("nodeCount", "f"),
+                               ["slice", "nodeLine", ["*", "f", 32], 32], row)]
+    reject = ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]
+    clients = {"readFn": ["!", "last"], "graphFn": "more"}
+    require({p["proc"] for p in procedures if "node" in p["uses"]} == clients.keys(),
+            "unexpected node allocator client")
+    for name, condition in clients.items():
+        loops = [s[2] for s in bodies[name] if s[:2] == ["while", condition]]
+        statements = list(graph_statements(next(p["body"] for p in procedures if p["proc"] == name)))
+        require(len(loops) == 1 and loops[0][:2] == [reserve, reject]
+                and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "f"] ==
+                    [["var", "f", call("newFn")]]
+                and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "i"] == [reserve],
+                name + ": incorrect dataflow node allocation")
 
     # Every table use is a complete, checked operation. Do not descend
     # into one after matching it: its operand tree is compared in full.

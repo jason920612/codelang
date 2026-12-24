@@ -1674,11 +1674,19 @@ def check_symbol_writes(procedures, specs, buffers):
     cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
+    node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
                       "summarize": ("reachableMode", "b")}
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & {"nodeCount", "nodeLine"}:
+            require((caller, callee) in node_writers, caller + ": unexpected node allocation")
+            node_writers.remove((caller, callee))
+            if callee is None:
+                require(stmt[1:] == ["set", ["at", "nodeCount", "f"], 1], "wrong procedure node count")
+            else:
+                require(writes == {"nodeCount", "nodeLine"}, "incomplete node reservation")
         if writes & {"edgeMode", "reachableMode"}:
             expected = effect_writers.pop(caller, None)
             require(expected and callee is None and writes == {expected[0]} and
@@ -1739,6 +1747,7 @@ def check_symbol_writes(procedures, specs, buffers):
             sites[caller] = stmt
     require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
+    require(not node_writers, "missing node allocation")
     require(not effect_writers, "missing effect update")
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
@@ -1892,7 +1901,7 @@ def check(source, graph, effects):
         check_operator_pairs()
         check_dispatch_mutations(graph)
         for name, field in (("nextToken", "ensures"), ("setToken", "updates"), ("setToken", "ensures"),
-                            ("peek", "ensures"), ("row", "ensures")):
+                            ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
@@ -1968,6 +1977,10 @@ def check(source, graph, effects):
             ("pop", ["==", "next", ["at", "cursor", 0]], ["<", "next", ["at", "cursor", 0]]),
             ("pop", ["at", "tokens", "next"], ["at", "tokens", ["at", "cursor", 0]]),
             ("readPure", ["call", "nextToken", "cursor", "currentToken"], ["+", ["at", "cursor", 0], 1]),
+            ("readFn", ["slice", "nodeCount", "f", 1], ["slice", "nodeCount", 0, 1]),
+            ("graphFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
+            ("readFn", ["!", "i"], ["<", "i", 0]),
+            ("graphFn", ["call", "error", ["text", "limit"]], ["call", "put", ["text", "limit"]]),
             ("quoted", ["at", "currentToken", 0], ["at", "tokens", ["at", "cursor", 0]]),
             ("loadProgram", ["at", "tokens", 0], ["at", "tokens", 1]),
             ("loadProgram", ["at", "tokens", "next"], ["at", "tokens", "end"]),

@@ -136,14 +136,7 @@ unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,newSpec,
     [need] need(";");
     [need] return need("}");
 }
-unverified proc node(f) uses [nodeCount,error,nodeLine,row,currentToken] {
-    [nodeCount,f] if (nodeCount[f]>=32) { [error] error("limit"); }
-    [f,nodeCount] var i = f*32+nodeCount[f];
-    [nodeCount,f] nodeCount[f] = nodeCount[f]+1;
-    [nodeLine,i,row,currentToken] nodeLine[i] = row(currentToken);
-    [i] return i;
-}
-unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer,currentToken] {
+unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,nodeCount,take,need,newFn,error,exempt,contract,ident,node,nodeLine,nodeName,nodeDeps,edges,nodeExpr,expr,split,splitLine,row,cut,integer,currentToken] {
     [take] var skip = take("unverified");
     [skip,take] var seqForm = !skip && take("proc");
     [seqForm] if (!seqForm) { [need] need("fn"); }
@@ -160,7 +153,8 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
     [need] need("{");
     [] var last = 0;
     [last] while (!last) {
-        [node,f] var i = node(f);
+        [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
+        [i] if (!i) { [error] error("limit"); }
         [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken);
         [take] last = take("return");
         [last] if (last) { [nodeName,i] nodeName[i] = "result"; }
@@ -176,7 +170,7 @@ unverified proc readFn() uses [nodeIdLine,declaredUnit,readUnit,body,procBlock,n
     }
     [need] return need("}");
 }
-unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer,currentToken] {
+unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,multiResult,dimension,tokenText,declaredUnit,body,quoted,graphBlock,need,field,newFn,error,comma,newSpec,contract,intentName,exempt,take,uses,edges,readParams,bounds,pre,graphExpr,post,node,nodeLine,nodeName,ident,nodeDeps,nodeExpr,nodeCount,split,splitLine,row,cut,integer,currentToken] {
     [need] need("{"); [field] field("fn");
     [newFn] var f = newFn();
     [comma] comma("intent");
@@ -215,7 +209,8 @@ unverified proc graphFn() uses [preLine,postLine,nodeIdLine,readUpdate,wide,mult
     [need] need("[");
     [] var more = 1;
     [more] while (more) {
-        [node,f] var i = node(f);
+        [node,f,nodeCount,nodeLine,row,currentToken] var i = node(f,nodeCount[f,1],nodeLine[f*32,32],row(currentToken));
+        [i] if (!i) { [error] error("limit"); }
         [need] need("{"); [field] field("id"); [nodeIdLine,i,row,currentToken] nodeIdLine[i] = row(currentToken); [nodeName,i,ident] nodeName[i] = ident();
         [need] need(",");
         [tokenText,currentToken] if (tokenText(currentToken[0])=="unit") {

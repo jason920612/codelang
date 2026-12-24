@@ -3298,6 +3298,27 @@ proc step implements Step {{
         src.write_text(program.replace(before, after))
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Reject the 33rd row before names, edges or expressions are consumed.
+    # This should work at the final declaration as well as in the first.
+    src.write_text(program.replace("return [total] = total;", "let extra [total] = total; return [extra] = extra;"))
+    invoke(clc, "emit-c", src, "fold", "--strict", error="limit")
+    expanded = json.loads(graph.read_bytes())
+    expanded["functions"][-1]["nodes"].append({})
+    graph.write_text(json.dumps(expanded))
+    invoke(clc, "emit-c", graph, "fold", "--strict", error="limit")
+
+    # The checked transition returns its absolute row plus both updated
+    # parameters. Never overwrite another node, including on rejection.
+    lines = [str(n) for n in range(1, 33)]
+    for owner, used in ((1, 0), (317, 17), (1024, 31), (1024, 32)):
+        out = invoke(clc, "run", root / "compiler/core.cl", "node", str(owner), str(used),
+                     *lines, "129048577", "--strict")
+        expected = lines.copy()
+        if used < 32:
+            expected[used] = "129048577"
+        assert out.decode().split() == [str(32 * owner + used if used < 32 else 0),
+                                        str(min(used + 1, 32)), *expected]
+
     # A split must resolve only against the parameters of its own function.
     # Reuse x in a different position before requesting the dependency graph.
     split = """intent Pick(buf[2]:-1..1, x:-1..1) -> -1..1 { uses []; ensures result == x; }

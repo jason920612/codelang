@@ -329,6 +329,28 @@ proc linkView implements LinkView {
     [] return 0;
 }
 
+// A full set of rows has no next slot. Leave every line unchanged
+// and return zero, outside every valid owner's interval.
+intent Node(owner: 1..1024, used[1]: 0..32, lines[32]: 0..129048577,
+            position: 1..129048577) -> 0..32799 {
+    uses [];
+    updates lines[used[0] == 32 ? 31 : used[0]] = used[0] == 32 ? lines[31] : position;
+    updates used[0] = used[0] == 32 ? 32 : used[0] + 1;
+    ensures result == (used[0] == 32 ? 0 : owner * 32 + used[0]) &&
+        (result == 0 || result / 32 == owner && result % 32 == used[0]);
+}
+proc node implements Node {
+    [used] var prior: 0..32 = used[0];
+    [prior] if (prior == 32) {
+        [lines] lines[31] = lines[31];
+        [used] used[0] = 32;
+        [] return 0;
+    }
+    [lines,prior,position] lines[prior] = position;
+    [used,prior] used[0] = prior + 1;
+    [owner,prior] return owner * 32 + prior;
+}
+
 // Reference 1 denotes a call. Local slots are recorded as slot + 2.
 // A parameter has no producer node. The result may not be an input.
 intent DataParent(owner: 1..1024, params: 0..8, total: 1..32, reference: 1..40) -> -1..32798 {
