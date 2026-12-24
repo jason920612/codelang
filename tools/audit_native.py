@@ -237,7 +237,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindReference", "bindFlow")
-TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit",
+TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
@@ -327,6 +327,7 @@ def check_definition_storage(buffers):
         frames * 1024: "flowMemory",
         1024: "entryMemory",
         rows + 32: "traceCalls",
+        8192: "traceBits",
     }
     for size, names in layout.items():
         for name in names.split():
@@ -2378,10 +2379,49 @@ def check_contract_import(procedures):
             "unproved factor or different array index")
 
 
+def check_trace_membership(functions):
+    """The low three bits select one place in a logical byte."""
+    from prove_runtime import require
+
+    def mask(index):
+        result = 128
+        for bit in reversed(range(7)):
+            result = ["?:", ["==", index, bit], 1 << bit, result]
+        return result
+
+    # For weight m, write byte = 2*m*q + m*b + r with 0 <= r < m.
+    # Setting b to one leaves q and r unchanged. The largest result
+    # for any q is still in the same byte, so every valid mask satisfies
+    # the addition precondition even on a previously empty bit.
+    for bit in range(8):
+        m = 1 << bit
+        blocks, rem = divmod(256, 2*m)
+        require(rem == 0 and 2*m*(blocks-1) + m + (m-1) == 255, "incorrect trace bit partition")
+
+    def checked(name, args, result, value, pre=None, writes=None):
+        spec = next((f for f in functions if f["fn"] == name), None)
+        require(spec and spec.get("unverified") is False and spec["uses"] == [] and
+                spec["inputs"] == args and spec["output"] == result and spec.get("requires") == pre
+                and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
+                name + ": incorrect membership contract")
+
+    checked("callMask", [["bit", [0, 7]]], [1, 128], mask("bit"))
+    flags, total = at("flags"), at("total")
+    present = ["%", ["/", flags, "mask"], 2]
+    valid = ["&&", ["&&", ["==", "rowId", ["+", total, 1]], ["==", "mask", mask(["%", "key", 8])]],
+             ["||", ["==", present, 1], ["<=", flags, ["-", 255, "mask"]]]]
+    writes = [[name, 0, ["?:", ["==", present, 0], value, at(name)]]
+              for name, value in (("flags", ["+", flags, "mask"]), ("entry", "key"), ("total", "rowId"))]
+    checked("traceCall", [["flags", [0, 255], [1]], ["mask", [1, 128]], ["total", [0, 1056], [1]],
+                          ["entry", [0, 65535], [1]], ["key", [1, 65535]], ["rowId", [1, 1056]]],
+            [0, 1], present, valid, writes)
+
+
 def check_trace_storage(procedures, functions):
     """Bind the checked one-cell operations to the correct tables and rows."""
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
+    check_trace_membership(functions)
     require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
     readers = [f for f in functions if f["fn"] == "traceOperand"]
     require(len(readers) == 1 and not readers[0].get("updates") and not readers[0].get("unverified")
@@ -2422,19 +2462,25 @@ def check_trace_storage(procedures, functions):
         ["set", mode, ["call", "mergeUse", mode, "mode"]], ["return", 0]],
         "traceRef: incorrect reference or access mode")
     decrement = ["set", "j", ["-", "j", 1]]
-    require(block("traceCall") == [
-        ["var", "j", at("traceCalls")],
-        ["while", "j", [["if", ["==", at("traceCalls", "j"), "name"], [["return", 0]], []],
-                        decrement]]] + append("traceCalls", 1056, "callees", "name", "return"),
-        "traceCall: incorrect direct callee list")
+    # The next free row is always available, even for a duplicate at
+    # the last possible site. Each distinct name is a function or builtin.
+    require(1024 + len(BUILTINS) < 1056, "trace call list needs another candidate row")
+    record = [["var", "key", at("val", "e")],
+              *reserve("traceCalls", "rowId", 1056, [1, ["text", "limit"], ["text", "callees"]]),
+              ["do", call("traceCall", cell("traceBits", ["/", "key", 8]), call("callMask", ["%", "key", 8]),
+                          cell("traceCalls"), cell("traceCalls", "rowId"), "key", "rowId")]]
+    require({p["proc"] for p in procedures if "traceBits" in p["uses"]} == {"traceExpr", "traceEmit"},
+            "unexpected trace bit access")
 
     # The release walk is unconditional, including filtered-out sites.
     emit = block("traceEmit")
     require(emit[0] == ["var", "current", ["call", "traceSiteId", "traceSite", "parent"]]
-            and emit[-5:] == [
+            and emit[-7:] == [
                 ["set", "j", at("traceRefs")],
                 ["while", "j", [["set", at("traceMode", at("traceRefs", "j")), 0], decrement]],
-                ["set", at("traceRefs"), 0], ["set", at("traceCalls"), 0], ["return", "current"]]
+                ["set", at("traceRefs"), 0], ["set", "j", at("traceCalls")],
+                ["while", "j", [["set", at("traceBits", ["/", at("traceCalls", "j"), 8]), 0], decrement]],
+                ["set", at("traceCalls"), 0], ["return", "current"]]
             and sum(s[1] == "return" for s in graph_statements(bodies["traceEmit"])) == 1,
             "traceEmit: stale site state or invalid parent")
 
@@ -2473,7 +2519,7 @@ def check_trace_storage(procedures, functions):
                     ["if", ["!=", "mode", 2], [["do", call("traceRef", "binding", 1)]], []],
                     ["if", ["!=", "mode", 1], [["do", call("traceRef", "binding", 2)]], []]], []]]]
             and expr[4:6] == [["var", "calleeSpec", 0], ["if", tag("call"), [
-                ["if", ["!", "pass"], [["do", call("traceCall", at("val", "e"))]], []],
+                ["if", ["!", "pass"], record, []],
                 ["if", ["&&", "g", ["<=", "g", at("pureCount")]], [["set", "calleeSpec", at("spec", "g")]], []]], []]],
             "traceExpr: wrong binding or callee")
     require(expr[6:9] == [["var", "j", 0], ["while", limit, [

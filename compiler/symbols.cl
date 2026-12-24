@@ -179,6 +179,40 @@ proc appendTrace implements AppendTrace {
     [rowId] return rowId;
 }
 
+// Each logical byte covers eight distinct interned names. A name's
+// remainder selects exactly one of its eight positions.
+intent CallMask(bit: 0..7) -> 1..128 {
+    uses [];
+    ensures result == (bit == 0 ? 1 : bit == 1 ? 2 : bit == 2 ? 4 : bit == 3 ? 8 :
+        bit == 4 ? 16 : bit == 5 ? 32 : bit == 6 ? 64 : 128);
+}
+fn callMask implements CallMask {
+    return [bit] = bit == 0 ? 1 : bit == 1 ? 2 : bit == 2 ? 4 : bit == 3 ? 8 :
+        bit == 4 ? 16 : bit == 5 ? 32 : bit == 6 ? 64 : 128;
+}
+
+// The low three bits of the name determine its one-bit mask.
+// A duplicate leaves both the next available slot and the count intact.
+intent TraceCall(flags[1]: 0..255, mask: 1..128, total[1]: 0..1056,
+                 entry[1]: 0..65535, key: 1..65535, rowId: 1..1056) -> 0..1 {
+    uses [];
+    requires rowId == total[0] + 1 &&
+        mask == (key % 8 == 0 ? 1 : key % 8 == 1 ? 2 : key % 8 == 2 ? 4 : key % 8 == 3 ? 8 :
+            key % 8 == 4 ? 16 : key % 8 == 5 ? 32 : key % 8 == 6 ? 64 : 128) &&
+        (flags[0] / mask % 2 == 1 || flags[0] <= 255 - mask);
+    updates flags[0] = flags[0] / mask % 2 == 0 ? flags[0] + mask : flags[0];
+    updates entry[0] = flags[0] / mask % 2 == 0 ? key : entry[0];
+    updates total[0] = flags[0] / mask % 2 == 0 ? rowId : total[0];
+    ensures result == flags[0] / mask % 2;
+}
+proc traceCall implements TraceCall {
+    [flags,mask] var seenBefore: 0..1 = flags[0] / mask % 2;
+    [flags,mask,seenBefore] flags[0] = seenBefore == 0 ? flags[0] + mask : flags[0];
+    [entry,key,seenBefore] entry[0] = seenBefore == 0 ? key : entry[0];
+    [total,rowId,seenBefore] total[0] = seenBefore == 0 ? rowId : total[0];
+    [seenBefore] return seenBefore;
+}
+
 intent TraceSiteId(siteCount[1]: 0..24591, parent: 0..24591) -> 1..24591 {
     uses [];
     requires parent <= siteCount[0] && siteCount[0] < 24591;

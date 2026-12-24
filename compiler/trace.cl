@@ -98,6 +98,9 @@ unverified proc traceDictionary(f,name) uses [traceFilter,traceName,traceMatch,i
 buffer traceRefs[578];
 buffer traceMode[8713];
 buffer traceCalls[1057];
+// One bit per possible name. The ordered call list also tells us exactly
+// which bytes to clear once the site has been consumed, even if filtered.
+buffer traceBits[8192];
 buffer traceSite[1];
 buffer tracePrinted[1];
 
@@ -111,20 +114,10 @@ unverified proc traceRef(id,mode) uses [traceName,issue,traceMode,traceRefs,next
     [traceMode,id,mergeUse,mode] traceMode[id] = mergeUse(traceMode[id],mode);
     [] return 0;
 }
-unverified proc traceCall(name) uses [traceCalls,nextIndex,issue,appendTrace] {
-    [traceCalls] var j = traceCalls[0];
-    [j] while (j) {
-        [traceCalls,j,name] if (traceCalls[j]==name) { [] return 0; }
-        [j] j = j-1;
-    }
-    [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],1057);
-    [rowId] if (!rowId) { [issue] issue(1,"limit","callees"); }
-    [appendTrace,traceCalls,rowId,name] return appendTrace(traceCalls[0,1],traceCalls[rowId,1],name,rowId,1056);
-}
 // Pass zero collects the summary. Only selected sites get a second,
 // postorder walk. Pass one starts a list, pass two appends to a list.
 // Both passes use the same binding, operand order and borrowing mode.
-unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,traceSlots,slot,traceCall,val,pureCount,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showNumber,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,pureCount,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showNumber,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
@@ -137,7 +130,13 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,
     }
     [] var calleeSpec = 0;
     [k] if (k=="call") {
-        [pass] if (!pass) { [traceCall,val,e] traceCall(val[e]); }
+        [pass] if (!pass) {
+            [val,e] var key = val[e];
+            [nextIndex,traceCalls] var rowId = nextIndex(traceCalls[0],1057);
+            [rowId] if (!rowId) { [issue] issue(1,"limit","callees"); }
+            [traceCall,traceBits,key,callMask,traceCalls,rowId] traceCall(
+                traceBits[key/8,1],callMask(key%8),traceCalls[0,1],traceCalls[rowId,1],key,rowId);
+        }
         [g,pureCount] if (g && g<=pureCount[0]) { [spec,g] calleeSpec = spec[g]; }
     }
     [] var j = 0;
@@ -199,7 +198,7 @@ unverified proc traceAccess(mode) uses [traceRefs,traceMode,put,num] {
     }
     [] return 0;
 }
-unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceName,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceAccess,traceCalls,traceMode] {
+unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceName,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceAccess,traceCalls,traceMode,traceBits] {
     [traceSiteId,traceSite,parent] var current = traceSiteId(traceSite,parent);
     [traceFilter,subject,traceMatch,traceName] var hit = traceFilter[0]=="--locals" || (subject && traceMatch(traceFilter[0],"--locals",traceName[subject]));
     [traceRefs] var j = traceRefs[0];
@@ -253,6 +252,11 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
         [j] j = j-1;
     }
     [traceRefs] traceRefs[0] = 0;
+    [traceCalls] j = traceCalls[0];
+    [j] while (j) {
+        [traceBits,traceCalls,j] traceBits[traceCalls[j]/8] = 0;
+        [j] j = j-1;
+    }
     [traceCalls] traceCalls[0] = 0;
     [current] return current;
 }
