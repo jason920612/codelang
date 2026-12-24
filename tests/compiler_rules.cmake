@@ -1370,6 +1370,36 @@ reject("${broken}" "proof-required.*LoanGuard")
 string(REPLACE "if (firstOwner != secondOwner || writes == 0)"
                "if (firstOwner != secondOwner || writes == 1)" broken "${original}")
 reject("${broken}" "postcondition.*LoanGuard")
+string(REPLACE "left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth ? 0 : 1"
+               "left <= capacityLimit - leftWidth || right <= capacityLimit - rightWidth ? 0 : 1" broken "${original}")
+reject("${broken}" "proof-required.*LoanGuard")
+string(REPLACE "amount = signOp < 0 ? -right : right"
+               "amount = signOp < 0 ? right : -right" broken "${original}")
+reject("${broken}" "proof-required.*LoanShift")
+string(REPLACE "key = secondKey;"
+               "key = secondKey - 1;" broken "${original}")
+reject("${broken}" "update-value originCell")
+string(REPLACE "signOp > 0 && secondKey > 0 && left != -1"
+               "signOp != 0 && secondKey > 0 && left != -1" broken "${original}")
+reject("${broken}" "update-value originCell")
+string(REPLACE "if (firstKey == 0 || firstKey != secondKey)"
+               "if (firstKey != secondKey)" broken "${original}")
+reject("${broken}" "proof-required.*RelativeGuard")
+string(REPLACE "[left,leftWidth,right,rightWidth] return right - left >= leftWidth"
+               "[left,leftWidth,right,rightWidth] return right - left > leftWidth" broken "${original}")
+reject("${broken}" "proof-required.*KnownAlias")
+string(REPLACE "[right,left,leftWidth,rightWidth] return right - left >= leftWidth || left - right >= rightWidth"
+               "[right,left,leftWidth,rightWidth] return right - left >= rightWidth || left - right >= leftWidth" broken "${original}")
+reject("${broken}" "proof-required.*RelativeGuard")
+string(REPLACE "siteCell[0] = entry;"
+               "siteCell[0] = entry / 2;" broken "${original}")
+reject("${broken}" "update-value siteCell")
+string(REPLACE "[mask,pairCell] pairCell[0] = mask;"
+               "[mask,pairCell] pairCell[0] = mask / 2;" broken "${original}")
+reject("${broken}" "update-value pairCell")
+string(REPLACE "lastCell[0] = entry > lastCell[0] ? entry : lastCell[0];"
+               "lastCell[0] = entry;" broken "${original}")
+reject("${broken}" "update-value lastCell")
 # Changing both the spec and implementation yields another valid program,
 # but not the reviewed one. A cache hit may never override this check.
 string(REPLACE " 2000000" " 1999999" changed "${original}")

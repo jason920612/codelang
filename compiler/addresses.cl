@@ -73,6 +73,26 @@ fn appendGuard implements AppendGuard {
     return [saved,needed] = saved * 2 + needed;
 }
 
+// The emitter reads the mask by expression. The incremental key scans
+// statements through the last guarded site. Publish both views together
+// and never shorten the scan if declarations are visited out of order.
+intent PublishGuards(siteCell[1]: 0..8191, pairCell[1]: 0..268435455,
+                     lastCell[1]: 0..8191, site: 1..8191, mask: 0..268435455) -> 0..8191 {
+    uses [];
+    requires siteCell[0] == 0 && pairCell[0] == 0;
+    updates siteCell[0] = mask == 0 ? 0 : site;
+    updates pairCell[0] = mask;
+    updates lastCell[0] = mask != 0 && site > lastCell[0] ? site : lastCell[0];
+    ensures result == (mask == 0 ? 0 : site);
+}
+proc publishGuards implements PublishGuards {
+    [mask,site] var entry: 0..8191 = mask > 0 ? site : 0;
+    [entry,siteCell] siteCell[0] = entry;
+    [mask,pairCell] pairCell[0] = mask;
+    [lastCell,entry] lastCell[0] = entry > lastCell[0] ? entry : lastCell[0];
+    [entry] return entry;
+}
+
 // -1 rejects visible overlap, 0 needs no guard, 1 requires a runtime check.
 intent LoanGuard(firstOwner: 1..512, secondOwner: 1..512, writes: 0..16,
         capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
@@ -82,12 +102,17 @@ intent LoanGuard(firstOwner: 1..512, secondOwner: 1..512, writes: 0..16,
         leftWidth == 0 || rightWidth == 0 ||
         left >= 0 && right >= 0 && left + leftWidth <= capacityLimit &&
         right + rightWidth <= capacityLimit &&
-        left + leftWidth > right && right + rightWidth > left ? -1 : 1);
+        left + leftWidth > right && right + rightWidth > left ? -1 :
+        left >= 0 && right >= 0 && left + leftWidth <= capacityLimit &&
+        right + rightWidth <= capacityLimit ? 0 : 1);
 }
 proc loanGuard implements LoanGuard {
     [firstOwner,secondOwner,writes] if (firstOwner != secondOwner || writes == 0) { [] return 0; }
-    [knownAlias,capacityLimit,leftWidth,rightWidth,left,right] return
-        knownAlias(capacityLimit,leftWidth,rightWidth,left,right) == 1 ? -1 : 1;
+    [knownAlias,capacityLimit,leftWidth,rightWidth,left,right] if (
+        knownAlias(capacityLimit,leftWidth,rightWidth,left,right) == 1) { [] return -1; }
+    [left,right] if (left < 0 || right < 0) { [] return 1; }
+    [left,right,leftWidth,rightWidth,capacityLimit] return
+        left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth ? 0 : 1;
 }
 
 // Only literal offsets that could name a cell in some raw buffer
@@ -118,6 +143,53 @@ proc knownAlias implements KnownAlias {
     [left,leftWidth,right,rightWidth,capacityLimit] if (
         left + leftWidth > capacityLimit || right + rightWidth > capacityLimit) { [] return 0; }
     [left,leftWidth,right,rightWidth] return right - left >= leftWidth || left - right >= rightWidth ? 0 : 1;
+}
+
+// A nonzero origin identifies an immutable scalar value for the duration
+// of argument evaluation. Recover only id, id +/- k and k + id. The
+// caller supplies -1 for nonliteral or unsupported constant operands.
+intent LoanShift(originCell[1]: 0..65535, direct: 0..65535, signOp: -1..1,
+                 firstKey: 0..65535, secondKey: 0..65535,
+                 left: -1..1048575, right: -1..1048575) -> -1048575..1048575 {
+    uses [];
+    updates originCell[0] = direct != 0 ? direct :
+        signOp != 0 && firstKey != 0 && right >= 0 ? firstKey :
+        signOp == 1 && secondKey != 0 && left >= 0 ? secondKey : 0;
+    ensures result == (direct != 0 ? 0 :
+        signOp != 0 && firstKey != 0 && right >= 0 ? (signOp == 1 ? right : -right) :
+        signOp == 1 && secondKey != 0 && left >= 0 ? left : 0);
+}
+proc loanShift implements LoanShift {
+    [direct] var key: 0..65535 = direct;
+    [] var amount: -1048575..1048575 = 0;
+    [direct,signOp] if (direct == 0 && signOp != 0) {
+        [firstKey,right] if (firstKey > 0 && right != -1) {
+            [firstKey] key = firstKey;
+            [signOp,right] amount = signOp < 0 ? -right : right;
+        } else {
+            [signOp,secondKey,left] if (signOp > 0 && secondKey > 0 && left != -1) {
+                [secondKey] key = secondKey;
+                [left] amount = left;
+            }
+        }
+    }
+    [originCell,key] originCell[0] = key;
+    [amount] return amount;
+}
+
+// Both evaluated offsets still pass through cl_index. When the two
+// local bases are identical, only the displacement difference matters.
+// An unknown origin or a possible overlap must keep the dynamic guard.
+intent RelativeGuard(firstKey: 0..65535, secondKey: 0..65535,
+                     left: -1048575..1048575, right: -1048575..1048575,
+                     leftWidth: 1..1024, rightWidth: 1..1024) -> 0..1 {
+    uses [];
+    ensures result == (firstKey != 0 && firstKey == secondKey &&
+        (left + leftWidth <= right || right + rightWidth <= left) ? 0 : 1);
+}
+proc relativeGuard implements RelativeGuard {
+    [firstKey,secondKey] if (firstKey == 0 || firstKey != secondKey) { [] return 1; }
+    [right,left,leftWidth,rightWidth] return right - left >= leftWidth || left - right >= rightWidth ? 0 : 1;
 }
 
 // Declaration IDs 8192..8199 belong to the unused signature zero.

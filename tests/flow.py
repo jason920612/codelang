@@ -3441,28 +3441,57 @@ unverified proc main() uses [slots,values,number,arg,change,observe,num] {
         invoke(clc, "check", src, error=error)
 
 
-    # Exercise the complete 28-bit guard mask. Adjacent cells are valid,
-    # but a collision in the final pair must be stopped before the call.
+    # A guard mask still contains all 28 positions. A zero can represent
+    # a compile-time separation, including a gap between two local shifts.
     params = ",".join(f"a{i}[1]: 0..7" for i in range(8))
     clauses = " ".join(f"updates a{i}[0] = {i};" for i in range(8))
     stores = " ".join(f"[a{i}] a{i}[0] = {i};" for i in range(8))
-    args = ",".join([*(f"cells[{i},1]" for i in range(7)), "cells[number(arg(1)),1]"])
-    src.write_text(f"""intent Fill({params}) -> 0..0 {{ uses []; {clauses} ensures result == 0; }}
+
+    def fill(offsets, expected, error=None):
+        variables = sorted(set(re.findall(r"\bv\d\b", ",".join(offsets))))
+        declarations = "\n".join(f"    [] var {name} = {int(name[1])};" for name in variables)
+        deps = ",".join(["cells", "fill", "input", *variables])
+        args = ",".join(f"cells[{value},1]" for value in offsets)
+        src.write_text(f"""intent Fill({params}) -> 0..0 {{ uses []; {clauses} ensures result == 0; }}
 proc fill implements Fill {{ {stores} [] return 0; }}
 buffer cells[8];
 unverified proc main() uses [cells,fill,number,arg,num] {{
-    [cells,fill,number,arg] var r = fill({args});
+    [number,arg] var input = number(arg(1));
+{declarations}
+    [{deps}] var r = fill({args});
     [num,cells] num(cells[7]); [r] return r;
 }}""")
-    code = invoke(clc, "emit-c", src, "main")
-    assert code.count(b'cl_stop("update-alias")') == 28
-    (work / "guards.c").write_bytes(code)
-    if msvc in ("1", "TRUE", "ON"):
-        invoke(cc, "/nologo", "/std:c11", "/I" + include, "guards.c", "/Feguards.exe")
-    else:
-        invoke(cc, "-std=c11", "-O2", "-I", include, "guards.c", "-o", "guards.exe")
-    assert invoke(work / "guards.exe", "7") == b"7"
-    invoke(work / "guards.exe", "6", error="update-alias")
+        code = invoke(clc, "emit-c", src, "main", error=error)
+        if not error:
+            assert code.count(b'cl_stop("update-alias")') == expected
+            assert code.count(b"sizeof(b_cells)/sizeof(b_cells[0])-1+1") == 8
+        return code
+
+    def compile_fill(code):
+        (work / "guards.c").write_bytes(code)
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", "/I" + include, "guards.c", "/Feguards.exe")
+        else:
+            invoke(cc, "-std=c11", "-O2", "-I", include, "guards.c", "-o", "guards.exe")
+
+    dynamic = [f"v{i}" for i in range(7)] + ["input"]
+    fixed = [str(i) for i in range(7)] + ["input"]
+    for offsets, pairs in ((dynamic, 28), (fixed, 7)):
+        compile_fill(fill(offsets, pairs))
+        assert invoke(work / "guards.exe", "7") == b"7"
+        for conflict in ("0", "3", "6"):
+            invoke(work / "guards.exe", conflict, error="update-alias")
+        invoke(work / "guards.exe", "8", error="buffer bounds")
+    common = ["input-2", "input-1", "input", "1+input", "input+2", "input+3", "4+input", "input+5"]
+    compile_fill(fill(common, 0))
+    assert invoke(work / "guards.exe", "2") == b"7"
+    for bad in ("1", "3"):
+        invoke(work / "guards.exe", bad, error="buffer bounds")
+    fill([*common[:-1], "input+4"], 1)
+    fill([*common[:-1], "5-input"], 7)
+    fill([*common[:-1], "input+1048576"], 7)
+    fill([*common[:-1], "cells[0]"], 7)
+    fill([*fixed[:5], "6", "6", "input"], None, error="update-alias")
 
 
 def check_literal_order():

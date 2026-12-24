@@ -409,9 +409,20 @@ unverified proc main() uses [store,a,b,c] {
         out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
         assert not out and expected in log and cache.read_bytes() == before, log
     assert "cache=unchanged" in emit(slices, [], [], "main")
-    # Even a statically disjoint pair gets a runtime guard. Reversing
-    # the writable side preserves the guard, moving it away removes it.
-    shared = slices.replace(",c,b[0,2]", ",b[2,2],b[0,2]")
+    # Constant or equal-base adjacent windows need only range checks.
+    fixed = slices.replace(",c,b[0,2]", ",b[2,2],b[0,2]")
+    relative = fixed.replace("b[2,2],b[0,2]", "b[i+1,2],b[i-1,2]")
+    for case in (fixed, relative):
+        emit(case, [], ["main"], "main")
+        assert b'cl_stop("update-alias")' not in execute(CLC, "emit-c", source, "main")[0]
+        assert "cache=unchanged" in emit(case, [], [], "main")
+    # Removing a write for a statically separated pair can reuse the caller.
+    static_read = relative.replace("right[1]", "other[1]").replace("[right,x]", "[other,x]")
+    emit(static_read, ["store"], ["store"], "main")
+    emit(relative, ["store"], ["store"], "main")
+    # A dynamic pair keeps its guard when the writable side flips. Moving
+    # the write to a separate buffer must remove it and invalidate the caller.
+    shared = fixed.replace("b[2,2]", "b[i+1,2]")
     emit(shared, [], ["main"], "main")
     assert b'((t[1]+2<=t[2]||t[2]+2<=t[1])?0:cl_stop("update-alias")),' in execute(
         CLC, "emit-c", source, "main")[0]
@@ -616,6 +627,14 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_graph_expression, "incorrect integer output mode or value"),
         ("showContract", "showNumber(upper[p], 1)", "showNumber(upper[p], 0)",
          check_graph_expression, "incorrect integer output mode or value"),
+        ("bindBuffers", "loanTerms[(8 + j)] = shift;", "loanTerms[(7 + j)] = shift;",
+         check_literal_layout, "incorrect slice arguments"),
+        ("planGuards", "loanTerms[(8 + j)], leftWidth, rightWidth", "loanTerms[(8 + i)], leftWidth, rightWidth",
+         check_literal_layout, "incorrect slice guards"),
+        ("planGuards", "guardPairs[site, 1]", "guardPairs[e, 1]",
+         check_literal_layout, "incorrect slice guards"),
+        ("bodyKey", "(i <= lastGuard[f])", "(i < lastGuard[f])",
+         check_literal_layout, "incorrect slice guard key"),
         ("bind", "operatorType(family, j, bits)", "operatorType(family, bits, j)",
          check_edge_index, "incorrect operator typing"),
         ("bindName", "referenceMark(ctx, (g != 0), slot[e])", "referenceMark(ctx, (g == 0), slot[e])",

@@ -367,6 +367,8 @@ def check_expression_storage(procedures, buffers):
     from prove_runtime import require
     layout = dict.fromkeys(("op", "val", "loc", "height", "count"), 65536)
     layout.update(eTop=1, child=65536 * 8, pendingArgs=64 * 8)
+    guards = dict(loanTerms=16, guardPairs=8192, lastGuard=1025, writeSite=65536)
+    require(all(buffers.get(k) == n for k, n in guards.items()), "incorrect guard table capacity")
     require(all(buffers.get(k) == n for k, n in layout.items()), "incorrect expression table capacity")
     owners = {p["proc"]: p for p in procedures}
     require(set(EXPRESSION_PROCEDURES) <= owners.keys(), "missing expression procedure")
@@ -1705,6 +1707,7 @@ def check_cursor_contracts(functions):
     from prove_runtime import require
 
     check_binding_rules(functions)
+    check_loan_rules(functions)
     check_lex_rules(functions)
     specs = {f["fn"]: f for f in functions if f["fn"] in TOKEN_FUNCTIONS}
     require(set(specs) == set(TOKEN_FUNCTIONS), "missing token cursor contracts")
@@ -1943,7 +1946,185 @@ def check_coefficient(procedures):
         ["set", "pos", ["+", "pos", 1]]], "incorrect signed coefficient scan")
 
 
-LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr", "emitGuards")
+LOAN_FUNCTIONS = ("loanShift", "relativeGuard", "publishGuards", "literalOffset",
+                  "knownAlias", "loanGuard", "appendGuard", "viewStarts")
+
+
+def check_loan_rules(functions):
+    """Only bounded literals or a cancelling scalar base may discharge a guard."""
+    from functools import reduce
+    from prove_runtime import require
+    rule = contract_rule(functions, LOAN_FUNCTIONS, "slice guard")
+    bit, ident, site = [0, 1], [0, 65535], [0, 8191]
+    mask, width, capacity = [0, (1 << 28) - 1], [0, 1024], [1, 1 << 20]
+    bounded, delta = [-1, (1 << 20) - 1], [1 - (1 << 20), (1 << 20) - 1]
+
+    def both(*parts):
+        return reduce(lambda a, b: ["&&", a, b], parts)
+
+    def nonzero(name):
+        return ["!=", name, 0]
+
+    def choose(predicate, yes, no):
+        return ["?:", predicate, yes, no]
+
+    left_key, right_key = ["firstKey", ident], ["secondKey", ident]
+    direct = nonzero("direct")
+    first = both(nonzero("signOp"), nonzero("firstKey"), [">=", "right", 0])
+    second = both(["==", "signOp", 1], nonzero("secondKey"), [">=", "left", 0])
+    displacement = choose(["==", "signOp", 1], "right", ["-", "right"])
+    origins = choose(direct, "direct", choose(first, "firstKey", choose(second, "secondKey", 0)))
+    rule("loanShift", [["originCell", ident, [1]], ["direct", ident], ["signOp", [-1, 1]], left_key,
+                       right_key, ["left", bounded], ["right", bounded]], delta,
+         choose(direct, 0, choose(first, displacement, choose(second, "left", 0))),
+         writes=["originCell", 0, origins])
+    a, b = ["+", "left", "leftWidth"], ["+", "right", "rightWidth"]
+    gap = ["||", ["<=", a, "right"], ["<=", b, "left"]]
+    rule("relativeGuard", [left_key, right_key, ["left", delta], ["right", delta],
+         ["leftWidth", [1, 1024]], ["rightWidth", [1, 1024]]], bit,
+         choose(both(nonzero("firstKey"), ["==", "firstKey", "secondKey"], gap), 0, 1))
+    last = at("lastCell")
+    installed = choose(["==", "mask", 0], 0, "site")
+    rule("publishGuards", [["siteCell", site, [1]], ["pairCell", mask, [1]], ["lastCell", site, [1]],
+         ["site", [1, 8191]], ["mask", mask]], site, installed,
+         both(["==", at("siteCell"), 0], ["==", at("pairCell"), 0]),
+         [["siteCell", 0, installed], ["pairCell", 0, "mask"],
+          ["lastCell", 0, choose(both(nonzero("mask"), [">", "site", last]), "site", last)]])
+    rule("literalOffset", [["literal", bit], ["offset", [str(-(1 << 63)), str((1 << 63) - 1)]]], bounded,
+         choose(both(["==", "literal", 1], [">=", "offset", 0], ["<", "offset", 1 << 20]), "offset", -1),
+         width="i64")
+    inputs = [["capacityLimit", capacity], ["leftWidth", width], ["rightWidth", width],
+              ["left", bounded], ["right", bounded]]
+    whole = ["||", ["==", "leftWidth", 0], ["==", "rightWidth", 0]]
+    valid = [[">=", "left", 0], [">=", "right", 0]]
+    overlap = [[">", a, "right"], [">", b, "left"]]
+    limits = [["<=", side, ["-", "capacityLimit", side + "Width"]] for side in ("left", "right")]
+    rule("knownAlias", inputs, bit, choose(whole, 1, choose(both(*valid, *limits, *overlap), 1, 0)))
+    inside = both(*valid, ["<=", a, "capacityLimit"], ["<=", b, "capacityLimit"])
+    conflict = ["||", whole, both(inside, *overlap)]
+    unrelated = ["||", ["!=", "firstOwner", "secondOwner"], ["==", "writes", 0]]
+    rule("loanGuard", [["firstOwner", [1, 512]], ["secondOwner", [1, 512]], ["writes", [0, 16]], *inputs],
+         [-1, 1], choose(unrelated, 0, choose(conflict, -1, choose(inside, 0, 1))), uses=["KnownAlias"])
+    ok = both(["==", "window", "expected"], ["<=", "window", "physical"])
+    rule("viewStarts", [["physical", capacity], ["window", width], ["expected", [1, 1024]]], [0, 1 << 20],
+         choose(["==", "window", 0], choose(["==", "physical", "expected"], 1, 0),
+                choose(ok, ["+", ["-", "physical", "window"], 1], 0)), uses=["SliceLimit"])
+    packed = next(f for f in functions if f["fn"] == "appendGuard")
+    require(packed["inputs"] == [["saved", [0, (1 << 27) - 1]], ["needed", bit]] and packed["output"] == mask
+            and not packed.get("requires") and not packed.get("unverified") and not packed.get("uses")
+            and packed.get("ensures") == both(["==", "result", ["+", ["*", "saved", 2], "needed"]],
+                ["==", ["/", "result", 2], "saved"], ["==", ["%", "result", 2], "needed"]),
+            "appendGuard: incorrect guard mask")
+
+
+def check_guard_plan(bodies):
+    """Link each pair and each eliminated check to the exact original argument."""
+    from prove_runtime import require
+
+    def guard(test, *body):
+        return ["if", test, list(body), []]
+
+    def kind(node, op):
+        return ["==", at("op", node), ["text", op]]
+
+    def literal(node):
+        return call("literalOffset", kind(node, "num"), at("val", node))
+
+    def local(node):
+        return ["?:", kind(node, "id"), at("val", node), 0]
+
+    def issue(node, code, name):
+        return ["do", call("issue", at("loc", node), ["text", code], name)]
+
+    def child(node, pos=None):
+        base = ["*", node, 8]
+        return at("child", base if pos is None else ["+", base, pos])
+
+    def extent(p):
+        return at("extent", ["+", 8192, p])
+
+    def param(pos):
+        return ["+", ["*", "s", 8], pos]
+
+    def step(i, change):
+        return ["set", i, [change, i, 1]]
+
+    count = at("count", "e")
+    write = at("writeCount", "s")
+    root = at("writeRoot")
+    left, right = at("target", "a"), at("target", "b")
+    sign = ["?:", kind("start", "+"), 1, ["?:", kind("start", "-"), -1, 0]]
+    shift = call("loanShift", cell("loanTerms", "j"), local("start"), sign, local("lhsId"), local("rhsId"),
+                 literal("lhsId"), literal("rhsId"))
+    offset = guard(["&&", "sliced", write], ["var", "start", child("a")],
+                   ["var", "lhsId", child("start")], ["var", "rhsId", child("start", 1)],
+                   ["var", "shift", shift], ["set", at("loanTerms", ["+", 8, "j"]), "shift"])
+    pos = at("loc", "a")
+    mode = at("edgeMode", "idx")
+    bind = [
+        ["var", "a", child("e", "j")], ["var", "name", at("val", "a")], ["var", "sliced", kind("a", "slice")],
+        ["var", "b", ["?:", ["||", kind("a", "id"), "sliced"], at("bufIndex", "name"), 0]],
+        guard(["!", "b"], issue("a", "array-boundary", at("val", "e"))),
+        ["var", "window", ["?:", "sliced", at("val", child("a", 1)), 0]],
+        guard(["!", call("viewStarts", at("size", "b"), "window", "width")], issue("a", "array-length", "name")),
+        offset, ["do", call("requireEdge", "d", "name", pos, 1, 0)],
+        ["var", "idx", call("requireEdge", at("uses", "f"), "name", pos, 1, 1)],
+        ["set", left, "b"], ["set", mode, call("mergeUse", mode, ["?:", at("updateCount", "p"), 3, 1])]]
+    invalid = ["||", ["!", root], ["!=", at("rhs", root), "e"]]
+    require(bodies["bindBuffers"] == [
+        ["var", "j", 0], guard(["&&", write, invalid], issue("e", "update-context", at("val", "e"))),
+        ["while", ["<", "j", count], [["var", "p", param("j")], ["var", "width", extent("p")],
+                                      guard("width", *bind), step("j", "+")]],
+        guard(write, ["do", call("planGuards", "e", "f", "s")]), ["return", 0]],
+        "bindBuffers: incorrect slice arguments")
+    terms = [at("loanTerms", i) for i in ("i", "j", ["+", 8, "i"], ["+", 8, "j"])]
+    pair = guard(["&&", extent("p"), extent("q")],
+        ["var", "leftWidth", ["?:", kind("a", "slice"), extent("p"), 0]],
+        ["var", "rightWidth", ["?:", kind("b", "slice"), extent("q"), 0]],
+        ["var", "x", child("a")], ["var", "y", child("b")],
+        ["var", "left", literal("x")], ["var", "right", literal("y")],
+        ["set", "guard", call("loanGuard", left, right, ["+", at("updateCount", "p"), at("updateCount", "q")],
+                              at("size", left), "leftWidth", "rightWidth", "left", "right")],
+        guard(["==", "guard", 1], ["set", "guard", call("relativeGuard", *terms, "leftWidth", "rightWidth")]),
+        guard(["<", "guard", 0], issue("e", "update-alias", at("val", "e"))))
+    require(bodies["planGuards"] == [
+        ["var", "mask", 0], ["var", "j", ["-", count, 1]], ["while", [">", "j", 0], [
+            ["var", "q", param("j")], ["var", "b", child("e", "j")], ["var", "i", "j"],
+            ["while", "i", [step("i", "-"), ["var", "p", param("i")], ["var", "a", child("e", "i")],
+                            ["var", "guard", 0], pair, ["set", "mask", call("appendGuard", "mask", "guard")]]],
+            step("j", "-")]], ["var", "site", root],
+        ["return", call("publishGuards", cell("writeSite", "e"), cell("guardPairs", "site"),
+                        cell("lastGuard", "f"), "site", "mask")]], "planGuards: incorrect slice guards")
+
+    def put(s):
+        return ["do", call("put", ["text", s])]
+
+    require(bodies["emitBefore"] == [
+        ["do", call("tmp", "left")], put("+"), ["do", call("num", at("val", child("a", 1)))],
+        put("<="), ["return", call("tmp", "right")]], "emitBefore: incorrect slice endpoint")
+    index = at("guardPairs", "i")
+    first = at("body", "f")
+    require(bodies["bodyKey"][-2][3][-2:] == [
+        ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
+            guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
+            step("i", "+")]]], "bodyKey: incorrect slice guard key")
+    callee = at("spec", "g")
+    dispatch = ["&&", ["&&", "g", ["<=", "g", at("pureCount")]], at("viewCells", callee)]
+    require(bodies["checkProcExpr"][4][2][-1][-1][-1][-1][-1] ==
+            guard(dispatch, ["do", call("bindBuffers", "e", "f", "d", callee)]),
+            "checkProcExpr: missing slice binding")
+    emit = bodies["procExpr"]
+    require(emit[1:3] == [["var", "x", child("e")], ["var", "y", child("e", 1)]] and
+            emit[7] == guard(["==", "k", ["text", "slice"]],
+                put("cl_index("), ["do", call("procExpr", "x", "t")],
+                ["do", call("cname", ["text", ",sizeof(b_"], at("val", "e"))],
+                ["do", call("cname", ["text", ")/sizeof(b_"], at("val", "e"))],
+                put("[0])-"), ["do", call("num", at("val", "y"))],
+                ["return", call("put", ["text", "+1)"])]), "procExpr: incorrect slice bounds")
+
+
+LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr", "emitGuards",
+                      "bindBuffers", "planGuards", "emitBefore", "bodyKey")
 
 
 def check_literal_layout(procedures):
@@ -1951,6 +2132,7 @@ def check_literal_layout(procedures):
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in LITERAL_PROCEDURES}
     require(bodies.keys() == set(LITERAL_PROCEDURES), "missing literal procedure")
+    check_guard_plan(bodies)
     kind = ["var", "k", at("op", "e")]
     text = ["==", "k", ["text", "text"]]
     value = at("val", "e")

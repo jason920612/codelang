@@ -419,6 +419,39 @@ class BufferAccess(c.NodeVisitor):
                 and arg.name[2:] in self.buffers, f"{arg.coord}: expected a declared global buffer")
         return arg.name[2:]
 
+    @staticmethod
+    def saved_origin(node, index, limit):
+        """Recognize the saved C offset independently from the graph-based analysis."""
+        def constant(expr):
+            if isinstance(expr, tuple) and expr[0] == "number" and expr[1].endswith("LL"):
+                return int(expr[1][:-2])
+            return None
+
+        def local(expr):
+            return isinstance(expr, str) and expr.startswith("v_")
+
+        expr = translation.tree(node)
+        value = constant(expr)
+        if value is not None and 0 <= value <= limit:
+            return 0, value
+        if local(expr):
+            return expr, 0
+        if isinstance(expr, tuple) and len(expr) == 4 and expr[0] == "sequence":
+            _, first, second, calc = expr
+            a, b = translation.temp(index), translation.temp(index + 1)
+            if (isinstance(first, tuple) and len(first) == 3 and first[:2] == ("=", a)
+                    and isinstance(second, tuple) and len(second) == 3 and second[:2] == ("=", b)):
+                x, y = first[2], second[2]
+                if calc == ("call", "cl_add", a, b) and local(y):
+                    x, y = y, x
+                value = constant(y)
+                if local(x) and value is not None and 0 <= value < 1048576:
+                    if calc == ("call", "cl_add", a, b):
+                        return x, value
+                    if calc == ("call", "cl_sub", a, b):
+                        return x, -value
+        return None, 0
+
     def check_alias_guards(self, call, slices, checks):
         # Recover the expected pairs from C pointers and saved offsets,
         # independently of the source graph's borrow list.
@@ -427,9 +460,10 @@ class BufferAccess(c.NodeVisitor):
             for other, left, length, first, writes in slices[:j]:
                 if name != other or not (writer or writes):
                     continue
-                if first is not None and start is not None:
-                    require(first + length <= start or start + width <= first,
-                            f"{call.coord}: overlapping writable slices")
+                if first[0] is not None and first[0] == start[0]:
+                    if first[1] + length <= start[1] or start[1] + width <= first[1]:
+                        continue
+                    require(first[0] != 0, f"{call.coord}: overlapping writable slices")
                 pairs.append(translation.alias_guard(left, length, right, width))
         require(len(checks) == len(pairs), f"{call.coord}: wrong number of alias guards")
         for check, expected in zip(checks, pairs):
@@ -472,11 +506,7 @@ class BufferAccess(c.NodeVisitor):
                             f"{assignment.coord}: missing slice range check")
                     translation.match(translation.args(guard)[1], translation.slice_limit("b_" + name, width))
                     offset = translation.args(guard)[0]
-                    start = None
-                    if isinstance(offset, c.Constant) and offset.value.endswith("LL"):
-                        position = int(offset.value[:-2])
-                        if 0 <= position <= self.buffers[name] - width:
-                            start = position
+                    start = self.saved_origin(offset, index, self.buffers[name] - width)
                     slices.append((name, translation.temp(index), width, start, param[0] in updates))
                     self.slices[arg] = name
                     self.guards.add(guard)
@@ -1133,14 +1163,14 @@ def check_segment_guards():
         return c_parser.CParser().parse("void test(void){(" + ",".join(parts) + ");}").ext[0].body
 
     def compare(body):
-        compare_block(body, statements, contracts, buffers, visible=["i"])
+        compare_block(body, statements, contracts, buffers, visible=["i", "j", "k"])
 
     def access(body):
         visitor = BufferAccess(contracts, buffers, {"next": 0})
         visitor.visit(body)
         return visitor
 
-    parts = [*saves, *guards, final]
+    parts = [*saves, *guards[3:], final]
     valid = parse(parts)
     compare(valid)
     effects = access(valid)
@@ -1150,12 +1180,42 @@ def check_segment_guards():
     bad_index = call.copy()
     bad_index[5] = ["slice", "data", 7, 3]
     bad_index[7] = ["slice", "data", 7, 1]
-    out = parts.copy()
+    out = [*saves, guards[0], guards[2], guards[4], final]
     out[2] = saves[2].replace("1LL", "7LL")
     out[4] = saves[4].replace("v_i", "7LL")
     checked = parse(out)
     compare_block(checked, [[["work", "data", "other", "next"], "do", bad_index]], contracts, buffers)
     access(checked)
+    for altered in ([*saves, *guards, final], [*saves, guards[3], final]):
+        rejects(lambda: compare(parse(altered)), "stale guard set after constant separation")
+        rejects(lambda: access(parse(altered)), "stale C guards after constant separation")
+
+    # For a common local base the displacement difference determines separation.
+    shifted = call.copy()
+    shifted[2] = ["slice", "data", "i", 1]
+    shifted[5] = ["slice", "data", ["+", "i", 1], 3]
+    shift_saves = saves.copy()
+    shift_saves[0] = saves[0].replace("0LL", "v_i")
+    shift_saves[2] = saves[2].replace("1LL", "(t[2]=v_i,t[3]=1LL,cl_add(t[2],t[3]))")
+    shift_parts = [*shift_saves, *guards[1:4], final]
+    shift_body = parse(shift_parts)
+    compare_block(shift_body, [[statements[0][0], "do", shifted]], contracts, buffers, visible=["i"])
+    access(shift_body)
+    for old, new in [("v_i", "v_j"), ("1LL", "0LL"), ("cl_add", "cl_mul"), ("cl_add(t[2]", "cl_add(t[1]")]:
+        changed = shift_parts.copy()
+        changed[2] = changed[2].replace(old, new)
+        rejects(lambda: access(parse(changed)), "unsound common local evidence")
+
+    # Restore five genuinely dynamic pairs for the ordering and corruption cases.
+    variable = call.copy()
+    variable[5] = ["slice", "data", "j", 3]
+    variable[6] = ["slice", "data", "k", 2]
+    statements = [[["work", "data", "other", "i", "j", "k", "next"], "do", variable]]
+    saves[2] = saves[2].replace("1LL", "v_j")
+    saves[3] = saves[3].replace("4LL", "v_k")
+    parts = [*saves, *guards, final]
+    compare(parse(parts))
+    access(parse(parts))
     for original, replacement in (
         (guards[0], []),
         (guards[0], [guards[0].replace("t[2]", "t[1]")]),
@@ -1165,7 +1225,7 @@ def check_segment_guards():
         (guards[2], [guards[2].replace("update-alias", "argument-range")]),
         (guards[3], [guards[3].replace("?0:", "?0LL:")]),
         (guards[4], [guards[4], '((t[3]+2<=t[4]||t[4]+1<=t[3])?0:cl_stop("update-alias"))']),
-        (saves[2], [saves[2].replace("1LL", "0LL")]),
+        (saves[2], [saves[2].replace("v_j", "0LL")]),
         (final, [final.replace("b_other", "b_data")]),
     ):
         pos = parts.index(original)
@@ -1978,7 +2038,11 @@ def check(source, graph, effects):
                             ("operatorClass", "uses"), ("operatorClass", "ensures"), ("prec", "ensures"),
                             ("operandShape", "inputs"), ("operandShape", "ensures"), ("operatorType", "ensures"),
                             ("operatorType", "uses"), ("referenceScope", "ensures"), ("retSlot", "ensures"),
-                            ("referenceMark", "ensures"), ("referenceView", "ensures")):
+                            ("referenceMark", "ensures"), ("referenceView", "ensures"),
+                            ("loanShift", "updates"), ("loanShift", "ensures"), ("loanGuard", "ensures"),
+                            ("relativeGuard", "ensures"), ("appendGuard", "ensures"), ("knownAlias", "inputs"),
+                            ("publishGuards", "updates"), ("publishGuards", "requires"), ("viewStarts", "uses"),
+                            ("literalOffset", "inputs")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
@@ -2179,6 +2243,15 @@ def check(source, graph, effects):
             ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
             ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("emitGuards", ["at", "target", "b"], ["at", "target", "a"]),
+            ("emitBefore", ["text", "<="], ["text", "<"]),
+            ("procExpr", ["text", "cl_index("], ["text", "("]),
+            ("bindBuffers", ["slice", "loanTerms", "j", 1], ["slice", "loanTerms", 0, 1]),
+            ("bindBuffers", ["?:", ["==", ["at", "op", "lhsId"], ["text", "id"]], ["at", "val", "lhsId"], 0],
+             ["at", "val", "rhsId"]),
+            ("planGuards", ["at", "loanTerms", ["+", 8, "j"]], ["at", "loanTerms", ["+", 8, "i"]]),
+            ("planGuards", ["==", "guard", 1], ["==", "guard", 0]),
+            ("planGuards", ["slice", "guardPairs", "site", 1], ["slice", "guardPairs", "e", 1]),
+            ("bodyKey", ["at", "lastGuard", "f"], ["at", "lastGuard", 0]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_literal_layout(changed), name + ": invalid literal or temporary storage")

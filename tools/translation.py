@@ -163,9 +163,21 @@ class Borrow(NamedTuple):
     def in_bounds_literal(self):
         return type(self.offset) is int and 0 <= self.offset <= self.capacity - self.extent
 
+    def local_shift(self):
+        """A stable local base and its displacement, without evaluating any call."""
+        if identifier(self.offset):
+            return self.offset, 0
+        if isinstance(self.offset, list) and len(self.offset) == 3:
+            op, a, b = self.offset
+            if op == "+" and identifier(b):
+                a, b = b, a
+            if op in ("+", "-") and identifier(a) and type(b) is int and 0 <= b < 1048576:
+                return a, b if op == "+" else -b
+        return None, 0
+
 
 def alias_pairs(views):
-    """Enumerate conflicting borrows by argument position, including adjacent windows."""
+    """Identify the pairs that still require a disjointness check."""
     pairs = []
     for j, right in views.items():
         for i, left in views.items():
@@ -173,11 +185,14 @@ def alias_pairs(views):
                 continue
             if left.offset is None or right.offset is None:
                 raise ValueError("aliased whole-array update argument")
-            if (left.in_bounds_literal() and right.in_bounds_literal() and left.offset < right.offset + right.extent
-                    and right.offset < left.offset + left.extent):
-                raise ValueError("overlapping slice update arguments")
-            # Dynamic disjointness is proved by the verified front end.
-            # Raw calls guard all pairs, even visibly disjoint literals.
+            if left.in_bounds_literal() and right.in_bounds_literal():
+                if left.offset < right.offset + right.extent and right.offset < left.offset + left.extent:
+                    raise ValueError("overlapping slice update arguments")
+                continue
+            x, a = left.local_shift()
+            y, b = right.local_shift()
+            if x and x == y and (a + left.extent <= b or b + right.extent <= a):
+                continue
             pairs.append((i, j))
     return pairs
 

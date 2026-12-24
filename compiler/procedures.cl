@@ -124,9 +124,12 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,rea
 // A stateful call occupies the root of one statement. Its 8 arguments
 // have at most 28 unordered pairs. Bit order is (0,1), (0,2), (1,2), ...
 // Both the C emitter and the cache key consume this same set of guards.
+// Eight origins and their signed displacements. Binding all arguments
+// precedes planning. No recursive expression walk can intervene.
+buffer loanTerms[16];
 buffer guardPairs[8192];
 buffer lastGuard[1025];
-unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op,literalOffset,loanGuard,appendGuard,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
+unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op,literalOffset,loanGuard,relativeGuard,loanTerms,appendGuard,publishGuards,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
     [] var mask = 0;
     // Pack in reverse, including a zero for every pair with a scalar.
     [count,e] var j = count[e]-1;
@@ -149,24 +152,24 @@ unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op
                 [loanGuard,target,a,b,updateCount,p,q,size,leftWidth,rightWidth,left,right]
                     guard = loanGuard(target[a],target[b],updateCount[p]+updateCount[q],
                                       size[target[a]],leftWidth,rightWidth,left,right);
+                [guard] if (guard==1) {
+                    [relativeGuard,loanTerms,i,j,leftWidth,rightWidth] guard = relativeGuard(
+                        loanTerms[i],loanTerms[j],loanTerms[8+i],loanTerms[8+j],leftWidth,rightWidth);
+                }
                 [guard] if (guard<0) { [issue,loc,e,val] issue(loc[e],"update-alias",val[e]); }
             }
             [appendGuard,mask,guard] mask = appendGuard(mask,guard);
         }
         [j] j = j-1;
     }
-    [mask] if (mask) {
-        [writeRoot] var site = writeRoot[0];
-        [writeSite,e,site] writeSite[e] = site;
-        [guardPairs,site,mask] guardPairs[site] = mask;
-        [lastGuard,f,site] lastGuard[f] = site;
-    }
-    [] return 0;
+    [writeRoot] var site = writeRoot[0];
+    [publishGuards,writeSite,e,guardPairs,site,lastGuard,f,mask] return publishGuards(
+        writeSite[e,1],guardPairs[site,1],lastGuard[f,1],site,mask);
 }
 
 // Keep the base buffer ID for effects and alias checks. Only the offset
 // may enter a numeric slot.
-unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards] {
+unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
     [] var j = 0;
     // The raw caller can skip a proof, but must keep a write visible.
     [writeCount,s,writeRoot,rhs,e] if (writeCount[s] && (!writeRoot[0] || rhs[writeRoot[0]]!=e)) {
@@ -183,6 +186,17 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
             [b] if (!b) { [issue,loc,a,val,e] issue(loc[a],"array-boundary",val[e]); }
             [sliced,val,child,a] var window = sliced ? val[child[a*8+1]] : 0;
             [viewStarts,size,b,window,width] if (!viewStarts(size[b],window,width)) { [issue,loc,a,name] issue(loc[a],"array-length",name); }
+            [sliced,writeCount,s] if (sliced && writeCount[s]) {
+                [child,a] var start = child[a*8];
+                [child,start] var lhsId = child[start*8];
+                [child,start] var rhsId = child[start*8+1];
+                [loanShift,loanTerms,j,op,start,val,lhsId,rhsId,literalOffset] var shift = loanShift(
+                    loanTerms[j,1],op[start]=="id" ? val[start] : 0,
+                    op[start]=="+" ? 1 : op[start]=="-" ? -1 : 0,
+                    op[lhsId]=="id" ? val[lhsId] : 0,op[rhsId]=="id" ? val[rhsId] : 0,
+                    literalOffset(op[lhsId]=="num",val[lhsId]),literalOffset(op[rhsId]=="num",val[rhsId]));
+                [loanTerms,j,shift] loanTerms[8+j] = shift;
+            }
             [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1,0);
             [requireEdge,uses,f,name,loc,a] var idx = requireEdge(uses[f],name,loc[a],1,1);
             [target,a,b] target[a] = b;
