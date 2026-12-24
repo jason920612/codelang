@@ -1,3 +1,68 @@
+// When only equality matters, -1 and +1 have the same truth value.
+// Digit 0 retains equality. Digit 1 covers BOTH nonzero signs and
+// may only publish a symmetric exclusion, never a directed edge.
+intent MergeSigns(predicate: 1..6 @Predicate, ordered: 0..1, entry: 0..1,
+                  first: -1..1, last: -1..1, varying: 0..1,
+                  used: 0..32) -> 0..1 {
+    uses [Relation];
+    ensures result == (ordered == 0 && entry == 0 && first == -1 && last == 1 &&
+        varying == 1 && used < 32 && (predicate == 2 || predicate == 5) ? 1 : 0);
+}
+proc mergeSigns implements MergeSigns {
+    [ordered,entry,varying,used] if (ordered == 1 || entry == 1 || varying == 0 || used == 32) { [] return 0; }
+    [first,last] if (first != -1 || last != 1) { [] return 0; }
+    [predicate] if (predicate != 2 && predicate != 5) { [] return 0; }
+    [relation,predicate] assert relation(predicate,-1) == relation(predicate,1) &&
+        relation(predicate,0) != relation(predicate,1);
+    [] return 1;
+}
+
+// Append two live symbolic rows at the same position. Earlier pairs
+// remain intact, even when the last available slot is filled.
+intent RecordDistinct(used[1]: 0..32, leftRows[32]: 0..32767,
+                      rightRows[32]: 0..32767, a: 33..32767, b: 33..32767) -> 1..32 {
+    uses [];
+    requires used[0] < 32;
+    updates leftRows[used[0]] = a;
+    updates rightRows[used[0]] = b;
+    updates used[0] = used[0] + 1;
+    ensures result == used[0] + 1;
+}
+proc recordDistinct implements RecordDistinct {
+    [leftRows,used,a] leftRows[used[0]] = a;
+    [rightRows,used,b] rightRows[used[0]] = b;
+    [used] used[0] = used[0] + 1;
+    [used] return used[0];
+}
+
+intent SamePair(a: 33..32767, b: 33..32767, x: 33..32767, y: 33..32767) -> 0..1 {
+    uses [];
+    ensures result == (a == x && b == y || a == y && b == x ? 1 : 0);
+}
+proc samePair implements SamePair {
+    [a,x,b,y] if (a == x && b == y) { [] return 1; }
+    [a,b,x,y] return b == x && a == y ? 1 : 0;
+}
+
+// A later equality can fix the peer of a saved exclusion. Only an
+// excluded endpoint may be dropped. An interior hole leaves the hull.
+intent ExcludePoint<i64>(bottom[1]: -9223372036854775808..9223372036854775807,
+                        ceiling[1]: -9223372036854775808..9223372036854775807,
+                        point: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    requires bottom[0] < ceiling[0];
+    updates bottom[0] = point == bottom[0] ? bottom[0] + 1 : bottom[0];
+    updates ceiling[0] = point == ceiling[0] ? ceiling[0] - 1 : ceiling[0];
+    ensures result == (point == bottom[0] || point == ceiling[0] ? 1 : 0);
+}
+proc excludePoint implements ExcludePoint {
+    [bottom] var a = bottom[0];
+    [ceiling] var b = ceiling[0];
+    [bottom,point,a] bottom[0] = point == a ? a + 1 : a;
+    [ceiling,point,b] ceiling[0] = point == b ? b - 1 : b;
+    [point,a,b] return point == a || point == b ? 1 : 0;
+}
+
 // The six nonconstant comparison predicates. 1, 2 and 4 select the
 // negative, zero and positive signs respectively. The token is decoded
 // from bytes, never from the changing numeric handle of an interned word.

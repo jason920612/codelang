@@ -301,13 +301,19 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 
 // Context -1 is ensures, 0 is requires, positive values index body nodes.
 // In a checked block, -(edge list + 1) identifies the current statement.
-unverified proc bind(e,f,ctx) uses [local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
+// A comparison may need its signed difference elsewhere in this body
+// or contract. Compute eligibility once during binding, before replay.
+buffer orderedUse[513];
+unverified proc bind(e,f,ctx) uses [orderedUse,local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
     [k] if (k=="num") {
         [wide,spec,f,v] if (!wide[spec[f]] && (v < -2147483648 || v>2147483647)) { [issue,at] issue(at,"range","i32"); }
         [] return 0;
+    }
+    [k] if (k!="id" && k!="at" && k!="==" && k!="!=" && k!="?:" && k!="!" && k!="&&" && k!="||") {
+        [orderedUse,f] orderedUse[f] = 1;
     }
     [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
     [ctx,k] if ((ctx < -1 && k=="id") || k=="at") { [bindReference,e,f,ctx] return bindReference(e,f,ctx,0); }

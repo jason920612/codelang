@@ -25,7 +25,7 @@ unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
     }
     [] return 0;
 }
-unverified proc bindReference(e,f,ctx,expected) uses [local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child] {
+unverified proc bindReference(e,f,ctx,expected) uses [orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -47,6 +47,7 @@ unverified proc bindReference(e,f,ctx,expected) uses [local,nameSlots,op,val,loc
         [indexUnit,d,expected] if (indexUnit[d]!=indexUnit[expected]) { [issue,at,name] issue(at,"index-unit",name); }
     } else {
         [k,extent,d] if ((k=="at")!=(extent[d]!=0)) { [issue,at,name] issue(at,"type",name); }
+        [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
         [k,bind,child,e,f,ctx] if (k=="at" && bind(child[e*8],f,ctx)) { [issue,at,name] issue(at,"type",name); }
     }
     [] return 0;
@@ -113,8 +114,8 @@ unverified proc shiftIndex(j,x,at) uses [viewStart,arithmeticTerm,add] {
     [viewStart,j] var start = viewStart[j];
     [start,arithmeticTerm,add,x,at] return start ? arithmeticTerm(add(start,x,1,at),"+",start,x) : x;
 }
-// On one symbolic path, unequal values from the same array version
-// establish that the indices differ. This is symmetric, not an ordering.
+// A pair excludes equality on this path. It can come directly from a
+// comparison or from unequal values in one version of the same array.
 buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
@@ -134,6 +135,8 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
 unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal,equalValue] {
+    // Literal indices need no scan of the exclusions saved by a lookup.
+    [lo,hi,a,b] if (lo[a]==hi[a] && lo[b]==hi[b]) { [lo,a,b] return lo[a]==lo[b]; }
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
     [side] if (side>=-1 && side<=1) { [side] return side==0; }
@@ -188,7 +191,7 @@ unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,re
 }
 // Read identities retain a direct link to the version at the original
 // read. A copy remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e) uses [resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+unverified proc compareReads(a,b,k,at,e) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
     [resolveRead,a,at] a = resolveRead(a,at);
     [resolveRead,b,at] b = resolveRead(b,at);
     [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
@@ -196,8 +199,11 @@ unverified proc compareReads(a,b,k,at,e) uses [resetForm,formRow,choiceSite,acti
     [readCount,identity,a,b] var possible = readCount[0]>=2 && identity[a]!=identity[b];
     [possible,readSlot,formA,identity,readCount,a] var x = possible ? readSlot(formA[identity[a]],readCount[0]) : -1;
     [x,readSlot,formA,identity,readCount,b] var y = x>=0 ? readSlot(formA[identity[b]],readCount[0]) : -1;
-    [x,y,sameSnapshot,readOwner,readHead] var shared = y>=0 && sameSnapshot(readOwner[x],readHead[x],readOwner[y],readHead[y]);
-    [shared,matchCell,readIndex,x,y,at] if (shared && matchCell(readIndex[x],readIndex[y],at)==1) { [relation,predicate] return relation(predicate,0); }
+    // Only unknown aliasing can yield new information about the indices.
+    [x,y,sameSnapshot,readOwner,readHead,matchCell,readIndex,at] var alignment =
+        y>=0 && sameSnapshot(readOwner[x],readHead[x],readOwner[y],readHead[y]) ?
+        matchCell(readIndex[x],readIndex[y],at) : 0;
+    [alignment] if (alignment==1) { [relation,predicate] return relation(predicate,0); }
     // Split retained alternatives only for unresolved equality questions.
     // Satisfying the contract requires one of the alternatives.
     // A single equality edge records the choice for the entire path.
@@ -228,10 +234,9 @@ unverified proc compareReads(a,b,k,at,e) uses [resetForm,formRow,choiceSite,acti
     }
     [compareValues,a,b,predicate,at,e] var answer = compareValues(a,b,predicate,at,e);
     [disjointCount] var j = disjointCount[0];
-    [shared,j,answer,relation,predicate] if (shared && j<32 && answer!=relation(predicate,0)) {
-        [disjointLeft,j,readIndex,x] disjointLeft[j] = readIndex[x];
-        [disjointRight,j,readIndex,y] disjointRight[j] = readIndex[y];
-        [disjointCount,j] disjointCount[0] = j+1;
+    [alignment,j,answer,relation,predicate] if (alignment<0 && j<32 && answer!=relation(predicate,0)) {
+        [recordDistinct,disjointCount,disjointLeft,disjointRight,readIndex,x,y] recordDistinct(
+            disjointCount,disjointLeft,disjointRight,readIndex[x],readIndex[y]);
     }
     [answer] return answer;
 }

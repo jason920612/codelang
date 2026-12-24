@@ -1456,6 +1456,32 @@ def verify_large_output(work):
     assert cache.read_bytes() == before and set(work.iterdir()) == {src, cache, lock}
 
 
+def verify_equality_paths(work):
+    src, cache = work / "select.cl", work / "select.clcache"
+    code = (ROOT / "examples/lookup.cl").read_text(encoding="utf-8")
+    cold = [CLC, "check", src, "--strict"]
+    warm = [*cold, "--incremental", cache]
+    src.write_text(code)
+    expected = execute(*cold)[0]
+    assert b"(13 symbolic paths)" in expected
+    assert execute(*warm)[0] == expected
+    before = cache.read_bytes()
+    out, log = execute(*warm)
+    assert out == expected and "verified=0 proof_hits=1" in log and cache.read_bytes() == before
+    # The last success and the all-different exit must both be checked
+    # again after a body edit, even when the interface is identical.
+    for old, new in (("return 11;", "return 10;"), ("return -1;", "return 11;")):
+        src.write_text(code.replace(old, new))
+        for command in (warm, cold):
+            out, log = execute(*command, ok=False)
+            assert not out and "proof-required Lookup" in log and cache.read_bytes() == before, log
+    src.write_text(code.replace("key == names[11]) {", "!(names[11] != key)) {"))
+    out, log = execute(*warm)
+    assert out == expected == execute(*cold)[0] and "verified=1 proof_hits=0" in log, log
+    assert "verified=0 proof_hits=1" in execute(*warm)[1]
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_step_budget(work):
     src, cache = work / "steps.cl", work / "steps.clcache"
     args = [CLC, "check", src, "--strict"]
@@ -1719,7 +1745,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
+              verify_entry_witness, verify_path_replay, verify_equality_paths, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

@@ -102,7 +102,7 @@ unverified proc knownOrder(a,b,equalityOnly) uses [mergeOrder,orderBound,followR
     }
     [inclusive] return inclusive;
 }
-unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,identity,applyOrder,lo,hi] {
+unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,applyOrder,lo,hi] {
     [] var j = 1;
     [j,orderCount] while (j<=orderCount[0]) {
         [orderLeft,j] var x = orderLeft[j];
@@ -112,6 +112,26 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
         [x,identity,v] if (x && identity[v]==identity[x]) {
             [applyOrder,lo,v,hi,y,side] applyOrder(lo[v,1],hi[v,1],lo[y],hi[y],side);
         }
+        // Do not reenter the symbolic evaluator from interval refinement.
+        // Match only the original identities of a saved unequal pair.
+        [x,side,disjointCount,lo,v,hi,y] if (x && !side && disjointCount[0] && lo[v]<hi[v] &&
+            (lo[x]==hi[x] || lo[y]==hi[y])) {
+            [lo,x,hi,y] var fixed = lo[x]==hi[x] ? x : y;
+            [fixed,x,y] var peer = fixed==x ? y : x;
+            [lo,fixed,v,hi] if (lo[fixed]==lo[v] || lo[fixed]==hi[v]) {
+                [disjointCount] var pos = disjointCount[0];
+                [chargeSteps,steps,pos] var charged = chargeSteps(steps,pos);
+                [charged] if (!charged) { [error] error("proof-budget"); }
+                [pos] while (pos) {
+                    [pos] pos = pos-1;
+                    [samePair,identity,v,peer,disjointLeft,pos,disjointRight] if (samePair(
+                        identity[v],identity[peer],identity[disjointLeft[pos]],identity[disjointRight[pos]])) {
+                        [excludePoint,lo,v,hi,fixed] excludePoint(lo[v,1],hi[v,1],lo[fixed]);
+                        [] pos = 0;
+                    }
+                }
+            }
+        }
         [j] j = j+1;
     }
     [v] return v;
@@ -119,7 +139,7 @@ unverified proc refineOrder(v) uses [orderCount,orderLeft,orderRight,orderDir,id
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e) uses [offsetEvidence,guardDirection,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e) uses [mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,guardDirection,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,strictlyLess,chargeSteps,steps,error,constVal,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -230,8 +250,19 @@ unverified proc compareValues(a,b,k,at,e) uses [offsetEvidence,guardDirection,en
     [inclusive] if (inclusive==2) { [] last = 0; }
     [facts] var j = facts[0]+1;
     [j] if (j>32) { [issue,at] issue(at,"budget","conditions"); }
-    [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,first,last,diff] recordChoice(
-        facts,choiceInfo[j*3,3],choiceKind[j,1],direction[j,1],choiceSite(activeCall[0],e),first,last,!diff);
+    // A two-way choice has its own replay kind. Its nonzero arm
+    // includes both orders, so it cannot constrain an affine difference.
+    [mergeSigns,k,orderedUse,currentFn,collecting,first,last,lo,a,hi,b,disjointCount] var merged =
+        mergeSigns(k,orderedUse[currentFn[0]],collecting[0],first,last,lo[a]<hi[a] && lo[b]<hi[b],disjointCount[0]);
+    [merged] if (merged) { [] first = 0; [] diff = 0; }
+    [recordChoice,facts,choiceInfo,j,choiceKind,direction,choiceSite,activeCall,e,first,last,merged,diff] recordChoice(
+        facts,choiceInfo[j*3,3],choiceKind[j,1],direction[j,1],choiceSite(activeCall[0],e),first,last,merged ? 3 : !diff);
+    [merged,direction,j] if (merged && direction[j]) {
+        [recordDistinct,disjointCount,disjointLeft,disjointRight,originalLeft,originalRight] recordDistinct(
+            disjointCount,disjointLeft,disjointRight,originalLeft,originalRight);
+        [corner] corner[0] = 0;
+        [relation,k] return relation(k,1);
+    }
     [direction,j,inclusive] var evidence = direction[j] ? direction[j] : inclusive;
     [addOrder,orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence]
         addOrder(orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence,0);

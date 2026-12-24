@@ -10,7 +10,7 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
-                          check_dispatch_tables,
+                          check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_propagation, check_step_meter, check_term_evidence,
@@ -1447,7 +1447,11 @@ def check_order_projection(procedures, specs, buffers):
             and updates == [["set", "a", select(["?:", pos, 1, 2])],
                             ["set", "b", select(["?:", pos, 2, 1])]], "wrong orientation")
     publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
-    require(body[publish-2][1:] == choice_record("j", "first", "last", ["!", "diff"]) and
+    # The nonzero binary arm has no direction. It must return before
+    # publication, leaving only its equality arm at this point.
+    require(body[publish-3][1:] == choice_record("j", "first", "last", ["?:", "merged", 3, ["!", "diff"]])
+            and body[publish-2][1:3] == ["if", ["&&", "merged", sign]]
+            and body[publish-2][3][-1][1:] == ["return", call("relation", "k", 1)] and
             body[publish-1][1:] == ["var", "evidence", ["?:", sign, sign, "inclusive"]] and
             body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", "evidence", 0)]
             and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
@@ -1602,6 +1606,12 @@ def check_symbol_writes(procedures, specs, buffers):
     edge_tables = {"edgeTop": 1, "edgeWindow": 4, "edgeIndex": 65536, "edge": 65536}
     require(all(buffers.get(k) == v for k, v in edge_tables.items()), "wrong dependency index sizes")
 
+    exclusions = {"orderedUse": 513, "disjointCount": 1, "disjointLeft": 32, "disjointRight": 32}
+    require(all(buffers.get(k) == v for k, v in exclusions.items()), "wrong exclusion table sizes")
+    pair = {"disjointCount", "disjointLeft", "disjointRight"}
+    exclusions_by_site = {("checkPath", "resetPath"): {"disjointCount"},
+                          ("compareReads", "recordDistinct"): pair, ("compareValues", "recordDistinct"): pair,
+                          **{(p, None): {"orderedUse"} for p in ("bind", "bindReference", "bindFlow")}}
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 513,
@@ -1645,6 +1655,9 @@ def check_symbol_writes(procedures, specs, buffers):
                 require((caller, callee) in cursor_writers and writes == {"stepId"},
                         f"{caller}: unexpected cursor update")
                 cursor_writers.remove((caller, callee))
+        if writes & exclusions.keys():
+            require(exclusions_by_site.pop((caller, callee), None) == writes & exclusions.keys(),
+                    caller + ": unexpected exclusion target")
         if writes & replay_tables.keys():
             if callee is None:
                 require(caller == "symbolicCall" and writes == {"activeCall"}, "unexpected direct replay write")
@@ -1674,6 +1687,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     and writes == set(writers[caller]),
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
+    require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not history_writers, "missing write history update")
     require(not replay_writers, "missing replay update")
@@ -1750,6 +1764,7 @@ def check(source, graph, effects):
     specs, access = tables(graph, effects)
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph)
+    check_exclusion_contracts(graph["functions"])
     check_literal_layout(graph["procedures"])
     check_token_storage(graph["procedures"], buffers)
     check_coefficient(graph["procedures"])
@@ -1823,6 +1838,10 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph)
+        for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
+                            ("samePair", "ensures"), ("excludePoint", "updates"), ("excludePoint", "requires")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_exclusion_contracts(changed), name + ": missing exclusion condition")
 
         def mutate_body(name, needle, replacement):
             # Share unrelated definitions without changing the original graph.
@@ -2219,6 +2238,18 @@ def check(source, graph, effects):
                              [["activeCall"], "set", ["at", "activeCall", 0], 0]),
             ("compareValues", ["slice", "choiceInfo", ["*", "j", 3], 3], ["slice", "choiceInfo", "j", 3]),
             ("compareValues", ["at", "activeCall", 0], 0),
+            ("compareValues", ["?:", "merged", 3, ["!", "diff"]], ["!", "diff"]),
+            ("compareValues", ["&&", "merged", ["at", "direction", "j"]], "merged"),
+            ("compareValues", ["call", "relation", "k", 1], ["call", "relation", "k", 0]),
+            ("compareValues", ["at", "orderedUse", ["at", "currentFn", 0]], 0),
+            ("compareReads", ["<", "alignment", 0], ["==", "alignment", 0]),
+            ("compareReads", ["at", "readHead", "y"], ["at", "readHead", "x"]),
+            ("refineOrder", ["!", "side"], "side"),
+            ("refineOrder", ["at", "identity", "peer"], ["at", "identity", "fixed"]),
+            ("refineOrder", ["at", "disjointRight", "pos"], ["at", "disjointLeft", "pos"]),
+            ("refineOrder", ["call", "chargeSteps", "steps", "pos"], ["call", "chargeSteps", "steps", 1]),
+            ("refineOrder", ["call", "excludePoint", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1], ["at", "lo", "fixed"]],
+                            ["call", "excludePoint", ["slice", "lo", "v", 1], ["slice", "hi", "peer", 1], ["at", "lo", "fixed"]]),
             ("compareValues", ["!", "e"], ["==", "e", 1]),
             ("compareValues", ["at", "formA", "firstRoot"], ["at", "formB", "firstRoot"]),
             ("compareValues", ["at", "formB", "lastRoot"], ["at", "formA", "lastRoot"]),

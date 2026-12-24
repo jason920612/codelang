@@ -1345,6 +1345,80 @@ proc cross implements Cross {
             invoke(clc, "check", src, "--strict", error=None if i == 15 else "output-range verifyMax")
 
 
+def check_equality_paths():
+    src = work / "lookup.cl"
+    example = root / "examples/lookup.cl"
+    assert b"(13 symbolic paths)" in invoke(clc, "check", example, "--strict")
+    values = "1 4 7 8 7 3 2 4 8 9 6 10".split()
+    for key, result in (("7", b"2"), ("10", b"11"), ("11", b"-1")):
+        assert invoke(clc, "run", example, "lookup", key, *values, "--strict").strip() == result
+
+    # The last unequal pair must survive until the postcondition. The
+    # body tests != in reverse order, including two cells of one snapshot.
+    def chain(n, shared):
+        key = f"data[{n}]" if shared else "key"
+        prefix = "" if shared else "key: 0..65535, "
+        deps = "data" if shared else "data,key"
+        arms = "".join(f"{key} == data[{i}] ? {i} : " for i in range(n))
+        body = "".join(f"[{deps}] if (!(data[{i}] != {key})) {{ [] return {i}; }}\n" for i in range(n))
+        return (f"intent Find({prefix}data[{n + int(shared)}]: 1..65535) -> -1..{n-1} {{ "
+                f"uses []; ensures result == ({arms}-1); }}\n"
+                f"proc find implements Find {{ {body} [] return -1; }}\n")
+
+    for shared in (False, True):
+        program = chain(32, shared)
+        src.write_text(program)
+        assert b"(33 symbolic paths)" in invoke(clc, "check", src, "--strict")
+        for before, after in (("return 31;", "return 30;"), ("return -1;", "return 31;")):
+            src.write_text(program.replace(before, after))
+            invoke(clc, "emit-c", src, "find", "--strict", error="proof-required Find")
+    src.write_text(chain(33, False))
+    invoke(clc, "check", src, "--strict", error="budget conditions")
+
+    # A saved exclusion can remove an endpoint only after an equality
+    # pins its peer. Cover either orientation, both ends, and i64 extremes.
+    for lo in (0, -(2**63), 2**63 - 2):
+        hi = lo + 1
+        for x, y, point, other in (("a", "b", lo, hi), ("b", "a", hi, lo)):
+            program = f"""intent Opposite<i64>(a:{lo}..{hi}, b:{lo}..{hi}) -> 0..1 {{
+    uses []; ensures result == (a == b ? 0 : 1);
+}}
+proc opposite implements Opposite {{
+    [a,b] if (a == b) {{ [] return 0; }}
+    [{x}] if ({point} == {x}) {{ [{y}] assert {y} == {other}; }}
+    [] return 1;
+}}
+"""
+            src.write_text(program)
+            invoke(clc, "check", src, "--strict")
+            src.write_text(program.replace(f"assert {y} == {other}", f"assert {y} == {point}"))
+            invoke(clc, "emit-c", src, "opposite", "--strict", error="assertion")
+
+    # A hole in the interior, a different pair, or an unpinned endpoint
+    # does not imply any particular direction or a narrower interval.
+    for guard, claim in (("a == 1", "b != 0"), ("a == 1", "b != 2"),
+                         ("a != 0", "b != 0"), ("a == 0", "c != 0")):
+        target = claim[0]
+        src.write_text(f"""intent Check(a:0..2, b:0..2, c:0..2) -> 0..0 {{ uses []; ensures result == 0; }}
+proc inspect implements Check {{
+    [a,b] if (a != b) {{ [a] if ({guard}) {{ [{target}] assert {claim}; }} }}
+    [] return 0;
+}}""")
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+    program = """intent Signed(a:0..20,b:0..20) -> 0..1 { uses []; ensures result == (a==b ? 0 : 1); }
+proc signedCase implements Signed {
+    [a,b] if (a == b) { [] return 0; }
+    [a,b] assert a-b != 0;
+    [] return 1;
+}"""
+    src.write_text(program)
+    assert b"(3 symbolic paths)" in invoke(clc, "check", src, "--strict")
+    for claim in ("a < b", "a > b"):
+        src.write_text(program.replace("a-b != 0", claim))
+        invoke(clc, "check", src, "--strict", error="assertion")
+
+
 def check_path_replay():
     src = work / "replay.cl"
     # The negative branch imports two fixed facts before testing y. At
@@ -4328,6 +4402,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_order()
     check_order_reductions()
     check_contract_orders()
+    check_equality_paths()
     check_path_replay()
     check_candidate_sets()
     check_views()

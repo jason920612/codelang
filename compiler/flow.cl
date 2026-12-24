@@ -112,12 +112,13 @@ unverified proc checkFlowNames(i) uses [variable,globalName,issue,varLine,yes,no
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[8192];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
         [exits] if (exits) { [issue,at,fnName,f] issue(at,"dead-node",fnName[f]); }
         [action,i] var k = action[i];
+        [k] if (k=="set" || k=="while") { [orderedUse,f] orderedUse[f] = 1; }
         [k] if (k=="do") { [issue,at] issue(at,"unused-result","call"); }
         [flowScope,n] flowScope[0] = n;
         [lhs,i] var l = lhs[i];

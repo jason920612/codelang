@@ -207,7 +207,7 @@ FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "step
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
-                       "identical", "isolate", "bindUpdate", "resolve")
+                       "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindReference", "bindFlow")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
@@ -253,7 +253,7 @@ def call(name, *args):
 # cost. Keep the two propagation passes separate and in traversal order.
 STEP_COSTS = {
     "projectFact": [1], "symbolic": [1], "proveUnique": [17], "projectEquations": [33],
-    "knownOrder": [at("orderCount")], "compareValues": [1],
+    "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
     "pinEquations": [["+", "n", 1]],
@@ -1093,8 +1093,8 @@ def check_loop_writes(bodies):
 
     bind = bodies["bindFlow"][1][2]
     scalar = ["==", at("op", "l"), ["text", "id"]]
-    require(bind[5] == ["var", "l", at("lhs", "i")] and bind[6][:2] == ["if", "l"] and
-            len(bind[6][2]) == 1 and bind[6][2][0][:2] == ["if", scalar] and bind[6][2][0][3] == [
+    require(bind[6] == ["var", "l", at("lhs", "i")] and bind[7][:2] == ["if", "l"] and
+            len(bind[7][2]) == 1 and bind[7][2][0][:2] == ["if", scalar] and bind[7][2][0][3] == [
                 ["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], *permission("l")],
             "bindFlow: wrong direct write permission")
     forward = bodies["bindWriteCall"][4]
@@ -1406,6 +1406,133 @@ def check_identity(bodies):
         "bindUpdate: result-dependent write")
 
 
+def check_exclusion_contracts(functions):
+    """Derive the eligible predicates from their three truth bits."""
+    from prove_runtime import MIN, MAX, require
+    specs = {f["fn"]: f for f in functions}
+    bit, row, full = [0, 1], [33, 32767], [str(MIN), str(MAX)]
+
+    def check(name, inputs, answer, pre=None, updates=None, output=bit):
+        f = specs.get(name)
+        require(f and f.get("unverified") is False and f["inputs"] == inputs and f["output"] == output
+                and f.get("requires") == pre and f.get("updates") == updates
+                and f.get("ensures") == ["==", "result", answer], name + ": incorrect exclusion contract")
+
+    # Negative, zero and positive outcomes use bits 0, 1 and 2.
+    a, b = [p for p in range(1, 7) if (p & 1) == (p >> 2)]
+    tests = [["==", "ordered", 0], ["==", "entry", 0], ["==", "first", -1], ["==", "last", 1],
+             ["==", "varying", 1], ["<", "used", 32], ["||", ["==", "predicate", a], ["==", "predicate", b]]]
+    rule = tests[0]
+    for test in tests[1:]:
+        rule = ["&&", rule, test]
+    check("mergeSigns", [["predicate", [1, 6, "Predicate"]], ["ordered", bit], ["entry", bit],
+                         ["first", [-1, 1]], ["last", [-1, 1]], ["varying", bit], ["used", [0, 32]]],
+          ["?:", rule, 1, 0])
+    pos = at("used")
+    end = ["+", pos, 1]
+    check("recordDistinct", [["used", [0, 32], [1]], ["leftRows", [0, 32767], [32]],
+                             ["rightRows", [0, 32767], [32]], ["a", row], ["b", row]],
+          end, ["<", pos, 32], [["leftRows", pos, "a"], ["rightRows", pos, "b"], ["used", 0, end]], [1, 32])
+    direct, reverse = [["&&", ["==", "a", x], ["==", "b", y]] for x, y in ("xy", "yx")]
+    check("samePair", [[n, row] for n in "abxy"], ["?:", ["||", direct, reverse], 1, 0])
+    lo, hi = at("bottom"), at("ceiling")
+    lower, upper = ["==", "point", lo], ["==", "point", hi]
+    check("excludePoint", [["bottom", full, [1]], ["ceiling", full, [1]], ["point", full]],
+          ["?:", ["||", lower, upper], 1, 0], ["<", lo, hi],
+          [["bottom", 0, ["?:", lower, ["+", lo, 1], lo]], ["ceiling", 0, ["?:", upper, ["-", hi, 1], hi]]])
+
+
+def check_exclusions(bodies):
+    """Check the lifetime and orientation of exclusions used in equality proofs."""
+    from prove_runtime import require
+
+    def conjunction(first, *rest):
+        for term in rest:
+            first = ["&&", first, term]
+        return first
+
+    def guard(test, *items):
+        return ["if", test, list(items), []]
+
+    def single(row):
+        return ["==", at("lo", row), at("hi", row)]
+
+    def root(row):
+        return at("identity", row)
+
+    mark = ["set", at("orderedUse", "f"), 1]
+    eligible = ("id", "at", "==", "!=", "?:", "!", "&&", "||")
+    kind = lambda k: ["==", "k", ["text", k]]
+    subscript = at("op", at("child", ["*", "e", 8]))
+    require(operations(bodies["bind"])[4] == guard(conjunction(
+                *[["!=", "k", ["text", op]] for op in eligible]), mark)
+            and operations(bodies["bindReference"])[-2][3][1] == guard(
+                conjunction(kind("at"), ["||", ["!=", subscript, ["text", "num"]], at("lengthName", "d")]), mark)
+            and operations(bodies["bindFlow"])[1][2][3] == guard(["||", kind("set"), kind("while")], mark),
+            "incorrect sign eligibility")
+
+    pairs = ["disjointCount", "disjointLeft", "disjointRight"]
+    count = at("disjointCount")
+    left, right = at("readIndex", "x"), at("readIndex", "y")
+    eq = ["||", kind("=="), kind("!=")]
+    def slot(row):
+        return call("readSlot", at("formA", root(row)), at("readCount"))
+    shared = call("sameSnapshot", at("readOwner", "x"), at("readHead", "x"),
+                  at("readOwner", "y"), at("readHead", "y"))
+    equal = call("relation", "predicate", 0)
+    reads = operations(bodies["compareReads"])
+    require(reads[:3] == [
+        ["set", "a", call("resolveRead", "a", "at")], ["set", "b", call("resolveRead", "b", "at")],
+        guard(conjunction(eq, call("distinctIndices", "a", "b")), ["return", kind("!=")])]
+        and reads[4:9] == [
+        ["var", "possible", conjunction([">=", at("readCount"), 2], ["!=", root("a"), root("b")])],
+        ["var", "x", ["?:", "possible", slot("a"), -1]],
+        ["var", "y", ["?:", [">=", "x", 0], slot("b"), -1]],
+        ["var", "alignment", ["?:", conjunction([">=", "y", 0], shared),
+                              call("matchCell", left, right, "at"), 0]],
+        guard(["==", "alignment", 1], ["return", equal])]
+        and reads[11:] == [
+        ["var", "j", count],
+        guard(conjunction(["<", "alignment", 0], ["<", "j", 32], ["!=", "answer", equal]),
+              ["do", call("recordDistinct", *pairs, left, right)]),
+        ["return", "answer"]], "compareReads: invalid exclusion evidence")
+
+    # A singleton is usable only on an equality edge. Match the *other*
+    # endpoint with the excluded peer, in either orientation, on live rows.
+    peer = ["var", "peer", ["?:", ["==", "fixed", "x"], "y", "x"]]
+    value = at("lo", "fixed")
+    low, high = at("lo", "v"), at("hi", "v")
+    match = call("samePair", root("v"), root("peer"), root(at("disjointLeft", "pos")),
+                 root(at("disjointRight", "pos")))
+    narrow = ["do", call("excludePoint", cell("lo", "v"), cell("hi", "v"), value)]
+    scan = ["while", "pos", [["set", "pos", ["-", "pos", 1]], guard(match, narrow, ["set", "pos", 0])]]
+    pin = guard(conjunction("x", ["!", "side"], count, ["<", low, high],
+                            ["||", single("x"), single("y")]),
+                ["var", "fixed", ["?:", single("x"), "x", "y"]], peer,
+                guard(["||", ["==", value, low], ["==", value, high]],
+                      ["var", "pos", count], *debit("pos"), scan))
+    other = at("orderRight", "j")
+    require(operations(bodies["refineOrder"]) == [
+        ["var", "j", 1], ["while", ["<=", "j", at("orderCount")], [
+            ["var", "x", at("orderLeft", "j")], ["var", "y", other], ["var", "side", at("orderDir", "j")],
+            guard(conjunction("x", ["==", root("v"), root("y")]),
+                  ["set", "y", "x"], ["set", "x", other], ["set", "side", ["-", "side"]]),
+            guard(conjunction("x", ["==", root("v"), root("x")]),
+                  ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
+                              at("lo", "y"), at("hi", "y"), "side")]),
+            pin, ["set", "j", ["+", "j", 1]]]], ["return", "v"]],
+        "refineOrder: invalid endpoint exclusion")
+
+    for name, body in bodies.items():
+        writes = [s[2] for s in graph_statements(body) if s[1] == "set" and isinstance(s[2], list)
+                  and s[2][1] in (*pairs, "orderedUse")]
+        require(writes == ([mark[1]] if name in ("bind", "bindFlow", "bindReference") else []),
+                name + ": unexpected exclusion write")
+        calls = [s for s in graph_statements(body) if "recordDistinct" in s[0]]
+        require(len(calls) == int(name in ("compareValues", "compareReads")),
+                name + ": unexpected exclusion registration")
+
+
 def check_replay(bodies):
     """Only a completed path can select a new prefix, including early returns."""
     from prove_runtime import require
@@ -1467,14 +1594,23 @@ def check_replay(bodies):
             ["set", "answer", call("decideRelation", "k", "first", "last")], decided], []]],
         "compareValues: wrong offset comparison")
     digit = at("direction", "j")
-    require(signed[17:24] == [
+    varying = ["&&", *[["<", at("lo", x), at("hi", x)] for x in ("a", "b")]]
+    merged = call("mergeSigns", "k", at("orderedUse", at("currentFn")), at("collecting"),
+                  "first", "last", varying, at("disjointCount"))
+    require(signed[17:27] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
         ["var", "j", ["+", at("facts"), 1]],
         ["if", [">", "j", 32], [["do", call("issue", "at", ["text", "budget"],
             ["text", "conditions"])]], []],
-        choice_record("j", "first", "last", ["!", "diff"]),
+        ["var", "merged", merged],
+        ["if", "merged", [["set", "first", 0], ["set", "diff", 0]], []],
+        choice_record("j", "first", "last", ["?:", "merged", 3, ["!", "diff"]]),
+        ["if", ["&&", "merged", digit], [
+            ["do", call("recordDistinct", "disjointCount", "disjointLeft", "disjointRight",
+                        "originalLeft", "originalRight")],
+            ["set", at("corner"), 0], ["return", call("relation", "k", 1)]], []],
         ["var", "evidence", ["?:", digit, digit, "inclusive"]]], "compareValues: wrong comparison choice")
     # Check every access that can publish another choice or change its identity.
     # A second write inside the same procedure leaves its effect list unchanged.
@@ -1497,6 +1633,7 @@ def check_contract_import(procedures):
     require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
     check_identity(bodies)
     check_replay(bodies)
+    check_exclusions(bodies)
 
     def strip(body):
         return [s[1:] for s in body]
@@ -3259,7 +3396,9 @@ def check_equation_projection(procedures):
     live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
                    ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])
     roots = call("rootMatch", at("lo", "rootA"), at("hi", "rootA"), at("lo", "rootB"), at("hi", "rootB"))
-    require(bodies["matchCell"][:6] == [
+    require(bodies["matchCell"][:7] == [
+        ["if", combine("&&", ["==", at("lo", "a"), at("hi", "a")], ["==", at("lo", "b"), at("hi", "b")]),
+         [["return", ["==", at("lo", "a"), at("lo", "b")]]], []],
         reject(call("distinctIndices", "a", "b")), ["var", "side", call("knownOrder", "a", "b", 0)],
         ["if", ["&&", [">=", "side", -1], ["<=", "side", 1]], [["return", ["==", "side", 0]]], []],
         ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
@@ -3277,6 +3416,7 @@ def audit_compiler(clc):
         procedures = parsed["procedures"]
         check_expression_storage(procedures, dict(parsed["buffers"]))
         check_dispatch_tables(parsed)
+        check_exclusion_contracts(parsed["functions"])
         check_literal_layout(procedures)
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)
