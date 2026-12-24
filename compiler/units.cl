@@ -125,7 +125,7 @@ unverified proc factor(name,k,at) uses [atomCount,atoms,precedes,issue,exponent,
     [exponent,j,k] exponent[j] = k;
     [] return 0;
 }
-unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,alpha,digit,part,factor] {
+unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,alpha,wordByte,part,factor] {
     [] var j = 0;
     [byte,text] if (byte(text,0)==49 && byte(text,1)==47) { [] j = 1; }
     [scaleBy] var k = scaleBy;
@@ -135,7 +135,7 @@ unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,alpha,digit,part,
     [more] while (more) {
         [j] var start = j;
         [alpha,byte,text,j] if (!alpha(byte(text,j))) { [issue,at,text] issue(at,"unit",text); }
-        [alpha,byte,text,j,digit] while (alpha(byte(text,j)) || digit(byte(text,j))) { [j] j = j+1; }
+        [wordByte,byte,text,j] while (wordByte(byte(text,j))) { [j] j = j+1; }
         [n] n = n+1;
         [j,start,n] if (j-start>63 || n>16) { [issue,at] issue(at,"unit-limit","unit"); }
         [factor,part,text,start,j,k,at] factor(part(text,start,j-start),k,at);
@@ -176,20 +176,20 @@ unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,ca
     }
     [finish] return finish();
 }
-unverified proc dimension() uses [row,atomCount,wire,parseFactors,quoted,take,need,factor,ident,peek,pop,issue,canonicalUnit,currentToken] {
+unverified proc dimension() uses [row,atomCount,wire,parseFactors,readWord,take,need,factor,peek,pop,issue,canonicalUnit,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [atomCount] atomCount[0] = 0;
-    [wire] if (wire[0]) { [parseFactors,quoted,at] parseFactors(quoted(),1,at); }
+    [wire] if (wire[0]) { [parseFactors,readWord,at] parseFactors(readWord(0),1,at); }
     else {
         [] var k = 1;
         [take] if (take("1")) { [need] need("/"); [] k = -1; }
-        [factor,ident,k,at] factor(ident(),k,at);
+        [factor,readWord,k,at] factor(readWord(1),k,at);
         [] var n = 1;
         [peek,currentToken] while (peek(currentToken,"$string")=="*" || peek(currentToken,"$string")=="/") {
             [n] n = n+1;
             [n] if (n>16) { [issue,at] issue(at,"unit-limit","unit"); }
             [pop] k = pop()=="*" ? 1 : -1;
-            [factor,ident,k,at] factor(ident(),k,at);
+            [factor,readWord,k,at] factor(readWord(1),k,at);
         }
     }
     [canonicalUnit,at] var u = canonicalUnit(at);

@@ -298,6 +298,13 @@ def debit(cost, variable="charged", reason="proof-budget"):
             ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
 
 
+WORD_INPUTS = {
+    "edges": [1], "primary": [1], "readDeclaration": [1], "readBuffer": [1],
+    "procBlock": [1], "readProcs": [1], "field": [0], "graphExpr": [1, 0, 0, 1],
+    "readParams": [1], "readFn": [1, 1, 1], "graphFn": [0, 0, 1, 1], "readRange": [1],
+    "readClause": [1], "dimension": [0, 1, 1], "graphBlock": [0, 1], "graphProcs": [1],
+    "manifest": [0, 0],
+}
 INTEGER_INPUTS = {
     "primary": [1, 0], "readBuffer": [0], "graphExpr": [2], "bounds": [2, 2],
     "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "readView": [0], "loadProgram": [3],
@@ -317,8 +324,8 @@ INTEGER_OUTPUTS = {
        for name in ("boundary", "emitInput", "emitModule")},
 }
 GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
-EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
-                         "expr", "integer", "showNumber", *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "parseExpr",
+                         "expr", "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand():
@@ -461,7 +468,7 @@ def check_expression_storage(procedures, buffers):
               inner, ["return", operator(text("neg"), "inner")]),
         guard(["==", kind, 2], leaf("num", call("integer", 0))),
         guard(["==", kind, 3], leaf("text", call("pop"))),
-        ["var", "name", call("ident")],
+        ["var", "name", call("readWord", 1)],
         guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
         guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
         leaf("id", "name")])
@@ -485,13 +492,13 @@ def check_expression_storage(procedures, buffers):
     check("graphExpr", "depth", [
         position, guard([">", "depth", 64], fail("at", "limit", tall)),
         guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
-              leaf("id", call("ident"))),
+              leaf("id", call("readWord", 1))),
         guard(["!", take("[")], leaf("num", call("integer", 2))),
-        ["var", "k", call("quoted")], ["var", "name", 0],
-        guard(["&&", ["==", at("wire"), 2], tag("text")], need(","), ["var", "value", call("quoted")],
+        ["var", "k", call("readWord", 0)], ["var", "name", 0],
+        guard(["&&", ["==", at("wire"), 2], tag("text")], need(","), ["var", "value", call("readWord", 0)],
               need("]"), leaf("text", "value")),
         ["if", ["||", ["||", tag("call"), tag("at")], tag("slice")],
-         [need(","), ["set", "name", call("ident")]], [guard(invalid, ["do", call("error", text("operator"))])]],
+         [need(","), ["set", "name", call("readWord", 1)]], [guard(invalid, ["do", call("error", text("operator"))])]],
         ["return", call("readOperands", "k", "name", "at", "depth", ["-", "depth", 1], 1)]])
 
     # Outside these bodies, only indexed reads are needed. Inspect whole
@@ -583,6 +590,12 @@ def check_graph_expression(procedures):
                 yield node
             for child in node:
                 yield from calls(child, target)
+
+    require({n for n, p in owners.items() if "readWord" in p["uses"]} == WORD_INPUTS.keys(),
+            "unexpected word input procedure")
+    for name, modes in WORD_INPUTS.items():
+        require(list(calls(owners[name]["body"], "readWord")) == [call("readWord", mode) for mode in modes],
+                name + ": incorrect word input mode")
 
     require({n for n, p in owners.items() if "integer" in p["uses"]} == INTEGER_INPUTS.keys(),
             "unexpected integer input procedure")
@@ -1273,7 +1286,7 @@ def check_value_arguments(procedures):
 
 
 TOKEN_READERS = {
-    "error": ["tokenText"], "ident": ["tokenKind"], "quoted": ["tokenKind"],
+    "error": ["tokenText"], "readWord": ["tokenKind", "tokenText"],
     "integer": ["tokenText", "tokenKind"],
     "primary": ["tokenKind"] * 3, "procBlock": ["tokenKind", "tokenText", "tokenText"],
     "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
@@ -1476,6 +1489,11 @@ def check_unit_storage(procedures, buffers):
     factors = bodies["parseFactors"]
     sign = ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"]
     limit = do("issue", "at", text("unit-limit"), text("unit"))
+    symbol = call("byte", "text", "j")
+    require(factors[-2][2][1:3] == [
+        guard(["!", call("alpha", symbol)], do("issue", "at", text("unit"), "text")),
+        ["while", call("wordByte", symbol), [["set", "j", ["+", "j", 1]]]]],
+        "incorrect unit factor name")
     require(factors[2] == ["var", "k", "scaleBy"] and factors[4] == guard(
         ["&&", ["==", call("byte", "text", "j"), 47], ["==", "j", 1]],
         ["set", "k", ["-", "scaleBy"]], ["set", "j", 2]) and factors[-2][2][-2:] == [
@@ -1484,10 +1502,10 @@ def check_unit_storage(procedures, buffers):
             do("factor", call("part", "text", "start", ["-", "j", "start"]), "k", "at")],
             "incorrect unit factor scale")
     source = bodies["dimension"]
-    require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("quoted"), 1, "at")]
+    require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("readWord", 0), 1, "at")]
             and source[2][3][-1][2][-3:] == [guard([">", "n", 16], limit),
                 ["set", "k", ["?:", ["==", call("pop"), text("*")], 1, -1]],
-                do("factor", call("ident"), "k", "at")], "incorrect declared unit scale")
+                do("factor", call("readWord", 1), "k", "at")], "incorrect declared unit scale")
 
     negative = ["<", "side", 0]
     require(bodies["canonicalUnit"] == [
@@ -1531,7 +1549,7 @@ def check_declarations(procedures):
     def reservation(row, used, capacity):
         return [["var", row, call("nextIndex", used, capacity)],
                 ["if", ["!", row], [["do", call("error", ["text", "limit"])]], []],
-                ["var", "at", call("row", "currentToken")], ["var", "name", call("ident")]]
+                ["var", "at", call("row", "currentToken")], ["var", "name", call("readWord", 1)]]
 
     def register(prefix, count, row):
         return call("registerSymbol", cell(prefix + "Index", "name"), cell(prefix + "Name", row),
@@ -1563,10 +1581,62 @@ def check_declarations(procedures):
             require(name in declarations, name + ": unexpected symbol registration")
 
 
+LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "wordMode", "scanKind", "documentMode",
+                 "symbolWidth", "literalWidth")
+
+
+def check_lex_rules(functions):
+    """Describe accepted bytes independently of token storage and text IDs."""
+    from functools import reduce
+    rule = contract_rule(functions, LEX_FUNCTIONS, "lexical")
+    bit, byte = [0, 1], [0, 255]
+
+    def either(*parts):
+        return reduce(lambda a, b: ["||", a, b], parts)
+
+    def one_of(name, chars):
+        return either(*[["==", name, ord(c)] for c in chars])
+
+    def between(start, end):
+        return ["&&", ["<=", ord(start), "c"], ["<=", "c", ord(end)]]
+
+    digit = between("0", "9")
+    underscore = one_of("c", "_")
+    upper, lower = between("A", "Z"), between("a", "z")
+    alpha = either(underscore, upper, lower)
+    char = [["c", byte]]
+    rule("digit", char, bit, ["?:", digit, 1, 0])
+    rule("alpha", char, bit, ["?:", alpha, 1, 0])
+    uses = ["IdentifierStart", "Digit"]
+    rule("wordByte", char, bit, ["?:", either(underscore, digit, upper, lower), 1, 0], uses=uses)
+    bare = ["&&", ["==", "asName", 1], ["==", "json", 0]]
+    rule("wordMode", [["asName", bit], ["json", bit], ["kind", [0, 7]]], [-2, 1],
+         ["?:", bare, ["?:", ["==", "kind", 1], 0, -2], ["?:", ["!=", "kind", 3], -1, "asName"]])
+    kind = ["?:", one_of("c", '"'), 3, ["?:", digit, 2, ["?:", alpha, 1, 4]]]
+    rule("scanKind", char, [-1, 4], ["?:", one_of("c", "\n"), -1,
+                                    ["?:", one_of("c", "\t\r "), 0, kind]], uses=uses)
+    rule("documentMode", [["prior", [0, 2]], *char], [0, 2],
+         ["?:", ["!=", "c", ord("{")], 1, ["?:", ["==", "prior", 1], 0, 2]])
+
+    def pair(a, b):
+        return ["&&", one_of("a", a), one_of("b", b)]
+
+    graph = ["==", "mode", 2]
+    sign = ["&&", ["&&", one_of("a", "-"), graph], either(["<", "b", ord("0")], [">", "b", ord("9")])]
+    double = either(pair("=!<>", "="), pair("|", "|"), pair("&", "&"), pair(".", "."), pair("-", ">"))
+    rule("symbolWidth", [["a", byte], ["b", byte], ["mode", [1, 2]]], [-1, 2],
+         ["?:", pair("/", "/"), ["?:", graph, -1, 0], ["?:", sign, -1, ["?:", double, 2, 1]]])
+    invalid = either(["==", "decoded", 4096], ["<", "c", 32], one_of("c", '"'))
+    escape = ["?:", one_of("afterByte", '"\\nrt'), 2, 0]
+    rule("literalWidth", [*char, ["afterByte", byte], ["decoded", [0, 4096]]], [0, 2],
+         ["?:", invalid, 0, ["?:", ["!=", "c", ord("\\")], 1, escape]])
+
+
 def check_cursor_contracts(functions):
     """Pin the cursor and node contracts used by the two parser front ends."""
     from prove_runtime import require
 
+    check_lex_rules(functions)
     specs = {f["fn"]: f for f in functions if f["fn"] in TOKEN_FUNCTIONS}
     require(set(specs) == set(TOKEN_FUNCTIONS), "missing token cursor contracts")
 
@@ -1609,6 +1679,71 @@ def check_cursor_contracts(functions):
             "incorrect dataflow node contract")
 
 
+def check_lexer(bodies):
+    """Check source offsets, token categories, line transitions and quote boundaries."""
+    from prove_runtime import require
+
+    def guard(test, *body):
+        return ["if", test, list(body), []]
+
+    def issue(code, detail):
+        return ["do", call("issue", "lineNo", ["text", code], ["text", detail])]
+
+    def store(category, spelling):
+        return ["set", at("tokens", "n"), call("encodeToken", "lineNo", category, spelling)]
+
+    def byte(index):
+        return call("byte", "src", index)
+
+    line = call("sourcePosition", "file", "lineIndex")
+    more = ["set", "i", ["+", "i", 1]]
+    current = byte("i")
+    bom = ["&&", ["&&", ["==", byte(0), 239], ["==", byte(1), 187]], ["==", byte(2), 191]]
+    space = guard(["<", "category", 0], ["set", "lineIndex", ["+", "lineIndex", 1]], ["set", "lineNo", line])
+    start = guard(["==", "n", "start"], ["set", "mode", call("documentMode", "mode", "c")],
+                  guard(["!", "mode"], issue("syntax", "graph comment")))
+    width = ["var", "width", ["?:", ["==", "category", 4], call("symbolWidth", "c", current, "mode"), 1]]
+    comment = ["while", ["&&", current, ["!=", current, 10]], [more]]
+    after = ["?:", ["==", "ch", 92], byte(["+", "i", 1]), 0]
+    step = call("literalWidth", "ch", after, "decoded")
+    size = ["-", "i", "a"]
+    text = [["var", "decoded", 0], ["var", "ch", current],
+            ["while", ["!=", "ch", 34], [
+                ["var", "step", step], guard(["!", "step"], issue("syntax", "string")),
+                ["set", "i", ["+", "i", "step"]], ["set", "decoded", ["+", "decoded", 1]],
+                ["set", "ch", current]]],
+            ["set", "spelling", call("decode", call("part", "src", ["+", "a", 1], ["-", size, 1]))], more]
+    name = [["while", call("wordByte", current), [more]], guard([">", size, 63], issue("limit", "name"))]
+    other = ["if", ["==", "category", 2], [["while", call("digit", current), [more]]],
+             [["set", "i", ["+", "a", "width"]]]]
+    plain = [["if", ["==", "category", 1], name, [other]], ["set", "spelling", call("part", "src", "a", size)]]
+    limit = issue("limit", "tokens")
+    emit = [guard([">=", "n", 1048575], limit), ["var", "spelling", 0],
+            ["if", ["==", "category", 3], text, plain], store("category", "spelling"), ["set", "n", ["+", "n", 1]]]
+    active = [start, width, guard(["<", "width", 0], issue("syntax", "graph punctuation")),
+              ["if", ["!", "width"], [comment], emit]]
+    scan = [["var", "a", "i"], ["var", "c", current], more, ["var", "category", call("scanKind", "c")],
+            ["if", ["<=", "category", 0], [space], active]]
+    require(bodies["lex"] == [
+        ["var", "i", 0], ["var", "lineIndex", 1], ["var", "lineNo", line],
+        ["var", "n", "start"], guard([">", "n", 1048575], limit), guard(bom, ["set", "i", 3]),
+        ["var", "end", call("len", "src")], ["var", "mode", 0], ["while", ["<", "i", "end"], scan],
+        store(0, 0), ["return", "n"]], "lex: incorrect token scan")
+
+    token = at("currentToken")
+    mode = call("wordMode", "asName", ["!=", at("wire"), 0], call("tokenKind", token))
+    error = ["?:", ["==", "mode", -2], ["text", "expected-name"], ["text", "graph-string"]]
+    invalid = ["do", call("error", ["text", "identifier"])]
+    bad = ["||", ["!", call("alpha", call("byte", "id", 0))], [">", "end", 63]]
+    tail = ["while", ["<", "j", "end"], [
+        guard(["!", call("wordByte", call("byte", "id", "j"))], invalid), ["set", "j", ["+", "j", 1]]]]
+    require(bodies["readWord"] == [
+        ["var", "mode", mode], guard(["<", "mode", 0], ["do", call("error", error)]),
+        guard("mode", ["var", "id", call("tokenText", token)], ["var", "end", call("len", "id")],
+              guard(bad, invalid), ["var", "j", 1], tail),
+        ["return", call("pop")]], "readWord: incorrect identifier validation")
+
+
 def check_token_storage(procedures, buffers):
     """Bind the one-word cursor to the packed table at every transfer."""
     from prove_runtime import require
@@ -1617,35 +1752,15 @@ def check_token_storage(procedures, buffers):
     tables = {"cursor", "tokens", "currentToken", "tails"}
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if tables.intersection(p["uses"])}
     require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
-    limit = ["do", call("issue", "lineNo", ["text", "limit"], ["text", "tokens"])]
-
-    def store(category, spelling):
-        return ["set", at("tokens", "n"), call("encodeToken", "lineNo", category, spelling)]
-
-    lex = bodies["lex"]
-    require(len(lex) == 9 and lex[1:5] == [
-        ["var", "lineIndex", 1], ["var", "lineNo", call("sourcePosition", "file", "lineIndex")],
-        ["var", "n", "start"], ["if", [">", "n", 1048575], [limit], []]]
-        and lex[6][0] == "while" and lex[-2:] == [store(0, 0), ["return", "n"]],
-        "incorrect token start or EOF")
-    # Non-whitespace, non-comment branch. Reserve the EOF cell before scanning.
-    emit = lex[6][2][-1][3][0][3]
-    require(len(emit) == 6 and emit[:3] == [
-        ["if", [">=", "n", 1048575], [limit], []], ["var", "category", 4], ["var", "spelling", 0]]
-        and emit[3][:2] == ["if", ["==", "c", 34]]
-        and emit[-2:] == [store("category", "spelling"), ["set", "n", ["+", "n", 1]]],
-        "incorrect token reservation or packing")
-    writes = [s[2:] for p in procedures if "tokens" in p["uses"]
-              for s in graph_statements(p["body"]) if s[1] == "set" and
-              (s[2] in ("lineNo", "n", "category", "spelling") and p["proc"] == "lex"
-               or isinstance(s[2], list) and s[2][:2] == ["at", "tokens"])]
-    require(writes == [
-        ["lineNo", call("sourcePosition", "file", "lineIndex")],
-        ["category", 3], ["spelling", call("decode", call("part", "src", ["+", "a", 1],
-                                                        ["-", ["-", "i", "a"], 1]))],
-        ["category", 1], ["category", 2], ["spelling", call("part", "src", "a", ["-", "i", "a"])],
-        store("category", "spelling")[1:], ["n", ["+", "n", 1]], store(0, 0)[1:]],
-        "unexpected token write")
+    check_lexer(bodies)
+    for p in procedures:
+        if p["proc"] == "lex":
+            require(p["args"] == ["src", "start", "file"], "incorrect lexer arguments")
+        elif p["proc"] == "readWord":
+            require(p["args"] == ["asName"], "incorrect word arguments")
+        elif "tokens" in p["uses"]:
+            require(not any(s[1] == "set" and isinstance(s[2], list) and s[2][:2] == ["at", "tokens"]
+                            for s in graph_statements(p["body"])), "unexpected token write")
     current = at("currentToken")
     ahead = call("nextToken", "cursor", "currentToken")
     row = call("row", "currentToken")
@@ -2007,7 +2122,7 @@ def check_write_history(procedures):
     desc, name = ["+", 8192, "p"], at("parameter", "p")
     require(bodies["readClause"][:9] == [
         fail([">=", total, 16], "at", "update-limit", at("intentName", "s")),
-        ["var", "name", call("ident")], ["var", "j", 0],
+        ["var", "name", call("readWord", 1)], ["var", "j", 0],
         ["while", ["&&", ["<", "j", inputs], ["!=", at("parameter", param), "name"]], [advance("j")]],
         ["var", "p", param], fail(["||", ["==", "j", inputs], ["!", at("extent", desc)]],
                                    "at", "update-parameter", "name"),
@@ -4159,7 +4274,7 @@ def check_edge_index(procedures):
         ["if", ["!", take("]")], [
             ["set", at("edgeWindow"), 0], ["var", "more", 1],
             ["while", "more", [
-                ["var", "name", call("ident")],
+                ["var", "name", call("readWord", 1)],
                 ["set", "i", call("declareEdge", cell("edgeIndex", "name"), cell("edge", "i"), "base", "i", "name")],
                 guard(["<", "i", 0], ["do", call("issue", call("row", "currentToken"), ["text", "duplicate"], "name")]),
                 guard(["!", "i"], fail("limit")), ["set", "more", take(",")]]],
@@ -4330,7 +4445,7 @@ def check_scope_index(bodies):
         return guard(["<", dest, 0], issue(line, "unknown-value", key))
 
     for owner in ("readProcs", "graphProcs"):
-        require(sequence(owner, ["var", "key", call("ident")], ["var", "added", declare("key", arity)],
+        require(sequence(owner, ["var", "key", call("readWord", 1)], ["var", "added", declare("key", arity)],
                          ["set", arity, "added"], guard(["!", arity], issue("at", "duplicate", "key"))),
                 owner + ": wrong parameter slot")
     for owner, key in (("bindFlow", "name"), ("checkBlock", at("variable", "i"))):

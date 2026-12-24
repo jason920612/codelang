@@ -15,6 +15,83 @@ fn alpha implements IdentifierStart {
     return [c] = c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ? 1 : 0;
 }
 
+// Letters and underscores may start a name. Decimal digits may follow.
+intent WordByte(c: 0..255) -> 0..1 {
+    uses [IdentifierStart,Digit];
+    ensures result == (c == 95 || 48 <= c && c <= 57 || 65 <= c && c <= 90 || 97 <= c && c <= 122 ? 1 : 0);
+}
+fn wordByte implements WordByte {
+    return [c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c);
+}
+
+// Source names already passed the lexer. Graph names require checking
+// the quoted contents before the cursor leaves the offending token.
+intent WordMode(asName: 0..1, json: 0..1, kind: 0..7) -> -2..1 {
+    uses [];
+    ensures result == (asName == 1 && json == 0 ? (kind == 1 ? 0 : -2) :
+        kind != 3 ? -1 : asName);
+}
+fn wordMode implements WordMode {
+    return [json,asName,kind] = json == 1 || asName == 0 ? (kind == 3 ? asName : -1) :
+        kind != 1 ? -2 : 0;
+}
+
+// Positive values are the packed token kinds. LF advances the line,
+// while space, horizontal tab and CR do not produce a token.
+intent ScanKind(c: 0..255) -> -1..4 {
+    uses [IdentifierStart,Digit];
+    ensures result == (c == 10 ? -1 : c == 9 || c == 13 || c == 32 ? 0 :
+        c == 34 ? 3 : 48 <= c && c <= 57 ? 2 :
+        c == 95 || 65 <= c && c <= 90 || 97 <= c && c <= 122 ? 1 : 4);
+}
+fn scanKind implements ScanKind {
+    return [alpha,digit,c] = alpha(c) == 1 ? 1 : digit(c) == 1 ? 2 :
+        c == 32 || c == 9 || c == 13 ? 0 : c == 10 ? -1 : c == 34 ? 3 : 4;
+}
+
+// Called before the first token, including on each leading comment.
+// A comment already committed the input to source. An opening brace
+// after that must not switch the document back to graph mode.
+intent DocumentMode(prior: 0..2, c: 0..255) -> 0..2 {
+    uses [];
+    ensures result == (c != 123 ? 1 : prior == 1 ? 0 : 2);
+}
+fn documentMode implements DocumentMode {
+    return [prior,c] = c == 123 ? (prior == 1 ? 0 : 2) : 1;
+}
+
+// Zero starts a line comment. Negative rejects a graph comment or
+// a minus not immediately followed by a digit. No text interning is
+// needed to determine if a second byte belongs to an operator.
+intent SymbolWidth(a: 0..255, b: 0..255, mode: 1..2) -> -1..2 {
+    uses [];
+    ensures result == (a == 47 && b == 47 ? (mode == 2 ? -1 : 0) :
+        a == 45 && mode == 2 && (b < 48 || b > 57) ? -1 :
+        (a == 61 || a == 33 || a == 60 || a == 62) && b == 61 ||
+        a == 124 && b == 124 || a == 38 && b == 38 ||
+        a == 46 && b == 46 || a == 45 && b == 62 ? 2 : 1);
+}
+fn symbolWidth implements SymbolWidth {
+    return [a,b,mode] = a == 47 ? (b == 47 ? (mode == 1 ? 0 : -1) : 1) :
+        a == 45 ? (mode == 2 && (b < 48 || b > 57) ? -1 : b == 62 ? 2 : 1) :
+        a == 38 ? (b == 38 ? 2 : 1) : a == 46 ? (b == 46 ? 2 : 1) :
+        a == 124 ? (b == 124 ? 2 : 1) :
+        b == 61 && (a == 33 || a == 60 || a == 61 || a == 62) ? 2 : 1;
+}
+
+// One decoded byte consumes one raw byte or a two-byte escape.
+// The closing quote is handled by the caller, even at full capacity.
+intent LiteralWidth(c: 0..255, afterByte: 0..255, decoded: 0..4096) -> 0..2 {
+    uses [];
+    ensures result == (decoded == 4096 || c < 32 || c == 34 ? 0 : c != 92 ? 1 :
+        afterByte == 34 || afterByte == 92 || afterByte == 110 || afterByte == 114 || afterByte == 116 ? 2 : 0);
+}
+fn literalWidth implements LiteralWidth {
+    return [decoded,c,afterByte] = decoded >= 4096 || c <= 31 || c == 34 ? 0 :
+        c == 92 ? (afterByte == 110 || afterByte == 114 || afterByte == 116 ||
+            afterByte == 92 || afterByte == 34 ? 2 : 0) : 1;
+}
+
 // Inputs occupy the first slots. The last node always holds the result.
 intent ResultSlot(params: 0..8, nodes: 1..32) -> 0..39 {
     uses [];

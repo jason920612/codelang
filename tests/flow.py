@@ -550,6 +550,47 @@ proc saved implements Saved {
         assert int(invoke(work / "digits.exe", *args)) == dividend
 
 
+def check_lexing():
+    src, graph = work / "lex.cl", work / "lex.json"
+    # Source retains comments and a separate unary minus. Graph tokens
+    # never inherit either rule, including before and after the object.
+    src.write_text("// lead\nintent A() -> -1..1 { uses []; ensures result == -1; }\n"
+                   "fn a implements A { return [] = - // sign\n1; }\n")
+    assert int(invoke(clc, "run", src, "a", "--strict")) == -1
+    text = invoke(clc, "graph", src)
+    for raw in (text, b"\xef\xbb\xbf \r\n\t" + text):
+        graph.write_bytes(raw)
+        assert invoke(clc, "graph", graph) == text
+    for bad in (b"// heading\n" + text, text + b"// tail", text.replace(b"{", b"{// x\n", 1),
+                text.replace(b"-1", b"- 1"), text.replace(b"-1", b"-\r\n1"), text.replace(b"-1", b"-// sign\n1")):
+        assert bad != text
+        graph.write_bytes(bad)
+        invoke(clc, "emit-c", graph, "a", "--strict", error="syntax")
+
+    # The cursor must still point at an invalid identifier even with a
+    # newline between it and the following separator.
+    graph.write_bytes(text.replace(b'"fn":"a",', b'"fn":"a!"\n,'))
+    diagnostic = subprocess.run([clc, "diagnose", graph], capture_output=True, timeout=10)
+    result = json.loads(diagnostic.stdout)
+    assert diagnostic.returncode == 1 and result["code"] == "identifier" and result["location"]["line"] == 2, result
+
+    def literal(body):
+        return b'// lead\nunverified proc main() uses [put] { [put] put("' + body + b'"); [] return 0; }\n'
+
+    # Capacity counts decoded bytes. Quoted punctuation is data, and an
+    # escaped quote or backslash does not end the literal.
+    for body in (br'// - 1 { \" \\ \n \r \t', b"x" * 4096, br"\t" * 4096):
+        src.write_bytes(literal(body))
+        graph.write_bytes(invoke(clc, "graph", src))
+        assert invoke(clc, "graph", graph) == graph.read_bytes()
+    for body in (b"x" * 4097, br"\n" * 4097, br"\q", b"a\tb", b"a\nb", b"\\"):
+        src.write_bytes(literal(body))
+        invoke(clc, "emit-c", src, "main", error="syntax string")
+        result = subprocess.run([clc, "diagnose", src], capture_output=True, timeout=10)
+        error = json.loads(result.stdout)
+        assert result.returncode == 1 and error["code"] == "syntax" and error["location"]["line"] == 2, error
+
+
 def check_i64():
     src, graph = work / "i64.cl", work / "i64.json"
     low, high = -(1 << 63), (1 << 63) - 1
@@ -590,7 +631,7 @@ fn value implements Value {{ return [{deps}] = {expr}; }}
         graph.write_bytes(data.replace(key, b'"output":[' + spelling.encode() + b','))
         invoke(clc, "emit-c", graph, "value", "--strict", error="range")
     graph.write_bytes(data.replace(key, b'"output":[-"9223372036854775808",'))
-    invoke(clc, "emit-c", graph, "value", "--strict", error="expected-integer")
+    invoke(clc, "emit-c", graph, "value", "--strict", error="syntax graph punctuation")
 
     # The graph reader, source writer and C emitter must agree on both
     # sides of the JSON precision boundary and at the signed extremes.
@@ -5040,6 +5081,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_expression_identity()
     check_exact_equations()
     check_multiples()
+    check_lexing()
     check_i64()
     check_integer_steps()
     check_affine_orders()

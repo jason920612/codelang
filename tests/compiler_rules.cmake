@@ -39,6 +39,34 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Word, operator and literal classification must hold for every raw byte.
+string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
+               "[c,alpha,digit] = alpha(c) == 1 ? 0 : digit(c)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WordByte")
+string(REPLACE "kind == 3 ? asName : -1"
+               "kind == 3 ? 0 : -1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WordMode")
+string(REPLACE "c == 10 ? -1 : c == 34 ? 3 : 4"
+               "c == 10 ? 0 : c == 34 ? 3 : 4" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanKind")
+string(REPLACE "c == 123 ? (prior == 1 ? 0 : 2)"
+               "c == 123 ? (prior == 1 ? 2 : 0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) DocumentMode")
+string(REPLACE "mode == 1 ? 0 : -1"
+               "mode == 1 ? 0 : 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SymbolWidth")
+string(REPLACE "mode == 2 && (b < 48 || b > 57) ? -1 : b == 62"
+               "mode == 2 && (b < 48 || b > 58) ? -1 : b == 62" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SymbolWidth")
+string(REPLACE "a == 46 ? (b == 46 ? 2 : 1)"
+               "a == 46 ? (b == 47 ? 2 : 1)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SymbolWidth")
+string(REPLACE "decoded >= 4096 || c <= 31"
+               "decoded > 4096 || c <= 31" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralWidth")
+string(REPLACE "afterByte == 92 || afterByte == 34 ? 2 : 0"
+               "afterByte == 92 || afterByte == 34 ? 1 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralWidth")
 # The spelling is part of the compiled value. Check JSON precision, source
 # mode, C signed suffixes and the one magnitude that cannot be negated.
 string(REPLACE "x < -9007199254740991 || x > 9007199254740991 ? 1 : 0"

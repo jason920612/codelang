@@ -9,9 +9,9 @@ buffer updateIndex[16400];
 buffer updateValue[16400];
 buffer updateLine[16400];
 
-unverified proc readClause(s,at,json) uses [updateSize,issue,intentName,ident,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
+unverified proc readClause(s,at,json) uses [updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
     [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
-    [ident] var name = ident();
+    [readWord] var name = readWord(1);
     [] var j = 0;
     [j,inputs,s,parameter,name] while (j<inputs[s] && parameter[s*8+j]!=name) { [j] j = j+1; }
     [s,j] var p = s*8+j;

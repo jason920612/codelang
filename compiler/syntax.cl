@@ -14,53 +14,57 @@ unverified proc issue(at,code,detail) uses [diagnostics,diagnosticError,warn,fil
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
-unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,alpha,digit] {
+unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,scanKind,documentMode,symbolWidth,literalWidth,wordByte,digit] {
     [] var i = 0;
     [] var lineIndex = 1;
     [sourcePosition,file,lineIndex] var lineNo = sourcePosition(file,lineIndex);
     [start] var n = start;
     [n] if (n>1048575) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
     [byte,src] if (byte(src,0)==239 && byte(src,1)==187 && byte(src,2)==191) { [] i = 3; }
-    [i,len,src] while (i < len(src)) {
+    [len,src] var end = len(src);
+    [] var mode = 0;
+    [i,end] while (i < end) {
         [i] var a = i;
         [byte,src,i] var c = byte(src,i);
         [i] i = i + 1;
-        [c] if (c == 32 || c == 13 || c == 10 || c == 9) {
-            [c] if (c==10) {
+        [scanKind,c] var category = scanKind(c);
+        [category] if (category<=0) {
+            [category] if (category<0) {
                 [lineIndex] lineIndex = lineIndex+1;
                 [sourcePosition,file,lineIndex] lineNo = sourcePosition(file,lineIndex);
             }
         } else {
-            [c,byte,src,i] if (c==47 && byte(src,i)==47) {
+            [n,start] if (n==start) {
+                [documentMode,mode,c] mode = documentMode(mode,c);
+                [mode] if (!mode) { [issue,lineNo] issue(lineNo,"syntax","graph comment"); }
+            }
+            [category,symbolWidth,c,byte,src,i,mode] var width = category==4 ? symbolWidth(c,byte(src,i),mode) : 1;
+            [width] if (width<0) { [issue,lineNo] issue(lineNo,"syntax","graph punctuation"); }
+            [width] if (!width) {
                 [byte,src,i] while (byte(src,i) && byte(src,i)!=10) { [i] i = i+1; }
             } else {
                 [n] if (n >= 1048575) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
-                [] var category = 4;
                 [] var spelling = 0;
-                [c] if (c == 34) {
-                    [byte,src,i] while (byte(src,i) && byte(src,i)!=34) {
-                        [byte,src,i] if (byte(src,i)==92) { [i] i = i+1; }
-                        [i] i = i+1;
+                [category] if (category==3) {
+                    [] var decoded = 0;
+                    [byte,src,i] var ch = byte(src,i);
+                    [ch] while (ch!=34) {
+                        [literalWidth,ch,byte,src,i,decoded] var step = literalWidth(ch,ch==92 ? byte(src,i+1) : 0,decoded);
+                        [step] if (!step) { [issue,lineNo] issue(lineNo,"syntax","string"); }
+                        [i,step] i = i+step;
+                        [decoded] decoded = decoded+1;
+                        [byte,src,i] ch = byte(src,i);
                     }
-                    [byte,src,i] if (!byte(src,i)) { [issue,lineNo] issue(lineNo,"syntax","string"); }
-                    [] category = 3;
                     [decode,part,src,a,i] spelling = decode(part(src,a+1,i-a-1));
                     [i] i = i+1;
                 } else {
-                    [alpha,c] if (alpha(c)) {
-                        [] category = 1;
-                        [alpha,byte,src,i,digit] while (alpha(byte(src,i)) || digit(byte(src,i))) { [i] i = i+1; }
+                    [category] if (category==1) {
+                        [wordByte,byte,src,i] while (wordByte(byte(src,i))) { [i] i = i+1; }
                         [i,a] if (i-a > 63) { [issue,lineNo] issue(lineNo,"limit","name"); }
                     } else {
-                        [digit,c] if (digit(c)) {
-                            [] category = 2;
+                        [category] if (category==2) {
                             [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
-                        } else {
-                            [i,len,src] if (i<len(src)) {
-                                [part,src,a] var pair = part(src,a,2);
-                                [pair] if (pair=="==" || pair=="!=" || pair=="<=" || pair==">=" || pair=="||" || pair=="&&" || pair==".." || pair=="->") { [i] i = i+1; }
-                            }
-                        }
+                        } else { [a,width] i = a+width; }
                     }
                     [part,src,a,i] spelling = part(src,a,i-a);
                 }
@@ -88,18 +92,21 @@ unverified proc need(s) uses [take,issue,row,currentToken] {
     [] return 0;
 }
 buffer wire[1];
-unverified proc ident() uses [wire,quoted,alpha,byte,len,error,digit,tokenKind,pop,currentToken] {
-    [wire] if (wire[0]) {
-        [quoted] var id = quoted();
-        [alpha,byte,id,len] if (!alpha(byte(id,0)) || len(id)>63) { [error] error("identifier"); }
+// asName distinguishes identifiers from quoted text such as operators,
+// project paths and field names. Only consume a fully checked word.
+unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,alpha,byte,len,wordByte,pop] {
+    [wordMode,asName,wire,tokenKind,currentToken] var mode = wordMode(asName,wire[0]!=0,tokenKind(currentToken[0]));
+    [mode] if (mode<0) { [error,mode] error(mode==-2 ? "expected-name" : "graph-string"); }
+    [mode] if (mode) {
+        [tokenText,currentToken] var id = tokenText(currentToken[0]);
+        [len,id] var end = len(id);
+        [alpha,byte,id,end] if (!alpha(byte(id,0)) || end>63) { [error] error("identifier"); }
         [] var j = 1;
-        [j,len,id] while (j<len(id)) {
-            [alpha,byte,id,j,digit] if (!alpha(byte(id,j)) && !digit(byte(id,j))) { [error] error("identifier"); }
+        [j,end] while (j<end) {
+            [wordByte,byte,id,j] if (!wordByte(byte(id,j))) { [error] error("identifier"); }
             [j] j = j+1;
         }
-        [id] return id;
     }
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])!=1) { [error] error("expected-name"); }
     [pop] return pop();
 }
 // Mode 3 applies graph spelling rules even before the version is known.
@@ -159,7 +166,7 @@ unverified proc has(list,name,owner) uses [edgeWindow,edge,indexEdge,edgeIndex,o
     [slotId,edge,name] if (slotId && edge[slotId]!=name) { [error] error("internal-edge"); }
     [slotId] return slotId;
 }
-unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken] {
+unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken] {
     [need] need("[");
     [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
     [base] if (!base) { [error] error("limit"); }
@@ -170,7 +177,7 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,ident,declareEdg
         [edgeWindow] edgeWindow[0] = 0;
         [] var more = 1;
         [more] while (more) {
-            [ident] var name = ident();
+            [readWord] var name = readWord(1);
             [declareEdge,edgeIndex,name,edge,i,base] i = declareEdge(edgeIndex[name,1],edge[i,1],base,i,name);
             [i] if (i<0) { [issue,row,name,currentToken] issue(row(currentToken),"duplicate",name); }
             [i] if (!i) { [error] error("limit"); }
@@ -269,7 +276,7 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [take,peek,issue,g
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,pop,ident,currentToken] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,pop,readWord,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -287,7 +294,7 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
     }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(0),at); }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,pop,at] return make("text",pop(),at); }
-    [ident] var name = ident();
+    [readWord] var name = readWord(1);
     [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }
     [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
     [make,name,at] return make("id",name,at);
@@ -330,11 +337,11 @@ buffer local[65600];
 buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
-unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,currentToken,ident,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
+unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
     [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
-    [ident] var name = ident();
+    [readWord] var name = readWord(1);
     [] var inserted = 0;
     [isIntent] if (isIntent) {
         [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] inserted =

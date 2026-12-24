@@ -1230,6 +1230,8 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("integer", [">", "form", 2], [">", "form", 3]),
         ("readRange", ["call", "integer", 0], ["call", "integer", 2]),
         ("loadProgram", ["call", "integer", 3], ["call", "integer", 0]),
+        ("readDeclaration", ["call", "readWord", 1], ["call", "readWord", 0]),
+        ("field", ["call", "readWord", 0], ["call", "readWord", 1]),
         ("procExpr", ["call", "showNumber", ["at", "val", "e"], 2],
          ["call", "showNumber", ["at", "val", "e"], 1]),
         ("showContract", ["call", "showNumber", ["at", "upper", "p"], 1],
@@ -1965,7 +1967,11 @@ def check(source, graph, effects):
         check_operator_pairs()
         check_dispatch_mutations(graph)
         for name, field in (("nextToken", "ensures"), ("setToken", "updates"), ("setToken", "ensures"),
-                            ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures")):
+                            ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures"),
+                            ("alpha", "ensures"), ("digit", "ensures"), ("wordByte", "uses"),
+                            ("wordMode", "ensures"), ("documentMode", "ensures"), ("scanKind", "ensures"),
+                            ("symbolWidth", "inputs"), ("symbolWidth", "ensures"),
+                            ("literalWidth", "inputs"), ("literalWidth", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("mergeSigns", "ensures"), ("recordDistinct", "updates"),
@@ -2097,8 +2103,9 @@ def check(source, graph, effects):
             ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
             ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
             ("parseFactors", ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"], "scaleBy"),
-            ("dimension", ["call", "parseFactors", ["call", "quoted"], 1, "at"],
-             ["call", "parseFactors", ["call", "quoted"], -1, "at"]),
+            ("dimension", ["call", "parseFactors", ["call", "readWord", 0], 1, "at"],
+             ["call", "parseFactors", ["call", "readWord", 0], -1, "at"]),
+            ("parseFactors", ["call", "wordByte", ["call", "byte", "text", "j"]], 1),
             ("canonicalUnit", ["<", "total", 0], ["<=", "total", 0]),
             ("canonicalUnit", ["call", "factorCopies", ["at", "exponent", "j"], "side"],
              ["call", "factorCopies", ["at", "exponent", "j"], 1]),
@@ -2182,7 +2189,16 @@ def check(source, graph, effects):
             ("graphFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
             ("readFn", ["!", "i"], ["<", "i", 0]),
             ("graphFn", ["call", "error", ["text", "limit"]], ["call", "put", ["text", "limit"]]),
-            ("quoted", ["at", "currentToken", 0], ["at", "tokens", ["at", "cursor", 0]]),
+            ("readWord", ["call", "tokenKind", ["at", "currentToken", 0]],
+             ["call", "tokenKind", ["at", "tokens", ["at", "cursor", 0]]]),
+            ("readWord", [">", "end", 63], [">", "end", 64]),
+            ("lex", ["call", "scanKind", "c"], 4),
+            ("lex", ["call", "documentMode", "mode", "c"], ["call", "documentMode", 0, "c"]),
+            ("lex", ["call", "symbolWidth", "c", ["call", "byte", "src", "i"], "mode"],
+             ["call", "symbolWidth", "c", ["call", "byte", "src", "i"], 1]),
+            ("lex", ["+", "i", "step"], ["+", "i", 1]),
+            ("lex", ["+", "decoded", 1], "decoded"),
+            ("lex", ["+", "a", "width"], ["+", "a", 1]),
             ("loadProgram", ["at", "tokens", 0], ["at", "tokens", 1]),
             ("loadProgram", ["at", "tokens", "next"], ["at", "tokens", "end"]),
             ("loadProgram", ["at", "tokens", ["at", "tails", "j"]], ["at", "tokens", "j"]),

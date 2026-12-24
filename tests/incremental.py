@@ -480,7 +480,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
     from audit_native import (check_argument_layout, check_contract_import, check_declarations, check_edge_index,
-                              check_frame_access, check_graph_expression, check_literal_layout,
+                              check_frame_access, check_graph_expression, check_literal_layout, check_token_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_term_evidence)
@@ -601,6 +601,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("showNumber", "num(x);", "num(0 * x);", check_graph_expression, "incorrect graph integer serialization"),
         ("showNumber", "(-9223372036854775807LL - 1LL)", "(-9223372036854775807LL - 0LL)",
          check_graph_expression, "incorrect graph integer serialization"),
+        ("lex", "symbolWidth(c, byte(src, i), mode)", "symbolWidth(c, byte(src, i + 1), mode)",
+         check_token_storage, "incorrect token scan"),
+        ("readWord", "(end > 63)", "(end > 64)", check_token_storage, "incorrect identifier validation"),
+        ("readDeclaration", "readWord(1)", "readWord(0)", check_graph_expression, "incorrect word input mode"),
         ("integer", "quoteInteger(x)", "quoteInteger(x + 1)",
          check_graph_expression, "incorrect graph integer input"),
         ("integer", "decimalStep(x, byte(raw, i), neg)", "decimalStep(x, byte(raw, i + 1), neg)",
@@ -632,7 +636,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            if audit in (check_argument_layout, check_trace_storage, check_product_evidence):
+            if audit is check_token_storage:
+                audit(graph["procedures"], dict(graph["buffers"]))
+            elif audit in (check_argument_layout, check_trace_storage, check_product_evidence):
                 audit(graph["procedures"], graph["functions"])
             else:
                 audit(graph["procedures"])
@@ -945,6 +951,10 @@ proc congruent implements Congruent {
         graph.write_bytes(encoded.replace(old, bad, 1))
         output, log = execute(*warm, ok=False)
         assert not output and "range" in log and cache.read_bytes() == before, log
+    for bad in (b"// before\n" + encoded, encoded + b"// after", encoded.replace(b"{", b"{// hidden\n", 1)):
+        graph.write_bytes(bad)
+        output, log = execute(*warm, ok=False)
+        assert not output and "syntax" in log and cache.read_bytes() == before, log
     graph.write_bytes(encoded)
     output, log = execute(*warm)
     assert output == original and "proof_hits=5" in log and "cache=unchanged" in log, log

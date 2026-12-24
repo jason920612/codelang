@@ -19,11 +19,11 @@ buffer varLine[8192];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
-unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,integer,currentToken] {
+unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,integer,currentToken] {
     [nb,nextIndex] var b = nextIndex(nb[0],513);
     [b] if (!b) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
-    [ident] var name = ident();
+    [readWord] var name = readWord(1);
     [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
     [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
     [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
@@ -32,7 +32,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,ident,builtin,
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,ident,op,lhs,currentToken] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -60,7 +60,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
             [take] if (take("var")) {
                 [action,i] action[i] = "var";
                 [varLine,i,row,currentToken] varLine[i] = row(currentToken);
-                [variable,i,ident] variable[i] = ident();
+                [variable,i,readWord] variable[i] = readWord(1);
                 [safe] if (safe) { [readRange,i] readRange(i); }
                 [need] need("=");
                 [rhs,i,expr] rhs[i] = expr();
@@ -89,7 +89,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     }
     [start] return start;
 }
-unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ident,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
+unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,readWord,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
     [peek,currentToken] while (peek(currentToken,"$string")) {
         [take] if (take("buffer")) {
             [readBuffer] readBuffer();
@@ -106,7 +106,7 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,ide
                     [arity,f] if (arity[f]>=8) { [error] error("arity"); }
                     [row,currentToken] var at = row(currentToken);
                     [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                    [ident] var key = ident();
+                    [readWord] var key = readWord(1);
                     [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
                     [arity,f,added] arity[f] = added;
                     [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }

@@ -20,11 +20,11 @@ buffer rankExpr[8192];
 buffer scopeAt[8192];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,ident,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0];
     [json,take] if (json || take("[")) {
         [json] if (json) { [need] need("["); }
-        [tokenKind,json,currentToken] if (tokenKind(currentToken[0])==(json ? 3 : 1)) { [lengthName,i,ident] lengthName[i] = ident(); }
+        [tokenKind,json,currentToken] if (tokenKind(currentToken[0])==(json ? 3 : 1)) { [lengthName,i,readWord] lengthName[i] = readWord(1); }
         else {
             [extent,i,integer] extent[i] = integer(0);
             [extent,i,json] if (extent[i]>1024 || (!json && !extent[i])) { [error] error("array-size"); }

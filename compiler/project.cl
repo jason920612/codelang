@@ -23,13 +23,13 @@ unverified proc memberPath(root,name,baseline) uses [len,part,issue,row,byte,cap
     [capture] capture(); [put,part,root,prefix] put(part(root,0,prefix)); [put,name] put(name);
     [finish] return finish();
 }
-unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPath,quoted,files,issue,row,take,peek,currentToken] {
+unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPath,readWord,files,issue,row,take,peek,currentToken] {
     [need] need("[");
     [] var more = 1;
     [more] while (more) {
         [fileCount] var i = fileCount[0]+1;
         [i] if (i>64) { [error] error("limit"); }
-        [memberPath,root,quoted] var path = memberPath(root,quoted(),0);
+        [memberPath,root,readWord] var path = memberPath(root,readWord(0),0);
         [] var j = 1;
         [j,i] while (j<i) {
             [files,j,path] if (files[j]==path) { [issue,row,path,currentToken] issue(row(currentToken),"duplicate-source",path); }
@@ -50,7 +50,7 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
             }
         }
         [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-        [projectPolicy,fieldIndex,memberPath,root,quoted] projectPolicy[fieldIndex] = fieldIndex ? memberPath(root,quoted(),1) : 1;
+        [projectPolicy,fieldIndex,memberPath,root,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(root,readWord(0),1) : 1;
         [need] need(";");
     }
     [] return 0;
