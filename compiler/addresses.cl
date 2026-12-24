@@ -1,3 +1,17 @@
+// One cell per nonempty literal occurrence, numbered within its procedure.
+// The expression arena bounds the number of allocations in any one body.
+intent LiteralSlot(used[1]: 0..65535) -> 0..65534 {
+    uses [];
+    requires used[0] < 65535;
+    updates used[0] = used[0] + 1;
+    ensures result == used[0];
+}
+proc literalSlot implements LiteralSlot {
+    [used] var position: 0..65534 = used[0];
+    [used,position] used[0] = position + 1;
+    [position] return position;
+}
+
 // A whole buffer is the only raw argument whose value is not saved.
 // One past the final slot is legal only when no new slot is needed.
 intent AdvanceTemp(priorSlot: 0..64, identifier: 0..1, owner: 0..512) -> 0..64 {

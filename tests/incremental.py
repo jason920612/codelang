@@ -747,6 +747,31 @@ unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
                 assert output == trace and error in log, (output, log)
     assert execute(out, "0", "1")[0] == b"07180"
 
+    # Nine procedures force native grouping. Each must see the same runtime
+    # handle, and the skipped literal must not consume a handle.
+    readers = [f"token{i}" for i in range(7)]
+    literals = 'unverified proc prefix() uses [] { [] var marker = "initial"; [] return "shared"; }\n'
+    literals += "".join(f'unverified proc {name}() uses [] {{ [] return 0 ? "skip" : "shared"; }}\n'
+                        for name in readers)
+    literals += f"unverified proc main() uses [num,put,prefix,{','.join(readers)}] {{\n"
+    literals += "".join(f"[num,{name}] num({name}());\n" for name in ["prefix", *readers])
+    literals += '[num] num("shared"); [num] num("after"); [put,token0] put(token0()); [] return 0; }'
+    log = build(literals, "main")
+    groups = sum(line.startswith("compile group") for line in log.splitlines())
+    assert groups > 1, log
+    assert execute(out)[0] == b"2" * 9 + b"3shared"
+
+    # Shift the compiler's string IDs before all readers. Only prefix and
+    # its native group should change. The runtime now sees shared fourth.
+    edited = literals.replace('"initial";', '"first"; [] var a = "second"; [] var b = "third";')
+    log = build(edited, "main")
+    assert "emit prefix" in log and "emitted=1 code_hits=8" in log, log
+    assert "compile group" in log and f"native compiled=1 reused={groups} linked=1" in log, log
+    emit = [CLC, "emit-c", src, "main"]
+    warm, log = execute(*emit, "--incremental", str(out) + ".clcache")
+    assert warm == execute(*emit)[0] and "code_hits=9 cache=unchanged" in log, log
+    assert execute(out)[0] == b"4" * 9 + b"5shared"
+
     seq = (ROOT / "examples/sequence.cl").read_text(encoding="utf-8")
     build(seq, "main")
     assert execute(out)[0].strip() == b"7"

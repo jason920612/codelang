@@ -17,7 +17,7 @@ assert "unverified" not in unknown["z_read"]
 assert unknown["cl_add"]["proof"] == "cl_add"
 for name in audit_native.CACHE_STUBS:
     assert unknown[name]["proof"] == name and unknown[name]["assumes"] == ["local cache disabled"]
-for name in ("cl_ptr", "z_len", "z_byte", "z_part", "cl_intern", "cl_s", "z_arg", "z_nargs"):
+for name in ("cl_ptr", "z_len", "z_byte", "z_part", "cl_intern", "cl_s", "cl_literal", "z_arg", "z_nargs"):
     assert unknown[name]["proof"] == name and unknown[name]["assumes"]
 try:
     check_macros(audit_native.source(audit_native.RUNTIME[0]).replace("sizeof(a)/", "sizeof(a)+"))
@@ -67,6 +67,10 @@ reject("cl_mod", lambda b: setattr(b[1].expr, "op", "/"))
 reject("cl_stop", lambda b: b[0].args.exprs.__setitem__(2, c.BinaryOp("+", c.ID("message"), c.Constant("int", "99999"))))
 reject_decl("cl_intern", lambda f: setattr(f.decl, "funcspec", ["_Noreturn"]))
 reject("cl_s", lambda b: setattr(b[0].expr.args.exprs[1], "name", c.ID("z_nargs")))
+reject("cl_literal", lambda b: setattr(b[0].cond, "op", "-"))
+reject("cl_literal", lambda b: setattr(b[0].iftrue, "rvalue", c.Constant("int", "1")))
+reject("cl_literal", lambda b: setattr(b[0].iftrue.lvalue, "expr", c.ID("s")))
+reject("cl_literal", lambda b: setattr(b[1], "expr", c.Constant("int", "0")))
 reject("cl_intern", lambda b: setattr(b[5].iftrue.expr.args.exprs[0], "value", 'L"text capacity"'))
 reject("z_nargs", lambda b: setattr(b[0].expr, "name", "cl_used"))
 reject("z_arg", lambda b: setattr(b[0].expr.args.exprs[0], "subscript", c.ID("k")))

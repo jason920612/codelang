@@ -103,7 +103,7 @@ def operation(expr, raw=False):
     elif op == "at":
         valid = len(args) == 2 and identifier(args[0])
     elif raw and op == "text":
-        valid = len(args) == 1 and isinstance(args[0], str)
+        valid = len(args) == 1 and isinstance(args[0], str) and "\0" not in args[0]
     else:
         valid = ((op in ("!", "-") and len(args) == 1) or
                  (op in BINARY and len(args) == 2) or (op == "?:" and len(args) == 3))
@@ -207,18 +207,24 @@ def borrowed_arguments(contract, arguments, buffers):
     return borrowed
 
 
-def runtime(expr, base=0, contracts=None, buffers=None):
+def runtime(expr, base=0, contracts=None, buffers=None, literals=None):
     if not isinstance(expr, list):
         if identifier(expr) and buffers is not None and expr in buffers:
             raise ValueError("buffer used as a scalar")
         return "v_" + expr if identifier(expr) else number(expr)
 
     def operand(value, offset=base):
-        return runtime(value, offset, contracts, buffers)
+        return runtime(value, offset, contracts, buffers, literals)
 
     op, children = operation(expr, raw=True)
     if op == "text":
-        return ("call", "cl_s", ("bytes", children[0].encode("utf-8")))
+        if not children[0]:
+            return number(0)
+        index = next(literals, None) if literals is not None else None
+        if index is None:
+            raise ValueError("missing literal cell")
+        return ("call", "cl_literal", ("&", ("at", "l", ("number", str(index)))),
+                ("bytes", children[0].encode("utf-8")))
     if op == "at":
         return ("call", "AT", "b_" + children[0], operand(children[1]))
     if op in ("!", "&&", "||", "?:"):
@@ -260,9 +266,9 @@ def match(node, expected):
     expect(actual == expected, node, f"translation mismatch: expected {expected!r}, got {actual!r}")
 
 
-def runtime_statement(item, action, operands, store=None, contracts=None, buffers=None):
+def runtime_statement(item, action, operands, store=None, contracts=None, buffers=None, literals=None):
     def value(expr, base=0):
-        return runtime(expr, base, contracts, buffers)
+        return runtime(expr, base, contracts, buffers, literals)
 
     if action == "var":
         declaration(item, initialized=True)
@@ -318,13 +324,17 @@ def runtime_array(decl, *, static):
 
 def runtime_prefix(body):
     items = body.block_items or []
-    expect(len(items) in (2, 3) and isinstance(items[-1], c.Compound), body, "procedure body")
+    expect(2 <= len(items) <= 4 and isinstance(items[-1], c.Compound), body, "procedure body")
     match(items[-2], ("call", "cl_enter"))
-    if len(items) == 2:
-        return 0
-    count = runtime_array(items[0], static=False)
-    expect(items[0].name == "t" and count <= 64, items[0], "temporary storage")
-    return count
+    prefix = items[:-2]
+    count = cells = 0
+    if prefix and isinstance(prefix[0], c.Decl) and prefix[0].name == "t":
+        count = runtime_array(prefix.pop(0), static=False)
+        expect(count <= 64, body, "temporary storage")
+    if prefix:
+        cells = runtime_array(prefix[0], static=True)
+        expect(len(prefix) == 1 and prefix[0].name == "l" and cells <= 65535, body, "literal storage")
+    return count, cells
 
 
 def update_clauses(contract):

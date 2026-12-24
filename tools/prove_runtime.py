@@ -31,6 +31,8 @@ TEXT_ASSUMPTIONS = {
     "cl_intern": ["sequential private table", "s readable for n bytes when n > 0",
                   "standard memcmp and memmove", "8-bit unsigned or two's-complement char"],
     "cl_s": ["valid NUL-terminated C string", "standard strlen", "cl_intern preconditions"],
+    "cl_literal": ["private zero-initialized V cell per nonempty literal",
+                   "sequential calls with the same immutable string and table", "cl_s preconditions"],
 }
 PROVEN = {*ARITH, "cl_index", *TEXT_ASSUMPTIONS}
 
@@ -205,9 +207,11 @@ def text_type(node):
     if pointer:
         require(not node.quals, "qualified text pointer")
         node = node.type
-    require(isinstance(node, c.TypeDecl) and isinstance(node.type, c.IdentifierType)
-            and node.quals == (["const"] if pointer else []), "unexpected text type")
+    require(isinstance(node, c.TypeDecl) and isinstance(node.type, c.IdentifierType), "unexpected text type")
     name = " ".join(node.type.names)
+    if pointer and name == "V" and not node.quals:
+        return "V *"
+    require(node.quals == (["const"] if pointer else []), "unexpected text qualifiers")
     return "const " + name + " *" if pointer else name
 
 

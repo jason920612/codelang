@@ -1,5 +1,6 @@
 """Exercise induction, aliasing and generated code on contracted procedures."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -2255,6 +2256,49 @@ unverified proc main() uses [cells,fill,number,arg,num] {{
     invoke(work / "guards.exe", "6", error="update-alias")
 
 
+def check_literal_order():
+    src = work / "literals.cl"
+    src.write_text("""unverified proc word() uses [] { [] return "inner"; }
+unverified proc show(a,b,c) uses [num] {
+    [num,a] num(a); [num,b] num(b); [num,c] num(c); [] return 0;
+}
+unverified proc main() uses [nargs,num,show,part,word] {
+    [nargs] var extra = nargs() > 1;
+    [extra] if (extra) { [num] num("branch"); }
+    [show,extra] show(extra && "and", !extra || "or", "");
+    [show,part] show(part("unpacked",2,4), "pack", "unpacked");
+    [show,word] show("left", word(), "right");
+    [show,word] show(word(), "left", "last");
+    [] return 0;
+}
+""")
+    (work / "literals.c").write_bytes(invoke(clc, "emit-c", src, "main"))
+    include = str(root / "bootstrap")
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "/I" + include, "literals.c", "/Feliterals.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "-I", include, "literals.c", "-o", "literals.exe")
+    # Only the second run evaluates "branch", "and" and "or". Empty text
+    # stays zero. The substring gets the ID for "pack" before the literal.
+    exe = work / "literals.exe"
+    assert invoke(exe) == b"010" b"221" b"345" b"436"
+    assert invoke(exe, "extra") == b"1" b"110" b"554" b"678" b"769"
+
+    # Fill the entire 65,535-node arena. Even the unevaluated arms
+    # need distinct, consecutive cells in the generated procedure.
+    expr = '"word"'
+    for _ in range(15):
+        expr = f"({expr}||{expr})"
+    program = 'unverified proc main() uses [] { [] return ' + expr + '; }'
+    src.write_text(program)
+    code = invoke(clc, "emit-c", src, "main")
+    assert b"static V l[32768];" in code
+    slots = re.findall(rb'cl_literal\(&l\[(\d+)\],"word"\)', code)
+    assert list(map(int, slots)) == list(range(32768))
+    src.write_text(program.replace("return ", "return !"))
+    invoke(clc, "emit-c", src, "main", error="limit expressions")
+
+
 def check_depth_and_roundtrip():
     src = work / "depth.cl"
     base = "intent I(x: 0..1) -> 0..1 { uses []; ensures result == x; }"
@@ -3193,4 +3237,5 @@ with tempfile.TemporaryDirectory() as tmp:
     check_dependency_lists()
     check_expression_capacity()
     check_tables()
+    check_literal_order()
     check_depth_and_roundtrip()

@@ -9,14 +9,14 @@ from pycparser import c_ast as c, c_parser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_contract_import, check_dispatch_tables,
-                          check_edge_index, check_entry_witness,
+                          check_edge_index, check_entry_witness, check_literal_layout,
                           check_equation_projection, check_frame_access, check_term_evidence,
                           check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           refs, value_comparison)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
-            "cl_enter", "cl_leave", "cl_s"}
+            "cl_enter", "cl_leave", "cl_literal", "l"}
 
 
 def structure(node):
@@ -92,7 +92,7 @@ def direct(node, visible):
     return {n[2:] for n in names if n.startswith(("v_", "z_", "b_"))}
 
 
-def compare_block(body, statements, contracts, buffers, visible=(), reserved=()):
+def compare_block(body, statements, contracts, buffers, visible=(), reserved=(), literals=None):
     visible = set(visible)
     emitted = iter((body.block_items or ()) if body else ())
     total = 0
@@ -130,25 +130,27 @@ def compare_block(body, statements, contracts, buffers, visible=(), reserved=())
         elif action in ("if", "while"):
             require(isinstance(item, c.If if action == "if" else c.While), str(item.coord))
             actual = direct(item.cond, visible)
-            if action == "if":
-                total += compare_block(item.iftrue, operands[1], contracts, buffers, visible, reserved)
-                total += compare_block(item.iffalse, operands[2], contracts, buffers, visible, reserved)
-            else:
-                total += compare_block(item.stmt, operands[1], contracts, buffers, visible, reserved)
         else:
             require(action in ("return", "do") and isinstance(item, c.Return) == (action == "return"),
                     str(item.coord))
             actual = direct(item, visible)
-        translation.runtime_statement(item, action, operands, store, contracts, buffers)
+        translation.runtime_statement(item, action, operands, store, contracts, buffers, literals)
         require(len(actual) == len(expected) and actual == set(expected),
                 f"{item.coord}: expected {expected}, got {actual}")
+        # Static literal numbering follows source order, including both arms.
+        if action == "if":
+            total += compare_block(item.iftrue, operands[1], contracts, buffers, visible, reserved, literals)
+            total += compare_block(item.iffalse, operands[2], contracts, buffers, visible, reserved, literals)
+        elif action == "while":
+            total += compare_block(item.stmt, operands[1], contracts, buffers, visible, reserved, literals)
     require(next(emitted, None) is None, "undeclared statement")
     return total
 
 
 class Temporaries(c.NodeVisitor):
-    def __init__(self, n):
+    def __init__(self, n, cells=0):
         self.n = n
+        self.cells = cells
         self.peak = 0
 
     def visit_Assignment(self, node):
@@ -161,6 +163,12 @@ class Temporaries(c.NodeVisitor):
             self.generic_visit(node)
 
     def visit_UnaryOp(self, node):
+        if node.op == "&" and isinstance(node.expr, c.ArrayRef):
+            ref = node.expr
+            require(isinstance(ref.name, c.ID) and ref.name.name == "l"
+                    and isinstance(ref.subscript, c.Constant) and 0 <= int(ref.subscript.value) < self.cells,
+                    f"{node.coord}: invalid literal address")
+            return
         # sizeof(b_name[0]) in a slice guard is unevaluated. BufferAccess
         # verifies the exact guard and its connection to the saved offset.
         if node.op == "sizeof" and isinstance(node.expr, c.ArrayRef):
@@ -177,6 +185,17 @@ class Temporaries(c.NodeVisitor):
                 f"{node.coord}: temporary out of bounds")
         self.peak = max(self.peak, int(node.subscript.value) + 1)
         self.generic_visit(node)
+
+
+def compare_raw(body, statements, contracts, buffers, visible=(), reserved=()):
+    count, cells = translation.runtime_prefix(body)
+    slots = Temporaries(count, cells)
+    slots.visit(body)
+    require(slots.peak == count, f"{body.coord}: temporary count")
+    literals = iter(range(cells))
+    total = compare_block(body.block_items[-1], statements, contracts, buffers, visible, reserved, literals)
+    require(next(literals, None) is None, f"{body.coord}: unused literal cell")
+    return total
 
 
 def compare_flow(items, statements, slots, calls, limits):
@@ -472,7 +491,7 @@ class BufferAccess(c.NodeVisitor):
         elif name in ("cl_add", "cl_sub", "cl_mul", "cl_div", "cl_mod"):
             require(len(args) == 2, f"{node.coord}: invalid arithmetic call to {name}")
         else:
-            require({"cl_enter": 0, "cl_leave": 1, "cl_s": 1}.get(name) == len(args),
+            require({"cl_enter": 0, "cl_leave": 1, "cl_literal": 2}.get(name) == len(args),
                     f"{node.coord}: unexpected runtime call to {name}")
         self.generic_visit(node)
 
@@ -493,7 +512,7 @@ def check_storage():
     """).ext
     _, buffer, work = nodes
     require(declarations([buffer], []) == {"cells": 16}, "buffer fixture")
-    require(translation.runtime_prefix(work.body) == 2, "temporary fixture")
+    require(translation.runtime_prefix(work.body) == (2, 0), "temporary fixture")
     temp, enter, body = work.body.block_items
     local = body.block_items[0]
     translation.runtime_statement(local, "var", ["i", 0])
@@ -515,6 +534,27 @@ def check_storage():
     temp.storage = []
     enter.name.name = "cl_leave"
     rejects(lambda: translation.runtime_prefix(work.body), "wrong procedure entry")
+
+    raw = """typedef long long V;
+        static V z_word(void) { static V l[2]; cl_enter(); {
+            if (cl_literal(&l[0],"a")) { return cl_leave(cl_literal(&l[1],"b")); }
+            return cl_leave(0LL);
+        } }"""
+    statements = [[[], "if", ["text", "a"], [[[], "return", ["text", "b"]]], []],
+                  [[], "return", ["text", ""]]]
+
+    def check_cells(source):
+        body = c_parser.CParser().parse(source).ext[1].body
+        compare_raw(body, statements, {}, {})
+
+    check_cells(raw)
+    for token, change in [("static V l", "V l"), ("static V l", "static int l"),
+                          ("l[2];", "l[2] = {1,0};"),
+                          ("l[2]", "l[1]"), ("l[2]", "l[3]"), ("l[1]", "l[0]"),
+                          ('"b"', '"a"'), ('cl_literal(&l[0],"a")', 'cl_s("a")'),
+                          ("0LL", 'cl_literal(&l[0],"")')]:
+        rejects(lambda: check_cells(raw.replace(token, change)), f"literal storage {change}")
+    rejects(lambda: translation.runtime(["text", "a\0b"], literals=iter([0])), "truncated literal")
 
 
 def check_erasure():
@@ -560,7 +600,7 @@ def check_i64():
             -9223372036854775808LL;
             9007199254740991LL;
             9007199254740992LL;
-            cl_s("9223372036854775807");
+            cl_literal(&l[0],"9223372036854775807");
         }
     """).ext
     translation.contracted(fn, spec, {})
@@ -569,7 +609,7 @@ def check_i64():
     translation.match(fn.body.block_items[0].expr, translation.runtime(low))
     translation.match(last, translation.runtime(9007199254740991))
     translation.match(first, translation.runtime("9007199254740992"))
-    translation.match(text, translation.runtime(["text", high]))
+    translation.match(text, translation.runtime(["text", high], literals=iter([0])))
     rejects(lambda: translation.tree(invalid), "unrepresentable positive C token")
     for value in (int(low), 9007199254740992, "9007199254740991", "09223372036854775807",
                   "-9223372036854775809", "9223372036854775808"):
@@ -1492,6 +1532,7 @@ def check(source, graph, effects):
     specs, access = tables(graph, effects)
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph["procedures"])
+    check_literal_layout(graph["procedures"])
     check_frame_access(graph["procedures"])
     check_argument_layout(graph["procedures"])
     check_contract_import(graph["procedures"])
@@ -1546,11 +1587,7 @@ def check(source, graph, effects):
         for key, actual in (("reads", mapped.reads), ("writes", mapped.writes), ("calls", calls)):
             require(len(actual) == len(effect[key]) and actual == set(effect[key]),
                     f"{name}: C {key} differ from declaration")
-        count = translation.runtime_prefix(body)
-        slots = Temporaries(count)
-        slots.visit(body)
-        require(slots.peak == count <= 64, f"{name}: temporary count")
-        total += compare_block(body.block_items[-1], proc["body"], specs, buffers, proc["args"], reserved)
+        total += compare_raw(body, proc["body"], specs, buffers, proc["args"], reserved)
     require(not access, f"extra effects {list(access)}")
     require(not bodies, f"unexpected C functions {list(bodies)}")
     if len(sys.argv)==2:
@@ -1570,6 +1607,14 @@ def check(source, graph, effects):
             altered = dict(owner, body=json.loads(encoded.replace(json.dumps(needle), json.dumps(replacement))))
             return [altered if p is owner else p for p in graph["procedures"]]
 
+        for name, needle, replacement in [
+            ("checkProcExpr", ["slice", "literalCount", "f", 1], ["slice", "literalCount", 0, 1]),
+            ("emitDefinition", ["call", "num", ["at", "literalCount", "i"]],
+             ["call", "num", ["at", "literalCount", 0]]),
+            ("procExpr", ["at", "slot", "e"], ["at", "slot", 0]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_literal_layout(changed), name + ": invalid literal storage")
         for name, needle, replacement in [
             ("edges", ["slice", "edgeIndex", "name", 1], ["slice", "edgeIndex", "i", 1]),
             ("edges", ["at", "edgeWindow", 0], ["at", "edgeWindow", 1]),
@@ -1791,12 +1836,12 @@ def check(source, graph, effects):
         call.exprs[-1].args.exprs.reverse()
         rejects(lambda: translation.match(call, expected), "reversed temporary arguments")
         literals = c_parser.CParser().parse(
-            r'void f(void) { cl_s("\077\077/n"); cl_s("??/n"); cl_s("\x4142"); }'
+            r'void f(void) { cl_literal(&l[0],"\077\077/n"); cl_literal(&l[0],"??/n"); cl_literal(&l[0],"\x4142"); }'
         ).ext[0].body.block_items
-        expected = translation.runtime(["text", "??/n"])
+        expected = translation.runtime(["text", "??/n"], literals=iter([0]))
         translation.match(literals[0], expected)
         rejects(lambda: translation.match(literals[1], expected), "raw C trigraph")
-        rejects(lambda: translation.match(literals[2], translation.runtime(["text", "A42"])),
+        rejects(lambda: translation.match(literals[2], translation.runtime(["text", "A42"], literals=iter([0]))),
                 "variable-width hexadecimal escape")
 
     print(f"Checked {len(specs)} strict core functions against standalone and embedded C, "

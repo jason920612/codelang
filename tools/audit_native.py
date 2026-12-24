@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "3045593fa1524c394016eff33b589714b96d272b2b5c8fba6ac9be0ee1d960fd"
+AUDITED_GRAPH = "f818c1acf82e3e7be72344eb5febdd939346381240b2bdfb58dc7132631e1a31"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -226,6 +226,37 @@ def check_value_arguments(procedures):
     for name, pairs in VALUE_PAIRS.items():
         require(list(comparisons(callers[name])) == [value_comparison(a, b) for a, b in pairs],
                 f"{name}: incorrect symbolic value arguments")
+
+
+LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr")
+
+
+def check_literal_layout(procedures):
+    """Bind the allocation, extent and address to the same procedure and node."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in LITERAL_PROCEDURES}
+    require(bodies.keys() == set(LITERAL_PROCEDURES), "missing literal procedure")
+    kind = ["var", "k", at("op", "e")]
+    text = ["==", "k", ["text", "text"]]
+    value = at("val", "e")
+    position = at("slot", "e")
+    require(bodies["checkProcExpr"][:3] == [kind, ["var", "name", value],
+            ["if", ["&&", text, "name"],
+             [["var", "cell", call("literalSlot", cell("literalCount", "f"))],
+              ["set", position, "cell"]], []]], "incorrect literal allocation")
+
+    def put(s, action="do"):
+        return [action, call("put", ["text", s])]
+
+    count = at("literalCount", "i")
+    require(bodies["emitDefinition"][5:7] == [
+        ["if", count, [put("static V l["), ["do", call("num", count)], put("];")], []],
+        put("cl_enter();\n")], "incorrect literal extent")
+    emit = bodies["procExpr"]
+    require(emit[0] == kind and emit[5] == ["if", text, [
+        ["if", ["!", value], [put("(0LL)", "return")], []],
+        put("cl_literal(&l["), ["do", call("num", position)], put("],"),
+        ["do", call("emitBytes", value)], put(")", "return")], []], "incorrect literal address")
 
 
 ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput")
@@ -1397,6 +1428,7 @@ def audit_compiler(clc):
     try:
         procedures = json.loads(graph)["procedures"]
         check_dispatch_tables(procedures)
+        check_literal_layout(procedures)
         check_frame_access(procedures)
         check_argument_layout(procedures)
         check_contract_import(procedures)
@@ -1409,7 +1441,7 @@ def audit_compiler(clc):
         check_write_history(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, concrete frame accesses, argument layout, contract imports, local graph storage, "
+    print("Checked compiler dispatch, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, dependency lists, entry witnesses, equation projections "
           "and write histories.")
 

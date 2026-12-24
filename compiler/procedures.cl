@@ -204,9 +204,14 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
 // Count temporary slots in the existing binding walk. Eager calls and
 // binary operators save earlier operands. Lazy branches reuse the same slots.
 buffer scratch[513];
-unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pureCount,spec,viewCells,effectIndex,readsBuffer,writesBuffer,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,arity,count,checkProcExpr,child,peak,tempUse] {
+buffer literalCount[513];
+unverified proc checkProcExpr(e,f,n,d,writing) uses [bindBuffers,advanceTemp,pureCount,spec,viewCells,effectIndex,readsBuffer,writesBuffer,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
+    [k,name] if (k=="text" && name) {
+        [literalSlot,literalCount,f] var cell = literalSlot(literalCount[f,1]);
+        [slot,e,cell] slot[e] = cell;
+    }
     [k] if (k=="slice") {
         // Only bindBuffers marks a direct contracted array argument.
         [target,e] if (!target[e]) { [issue,loc,e,name] issue(loc[e],"slice-context",name); }
@@ -390,13 +395,17 @@ unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,advanceTemp,op,t
     }
     [] return 0;
 }
-unverified proc procExpr(e,t) uses [advanceTemp,target,count,op,child,put,emitLiteral,val,cname,emitBytes,procExpr,tmp,mathOp,num,writeSite,guardPairs,emitGuards] {
+unverified proc procExpr(e,t) uses [advanceTemp,target,count,op,child,put,emitLiteral,val,cname,emitBytes,procExpr,tmp,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
     [k] if (k=="num") { [put] put("("); [emitLiteral,val,e] emitLiteral(val[e]); [put] return put(")"); }
     [k] if (k=="id") { [cname,val,e] return cname("v_",val[e]); }
-    [k] if (k=="text") { [put] put("cl_s("); [emitBytes,val,e] emitBytes(val[e]); [put] return put(")"); }
+    [k] if (k=="text") {
+        [val,e] if (!val[e]) { [put] return put("(0LL)"); }
+        [put] put("cl_literal(&l["); [num,slot,e] num(slot[e]); [put] put("],");
+        [emitBytes,val,e] emitBytes(val[e]); [put] return put(")");
+    }
     [k] if (k=="at") {
         [cname,val,e] cname("AT(b_",val[e]); [put] put(","); [procExpr,x,t] procExpr(x,t); [put] return put(")");
     }

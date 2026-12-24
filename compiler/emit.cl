@@ -1,8 +1,9 @@
-unverified proc emitDefinition(i) uses [pureCount,showC,signature,put,capacity,scratch,num,emitBlock,body] {
+unverified proc emitDefinition(i) uses [pureCount,showC,signature,put,capacity,scratch,num,emitBlock,body,literalCount] {
     [i,pureCount] if (i<=pureCount[0]) { [showC,i] return showC(i,0); }
     [signature,i] signature(i); [put] put("{");
     [capacity,scratch,i] capacity[0] = scratch[i];
     [capacity] if (capacity[0]) { [put] put("V t["); [num,capacity] num(capacity[0]); [put] put("];"); }
+    [literalCount,i] if (literalCount[i]) { [put] put("static V l["); [num,literalCount,i] num(literalCount[i]); [put] put("];"); }
     [put] put("cl_enter();\n");
     [emitBlock,body,i] emitBlock(body[i]);
     [put] put("}\n");

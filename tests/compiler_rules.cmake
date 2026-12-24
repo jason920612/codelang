@@ -47,6 +47,8 @@ string(REPLACE "cost <= 1000000 - used" "cost < 1000000 - used" broken "${origin
 reject("${broken}" "proof-required|postcondition")
 string(REPLACE "candidate >= capacityLimit" "candidate > capacityLimit" broken "${original}")
 reject("${broken}" "postcondition|proof-required|output-range")
+string(REPLACE "used[0] = position + 1;" "used[0] = position + 0;" broken "${original}")
+reject("${broken}" "update-value")
 string(REPLACE "subscript >= width" "subscript > width" broken "${original}")
 reject("${broken}" "assertion.*proof required")
 string(REPLACE "if (prior == 2)" "if (prior == 1)" broken "${original}")

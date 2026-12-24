@@ -221,3 +221,12 @@ def prove_intern(functions, count, capacity, buckets):
     probe_bounds(count, capacity, buckets)
     append(body, count, capacity)
     returns(block(adapter.body, 1)[0], ("call", "cl_intern", "s", ("call", "strlen", "s")))
+    # Cell invariant: zero or the immutable table handle of this literal.
+    # cl_s establishes the second case. Further appends preserve it.
+    literal = functions["cl_literal"]
+    text_signature(literal, "V", [("slot", "V *"), ("s", "const char *")])
+    branch, result = block(literal.body, 2)
+    cached = ("*", "slot")
+    require(isinstance(branch, c.If) and not branch.iffalse and term(branch.cond) == ("!", cached)
+            and store(branch.iftrue, cached) == ("call", "cl_s", "s"), "literal first use")
+    returns(result, cached)

@@ -1,5 +1,5 @@
 {
-  "bootstrap/cl_runtime.h":{"sha256":"b8055077fd480823aadae6c81067c15e32b99ccbaafd38441ebf58a7f39264f7","declarations":{
+  "bootstrap/cl_runtime.h":{"sha256":"bffcff5a33bd50f25dee48acb7dd765dd1741b5d3c0ba49391da92203e037337","declarations":{
     "cl_ac":{"storage":true,"uses":[]},
     "cl_depth":{"storage":true,"uses":[]},
     "cl_av":{"storage":true,"uses":[]},
@@ -21,6 +21,7 @@
     "cl_ptr":{"proof":"cl_ptr","assumes":["0 <= cl_last < STR_COUNT, immutable entries with O,L >= 0 and NUL at O+L < STR_BYTES"],"args":["id"],"uses":["cl_last","cl_off","cl_pool","cl_stop"],"body":[["if",["cl_last","id"],["call","cl_stop",[]],[]],["return",["cl_off","cl_pool","id"]]]},
     "cl_intern":{"proof":"cl_intern","assumes":["sequential private table","s readable for n bytes when n > 0","standard memcmp and memmove","8-bit unsigned or two's-complement char"],"args":["s","n"],"uses":["STR_BUCKETS","STR_BYTES","STR_COUNT","cl_last","cl_len","cl_map","cl_off","cl_pool","cl_stop","cl_used","memcmp","memmove"],"body":[["if",["n"],["return",[]],[]],["var","h",[]],["for",[["var","i",[]]],["i","n"],["p++","i",["i"]],[["var","c",["i","s"]],["if",["c"],["return",["cl_stop"]],[]],["=","h",["c","h"]]]],["%=","h",["STR_BUCKETS","h"]],["While",["cl_map","h"],[["var","j",["cl_map","h"]],["if",["cl_len","cl_off","cl_pool","j","memcmp","n","s"],["return",["j"]],[]],["=","h",["STR_BUCKETS","h"]]]],["if",["STR_BYTES","STR_COUNT","cl_last","cl_used","n"],["return",["cl_stop"]],[]],["var","id",["cl_last"]],["var","width",["n"]],["var","end",["cl_used","width"]],["call","memmove",["cl_pool","cl_used","n","s"]],["=","cl_pool[end]",["cl_pool","end"]],["=","cl_off[id]",["cl_off","cl_used","id"]],["=","cl_len[id]",["cl_len","id","width"]],["=","cl_used",["end"]],["=","cl_map[h]",["cl_map","h","id"]],["=","cl_last",["id"]],["return",["id"]]]},
     "cl_s":{"proof":"cl_s","assumes":["valid NUL-terminated C string","standard strlen","cl_intern preconditions"],"args":["s"],"uses":["cl_intern","strlen"],"body":[["return",["cl_intern","s","strlen"]]]},
+    "cl_literal":{"proof":"cl_literal","assumes":["private zero-initialized V cell per nonempty literal","sequential calls with the same immutable string and table","cl_s preconditions"],"args":["slot","s"],"uses":["cl_s"],"body":[["if",["slot"],["=","*slot",["cl_s","s","slot"]],[]],["return",["slot"]]]},
     "z_nargs":{"proof":"z_nargs","assumes":["hosted main argc and argv unchanged"],"args":[],"uses":["cl_ac"],"body":[["return",["cl_ac"]]]},
     "z_arg":{"proof":"z_arg","assumes":["hosted main argc and argv unchanged","cl_s preconditions"],"args":["k"],"uses":["cl_ac","cl_av","cl_index","cl_s"],"body":[["return",["cl_ac","cl_av","cl_index","cl_s","k"]]]},
     "z_len":{"proof":"z_len","assumes":["0 <= cl_last < STR_COUNT, immutable entries with O,L >= 0 and NUL at O+L < STR_BYTES"],"args":["id"],"uses":["cl_len","cl_ptr"],"body":[["call","cl_ptr",["id"]],["return",["cl_len","id"]]]},

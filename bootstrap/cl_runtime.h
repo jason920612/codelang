@@ -102,6 +102,12 @@ static V cl_intern(const char *s,size_t n) {
     return id;
 }
 static V cl_s(const char *s) { return cl_intern(s,strlen(s)); }
+/* Each cell belongs to one nonempty literal. Only first execution may
+   intern it, preserving the observable order of new text handles. */
+static V cl_literal(V *slot,const char *s) {
+    if (!*slot) *slot=cl_s(s);
+    return *slot;
+}
 static V z_nargs(void) { return cl_ac; }
 static V z_arg(V k) { return cl_s(cl_av[cl_index(k,cl_ac)]); }
 static V z_len(V id) { cl_ptr(id); return cl_len[id]; }
