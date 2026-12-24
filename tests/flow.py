@@ -1278,6 +1278,19 @@ proc repeated implements Repeated {
         if expected is not None:
             assert list(map(int, result.split())) == expected, (name, values, result)
 
+    # A copy into a fact never consumes a value row. The last live
+    # value remains readable even when a fresh allocation would fail.
+    core("reserveCopy", [32766, 33, 0], [32767, 32767])
+    core("reserveCopy", [32767, 32767, 0], [0, 32767])
+    core("reserveCopy", [32767, 32767, 32], [32, 32767])
+    core("reserveCopy", [33, 33, 1], [1, 33])
+    for source, slot in [(32, 0), (0, 1), (34, 1), (33, 33)]:
+        core("reserveCopy", [33, source, slot], [0, 33])
+    core("resetForm", [8888, 65535, -1024, 32767, 33], [0, 33, 0, 0, 0])
+    core("recordOperands", [0, 0, 71, 33, 70, 33, 0, 65535], [71, 33, 70, 71, 65535])
+    core("recordOperands", [0, 70, 71, 33, 70, 33, 0, 65535])  # Stale right operand.
+    core("recordOperands", [0, 0, 71, 33, 71, 33, 0, 65535])  # Self reference.
+
     key = 2**32 - 1
     core("choiceSite", [65535, 65535], [key])
     core("recordChoice", [31, 31, 19, 0, 0, 0, 0, 0, key, 0, 7, 3],

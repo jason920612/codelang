@@ -241,13 +241,13 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
     [j,n] while (j<n) {
         [axisRow,j] var original = axisRow[j];
-        [refine,clone,original,intentLine,s] var bound = refine(clone(original),intentLine[s]);
+        [refine,copyVal,original,intentLine,s] var bound = refine(copyVal(original,0),intentLine[s]);
         [lo,bound,hi] if (lo[bound]>hi[bound]) { [] return 0; }
         [delta,original,j] var width = delta[original*16+j];
         [trialAxis,axisBase,j,axisCeil,axisMin,axisMax,origin,original,width,lo,bound,hi] var unit =

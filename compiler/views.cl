@@ -80,11 +80,11 @@ buffer readOwner[1024];
 buffer readIndex[1024];
 buffer readValue[1024];
 buffer readHead[1024];
-unverified proc symbolicView(e,frame) uses [op,target,env,slot,lengthName,refine,clone,lengthSlot,loc,lo,hi,extent,issue,val] {
+unverified proc symbolicView(e,frame) uses [op,target,env,slot,lengthName,refine,copyVal,lengthSlot,loc,lo,hi,extent,issue,val] {
     [target,e] var d = target[e];
     [d] if (d>=8192) { [env,frame,slot,e] return env[frame+slot[e]]; }
     [lengthName,d,op,e] if (lengthName[d] && op[e]=="id") {
-        [refine,clone,env,lengthSlot,d,loc,e] var width = refine(clone(env[lengthSlot[d]]),loc[e]);
+        [refine,copyVal,env,lengthSlot,d,loc,e] var width = refine(copyVal(env[lengthSlot[d]],0),loc[e]);
         [lo,width,hi,extent,d] if (lo[width]!=extent[d] || hi[width]!=extent[d]) { [issue,loc,e,val] issue(loc[e],"array-length",val[e]); }
     }
     [d] return d;
@@ -133,7 +133,7 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 }
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,clone,equalValue] {
+unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal,equalValue] {
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
     [side] if (side>=-1 && side<=1) { [side] return side==0; }
@@ -151,8 +151,8 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
     [add,a,b,at] var diff = add(a,b,-1,at);
     [classifyOffset,lo,diff,hi] var match = classifyOffset(lo[diff],hi[diff]);
     [match,facts] if (match<0 && facts[0]) {
-        [checked,refine,clone,a,at] var x = checked(refine(clone(a),at),at);
-        [checked,refine,clone,b,at] var y = checked(refine(clone(b),at),at);
+        [checked,refine,copyVal,a,at] var x = checked(refine(copyVal(a,0),at),at);
+        [checked,refine,copyVal,b,at] var y = checked(refine(copyVal(b,0),at),at);
         [hi,x,lo,y] if (hi[x]<lo[y] || hi[y]<lo[x]) { [] match = 0; }
         else { [equalValue,identity,lo,hi,x,y] if (equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y])) { [] match = 1; } }
     }
@@ -165,14 +165,14 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
     [top,savedTop] top[0] = savedTop;
     [match] return match;
 }
-unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,clone,readValue,varLo,varHi,interval] {
+unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
     [] var j = 0;
     [j,readCount] while (j<readCount[0]) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
         [sameSnapshot,readOwner,j,d,readHead,head] if (sameSnapshot(readOwner[j],readHead[j],d,head)) {
             [matchCell,x,readIndex,j,at] if (matchCell(x,readIndex[j],at)==1) {
-                [checked,refine,clone,readValue,j,at] return checked(refine(clone(readValue[j]),at),at);
+                [checked,refine,copyVal,readValue,j,at] return checked(refine(copyVal(readValue[j],0),at),at);
             }
         }
         [j] j = j+1;
@@ -187,8 +187,8 @@ unverified proc snapshotCell(d,x,head,at) uses [recordRead,formA,sameSnapshot,re
     [v] return v;
 }
 // Read identities retain a direct link to the version at the original
-// read. A clone remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+// read. A copy remains usable even across a subsequent write.
+unverified proc compareReads(a,b,k,at,e) uses [resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
     [resolveRead,a,at] a = resolveRead(a,at);
     [resolveRead,b,at] b = resolveRead(b,at);
     [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
@@ -219,7 +219,8 @@ unverified proc compareReads(a,b,k,at,e) uses [choiceSite,activeCall,choiceInfo,
                     groupRow(choiceRows[groupOffset(tag),8],current,amount,direction[next]);
                 [addOrder,orderCount,orderLeft,orderRight,orderDir,current,picked]
                     addOrder(orderCount,orderLeft,orderRight,orderDir,current,picked,0,0);
-                [formKind,current] formKind[current] = 0;
+                [resetForm,formRow,formKind,formA,formB,current] resetForm(
+                    formRow[current,1],formKind[current,1],formA[current,1],formB[current,1],current);
                 [identity,picked] current = identity[picked];
             }
             [pos] pos = pos+1;

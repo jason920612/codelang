@@ -255,7 +255,7 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[8192];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,clone,constVal,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,constVal,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
@@ -268,12 +268,12 @@ unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,history
         [] var match = -1;
         [i] if (i<0) {
             [revisit] if (revisit) {
-                [checked,refine,clone,x,at] x = checked(refine(clone(x),at),at);
+                [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
                 [] revisit = 0;
             }
             [outsideRegion,lo,x,hi,first,second] if (outsideRegion(lo[x],hi[x],first,second)) { [] match = 0; }
         } else { [matchCell,x,first,at] match = matchCell(x,first,at); }
-        [match] if (match==1) { [checked,refine,clone,second,at] return checked(refine(clone(second),at),at); }
+        [match] if (match==1) { [checked,refine,copyVal,second,at] return checked(refine(copyVal(second,0),at),at); }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
         [historyPrevious,entry] i = historyPrevious(entry);
     }
@@ -283,12 +283,12 @@ unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,history
 
 // Preserve the range already established for this read when a later
 // premise identifies the source. Never narrow the shared source row.
-unverified proc savedValue(v,at) uses [clone,facts,readCount,resolveRead,identity,narrow,lo,hi,checked] {
+unverified proc savedValue(v,at) uses [copyVal,facts,readCount,resolveRead,identity,narrow,lo,hi,checked] {
     [facts,readCount] if (!facts[0] || !readCount[0]) { [v] return v; }
     [resolveRead,v,at] var source = resolveRead(v,at);
     [identity,source,v] if (identity[source]==identity[v]) { [v] return v; }
     [lo,source,v,hi] if (lo[source]<lo[v] || hi[source]>hi[v]) {
-        [clone,source] source = clone(source);
+        [copyVal,source] source = copyVal(source,0);
         [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
     }
     [checked,source,at] return checked(source,at);

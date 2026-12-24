@@ -32,13 +32,10 @@ buffer witness[1];
 buffer low[8];
 buffer high[8];
 
-unverified proc interval(a,b,fresh) uses [arbitrary,axes,formRow,formKind,formA,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
-    [top] var v = top[0]+1;
-    [v] if (v>=32768) { [error] error("proof-budget"); }
-    [top,v] top[0] = v;
-    [formRow,v] formRow[v] = v;
-    [formKind,v] formKind[v] = 0;
-    [formA,v] formA[v] = 0;
+unverified proc interval(a,b,fresh) uses [arbitrary,axes,storeRow,resetForm,formRow,formKind,formA,formB,clearTerms,initInterval,identity,top,error,lo,hi,origin,opaque,delta] {
+    [storeRow,top] var v = storeRow(top,32767);
+    [v] if (!v) { [error] error("proof-budget"); }
+    [resetForm,formRow,formKind,formA,formB,v] resetForm(formRow[v,1],formKind[v,1],formA[v,1],formB[v,1],v);
     [clearTerms,delta,v] clearTerms(delta[v*16,16]);
     [initInterval,lo,hi,origin,opaque,identity,v,a,b] initInterval(
         lo[v,1],hi[v,1],origin[v,1],opaque[v,1],identity[v,1],v,a,b);
@@ -48,16 +45,17 @@ unverified proc interval(a,b,fresh) uses [arbitrary,axes,formRow,formKind,formA,
     [v] return v;
 }
 unverified proc constVal(x) uses [interval] { [interval,x] return interval(x,x,0); }
-// A fresh destination or a reserved path-fact row never aliases the
-// source row. Each checked transfer borrows only its own fields.
-unverified proc copyVal(a,b) uses [formRow,copyTag,copyRange,copyTerms,lo,hi,origin,opaque,delta,identity] {
-    [formRow,b,a] formRow[b] = formRow[a];
+// A zero destination requests a fresh row. A fact goes into its reserved
+// slot. Both write all fields directly without constructing a zero value.
+unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formRow,formKind,formA,formB,copyTag,copyRange,copyTerms,lo,hi,origin,opaque,delta,identity] {
+    [reserveCopy,top,a,requested] var b = reserveCopy(top,a,requested);
+    [b] if (!b) { [error] error("proof-budget"); }
+    [resetForm,formRow,formKind,formA,formB,b,a] resetForm(formRow[b,1],formKind[b,1],formA[b,1],formB[b,1],formRow[a]);
     [copyTag,identity,b,a,opaque] copyTag(identity[b,1],identity[a,1],opaque[b,1],opaque[a,1]);
     [copyRange,lo,b,a,hi,origin] copyRange(lo[b,1],lo[a,1],hi[b,1],hi[a,1],origin[b,1],origin[a,1]);
     [copyTerms,delta,b,a] copyTerms(delta[b*16,16],delta[a*16,16]);
     [b] return b;
 }
-unverified proc clone(a) uses [copyVal,constVal] { [copyVal,a,constVal] return copyVal(a,constVal(0)); }
 // Decompose V = residual + ka*A + kb*B. With a single premise A,
 // pass A twice and set kb=0. Never read an unused or opaque fact row.
 // All three input slices are read-only. The private residual vector is
@@ -292,7 +290,7 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
 // verified child are unconditional premises. Keep the original order
 // even if signed endpoints cannot be subtracted. Shift only the affine
 // copy, so <= never becomes a strict edge between the original values.
-unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
+unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -306,17 +304,17 @@ unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,cho
         [collectChoices,x,y,frame,resultSlot] var amount = collectChoices(x,y,frame,resultSlot);
         [amount] if (!amount) { [] return 0; }
         [amount] if (amount==2) {
-            [recordOperands,formA,output,formB,pendingArms] recordOperands(
-                formA[output,1],formB[output,1],output,pendingArms[0],pendingArms[1]);
+            [recordOperands,formA,output,formB,pendingArms,formRow,formKind] recordOperands(
+                formA[output,1],formB[output,1],output,pendingArms[0],pendingArms[1],
+                formRow[output,1],formKind[output,1],"choice");
         } else {
             [choiceGroups] if (choiceGroups[0]>=32) { [] return 0; }
             [choiceGroups] var groupId = choiceGroups[0]+1;
-            [storeChoices,pendingArms,choiceRows,groupOffset,groupId,formA,output,formB,amount]
+            [storeChoices,pendingArms,choiceRows,groupOffset,groupId,formA,output,formB,amount,formKind]
                 var published = storeChoices(pendingArms,choiceRows[groupOffset(groupId),8],
-                    formA[output,1],formB[output,1],groupId,amount);
+                    formA[output,1],formB[output,1],groupId,amount,formKind[output,1],"choice");
             [choiceGroups,published] choiceGroups[0] = published;
         }
-        [formKind,output] formKind[output] = "choice";
         [] return 0;
     }
     [k] if (k!="<" && k!="<=" && k!=">" && k!=">=" && k!="==") { [] return 0; }
@@ -550,7 +548,7 @@ unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoan
     [checked,out,loc,e] return checked(out,loc[e]);
 }
 // Keep the direct operands, never an expanded expression. A fresh row
-// has no history. A clone follows the saved operation independently of
+// has no history. A copy follows the saved operation independently of
 // its value identity. A simplified expression can still denote a read.
 buffer formRow[32768];
 buffer formKind[32768];
@@ -558,10 +556,10 @@ buffer formA[32768];
 buffer formB[32768];
 
 // Recover a factor or residual from a checked product. A successful
-// division can return a clone of an earlier operand. Its original form
+// division can return a copy of an earlier operand. Its original form
 // remains available by identity for the next digit, independently of the
 // direct quotient or remainder relation needed for recomposition.
-unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,clone,add,sameTermOperand,doubleDivision,remainingFactor] {
+unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,constVal,refine,copyVal,add,sameTermOperand,doubleDivision,remainingFactor] {
     [formRow,x] var direct = formRow[x];
     [identity,x] var owner = identity[x];
     [digitForm,direct,owner,identity,formKind] var root = digitForm(direct,owner,identity[direct],identity[owner],
@@ -576,7 +574,7 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
         [doubleDivision,lo,y,hi,sameTermOperand,product,digitRow,modulo] var partId =
             doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow),modulo,product);
         [partId] if (partId<0) { [constVal] return constVal(0); }
-        [partId] if (partId) { [refine,clone,partId,at] return refine(clone(partId),at); }
+        [partId] if (partId) { [refine,copyVal,partId,at] return refine(copyVal(partId,0),at); }
     }
     [k] var attempts = k=="+" ? 2 : 1;
     [attempts] while (attempts) {
@@ -594,9 +592,9 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
                 [min,remainderBound,lo,y,hi] var limit = min(remainderBound(lo[y]),remainderBound(hi[y]));
                 [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
                         residualFits(lo[product],hi[product],lo[digitRow],hi[digitRow],limit,k=="-")) {
-                    [modulo] if (!modulo) { [refine,clone,otherFactor,at] return refine(clone(otherFactor),at); }
+                    [modulo] if (!modulo) { [refine,copyVal,otherFactor,at] return refine(copyVal(otherFactor,0),at); }
                     [digitRow] if (!digitRow) { [constVal] return constVal(0); }
-                    [refine,clone,digitRow,at] var r = refine(clone(digitRow),at);
+                    [refine,copyVal,digitRow,at] var r = refine(copyVal(digitRow,0),at);
                     [k,add,constVal,r,at] return k=="-" ? add(constVal(0),r,-1,at) : r;
                 }
             }
@@ -611,7 +609,7 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
 // For a checked division, both (x/d)*d and x-x%d denote the whole
 // multiple. When elementary arithmetic is safe, retain its affine form
 // as well as the bounds from truncation. Otherwise use only the latter.
-unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,remainderBound,wholeEdge,remainderEdge,productFits,subtractionFits,multiply,add,narrow,interval,clone,arithmeticTerm] {
+unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,remainderBound,wholeEdge,remainderEdge,productFits,subtractionFits,multiply,add,narrow,interval,copyVal,arithmeticTerm] {
     [formA,pair] var dividend = formA[pair];
     [formB,pair] var divisor = formB[pair];
     [max,remainderBound,lo,divisor,hi] var limit = max(remainderBound(lo[divisor]),remainderBound(hi[divisor]));
@@ -633,7 +631,7 @@ unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,
     }
     [v] if (!v) { [interval,left,right] v = interval(left,right,0); }
     else {
-        [v,a,b] if (v==a || v==b) { [clone,v] v = clone(v); }
+        [v,a,b] if (v==a || v==b) { [copyVal,v] v = copyVal(v,0); }
         [narrow,lo,v,hi,left,right] narrow(lo[v,1],hi[v,1],left,right);
     }
     [arithmeticTerm,v,residue,dividend,divisor] return arithmeticTerm(v,residue ? "%" : "whole",dividend,divisor);
@@ -642,7 +640,7 @@ unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,
 // Both operands have already been checked. Recover a saved operand
 // before forming independent extrema that might overflow. Addition
 // also rejoins a whole part and remainder of the very same division.
-unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTermOperand,refine,clone,multipleRange,reverseSum] {
+unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTermOperand,refine,copyVal,multipleRange,reverseSum] {
     [formRow,a] var pair = formRow[a];
     [formRow,b] var other = formRow[b];
     [] var side = 0;
@@ -657,7 +655,7 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
             [sum,k,sameTermOperand,second,outside] var hitB = (sum || k=="+") && sameTermOperand(second,outside);
             [hitB,k,sameTermOperand,first,outside] var hitA = !hitB && k=="-" && sameTermOperand(first,outside);
             [reverseSum,first,second,sum,k,side,hitA,hitB] var recovered = reverseSum(first,second,sum,k=="+",side,hitA,hitB);
-            [recovered] if (recovered) { [refine,clone,recovered,at] return refine(clone(recovered),at); }
+            [recovered] if (recovered) { [refine,copyVal,recovered,at] return refine(copyVal(recovered,0),at); }
         }
         [side] side = side+1;
     }
@@ -670,7 +668,7 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
     [formKind,pair] if (formKind[pair]=="%") { [other] pair = other; [formRow,a] other = formRow[a]; }
     [formKind,pair,other,sameTermOperand,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
             sameTermOperand(formA[pair],formA[other]) && sameTermOperand(formB[pair],formB[other])) {
-        [refine,clone,formA,pair,at] return refine(clone(formA[pair]),at);
+        [refine,copyVal,formA,pair,at] return refine(copyVal(formA[pair],0),at);
     }
     [] return 0;
 }
@@ -696,13 +694,13 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [mode] if (mode==1) { [y] return y; }
     [hull,lo,x,y,hi] return hull(lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
 }
-unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,clone,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,constVal,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
     [op,e] var k = op[e];
     [k] if (k=="num") { [constVal,val,e] return constVal(val[e]); }
-    [k] if (k=="id") { [savedValue,checked,refine,clone,env,frame,slot,e,at] return savedValue(checked(refine(clone(env[frame+slot[e]]),at),at),at); }
+    [k] if (k=="id") { [savedValue,checked,refine,copyVal,env,frame,slot,e,at] return savedValue(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
@@ -741,7 +739,7 @@ unverified proc symbolic(e,frame) uses [partialProduct,knownOrder,collectChoices
     [k] if (k=="neg") {
         [formRow,x] var inner = formRow[x];
         [formKind,inner] if (formKind[inner]=="neg") {
-            [checked,refine,clone,formB,inner,at] return checked(refine(clone(formB[inner]),at),at);
+            [checked,refine,copyVal,formB,inner,at] return checked(refine(copyVal(formB[inner],0),at),at);
         }
         [constVal] var zero = constVal(0);
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);

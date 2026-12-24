@@ -811,7 +811,7 @@ def check_write_history(procedures):
         ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
         ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "applyUpdate", "proveLoop"}),
-        ("storeRow", {"checkStore", "applyUpdate", "proveLoop"}),
+        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -1050,7 +1050,7 @@ def check_region_history(bodies):
         "havocBlock: incorrect loop range")
 
     def refined(row):
-        return call("checked", call("refine", call("clone", row), "at"), "at")
+        return call("checked", call("refine", call("copyVal", row, 0), "at"), "at")
 
     # A negative head is either a region or a complete invalidation.
     # Only a proven disjoint read can pass an intervening region.
@@ -1546,16 +1546,18 @@ def check_contract_import(procedures):
 
     groups = at("choiceGroups", 0)
     tags = [["slice", field, "output", 1] for field in ("formA", "formB")]
-    pair = [["do", call("recordOperands", *tags, "output", at(scratch, 0), at(scratch, 1))]]
-    many = [stop([">=", groups, 32]), ["var", "groupId", ["+", groups, 1]],
-            ["var", "published", call("storeChoices", scratch, group("groupId"), *tags, "groupId", "amount")],
-            ["set", groups, "published"]]
     label = ["text", "choice"]
+    kind = cell("formKind", "output")
+    pair = [["do", call("recordOperands", *tags, "output", at(scratch, 0), at(scratch, 1),
+                        cell("formRow", "output"), kind, label)]]
+    many = [stop([">=", groups, 32]), ["var", "groupId", ["+", groups, 1]],
+            ["var", "published", call("storeChoices", scratch, group("groupId"), *tags, "groupId", "amount", kind, label)],
+            ["set", groups, "published"]]
     disjunction = ["==", "k", ["text", "||"]]
     require(operations(bodies["importBounds"])[4] == ["if", disjunction, [
         ["var", "output", at("env", ["+", "frame", "resultSlot"])], stop(at("formKind", "output")),
         ["var", "amount", call("collectChoices", "x", "y", "frame", "resultSlot")], stop(["!", "amount"]),
-        ["if", ["==", "amount", 2], pair, many], ["set", at("formKind", "output"), label], ["return", 0]], []],
+        ["if", ["==", "amount", 2], pair, many], ["return", 0]], []],
         "wrong result slot or incomplete choice")
 
     def header(current, count):
@@ -1642,7 +1644,8 @@ def check_contract_import(procedures):
         ["var", "next", ["+", at("facts", 0), 1]], *header("current", "amount"),
         choice_record("next", 0, ["-", "amount", 1], 3),
         ["var", "picked", select("current", "amount", at("direction", "next"))],
-        ["do", call("addOrder", *rows, "current", "picked", 0, 0)], ["set", at("formKind", "current"), 0],
+        ["do", call("addOrder", *rows, "current", "picked", 0, 0)],
+        reset_form("current", "current"),
         ["set", "current", at("identity", "picked")]], "unproved choice or missing replay arm")
 
     # The proof key encodes the caller's body. Independently verify
@@ -1942,6 +1945,40 @@ def check_product_evidence(procedures, functions):
         "multiply: incorrect product evidence")
 
 
+# The two fact snapshots write the newly recorded fact. Every other
+# call must reserve a new destination, including after a scratch rewind.
+COPY_SOURCES = {
+    "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
+    "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
+    "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
+    "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
+    "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
+    "savedValue": [("source", 0)], "symbolicView": [(at("env", at("lengthSlot", "d")), 0)],
+    "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
+}
+
+
+def check_copy_sources(procedures):
+    from prove_runtime import require
+
+    def copies(node):
+        if isinstance(node, list):
+            if node[:2] == ["call", "copyVal"]:
+                yield node
+            for child in node:
+                yield from copies(child)
+
+    callers = {p["proc"]: p["body"] for p in procedures if "copyVal" in p["uses"]}
+    require(callers.keys() == COPY_SOURCES.keys(), "incorrect symbolic copy callers")
+    for owner, sites in COPY_SOURCES.items():
+        require(list(copies(callers[owner])) == [call("copyVal", *args) for args in sites],
+                owner + ": incorrect copy source or destination")
+
+
+def reset_form(row, root):
+    return ["do", call("resetForm", *(cell(name, row) for name in ("formRow", "formKind", "formA", "formB")), root)]
+
+
 def check_term_evidence(procedures):
     """Check the evidence passed from unverified traversal to the term rules."""
     from prove_runtime import require
@@ -1963,17 +2000,18 @@ def check_term_evidence(procedures):
     # Row numbers are local to one path. A new interval must discard all
     # old evidence and a clone must inherit all fields from the same row.
     fresh = [cell(t, "v") for t in ("lo", "hi", "origin", "opaque", "identity")]
+    def reject_empty(row):
+        return ["if", ["!", row], [["do", call("error", ["text", "proof-budget"])]], []]
+
     require(bodies["interval"] == [
-        ["var", "v", ["+", at("top"), 1]],
-        ["if", [">=", "v", 32768], [["do", call("error", ["text", "proof-budget"])]], []],
-        ["set", at("top"), "v"], ["set", at("formRow", "v"), "v"],
-        ["set", at("formKind", "v"), 0], ["set", at("formA", "v"), 0],
+        ["var", "v", call("storeRow", "top", 32767)], reject_empty("v"), reset_form("v", "v"),
         ["do", call("clearTerms", terms("v"))], ["do", call("initInterval", *fresh, "v", "a", "b")],
         ["if", "fresh", [["do", call("arbitrary", "axes", cell("opaque", "v"),
             cell("delta", ["+", ["*", "v", 16], ["%", at("axes"), 16]]), "a", "b")]], []], ["return", "v"]],
         "interval: stale symbolic row")
     require(bodies["copyVal"] == [
-        ["set", at("formRow", "b"), at("formRow", "a")],
+        ["var", "b", call("reserveCopy", "top", "a", "requested")], reject_empty("b"),
+        reset_form("b", at("formRow", "a")),
         ["do", call("copyTag", *fields("identity", "opaque"))],
         ["do", call("copyRange", *fields("lo", "hi", "origin"))],
         ["do", call("copyTerms", terms("b"), terms("a"))], ["return", "b"]],
@@ -2001,10 +2039,10 @@ def check_term_evidence(procedures):
     plus = ["==", "k", ["text", "+"]]
     term = bodies["arithmeticTerm"]
     skip = ["&&", ["&&", ["!", at("opaque", "v")], ["!=", "k", ["text", "whole"]]], ["!=", "k", ["text", "%"]]]
-    require(term[:10] == [
+    require(term[:8] == [
         stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
-        ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b")],
-        ["set", at("formKind", "v"), "k"], ["set", at("formRow", "v"), "v"],
+        ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b",
+                    cell("formRow", "v"), cell("formKind", "v"), "k")],
         stop(["||", ["||", ["!=", at("identity", "v"), "v"], skip], ["==", *bounds("v")]], "v"),
         ["var", "twice", call("doubleOperand", product, *bounds("a"), *bounds("b"))],
         ["if", "twice", [["set", "k", ["text", "+"]],
@@ -2024,7 +2062,7 @@ def check_term_evidence(procedures):
                                    at("termOp", "i"), "k", "head", "aligned", "crossed")],
              stop("found", call("refineOrder", "v"))]
     slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
-    require(term[10:] == [
+    require(term[8:] == [
         ["var", "direct", call("probeLimit", at("termCount", 1), at("orderCount", 2))],
         ["while", "i", [["set", "i", ["-", "i", 1]], ["if", ["==", at("termOp", "i"), "k"], match, []],
                         ["if", ["&&", ["!", "i"], "direct"],
@@ -2044,7 +2082,7 @@ def check_term_evidence(procedures):
                                      at("identity", owner), divided)]]
 
     def refined(row):
-        return call("refine", call("clone", row), "at")
+        return call("refine", call("copyVal", row, 0), "at")
 
     args = next(p["args"] for p in procedures if p["proc"] == "unpackDigit")
     unpack = bodies["unpackDigit"]
@@ -2595,7 +2633,7 @@ def check_entry_witness(procedures):
         ["var", "j", 0], ["var", "hasWideAxis", 0],
         ["while", ["<", "j", "n"], [
             ["var", "original", at("axisRow", "j")],
-            ["var", "bound", call("refine", call("clone", "original"), at("intentLine", "s"))],
+            ["var", "bound", call("refine", call("copyVal", "original", 0), at("intentLine", "s"))],
             reject([">", left, right]), ["var", "width", at("delta", ["+", ["*", "original", 16], "j"])],
             ["var", "unit", call("trialAxis", *slots, base, "width", left, right)],
             ["set", width, "unit"],
@@ -2795,6 +2833,7 @@ def audit_compiler(clc):
         check_write_history(procedures)
         check_step_meter(procedures)
         check_order_search(procedures)
+        check_copy_sources(procedures)
         strict = exempt = statements = allows = 0
         for definition in (*parsed["functions"], *procedures):
             if definition["unverified"]:

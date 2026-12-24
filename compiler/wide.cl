@@ -326,9 +326,8 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
     // Simplification may return an existing operand or a clone. Do not
     // change its identity or overwrite a relation on a previous row.
     [v,a,b] if (v<=a || v<=b) { [v] return v; }
-    [recordOperands,formA,v,formB,a,b] recordOperands(formA[v,1],formB[v,1],v,a,b);
-    [formKind,v,k] formKind[v] = k;
-    [formRow,v] formRow[v] = v;
+    [recordOperands,formA,v,formB,a,b,formRow,formKind,k] recordOperands(
+        formA[v,1],formB[v,1],v,a,b,formRow[v,1],formKind[v,1],k);
     [identity,v,opaque,k,lo,hi] if (identity[v]!=v || (!opaque[v] && k!="whole" && k!="%") || lo[v]==hi[v]) { [v] return v; }
     // The original operation has already passed the signed endpoint
     // checks. Canonicalize its identity only, never its evaluation.

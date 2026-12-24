@@ -241,9 +241,11 @@ fn groupOffset implements GroupOffset {
 
 intent StoreChoices(entries[8]: 0..32767, rows[8]: 0..32767,
                     tag[1]: -1024..32767, width[1]: 0..32767,
-                    groupId: 1..32, amount: 3..8) -> 1..32 {
+                    groupId: 1..32, amount: 3..8,
+                    opCell[1]: 0..65535, token: 1..65535) -> 1..32 {
     uses [];
-    requires tag[0] == 0;
+    requires tag[0] == 0 && width[0] == 0 && opCell[0] == 0;
+    updates opCell[0] = token;
     updates rows[0] = entries[0];
     updates rows[1] = entries[1];
     updates rows[2] = entries[2];
@@ -267,6 +269,7 @@ proc storeChoices implements StoreChoices {
     [entries,rows] rows[7] = entries[7];
     [tag,groupId] tag[0] = groupId;
     [width,amount] width[0] = amount;
+    [opCell,token] opCell[0] = token;
     [groupId] return groupId;
 }
 

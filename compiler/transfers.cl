@@ -1,3 +1,47 @@
+// Zero requests a fresh copy. A nonzero request must be one of the
+// 32 reserved facts. Neither can overwrite a live source value.
+// Even at capacity, a fact can still be saved without moving the cursor.
+intent ReserveCopy(last[1]: 0..32767, source: 0..32767, requested: 0..32767) -> 0..32767 {
+    uses [StoreRow];
+    updates last[0] = source >= 33 && source <= last[0] && requested == 0 && last[0] < 32767 ?
+        last[0]+1 : last[0];
+    ensures result == (source <= 32 || source > last[0] || requested > 32 ? 0 :
+        requested != 0 ? requested : last[0] == 32767 ? 0 : last[0]+1) &&
+        (result == 0 || result < source || result > source);
+}
+proc reserveCopy implements ReserveCopy {
+    [] var dest: 0..32 = 0;
+    [last,source,requested] if (source >= 33 && source <= last[0] && requested <= 32) {
+        [requested] if (requested == 0) {
+            [last,storeRow] var fresh = storeRow(last,32767);
+            [fresh] return fresh;
+        }
+        [requested] dest = requested;
+    }
+    [last] last[0] = last[0];
+    [dest] return dest;
+}
+
+// A reused row must forget both operands, the saved-read backlink
+// and the operation. A copy still denotes its source expression.
+intent ResetForm(rootCell[1]: 0..32767, opCell[1]: 0..65535,
+                 leftCell[1]: -1024..32767, rightCell[1]: 0..32767,
+                 expressionId: 33..32767) -> 0..0 {
+    uses [];
+    updates rootCell[0] = expressionId;
+    updates opCell[0] = 0;
+    updates leftCell[0] = 0;
+    updates rightCell[0] = 0;
+    ensures result == 0;
+}
+proc resetForm implements ResetForm {
+    [rootCell,expressionId] rootCell[0] = expressionId;
+    [opCell] opCell[0] = 0;
+    [leftCell] leftCell[0] = 0;
+    [rightCell] rightCell[0] = 0;
+    [] return 0;
+}
+
 // Copies use the input snapshot. A vector must preserve the value of
 // every axis, including trailing zeroes, across path replay and cloning.
 intent CopyTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,

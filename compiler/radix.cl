@@ -104,9 +104,13 @@ proc wholeEdge implements WholeEdge {
 // Every arithmetic row points strictly backward to two complete operands.
 // An identity denotes the same integer for the lifetime of a proof path.
 intent RecordOperands(leftCell[1]: -1024..32767, rightCell[1]: 0..32767,
-                      rowId: 33..32767, leftId: 33..32767, rightId: 33..32767) -> 33..32767 {
+                      rowId: 33..32767, leftId: 33..32767, rightId: 33..32767,
+                      rootCell[1]: 0..32767, opCell[1]: 0..65535, token: 1..65535) -> 33..32767 {
     uses [];
-    requires leftCell[0] == 0 && leftId < rowId && rightId < rowId;
+    requires leftCell[0] == 0 && rightCell[0] == 0 && opCell[0] == 0 &&
+        leftId < rowId && rightId < rowId;
+    updates rootCell[0] = rowId;
+    updates opCell[0] = token;
     updates leftCell[0] = leftId;
     updates rightCell[0] = rightId;
     ensures result == rowId;
@@ -114,6 +118,8 @@ intent RecordOperands(leftCell[1]: -1024..32767, rightCell[1]: 0..32767,
 proc recordOperands implements RecordOperands {
     [leftCell,leftId] leftCell[0] = leftId;
     [rightCell,rightId] rightCell[0] = rightId;
+    [rootCell,rowId] rootCell[0] = rowId;
+    [opCell,token] opCell[0] = token;
     [rowId] return rowId;
 }
 

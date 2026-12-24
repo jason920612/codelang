@@ -8,7 +8,8 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_dispatch_tables,
+from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
+                          check_dispatch_tables,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_step_meter, check_term_evidence,
@@ -1264,6 +1265,32 @@ def graph_writes(procedures, specs, buffers):
                 yield proc["proc"], stmt, expr[1], {v.name for v in views.values() if v.writable}
 
 
+def check_symbolic_rows(procedures, specs, buffers):
+    """A reset or transfer must cover exactly the fields owned by that step."""
+    form = {"formRow", "formKind", "formA", "formB"}
+    require(buffers.get("top") == 1 and buffers.get("delta") == 32768 * 16
+            and all(buffers.get(k) == 32768 for k in form | {"lo", "hi", "identity", "opaque", "origin"}),
+            "inconsistent symbolic row capacities")
+    expected = {
+        ("interval", "storeRow"): {"top"}, ("copyVal", "reserveCopy"): {"top"},
+        ("interval", "resetForm"): form, ("copyVal", "resetForm"): form,
+        ("compareReads", "resetForm"): form,
+        ("arithmeticTerm", "recordOperands"): form, ("importBounds", "recordOperands"): form,
+        ("importBounds", "storeChoices"): {"formKind", "formA", "formB", "choiceRows"},
+        ("snapshotCell", "recordRead"): {"formA", "readValue"},
+        ("interval", "clearTerms"): {"delta"}, ("interval", "arbitrary"): {"delta", "axes", "opaque"},
+        ("copyVal", "copyTerms"): {"delta"}, ("add", "differenceTerms"): {"delta"},
+        ("multiply", None): {"delta"},
+        ("checkPath", "resetPath"): {"top", "axes", "choiceGroups", "disjointCount", "orderCount",
+                                     "readCount", "regionCount", "termCount"},
+        ("checkPath", None): {"top"}, ("sameTermOperand", None): {"top"}, ("matchCell", None): {"top"},
+    }
+    for owner, _, kernel, writes in graph_writes(procedures, specs, buffers):
+        if writes & (form | {"top", "delta"}):
+            require(expected.pop((owner, kernel), None) == writes, owner + ": unexpected symbolic row writer")
+    require(not expected, "incomplete symbolic row writes")
+
+
 def check_order_projection(procedures, specs, buffers):
     """Bind arithmetic row projections to the signs stored on this path."""
     bodies = {p["proc"]: p["body"] for p in procedures}
@@ -1664,6 +1691,8 @@ def check(source, graph, effects):
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
+    check_symbolic_rows(graph["procedures"], specs, buffers)
+    check_copy_sources(graph["procedures"])
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
     reserved = set(globals_)
@@ -1938,6 +1967,10 @@ def check(source, graph, effects):
             ("symbolic", ["call", "knownOrder", "x", "d", 0], ["call", "knownOrder", "y", "d", 0]),
             ("symbolic", ["call", "multiply", "x", "y", "at", "partial"], ["call", "multiply", "x", "y", "at", "x"]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
+            ("copyVal", ["call", "reserveCopy", "top", "a", "requested"],
+             ["call", "reserveCopy", "top", "requested", "a"]),
+            ("copyVal", ["slice", "formB", "b", 1], ["slice", "formB", "a", 1]),
+            ("interval", ["call", "storeRow", "top", 32767], ["call", "storeRow", "top", 32768]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("sameTermOperand", ["at", "termCount", 1], ["at", "steps", 0]),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
@@ -1953,7 +1986,7 @@ def check(source, graph, effects):
             ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "leftForm"], "y"], 1),
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "source"], "y"], 1),
-            ("symbolic", ["call", "clone", ["at", "formB", "inner"]], ["call", "clone", ["at", "formA", "inner"]]),
+            ("symbolic", ["call", "copyVal", ["at", "formB", "inner"], 0], ["call", "copyVal", ["at", "formA", "inner"], 0]),
             ("symbolic", ["call", "checked", "joined", "at"], "joined"),
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow"],
              ["call", "sameTermOperand", "product", "product"]),
@@ -1965,7 +1998,7 @@ def check(source, graph, effects):
             ("unpackDigit", ["at", "hi", "digitRow"], ["at", "lo", "digitRow"]),
             ("unpackDigit", ["call", "remainderBound", ["at", "hi", "y"]],
              ["call", "remainderBound", ["at", "lo", "y"]]),
-            ("unpackDigit", ["call", "clone", "otherFactor"], ["call", "clone", "digitRow"]),
+            ("unpackDigit", ["call", "copyVal", "otherFactor", 0], ["call", "copyVal", "digitRow", 0]),
             ("unpackDigit", ["call", "add", ["call", "constVal", 0], "r", -1, "at"],
              ["call", "add", ["call", "constVal", 0], "r", 1, "at"]),
             ("unpackDigit", ["?:", ["==", "k", ["text", "+"]], 2, 1],

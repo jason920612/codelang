@@ -221,6 +221,37 @@ reject("${broken}" "update-required saved")
 string(REPLACE "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 0 : cursorCell[0]+1"
                "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 1 : cursorCell[0]+1" broken "${original}")
 reject("${broken}" "update-value cursorCell|proof-required StoreRow")
+# Fact rows, live values and cleared expression records must stay distinct.
+string(REPLACE "source >= 33 && source <= last[0] && requested <= 32"
+               "source >= 32 && source <= last[0] && requested <= 32" broken "${original}")
+reject("${broken}" "update-value last")
+string(REPLACE "source >= 33 && source <= last[0] && requested <= 32"
+               "source >= 33 && source < last[0] && requested <= 32" broken "${original}")
+reject("${broken}" "update-value last")
+string(REPLACE "var fresh = storeRow(last,32767);"
+               "var fresh = storeRow(last,32766);" broken "${original}")
+reject("${broken}" "update-value last")
+string(REPLACE "source <= last[0] && requested <= 32"
+               "source <= last[0] && requested < 32" broken "${original}")
+reject("${broken}" "postcondition.*ReserveCopy|proof-required.*ReserveCopy")
+string(REPLACE "[last] last[0] = last[0];"
+               "[last] last[0] = 0;" broken "${original}")
+reject("${broken}" "update-value last")
+string(REPLACE "[rootCell,expressionId] rootCell[0] = expressionId;"
+               "[rootCell,expressionId] rootCell[0] = expressionId == 33 ? 34 : expressionId;" broken "${original}")
+reject("${broken}" "update-value rootCell")
+string(REPLACE "[rightCell] rightCell[0] = 0;"
+               "[rightCell] rightCell[0] = rightCell[0];" broken "${original}")
+reject("${broken}" "update-value rightCell")
+string(REPLACE "[rootCell,rowId] rootCell[0] = rowId;"
+               "[rootCell,rowId] rootCell[0] = rowId == 34 ? 33 : rowId;" broken "${original}")
+reject("${broken}" "update-value rootCell")
+string(REPLACE "[opCell,token] opCell[0] = token;\n    [rowId] return rowId;"
+               "[opCell,token] opCell[0] = token == 1 ? 2 : token;\n    [rowId] return rowId;" broken "${original}")
+reject("${broken}" "update-value opCell")
+string(REPLACE "[opCell,token] opCell[0] = token;\n    [groupId] return groupId;"
+               "[opCell,token] opCell[0] = token == 1 ? 2 : token;\n    [groupId] return groupId;" broken "${original}")
+reject("${broken}" "update-value opCell")
 string(REPLACE "[cursorCell,next] cursorCell[0] = next == 0 ? cursorCell[0] : next;"
                "[cursorCell,next] cursorCell[0] = next == 0 ? 0 : next;" broken "${original}")
 reject("${broken}" "update-value cursorCell")

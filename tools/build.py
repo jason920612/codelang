@@ -75,7 +75,7 @@ def partition(code, dispatch=None):
         audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
                    *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
-                   *audit_native.VALUE_PAIRS, *audit_native.EDGE_PROCEDURES,
+                   *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,
                    *audit_native.ENTRY_PROCEDURES, *audit_native.EQUATION_PROCEDURES,
                    *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES,
                    *audit_native.LITERAL_PROCEDURES, *audit_native.STEP_COSTS,
