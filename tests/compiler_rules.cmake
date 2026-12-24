@@ -84,8 +84,49 @@ string(REPLACE "[sourceCell,position] sourceCell[0] = position;" "[sourceCell,po
 reject("${broken}" "update-value sourceCell")
 string(REPLACE "[edgeCell,operand] edgeCell[0] = operand;" "[edgeCell,operand] edgeCell[0] = operand - 1;" broken "${original}")
 reject("${broken}" "update-value edgeCell")
-string(REPLACE "subHeight >= levelCell[0] ? subHeight + 1" "subHeight > levelCell[0] ? subHeight + 1" broken "${original}")
+# Signed heights, ordered operand pairs and executable continuations.
+string(REPLACE "depth >= level ? depth + 1 : level"
+  "depth > level ? depth + 1 : level" broken "${original}")
 reject("${broken}" "update-value levelCell")
+string(REPLACE "[levelCell,subHeight,nextLevel] levelCell[0] = levelCell[0] < 0 || subHeight < 0"
+  "[levelCell,subHeight,nextLevel] levelCell[0] = levelCell[0] < 0 && subHeight < 0" broken "${original}")
+reject("${broken}" "update-value levelCell")
+string(REPLACE "[kind,identifier,payload,resultName] = kind == identifier && payload == resultName"
+  "[kind,identifier,payload,resultName] = kind == identifier || payload == resultName" broken "${original}")
+reject("${broken}" "proof-required MarkResult")
+string(REPLACE "[level] = level > 0 ? 0 : 1;"
+  "[level] = level > 1 ? 0 : 1;" broken "${original}")
+reject("${broken}" "proof-required Mentions")
+string(REPLACE "[levelCell,tag] levelCell[0] = tag < 0 ? -1 : 1;"
+  "[levelCell,tag] levelCell[0] = tag < 0 ? 1 : 1;" broken "${original}")
+reject("${broken}" "update-value levelCell")
+string(REPLACE "slotA != slotB || valueA != valueB ? 0 : 1"
+  "slotA != slotB && valueA != valueB ? 0 : 1" broken "${original}")
+reject("${broken}" "proof-required SameNode")
+string(REPLACE "[a,x,b,y] if (a - x != b - y)"
+  "[a,x,b,y] if (a - x < b - y)" broken "${original}")
+reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[x,first] return x < first ? x : first;"
+  "[x,first] return x > first ? x : first;" broken "${original}")
+reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;"
+  "[flowLink,ghost,skip] flowLink[0] = ghost == 1 ? 0 : skip;" broken "${original}")
+reject("${broken}" "update-value flowLink")
+string(REPLACE "[flowLink,here] = flowLink >= 0 ? here : -flowLink - 1;"
+  "[flowLink,here] = flowLink > 0 ? here : -flowLink - 1;" broken "${original}")
+reject("${broken}" "output-range executable")
+string(REPLACE "[flowLink,continuation] flowLink[0] = flowLink[0] < 0 ?"
+  "[flowLink,continuation] flowLink[0] = flowLink[0] <= 0 ?" broken "${original}")
+reject("${broken}" "update-value flowLink")
+string(REPLACE "[isLoop,here,continuation] return isLoop == 1 ?"
+  "[isLoop,here,continuation] return isLoop == 0 ?" broken "${original}")
+reject("${broken}" "proof-required PlanFlow")
+string(REPLACE "[cursorCell,head] cursorCell[0] = head;"
+  "[cursorCell,head] cursorCell[0] = head % 8191;" broken "${original}")
+reject("${broken}" "update-value cursorCell")
+string(REPLACE "[head,dataRoot,statementRoot] return head == 0 ? dataRoot : statementRoot;"
+  "[head,dataRoot,statementRoot] return head == 0 ? statementRoot : dataRoot;" broken "${original}")
+reject("${broken}" "output-range initBody")
 string(REPLACE "8 * level + position;" "8 * level + (7 - position);" broken "${original}")
 reject("${broken}" "proof-required PendingSlot")
 string(REPLACE "[cell,operand] cell[0] = operand;" "[cell,operand] cell[0] = operand - 1;" broken "${original}")

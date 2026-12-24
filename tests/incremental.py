@@ -467,7 +467,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_contract_import, check_edge_index, check_frame_access,
+    from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
                               check_trace_storage, check_value_arguments)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
@@ -478,6 +478,13 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_trace_storage, "stale site state"),
         ("checkBox", "var pivot = facts[2];", "var pivot = facts[1];",
          check_contract_import, "incorrect replay prefix"),
+        ("identical", "val[a], val[b], slot[a], slot[b]", "val[a], val[b], slot[a], slot[a]",
+         check_contract_import, "incorrect structural comparison"),
+        ("bindFlow", "executable(after[i], statementAfter[after[i]])",
+         "executable(after[i], statementAfter[i])", check_edge_index, "wrong flow continuation"),
+        ("showExpr", "showExpr(child[((e * 8) + j)], 1)", "showExpr(child[((e * 8) + 0 * j)], 1)",
+         check_graph_expression, "incorrect graph expression serialization"),
+        ("showNumber", "num(x);", "num(0 * x);", check_graph_expression, "incorrect graph integer serialization"),
         ("has", "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 2)])",
          "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 1)])",
          check_edge_index, "incorrect dependency window"),

@@ -92,9 +92,9 @@ unverified proc indent(n) uses [put] {
     [n] while (n>0) { [put,n] put(n>8 ? " " : "    "); [n] n = n-1; }
     [] return 0;
 }
-unverified proc showBlock(i,json,d) uses [val,executable,extent,num,showRange,showProof,put,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,num,showRange,showProof,put,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
     [put,json] put(json ? "[" : "{\n");
-    [json] if (json==2) { [executable,i] i = executable(i); }
+    [json] if (json==2) { [executable,statementAfter,i] i = executable(i,statementAfter[i]); }
     [i] while (i) {
         [json] if (json) { [put] put("["); } else { [indent,d] indent(d+1); }
         [json] if (json!=2) { [showEdges,deps,i,json] showEdges(deps[i],json); }
@@ -107,7 +107,7 @@ unverified proc showBlock(i,json,d) uses [val,executable,extent,num,showRange,sh
             [k] if (k=="if" || k=="while") { [put] put(","); [json] if (json==1) { [showProof,i] showProof(i,1); } [showBlock,yes,i,d,json] showBlock(yes[i],json,d+1); }
             [k] if (k=="if") { [put] put(","); [showBlock,no,i,d,json] showBlock(no[i],json,d+1); }
             [put] put("]");
-            [json,after,i,executable] if (json==2 ? executable(after[i]) : after[i]) { [put] put(","); }
+            [json,after,i,executable,statementAfter] if (json==2 ? executable(after[i],statementAfter[after[i]]) : after[i]) { [put] put(","); }
         } else {
             [put] put(" ");
             [k] if (k=="if" || k=="while") {
@@ -133,7 +133,7 @@ unverified proc showBlock(i,json,d) uses [val,executable,extent,num,showRange,sh
             }
             [put] put("\n");
         }
-        [json,executable,after,i] i = json==2 ? executable(after[i]) : after[i];
+        [json,executable,statementAfter,after,i] i = json==2 ? executable(after[i],statementAfter[after[i]]) : after[i];
     }
     [json] if (!json) { [indent,d] indent(d); }
     [put,json] return put(json ? "]" : "}");

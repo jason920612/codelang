@@ -251,15 +251,15 @@ unverified proc report(command) uses [multiResult,put,pureCount,schedule,exempt,
 
 // The entry boundary has checked the contract. Proof-only loop annotations
 // and range constraints generate no runtime instructions.
-unverified proc emitFlow(i) uses [executable,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
+unverified proc emitFlow(i) uses [executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
     [put] put("{\n");
-    [executable,i] i = executable(i);
+    [executable,statementAfter,i] i = executable(i,statementAfter[i]);
     [i] while (i) {
         [action,i] var k = action[i];
         [k] if (k=="if" || k=="while") {
             [put,k] put(k); [put] put("("); [showExpr,rhs,i] showExpr(rhs[i],2); [put] put(")");
             [emitFlow,yes,i] emitFlow(yes[i]);
-            [executable,no,i] if (executable(no[i])) { [put] put("else "); [emitFlow,no,i] emitFlow(no[i]); }
+            [executable,statementAfter,no,i] if (executable(no[i],statementAfter[no[i]])) { [put] put("else "); [emitFlow,no,i] emitFlow(no[i]); }
         } else {
             [k] if (k=="return") { [put] put("return "); }
             [k] if (k=="var") {
@@ -272,7 +272,7 @@ unverified proc emitFlow(i) uses [executable,put,action,showExpr,rhs,emitFlow,ye
             else { [showExpr,rhs,i] showExpr(rhs[i],2); }
             [put] put(";\n");
         }
-        [executable,after,i] i = executable(after[i]);
+        [executable,statementAfter,after,i] i = executable(after[i],statementAfter[after[i]]);
     }
     [put] return put("}\n");
 }

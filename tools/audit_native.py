@@ -152,7 +152,8 @@ FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "step
                     "loadFrame", "nextRoot", "invoke", "checkPath")
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath",
-                       "compareValues", "reuseProof", "verify", "reducedFormula")
+                       "compareValues", "reuseProof", "verify", "reducedFormula",
+                       "identical", "isolate", "bindUpdate", "resolve")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
@@ -161,7 +162,8 @@ PRODUCT_PROCEDURES = ("multiply", "productEnd", "hull", "hasBound")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact", "visit", "resolve", "link",
                    "bind", "bindReference", "bindCall", "checkProcs", "checkBlock", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
-                   "traceNodes", "verifyOne", "emitWaves", "showWaves")
+                   "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
+                   "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
                     "sampleCell", "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
@@ -214,7 +216,7 @@ def debit(cost, variable="charged", reason="proof-budget"):
 
 GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
 EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "primary", "parseExpr",
-                         "expr", "graphExpr", *GRAPH_ROOTS)
+                         "expr", "graphExpr", "showExpr", "showNumber", *GRAPH_ROOTS)
 
 
 def trace_operand():
@@ -263,12 +265,13 @@ def check_expression_storage(procedures, buffers):
         ["var", "e", call("nextIndex", top, 65536)],
         guard(["!", "e"], fail("at", "limit", text("expressions"))),
         ["return", call("newExpression", "eTop", cell("op", "e"), cell("val", "e"),
-                        cell("loc", "e"), cell("height", "e"), "k", "v", "at")]])
+                        cell("loc", "e"), cell("height", "e"),
+                        call("markResult", "k", "v", text("id"), text("result")), "v", "at")]])
     check("append", "e a", [
         ["var", "n", at("count", "e")],
         guard([">=", "n", 8], fail(at("loc", "e"), "arity", full)),
         ["var", "h", at("height", "a")],
-        guard([">=", "h", 64], fail(at("loc", "e"), "limit", tall)),
+        guard(["||", [">=", "h", 64], ["<=", "h", -64]], fail(at("loc", "e"), "limit", tall)),
         ["var", "edgeId", call("childEdge", "e", "n")],
         ["return", call("attachOperand", cell("count", "e"), cell("height", "e"),
                         cell("child", "edgeId"), "e", top, "a", "h", "edgeId")]])
@@ -391,6 +394,51 @@ def check_expression_storage(procedures, buffers):
             for expr in stmt[2:] if stmt[1] in ("var", "set") else stmt[2:3]:
                 inspect(expr)
     require(roots == GRAPH_ROOTS, "incorrect external expression roots")
+    check_graph_expression(procedures)
+
+
+def check_graph_expression(procedures):
+    """Bind serialized proof and C keys to the complete ordered expression tree."""
+    from prove_runtime import require
+    owners = {p["proc"]: p for p in procedures}
+    require({"showExpr", "showNumber"} <= owners.keys(), "missing graph expression serializer")
+
+    def put(s):
+        return ["do", call("put", ["text", s])]
+
+    def guard(condition, *body):
+        return ["if", condition, list(body), []]
+
+    def tag(name):
+        return ["==", "k", ["text", name]]
+
+    number = owners["showNumber"]
+    quotes = guard("asText", put('"'))
+    require(number["args"] == ["x", "json"] and operations(number["body"]) == [
+        ["var", "asText", ["&&", "json", call("quoteInteger", "x")]],
+        quotes, ["do", call("num", "x")], quotes, ["return", 0]],
+        "showNumber: incorrect graph integer serialization")
+
+    # Each mode-1 path returns within this prefix. Unary minus and binary
+    # subtraction share a tag but have distinct operand counts.
+    graph, native = ["==", "mode", 1], ["==", "mode", 2]
+    named = ["||", ["||", ["||", tag("call"), tag("at")], tag("slice")], tag("text")]
+    child = at("child", ["+", ["*", "e", 8], "j"])
+    expr = owners["showExpr"]
+    require(expr["args"] == ["e", "mode"] and operations(expr["body"][:5]) == [
+        ["var", "k", at("op", "e")], ["var", "v", at("val", "e")],
+        guard(tag("num"),
+              guard(native, put("("), ["do", call("emitLiteral", "v")], ["return", call("put", ["text", ")"])]),
+              ["return", call("showNumber", "v", "mode")]),
+        guard(tag("id"), guard(graph, ["return", call("quote", "v")]),
+              guard(native, put("v"), ["return", call("num", at("slot", "e"))]),
+              ["return", call("put", "v")]),
+        guard(graph, put("["), ["do", call("quote", ["?:", tag("neg"), ["text", "-"], "k"])],
+              guard(named, put(","), ["do", call("quote", "v")]),
+              ["var", "j", 0], ["while", ["<", "j", at("count", "e")], [
+                  put(","), ["do", call("showExpr", child, 1)], ["set", "j", ["+", "j", 1]]]],
+              ["return", call("put", ["text", "]"])])],
+        "showExpr: incorrect graph expression serialization")
 
 
 def check_step_meter(procedures):
@@ -919,6 +967,68 @@ def choice_record(position, first, last, kind):
                        call("choiceSite", at("activeCall"), "e"), first, last, kind)]
 
 
+def check_identity(bodies):
+    """Only identical ordered trees on the same inputs can discharge a direct postcondition."""
+    from prove_runtime import require
+
+    def operand(node, pos=None):
+        base = ["*", node, 8]
+        return at("child", base if pos is None else ["+", base, pos])
+
+    def leaf(node, kind):
+        return ["==", at("op", node), ["text", kind]]
+
+    def mentions(node):
+        return call("mentions", at("height", node))
+
+    def stop(test):
+        return ["if", test, [["return", 0]], []]
+
+    fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
+    require(operations(bodies["identical"]) == [
+        ["var", "first", "a"], ["while", [">=", "a", "first"], [
+            stop(["||", leaf("a", "call"), ["!", call("sameNode", *fields)]]),
+            ["var", "j", 0], ["while", ["<", "j", at("count", "a")], [
+                ["set", "first", call("extendMatch", "a", "b", operand("a", "j"), operand("b", "j"), "first")],
+                stop(["!", "first"]), ["set", "j", ["+", "j", 1]]]],
+            ["set", "a", ["-", "a", 1]], ["set", "b", ["-", "b", 1]]]], ["return", 1]],
+        "identical: incorrect structural comparison")
+    count = at("nodeCount", "f")
+    last = at("nodeExpr", ["-", ["+", ["*", "f", 32], count], 1])
+    direct = call("directPost", "a", "b", "x", "y", call("retSlot", at("arity", "f"), count), "eq")
+    require(operations(bodies["checkBox"])[:4] == [
+        ["var", "byDefinition", 0], ["var", "eq", at("solution", "f")],
+        ["var", "e", at("post", at("spec", "f"))],
+        ["if", ["&&", ["&&", ["!", at("body", "f")], [">", "eq", 0]], leaf("e", "==")], [
+            ["var", "a", operand("e")], ["var", "b", operand("e", 1)],
+            ["var", "x", ["?:", leaf("a", "id"), at("slot", "a"), -1]],
+            ["var", "y", ["?:", leaf("b", "id"), at("slot", "b"), -1]],
+            ["set", "byDefinition", ["&&", direct, call("identical", "eq", last)]]], []]],
+        "checkBox: incorrect definition shortcut")
+    require(operations(bodies["reducedFormula"])[3:] == [
+        ["var", "l", mentions("a")],
+        ["if", mentions("b"), [["return", ["?:", "l", 0, call("isolate", "b", "a", "s", "r")]]], []],
+        ["return", ["?:", "l", call("isolate", "a", "b", "s", "r"), 0]]],
+        "reducedFormula: wrong result operand")
+    isolate = operations(bodies["isolate"])
+    require(isolate[4:7] == [["var", "j", ["!", mentions(operand("a"))]],
+        ["var", "next", operand("a", "j")],
+        ["var", "common", at("child", ["-", ["+", ["*", "a", 8], 1], "j"])]] and
+        isolate[9][:2] == ["if", mentions("common")] and
+        isolate[9][2][0] == stop(["!", call("identical", "next", "common")]),
+        "isolate: wrong result subtree")
+    post = at("post", "s")
+    require(["if", ["||", ["!", call("bind", post, "f", -1)], ["!", mentions(post)]],
+             [["do", call("issue", at("intentLine", "s"), ["text", "contract"], ["text", "ensures"])]], []]
+            in operations(bodies["resolve"])[4][2], "resolve: missing result check")
+    index, value = at("updateIndex", "u"), at("updateValue", "u")
+    test = ["||", call("bind", index, "f", -1), call("bind", value, "f", -1)]
+    require(operations(bodies["bindUpdate"])[2][2][3] == [
+        "if", ["||", ["||", test, mentions(index)], mentions(value)],
+        [["do", call("issue", "at", ["text", "contract"], ["text", "updates requires input expressions"])]], []],
+        "bindUpdate: result-dependent write")
+
+
 def check_replay(bodies):
     """Only a completed path can select a new prefix, including early returns."""
     from prove_runtime import require
@@ -967,6 +1077,7 @@ def check_contract_import(procedures):
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
     require(set(CONTRACT_PROCEDURES) <= bodies.keys(), "missing contract procedure")
+    check_identity(bodies)
     check_replay(bodies)
 
     def strip(body):
@@ -1054,7 +1165,7 @@ def check_contract_import(procedures):
     def result_operand(node, other):
         return ["&&", ["&&", ["==", at("op", node), ["text", "id"]],
                         ["==", at("slot", node), "resultSlot"]],
-                ["!", call("mentions", other, "resultSlot")]]
+                ["!", call("mentions", at("height", other))]]
 
     full = [">=", at("facts", 0), 32]
     require(bounds[5:14] == [
@@ -1851,6 +1962,77 @@ def check_edge_index(procedures):
             guard(["!", at("seen", "list")], ["do", call("issue", "at", ["text", "unused-dependency"], entry)]),
             ["set", "list", ["+", "list", 1]]]], ["return", 0]], "exact: incomplete dependency check")
     check_scope_index(bodies)
+    check_flow_links(bodies)
+
+
+def check_flow_links(bodies):
+    """Tie the signed sibling links to the interpreter, emitted C and native cache keys."""
+    from prove_runtime import require
+
+    def live(node):
+        return call("executable", node, at("statementAfter", node))
+
+    def tag(kind):
+        return ["==", "k", ["text", kind]]
+
+    following = at("after", "point")
+    require(bodies["resolve"][:3] == [
+        ["do", call("link")], ["var", "point", at("stTop")],
+        ["while", "point", [
+            ["do", call("markStatement", cell("statementAfter", "point"), "point", following,
+                at("statementAfter", following), at("action", "point"),
+                ["text", "assert"], ["text", "seal"], ["text", "release"])],
+            ["set", "point", ["-", "point", 1]]]]], "resolve: wrong annotation chain")
+    after, yes, no = at("after", "i"), at("yes", "i"), at("no", "i")
+    bind = bodies["bindFlow"][1][2]
+    loop = at("loopDepth")
+    kind = ["var", "k", at("action", "i")]
+    require(bind[2] == kind and bind[-4:] == [
+        ["var", "resume", call("planFlow", cell("statementAfter", "i"), "i", live(after), "tail", tag("while"))],
+        ["if", "branch", [
+            ["if", tag("while"), [["set", loop, ["+", loop, 1]]], []],
+            ["set", "exits", call("bindBranches", "f", "i", "n", "depth", "used", "resume")],
+            ["if", tag("while"), [["set", loop, ["-", loop, 1]]], []]], []],
+        ["if", tag("return"), [["set", "exits", 1]], []], ["set", "i", after]],
+        "bindFlow: wrong flow continuation")
+    for index, name, branch in ((3, "left", yes), (7, "right", no)):
+        require(bodies["bindBranches"][index] == ["var", name,
+            call("bindFlow", "f", branch, "n", ["+", "depth", 1], "used", "resume")],
+            "bindBranches: wrong branch continuation")
+
+    body, step, start = at("body", "f"), at("stepId", "f"), at("pre", "s")
+    roots = [["var", "head", live(body)],
+        ["return", call("initBody", cell("stepId", "f"), body, "head", at("rhs", "head"),
+                        at("nodeExpr", at("order", ["*", "f", 32])))]]
+    require(bodies["loadFrame"][-3:] == [["if", start, [["return", start]], []], *roots],
+            "loadFrame: wrong initial root")
+    require(bodies["nextRoot"][0] == ["if", ["==", "e", at("pre", at("spec", "f"))], [
+        ["if", ["!", at("evalValue", "e")], [["do", call("issue", at("fnLine", "f"),
+            ["text", "precondition"], at("contract", "f"))]], []], *roots], []]
+        and bodies["nextRoot"][-3:] == [
+            ["set", step, call("stepFlow", "i", "frame")],
+            ["if", ["!", step], [["do", call("error", ["text", "missing-return"])]], []],
+            ["return", at("rhs", step)]], "nextRoot: incorrect statement root")
+    require(bodies["stepFlow"][:3] == [kind, ["var", "x", at("evalValue", at("rhs", "i"))],
+        ["if", ["||", tag("if"), tag("while")], [
+            ["var", "start", ["?:", "x", yes, no]], ["var", "branch", live("start")],
+            ["if", "branch", [["return", "branch"]], []],
+            ["if", ["&&", tag("while"), "x"], [["return", "i"]], []]], []]]
+        and bodies["stepFlow"][-1] == ["return", at("statementAfter", "i")],
+        "stepFlow: wrong branch or fall-through")
+    emit = bodies["emitFlow"]
+    require(emit[1] == ["set", "i", live("i")] and emit[2][:2] == ["while", "i"] and
+            emit[2][2][-1] == ["set", "i", live(after)] and emit[2][2][1][2][-2:] == [
+                ["do", call("emitFlow", yes)], ["if", live(no), [
+                    ["do", call("put", ["text", "else "])], ["do", call("emitFlow", no)]], []]],
+            "emitFlow: wrong executable statement")
+    graph = bodies["showBlock"]
+    native = ["==", "json", 2]
+    following = ["?:", native, live(after), after]
+    require(graph[1] == ["if", native, [["set", "i", live("i")]], []] and
+            graph[2][:2] == ["while", "i"] and graph[2][2][-1] == ["set", "i", following] and
+            graph[2][2][3][2][-1] == ["if", following, [["do", call("put", ["text", ","])]], []],
+            "showBlock: wrong executable key")
 
 
 def check_scope_index(bodies):
@@ -1989,7 +2171,7 @@ def check_node_order(bodies, sequence, guard, issue):
                         "f", "i", "placed", count, "level")]], "visit: incorrect local schedule")
     body = at("body", "f")
     require(sequence("resolve", ["if", body, [
-        guard(["!", call("bindFlow", "f", body, at("arity", "f"), 0, 0)],
+        guard(["!", call("bindFlow", "f", body, at("arity", "f"), 0, 0, 0)],
               issue(at("fnLine", "f"), "missing-return", at("fnName", "f")))],
         [["do", call("visit", "f", ["-", ["+", first, count], 1], 0)]]],
         ["var", "i", ["?:", body, count, 0]], ["while", ["<", "i", count], [

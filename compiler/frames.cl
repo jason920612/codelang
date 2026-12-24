@@ -8,6 +8,67 @@ fn inputWidth implements InputWidth {
     return [width] = width == 0 ? 1 : width;
 }
 
+// Statements are numbered in source order. A backwards pass encodes
+// each proof-only run as -1-next, with -1 denoting the end of a block.
+// Live statements start at zero. Binding will supply their continuation.
+intent MarkStatement(flowLink[1]: -8192..8191, here: 1..8191, following: 0..8191,
+                     hint: -8192..0, kind: 1..65535, assertion: 1..65535,
+                     sealKind: 1..65535, releaseKind: 1..65535) -> 0..0 {
+    uses [];
+    requires flowLink[0] == 0 && (following == 0 ? hint == 0 : following > here) &&
+        (hint >= -1 || (-1 - hint > following && -1 - hint > here));
+    updates flowLink[0] = kind == assertion || kind == sealKind || kind == releaseKind ?
+        (hint < 0 ? hint : -1 - following) : 0;
+    ensures result == 0;
+}
+proc markStatement implements MarkStatement {
+    [kind,assertion,sealKind,releaseKind] var ghost = kind == assertion || kind == sealKind || kind == releaseKind ? 1 : 0;
+    [hint,following] var skip = hint == 0 ? -1 - following : hint;
+    [skip,here] assert skip == -1 || -1 - skip > here;
+    [flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;
+    [] return 0;
+}
+
+// The interpreter, C emitter and incremental key use exactly the same
+// first executable statement. A nonnegative continuation never skips it.
+intent Executable(here: 0..8191, flowLink: -8192..8191) -> 0..8191 {
+    uses [];
+    requires here != 0 || flowLink == 0;
+    ensures result == (flowLink < 0 ? -1 - flowLink : here);
+}
+fn executable implements Executable {
+    return [flowLink,here] = flowLink >= 0 ? here : -flowLink - 1;
+}
+
+// Bind the normal exit of a statement. A loop body returns to its own
+// header, but the false exit follows the next statement in the block.
+intent PlanFlow(flowLink[1]: -8192..8191, here: 1..8191, next: 0..8191,
+                tail: 0..8191, isLoop: 0..1) -> 0..8191 {
+    uses [];
+    requires flowLink[0] <= 0 && (next == 0 || next > here) && (isLoop == 0 || flowLink[0] == 0);
+    updates flowLink[0] = flowLink[0] < 0 ? flowLink[0] : next == 0 ? tail : next;
+    ensures result == (isLoop == 1 ? here : next == 0 ? tail : next);
+}
+proc planFlow implements PlanFlow {
+    [next,tail] var continuation = next > 0 ? next : tail;
+    [flowLink,continuation] flowLink[0] = flowLink[0] < 0 ? flowLink[0] : continuation;
+    [isLoop,here,continuation] return isLoop == 1 ? here : continuation;
+}
+
+// A call either starts at a real statement or at the first scheduled
+// expression of a dataflow function. Index zero is the latter's cursor.
+intent InitBody(cursorCell[1]: 0..8191, block: 0..8191, head: 0..8191,
+                statementRoot: 0..65535, dataRoot: 0..65535) -> 1..65535 {
+    uses [];
+    requires block == 0 ? head == 0 && dataRoot > 0 : head >= block && statementRoot > 0;
+    updates cursorCell[0] = head;
+    ensures result == (block == 0 ? dataRoot : statementRoot);
+}
+proc initBody implements InitBody {
+    [cursorCell,head] cursorCell[0] = head;
+    [head,dataRoot,statementRoot] return head == 0 ? dataRoot : statementRoot;
+}
+
 // The prefix before an input gives its starting position. Taking the
 // entire prefix gives argc. Native main skips argv[0], while run also
 // skips the command, source and entry name.
@@ -78,50 +139,108 @@ fn childEdge implements ChildEdge {
     return [parentNode,position] = parentNode * 8 + position;
 }
 
+// Reserved result is meaningful only as a bare identifier. A negative
+// tag marks exactly that leaf until newExpression separates the tag
+// and the signed height. Numeric literals can have the same payload.
+intent MarkResult<i64>(kind: 1..65535, payload: -9223372036854775808..9223372036854775807,
+                       identifier: 1..65535, resultName: 1..65535) -> -65535..65535 {
+    uses [];
+    ensures result == (kind == identifier && payload == resultName ? -kind : kind) &&
+            (result < 0 ? -result : result) == kind;
+}
+fn markResult implements MarkResult {
+    return [kind,identifier,payload,resultName] = kind == identifier && payload == resultName ? -kind : kind;
+}
+intent Mentions(level: -64..64) -> 0..1 {
+    uses [];
+    requires level != 0;
+    ensures result == (level < 0 ? 1 : 0);
+}
+fn mentions implements Mentions {
+    return [level] = level > 0 ? 0 : 1;
+}
+
 // Allocate after parsing the operands. Source text and imported graphs
 // share the same tables, including the full signed range of a literal.
 intent NewExpression<i64>(total[1]: 0..65535, kindCell[1]: 0..65535,
     valueCell[1]: -9223372036854775808..9223372036854775807,
-    sourceCell[1]: 0..129048577, levelCell[1]: 0..64,
-    tag: 1..65535, payload: -9223372036854775808..9223372036854775807,
+    sourceCell[1]: 0..129048577, levelCell[1]: -64..64,
+    tag: -65535..65535, payload: -9223372036854775808..9223372036854775807,
     position: 1..129048577) -> 1..65535 {
     uses [];
-    requires total[0] < 65535 && kindCell[0] == 0 && valueCell[0] == 0 &&
+    requires tag != 0 && total[0] < 65535 && kindCell[0] == 0 && valueCell[0] == 0 &&
         sourceCell[0] == 0 && levelCell[0] == 0;
     updates total[0] = total[0] + 1;
-    updates kindCell[0] = tag;
+    updates kindCell[0] = tag < 0 ? -tag : tag;
     updates valueCell[0] = payload;
     updates sourceCell[0] = position;
-    updates levelCell[0] = 1;
+    updates levelCell[0] = tag < 0 ? -1 : 1;
     ensures result == total[0] + 1;
 }
 proc newExpression implements NewExpression {
-    [kindCell,tag] kindCell[0] = tag;
+    [kindCell,tag] kindCell[0] = tag < 0 ? -tag : tag;
     [valueCell,payload] valueCell[0] = payload;
     [sourceCell,position] sourceCell[0] = position;
-    [levelCell] levelCell[0] = 1;
+    [levelCell,tag] levelCell[0] = tag < 0 ? -1 : 1;
     [total] total[0] = total[0] + 1;
     [total] return total[0];
 }
 
 // Only the newest node can gain operands. Each operand is already
-// complete and strictly older. Following any edge decreases its ID.
-intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: 1..64, edgeCell[1]: 0..65535,
+// complete and strictly older. Magnitude is tree height. A negative
+// sign records result anywhere in the parent or the new operand.
+intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..65535,
     parentNode: 1..65535, lastNode: 1..65535, operand: 1..65535,
-    subHeight: 1..63, offset: 8..524287) -> 1..65535 {
+    subHeight: -63..63, offset: 8..524287) -> 1..65535 {
     uses [];
-    requires parentNode == lastNode && operand < parentNode && sizeCell[0] < 8 &&
+    requires levelCell[0] != 0 && subHeight != 0 && parentNode == lastNode && operand < parentNode && sizeCell[0] < 8 &&
         offset == parentNode * 8 + sizeCell[0] && edgeCell[0] == 0;
     updates edgeCell[0] = operand;
-    updates levelCell[0] = levelCell[0] > subHeight ? levelCell[0] : subHeight + 1;
+    updates levelCell[0] = levelCell[0] < 0 ?
+        (subHeight < 0 ? (levelCell[0] < subHeight ? levelCell[0] : subHeight - 1) :
+                         (levelCell[0] < -subHeight ? levelCell[0] : -subHeight - 1)) :
+        (subHeight < 0 ? (-levelCell[0] < subHeight ? -levelCell[0] : subHeight - 1) :
+                         (levelCell[0] > subHeight ? levelCell[0] : subHeight + 1));
     updates sizeCell[0] = sizeCell[0] + 1;
     ensures result == parentNode && operand < result;
 }
 proc attachOperand implements AttachOperand {
     [edgeCell,operand] edgeCell[0] = operand;
-    [levelCell,subHeight] levelCell[0] = subHeight >= levelCell[0] ? subHeight + 1 : levelCell[0];
+    [levelCell] var level = levelCell[0] < 0 ? -levelCell[0] : levelCell[0];
+    [subHeight] var depth = subHeight < 0 ? -subHeight : subHeight;
+    [level,depth] var nextLevel = depth >= level ? depth + 1 : level;
+    [levelCell,subHeight,nextLevel] levelCell[0] = levelCell[0] < 0 || subHeight < 0 ? -nextLevel : nextLevel;
     [sizeCell] sizeCell[0] = sizeCell[0] + 1;
     [parentNode] return parentNode;
+}
+
+// Compare only bound expressions within one frame and snapshot. Calls
+// are excluded by the walker. Match every field, including both slots
+// and the complete signed literal, before inspecting ordered operands.
+intent SameNode<i64>(kindA: 1..65535, kindB: 1..65535,
+    valueA: -9223372036854775808..9223372036854775807,
+    valueB: -9223372036854775808..9223372036854775807,
+    slotA: 0..63, slotB: 0..63, arityA: 0..8, arityB: 0..8) -> 0..1 {
+    uses [];
+    ensures result == (kindA == kindB && valueA == valueB && slotA == slotB && arityA == arityB ? 1 : 0);
+}
+fn sameNode implements SameNode {
+    return [kindA,kindB,arityA,arityB,slotA,slotB,valueA,valueB] =
+        kindA != kindB || arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
+}
+
+// A postorder scan closes over every child on both sides. A valid edge
+// decreases the node ID by the same distance on the two sides. Failure
+// returns zero, outside the valid node range.
+intent ExtendMatch(a: 1..65535, b: 1..65535, x: 0..65535, y: 0..65535, first: 1..65535) -> 0..65535 {
+    uses [];
+    ensures result == (x > 0 && x < a && y > 0 && y < b && a - x == b - y ?
+                       (x < first ? x : first) : 0);
+}
+proc extendMatch implements ExtendMatch {
+    [x,a,y,b] if (x == 0 || x >= a || y == 0 || y >= b) { [] return 0; }
+    [a,x,b,y] if (a - x != b - y) { [] return 0; }
+    [x,first] return x < first ? x : first;
 }
 
 // Variadic nodes keep eight slots per enclosing operator until their

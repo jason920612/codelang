@@ -109,7 +109,10 @@ unverified proc checkFlowNames(i) uses [variable,globalName,issue,varLine,yes,no
     }
     [] return 0;
 }
-unverified proc bindFlow(f,i,n,depth,used) uses [local,nameSlots,varLine,requireWrite,writeRoot,loopDepth,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+// Negative links skip proof annotations. A live statement's link is its
+// fall-through continuation, including exits from nested blocks.
+buffer statementAfter[8192];
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,writeRoot,loopDepth,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -169,9 +172,11 @@ unverified proc bindFlow(f,i,n,depth,used) uses [local,nameSlots,varLine,require
             [bind,rankExpr,i,f,rankDeps] if (bind(rankExpr[i],f,-1-rankDeps[i])) { [issue,at] issue(at,"type","decreases"); }
             [exact,rankDeps,i,at] exact(rankDeps[i],at);
         }
+        [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
+            executable(after[i],statementAfter[after[i]]),tail,k=="while");
         [branch] if (branch) {
             [k] if (k=="while") { [loopDepth] loopDepth[0] = loopDepth[0]+1; }
-            [bindBranches,f,i,n,depth,used] exits = bindBranches(f,i,n,depth,used);
+            [bindBranches,f,i,n,depth,used,resume] exits = bindBranches(f,i,n,depth,used,resume);
             [k] if (k=="while") { [loopDepth] loopDepth[0] = loopDepth[0]-1; }
         }
         [k] if (k=="return") { [] exits = 1; }
@@ -455,14 +460,14 @@ unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,
     [accessState,j,next] accessState[j] = next;
     [] return 0;
 }
-unverified proc bindBranches(f,i,n,depth,used) uses [bodyReturns,mergeAccess,arity,entryState,accessState,bindFlow,yes,leftState,no,issue,stLine,local] {
+unverified proc bindBranches(f,i,n,depth,used,resume) uses [bodyReturns,mergeAccess,arity,entryState,accessState,bindFlow,yes,leftState,no,issue,stLine,local] {
     [depth] var base = depth*64;
     [arity,f] var j = arity[f];
     [j,n] while (j<n) {
         [entryState,base,j,accessState] entryState[base+j] = accessState[j];
         [j] j = j+1;
     }
-    [bindFlow,f,yes,i,n,depth,used] var left = bindFlow(f,yes[i],n,depth+1,used);
+    [bindFlow,f,yes,i,n,depth,used,resume] var left = bindFlow(f,yes[i],n,depth+1,used,resume);
     [bodyReturns,i,left] bodyReturns[i] = left;
     [arity,f] j = arity[f];
     [j,n] while (j<n) {
@@ -470,7 +475,7 @@ unverified proc bindBranches(f,i,n,depth,used) uses [bodyReturns,mergeAccess,ari
         [accessState,j,entryState,base] accessState[j] = entryState[base+j];
         [j] j = j+1;
     }
-    [bindFlow,f,no,i,n,depth,used] var right = bindFlow(f,no[i],n,depth+1,used);
+    [bindFlow,f,no,i,n,depth,used,resume] var right = bindFlow(f,no[i],n,depth+1,used,resume);
     [arity,f] j = arity[f];
     [j,n] while (j<n) {
         [mergeAccess,leftState,base,j,accessState,left,right] var out = mergeAccess(leftState[base+j],accessState[j],left,right);
@@ -481,8 +486,4 @@ unverified proc bindBranches(f,i,n,depth,used) uses [bodyReturns,mergeAccess,ari
         [j] j = j+1;
     }
     [left,right] return left && right;
-}
-unverified proc executable(i) uses [action,after] {
-    [i,action] while (i && (action[i]=="seal" || action[i]=="release" || action[i]=="assert")) { [after,i] i = after[i]; }
-    [i] return i;
 }

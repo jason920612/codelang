@@ -264,7 +264,6 @@ buffer state[513];
 buffer visitParent[513];
 buffer schedule[513];
 buffer scheduled[1];
-buffer sawResult[1];
 
 unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
     [] var f = 1;
@@ -302,7 +301,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 
 // Context -1 is ensures, 0 is requires, positive values index body nodes.
 // In a checked block, -(edge list + 1) identifies the current statement.
-unverified proc bind(e,f,ctx) uses [local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,sawResult,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
+unverified proc bind(e,f,ctx) uses [local,nameSlots,wide,spec,bindReference,bindCall,declSlot,op,val,loc,issue,slot,arity,nodeCount,requireEdge,nodeDeps,localIndex,count,bind,child,prec,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
@@ -316,7 +315,6 @@ unverified proc bind(e,f,ctx) uses [local,nameSlots,wide,spec,bindReference,bind
     [k] if (k=="text") { [issue,at] issue(at,"type","pure integer expression required"); }
     [k] if (k=="id") {
         [ctx,v] if (ctx==-1 && v=="result") {
-            [sawResult] sawResult[0] = 1;
             [slot,e,arity,f,nodeCount] slot[e] = arity[f]+nodeCount[f]-1;
             [] return 0;
         }
@@ -386,8 +384,15 @@ unverified proc sortFn(root) uses [error,intentIndex,intentName,state,visitParen
     }
     [] return 0;
 }
-unverified proc resolve() uses [splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,sawResult,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
+unverified proc resolve() uses [stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
     [link] link();
+    // Later statements already know the first live sibling in their block.
+    [stTop] var point = stTop[0];
+    [point] while (point) {
+        [markStatement,statementAfter,point,after,action] markStatement(
+            statementAfter[point,1],point,after[point],statementAfter[after[point]],action[point],"assert","seal","release");
+        [point] point = point-1;
+    }
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [currentFn,f] currentFn[0] = f;
@@ -409,10 +414,9 @@ unverified proc resolve() uses [splitSlot,split,localIndex,local,nameSlots,index
         }
         [pre,s,bind,f] if (pre[s] && !bind(pre[s],f,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
         [bindUpdate,f,s] bindUpdate(f,s);
-        [sawResult] sawResult[0] = 0;
-        [bind,post,s,f,sawResult] if (!bind(post[s],f,-1) || !sawResult[0]) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
+        [bind,post,s,f,mentions,height] if (!bind(post[s],f,-1) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
         [body,f] if (body[f]) {
-            [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+            [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
         } else { [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0); }
         [body,f,nodeCount] var i = body[f] ? nodeCount[f] : 0;
         [i,nodeCount,f] while (i<nodeCount[f]) {

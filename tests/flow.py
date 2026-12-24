@@ -203,6 +203,67 @@ fn pair implements Pair {{ return [x,y] = x-y; }}
     invoke(clc, "check", src, error="postcondition")
 
 
+def check_expression_identity():
+    src, graph = work / "identity.cl", work / "identity.json"
+
+    def check(program, valid, variants, error):
+        src.write_text(program.replace("GOAL", valid[0]))
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        data = json.loads(graph.read_bytes())
+        fn = data["functions"][0]
+        assert fn["ensures"] == valid[1]
+        invoke(clc, "check", graph, "--strict")
+        for claim, tree in variants:
+            src.write_text(program.replace("GOAL", claim))
+            fn["ensures"] = tree
+            graph.write_text(json.dumps(data))
+            for path in (src, graph):
+                invoke(clc, "check", path, "--strict", error=error)
+
+    # The definition shortcut requires the same operator, ordered operands,
+    # array binding, index binding and literal in the return expression.
+    ai, b0 = ["at", "a", "i"], ["at", "b", 0]
+    check("""intent Match(a[2]:0..1, b[2]:0..1, i:0..1, j:0..1) -> -2..2 {
+        uses []; ensures GOAL;
+    }
+    fn matched implements Match { return [a,b,i] = a[i] - b[0]; }
+    """, ("result == a[i] - b[0]", ["==", "result", ["-", ai, b0]]), [
+        ("result == a[i] + b[0]", ["==", "result", ["+", ai, b0]]),
+        ("result == b[0] - a[i]", ["==", "result", ["-", b0, ai]]),
+        ("result == b[i] - b[0]", ["==", "result", ["-", ["at", "b", "i"], b0]]),
+        ("result == a[j] - b[0]", ["==", "result", ["-", ["at", "a", "j"], b0]]),
+        ("result == a[i] - b[1]", ["==", "result", ["-", ai, ["at", "b", 1]]]),
+    ], "proof-required Match")
+
+    # A result hidden in any child of a nested subscript makes the
+    # equation self-referential. With a=b=[0,1] both results can satisfy it.
+    def cell(index):
+        return ["at", "a", ["at", "b", index]]
+
+    zero = ["==", "i", 0]
+    check("""intent Read(a[2]:0..1, b[2]:0..1, i:0..1) -> 0..1 {
+        uses []; requires a[b[0]] == 0; ensures GOAL;
+    }
+    fn readCell implements Read { return [] = 0; }
+    """, ("a[b[0]] == result", ["==", cell(0), "result"]), [
+        ("result == a[b[result == 0 ? 0 : 1]]", ["==", "result", cell(["?:", ["==", "result", 0], 0, 1])]),
+        ("a[b[i == 0 ? result : 0]] == result", ["==", cell(["?:", zero, "result", 0]), "result"]),
+        ("a[b[i == 0 ? 0 : result]] == result", ["==", cell(["?:", zero, 0, "result"]), "result"]),
+    ], "intent-uniqueness-unproved Read")
+
+    # Identical sides still require a safe product and nonzero divisor.
+    square = """intent Square(x:1..10) -> 0..50000 { uses []; ensures result == x*x/x; }
+    fn square implements Square { return [x] = x*x/x; }"""
+    src.write_text(square)
+    data = json.loads(invoke(clc, "graph", src, "--strict"))
+    for lo, hi, error in [(1, 10, None), (0, 10, "division-by-zero"), (1, 50000, "overflow")]:
+        src.write_text(square.replace("1..10", f"{lo}..{hi}"))
+        data["functions"][0]["inputs"][0][1] = [lo, hi]
+        graph.write_text(json.dumps(data))
+        for path in (src, graph):
+            invoke(clc, "check", path, "--strict", error=error)
+
+
 def check_exact_equations():
     # Finding one valid input does not prove a bound for every input.
     src = work / "equations.cl"
@@ -3093,6 +3154,83 @@ def check_assertions():
         invoke(clc, "emit-c", src, "store", "--strict", error=err)
 
 
+def check_proof_continuations():
+    src, graph = work / "resume.cl", work / "resume.json"
+    bare, bare_graph = work / "bare.cl", work / "bare.json"
+    # A dataflow caller enters a guarded procedure. The loop calls back
+    # into a guarded dataflow function whose first let is a forward use.
+    program = """intent Step(i:0..9) -> 1..9 {
+    uses []; requires i < 9; ensures result == i+1;
+}
+fn step implements Step {
+    let next [i,one] = i+one;
+    let one [] = 1;
+    return [next] = next;
+}
+intent Walk(n:0..9) -> 0..9 {
+    uses [Step]; requires n < 9; ensures result == n;
+}
+proc walk implements Walk {
+    [n] assert n < 9;
+    [n,step] assert step(n) == n+1;
+    [] var data[1]:0..9 = 0;
+    [data] seal data;
+    [data] release data;
+    [] var i:0..9 = 0;
+    [i,n] while (i < n)
+        invariant [i,n] i <= n;
+        decreases [n,i] n-i;
+    {
+        [i,n] assert i < n;
+        [i] if (i == 0) {
+            [i] assert i == 0;
+        } else {
+            [i] assert i > 0;
+        }
+        [i,step] assert step(i) == i+1;
+        [i,n] if (i+1 < n) {
+            [i,step] i = step(i)+1;
+            [i] assert i > 0;
+        } else {
+            [i] i = i+1;
+            [i] assert i > 0;
+        }
+        [i,n] assert i <= n;
+    }
+    [i,n] assert i == n;
+    [i] return i;
+}
+intent Outer(n:0..8) -> 1..9 {
+    uses [Walk,Step]; ensures result == n+1;
+}
+fn outer implements Outer {
+    let total [step,count] = step(count);
+    let count [walk,n] = walk(n);
+    return [total] = total;
+}"""
+    src.write_text(program)
+    bare.write_text("\n".join(line for line in program.splitlines()
+                              if not re.search(r"\] (?:assert|seal|release) ", line)))
+    for text, ir in ((src, graph), (bare, bare_graph)):
+        ir.write_bytes(invoke(clc, "graph", text, "--strict"))
+
+    # Both arms of the first if become empty. Both arms of the second
+    # must jump back to the loop header across their own and the loop's tail.
+    for entry, path, stripped, offset in (("walk", src, bare, 0), ("outer", graph, bare_graph, 1)):
+        code = invoke(clc, "emit-c", path, entry, "--strict")
+        assert code == invoke(clc, "emit-c", stripped, entry, "--strict")
+        (work / "resume.c").write_bytes(code)
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", "resume.c", "/Feresume.exe")
+        else:
+            invoke(cc, "-std=c11", "-O2", "resume.c", "-o", "resume.exe")
+        for n in (0, 1, 5, 8):
+            actual = int(invoke(work / "resume.exe", str(n)))
+            assert actual == n + offset
+            for input_file in (src, graph):
+                assert int(invoke(clc, "run", input_file, entry, str(n), "--strict")) == actual
+
+
 def check_capacity():
     src = work / "large.cl"
     limit = 1024 * 1024
@@ -3749,6 +3887,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lifetimes()
     check_diagnostics()
     check_intent()
+    check_expression_identity()
     check_exact_equations()
     check_multiples()
     check_i64()
@@ -3771,6 +3910,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_parallel()
     check_capacity()
     check_assertions()
+    check_proof_continuations()
     check_lengths()
     check_dimensions()
     check_name_binding()

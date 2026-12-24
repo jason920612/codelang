@@ -227,20 +227,21 @@ buffer val[65536];
 buffer loc[65536];
 buffer count[65536];
 buffer child[524288];
+// Magnitude is height. Negative iff a bare result occurs in the subtree.
 buffer height[65536];
 buffer slot[65536];
 buffer target[65536];
-unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,op,val,loc,height] {
+unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,markResult,op,val,loc,height] {
     [nextIndex,eTop] var e = nextIndex(eTop[0],65536);
     [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
-    [newExpression,eTop,op,e,val,loc,height,k,v,at] return newExpression(
-        eTop,op[e,1],val[e,1],loc[e,1],height[e,1],k,v,at);
+    [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] return newExpression(
+        eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","result"),v,at);
 }
 unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachOperand,eTop] {
     [count,e] var n = count[e];
     [n] if (n>=8) { [issue,loc,e] issue(loc[e],"arity","too many arguments"); }
     [height,a] var h = height[a];
-    [h] if (h>=64) { [issue,loc,e] issue(loc[e],"limit","expression height"); }
+    [h] if (h>=64 || h<=-64) { [issue,loc,e] issue(loc[e],"limit","expression height"); }
     [childEdge,e,n] var edgeId = childEdge(e,n);
     [attachOperand,count,e,height,child,edgeId,eTop,a,h] return attachOperand(
         count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,h,edgeId);

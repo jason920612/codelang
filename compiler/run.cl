@@ -85,25 +85,12 @@ unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entry
 // owns 1024 array cells. A final 1024-cell region holds entry arguments.
 buffer flowMemory[525312];
 
-// Precompute the fall-through edge of each statement once per run. Only
-// this walk uses recursion, bounded by the lexical depth of one block.
-buffer statementAfter[8192];
-unverified proc planFlow(i,tail) uses [executable,after,statementAfter,yes,no,action,planFlow] {
-    [executable,i] i = executable(i);
-    [i] while (i) {
-        [executable,after,i] var next = executable(after[i]);
-        [statementAfter,i,next,tail] statementAfter[i] = next ? next : tail;
-        [yes,i] if (yes[i]) { [planFlow,yes,i,action,statementAfter] planFlow(yes[i],action[i]=="while" ? i : statementAfter[i]); }
-        [no,i] if (no[i]) { [planFlow,no,i,statementAfter] planFlow(no[i],statementAfter[i]); }
-        [next] i = next;
-    }
-    [] return 0;
-}
 unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,executable,action,evalValue,rhs,yes,no,extent,flowMemory,cellAddress,memOffset,lengthSlot,lengthName,error,elementAt,env,varSlot,lhs,target,child,slot,statementAfter] {
     [action,i] var k = action[i];
     [evalValue,rhs,i] var x = evalValue[rhs[i]];
     [k] if (k=="if" || k=="while") {
-        [executable,x,yes,i,no] var branch = executable(x ? yes[i] : no[i]);
+        [x,yes,i,no] var start = x ? yes[i] : no[i];
+        [executable,start,statementAfter] var branch = executable(start,statementAfter[start]);
         [branch] if (branch) { [branch] return branch; }
         [k,x] if (k=="while" && x) { [i] return i; }
     }
@@ -141,11 +128,7 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
 buffer stepId[513];
 buffer returnPoint[513];
 buffer callParent[513];
-unverified proc initBody(f) uses [stepId,body,executable,rhs,nodeExpr,order] {
-    [stepId,f,body,executable] stepId[f] = executable(body[f]);
-    [body,f,rhs,stepId,nodeExpr,order] return body[f] ? rhs[stepId[f]] : nodeExpr[order[f*32]];
-}
-unverified proc loadFrame(f,frame) uses [argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody] {
+unverified proc loadFrame(f,frame) uses [argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody,stepId,body,rhs,nodeExpr,order,executable,statementAfter] {
     [spec,f] var s = spec[f];
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
@@ -153,13 +136,18 @@ unverified proc loadFrame(f,frame) uses [argumentSlot,extent,spec,arity,env,lowe
         [x,lower,s,j,upper,extent] if (!extent[8192+s*8+j] && (x<lower[s*8+j] || x>upper[s*8+j])) { [issue,fnLine,f,parameter,s,j] issue(fnLine[f],"argument-range",parameter[s*8+j]); }
         [j] j = j+1;
     }
-    [pre,s,initBody,f] return pre[s] ? pre[s] : initBody(f);
+    [pre,s] if (pre[s]) { [pre,s] return pre[s]; }
+    [executable,body,f,statementAfter] var head = executable(body[f],statementAfter[body[f]]);
+    [initBody,stepId,f,body,head,rhs,nodeExpr,order] return initBody(
+        stepId[f,1],body[f],head,rhs[head],nodeExpr[order[f*32]]);
 }
 // After evaluating a root, return the next root. Zero completes the call.
-unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,stepId,body,order,env,arity,nodeCount,nodeExpr,action,lhs,rhs,op,child,stepFlow,error] {
+unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,executable,statementAfter,stepId,body,order,env,arity,nodeCount,nodeExpr,action,lhs,rhs,op,child,stepFlow,error] {
     [e,pre,spec,f] if (e==pre[spec[f]]) {
         [evalValue,e] if (!evalValue[e]) { [issue,fnLine,f,contract] issue(fnLine[f],"precondition",contract[f]); }
-        [initBody,f] return initBody(f);
+        [executable,body,f,statementAfter] var head = executable(body[f],statementAfter[body[f]]);
+        [initBody,stepId,f,body,head,rhs,nodeExpr,order] return initBody(
+            stepId[f,1],body[f],head,rhs[head],nodeExpr[order[f*32]]);
     }
     [stepId,f] var i = stepId[f];
     [body,f] if (!body[f]) {
@@ -177,12 +165,7 @@ unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLi
 }
 
 buffer parentEdge[65536];
-unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,enterNode,parentEdge,chargeSteps,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
-    [] var j = 1;
-    [j,pureCount] while (j<=pureCount[0]) {
-        [body,j] if (body[j]) { [planFlow,body,j] planFlow(body[j],0); }
-        [j] j = j+1;
-    }
+unverified proc invoke(f) uses [argumentSlot,loadFrame,enterNode,parentEdge,chargeSteps,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
     [] var frame = 0;
     [loadFrame,f] var e = loadFrame(f,0);
     [enterNode,parentEdge,e] e = enterNode(parentEdge[e,1],e,0);
@@ -207,7 +190,7 @@ unverified proc invoke(f) uses [argumentSlot,pureCount,body,planFlow,loadFrame,e
                 [k] if (k=="call") {
                     [pushFrame,frame] frame = pushFrame(frame);
                     [frame] if (!frame) { [error] error("runtime-depth"); }
-                    [] j = 0;
+                    [] var j = 0;
                     [j,count,e] while (j<count[e]) {
                         [env,argumentSlot,frame,j,evalValue,child,childEdge,e] env[argumentSlot(frame,j)] = evalValue[child[childEdge(e,j)]];
                         [j] j = j+1;

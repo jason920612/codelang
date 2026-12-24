@@ -74,15 +74,15 @@ unverified proc showUpdate(s,json) uses [updateSize,put,updateParam,quote,parame
     [json,n] if (json && n>1) { [put] put("]"); }
     [] return 0;
 }
-unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentName,updateParam,updateLine,sawResult,bind,updateIndex,updateValue,sameUnit,indexUnit,measure,paramUnit] {
+unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,sameUnit,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [updateLine,u] var at = updateLine[u];
-        [sawResult] sawResult[0] = 0;
-        [bind,updateIndex,u,f,updateValue,sawResult] if (bind(updateIndex[u],f,-1) || bind(updateValue[u],f,-1) || sawResult[0]) {
+        [bind,updateIndex,u,f,updateValue,mentions,height] if (bind(updateIndex[u],f,-1) || bind(updateValue[u],f,-1) ||
+            mentions(height[updateIndex[u]]) || mentions(height[updateValue[u]])) {
             [issue,at] issue(at,"contract","updates requires input expressions");
         }
         [sameUnit,indexUnit,p,measure,updateIndex,u,f,at] sameUnit(indexUnit[8192+p],measure(updateIndex[u],f),at);

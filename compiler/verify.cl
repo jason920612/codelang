@@ -191,24 +191,22 @@ unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
     [activeWidth,inRange,v] if (!activeWidth[0] && !inRange(v,-2147483648,2147483647)) { [issue,at] issue(at,"overflow","cannot prove i32 intermediate"); }
     [v] return v;
 }
-unverified proc mentions(e,n) uses [op,slot,count,mentions,child] {
-    [op,e] if (op[e]=="id") { [slot,e,n] return slot[e]==n; }
-    [] var j = 0;
-    [j,count,e] while (j<count[e]) {
-        [mentions,child,e,j,n] if (mentions(child[e*8+j],n)) { [] return 1; }
-        [j] j = j+1;
-    }
-    [] return 0;
-}
-unverified proc identical(a,b) uses [op,count,val,slot,identical,child] {
-    [op,a,b,count] if (op[a]!=op[b] || count[a]!=count[b] || op[a]=="call") { [] return 0; }
-    [op,a] if (op[a]=="num") { [val,a,b] return val[a]==val[b]; }
-    [op,a] if (op[a]=="id") { [slot,a,b] return slot[a]==slot[b]; }
-    [op,a,slot,b] if (op[a]=="at" && slot[a]!=slot[b]) { [] return 0; }
-    [] var j = 0;
-    [j,count,a] while (j<count[a]) {
-        [identical,child,a,j,b] if (!identical(child[a*8+j],child[b*8+j])) { [] return 0; }
-        [j] j = j+1;
+// Scan the two postorder ranges together. Compare all fields and each
+// ordered edge, so even a gap or a shared subtree cannot hide a mismatch.
+// An equal call site is not evidence for equality of two calls.
+unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,child] {
+    [a] var first = a;
+    [a,first] while (a>=first) {
+        [op,a,sameNode,b,val,slot,count] if (op[a]=="call" ||
+            !sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b])) { [] return 0; }
+        [] var j = 0;
+        [j,count,a] while (j<count[a]) {
+            [first,extendMatch,a,b,child,j] first = extendMatch(a,b,child[a*8+j],child[b*8+j],first);
+            [first] if (!first) { [] return 0; }
+            [j] j = j+1;
+        }
+        [a] a = a-1;
+        [b] b = b-1;
     }
     [] return 1;
 }
@@ -296,7 +294,7 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
 // verified child are unconditional premises. Keep the original order
 // even if signed endpoints cannot be subtracted. Shift only the affine
 // copy, so <= never becomes a strict edge between the original values.
-unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
+unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,constVal,facts,copyVal,sign] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -324,8 +322,8 @@ unverified proc importBounds(e,frame,resultSlot) uses [choiceSite,activeCall,cho
         [] return 0;
     }
     [k] if (k!="<" && k!="<=" && k!=">" && k!=">=" && k!="==") { [] return 0; }
-    [op,x,slot,resultSlot,mentions,y] var left = op[x]=="id" && slot[x]==resultSlot && !mentions(y,resultSlot);
-    [op,y,slot,resultSlot,mentions,x] var right = op[y]=="id" && slot[y]==resultSlot && !mentions(x,resultSlot);
+    [op,x,slot,resultSlot,mentions,height,y] var left = op[x]=="id" && slot[x]==resultSlot && !mentions(height[y]);
+    [op,y,slot,resultSlot,mentions,height,x] var right = op[y]=="id" && slot[y]==resultSlot && !mentions(height[x]);
     [left,right,facts,orderCount] if ((!left && !right) || (facts[0]>=32 && orderCount[1]>=32)) { [] return 0; }
     [contractOrder,comparisonCode,byte,k] var bound = contractOrder(comparisonCode(byte(k,0),byte(k,1)));
     [bound] if (bound==3) { [] return 0; }
@@ -369,19 +367,19 @@ unverified proc guardedFactor(e,multiplier) uses [op,child,guardedFactor,identic
 // of result, or zero (no explicit solution left). Strip only injective
 // operations. Reaching result proves uniqueness even without a term
 // suitable for substitution. Keep the original nodes for safety checks.
-unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,identical,val,inputs,lower,upper,excludesZero,guardedFactor,pre,cancellation,byte,squareSide,outLo,outHi,signedCoefficient,wide] {
+unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,identical,val,inputs,lower,upper,excludesZero,guardedFactor,pre,cancellation,byte,squareSide,outLo,outHi,signedCoefficient,wide] {
     [op,a] var k = op[a];
     [k] if (k=="id") { [slot,a,r,b] return slot[a]==r ? (b ? b : -1) : 0; }
     [k] if (k=="neg") {
         [isolate,child,a,b,op,s,r] return isolate(child[a*8],b && op[b]=="neg" ? child[b*8] : 0,s,r);
     }
     [k] if (k!="+" && k!="-" && k!="*") { [] return 0; }
-    [mentions,child,a,r] var j = !mentions(child[a*8],r);
+    [mentions,height,child,a] var j = !mentions(height[child[a*8]]);
     [child,a,j] var next = child[a*8+j];
     [child,a,j] var common = child[a*8+1-j];
     [] var term = 0;
     [] var coefficient = 0;
-    [mentions,common,r] if (mentions(common,r)) {
+    [mentions,height,common] if (mentions(height[common])) {
         [identical,next,common] if (!identical(next,common)) { [] return 0; }
         // Use the declared result range only for a square of result
         // itself. A shifted or nested square can cross zero elsewhere.
@@ -472,7 +470,7 @@ buffer solution[513];
 // comparison must never supply a bound for an entire contract.
 buffer resultSides[8];
 buffer extremeCount[1];
-unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,extremeCount,collectChoices,slot,op,child,identical,conjoined,reducedFormula,mentions,isolate] {
+unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,extremeCount,collectChoices,slot,op,child,identical,conjoined,reducedFormula,mentions,height,isolate] {
     [child,e] var a = child[e*8];
     [child,e] var b = child[e*8+1];
     [op,e] if (op[e]=="&&") {
@@ -501,8 +499,8 @@ unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,
         }
         [op,e] if (op[e]!="==") { [] return 0; }
     }
-    [mentions,a,r] var l = mentions(a,r);
-    [mentions,b,r] if (mentions(b,r)) {
+    [mentions,height,a] var l = mentions(height[a]);
+    [mentions,height,b] if (mentions(height[b])) {
         [l,isolate,b,a,s,r] return l ? 0 : isolate(b,a,s,r);
     }
     [l,isolate,a,b,s,r] return l ? isolate(a,b,s,r) : 0;

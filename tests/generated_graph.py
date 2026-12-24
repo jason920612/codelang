@@ -1164,6 +1164,12 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("traceExpr", ["call", "num", view],
          ["call", "num", [*view[:2], ["slice", "child", ["*", "e", 7], 8], *view[3:]]]),
         ("make", ["slice", "loc", "e", 1], ["slice", "loc", ["at", "eTop", 0], 1]),
+        ("make", ["call", "markResult", "k", "v", ["text", "id"], ["text", "result"]],
+         ["call", "markResult", "k", "v", ["text", "num"], ["text", "result"]]),
+        ("append", ["<=", "h", -64], ["<", "h", -64]),
+        ("showExpr", ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], 1],
+         ["call", "showExpr", ["at", "child", ["*", "e", 8]], 1]),
+        ("showNumber", ["call", "num", "x"], ["call", "num", 0]),
         ("append", ["at", "height", "a"], ["at", "height", "e"]),
         ("append", ["call", "childEdge", "e", "n"], ["call", "childEdge", "a", "n"]),
         ("readOperands", ["call", "pendingSlot", "level", "j"],
@@ -1490,11 +1496,27 @@ def check_symbol_writes(procedures, specs, buffers):
 
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
+    require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 513,
+            "wrong statement table sizes")
+    link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
+    cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if "statementAfter" in writes:
+            require((caller, callee) in link_writers and writes == {"statementAfter"},
+                    f"{caller}: unexpected flow link write")
+            link_writers.remove((caller, callee))
+        if "stepId" in writes:
+            if callee is None:
+                require(caller == "nextRoot" and stmt[2] == ["at", "stepId", "f"],
+                        f"{caller}: wrong active cursor")
+            else:
+                require((caller, callee) in cursor_writers and writes == {"stepId"},
+                        f"{caller}: unexpected cursor update")
+                cursor_writers.remove((caller, callee))
         if writes & replay_tables.keys():
             if callee is None:
                 require(caller == "symbolicCall" and writes == {"activeCall"}, "unexpected direct replay write")
@@ -1525,6 +1547,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
     require(not replay_writers, "missing replay update")
+    require(not link_writers and not cursor_writers, "missing flow update")
     require(sites.keys() == writers.keys(), "missing or extra symbol table writer")
 
     definitions = {p["proc"]: p for p in procedures}
@@ -1675,6 +1698,34 @@ def check(source, graph, effects):
             return [altered if p is owner else p for p in graph["procedures"]]
 
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
+        for name, before, after in [
+            ("identical", ["at", "slot", "b"], ["at", "slot", "a"]),
+            ("identical", ["at", "child", ["+", ["*", "b", 8], "j"]], ["at", "child", ["*", "b", 8]]),
+            ("identical", [">=", "a", "first"], [">", "a", "first"]),
+            ("checkBox", ["at", "solution", "f"], ["at", "solution", 1]),
+            ("checkBox", ["call", "retSlot", ["at", "arity", "f"], ["at", "nodeCount", "f"]], 0),
+            ("reducedFormula", ["at", "height", "b"], ["at", "height", "a"]),
+            ("isolate", ["at", "height", "common"], ["at", "height", "next"]),
+            ("resolve", ["at", "height", ["at", "post", "s"]], ["at", "height", "s"]),
+            ("bindUpdate", ["at", "height", ["at", "updateValue", "u"]],
+             ["at", "height", ["at", "updateIndex", "u"]]),
+        ]:
+            changed = mutate_body(name, before, after)
+            rejects(lambda: check_contract_import(changed), name + ": wrong expression identity")
+        for name, before, after in [
+            ("resolve", ["at", "statementAfter", ["at", "after", "point"]], ["at", "statementAfter", "point"]),
+            ("bindFlow", ["slice", "statementAfter", "i", 1], ["slice", "statementAfter", 1, 1]),
+            ("bindBranches", ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", "resume"],
+             ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", 0]),
+            ("loadFrame", ["at", "rhs", "head"], ["at", "rhs", 1]),
+            ("nextRoot", ["slice", "stepId", "f", 1], ["slice", "stepId", 1, 1]),
+            ("stepFlow", ["?:", "x", ["at", "yes", "i"], ["at", "no", "i"]],
+             ["?:", "x", ["at", "no", "i"], ["at", "yes", "i"]]),
+            ("emitFlow", ["at", "statementAfter", ["at", "no", "i"]], ["at", "statementAfter", "i"]),
+            ("showBlock", ["call", "executable", "i", ["at", "statementAfter", "i"]], "i"),
+        ]:
+            changed = mutate_body(name, before, after)
+            rejects(lambda: check_edge_index(changed), name + ": wrong flow link")
         for name, needle, replacement in [
             ("checkProcExpr", ["slice", "literalCount", "f", 1], ["slice", "literalCount", 0, 1]),
             ("emitDefinition", ["call", "num", ["at", "literalCount", "i"]],
