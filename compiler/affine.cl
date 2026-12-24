@@ -227,6 +227,28 @@ proc differenceTerms implements DifferenceTerms {
         excessBit(dst[15]) == 0 ? 0 : 1;
 }
 
+// Both endpoints of the accepted interval must already be safe for
+// this multiplier. The caller can reuse one pair for a complete row.
+// A rejected coordinate leaves its destination unchanged.
+intent ScaleCoordinate<i64>(dest[1]: -9223372036854775808..9223372036854775807,
+    value: -9223372036854775808..9223372036854775807, scale: -9223372036854775808..9223372036854775807,
+    lowLimit: -18014398509481984..0, highLimit: 0..18014398509481984) -> 0..1 {
+    uses [];
+    requires scale == 0 || scale > 0 && lowLimit >= -18014398509481984/scale && highLimit <= 18014398509481984/scale ||
+        scale < 0 && lowLimit >= 18014398509481984/scale && highLimit <= -18014398509481984/scale;
+    updates dest[0] = value < lowLimit || value > highLimit ? dest[0] : value*scale;
+    ensures result == (value >= lowLimit && value <= highLimit ? 1 : 0) &&
+        (result == 0 || value*scale >= -18014398509481984 && value*scale <= 18014398509481984);
+}
+proc scaleCoordinate implements ScaleCoordinate {
+    [value,lowLimit,highLimit] if (value < lowLimit || value > highLimit) {
+        [dest] dest[0] = dest[0];
+        [] return 0;
+    }
+    [dest,value,scale] dest[0] = value*scale;
+    [] return 1;
+}
+
 // For a nonzero scale, |x| <= floor(M/|scale|) implies |x*scale| <= M.
 // Reject the minimum integer before taking its magnitude. A negative
 // limit also rejects a zero scale or an origin already outside the cap.

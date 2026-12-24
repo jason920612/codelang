@@ -122,7 +122,7 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
 unverified proc hull(a,b,c,d) uses [interval,min,max] {
     [interval,min,a,b,c,d,max] return interval(min(min(a,b),min(c,d)),max(max(a,b),max(c,d)),0);
 }
-unverified proc multiply(a,b,at,partial) uses [clipPartial,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,abs,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,limitProduct,guardDirection,intersectProduct,issue,clipPartial,lo,hi,opaque,sameIndex,zeroMultiple,productPeak,productSpan,hull,productEnd,productClip,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -143,9 +143,34 @@ unverified proc multiply(a,b,at,partial) uses [clipPartial,lo,hi,opaque,sameInde
             [bound] if (bound<0) { [] covered = 0; }
         }
     }
-    [hull,productEnd,lo,hi,a,b,at,covered] var v = hull(
-        productEnd(a,b,lo[a],lo[b],at,covered),productEnd(a,b,lo[a],hi[b],at,covered),
-        productEnd(a,b,hi[a],lo[b],at,covered),productEnd(a,b,hi[a],hi[b],at,covered));
+    // A prior comparison with n/d can constrain x*d. Only a division
+    // by this very factor counts. Query the other factor against that
+    // quotient, never against the numerator or another division.
+    [beginProduct,productLimits,covered] beginProduct(productLimits,covered);
+    [termCount] var i = termCount[0];
+    [i] while (i) {
+        [i] i = i-1;
+        [termOp,i] if (termOp[i]=="/") {
+            [termB,i] var d = termB[i];
+            [equalValue,identity,d,b,lo,hi,a] var x =
+                equalValue(identity[d],identity[b],lo[d],hi[d],lo[b],hi[b]) ? a :
+                equalValue(identity[d],identity[a],lo[d],hi[d],lo[a],hi[a]) ? b : 0;
+            [x] if (x) {
+                [termA,i] var n = termA[i];
+                [knownOrder,x,termValue,i] var cmp = knownOrder(x,termValue[i],0);
+                [productSense,lo,d,hi] var sense = productSense(lo[d],hi[d],1);
+                [limitProduct,productLimits,lo,n,hi,guardDirection,sense,cmp]
+                    limitProduct(productLimits,lo[n],hi[n],guardDirection(sense,cmp));
+            }
+        }
+    }
+    [productEnd,productLimits,lo,a,b] var ll = productEnd(productLimits[2,1],productLimits[0],productLimits[1],lo[a],lo[b]);
+    [productEnd,productLimits,lo,a,hi,b] var lh = productEnd(productLimits[2,1],productLimits[0],productLimits[1],lo[a],hi[b]);
+    [productEnd,productLimits,hi,a,lo,b] var hl = productEnd(productLimits[2,1],productLimits[0],productLimits[1],hi[a],lo[b]);
+    [productEnd,productLimits,hi,a,b] var hh = productEnd(productLimits[2,1],productLimits[0],productLimits[1],hi[a],hi[b]);
+    [productLimits] if (!productLimits[2]) { [issue,at] issue(at,"overflow","i64 multiplication"); }
+    [hull,ll,lh,hl,hh] var v = hull(ll,lh,hl,hh);
+    [intersectProduct,lo,v,hi,productLimits] intersectProduct(lo[v,1],hi[v,1],productLimits);
     [partial] if (partial) {
         [clipPartial,lo,v,hi,partial] clipPartial(lo[v,1],hi[v,1],lo[partial],hi[partial]);
     } else {
@@ -155,18 +180,24 @@ unverified proc multiply(a,b,at,partial) uses [clipPartial,lo,hi,opaque,sameInde
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);
     [cap] if (cap<0) { [v] return v; }
+    // Only publish an affine row once every coordinate fits. If a
+    // later axis fails, restore the zero vector of the original interval.
     [] var j = 0;
-    [j] while (j<16) {
-        [abs,delta,a,j,cap] if (abs(delta[a*16+j])>cap) { [v] return v; }
+    [] var scaled = 1;
+    [scaled,j] while (scaled && j<16) {
+        [scaleCoordinate,delta,v,j,a,k,cap] scaled =
+            scaleCoordinate(delta[v*16+j,1],delta[a*16+j],k,-cap,cap);
         [j] j = j+1;
+    }
+    [scaled] if (scaled) {
+        [scaleCoordinate,origin,v,a,k,cap] scaled =
+            scaleCoordinate(origin[v,1],origin[a],k,-cap,cap);
+    }
+    [scaled] if (!scaled) {
+        [clearTerms,delta,v] clearTerms(delta[v*16,16]);
+        [v] return v;
     }
     [opaque,v] opaque[v] = 0;
-    [origin,v,a,k] origin[v] = origin[a]*k;
-    [] j = 0;
-    [j] while (j<16) {
-        [delta,v,j,a,k] delta[v*16+j] = delta[a*16+j]*k;
-        [j] j = j+1;
-    }
     [refine,v,at] return refine(v,at);
 }
 // Spend the quadratic work only on a range obligation that could not be

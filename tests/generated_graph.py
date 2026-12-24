@@ -1280,7 +1280,7 @@ def check_symbolic_rows(procedures, specs, buffers):
         ("snapshotCell", "recordRead"): {"formA", "readValue"},
         ("interval", "clearTerms"): {"delta"}, ("interval", "arbitrary"): {"delta", "axes", "opaque"},
         ("copyVal", "copyTerms"): {"delta"}, ("add", "differenceTerms"): {"delta"},
-        ("multiply", None): {"delta"},
+        ("multiply", "scaleCoordinate"): {"delta"}, ("multiply", "clearTerms"): {"delta"},
         ("checkPath", "resetPath"): {"top", "axes", "choiceGroups", "disjointCount", "orderCount",
                                      "readCount", "regionCount", "termCount"},
         ("checkPath", None): {"top"}, ("sameTermOperand", None): {"top"}, ("matchCell", None): {"top"},
@@ -1289,6 +1289,10 @@ def check_symbolic_rows(procedures, specs, buffers):
         if writes & (form | {"top", "delta"}):
             require(expected.pop((owner, kernel), None) == writes, owner + ": unexpected symbolic row writer")
     require(not expected, "incomplete symbolic row writes")
+    limits = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
+              if "productLimits" in writes]
+    require(buffers.get("productLimits") == 3 and limits == [("multiply", k) for k in
+            ["beginProduct", "limitProduct", *(4 * ["productEnd"])]], "incorrect product scratch writes")
 
 
 def check_order_projection(procedures, specs, buffers):
@@ -2011,25 +2015,42 @@ def check(source, graph, effects):
             ("hull", ["call", "min", "c", "d"], ["call", "min", "c", "b"]),
             ("hasBound", ["call", "knownOrder", "a", ["at", "termValue", "i"], 0],
              ["call", "knownOrder", "b", ["at", "termValue", "i"], 0]),
-            ("productEnd", ["==", "side", "covered"], ["!=", "side", "covered"]),
-            ("productEnd", ["call", "productFits", "x", "y"], ["call", "productFits", "x", "x"]),
+            ("multiply", ["call", "beginProduct", "productLimits", "covered"],
+             ["call", "beginProduct", "productLimits", 2]),
+            ("multiply", ["call", "guardDirection", "sense", "cmp"],
+             ["call", "guardDirection", "sense", ["-", "cmp"]]),
+            ("multiply", ["call", "knownOrder", "x", ["at", "termValue", "i"], 0],
+             ["call", "knownOrder", "x", ["at", "termA", "i"], 0]),
+            ("multiply", ["at", "termB", "i"], ["at", "termA", "i"]),
+            ("multiply", ["at", "hi", "n"], ["at", "lo", "n"]),
             ("multiply", ["!", ["at", "opaque", "b"]], ["!", ["at", "opaque", "a"]]),
             ("multiply", ["call", "productSpan", ["at", "origin", "a"], ["at", "origin", "b"], "covered"],
              ["call", "productSpan", ["at", "lo", "a"], ["at", "lo", "b"], "covered"]),
             ("multiply", ["<", "bound", 0], [">", "bound", 0]),
             ("multiply", [[], "set", "covered", -1], [[], "set", "covered", 1]),
-            ("multiply", ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "lo", "b"], "at", "covered"],
-             ["call", "productEnd", "a", "b", ["at", "hi", "a"], ["at", "hi", "b"], "at", "covered"]),
+            ("multiply", ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 0],
+                          ["at", "productLimits", 1], ["at", "hi", "a"], ["at", "lo", "b"]],
+             ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 0],
+              ["at", "productLimits", 1], ["at", "hi", "a"], ["at", "hi", "b"]]),
             ("multiply", ["?:", "partial", 2, 0], ["?:", "partial", 2, 2]),
             ("multiply", ["at", "hi", "partial"], ["at", "lo", "partial"]),
-            ("productEnd", ["==", "covered", 2], ["==", "covered", 0]),
+            ("multiply", ["!", ["at", "productLimits", 2]], ["!", ["at", "productLimits", 1]]),
+            ("multiply", ["call", "scaleCoordinate", ["slice", "origin", "v", 1], ["at", "origin", "a"],
+                          "k", ["-", "cap"], "cap"],
+             ["call", "scaleCoordinate", ["slice", "origin", "v", 1], ["at", "origin", "a"],
+              "k", "cap", "cap"]),
             ("multiply", ["call", "scaleLimit", "k", ["at", "origin", "a"]],
              ["call", "scaleLimit", "k", ["at", "origin", "b"]]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
         for name, field in [("productPeak", "ensures"), ("productSpan", "requires"), ("productClip", "updates"),
-                            ("partialProduct", "ensures"), ("clipPartial", "updates")]:
+                            ("partialProduct", "ensures"), ("clipPartial", "updates"),
+                            ("beginProduct", "updates"), ("guardDirection", "ensures"),
+                            ("productSense", "ensures"), ("limitProduct", "updates"),
+                            ("productEnd", "updates"), ("productEnd", "ensures"),
+                            ("intersectProduct", "updates"), ("scaleLimit", "ensures"),
+                            ("scaleCoordinate", "requires"), ("scaleCoordinate", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")
         for name, needle, replacement in [

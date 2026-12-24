@@ -114,6 +114,51 @@ def _partial():
                 "partial multiple lies between zero and the dividend")
 
 
+def _quotient_guard():
+    # Orient each result as an upper bound. D is the divisor magnitude,
+    # Q and R the quotient and remainder magnitudes. When the comparison
+    # is strict there is an integral gap of at least one whole divisor.
+    q, r, d, gap = ID, LAST, OFF, LEN
+    for side, ds, ns, strict in product((-1, 1), (-1, 1), (-1, 1), (0, 1)):
+        step = ONE.times(strict)
+        box = (ONE-d, ZERO-q, ZERO-r, r+ONE-d, step-gap)
+        divisor = d.times(ds)
+        quotient = q.times(ds*ns)
+        numerator = _mul(quotient, divisor) + _mul(r.times(ns), ONE)
+        x = quotient - gap.times(ds*side)
+        value = _mul(x, divisor).times(side)
+        require(numerator.times(ns) == _mul(q, d) + _mul(r, ONE),
+                "truncated quotient decomposition")
+        # For an upper bound use max(n,0), for a lower bound min(n,0).
+        # A strict comparison improves this by one toward zero. Never
+        # assume n/d*d == n for a nonzero remainder.
+        aligned = side == ns
+        bound = numerator.times(side) if aligned else _mul(ZERO, ONE)
+        residual = _mul(r, ONE) if aligned else _mul(q, d)
+        require(bound-value-_mul(step, ONE) ==
+                residual + _mul(gap-step, d) + _mul(step, d-ONE),
+                "oriented quotient gap")
+        entails(box, (ZERO-q, ZERO-r, ONE-d, ZERO-d, step-gap, ZERO-step),
+                "nonnegative quotient gap factors")
+        # Intersecting with a prior bound, or weakening a negative
+        # oriented bound to zero, preserves the certified inequality.
+        p, h, old, endpoint = ID, LAST, OFF, LEN
+        valid = (p+step-h, h-endpoint, p-old)
+        entails(valid, (p+step-endpoint, p-old), "quotient bound intersection")
+        entails((*valid, endpoint-step), (p,), "zero-clamped quotient bound")
+
+    # The affine caller uses cap = floor(M/abs(scale)) once per row.
+    # For either sign the two thresholds are -cap and cap. If
+    # abs(value) <= cap, M-abs(value*scale) has two nonnegative terms.
+    cap, rem, mag, value = ID, LAST, OFF, LEN
+    box = (ONE-mag, ZERO-rem, rem+ONE-mag, ZERO-value, value-cap)
+    total = _mul(cap, mag) + _mul(rem, ONE)
+    require(total-_mul(value, mag) == _mul(cap-value, mag)+_mul(rem, ONE),
+            "scaled coefficient magnitude")
+    entails(box, (ZERO-mag, ZERO-rem, value-cap), "scaled coefficient factors")
+    require(0 < (1 << 54) <= MAX, "coefficient range fits signed arithmetic")
+
+
 def _clip():
     # Orient each end as an upper bound: p = side*a*b, c its dominating
     # corner, h the maximum of all four oriented, clipped corners.
@@ -124,8 +169,8 @@ def _clip():
         entails((p-c, lo-c, c-hi, c-h), (p-h,), "ordinary corner")
         entails((p-c, c+ONE-lo, lo-h), (p-h,), "opposite overflow corner")
         # Only an applicable, nonnegative peak supplies p <= hi. On the
-        # other end, or with sentinel -1, productEnd needs its old proof
-        # of p <= hi or must reject. A bound on -p cannot replace it.
+        # other end, or with sentinel -1, productEnd needs a separate
+        # proof of p <= hi. A bound on -p cannot replace it.
         valid = (p-peak, ZERO-peak, peak-ONE.times(PEAK))
         for proof in (valid, (p-hi,)):
             entails((p-c, hi+ONE-c, hi-h, *proof), (p-h, p-hi), "overflow direction")
@@ -144,6 +189,7 @@ def prove_products():
     _extrema()
     _corners()
     _partial()
+    _quotient_guard()
     _clip()
 
 

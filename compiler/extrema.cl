@@ -52,6 +52,114 @@ proc productClip implements ProductClip {
     [] return 0;
 }
 
+// A positive lower limit or negative upper limit means there is no
+// certificate on that side yet. A fixed sum/difference supplies one
+// side. A partial multiple is safe on both sides. The third cell
+// accumulates the safety of all four corners.
+intent BeginProduct<i64>(limits[3]: -9223372036854775808..9223372036854775807, covered: -1..2) -> 0..0 {
+    uses [];
+    updates limits[0] = covered == -1 || covered == 2 ? -9223372036854775808 : 1;
+    updates limits[1] = covered > 0 ? 9223372036854775807 : -1;
+    updates limits[2] = 1;
+    ensures result == 0;
+}
+proc beginProduct implements BeginProduct {
+    [limits,covered] limits[0] = covered == 2 || covered < 0 ? -9223372036854775808 : 1;
+    [limits,covered] limits[1] = covered <= 0 ? -1 : 9223372036854775807;
+    [limits] limits[2] = 1;
+    [] return 0;
+}
+
+// The comparison is x versus n/d. A negative divisor reverses
+// its direction. Unknown (3) never becomes a usable relation.
+intent GuardDirection(sense: -1..1, cmp: -2..3) -> -2..3 {
+    uses [];
+    ensures result == (sense == 0 || cmp == 3 ? 3 : sense < 0 ? -cmp : cmp);
+}
+proc guardDirection implements GuardDirection {
+    [cmp,sense] if (cmp == 3 || sense == 0) { [] return 3; }
+    [cmp,sense] return cmp*sense;
+}
+
+// q = n/d truncates toward zero, so q*d lies between n and zero.
+// The sign of d determines whether x compared to q bounds the low
+// or high end of x*d. A strict gap is worth at least one integer.
+intent LimitProduct<i64>(limits[3]: -9223372036854775808..9223372036854775807,
+    numerLo: -9223372036854775808..9223372036854775807, numerHi: -9223372036854775808..9223372036854775807,
+    way: -2..3) -> 0..0 {
+    uses [];
+    updates limits[0] = way == 3 || way < 0 ? limits[0] :
+        limits[0] > 0 || limits[0] < (numerLo >= 0 ? 0 : way == 1 ? numerLo+1 : numerLo) ?
+        (numerLo >= 0 ? 0 : way == 1 ? numerLo+1 : numerLo) : limits[0];
+    updates limits[1] = way == 3 || way > 0 ? limits[1] :
+        limits[1] < 0 || limits[1] > (numerHi <= 0 ? 0 : way == -1 ? numerHi-1 : numerHi) ?
+        (numerHi <= 0 ? 0 : way == -1 ? numerHi-1 : numerHi) : limits[1];
+    ensures result == 0;
+}
+proc limitProduct implements LimitProduct {
+    [limits] var bottom = limits[0];
+    [limits] var ceiling = limits[1];
+    [way] if (way != 3) {
+        [way] if (way >= 0) {
+            [numerLo,way] var lowEnd = numerLo >= 0 ? 0 : way == 1 ? numerLo+1 : numerLo;
+            [bottom,lowEnd] if (bottom > 0 || bottom < lowEnd) { [lowEnd] bottom = lowEnd; }
+        }
+        [way] if (way <= 0) {
+            [numerHi,way] var highEnd = numerHi <= 0 ? 0 : way == -1 ? numerHi-1 : numerHi;
+            [ceiling,highEnd] if (ceiling < 0 || ceiling > highEnd) { [highEnd] ceiling = highEnd; }
+        }
+    }
+    [limits,bottom] limits[0] = bottom;
+    [limits,ceiling] limits[1] = ceiling;
+    [] return 0;
+}
+
+// Check before multiplying, including MIN times -1. A saturated
+// endpoint encloses feasible products only when the corresponding
+// side is certified. Failure on any corner persists across the rest.
+intent ProductEnd<i64>(safe[1]: 0..1, lowerGuard: -9223372036854775808..1,
+                       upperGuard: -1..9223372036854775807,
+                       x: -9223372036854775808..9223372036854775807, y: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [ProductFits];
+    updates safe[0] = x == 0 ? safe[0] : x > 0 ? (y > 0 ?
+        (x <= 9223372036854775807/y || upperGuard >= 0 ? safe[0] : 0) :
+        (y >= -9223372036854775808/x || lowerGuard <= 0 ? safe[0] : 0)) : y > 0 ?
+        (x >= -9223372036854775808/y || lowerGuard <= 0 ? safe[0] : 0) :
+        (y >= 9223372036854775807/x || upperGuard >= 0 ? safe[0] : 0);
+    ensures result == (x == 0 ? 0 : x > 0 ? (y > 0 ?
+        (x <= 9223372036854775807/y ? x*y : 9223372036854775807) :
+        (y >= -9223372036854775808/x ? x*y : -9223372036854775808)) : y > 0 ?
+        (x >= -9223372036854775808/y ? x*y : -9223372036854775808) :
+        (y >= 9223372036854775807/x ? x*y : 9223372036854775807));
+}
+proc productEnd implements ProductEnd {
+    [productFits,x,y] if (productFits(x,y) == 1) {
+        [safe] safe[0] = safe[0];
+        [x,y] return x*y;
+    }
+    [x,y] if (x < 0 && y < 0 || x > 0 && y > 0) {
+        [upperGuard,safe] safe[0] = upperGuard < 0 ? 0 : safe[0];
+        [] return 9223372036854775807;
+    }
+    [lowerGuard,safe] safe[0] = lowerGuard > 0 ? 0 : safe[0];
+    [] return -9223372036854775808;
+}
+
+// Intersect the corner enclosure with the certified sides. An
+// unavailable side must not constrain the result.
+intent IntersectProduct<i64>(lowerCell[1]: -9223372036854775808..9223372036854775807,
+    upperCell[1]: -9223372036854775808..9223372036854775807, limits[3]: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [Maximum,Minimum];
+    updates lowerCell[0] = limits[0] <= 0 && limits[0] > lowerCell[0] ? limits[0] : lowerCell[0];
+    updates upperCell[0] = limits[1] >= 0 && limits[1] < upperCell[0] ? limits[1] : upperCell[0];
+    ensures result == 0;
+}
+proc intersectProduct implements IntersectProduct {
+    [lowerCell,limits,max] lowerCell[0] = limits[0] > 0 ? lowerCell[0] : max(limits[0],lowerCell[0]);
+    [upperCell,limits,min] upperCell[0] = limits[1] < 0 ? upperCell[0] : min(limits[1],upperCell[0]);
+    [] return 0;
+}
+
 // On a nonzero divisor interval, the smaller endpoint magnitude minus
 // one is the largest magnitude strictly below every possible divisor.
 // Compare against that limit directly, never negating INT64_MIN.

@@ -643,6 +643,52 @@ proc restore implements Restore {{
         assert failure.returncode == 1 and json.loads(failure.stdout)["code"] in {
             "proof-required", "postcondition"}, failure
 
+    # A non-machine limit is useful even if all independent endpoint
+    # products fit. A strict comparison leaves at least one unit spare.
+    for factor, comparison, order in [(f"1..{high}", "<", "x*k"), (f"{low}..-1", ">", "k*x")]:
+        inputs = f"x: {full}, k: {factor}"
+        lower = ">=" if comparison == "<" else "<="
+        guard = f"requires x {lower} -1000000/k && x {comparison} 1000000/k;"
+        program(order, inputs, "x,k", guard=guard, bounds="-1000000..999999")
+        invoke(clc, "check", src, "--strict")
+        program(order, inputs, "x,k", guard=guard.replace(f" {comparison} 1", f" {comparison}= 1"),
+                bounds="-1000000..999999")
+        invoke(clc, "emit-c", src, "value", "--strict", error="output-range")
+    program("x*k", "x:0..1000000000, k:1..1000000000", "x,k",
+            guard="requires x <= 1000000/k;", bounds="0..1000000")
+    invoke(clc, "check", src, "--strict")
+    # Truncation toward zero gives (-5 / 2) * 2 == -4. The upper
+    # bound is zero, not -5. Its mirror must not certify +5 either.
+    for num, bounds in [(-5, "-100..-5"), (5, "5..100")]:
+        program("x*k", "x:-5..5, k:1..10", "x,k", guard=f"requires x == {num}/k;", bounds=bounds)
+        invoke(clc, "check", src, "--strict", error="output-range")
+    program("x*k", f"x:0..{high}, k:1..{high}, d:1..{high}", "x,k",
+            guard="requires x <= 1000000/d;")
+    invoke(clc, "check", src, "--strict", error="overflow")
+    # A high guard does not cover the low end, or a subsequent product.
+    program("x*k", f"x:{full}, k:1..{high}", "x,k", guard="requires x <= 1000000/k;")
+    invoke(clc, "check", src, "--strict", error="overflow")
+    program("x*k + y*k", f"x:0..{high}, y:0..{high}, k:1..{high}", "x,y,k",
+            guard="requires x <= 1000000/k;")
+    invoke(clc, "check", src, "--strict", error="overflow")
+
+    example = root / "examples/bounded_product.cl"
+    graph.write_bytes(invoke(clc, "graph", example, "--strict"))
+    (work / "fence.c").write_bytes(invoke(clc, "emit-c", graph, "boundedProduct", "--strict"))
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "fence.c", "/Fefence.exe")
+    else:
+        invoke(cc, "-std=c11", "-O2", "fence.c", "-o", "fence.exe")
+    for x, k in [(low, 0), (0, low), (0, high), (1000, -1000), (-1000, -1000), (333333, 3)]:
+        args = str(x), str(k)
+        result = int(invoke(clc, "run", graph, "boundedProduct", *args, "--strict"))
+        assert result == x*k == int(invoke(work / "fence.exe", *args))
+    for x, k in [(1, low), (low, -1), (-333334, 3), (1001, -1000)]:
+        args = str(x), str(k)
+        invoke(clc, "run", graph, "boundedProduct", *args, "--strict", error="precondition")
+        failed = subprocess.run([work / "fence.exe", *args], capture_output=True, timeout=5)
+        assert failed.returncode == 2 and not failed.stdout, failed
+
     # Only the same symbolic value supplies a nonnegative square. The
     # corner products must still fit, including the negative endpoint.
     root_limit = 3037000499

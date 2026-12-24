@@ -29,21 +29,9 @@ unverified proc sumEnd(a,b,k,side,at) uses [lo,hi,additionFits,subtractionFits,s
     }
     [issue,at] return issue(at,"overflow","i64 addition or subtraction");
 }
-// Truncation toward zero gives the integral threshold. A negative
-// multiplier reverses the comparison, and its sign must hold throughout.
-unverified proc productEnd(a,b,x,y,at,covered) uses [productFits,sign,productSense,lo,hi,hasBound,issue] {
-    [productFits,x,y] if (productFits(x,y)) { [x,y] return x*y; }
-    [sign,x,y] var side = sign(x)*sign(y);
-    [side] var limit = side>0 ? 9223372036854775807 : -9223372036854775808;
-    // This corner is outside the machine range, but all feasible products
-    // on this side have a tighter bound. The opposite side still needs proof.
-    [side,covered] if (side==covered || covered==2) { [limit] return limit; }
-    [productSense,lo,b,hi,side] var sense = productSense(lo[b],hi[b],side);
-    [sense,hasBound,a,b,limit] if (sense && hasBound(a,b,"/",limit,sense)) { [limit] return limit; }
-    [productSense,lo,a,hi,side] sense = productSense(lo[a],hi[a],side);
-    [sense,hasBound,b,a,limit] if (sense && hasBound(b,a,"/",limit,sense)) { [limit] return limit; }
-    [issue,at] return issue(at,"overflow","i64 multiplication");
-}
+// One multiplication at a time. The bound scan only reads previously
+// completed terms and order premises. It cannot reenter multiplication.
+buffer productLimits[3];
 
 // Keep imported non-strict orders separate from the signed affine
 // differences. Zero is equality, +/-1 strict, +/-2 inclusive, 3 unknown.

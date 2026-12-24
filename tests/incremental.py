@@ -469,7 +469,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     from build import partition
     from audit_native import (check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
-                              check_copy_sources, check_order_search, check_term_evidence)
+                              check_copy_sources, check_order_search, check_product_evidence, check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -477,6 +477,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
          check_trace_storage, "stale site state"),
+        ("multiply", "guardDirection(sense, cmp)", "guardDirection(sense, -cmp)",
+         check_product_evidence, "incorrect product evidence"),
         ("multipleRange", "v = copyVal(v, 0);", "v = copyVal(v, 1);",
          check_copy_sources, "incorrect copy source or destination"),
         ("copyVal", "reserveCopy(top, a, requested)", "reserveCopy(top, requested, a)",
@@ -529,7 +531,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            if audit is check_trace_storage:
+            if audit in (check_trace_storage, check_product_evidence):
                 audit(graph["procedures"], graph["functions"])
             else:
                 audit(graph["procedures"])
