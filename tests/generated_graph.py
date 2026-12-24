@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_partition_rules, check_propagation, check_range_flow, check_range_rules,
-                          check_lookup_rules, check_peak_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
+                          check_lookup_rules, check_peak_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
@@ -1882,6 +1882,7 @@ def check(source, graph, effects):
     check_step_meter(graph["procedures"])
     check_lookup_rules(graph["functions"])
     check_peak_rules(graph["functions"])
+    check_definition_rules(graph["functions"])
     check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
     check_write_history(graph["procedures"])
@@ -1982,6 +1983,11 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body("knownOrder", needle, replacement)
             rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
+        for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),
+                            ("returnExpression", "ensures"), ("directPost", "ensures"),
+                            ("advanceTemp", "inputs"), ("advanceTemp", "requires"), ("tempUse", "requires")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_definition_rules(changed), name + ": altered definition rule")
         for name, field in [("max", "ensures"), ("reserveCells", "inputs"), ("includePeak", "ensures"),
                             ("startVisit", "updates"), ("advanceVisit", "requires"),
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
@@ -2043,7 +2049,16 @@ def check(source, graph, effects):
                 rejects(lambda: check_frame_access(changed), name + ": redirected array access")
         for name, before, after in [
             ("identical", ["at", "slot", "b"], ["at", "slot", "a"]),
-            ("identical", ["at", "child", ["+", ["*", "b", 8], "j"]], ["at", "child", ["*", "b", 8]]),
+            ("identical", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["*", "b", 8]]),
+            ("identical", ["at", "child", ["+", ["*", "b", 8], 2]], ["at", "child", ["+", ["*", "b", 8], 1]]),
+            ("identical", ["==", ["at", "op", "a"], ["text", "call"]], 0),
+            ("checkBox", ["at", "rhs", "head"], ["at", "rhs", 1]),
+            ("checkBox", ["at", "after", "head"], 0),
+            ("checkBox", ["at", "writeCount", ["at", "spec", "f"]], 0),
+            ("checkBox", ["call", "identical", "eq", "returned"], ["call", "identical", "eq", "eq"]),
+            ("proveBlock", ["call", "symbolic", ["at", "rhs", "i"], 0], "i"),
+            ("checkPath", ["call", "proveUpdate", "s"], 0),
+            ("checkPath", ["call", "inRange", "out", ["at", "outLo", "s"], ["at", "outHi", "s"]], 1),
             ("identical", [">=", "a", "first"], [">", "a", "first"]),
             ("checkBox", ["at", "solution", "f"], ["at", "solution", 1]),
             ("checkBox", ["call", "retSlot", ["at", "arity", "f"], ["at", "nodeCount", "f"]], 0),
@@ -2074,9 +2089,13 @@ def check(source, graph, effects):
             ("emitDefinition", ["call", "num", ["at", "literalCount", "i"]],
              ["call", "num", ["at", "literalCount", 0]]),
             ("procExpr", ["at", "slot", "e"], ["at", "slot", 0]),
+            ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
+            ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
+            ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
+            ("emitGuards", ["at", "target", "b"], ["at", "target", "a"]),
         ]:
             changed = mutate_body(name, needle, replacement)
-            rejects(lambda: check_literal_layout(changed), name + ": invalid literal storage")
+            rejects(lambda: check_literal_layout(changed), name + ": invalid literal or temporary storage")
         for name, needle, replacement in [
             ("lex", [">=", "n", 1048575], [">", "n", 1048575]),
             ("lex", ["call", "encodeToken", "lineNo", "category", "spelling"],

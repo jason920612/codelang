@@ -234,7 +234,7 @@ def check_dispatch_tables(graph):
 FRAME_PROCEDURES = ("sampleCell", "confirmEntry", "runPure", "applyValue", "stepFlow",
                     "loadFrame", "nextRoot", "invoke", "checkPath")
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
-                       "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath",
+                       "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindReference", "bindFlow")
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
@@ -683,6 +683,57 @@ def contract_rule(functions, names, area, arithmetic="i32"):
                 and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
                 name + ": incorrect " + area + " contract")
     return rule
+
+
+DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
+                        "advanceTemp", "tempUse")
+
+
+def check_definition_rules(functions):
+    """Contract gates for skipping a repeated check and for saving raw C arguments."""
+    from functools import reduce
+
+    def both(*tests):
+        return reduce(lambda a, b: ["&&", a, b], tests)
+
+    rule = contract_rule(functions, DEFINITION_FUNCTIONS, "definition")
+    bit, row, optional = [0, 1], [1, 65535], [0, 65535]
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    fields = [("kind", row), ("value", full), ("slot", [0, 63]), ("arity", [0, 8])]
+    same = both(*[["==", name + "A", name + "B"] for name, _ in fields])
+    rule("sameNode", [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"],
+         bit, ["?:", same, 1, 0], width="i64")
+    earlier = both([">", "x", 0], ["<", "x", "a"], [">", "y", 0], ["<", "y", "b"],
+                   ["==", ["-", "a", "x"], ["-", "b", "y"]])
+    rule("extendMatch", [["a", row], ["b", row], ["x", optional], ["y", optional], ["first", row]],
+         optional, ["?:", earlier, ["?:", ["<", "x", "first"], "x", "first"], 0])
+    miss = ["||", ["||", ["==", "equal", 0], ["==", "invoked", 1]], [">", "width", 3]]
+    third = both(["==", "width", 3], ["<", "three", "two"], ["<", "three", "one"])
+    least = ["?:", third, "three", ["?:", ["<", "two", "one"], "two", "one"]]
+    rule("matchOperands", [["first", row], ["width", [0, 8]], ["equal", bit], ["invoked", bit],
+                           ["one", optional], ["two", optional], ["three", optional]], optional,
+         ["?:", miss, 0, ["?:", ["==", "width", 0], "first", ["?:", ["==", "width", 1], "one", least]]])
+    slot = [-1, 63]
+    matched = ["||", both(["==", "leftSlot", "ret"], ["==", "right", "solved"]),
+               both(["==", "rightSlot", "ret"], ["==", "left", "solved"])]
+    rule("directPost", [["left", row], ["right", row], ["leftSlot", slot], ["rightSlot", slot],
+                        ["ret", [0, 63]], ["solved", [-1, 65535]]], bit, ["?:", matched, 1, 0])
+    statement = [0, 8191]
+    direct = both(["==", "isReturn", 1], ["==", "next", 0], ["==", "writes", 0])
+    rule("returnExpression", [["head", statement], ["isReturn", bit], ["next", statement],
+                              ["value", optional], ["nodeValue", optional], ["writes", [0, 16]]],
+         optional, ["?:", ["==", "head", 0], "nodeValue", ["?:", direct, "value", 0]])
+
+    # The target of a call is a function index. Only a whole-buffer
+    # identifier can leave the temporary cursor unchanged.
+    whole = both(["==", "identifier", 1], ["!=", "binding", 0])
+    valid = ["||", ["==", "identifier", 0], ["<=", "binding", 512]]
+    rule("advanceTemp", [["priorSlot", [0, 64]], ["identifier", bit], ["binding", [0, 1024]]],
+         [0, 64], ["?:", whole, "priorSlot", ["+", "priorSlot", 1]],
+         pre=both(valid, ["||", ["<", "priorSlot", 64], whole]))
+    rule("tempUse", [["peakWords", [0, 71]], ["retained", [0, 8]]], [-1, 64],
+         ["?:", [">", "peakWords", 64], -1, ["?:", [">", "retained", "peakWords"], "retained", "peakWords"]],
+         pre=["<=", "retained", ["+", "peakWords", 1]])
 
 
 PEAK_FUNCTIONS = ("max", "reserveCells", "startVisit", "advanceVisit", "includePeak", "finishVisit")
@@ -1369,7 +1420,7 @@ def check_coefficient(procedures):
         ["set", "pos", ["+", "pos", 1]]], "incorrect signed coefficient scan")
 
 
-LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr")
+LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr", "emitGuards")
 
 
 def check_literal_layout(procedures):
@@ -1398,6 +1449,61 @@ def check_literal_layout(procedures):
         ["if", ["!", value], [put("(0LL)", "return")], []],
         put("cl_literal(&l["), ["do", call("num", position)], put("],"),
         ["do", call("emitBytes", value)], put(")", "return")], []], "incorrect literal address")
+    check_temp_layout(bodies, put)
+
+
+def check_temp_layout(bodies, put):
+    """Keep the same argument, tag and binding during planning, saving and reloading."""
+    from prove_runtime import require
+
+    def step(cursor, node):
+        return call("advanceTemp", cursor, ["==", at("op", node), ["text", "id"]], at("target", node))
+
+    def child(index):
+        return at("child", ["+", ["*", "e", 8], index])
+
+    count = at("count", "e")
+    eager = ["&&", ["&&", ["==", count, 2], ["!=", "k", ["text", "&&"]]], ["!=", "k", ["text", "||"]]]
+    is_call = ["==", "k", ["text", "call"]]
+    more = ["<", "j", count]
+    inc = ["set", "j", ["+", "j", 1]]
+    arg = ["var", "argNode", child("j")]
+    require(bodies["checkProcExpr"][5:] == [
+        ["var", "save", ["||", is_call, eager]], ["var", "words", 0], ["var", "held", 0], ["var", "j", 0],
+        ["while", more, [arg, ["var", "next", step("held", "argNode")], ["if", ["!=", "next", "held"], [
+            ["var", "sub", call("checkProcExpr", "argNode", "f", "n", "d", 0)],
+            ["set", "words", call("peak", "words", "held", "sub")], ["if", "save", [["set", "held", "next"]], []],
+            ["set", "words", call("tempUse", "words", "held")],
+            ["if", ["<", "words", 0], [["do", call("issue", at("loc", "e"), ["text", "limit"],
+                                                  ["text", "temporary slots"])]], []]], []], inc]],
+        ["return", "words"]], "checkProcExpr: incorrect temporary allocation")
+
+    emit = bodies["procExpr"]
+    tmp = ["do", call("tmp", "next")]
+    change = ["set", "next", "end"]
+    base = ["do", call("cname", ["text", "b_"], at("val", "a"))]
+    sliced = ["if", ["==", at("op", "a"), ["text", "slice"]], [base, put("+")], []]
+    require(emit[8] == ["if", is_call, [
+        put("("), ["var", "j", 0], ["var", "next", "t"],
+        ["while", more, [arg, ["var", "end", step("next", "argNode")],
+            ["if", ["!=", "end", "next"], [tmp, put("="), ["do", call("procExpr", "argNode", "next")],
+                                           put(","), change], []], inc]],
+        ["var", "mask", at("guardPairs", at("writeSite", "e"))],
+        ["if", "mask", [["do", call("emitGuards", "e", "t", "mask")]], []],
+        ["do", call("cname", ["text", "z_"], at("val", "e"))], put("("), ["set", "j", 0], ["set", "next", "t"],
+        ["while", more, [["if", "j", [put(",")], []], ["var", "a", child("j")],
+            ["var", "end", step("next", "a")], ["if", ["==", "end", "next"], [base], [sliced, tmp, change]], inc]],
+        put("))", "return")], []] and emit[11][3][4] == ["var", "right", call("advanceTemp", "t", 0, 0)],
+        "procExpr: incorrect temporary order")
+    require(bodies["emitGuards"] == [
+        ["var", "j", 0], ["var", "right", "t"], ["while", "mask", [
+            ["var", "b", child("j")], ["var", "i", 0], ["var", "left", "t"],
+            ["while", ["<", "i", "j"], [["var", "a", child("i")],
+                ["if", ["%", "mask", 2], [put("(("), ["do", call("emitBefore", "a", "left", "right")],
+                    put("||"), ["do", call("emitBefore", "b", "right", "left")],
+                    put(')?0:cl_stop("update-alias")),')], []],
+                ["set", "mask", ["/", "mask", 2]], ["set", "left", step("left", "a")], ["set", "i", ["+", "i", 1]]]],
+            ["set", "right", step("right", "b")], inc]], ["return", 0]], "emitGuards: incorrect temporary pair")
 
 
 ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput", "boundary")
@@ -1944,26 +2050,63 @@ def check_identity(bodies):
         return ["if", test, [["return", 0]], []]
 
     fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
+    links = [call("extendMatch", "a", "b", operand("a", j), operand("b", j), "first") for j in (None, 1, 2)]
+    match = call("matchOperands", "first", at("count", "a"), call("sameNode", *fields), leaf("a", "call"), *links)
     require(operations(bodies["identical"]) == [
         ["var", "first", "a"], ["while", [">=", "a", "first"], [
-            stop(["||", leaf("a", "call"), ["!", call("sameNode", *fields)]]),
-            ["var", "j", 0], ["while", ["<", "j", at("count", "a")], [
-                ["set", "first", call("extendMatch", "a", "b", operand("a", "j"), operand("b", "j"), "first")],
-                stop(["!", "first"]), ["set", "j", ["+", "j", 1]]]],
+            ["set", "first", match], stop(["!", "first"]),
             ["set", "a", ["-", "a", 1]], ["set", "b", ["-", "b", 1]]]], ["return", 1]],
         "identical: incorrect structural comparison")
     count = at("nodeCount", "f")
     last = at("nodeExpr", ["-", ["+", ["*", "f", 32], count], 1])
     direct = call("directPost", "a", "b", "x", "y", call("retSlot", at("arity", "f"), count), "eq")
+    action = ["==", at("action", "head"), ["text", "return"]]
+    returned = call("returnExpression", "head", action, at("after", "head"), at("rhs", "head"), last,
+                    at("writeCount", at("spec", "f")))
     require(operations(bodies["checkBox"])[:4] == [
         ["var", "byDefinition", 0], ["var", "eq", at("solution", "f")],
         ["var", "e", at("post", at("spec", "f"))],
-        ["if", ["&&", ["&&", ["!", at("body", "f")], [">", "eq", 0]], leaf("e", "==")], [
+        ["if", ["&&", [">", "eq", 0], leaf("e", "==")], [
+            ["var", "head", at("body", "f")], ["var", "returned", returned],
             ["var", "a", operand("e")], ["var", "b", operand("e", 1)],
             ["var", "x", ["?:", leaf("a", "id"), at("slot", "a"), -1]],
             ["var", "y", ["?:", leaf("b", "id"), at("slot", "b"), -1]],
-            ["set", "byDefinition", ["&&", direct, call("identical", "eq", last)]]], []]],
+            ["set", "byDefinition", ["&&", ["&&", "returned", direct], call("identical", "eq", "returned")]]], []]],
         "checkBox: incorrect definition shortcut")
+    # A direct result still passes through the original expression,
+    # write contract and range checks. Only the repeated proof is omitted.
+    block = operations(bodies["proveBlock"])
+    loop = block[0][2]
+    gate = loop[1][3][0]
+    require(block[0][:2] == ["while", "i"] and loop[0] == ["var", "k", at("action", "i")]
+            and loop[1][:2] == ["if", ["==", "k", ["text", "while"]]]
+            and gate[:2] == ["if", ["&&", ["!=", "k", ["text", "seal"]], ["!=", "k", ["text", "release"]]]]
+            and gate[2][:2] == [["var", "v", call("symbolic", at("rhs", "i"), 0)],
+                               ["if", ["==", "k", ["text", "return"]], [["return", "v"]], []]],
+            "proveBlock: unchecked return expression")
+    path = operations(bodies["checkPath"])
+    body, arity = at("body", "f"), at("arity", "f")
+    def problem(code):
+        return ["do", call("issue", at("fnLine", "f"), ["text", code], at("fnName", "f"))]
+
+    gate = ["&&", ["!", at("exempt", "f")], ["!", "byDefinition"]]
+    postcheck = ["!", at("lo", call("symbolic", at("post", "s"), 0))]
+    require(path[-9:-3] == [
+        ["if", body, [["var", "flowOut", call("proveBlock", body)], stop(["<", "flowOut", 0]),
+                      ["if", ["!", "flowOut"], [problem("missing-return")], []],
+                      ["set", at("env", arity), "flowOut"]], []],
+        ["set", "j", ["?:", body, count, 0]], ["while", ["<", "j", count], [
+            ["var", "n", at("order", ["+", ["*", "f", 32], "j"])],
+            ["set", at("env", call("dataSlot", 0, arity, "f", "n", count)), call("symbolic", at("nodeExpr", "n"), 0)],
+            ["set", "j", ["+", "j", 1]]]],
+        ["do", call("proveUpdate", "s")], ["var", "out", at("env", call("retSlot", arity, count))],
+        ["if", ["!", call("inRange", "out", at("outLo", "s"), at("outHi", "s"))], [problem("output-range")], []]]
+        and path[-3][:2] == ["if", ["&&", gate, postcheck]]
+        and path[-3][2][-1] == ["do", call("issue", at("loc", at("post", "s")), ["text", "proof-required"],
+                                          at("intentName", "s"))]
+        and path[-2:] == [["if", gate, [["do", call("proveUnique", "f", "s", "out")]], []], ["return", 0]]
+        and all(s[1:3] != ["set", "byDefinition"] for s in graph_statements(bodies["checkPath"])),
+        "checkPath: missing result safety check")
     require(operations(bodies["reducedFormula"])[3:] == [
         ["var", "l", mentions("a")],
         ["if", mentions("b"), [["return", ["?:", "l", 0, call("isolate", "b", "a", "s", "r")]]], []],
@@ -4423,6 +4566,7 @@ def audit_compiler(clc):
         check_order_search(procedures)
         check_lookup_rules(parsed["functions"])
         check_peak_rules(parsed["functions"])
+        check_definition_rules(parsed["functions"])
         check_snapshot_lookup(procedures)
         check_propagation(procedures)
         check_copy_sources(procedures)

@@ -235,6 +235,16 @@ def check_expression_identity():
         ("result == a[i] - b[1]", ["==", "result", ["-", ai, ["at", "b", 1]]]),
     ], "proof-required Match")
 
+    # A single-return procedure must match all three ordered children.
+    check("""intent Pick(a[2]:0..10, x:0..1) -> 0..10 { uses []; ensures GOAL; }
+    proc pick implements Pick { [x,a] return x == 0 ? a[0] : a[1]; }
+    """, ("result == (x == 0 ? a[0] : a[1])",
+          ["==", "result", ["?:", ["==", "x", 0], ["at", "a", 0], ["at", "a", 1]]]), [
+        (f"result == (x == {cond} ? a[{yes}] : a[{no}])",
+         ["==", "result", ["?:", ["==", "x", cond], ["at", "a", yes], ["at", "a", no]]])
+        for cond, yes, no in ((1, 0, 1), (0, 1, 1), (0, 0, 0))
+    ], "proof-required Pick")
+
     # A result hidden in any child of a nested subscript makes the
     # equation self-referential. With a=b=[0,1] both results can satisfy it.
     def cell(index):
@@ -254,14 +264,15 @@ def check_expression_identity():
     # Identical sides still require a safe product and nonzero divisor.
     square = """intent Square(x:1..10) -> 0..50000 { uses []; ensures result == x*x/x; }
     fn square implements Square { return [x] = x*x/x; }"""
-    src.write_text(square)
-    data = json.loads(invoke(clc, "graph", src, "--strict"))
-    for lo, hi, error in [(1, 10, None), (0, 10, "division-by-zero"), (1, 50000, "overflow")]:
-        src.write_text(square.replace("1..10", f"{lo}..{hi}"))
-        data["functions"][0]["inputs"][0][1] = [lo, hi]
-        graph.write_text(json.dumps(data))
-        for path in (src, graph):
-            invoke(clc, "check", path, "--strict", error=error)
+    for program in (square, square.replace("fn square", "proc square").replace("return [x] =", "[x] return")):
+        src.write_text(program)
+        data = json.loads(invoke(clc, "graph", src, "--strict"))
+        for lo, hi, error in [(1, 10, None), (0, 10, "division-by-zero"), (1, 50000, "overflow")]:
+            src.write_text(program.replace("1..10", f"{lo}..{hi}"))
+            data["functions"][0]["inputs"][0][1] = [lo, hi]
+            graph.write_text(json.dumps(data))
+            for path in (src, graph):
+                invoke(clc, "check", path, "--strict", error=error)
 
 
 def check_exact_equations():
@@ -3715,6 +3726,25 @@ proc f1023 implements I1023 {
         assert mark(key, full, mask) == [1, full, 1055, 91]
     invoke(clc, "run", root / "compiler/core.cl", "traceCall", "0", "2147483648", "0", "0", "65535", "1",
            "--strict", error="precondition")
+
+    # Call targets share a table with buffer bindings. The last 512
+    # function IDs are valid even in the argument of another raw call.
+    rows = range(512, 1025)
+    names = ",".join(f"f{i}" for i in rows)
+    calls = "".join(f"[num,f{i}] num(f{i}());" for i in rows)
+    nested = f"unverified proc main() uses [num,{names}] {{ {calls} [] return 0; }}\n"
+    nested += "\n".join(f"unverified proc f{i}() uses [] {{ [] return {i}; }}" for i in range(2, 1025))
+    src.write_text(nested)
+    raw = invoke(clc, "emit-c", src, "main")
+    src.write_bytes(invoke(clc, "graph", src))
+    assert invoke(clc, "emit-c", src, "main") == raw
+    (work / "nested_ids.c").write_bytes(raw)
+    include = str(root / "bootstrap")
+    if msvc in ("1", "TRUE", "ON"):
+        invoke(cc, "/nologo", "/std:c11", "/I" + include, "nested_ids.c", "/Fenested_ids.exe")
+    else:
+        invoke(cc, "-std=c11", "-I" + include, "nested_ids.c", "-o", "nested_ids.exe")
+    assert invoke(work / "nested_ids.exe") == "".join(map(str, rows)).encode()
 
     # Function 1024 writes buffer 512 and reads all buffers at one site.
     # Balance the sum to stay below the expression height limit.

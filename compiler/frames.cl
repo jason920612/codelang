@@ -243,6 +243,24 @@ proc extendMatch implements ExtendMatch {
     [x,first] return x < first ? x : first;
 }
 
+// Each edge contributes the first covered row, or zero on mismatch.
+// The minimum absorbs any mismatch and ignores unused child slots.
+// The only nodes with more than three children are calls, always excluded.
+intent MatchOperands(first: 1..65535, width: 0..8, equal: 0..1, invoked: 0..1,
+                     one: 0..65535, two: 0..65535, three: 0..65535) -> 0..65535 {
+    uses [];
+    ensures result == (equal == 0 || invoked == 1 || width > 3 ? 0 :
+        width == 0 ? first : width == 1 ? one :
+        width == 3 && three < two && three < one ? three : two < one ? two : one);
+}
+proc matchOperands implements MatchOperands {
+    [invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3) { [] return 0; }
+    [width] if (width == 0) { [first] return first; }
+    [width] if (width == 1) { [one] return one; }
+    [one,two] var earliest = one < two ? one : two;
+    [width,three,earliest] return width == 3 && three < earliest ? three : earliest;
+}
+
 // Variadic nodes keep eight slots per enclosing operator until their
 // closing delimiter. Parentheses alone do not consume an operator level.
 intent PendingSlot(level: 0..63, position: 0..7) -> 0..511 {

@@ -378,6 +378,21 @@ proc squareSide implements SquareSide {
     [loR,hiR] return loR >= 0 || hiR <= 0 ? -1 : 0;
 }
 
+// A checked procedure may use the same expression proof as a pure
+// function only for a single return on the unchanged entry state.
+// Zero explicitly selects full postcondition verification.
+intent ReturnExpression(head: 0..8191, isReturn: 0..1, next: 0..8191,
+    value: 0..65535, nodeValue: 0..65535, writes: 0..16) -> 0..65535 {
+    uses [];
+    ensures result == (head == 0 ? nodeValue :
+        isReturn == 1 && next == 0 && writes == 0 ? value : 0);
+}
+proc returnExpression implements ReturnExpression {
+    [head] if (head == 0) { [nodeValue] return nodeValue; }
+    [isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0) { [] return 0; }
+    [value] return value;
+}
+
 // Only a literal equality of result with the entire opposite operand
 // can use the by-definition shortcut. A nested solution still requires
 // the original arithmetic checks. A non-identifier has slot -1.

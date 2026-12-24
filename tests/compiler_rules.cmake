@@ -160,6 +160,21 @@ reject("${broken}" "proof-required ExtendMatch")
 string(REPLACE "[x,first] return x < first ? x : first;"
   "[x,first] return x > first ? x : first;" broken "${original}")
 reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3)"
+               "[invoked,equal,width] if (invoked == 0 || equal == 0 || width > 3)" broken "${original}")
+reject("${broken}" "proof-required MatchOperands")
+string(REPLACE "[one,two] var earliest = one < two ? one : two;"
+               "[one,two] var earliest = one > two ? one : two;" broken "${original}")
+reject("${broken}" "proof-required MatchOperands")
+string(REPLACE "width == 3 && three < earliest ? three : earliest;"
+               "width == 3 && three > earliest ? three : earliest;" broken "${original}")
+reject("${broken}" "proof-required MatchOperands")
+string(REPLACE "[isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0)"
+               "[isReturn,next,writes] if (isReturn == 1 || next != 0 || writes != 0)" broken "${original}")
+reject("${broken}" "proof-required ReturnExpression")
+string(REPLACE "[isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0)"
+               "[isReturn,next,writes] if (isReturn == 0 || next != 0 && writes != 0)" broken "${original}")
+reject("${broken}" "proof-required ReturnExpression")
 string(REPLACE "[flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;"
   "[flowLink,ghost,skip] flowLink[0] = ghost == 1 ? 0 : skip;" broken "${original}")
 reject("${broken}" "update-value flowLink")
@@ -1160,9 +1175,12 @@ reject("${broken}" "proof-required.*EntrySlot")
 string(REPLACE "if (startCell >= baseFrame * 16 && startCell < 1048576)"
                "if (startCell > baseFrame * 16 && startCell < 1048576)" broken "${original}")
 reject("${broken}" "proof-required.*ElementAt")
-string(REPLACE "[identifier,owner] if (identifier == 1 && owner != 0)"
-               "[identifier,owner] if (identifier == 1 || owner != 0)" broken "${original}")
-reject("${broken}" "proof-required.*AdvanceTemp")
+string(REPLACE "[identifier,binding] if (identifier == 1 && binding != 0)"
+               "[identifier,binding] if (identifier == 1 || binding != 0)" broken "${original}")
+reject("${broken}" "proof-required AdvanceTemp")
+string(REPLACE "[identifier,binding] if (identifier == 1 && binding != 0)"
+               "[identifier,binding] if (identifier == 1 && binding != 0 || binding > 512)" broken "${original}")
+reject("${broken}" "proof-required AdvanceTemp")
 string(REPLACE "[saved,needed] = saved * 2 + needed;"
                "[saved,needed] = saved + needed;" broken "${original}")
 reject("${broken}" "proof-required.*AppendGuard")

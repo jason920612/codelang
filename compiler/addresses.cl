@@ -12,15 +12,17 @@ proc literalSlot implements LiteralSlot {
     [position] return position;
 }
 
-// A whole buffer is the only raw argument whose value is not saved.
+// Raw target rows hold function IDs up to 1024 for nested calls and
+// buffer IDs up to 512 for whole buffers. Only the latter omit a save.
 // One past the final slot is legal only when no new slot is needed.
-intent AdvanceTemp(priorSlot: 0..64, identifier: 0..1, owner: 0..512) -> 0..64 {
+intent AdvanceTemp(priorSlot: 0..64, identifier: 0..1, binding: 0..1024) -> 0..64 {
     uses [];
-    requires priorSlot < 64 || identifier == 1 && owner != 0;
-    ensures result == (identifier == 1 && owner != 0 ? priorSlot : priorSlot + 1);
+    requires (identifier == 0 || binding <= 512) &&
+        (priorSlot < 64 || identifier == 1 && binding != 0);
+    ensures result == (identifier == 1 && binding != 0 ? priorSlot : priorSlot + 1);
 }
 proc advanceTemp implements AdvanceTemp {
-    [identifier,owner] if (identifier == 1 && owner != 0) { [priorSlot] return priorSlot; }
+    [identifier,binding] if (identifier == 1 && binding != 0) { [priorSlot] return priorSlot; }
     [priorSlot] return priorSlot + 1;
 }
 

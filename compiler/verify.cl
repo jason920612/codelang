@@ -294,17 +294,15 @@ unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
 // Scan the two postorder ranges together. Compare all fields and each
 // ordered edge, so even a gap or a shared subtree cannot hide a mismatch.
 // An equal call site is not evidence for equality of two calls.
-unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,child] {
+unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matchOperands,child] {
     [a] var first = a;
     [a,first] while (a>=first) {
-        [op,a,sameNode,b,val,slot,count] if (op[a]=="call" ||
-            !sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b])) { [] return 0; }
-        [] var j = 0;
-        [j,count,a] while (j<count[a]) {
-            [first,extendMatch,a,b,child,j] first = extendMatch(a,b,child[a*8+j],child[b*8+j],first);
-            [first] if (!first) { [] return 0; }
-            [j] j = j+1;
-        }
+        [matchOperands,first,count,a,sameNode,op,b,val,slot,extendMatch,child] first = matchOperands(first,count[a],
+            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),op[a]=="call",
+            extendMatch(a,b,child[a*8],child[b*8],first),
+            extendMatch(a,b,child[a*8+1],child[b*8+1],first),
+            extendMatch(a,b,child[a*8+2],child[b*8+2],first));
+        [first] if (!first) { [] return 0; }
         [a] a = a-1;
         [b] b = b-1;
     }
@@ -1088,17 +1086,20 @@ unverified proc checkPath(f,s,byDefinition) uses [storeRow,equationFact,projectE
     [exempt,f,byDefinition] if (!exempt[f] && !byDefinition) { [proveUnique,f,s,out] proveUnique(f,s,out); }
     [] return 0;
 }
-unverified proc checkBox(f) uses [facts,direction,choiceInfo,choiceKind,issue,fnLine,body,solution,post,op,child,slot,directPost,retSlot,arity,identical,nodeExpr,nodeCount,checkPath,spec,advance] {
+unverified proc checkBox(f) uses [returnExpression,action,after,rhs,writeCount,facts,direction,choiceInfo,choiceKind,issue,fnLine,body,solution,post,op,child,slot,directPost,retSlot,arity,identical,nodeExpr,nodeCount,checkPath,spec,advance] {
     [] var byDefinition = 0;
     [solution,f] var eq = solution[f];
     [post,spec,f] var e = post[spec[f]];
-    [body,f,eq,op,e] if (!body[f] && eq>0 && op[e]=="==") {
+    [eq,op,e] if (eq>0 && op[e]=="==") {
+        [body,f] var head = body[f];
+        [returnExpression,head,action,after,rhs,nodeExpr,f,nodeCount,writeCount,spec] var returned =
+            returnExpression(head,action[head]=="return",after[head],rhs[head],nodeExpr[f*32+nodeCount[f]-1],writeCount[spec[f]]);
         [child,e] var a = child[e*8];
         [child,e] var b = child[e*8+1];
         [op,a,slot] var x = op[a]=="id" ? slot[a] : -1;
         [op,b,slot] var y = op[b]=="id" ? slot[b] : -1;
-        [directPost,a,b,x,y,retSlot,arity,f,nodeCount,eq,identical,nodeExpr] byDefinition =
-            directPost(a,b,x,y,retSlot(arity[f],nodeCount[f]),eq) && identical(eq,nodeExpr[f*32+nodeCount[f]-1]);
+        [returned,directPost,a,b,x,y,retSlot,arity,f,nodeCount,eq,identical] byDefinition =
+            returned && directPost(a,b,x,y,retSlot(arity[f],nodeCount[f]),eq) && identical(eq,returned);
     }
     [] var more = 1;
     [more] while (more) {

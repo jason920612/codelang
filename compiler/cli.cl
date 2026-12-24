@@ -88,6 +88,60 @@ unverified proc compareLock(lock,access) uses [capture,contracts,effects,matchFi
     [] return 0;
 }
 buffer builtinNames[21];
+// A separate command keeps stdout machine-readable and leaves the existing
+// human diagnostic on stderr. Only attach a concrete, established witness.
+buffer diagnostics[1];
+buffer currentFn[1];
+unverified proc diagnosticError(at,code,detail) uses [put,showLocation,quote,currentFn,fnName,pureCount,spec,intentName,arity,parameter,showNumber,low] {
+    [put] put("{\"ok\":false,\"location\":"); [showLocation,at] showLocation(at);
+    [put] put(",\"code\":"); [quote,code] quote(code);
+    [put] put(",\"detail\":"); [quote,detail] quote(detail);
+    [currentFn] var f = currentFn[0];
+    [f] if (f) {
+        [put] put(",\"function\":"); [quote,fnName,f] quote(fnName[f]);
+        [f,pureCount] if (f<=pureCount[0]) {
+            [spec,f] var s = spec[f];
+            [put] put(",\"intent\":"); [quote,intentName,s] quote(intentName[s]);
+            [code] if (code=="postcondition") {
+                [put] put(",\"counterexample\":{");
+                [] var j = 0;
+                [j,arity,f] while (j<arity[f]) {
+                    [j] if (j) { [put] put(","); }
+                    [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":"); [showNumber,low,j] showNumber(low[j],1);
+                    [j] j = j+1;
+                }
+                [put] put("}");
+            }
+        }
+    }
+    [put] return put("}\n");
+}
+unverified proc diagnosticOK() uses [multiResult,spec,put,num,pureCount,nf,exempt,quote,fnName] {
+    [put] put("{\"ok\":true,\"contracted\":"); [num,pureCount] num(pureCount[0]);
+    [put] put(",\"exemptions\":[");
+    [] var f = 1;
+    [] var found = 0;
+    [f,nf] while (f<=nf[0]) {
+        [f,pureCount,exempt] if (f>pureCount[0] || exempt[f]) {
+            [found] if (found) { [put] put(","); }
+            [quote,fnName,f] quote(fnName[f]);
+            [] found = 1;
+        }
+        [f] f = f+1;
+    }
+    [] f = 1;
+    [] found = 0;
+    [f,pureCount] while (f<=pureCount[0]) {
+        [multiResult,spec,f,exempt] if (multiResult[spec[f]] && !exempt[f]) {
+            [put,found] put(found ? "," : "],\"relations\":[");
+            [quote,fnName,f] quote(fnName[f]);
+            [] found = 1;
+        }
+        [f] f = f+1;
+    }
+    [put] return put("]}\n");
+}
+
 unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,reportProcs,report,fnIndex,issue,emitProcs,emitPure,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
@@ -172,58 +226,4 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
     [command] if (command=="emit-c") { [complete,f,pureCount,emitProcs,emitPure] return complete(f>pureCount[0] ? emitProcs(f) : emitPure(f)); }
     [f,pureCount] if (f>pureCount[0]) { [issue] return issue(1,"emit-c","compile procedures with the runtime"); }
     [complete,runPure,f,argc] return complete(runPure(f,argc));
-}
-
-// A separate command keeps stdout machine-readable and leaves the existing
-// human diagnostic on stderr. Only attach a concrete, established witness.
-buffer diagnostics[1];
-buffer currentFn[1];
-unverified proc diagnosticError(at,code,detail) uses [put,showLocation,quote,currentFn,fnName,pureCount,spec,intentName,arity,parameter,showNumber,low] {
-    [put] put("{\"ok\":false,\"location\":"); [showLocation,at] showLocation(at);
-    [put] put(",\"code\":"); [quote,code] quote(code);
-    [put] put(",\"detail\":"); [quote,detail] quote(detail);
-    [currentFn] var f = currentFn[0];
-    [f] if (f) {
-        [put] put(",\"function\":"); [quote,fnName,f] quote(fnName[f]);
-        [f,pureCount] if (f<=pureCount[0]) {
-            [spec,f] var s = spec[f];
-            [put] put(",\"intent\":"); [quote,intentName,s] quote(intentName[s]);
-            [code] if (code=="postcondition") {
-                [put] put(",\"counterexample\":{");
-                [] var j = 0;
-                [j,arity,f] while (j<arity[f]) {
-                    [j] if (j) { [put] put(","); }
-                    [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":"); [showNumber,low,j] showNumber(low[j],1);
-                    [j] j = j+1;
-                }
-                [put] put("}");
-            }
-        }
-    }
-    [put] return put("}\n");
-}
-unverified proc diagnosticOK() uses [multiResult,spec,put,num,pureCount,nf,exempt,quote,fnName] {
-    [put] put("{\"ok\":true,\"contracted\":"); [num,pureCount] num(pureCount[0]);
-    [put] put(",\"exemptions\":[");
-    [] var f = 1;
-    [] var found = 0;
-    [f,nf] while (f<=nf[0]) {
-        [f,pureCount,exempt] if (f>pureCount[0] || exempt[f]) {
-            [found] if (found) { [put] put(","); }
-            [quote,fnName,f] quote(fnName[f]);
-            [] found = 1;
-        }
-        [f] f = f+1;
-    }
-    [] f = 1;
-    [] found = 0;
-    [f,pureCount] while (f<=pureCount[0]) {
-        [multiResult,spec,f,exempt] if (multiResult[spec[f]] && !exempt[f]) {
-            [put,found] put(found ? "," : "],\"relations\":[");
-            [quote,fnName,f] quote(fnName[f]);
-            [] found = 1;
-        }
-        [f] f = f+1;
-    }
-    [put] return put("]}\n");
 }

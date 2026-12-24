@@ -479,7 +479,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_argument_layout, check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
+    from audit_native import (check_argument_layout, check_contract_import, check_edge_index, check_frame_access, check_graph_expression, check_literal_layout,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation,
                               check_term_evidence)
@@ -546,6 +546,16 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_contract_import, "incorrect replay prefix"),
         ("identical", "val[a], val[b], slot[a], slot[b]", "val[a], val[b], slot[a], slot[a]",
          check_contract_import, "incorrect structural comparison"),
+        ("checkBox", "identical(eq, returned)", "identical(returned, returned)",
+         check_contract_import, "incorrect definition shortcut"),
+        ("checkPath", "proveUpdate(s);", "proveUpdate(s * 0);",
+         check_contract_import, "missing result safety check"),
+        ("procExpr", 'advanceTemp(next, (op[argNode] == "id"), target[argNode])',
+         'advanceTemp(next, (op[argNode] == "id"), target[0 * argNode])',
+         check_literal_layout, "incorrect temporary order"),
+        ("emitGuards", 'advanceTemp(right, (op[b] == "id"), target[b])',
+         'advanceTemp(right, (op[b] == "id"), target[0 * b])',
+         check_literal_layout, "incorrect temporary pair"),
         ("bindFlow", "executable(after[i], statementAfter[after[i]])",
          "executable(after[i], statementAfter[i])", check_edge_index, "wrong flow continuation"),
         ("showExpr", "showExpr(child[((e * 8) + j)], 1)", "showExpr(child[((e * 8) + 0 * j)], 1)",
@@ -1758,6 +1768,40 @@ def verify_withdrawal(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_direct_return(work):
+    src, cache = work / "total.cl", work / "total.clcache"
+    terms = [f"v[{i}]" for i in range(128)]
+    while len(terms) > 1:
+        terms = [f"({x}+{y})" for x, y in zip(terms[::2], terms[1::2])]
+    expr = terms[0]
+    code = f"""intent Total<i64>(v[128]:0..100) -> 0..12800 {{ uses []; ensures result == {expr}; }}
+proc total implements Total {{ [v] return {expr}; }}"""
+    src.write_text(code)
+    cold = [CLC, "emit-c", src, "total", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    original = execute(*cold)[0]
+    assert execute(*warm)[0] == original
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    # Keep the result contract, then change just the final operand or add
+    # a preceding statement. A matching return cannot skip an earlier error.
+    for wrong, error in [
+            (code.replace("return " + expr, "return " + expr.replace("v[127]", "v[126]")), "proof-required Total"),
+            (code.replace("v[127]", "v[128]"), "index-range v"),
+            (code.replace("..12800", "..12799"), "output-range total"),
+            (code.replace("[v] return", "[] assert 1 == 2; [v] return"), "assertion")]:
+        src.write_text(wrong)
+        for cmd in (warm, cold):
+            output, log = execute(*cmd, ok=False)
+            assert not output and error in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == before, log
+    src.write_text(code)
+    output, log = execute(*warm)
+    assert output == original and "proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    src.write_text(code.replace("result == " + expr, expr + " == result"))
+    output, log = execute(*warm)
+    assert output == original and "verified=1 proof_hits=0" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_call_peaks(work):
     src, cache = work / "frames.cl", work / "frames.clcache"
     # A and B share a leaf. Each declaration order exercises a different
@@ -1848,7 +1892,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_call_peaks, verify_elapsed,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
