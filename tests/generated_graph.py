@@ -12,7 +12,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_dispatch_tables,
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
-                          check_step_meter, check_term_evidence,
+                          check_propagation, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_value_arguments, check_write_history, graph_statements,
                           choice_record, refs, value_comparison)
 import translation
@@ -1425,11 +1425,14 @@ def check_order_borrows(procedures, specs, buffers):
             and buffers.get("lo") == buffers.get("hi") == 32768, "wrong order table capacity")
     require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
             "enqueue: queue bounds disagree with the backing tables")
-    sites = {("knownOrder", None): {"orderSeen"}, ("knownOrder", "enqueue"): queue,
-             ("refineOrder", "applyOrder"): {"lo", "hi"}, ("propagateEntry", "applyOrder"): {"lo", "hi"}}
+    sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
+             ("refineOrder", "applyOrder", {"lo", "hi"})] + [
+             ("propagateEntry", "applyOrder", {"lo", "hi"})] * 3
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
         if writes & queue or callee in ("enqueue", "applyOrder"):
-            require(sites.pop((caller, callee), None) == writes, f"{caller}: unexpected order writer")
+            site = (caller, callee, writes)
+            require(site in sites, f"{caller}: unexpected order writer")
+            sites.remove(site)
     require(not sites, "missing order update")
 
     # Project onto the bindings that select rows and directions, keeping
@@ -1468,28 +1471,9 @@ def check_order_borrows(procedures, specs, buffers):
             [["var", "j", 1], ["while", ["<=", "j", count], refine]],
             "refineOrder: wrong target, peer or orientation")
 
-    left, right, sign = (["at", name, "edgeId"] for name in ("orderLeft", "orderRight", "orderDir"))
-    sweep = [["var", "x", ["?:", "reverse", right, left]], ["var", "y", ["?:", "reverse", left, right]],
-             ["var", "side", ["?:", "reverse", ["-", sign], sign]],
-             ["var", "tightened", bounds("applyOrder", "x", "y", "side")],
-             ["set", "reverse", ["+", "reverse", 1]]]
-    edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
-            ["if", left, [["var", "reverse", 0], ["while", ["<", "reverse", 2], sweep]], []],
-            ["set", "i", ["-", "i", 1]]]
-    names = {"edgeId", "x", "y", "side", "reverse", "tightened", "leftId", "rightId", "a", "b",
-             "orderLeft", "orderRight", "i", "backwards"}
-    bind = [["var", "b", ["at", "orderRight", "i"]], ["var", "leftId", ["at", "identity", "a"]],
-            ["var", "rightId", ["at", "identity", "b"]],
-            ["do", bounds("narrow", "leftId", "a")], ["do", bounds("narrow", "rightId", "b")],
-            ["set", ["at", "orderLeft", "i"], "leftId"], ["set", ["at", "orderRight", "i"], "rightId"]]
-    advance = ["set", "i", ["+", "i", 1]]
-    require(project(bodies["propagateEntry"], names) == [
-        ["var", "i", 1],
-        ["while", ["<=", "i", count], [["var", "a", ["at", "orderLeft", "i"]], ["if", "a", bind, []], advance]],
-        ["set", "i", 1], ["while", ["<=", "i", count], [advance]], ["var", "backwards", 1],
-        ["while", ["&&", "edgesLeft", "changed"], [["set", "i", count], ["while", "i", edge],
-                                                   ["set", "backwards", ["!", "backwards"]]]]],
-        "propagateEntry: wrong edge, peer or orientation")
+    # Check the entire entry sweep, including every inverse projection,
+    # with the same independent audit used by incremental native builds.
+    check_propagation(procedures)
 
 
 def check_order_mutations(procedures, specs, buffers):
@@ -1515,6 +1499,12 @@ def check_order_mutations(procedures, specs, buffers):
     sign[3][2] = sign[3][3]
     changed = [copy if p is proc else p for p in procedures]
     rejects(lambda: check_order_borrows(changed, specs, buffers), "reverse edge with forward direction")
+    for which, index, wrong in [("firstMove", 4, ["at", "lo", "left"]), ("secondMove", 6, "diff")]:
+        copy = json.loads(json.dumps(proc))
+        call = next(s[3] for s in graph_statements(copy["body"]) if s[1:3] == ["var", which])
+        call[4][index] = wrong
+        changed = [copy if p is proc else p for p in procedures]
+        rejects(lambda: check_order_borrows(changed, specs, buffers), "wrong inverse operand or direction")
     copy = json.loads(json.dumps(proc))
     start = next(s for s in graph_statements(copy["body"]) if s[1:] == ["set", "i", ["at", "orderCount", 0]])
     start[3][1] = "facts"
@@ -1932,6 +1922,10 @@ def check(source, graph, effects):
             ("sampleCell", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
+            ("entryWitness", ["&&", "adjusted", ["call", "confirmEntry", "n", "s", 0]], "adjusted"),
+            ("entryWitness", ["call", "alignTrial", ["slice", "axisBase", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"],
+             ["call", "alignTrial", ["slice", "axisCeil", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"]),
+            ("entryWitness", ["?:", "first", "right", "left"], ["?:", "first", "left", "right"]),
             ("entryWitness", ["call", "separateIndices", "n"], ["call", "separateIndices", 0]),
             ("entryWitness", ["slice", "axisMax", "j", 1], ["slice", "axisMax", 0, 1]),
             ("entryWitness", ["<", "j", 16], ["<", "j", 15]),
@@ -1941,6 +1935,7 @@ def check(source, graph, effects):
                                  ["at", "axisMin", "j"]], 0),
             ("checkPath", ["call", "interval", ["at", "low", "j"], ["at", "high", "j"], 1],
                           ["call", "interval", ["at", "low", "j"], ["at", "high", "j"], 0]),
+            ("checkPath", ["call", "propagateEntry", ["at", "axes", 0], ["at", "intentLine", "s"]], 1),
             ("checkPath", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
             ("verifyOne", ["at", "steps", 0], 0),
@@ -1950,7 +1945,9 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),
+            ("entryWitness", ["!", "trialCharged"], ["!", "charged"]),
             ("propagateEntry", ["!", "sweepCharged"], ["!", "charged"]),
+            ("propagateEntry", ["call", "chargeSteps", "steps", 4], ["call", "chargeSteps", "steps", 0]),
             ("invoke", ["text", "runtime-budget"], ["text", "proof-budget"]),
         ]:
             changed = mutate_body(name, needle, replacement)
@@ -2092,7 +2089,9 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
-        for name, field in [("sumEnd", "updates"), ("sumEnd", "ensures"), ("sumEnd", "requires"),
+        for name, field in [("projectionState", "ensures"), ("applyOrder", "updates"), ("applyOrder", "ensures"),
+                            ("alignTrial", "updates"), ("alignTrial", "ensures"), ("alignTrial", "requires"),
+                            ("inverseEnd", "ensures"), ("sumEnd", "updates"), ("sumEnd", "ensures"), ("sumEnd", "requires"),
                             ("boundRow", "ensures"), ("boundRow", "requires"), ("hasBound", "ensures"),
                             ("offsetRow", "ensures"), ("beginSum", "updates"),
                             ("productPeak", "ensures"), ("productSpan", "requires"), ("hull", "updates"),

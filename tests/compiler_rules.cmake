@@ -452,6 +452,51 @@ reject("${broken}" "RangeGuard")
 # Arithmetic identity requires the exact operation, operands and path.
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")
+# An inverse must use the correct operation, operand order and extremum.
+string(REPLACE "[mode] if (mode > 0) {
+        [totalLo,totalHi"
+               "[mode] if (mode >= 0) {
+        [totalLo,totalHi" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "[mode] if (mode < 0) {
+        [totalLo,totalHi"
+               "[mode] if (mode == 0) {
+        [totalLo,totalHi" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "highEnd == 1 ? peerHi : peerLo,1,1,0);"
+               "highEnd == 1 ? peerLo : peerHi,1,1,0);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "highEnd == 1 ? totalLo : totalHi,-1,1,0);"
+               "highEnd == 1 ? totalHi : totalLo,-1,1,0);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "highEnd == 1 ? peerLo : peerHi,-1,1,0);"
+               "highEnd == 1 ? peerHi : peerLo,-1,1,0);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "sumEnd(unused,highEnd == 1 ? peerHi : peerLo,highEnd == 1 ? totalLo : totalHi,-1,1,0);"
+               "sumEnd(unused,highEnd == 1 ? totalLo : totalHi,highEnd == 1 ? peerHi : peerLo,-1,1,0);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerLo : peerHi,-1,1,0);"
+               "sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerLo : peerHi,1,1,0);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "[totalLo,totalHi] if (totalHi < totalLo)"
+               "[totalLo,totalHi] if (totalHi <= totalLo)" broken "${original}")
+reject("${broken}" "proof-required.*ProjectionState")
+string(REPLACE "leftHi < leftLo || rightHi < rightLo"
+               "leftHi < rightLo || rightHi < leftLo" broken "${original}")
+reject("${broken}" "proof-required.*ProjectionState")
+string(REPLACE "[firstMove,secondMove] return firstMove == 1 ? 1 : secondMove;"
+               "[firstMove,secondMove] return firstMove == 1 ? secondMove : 1;" broken "${original}")
+reject("${broken}" "proof-required.*ProjectionState")
+string(REPLACE "[prior] return prior;
+    }
+    [baseCell,candidate,ceiling]"
+               "[prior] return 1-prior;
+    }
+    [baseCell,candidate,ceiling]" broken "${original}")
+reject("${broken}" "proof-required.*AlignTrial")
+string(REPLACE "baseCell[0] = candidate < ceiling ? candidate : ceiling;"
+               "baseCell[0] = candidate < ceiling ? ceiling : candidate;" broken "${original}")
+reject("${broken}" "update-value baseCell")
 # Check both arithmetic signs, order/term lookup and comparison direction.
 string(REPLACE "[additionFits,x,y] if (additionFits(x,y) == 1)"
                "[additionFits,x,y] if (additionFits(x,y) == 0)" broken "${original}")

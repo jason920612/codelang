@@ -814,6 +814,46 @@ fn use implements Use { return [x,keep] = keep(x); }"""
         program(expr, inputs, "a,b", guard=f"requires {guard};", bounds=out)
         invoke(clc, "check", src, "--strict")
 
+    # Project a guarded result interval onto both original operands.
+    # Every interval below is attained at both ends. Shrinking either
+    # end by one must therefore be rejected, including negative inputs.
+    negative = f"{low}..0"
+    for x, y, t, guard, result, lower, upper in [
+            (positive, "1..100", "0..1000000", "t == x-y", "x", 1, 1000100),
+            (positive, "1..100", "0..1000000", "x-y == t", "x", 1, 1000100),
+            (positive, "1..100", "0..1000000", "t < x-y", "x", 2, high),
+            ("1..100", positive, "0..1000000", "t == x-y", "y", 0, 100),
+            (positive, "-100..-1", "0..1000000", "t == x+y", "x", 1, 1000100),
+            ("-100..-1", positive, "0..1000000", "t == x+y", "y", 1, 1000100),
+            (negative, "1..100", "-1000000..0", "t == x+y", "x", -1000100, -1),
+            ("-100..-1", negative, "0..1000000", "t == x-y", "y", -1000100, -1),
+            (positive, f"0..{high-100}", "0..100", "x < t-y", "t", 1, 100),
+            (positive, "1..100", "0..1000000", "x-y == t && t == 100", "x", 101, 200),
+            (positive, "1..100", "0..1000000", "t == x-y && y >= 70", "x", 70, 1000100),
+            (positive, "1..100", "0..1000000", "t == x-y && t > 0", "x", 2, 1000100)]:
+        for lo, hi in ((lower, upper), (lower+1, upper), (lower, upper-1)):
+            program(result, f"x:{x}, y:{y}, t:{t}", result, guard=f"requires {guard};", bounds=f"{lo}..{hi}")
+            invoke(clc, "check", src, "--strict", error=None if (lo, hi) == (lower, upper) else "output-range")
+
+    # A contradiction discards only the impossible path. A singleton
+    # must still run the body and verify its complete postcondition.
+    inputs = f"x:{positive}, y:1..100, t:0..1000000"
+    for guard, bounds, error in [
+            ("x-y == t && x == 0", positive, "empty-domain"),
+            ("x-y == t && x <= 1", "1..1", None),
+            ("x-y == t && x <= 1", "0..0", "output-range"),
+            ("x-y == t && (x == 0 || x <= 1)", "1..1", None),
+            ("x-y == t && (x == 0 || x <= 2)", "1..1", "output-range")]:
+        program("x", inputs, "x", guard=f"requires {guard};", bounds=bounds)
+        invoke(clc, "check", src, "--strict", error=error)
+    program("x", f"x:{positive}, y:{positive}, t:0..100", "x", guard="requires t == x+y;")
+    invoke(clc, "check", src, "--strict", error="overflow")
+    # A single valid set of arguments cannot certify another output
+    # for the other inputs, even when the adjusted candidate is valid.
+    program("x", f"x:{positive}, y:-100..-1, t:0..1000000", "x",
+            guard="requires t == x+y;", claim="100")
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
     # The relation must hold for this particular c. Neither another
     # variable with identical bounds nor a stronger predicate is valid.
     for expr, guard, claim, rejected in [
@@ -826,8 +866,7 @@ fn use implements Use { return [x,keep] = keep(x); }"""
             ("a+b", "a <= c-b", "result < c", True),
             ("a+b", "a <= t-b", "result <= c", True),
             ("a+b", "a <= c-b", "result <= t", True)]:
-        floor = 0 if "==" in guard else 1
-        inputs = f"a:{positive}, b:0..{high-100}, c:{floor}..100, t:{floor}..100"
+        inputs = f"a:{positive}, b:0..{high-100}, c:1..100, t:1..100"
         src.write_text(f"""intent Bound<i64>({inputs}) -> {full} {{
     uses []; requires {guard}; ensures result == {expr} && {claim};
 }}
@@ -837,6 +876,9 @@ fn value implements Bound {{ return [a,b] = {expr}; }}
             invoke(clc, "emit-c", src, "value", "--strict", error="proof-required")
         else:
             invoke(clc, "check", src, "--strict")
+            if "==" in guard:
+                src.write_text(src.read_text().replace("c:1..100, t:1..100", "c:0..100, t:0..100"))
+                invoke(clc, "check", src, "--strict")
     for guard in ("a <= 100-b", "a <= 100-c"):
         program("a+b", f"a:{full}, b:1..{high}, c:1..{high}", "a,b",
                 guard=f"requires {guard};", bounds="0..100")

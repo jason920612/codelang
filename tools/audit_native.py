@@ -200,11 +200,11 @@ def call(name, *args):
 STEP_COSTS = {
     "projectFact": [1], "symbolic": [1], "proveUnique": [17], "projectEquations": [33],
     "knownOrder": [at("orderCount")], "compareValues": [1],
-    "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")]],
+    "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
     "pinEquations": [["+", "n", 1]],
     "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
-    "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]]],
+    "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]], ["*", "pos", ["+", "n", 1]]],
     "invoke": [1],
 }
 
@@ -492,6 +492,67 @@ VALUE_PAIRS = {
 def value_comparison(a, b):
     return call("equalValue", at("identity", a), at("identity", b),
                 at("lo", a), at("hi", a), at("lo", b), at("hi", b))
+
+
+def check_propagation(procedures):
+    """Tie each inverse bound to an actual order edge and both original operands."""
+    from prove_runtime import require
+
+    def pair(index):
+        return at("lo", index), at("hi", index)
+
+    def target(index):
+        return cell("lo", index), cell("hi", index)
+
+    def recover(dest, peer, mode):
+        def endpoint(side):
+            return call("inverseEnd", *pair("x"), *pair(peer), mode, side)
+        return call("applyOrder", *target(dest), endpoint(0), endpoint(1), 0)
+
+    def remember(condition):
+        return ["if", condition, [["set", "changed", 1]], []]
+
+    count, left, right = at("orderCount"), at("orderLeft", "i"), at("orderRight", "i")
+    forward = ["set", "i", ["+", "i", 1]]
+    bind = [["var", "b", right], ["var", "leftId", at("identity", "a")],
+            ["var", "rightId", at("identity", "b")],
+            ["do", call("narrow", *target("leftId"), *pair("a"))],
+            ["do", call("narrow", *target("rightId"), *pair("b"))],
+            ["set", left, "leftId"], ["set", right, "rightId"],
+            ["set", "edgesLeft", ["+", "edgesLeft", 1]]]
+    refine = [["do", call("refine", v, "at")] for v in (right, left)]
+    op = at("formKind", "root")
+    difference = ["==", op, ["text", "-"]]
+    inverse = [*debit(4, "inverseCharged"),
+               ["var", "left", at("identity", at("formA", "root"))],
+               ["var", "right", at("identity", at("formB", "root"))],
+               ["var", "diff", difference],
+               ["var", "firstMove", recover("left", "right", "diff")],
+               ["var", "secondMove", recover("right", "left", ["-", "diff"])],
+               ["var", "status", call("projectionState", *pair("x"), *pair("left"), *pair("right"),
+                                      "firstMove", "secondMove")],
+               ["if", ["<", "status", 0], [["return", 1]], []], remember("status")]
+    a, b, sign = (at(key, "edgeId") for key in ("orderLeft", "orderRight", "orderDir"))
+    sweep = [["var", "x", ["?:", "reverse", b, a]], ["var", "y", ["?:", "reverse", a, b]],
+             ["var", "side", ["?:", "reverse", ["-", sign], sign]],
+             ["var", "tightened", call("applyOrder", *target("x"), *pair("y"), "side")],
+             remember("tightened"), ["var", "root", at("formRow", "x")],
+             ["if", ["||", ["==", op, ["text", "+"]], difference], inverse, []],
+             ["set", "reverse", ["+", "reverse", 1]]]
+    edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
+            ["if", a, [["var", "reverse", 0], ["while", ["<", "reverse", 2], sweep]], []],
+            ["set", "i", ["-", "i", 1]]]
+    passes = [["set", "edgesLeft", ["-", "edgesLeft", 1]], *debit(["*", 2, count], "sweepCharged"),
+              ["set", "changed", 0], ["set", "i", count], ["while", "i", edge],
+              ["set", "backwards", ["!", "backwards"]]]
+    expected = [["if", ["!", "n"], [["return", 0]], []], ["var", "i", 1], ["var", "edgesLeft", 0],
+                ["while", ["<=", "i", count], [["var", "a", left], ["if", "a", bind, []], forward]],
+                *debit(["*", ["*", 2, "edgesLeft"], count]),
+                ["set", "i", 1], ["while", ["<=", "i", count], [["if", left, refine, []], forward]],
+                ["var", "changed", 1], ["var", "backwards", 1],
+                ["while", ["&&", "edgesLeft", "changed"], passes], ["return", 0]]
+    require([operations(p["body"]) for p in procedures if p["proc"] == "propagateEntry"] == [expected],
+            "propagateEntry: incorrect entry projection")
 
 
 def check_order_search(procedures):
@@ -1937,15 +1998,15 @@ def check_product_evidence(procedures, functions):
              [0, 32767], ["?:", ["||", positive, negative], "source", 0])
 
     limits = ["limits", full, [5]]
-    def sum_outcome(k, status):
+    def sum_outcome(k, status, x="x", y="y"):
         # x + k*y is representable unless it crosses the appropriate
         # extreme. Check the two directions without evaluating -MIN.
-        result = at("safe") if status else ["+" if k == 1 else "-", "x", "y"]
+        result = at("safe") if status else ["+" if k == 1 else "-", x, y]
         for sign in (-1, 1):
             side = k*sign
             limit = str(MAX if side > 0 else MIN)
-            overflow = ["&&", [">" if sign > 0 else "<", "y", 0],
-                        [">" if side > 0 else "<", "x", ["-" if k == 1 else "+", limit, "y"]]]
+            overflow = ["&&", [">" if sign > 0 else "<", y, 0],
+                        [">" if side > 0 else "<", x, ["-" if k == 1 else "+", limit, y]]]
             ok = ["&&", ["==", "side", side], ["==", "certified", 1]]
             result = ["?:", overflow, ["?:", ok, at("safe"), 0] if status else limit, result]
         return result
@@ -1957,6 +2018,50 @@ def check_product_evidence(procedures, functions):
     contract("sumEnd", [["safe", bit, [1]], ["x", full], ["y", full], ["k", [-1, 1]], direction,
                         ["certified", bit]], full, by_sign(False),
              ["&&", ["!=", "k", 0], ["!=", "side", 0]], updates=["safe", 0, by_sign(True)])
+
+    def inverse_pair(k, lo, hi):
+        return ["?:", ["==", "highEnd", 0], sum_outcome(k, False, *lo), sum_outcome(k, False, *hi)]
+
+    contract("inverseEnd", [[key, full] for key in ("totalLo", "totalHi", "peerLo", "peerHi")] +
+             [["mode", [-1, 1]], ["highEnd", bit]], full,
+             ["?:", ["==", "mode", 1], inverse_pair(1, ("totalLo", "peerLo"), ("totalHi", "peerHi")),
+              ["?:", ["==", "mode", -1], inverse_pair(-1, ("peerLo", "totalHi"), ("peerHi", "totalLo")),
+               inverse_pair(-1, ("totalLo", "peerHi"), ("totalHi", "peerLo"))]])
+
+    # Side zero is also the exact interval intersection used for the
+    # two inverse updates. Tie all five directions to ApplyOrder.
+    def order_update(which, peer, sign, limit):
+        prior = at(which)
+        stronger, ignored = (">", "<") if sign > 0 else ("<", ">")
+        moved = ["+", peer, "side"]
+        matches = ["==", "side", sign]
+        def pick(v):
+            return ["?:", [stronger, v, prior], v, prior]
+        skip = ["||", [ignored, "side", 0], ["&&", matches, ["==", peer, limit]]]
+        valid = ["&&", ["!=", "side", -sign], ["||", ["!=", "side", sign], ["!=", peer, limit]]]
+        inclusive = ["==", "side", sign * 2]
+        update = [which, 0, ["?:", inclusive, pick(peer), ["?:", skip, prior, pick(moved)]]]
+        return update, inclusive, ["?:", [stronger, peer, prior], 1, 0], ["&&", valid, [stronger, moved, prior]]
+
+    low_update, ge, raise_low, moved_low = order_update("bottom", "lowPeer", 1, str(MAX))
+    high_update, le, lower_high, moved_high = order_update("ceiling", "highPeer", -1, str(MIN))
+    contract("applyOrder", [["bottom", full, [1]], ["ceiling", full, [1]], ["lowPeer", full],
+                            ["highPeer", full], ["side", [-2, 2]]], bit,
+             ["?:", ge, raise_low, ["?:", le, lower_high, ["?:", ["||", moved_low, moved_high], 1, 0]]],
+             updates=[low_update, high_update])
+
+    ranges = ("total", "left", "right")
+    empty = [[">", v+"Lo", v+"Hi"] for v in ranges]
+    conflict = ["||", ["||", empty[0], empty[1]], empty[2]]
+    moving = ["||", ["==", "firstMove", 1], ["==", "secondMove", 1]]
+    contract("projectionState", [[v+suffix, full] for v in ranges for suffix in ("Lo", "Hi")] +
+             [["firstMove", bit], ["secondMove", bit]], [-1, 1],
+             ["?:", conflict, -1, ["?:", moving, 1, 0]])
+    base = at("baseCell")
+    contract("alignTrial", [["baseCell", full, [1]], ["ceiling", full], ["candidate", full], ["prior", bit]],
+             bit, ["?:", [">", "candidate", base], 1, "prior"], ["<", base, "ceiling"],
+             updates=["baseCell", 0, ["?:", ["<", "candidate", base], base,
+                                      ["?:", [">", "candidate", "ceiling"], "ceiling", "candidate"]]])
 
     diff = ["-", "pos", "terms"]
     index = ["+", 1, ["/", diff, 2]]
@@ -2934,10 +3039,33 @@ def check_entry_witness(procedures):
     # Treat all candidate generation as untrusted. Only confirmation may
     # return success. Keep the original symbolic state for the body.
     confirmed = either(call("confirmEntry", "n", "s", 0), ["&&", "hasWideAxis", call("confirmEntry", "n", "s", 1)])
-    require(bodies["entryWitness"][-3:] == [
-        ["if", confirmed, [["return", 1]], []],
-        reject(either(["<", at("readCount"), 2], ["!", call("separateIndices", "n")])), ["return", confirmed]]
-        and returns("entryWitness") == [0, 0, 1, 0, confirmed], "entryWitness: unconfirmed candidate")
+    accepted = ["if", confirmed, [["return", 1]], []]
+    added = ["&&", "adjusted", call("confirmEntry", "n", "s", 0)]
+    axis = at("axisRow", "j")
+    unfit = either([">=", at("axisBase", "j"), at("axisCeil", "j")],
+                   ["&&", ["!=", axis, "left"], ["!=", axis, "right"]])
+    count, op = at("orderCount"), at("formKind", "root")
+    plus = ["==", op, ["text", "+"]]
+    total = at("lo", "total")
+    adjust = [["var", "first", ["==", axis, "left"]],
+              ["var", "mode", ["?:", plus, 0, ["?:", "first", 1, -1]]],
+              ["var", "peer", at("lo", ["?:", "first", "right", "left"])],
+              ["var", "point", call("inverseEnd", total, total, "peer", "peer", "mode", 0)],
+              ["var", "moved", call("alignTrial", cell("axisBase", "j"), at("axisCeil", "j"), "point", "adjusted")],
+              ["set", "adjusted", "moved"]]
+    choose = [["var", "left", at("identity", at("formA", "root"))],
+              ["var", "right", at("identity", at("formB", "root"))], ["set", "j", 0],
+              ["while", ["&&", ["<", "j", "n"], unfit], [step]], ["if", ["<", "j", "n"], adjust, []]]
+    align = [["set", "pos", ["-", "pos", 1]],
+             ["var", "total", call("boundRow", "termValue", "orderLeft", "orderRight", 0, count, "pos")],
+             ["var", "root", at("formRow", "total")],
+             ["if", either(plus, ["==", op, ["text", "-"]]), choose, []]]
+    require(bodies["entryWitness"][-8:] == [
+        accepted, ["if", ["&&", [">=", at("readCount"), 2], call("separateIndices", "n")], [accepted], []],
+        ["var", "pos", ["?:", "hasWideAxis", ["*", 2, count], 0]],
+        *debit(["*", "pos", ["+", "n", 1]], "trialCharged"), ["var", "adjusted", 0],
+        ["while", "pos", align], ["return", added]]
+        and returns("entryWitness") == [0, 0, 1, 1, added], "entryWitness: unconfirmed candidate")
 
     witness = at("witness")
     pending = ["!=", witness, 1]
@@ -2950,7 +3078,7 @@ def check_entry_witness(procedures):
         ["if", pre, [
             ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0))],
             ["set", at("collecting"), 0], reject(["!", "accepts"]),
-            ["do", call("propagateEntry", at("axes"), at("intentLine", "s"))]], []],
+            reject(call("propagateEntry", at("axes"), at("intentLine", "s")))], []],
         ["if", pending, [
             ["var", "scratchStart", at("top")],
             ["set", witness, ["?:", either(["!", pre], call("entryWitness", at("axes"), "s")), 1, -1]],
@@ -3111,6 +3239,7 @@ def audit_compiler(clc):
         check_write_history(procedures)
         check_step_meter(procedures)
         check_order_search(procedures)
+        check_propagation(procedures)
         check_copy_sources(procedures)
         strict = exempt = statements = allows = 0
         for definition in (*parsed["functions"], *procedures):

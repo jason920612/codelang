@@ -1031,7 +1031,7 @@ unverified proc checkPath(f,s,byDefinition) uses [equationFact,projectEquations,
         [lo,symbolic,pre,s] var accepts = lo[symbolic(pre[s],0)];
         [collecting] collecting[0] = 0;
         [accepts] if (!accepts) { [] return 0; }
-        [propagateEntry,axes,intentLine,s] propagateEntry(axes[0],intentLine[s]);
+        [propagateEntry,axes,intentLine,s] if (propagateEntry(axes[0],intentLine[s])) { [] return 0; }
     }
     [witness] if (witness[0]!=1) {
         [top] var scratchStart = top[0];

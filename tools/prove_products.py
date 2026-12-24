@@ -151,6 +151,31 @@ def _offset_guards():
                 ((target-limit).times(side),), "independent sum bound")
 
 
+def _inverse_bounds():
+    # total=a+k*b. The peer is the other operand. For each operand,
+    # solve symbolically, then prove both oriented corners enclose it.
+    a, b, tlo, thi, plo, phi = ID, LAST, OFF, LEN, POS, START
+    low, high = ONE.times(MIN), ONE.times(MAX)
+    for k in (-1, 1):
+        total = a + b.times(k)
+        for value, peer, mode in ((a, b, int(k < 0)), (b, a, -int(k < 0))):
+            # mode 0: t-p, 1: t+p, -1: p-t. The signs determine which
+            # endpoint of each interval is needed. No machine negation.
+            ts, ps = (-1 if mode < 0 else 1), (-1 if mode == 0 else 1)
+            require(total.times(ts) + peer.times(ps) == value, "inverse sum identity")
+            box = (tlo-total, total-thi, plo-peer, peer-phi, low-value, value-high)
+            for side in (-1, 1):
+                t = thi if side*ts > 0 else tlo
+                p = phi if side*ps > 0 else plo
+                end = t.times(ts) + p.times(ps)
+                encloses = lambda limit: ((value-limit).times(side),)
+                entails(box, encloses(end), "inverse arithmetic corner")
+                # The value is itself an i64. When clipping the corner
+                # at either extreme, the resulting bound still holds.
+                entails((*box, end-low), encloses(low), "inverse below MIN")
+                entails((*box, high-end), encloses(high), "inverse above MAX")
+
+
 def _quotient_guard():
     # Orient each result as an upper bound. D is the divisor magnitude,
     # Q and R the quotient and remainder magnitudes. When the comparison
@@ -245,6 +270,7 @@ def prove_products():
     _corners()
     _partial()
     _offset_guards()
+    _inverse_bounds()
     _quotient_guard()
     _clip()
 

@@ -76,6 +76,47 @@ proc sumEnd implements SumEnd {
     [] return -9223372036854775808;
 }
 
+// Invert a completed sum or difference over integer intervals.
+// mode 0: total-peer. 1: total+peer. -1: peer-total.
+// The inverse is evaluated over mathematical integers, then clipped
+// to i64. It never authorizes an unchecked arithmetic operation.
+intent InverseEnd<i64>(totalLo: -9223372036854775808..9223372036854775807,
+    totalHi: -9223372036854775808..9223372036854775807,
+    peerLo: -9223372036854775808..9223372036854775807,
+    peerHi: -9223372036854775808..9223372036854775807,
+    mode: -1..1, highEnd: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [SumEnd];
+    ensures result == (mode == 1 ?
+        (highEnd == 0 ?
+            (peerLo > 0 && totalLo > 9223372036854775807-peerLo ? 9223372036854775807 :
+             peerLo < 0 && totalLo < -9223372036854775808-peerLo ? -9223372036854775808 : totalLo+peerLo) :
+            (peerHi > 0 && totalHi > 9223372036854775807-peerHi ? 9223372036854775807 :
+             peerHi < 0 && totalHi < -9223372036854775808-peerHi ? -9223372036854775808 : totalHi+peerHi)) :
+        mode == -1 ? (highEnd == 0 ?
+            (totalHi > 0 && peerLo < -9223372036854775808+totalHi ? -9223372036854775808 :
+             totalHi < 0 && peerLo > 9223372036854775807+totalHi ? 9223372036854775807 : peerLo-totalHi) :
+            (totalLo > 0 && peerHi < -9223372036854775808+totalLo ? -9223372036854775808 :
+             totalLo < 0 && peerHi > 9223372036854775807+totalLo ? 9223372036854775807 : peerHi-totalLo)) :
+        (highEnd == 0 ?
+            (peerHi > 0 && totalLo < -9223372036854775808+peerHi ? -9223372036854775808 :
+             peerHi < 0 && totalLo > 9223372036854775807+peerHi ? 9223372036854775807 : totalLo-peerHi) :
+            (peerLo > 0 && totalHi < -9223372036854775808+peerLo ? -9223372036854775808 :
+             peerLo < 0 && totalHi > 9223372036854775807+peerLo ? 9223372036854775807 : totalHi-peerLo)));
+}
+proc inverseEnd implements InverseEnd {
+    [] var unused[1]: 0..1 = 0;
+    [mode] if (mode > 0) {
+        [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
+            sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerHi : peerLo,1,1,0);
+    }
+    [mode] if (mode < 0) {
+        [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
+            sumEnd(unused,highEnd == 1 ? peerHi : peerLo,highEnd == 1 ? totalLo : totalHi,-1,1,0);
+    }
+    [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
+        sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerLo : peerHi,-1,1,0);
+}
+
 // Visit only completed rows. In addition to the arithmetic table,
 // include the two ends of each recorded order: small affine operands
 // need not have an arithmetic table entry. A retired edge has row zero.

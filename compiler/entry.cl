@@ -241,7 +241,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -314,6 +314,36 @@ unverified proc entryWitness(n,s) uses [trialAxis,axisWidth,affineFact,separateI
     // A decreasing threshold such as MAX/b can bind at the opposite
     // corner. Keep all solved affine coordinates fixed in both checks.
     [confirmEntry,n,s,hasWideAxis] if (confirmEntry(n,s,0) || (hasWideAxis && confirmEntry(n,s,1))) { [] return 1; }
-    [readCount,separateIndices,n] if (readCount[0]<2 || !separateIndices(n)) { [] return 0; }
-    [confirmEntry,n,s,hasWideAxis] return confirmEntry(n,s,0) || (hasWideAxis && confirmEntry(n,s,1));
+    [readCount,separateIndices,n] if (readCount[0]>=2 && separateIndices(n)) {
+        [confirmEntry,n,s,hasWideAxis] if (confirmEntry(n,s,0) || (hasWideAxis && confirmEntry(n,s,1))) { [] return 1; }
+    }
+    // A pair of lower endpoints need not attain the lower end of a
+    // sum or difference. Solve for one free wide operand per recorded
+    // relation. Do not feed the proposed input back to symbolic rows.
+    [hasWideAxis,orderCount] var pos = hasWideAxis ? 2*orderCount[0] : 0;
+    [chargeSteps,steps,pos,n] var trialCharged = chargeSteps(steps,pos*(n+1));
+    [trialCharged] if (!trialCharged) { [error] error("proof-budget"); }
+    [] var adjusted = 0;
+    [pos] while (pos) {
+        [pos] pos = pos-1;
+        [boundRow,termValue,orderLeft,orderRight,orderCount,pos] var total =
+            boundRow(termValue,orderLeft,orderRight,0,orderCount[0],pos);
+        [formRow,total] var root = formRow[total];
+        [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
+            [identity,formA,root] var left = identity[formA[root]];
+            [identity,formB,root] var right = identity[formB[root]];
+            [] j = 0;
+            [j,n,axisRow,axisBase,axisCeil,left,right] while (j<n &&
+                (axisBase[j]>=axisCeil[j] || (axisRow[j]!=left && axisRow[j]!=right))) { [j] j = j+1; }
+            [j,n] if (j<n) {
+                [axisRow,j,left] var first = axisRow[j]==left;
+                [formKind,root,first] var mode = formKind[root]=="+" ? 0 : first ? 1 : -1;
+                [lo,first,left,right] var peer = lo[first ? right : left];
+                [inverseEnd,lo,total,peer,mode] var point = inverseEnd(lo[total],lo[total],peer,peer,mode,0);
+                [alignTrial,axisBase,axisCeil,j,point,adjusted] var moved = alignTrial(axisBase[j,1],axisCeil[j],point,adjusted);
+                [moved] adjusted = moved;
+            }
+        }
+    }
+    [adjusted,confirmEntry,n,s] return adjusted && confirmEntry(n,s,0);
 }

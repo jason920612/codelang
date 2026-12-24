@@ -469,7 +469,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     from build import partition
     from audit_native import (check_argument_layout, check_contract_import, check_edge_index, check_frame_access, check_graph_expression,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
-                              check_copy_sources, check_order_search, check_product_evidence, check_term_evidence)
+                              check_copy_sources, check_order_search, check_product_evidence, check_propagation,
+                              check_term_evidence)
     original = {}
     partition(result.replace(b"\r\n", b"\n"), original)
     for owner, old, new, audit, error in [
@@ -494,6 +495,11 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_order_search, "incorrect order search"),
         ("symbolic", "knownOrder(y, d, 0)", "knownOrder(d, y, 0)",
          check_term_evidence, "inconsistent arithmetic evidence"),
+        ("propagateEntry", "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 0)",
+         "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 1)",
+         check_propagation, "incorrect entry projection"),
+        ("entryWitness", "return (adjusted && confirmEntry(n, s, 0));",
+         "return (adjusted || confirmEntry(n, s, 0));", check_entry_witness, "unconfirmed candidate"),
         ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",
          check_entry_witness, "incorrect affine evaluation"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
@@ -1643,6 +1649,32 @@ fn crossPairs implements Signed { return [x,d] = d*x; }
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_withdrawal(work):
+    source, cache = work / "withdrawal.cl", work / "withdrawal.clcache"
+    valid = (ROOT / "examples/withdrawal.cl").read_text(encoding="utf-8")
+    args = [CLC, "emit-c", source, "withdrawn", "--strict"]
+    warm = [*args, "--incremental", cache]
+    source.write_text(valid)
+    original = execute(*args)[0]
+    assert execute(*warm)[0] == original
+    assert execute(CLC, "run", source, "withdrawn", "103", "96", "7", "--strict")[0].strip() == b"7"
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for altered, why in [
+            (valid.replace("opening-quantity;", "opening-quantity && opening == 0;"), "empty-domain"),
+            (valid.replace("-> 1..100", "-> 2..100"), "output-range"),
+            (valid.replace("-> 1..100", "-> 1..99"), "output-range"),
+            (valid.replace("remaining ==", "remaining <="), "output-range")]:
+        source.write_text(altered)
+        for cmd in (warm, args):
+            code, log = execute(*cmd, ok=False)
+            assert not code and why in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+    source.write_text(valid)
+    code, log = execute(*warm)
+    assert code == original and "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {source, cache}
+
+
 def verify_capacity_bounds(work):
     source, cache = work / "capacity.cl", work / "capacity.clcache"
     valid = (ROOT / "examples/capacity.cl").read_text(encoding="utf-8")
@@ -1687,7 +1719,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity_bounds,
+              verify_entry_witness, verify_path_replay, verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):

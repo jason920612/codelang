@@ -1163,6 +1163,31 @@ static V z_trialAxis(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5,V v6,V v7){
 if(v5<0LL||v5>18014398509481984LL) cl_stop("argument-range");
 if(!(((v6 <= v7) && ((v5 == (0LL)) || ((((v4 >= (-9007199254740992LL)) && (v4 <= (9007199254740992LL))) && (v6 >= v4)) && (v7 <= (v4 + v5))))))) cl_stop("precondition");
 return f_trialAxis(v0,v1,v2,v3,v4,v5,v6,v7);}
+static long long f_projectionState(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
+if((v1 < v0)){
+return (-1LL);
+}
+if(((v3 < v2) || (v5 < v4))){
+return (-1LL);
+}
+return ((v6 == (1LL)) ? (1LL) : v7);
+}
+static V z_projectionState(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
+if(v6<0LL||v6>1LL) cl_stop("argument-range");
+if(v7<0LL||v7>1LL) cl_stop("argument-range");
+return f_projectionState(v0,v1,v2,v3,v4,v5,v6,v7);}
+static long long f_alignTrial(long long v0[1], long long v1, long long v2, long long v3) {
+if((v2 <= v0[(0LL)])){
+v0[(0LL)]=v0[(0LL)];
+return v3;
+}
+v0[(0LL)]=((v2 < v1) ? v2 : v1);
+return (1LL);
+}
+static V z_alignTrial(V v0[1],V v1,V v2,V v3){
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+if(!((v0[(0LL)] < v1))) cl_stop("precondition");
+return f_alignTrial(v0,v1,v2,v3);}
 static long long f_excludeOffset(long long v0, long long v1, long long v2, long long v3, long long v4) {
 if((((v0 / v1) == (0LL)) || ((v0 % v1) != (0LL)))){
 return (-1LL);
@@ -1619,6 +1644,20 @@ if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
 if(!(((v3 != (0LL)) && (v4 != (0LL))))) cl_stop("precondition");
 return f_sumEnd(v0,v1,v2,v3,v4,v5);}
+static long long f_inverseEnd(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+long long v6[1]={0};
+if((v4 > (0LL))){
+return f_sumEnd(v6, ((v5 == (1LL)) ? v1 : v0), ((v5 == (1LL)) ? v3 : v2), (1LL), (1LL), (0LL));
+}
+if((v4 < (0LL))){
+return f_sumEnd(v6, ((v5 == (1LL)) ? v3 : v2), ((v5 == (1LL)) ? v0 : v1), (-1LL), (1LL), (0LL));
+}
+return f_sumEnd(v6, ((v5 == (1LL)) ? v1 : v0), ((v5 == (1LL)) ? v2 : v3), (-1LL), (1LL), (0LL));
+}
+static V z_inverseEnd(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v4<-1LL||v4>1LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+return f_inverseEnd(v0,v1,v2,v3,v4,v5);}
 static long long f_boundRow(const long long v0[96], const long long v1[97], const long long v2[97], long long v3, long long v4, long long v5) {
 if((v5 < v3)){
 return v0[v5];
@@ -6034,7 +6073,7 @@ b_termCount[t[0]]=(t[1]=v_i,t[2]=(97LL),z_nextIndex(t[1],t[2]));
 return cl_leave(v_v);
 }
 }
-static V z_propagateEntry(V v_n,V v_at){V t[5];static V l[2];cl_enter();
+static V z_propagateEntry(V v_n,V v_at){V t[9];static V l[6];cl_enter();
 {
 if((!v_n)){
 return cl_leave((0LL));
@@ -6090,6 +6129,25 @@ V v_side=(v_reverse?cl_sub(0,AT(b_orderDir,v_edgeId)):AT(b_orderDir,v_edgeId));
 V v_tightened=(t[0]=cl_index(v_x,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_x,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=AT(b_lo,v_y),t[3]=AT(b_hi,v_y),t[4]=v_side,z_applyOrder(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4]));
 if(v_tightened){
 v_changed=(1LL);
+}
+V v_root=AT(b_formRow,v_x);
+if(((t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[2],"+"),t[0]==t[1])||(t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[3],"-"),t[0]==t[1]))){
+V v_inverseCharged=(t[0]=(4LL),z_chargeSteps(b_steps,t[0]));
+if((!v_inverseCharged)){
+(t[0]=cl_literal(&l[4],"proof-budget"),z_error(t[0]));
+}
+V v_left=AT(b_identity,AT(b_formA,v_root));
+V v_right=AT(b_identity,AT(b_formB,v_root));
+V v_diff=(t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[5],"-"),t[0]==t[1]);
+V v_firstMove=(t[0]=cl_index(v_left,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_left,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_lo,v_x),t[3]=AT(b_hi,v_x),t[4]=AT(b_lo,v_right),t[5]=AT(b_hi,v_right),t[6]=v_diff,t[7]=(0LL),z_inverseEnd(t[2],t[3],t[4],t[5],t[6],t[7])),t[3]=(t[3]=AT(b_lo,v_x),t[4]=AT(b_hi,v_x),t[5]=AT(b_lo,v_right),t[6]=AT(b_hi,v_right),t[7]=v_diff,t[8]=(1LL),z_inverseEnd(t[3],t[4],t[5],t[6],t[7],t[8])),t[4]=(0LL),z_applyOrder(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4]));
+V v_secondMove=(t[0]=cl_index(v_right,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_right,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_lo,v_x),t[3]=AT(b_hi,v_x),t[4]=AT(b_lo,v_left),t[5]=AT(b_hi,v_left),t[6]=cl_sub(0,v_diff),t[7]=(0LL),z_inverseEnd(t[2],t[3],t[4],t[5],t[6],t[7])),t[3]=(t[3]=AT(b_lo,v_x),t[4]=AT(b_hi,v_x),t[5]=AT(b_lo,v_left),t[6]=AT(b_hi,v_left),t[7]=cl_sub(0,v_diff),t[8]=(1LL),z_inverseEnd(t[3],t[4],t[5],t[6],t[7],t[8])),t[4]=(0LL),z_applyOrder(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4]));
+V v_status=(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,v_x),t[2]=AT(b_lo,v_left),t[3]=AT(b_hi,v_left),t[4]=AT(b_lo,v_right),t[5]=AT(b_hi,v_right),t[6]=v_firstMove,t[7]=v_secondMove,z_projectionState(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
+if((t[0]=v_status,t[1]=(0LL),t[0]<t[1])){
+return cl_leave((1LL));
+}
+if(v_status){
+v_changed=(1LL);
+}
 }
 v_reverse=(t[0]=v_reverse,t[1]=(1LL),cl_add(t[0],t[1]));
 }
@@ -7255,7 +7313,9 @@ b_collecting[t[0]]=(0LL);
 if((!v_accepts)){
 return cl_leave((0LL));
 }
-(t[0]=AT(b_axes,(0LL)),t[1]=AT(b_intentLine,v_s),z_propagateEntry(t[0],t[1]));
+if((t[0]=AT(b_axes,(0LL)),t[1]=AT(b_intentLine,v_s),z_propagateEntry(t[0],t[1]))){
+return cl_leave((0LL));
+}
 }
 if((t[0]=AT(b_witness,(0LL)),t[1]=(1LL),t[0]!=t[1])){
 V v_scratchStart=AT(b_top,(0LL));
@@ -7711,7 +7771,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave(v_changed);
 }
 }
-static V z_entryWitness(V v_n,V v_s){V t[8];static V l[1];cl_enter();
+static V z_entryWitness(V v_n,V v_s){V t[8];static V l[5];cl_enter();
 {
 V v_j=(0LL);
 V v_hasWideAxis=(0LL);
@@ -7795,10 +7855,39 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 if(((t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))||(v_hasWideAxis&&(t[0]=v_n,t[1]=v_s,t[2]=(1LL),z_confirmEntry(t[0],t[1],t[2]))))){
 return cl_leave((1LL));
 }
-if(((t[0]=AT(b_readCount,(0LL)),t[1]=(2LL),t[0]<t[1])||(!(t[0]=v_n,z_separateIndices(t[0]))))){
-return cl_leave((0LL));
+if(((t[0]=AT(b_readCount,(0LL)),t[1]=(2LL),t[0]>=t[1])&&(t[0]=v_n,z_separateIndices(t[0])))){
+if(((t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))||(v_hasWideAxis&&(t[0]=v_n,t[1]=v_s,t[2]=(1LL),z_confirmEntry(t[0],t[1],t[2]))))){
+return cl_leave((1LL));
 }
-return cl_leave(((t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))||(v_hasWideAxis&&(t[0]=v_n,t[1]=v_s,t[2]=(1LL),z_confirmEntry(t[0],t[1],t[2])))));
+}
+V v_pos=(v_hasWideAxis?(t[0]=(2LL),t[1]=AT(b_orderCount,(0LL)),cl_mul(t[0],t[1])):(0LL));
+V v_trialCharged=(t[0]=(t[0]=v_pos,t[1]=(t[1]=v_n,t[2]=(1LL),cl_add(t[1],t[2])),cl_mul(t[0],t[1])),z_chargeSteps(b_steps,t[0]));
+if((!v_trialCharged)){
+(t[0]=cl_literal(&l[1],"proof-budget"),z_error(t[0]));
+}
+V v_adjusted=(0LL);
+while(v_pos){
+v_pos=(t[0]=v_pos,t[1]=(1LL),cl_sub(t[0],t[1]));
+V v_total=(t[0]=(0LL),t[1]=AT(b_orderCount,(0LL)),t[2]=v_pos,z_boundRow(b_termValue,b_orderLeft,b_orderRight,t[0],t[1],t[2]));
+V v_root=AT(b_formRow,v_total);
+if(((t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[2],"+"),t[0]==t[1])||(t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[3],"-"),t[0]==t[1]))){
+V v_left=AT(b_identity,AT(b_formA,v_root));
+V v_right=AT(b_identity,AT(b_formB,v_root));
+v_j=(0LL);
+while(((t[0]=v_j,t[1]=v_n,t[0]<t[1])&&((t[0]=AT(b_axisBase,v_j),t[1]=AT(b_axisCeil,v_j),t[0]>=t[1])||((t[0]=AT(b_axisRow,v_j),t[1]=v_left,t[0]!=t[1])&&(t[0]=AT(b_axisRow,v_j),t[1]=v_right,t[0]!=t[1]))))){
+v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+if((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
+V v_first=(t[0]=AT(b_axisRow,v_j),t[1]=v_left,t[0]==t[1]);
+V v_mode=((t[0]=AT(b_formKind,v_root),t[1]=cl_literal(&l[4],"+"),t[0]==t[1])?(0LL):(v_first?(1LL):(-1LL)));
+V v_peer=AT(b_lo,(v_first?v_right:v_left));
+V v_point=(t[0]=AT(b_lo,v_total),t[1]=AT(b_lo,v_total),t[2]=v_peer,t[3]=v_peer,t[4]=v_mode,t[5]=(0LL),z_inverseEnd(t[0],t[1],t[2],t[3],t[4],t[5]));
+V v_moved=(t[0]=cl_index(v_j,sizeof(b_axisBase)/sizeof(b_axisBase[0])-1+1),t[1]=AT(b_axisCeil,v_j),t[2]=v_point,t[3]=v_adjusted,z_alignTrial(b_axisBase+t[0],t[1],t[2],t[3]));
+v_adjusted=v_moved;
+}
+}
+}
+return cl_leave((v_adjusted&&(t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))));
 }
 }
 static V z_readRange(V v_i){V t[2];static V l[14];cl_enter();

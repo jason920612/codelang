@@ -355,7 +355,7 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
 // names its original row. Intersect their bounds once, before replaying
 // the order edges. Keep the initial affine coordinates untouched: a guard
 // can narrow a parameter but cannot change its origin or coefficients.
-unverified proc propagateEntry(n,at) uses [orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
+unverified proc propagateEntry(n,at) uses [projectionState,inverseEnd,formRow,formKind,formA,formB,orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
     [n] if (!n) { [] return 0; }
     [] var i = 1;
     [] var edgesLeft = 0;
@@ -385,8 +385,9 @@ unverified proc propagateEntry(n,at) uses [orderCount,chargeSteps,steps,error,or
         }
         [i] i = i+1;
     }
-    // A simple path uses each edge at most once. Alternate the sweep
-    // direction so a chain in either source order can settle quickly.
+    // At most one pass per live edge, even when inverse arithmetic links
+    // several orders. Unfinished propagation retains wider bounds. Only a
+    // proved empty interval permits the caller to discard this path.
     [] var changed = 1;
     [] var backwards = 1;
     [edgesLeft,changed] while (edgesLeft && changed) {
@@ -405,6 +406,26 @@ unverified proc propagateEntry(n,at) uses [orderCount,chargeSteps,steps,error,or
                     [reverse,orderDir,edgeId] var side = reverse ? -orderDir[edgeId] : orderDir[edgeId];
                     [applyOrder,lo,x,hi,y,side] var tightened = applyOrder(lo[x,1],hi[x,1],lo[y],hi[y],side);
                     [tightened] if (tightened) { [] changed = 1; }
+                    // Invert only recorded, already checked operations. Both operands
+                    // refer to live original rows. Neither inversion creates a term.
+                    [formRow,x] var root = formRow[x];
+                    [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
+                        [chargeSteps,steps] var inverseCharged = chargeSteps(steps,4);
+                        [inverseCharged] if (!inverseCharged) { [error] error("proof-budget"); }
+                        [identity,formA,root] var left = identity[formA[root]];
+                        [identity,formB,root] var right = identity[formB[root]];
+                        [formKind,root] var diff = formKind[root]=="-";
+                        [applyOrder,inverseEnd,lo,hi,x,left,right,diff] var firstMove = applyOrder(lo[left,1],hi[left,1],
+                            inverseEnd(lo[x],hi[x],lo[right],hi[right],diff,0),
+                            inverseEnd(lo[x],hi[x],lo[right],hi[right],diff,1),0);
+                        [applyOrder,inverseEnd,lo,hi,x,left,right,diff] var secondMove = applyOrder(lo[right,1],hi[right,1],
+                            inverseEnd(lo[x],hi[x],lo[left],hi[left],-diff,0),
+                            inverseEnd(lo[x],hi[x],lo[left],hi[left],-diff,1),0);
+                        [projectionState,lo,hi,x,left,right,firstMove,secondMove] var status =
+                            projectionState(lo[x],hi[x],lo[left],hi[left],lo[right],hi[right],firstMove,secondMove);
+                        [status] if (status<0) { [] return 1; }
+                        [status] if (status) { [] changed = 1; }
+                    }
                     [reverse] reverse = reverse+1;
                 }
             }

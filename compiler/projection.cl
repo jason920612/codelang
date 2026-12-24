@@ -63,6 +63,45 @@ proc trialAxis implements TrialAxis {
     [width] return width == 0 ? 1 : width;
 }
 
+// Empty intersections prove that this particular order path cannot
+// occur. Missing or unchanged evidence must never discard a path.
+intent ProjectionState<i64>(totalLo: -9223372036854775808..9223372036854775807,
+    totalHi: -9223372036854775808..9223372036854775807,
+    leftLo: -9223372036854775808..9223372036854775807,
+    leftHi: -9223372036854775808..9223372036854775807,
+    rightLo: -9223372036854775808..9223372036854775807,
+    rightHi: -9223372036854775808..9223372036854775807,
+    firstMove: 0..1, secondMove: 0..1) -> -1..1 {
+    uses [];
+    ensures result == (totalLo > totalHi || leftLo > leftHi || rightLo > rightHi ?
+        -1 : firstMove == 1 || secondMove == 1 ? 1 : 0);
+}
+proc projectionState implements ProjectionState {
+    [totalLo,totalHi] if (totalHi < totalLo) { [] return -1; }
+    [leftLo,leftHi,rightLo,rightHi] if (leftHi < leftLo || rightHi < rightLo) { [] return -1; }
+    [firstMove,secondMove] return firstMove == 1 ? 1 : secondMove;
+}
+
+// Only the lower trial may change. The solved affine coordinates
+// have identical bases, so they are never eligible for adjustment.
+intent AlignTrial<i64>(baseCell[1]: -9223372036854775808..9223372036854775807,
+    ceiling: -9223372036854775808..9223372036854775807,
+    candidate: -9223372036854775808..9223372036854775807, prior: 0..1) -> 0..1 {
+    uses [];
+    requires baseCell[0] < ceiling;
+    updates baseCell[0] = candidate < baseCell[0] ? baseCell[0] :
+        candidate > ceiling ? ceiling : candidate;
+    ensures result == (candidate > baseCell[0] ? 1 : prior);
+}
+proc alignTrial implements AlignTrial {
+    [candidate,baseCell] if (candidate <= baseCell[0]) {
+        [baseCell] baseCell[0] = baseCell[0];
+        [prior] return prior;
+    }
+    [baseCell,candidate,ceiling] baseCell[0] = candidate < ceiling ? candidate : ceiling;
+    [] return 1;
+}
+
 // Two candidate indices with nonzero relative slope can coincide
 // at only one integer offset. Up to 16 coordinates have 120 pairs.
 // -1 means there is no forbidden position in the 121-slot window.
