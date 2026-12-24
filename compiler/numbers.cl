@@ -125,3 +125,67 @@ proc decimalStep implements DecimalStep {
     }
     [x,d] return x * 10 - d;
 }
+
+// A row has at most 16 spans and one constant of magnitude 2^54.
+// Substitute fixed coordinates before elimination. Even the largest
+// residual fits 17 * 2^54. Its products need not fit. Reserve MIN as
+// "no candidate" throughout, including an exact MIN intermediate.
+intent WitnessProduct<i64>(a: -306244774661193728..306244774661193728,
+                           b: -306244774661193728..306244774661193728) -> -9223372036854775808..9223372036854775807 {
+    uses [ProductFits];
+    ensures result == ((a == 0 ? 1 :
+        a > 0 ? (b > 0 ? (a <= 9223372036854775807 / b ? 1 : 0) : (b >= -9223372036854775808 / a ? 1 : 0)) :
+                (b > 0 ? (a >= -9223372036854775808 / b ? 1 : 0) : (b >= 9223372036854775807 / a ? 1 : 0)))
+        == 1 ? a*b : -9223372036854775808);
+}
+fn witnessProduct implements WitnessProduct {
+    return [a,b,productFits] = productFits(a,b) == 1 ? a*b : -9223372036854775808;
+}
+
+intent WitnessDifference<i64>(a: -9223372036854775808..9223372036854775807,
+                              b: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [SubtractionFits];
+    ensures result == (a == -9223372036854775808 || b == -9223372036854775808 ||
+        (b > 0 ? (a >= -9223372036854775808 + b ? 1 : 0) :
+         b < 0 ? (a <= 9223372036854775807 + b ? 1 : 0) : 1) == 0 ? -9223372036854775808 : a-b);
+}
+fn witnessDifference implements WitnessDifference {
+    return [a,b,subtractionFits] = a == -9223372036854775808 || b == -9223372036854775808 ||
+        subtractionFits(a,b) == 0 ? -9223372036854775808 : a-b;
+}
+
+// An offset starts at the original coordinate's lower bound. A
+// negative answer can never be a permitted offset. Exclude MIN before
+// taking either a remainder or a quotient, even for divisor -1.
+intent WitnessOffset<i64>(numerator: -9223372036854775808..9223372036854775807,
+                          divisor: -9223372036854775808..9223372036854775807) -> -1..18014398509481984 {
+    uses [];
+    ensures result == (numerator == -9223372036854775808 || divisor == -9223372036854775808 ||
+        divisor == 0 || numerator % divisor != 0 ||
+        numerator / divisor < 0 || numerator / divisor > 18014398509481984 ? -1 : numerator / divisor);
+}
+proc witnessOffset implements WitnessOffset {
+    [numerator,divisor] if (numerator == -9223372036854775808 || divisor == -9223372036854775808 ||
+        divisor == 0 || numerator % divisor != 0) { [] return -1; }
+    [numerator,divisor] var candidate = numerator / divisor;
+    [candidate] if (candidate < 0 || candidate > 18014398509481984) { [] return -1; }
+    [candidate] return candidate;
+}
+
+// Commit only a checked offset to the candidate box, never to a
+// symbolic argument range.
+intent PinCoordinate<i64>(lowerCell[1]: 0..18014398509481984, upperCell[1]: 0..18014398509481984,
+                          offset[1]: 0..18014398509481984, chosen: 0..18014398509481984) -> 0..0 {
+    uses [];
+    requires lowerCell[0] <= chosen && chosen <= upperCell[0];
+    updates lowerCell[0] = chosen;
+    updates upperCell[0] = chosen;
+    updates offset[0] = chosen;
+    ensures result == 0;
+}
+proc pinCoordinate implements PinCoordinate {
+    [lowerCell,chosen] lowerCell[0] = chosen;
+    [upperCell,chosen] upperCell[0] = chosen;
+    [offset,chosen] offset[0] = chosen;
+    [] return 0;
+}

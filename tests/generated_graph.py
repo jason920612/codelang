@@ -8,7 +8,7 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index,
+from audit_native import (BUILTINS, check_contract_import, check_dispatch_tables, check_edge_index, check_entry_witness,
                           check_frame_access, check_term_evidence, check_trace_storage, graph_statements, refs)
 import translation
 
@@ -1409,6 +1409,9 @@ def check_symbol_writes(procedures, specs, buffers):
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if "witness" in writes:
+            require(caller in ("checkPath", "verifyOne") and callee is None and stmt[2] == ["at", "witness", 0],
+                    f"{caller}: unexpected witness writer")
         # check_edge_index checks the complete bodies of both writers.
         if writes & edge_tables.keys():
             require(caller in ("has", "edges"), f"{caller}: unexpected dependency index writer")
@@ -1488,6 +1491,7 @@ def check(source, graph, effects):
     check_trace_storage(graph["procedures"])
     check_term_evidence(graph["procedures"])
     check_edge_index(graph["procedures"])
+    check_entry_witness(graph["procedures"])
     check_order_borrows(graph["procedures"], specs, buffers)
     check_order_projection(graph["procedures"], specs, buffers)
     globals_ = [*specs, *buffers, *BUILTINS, *(p["proc"] for p in graph["procedures"])]
@@ -1566,6 +1570,21 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_edge_index(changed), name + ": incorrect dependency list")
+        pre = ["at", "pre", "s"]
+        evaluated = ["call", "evaluateGuard", pre]
+        accepted = ["at", "evalValue", pre]
+        for name, needle, replacement in [
+            ("pinEquations", ["call", "witnessProduct", "by", "u"], ["call", "witnessProduct", "bx", "u"]),
+            ("pinEquations", ["slice", "axisOffset", "y", 1], ["slice", "axisOffset", "x", 1]),
+            ("sampleCell", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
+            ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
+            ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
+            ("entryWitness", ["call", "separateIndices", "n"], ["call", "separateIndices", 0]),
+            ("checkPath", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
+            ("verifyOne", ["!=", ["at", "witness", 0], 1], ["==", ["at", "witness", 0], 1]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_entry_witness(changed), name + ": unconfirmed entry witness")
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),

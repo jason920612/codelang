@@ -156,6 +156,8 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
 TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceCall", "traceEmit")
 TERM_PROCEDURES = ("interval", "copyVal", "sameValue", "sameTermOperand", "arithmeticTerm", "unpackDigit")
 EDGE_PROCEDURES = ("edges", "has", "requireEdge", "exact")
+ENTRY_PROCEDURES = ("pinEquations", "entryWitness", "evaluateGuard", "verifyOne",
+                    "sampleCell", "confirmEntry", "checkPath")
 
 
 def graph_statements(body):
@@ -844,6 +846,158 @@ def check_edge_index(procedures):
             ["set", "list", ["+", "list", 1]]]], ["return", 0]], "exact: incomplete dependency check")
 
 
+def check_entry_witness(procedures):
+    """A proposed offset cannot itself establish the truth of a precondition."""
+    from prove_runtime import require
+    raw = {p["proc"]: p["body"] for p in procedures if p["proc"] in ENTRY_PROCEDURES}
+    require(raw.keys() == set(ENTRY_PROCEDURES), "missing entry procedure")
+    bodies = {name: operations(body) for name, body in raw.items()}
+
+    def returns(name):
+        return [s[2] for s in graph_statements(raw[name]) if s[1] == "return"]
+
+    def reject(condition):
+        return ["if", condition, [["return", 0]], []]
+
+    def outside(value, low, high):
+        return reject(["||", ["<", value, low], [">", value, high]])
+
+    def arg(index):
+        return at("env", call("argumentSlot", 64, index))
+
+    # Each product and difference must propagate the unavailable sentinel.
+    # Both bounds checks precede the first update in the two-axis case.
+    def minor(a, b, c, d):
+        return call("witnessDifference", call("witnessProduct", a, b), call("witnessProduct", c, d))
+
+    def offset(axis, variable, numerator):
+        return [["var", variable, call("witnessOffset", numerator, "divisor")],
+                outside(variable, at("axisMin", axis), at("axisMax", axis))]
+
+    def pin(axis, variable):
+        return ["do", call("pinCoordinate", cell("axisMin", axis), cell("axisMax", axis),
+                           cell("axisOffset", axis), variable)]
+
+    require(bodies["pinEquations"][-10:] == [
+        reject(["<", "x", 0]), ["var", "divisor", "ax"], ["var", "xNumerator", ["-", "u"]],
+        ["var", "yNumerator", 0],
+        ["if", ["!", "k"], [
+            reject(["<", "y", 0]),
+            ["set", "divisor", minor("ax", "by", "ay", "bx")],
+            ["set", "xNumerator", minor("ay", "v", "by", "u")],
+            ["set", "yNumerator", minor("bx", "u", "ax", "v")]], []],
+        *offset("x", "first", "xNumerator"),
+        ["if", [">=", "y", 0], [*offset("y", "second", "yNumerator"), pin("y", "second")], []],
+        pin("x", "first"), ["return", 1]], "pinEquations: incorrect determinant or candidate write")
+
+    # Re-evaluate the original expression in a separate concrete frame.
+    # Array reads must agree at a shared address, including symbolic aliases.
+    index = ["*", "e", 8]
+    first = at("evalValue", at("child", index))
+    step = ["set", "j", ["+", "j", 1]]
+    value = at("evalValue", "e")
+    require(bodies["sampleCell"] == [
+        ["var", "d", at("target", "e")], ["var", "index", first],
+        reject(["||", ["<", "index", 0], [">=", "index", at("extent", "d")]]),
+        ["var", "address", call("viewAddress", arg(at("slot", "e")), at("extent", "d"), "index")],
+        reject(["||", ["<", "address", 0], [">=", "address", 1024]]),
+        ["var", "earlier", call("claimCell", "chosenCell", "address", "e")],
+        ["if", ["!=", "earlier", "e"], [["set", value, at("evalValue", "earlier")], ["return", 1]], []],
+        ["var", "j", 0],
+        ["while", ["&&", ["<", "j", at("axes")], ["!=", at("axisSource", "j"), "e"]], [step]],
+        ["var", "value", ["?:", ["<", "j", at("axes")], at("axisSample", "j"), at("varLo", "d")]],
+        outside("value", at("varLo", "d"), at("varHi", "d")), ["set", value, "value"], ["return", 1]],
+        "sampleCell: invalid entry array read")
+
+    def kind(op):
+        return ["==", "k", ["text", op]]
+
+    def either(*conditions):
+        result = conditions[0]
+        for condition in conditions[1:]:
+            result = ["||", result, condition]
+        return result
+
+    def fail(code):
+        return [["do", call("error", ["text", code])]]
+
+    checks = [["&&", kind(op), ["!", call(name, "x", "y")]]
+              for op, name in (("+", "additionFits"), ("-", "subtractionFits"), ("*", "productFits"))]
+    division = call("divisionSafety", "x", "x", "y", "y", 0, at("activeWidth"))
+    checks.append(["&&", either(kind("/"), kind("%")), ["<", division, 0]])
+    require(bodies["evaluateGuard"] == [
+        ["set", at("steps"), ["+", at("steps"), 1]],
+        ["if", [">", at("steps"), 1000000], fail("proof-budget"), []],
+        ["var", "k", at("op", "e")], ["if", either(kind("call"), kind("text")), fail("contract"), []],
+        ["var", "resumeAt", 0], ["var", "more", 1],
+        ["while", "more", [
+            ["var", "firstTrue", ["&&", "resumeAt", ["!=", first, 0]]],
+            ["var", "stop", either(["&&", kind("&&"), ["!", "firstTrue"]], ["&&", kind("||"), "firstTrue"])],
+            ["var", "pos", call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), "firstTrue", "stop")],
+            ["if", ["<", "pos", 0], [["set", "more", 0]], [
+                reject(["!", call("evaluateGuard", at("child", ["+", index, "pos"]))]),
+                ["set", "resumeAt", ["+", "pos", 1]]]]]],
+        ["if", kind("at"), [["return", call("sampleCell", "e")]], []],
+        reject(["&&", kind("neg"), ["!", call("subtractionFits", 0, first)]]),
+        ["if", either(*(kind(op) for op in "+-*/%")), [
+            ["var", "x", first], ["var", "y", at("evalValue", at("child", ["+", index, 1]))],
+            reject(either(*checks))], []],
+        ["var", "value", call("applyValue", "e", 64)],
+        reject(["&&", ["!", at("activeWidth")], either(["<", "value", -2147483648], [">", "value", 2147483647])]),
+        ["set", value, "value"], ["return", 1]], "evaluateGuard: incorrect concrete evaluation")
+
+    pre = at("pre", "s")
+    sample = at("axisSample", "j")
+    require(bodies["confirmEntry"] == [
+        ["var", "j", 0], ["var", "base", 0],
+        ["while", ["<", "j", at("inputs", "s")], [
+            ["var", "width", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])],
+            ["if", "width", [
+                ["set", arg("j"), "base"], ["set", "base", call("reserveCells", "base", "width")],
+                reject(["<", "base", 0])], [["set", arg("j"), at("low", "j")]]], step]],
+        ["while", "base", [["set", "base", ["-", "base", 1]], ["set", at("chosenCell", "base"), 0]]],
+        ["set", "j", 0],
+        ["while", ["<", "j", "n"], [
+            ["set", sample, ["+", ["?:", "useUpper", at("axisCeil", "j"), at("axisBase", "j")], at("axisOffset", "j")]],
+            ["var", "param", ["-", -1, at("axisSource", "j")]],
+            ["if", [">=", "param", 0], [
+                outside(sample, at("low", "param"), at("high", "param")), ["set", arg("param"), sample]], []], step]],
+        ["return", ["&&", call("evaluateGuard", pre), at("evalValue", pre)]]],
+        "confirmEntry: missing concrete precondition")
+
+    # Treat all candidate generation as untrusted. Only confirmation may
+    # return success. Keep the original symbolic state for the body.
+    confirmed = either(call("confirmEntry", "n", "s", 0), ["&&", "hasWideAxis", call("confirmEntry", "n", "s", 1)])
+    require(bodies["entryWitness"][-3:] == [
+        ["if", confirmed, [["return", 1]], []],
+        reject(either(["<", at("readCount"), 2], ["!", call("separateIndices", "n")])), ["return", confirmed]]
+        and returns("entryWitness") == [0, 0, 1, 0, confirmed], "entryWitness: unconfirmed candidate")
+
+    witness = at("witness")
+    pending = ["!=", witness, 1]
+    path = bodies["checkPath"]
+    require(path[19:21] == [
+        ["if", pre, [
+            ["set", at("collecting"), 1], ["var", "accepts", at("lo", call("symbolic", pre, 0))],
+            ["set", at("collecting"), 0], reject(["!", "accepts"]),
+            ["do", call("propagateEntry", at("axes"), at("intentLine", "s"))]], []],
+        ["if", pending, [
+            ["var", "scratchStart", at("top")],
+            ["set", witness, ["?:", either(["!", pre], call("entryWitness", at("axes"), "s")), 1, -1]],
+            ["set", at("top"), "scratchStart"]], []]], "checkPath: incorrect witness status")
+    verify = bodies["verifyOne"]
+    reason = ["?:", witness, ["text", "domain-unproved"], ["text", "empty-domain"]]
+    require(verify[:2] == [["set", at("activeWidth"), at("wide", "s")], ["set", witness, 0]]
+            and verify[-3:] == [["do", call("checkBox", "f")],
+                                ["if", pending, [["do", call("issue", at("intentLine", "s"), reason,
+                                                            at("intentName", "s"))]], []],
+                                ["return", 0]]
+            and returns("verifyOne") == [0], "verifyOne: missing witness requirement")
+    for name in ("checkPath", "verifyOne"):
+        writes = [s[2] for s in graph_statements(raw[name]) if s[1] == "set" and s[2] == witness]
+        require(writes == [witness], name + ": extra witness write")
+
+
 def audit_compiler(clc):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
@@ -857,10 +1011,11 @@ def audit_compiler(clc):
         check_trace_storage(procedures)
         check_term_evidence(procedures)
         check_edge_index(procedures)
+        check_entry_witness(procedures)
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, concrete frame accesses, contract imports, local graph storage, "
-          "arithmetic terms and dependency lists.")
+          "arithmetic terms, dependency lists and entry witnesses.")
 
 
 def tree(node):

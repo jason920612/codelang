@@ -119,6 +119,57 @@ fn caller implements Caller { return [root,x] = root(x); }
         src.write_text(template.replace("x: 0..1000000", "x: 0..10, y: 0..10").replace(
             "uses [];", "uses []; requires " + condition + ";"))
         invoke(clc, "check", src, "--strict")
+
+    def entry_pair(guard, solution=None, bounds="x: 0..100000, y: 0..100000"):
+        src.write_text(f"""intent Pair({bounds}) -> -100000..100000 {{
+    uses []; requires {guard}; ensures result == x-y;
+}}
+fn pair implements Pair {{ return [x,y] = x-y; }}
+""")
+        if solution is None:
+            invoke(clc, "check", src, "--strict", error="domain-unproved Pair")
+            return
+        x, y = solution
+        invoke(clc, "check", src, "--strict")
+        assert int(invoke(clc, "run", src, "pair", str(x), str(y), "--strict")) == x-y
+
+    pair = "2*x + 3*y == 13 && 5*x + 7*y == 31"
+    entry_pair(pair, (2, 3))
+    entry_pair("-3*x + 2*y == 29 && 4*x + 5*y == 15", (-5, 7), "x: -100..-1, y: 4..99")
+    # A redundant parallel equation leaves the solution intact.
+    entry_pair("4*x + 6*y == 26 && " + pair, (2, 3))
+    entry_pair("2*x + 3*y == 13 && 4*x + 6*y == 28")
+    # Each system has just one fractional coordinate. Never round it.
+    entry_pair("3*x + 2*y == 13 && 5*x + 4*y == 24")
+    entry_pair("2*x + 3*y == 13 && 4*x + 5*y == 24")
+    entry_pair(pair + " && x%2 == 1")
+    # Coordinates are offsets, including when the two domains have
+    # different widths and one more coordinate has already been fixed.
+    src.write_text("""intent Shift(x:-8..100, y:-11..1000, z:0..10) -> -8..100 {
+        uses []; requires z==7 && 2*x+3*y+z==12 && 5*x+7*y-z==4;
+        ensures result==x;
+    }
+    fn shifted implements Shift { return [x]=x; }
+    intent Cells(w[2]:0..100000) -> 0..100000 {
+        uses []; requires 2*w[0]+3*w[1]==13 && 5*w[0]+7*w[1]==31;
+        ensures result==w[1];
+    }
+    fn cells implements Cells { return [w]=w[1]; }
+    """)
+    invoke(clc, "check", src, "--strict")
+    assert int(invoke(clc, "run", src, "shifted", "-2", "3", "7", "--strict")) == -2
+    # Neither product fits i64, even though their difference is -2.
+    # The ordinary coordinate walk can still find (1, 0).
+    src.write_text("""intent WidePair<i64>(x:0..1000, y:0..1000) -> 0..0 {
+        uses [];
+        requires 4294967296*x+4294967297*y==4294967296 &&
+                 4294967298*x+4294967299*y==4294967298;
+        ensures result==0;
+    }
+    fn wideEq implements WidePair { return []=0; }""")
+    invoke(clc, "check", src, "--strict")
+    assert int(invoke(clc, "run", src, "wideEq", "1", "0", "--strict")) == 0
+
     src.write_text(template.replace("ensures result == x", "allows result >= x"))
     assert b"RELATION identity" in invoke(clc, "check", src)
     assert json.loads(invoke(clc, "diagnose", src))["relations"] == ["identity"]

@@ -770,6 +770,49 @@ if(v0<(-9223372036854775807LL - 1LL)||v0>0LL) cl_stop("argument-range");
 if(v1<0LL||v1>9LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_decimalStep(v0,v1,v2);}
+static long long f_witnessProduct(long long v0, long long v1) {
+    long long v2 = ((f_productFits(v0, v1) == (1LL)) ? (v0 * v1) : ((-9223372036854775807LL - 1LL)));
+    return v2;
+}
+static V z_witnessProduct(V v0,V v1){
+if(v0<-306244774661193728LL||v0>306244774661193728LL) cl_stop("argument-range");
+if(v1<-306244774661193728LL||v1>306244774661193728LL) cl_stop("argument-range");
+return f_witnessProduct(v0,v1);}
+static long long f_witnessDifference(long long v0, long long v1) {
+    long long v2 = ((((v0 == ((-9223372036854775807LL - 1LL))) || (v1 == ((-9223372036854775807LL - 1LL)))) || (f_subtractionFits(v0, v1) == (0LL))) ? ((-9223372036854775807LL - 1LL)) : (v0 - v1));
+    return v2;
+}
+static V z_witnessDifference(V v0,V v1){
+if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
+if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
+return f_witnessDifference(v0,v1);}
+static long long f_witnessOffset(long long v0, long long v1) {
+if(((((v0 == ((-9223372036854775807LL - 1LL))) || (v1 == ((-9223372036854775807LL - 1LL)))) || (v1 == (0LL))) || ((v0 % v1) != (0LL)))){
+return (-1LL);
+}
+long long v2=(v0 / v1);
+if(((v2 < (0LL)) || (v2 > (18014398509481984LL)))){
+return (-1LL);
+}
+return v2;
+}
+static V z_witnessOffset(V v0,V v1){
+if(v0<(-9223372036854775807LL - 1LL)||v0>9223372036854775807LL) cl_stop("argument-range");
+if(v1<(-9223372036854775807LL - 1LL)||v1>9223372036854775807LL) cl_stop("argument-range");
+return f_witnessOffset(v0,v1);}
+static long long f_pinCoordinate(long long v0[1], long long v1[1], long long v2[1], long long v3) {
+v0[(0LL)]=v3;
+v1[(0LL)]=v3;
+v2[(0LL)]=v3;
+return (0LL);
+}
+static V z_pinCoordinate(V v0[1],V v1[1],V v2[1],V v3){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>18014398509481984LL) cl_stop("argument-range");
+if(v3<0LL||v3>18014398509481984LL) cl_stop("argument-range");
+if(!(((v0[(0LL)] <= v3) && (v3 <= v1[(0LL)])))) cl_stop("precondition");
+return f_pinCoordinate(v0,v1,v2,v3);}
 static long long f_comparisonCode(long long v0, long long v1) {
 if((v1 == (0LL))){
 return ((v0 == (62LL)) ? (4LL) : (1LL));
@@ -2657,7 +2700,7 @@ static V z_sampleCell(V v_e);
 static V z_evaluateGuard(V v_e);
 static V z_confirmEntry(V v_n,V v_s,V v_useUpper);
 static V z_entryValue(V v_i,V v_n);
-static V z_pinCoordinate(V v_a,V v_b,V v_k,V v_n);
+static V z_pinEquations(V v_a,V v_b,V v_k,V v_n);
 static V z_separateIndices(V v_n);
 static V z_entryWitness(V v_n,V v_s);
 static V z_readRange(V v_i);
@@ -6620,51 +6663,84 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave(v_value);
 }
 }
-static V z_pinCoordinate(V v_a,V v_b,V v_k,V v_n){V t[4];cl_enter();
+static V z_pinEquations(V v_a,V v_b,V v_k,V v_n){V t[4];cl_enter();
 {
 t[0]=CL_INDEX(b_steps,(0LL));
 b_steps[t[0]]=(t[1]=(t[1]=AT(b_steps,(0LL)),t[2]=v_n,cl_add(t[1],t[2])),t[2]=(1LL),cl_add(t[1],t[2]));
 if((t[0]=AT(b_steps,(0LL)),t[1]=(1000000LL),t[0]>t[1])){
 (t[0]=cl_s("proof-budget"),z_error(t[0]));
 }
-V v_value=(t[0]=AT(b_origin,v_a),t[1]=(t[1]=v_k,t[2]=AT(b_origin,v_b),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
-V v_freeAxis=(-1LL);
-V v_coeff=(0LL);
+V v_u=(t[0]=AT(b_origin,v_a),t[1]=(t[1]=v_k,t[2]=AT(b_origin,v_b),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
+V v_v=AT(b_origin,v_b);
+V v_x=(-1LL);
+V v_y=(-1LL);
+V v_ax=(0LL);
+V v_ay=(0LL);
+V v_bx=(0LL);
+V v_by=(0LL);
 V v_j=(0LL);
 while((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
-V v_span=(t[0]=AT(b_delta,(t[0]=(t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),t[1]=(t[1]=v_k,t[2]=AT(b_delta,(t[2]=(t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
-if(v_span){
+V v_left=(t[0]=AT(b_delta,(t[0]=(t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),t[1]=(t[1]=v_k,t[2]=AT(b_delta,(t[2]=(t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
+V v_right=(v_k?(0LL):AT(b_delta,(t[0]=(t[0]=v_b,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))));
+if((v_left||v_right)){
 V v_width=AT(b_delta,(t[0]=(t[0]=AT(b_axisRow,v_j),t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-if(((!v_width)||(t[0]=v_span,t[1]=v_width,cl_mod(t[0],t[1])))){
+if((((t[0]=v_width,t[1]=(0LL),t[0]<=t[1])||(t[0]=v_left,t[1]=v_width,cl_mod(t[0],t[1])))||(t[0]=v_right,t[1]=v_width,cl_mod(t[0],t[1])))){
 return cl_leave((0LL));
 }
+v_left=(t[0]=v_left,t[1]=v_width,cl_div(t[0],t[1]));
+v_right=(t[0]=v_right,t[1]=v_width,cl_div(t[0],t[1]));
 if((t[0]=AT(b_axisMin,v_j),t[1]=AT(b_axisMax,v_j),t[0]==t[1])){
-v_value=(t[0]=v_value,t[1]=(t[1]=(t[1]=v_span,t[2]=v_width,cl_div(t[1],t[2])),t[2]=AT(b_axisMin,v_j),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
+v_u=(t[0]=v_u,t[1]=(t[1]=v_left,t[2]=AT(b_axisMin,v_j),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
+v_v=(t[0]=v_v,t[1]=(t[1]=v_right,t[2]=AT(b_axisMin,v_j),cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
 }
 else {
-if((t[0]=v_freeAxis,t[1]=(0LL),t[0]>=t[1])){
+if((t[0]=v_x,t[1]=(0LL),t[0]<t[1])){
+v_x=v_j;
+v_ax=v_left;
+v_bx=v_right;
+}
+else {
+if(v_k){
+return cl_leave((-1LL));
+}
+if((t[0]=v_y,t[1]=(0LL),t[0]>=t[1])){
 return cl_leave((0LL));
 }
-v_freeAxis=v_j;
-v_coeff=(t[0]=v_span,t[1]=v_width,cl_div(t[0],t[1]));
+v_y=v_j;
+v_ay=v_left;
+v_by=v_right;
+}
 }
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-if(((!v_coeff)||(t[0]=v_value,t[1]=v_coeff,cl_mod(t[0],t[1])))){
+if((t[0]=v_x,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((0LL));
 }
-V v_chosen=(t[0]=cl_sub(0,v_value),t[1]=v_coeff,cl_div(t[0],t[1]));
-if(((t[0]=v_chosen,t[1]=AT(b_axisMin,v_freeAxis),t[0]<t[1])||(t[0]=v_chosen,t[1]=AT(b_axisMax,v_freeAxis),t[0]>t[1]))){
+V v_divisor=v_ax;
+V v_xNumerator=cl_sub(0,v_u);
+V v_yNumerator=(0LL);
+if((!v_k)){
+if((t[0]=v_y,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((0LL));
 }
-t[0]=CL_INDEX(b_axisMin,v_freeAxis);
-b_axisMin[t[0]]=v_chosen;
-t[0]=CL_INDEX(b_axisMax,v_freeAxis);
-b_axisMax[t[0]]=v_chosen;
-t[0]=CL_INDEX(b_axisOffset,v_freeAxis);
-b_axisOffset[t[0]]=v_chosen;
+v_divisor=(t[0]=(t[0]=v_ax,t[1]=v_by,z_witnessProduct(t[0],t[1])),t[1]=(t[1]=v_ay,t[2]=v_bx,z_witnessProduct(t[1],t[2])),z_witnessDifference(t[0],t[1]));
+v_xNumerator=(t[0]=(t[0]=v_ay,t[1]=v_v,z_witnessProduct(t[0],t[1])),t[1]=(t[1]=v_by,t[2]=v_u,z_witnessProduct(t[1],t[2])),z_witnessDifference(t[0],t[1]));
+v_yNumerator=(t[0]=(t[0]=v_bx,t[1]=v_u,z_witnessProduct(t[0],t[1])),t[1]=(t[1]=v_ax,t[2]=v_v,z_witnessProduct(t[1],t[2])),z_witnessDifference(t[0],t[1]));
+}
+V v_first=(t[0]=v_xNumerator,t[1]=v_divisor,z_witnessOffset(t[0],t[1]));
+if(((t[0]=v_first,t[1]=AT(b_axisMin,v_x),t[0]<t[1])||(t[0]=v_first,t[1]=AT(b_axisMax,v_x),t[0]>t[1]))){
 return cl_leave((0LL));
+}
+if((t[0]=v_y,t[1]=(0LL),t[0]>=t[1])){
+V v_second=(t[0]=v_yNumerator,t[1]=v_divisor,z_witnessOffset(t[0],t[1]));
+if(((t[0]=v_second,t[1]=AT(b_axisMin,v_y),t[0]<t[1])||(t[0]=v_second,t[1]=AT(b_axisMax,v_y),t[0]>t[1]))){
+return cl_leave((0LL));
+}
+(t[0]=cl_index(v_y,sizeof(b_axisMin)/sizeof(b_axisMin[0])-1+1),t[1]=cl_index(v_y,sizeof(b_axisMax)/sizeof(b_axisMax[0])-1+1),t[2]=cl_index(v_y,sizeof(b_axisOffset)/sizeof(b_axisOffset[0])-1+1),t[3]=v_second,z_pinCoordinate(b_axisMin+t[0],b_axisMax+t[1],b_axisOffset+t[2],t[3]));
+}
+(t[0]=cl_index(v_x,sizeof(b_axisMin)/sizeof(b_axisMin[0])-1+1),t[1]=cl_index(v_x,sizeof(b_axisMax)/sizeof(b_axisMax[0])-1+1),t[2]=cl_index(v_x,sizeof(b_axisOffset)/sizeof(b_axisOffset[0])-1+1),t[3]=v_first,z_pinCoordinate(b_axisMin+t[0],b_axisMax+t[1],b_axisOffset+t[2],t[3]));
+return cl_leave((1LL));
 }
 }
 static V z_separateIndices(V v_n){V t[5];cl_enter();
@@ -6790,8 +6866,11 @@ if(((t[0]=AT(b_choiceKind,v_a),z_affineFact(t[0]))&&(!AT(b_direction,v_a)))){
 V v_b=(t[0]=v_a,t[1]=(1LL),cl_add(t[0],t[1]));
 while((t[0]=v_b,t[1]=AT(b_facts,(0LL)),t[0]<=t[1])){
 if(((t[0]=AT(b_choiceKind,v_b),z_affineFact(t[0]))&&(!AT(b_direction,v_b)))){
-(t[0]=v_a,t[1]=v_b,t[2]=(1LL),t[3]=v_n,z_pinCoordinate(t[0],t[1],t[2],t[3]));
-(t[0]=v_a,t[1]=v_b,t[2]=(-1LL),t[3]=v_n,z_pinCoordinate(t[0],t[1],t[2],t[3]));
+V v_plus=(t[0]=v_a,t[1]=v_b,t[2]=(1LL),t[3]=v_n,z_pinEquations(t[0],t[1],t[2],t[3]));
+V v_minus=(t[0]=v_a,t[1]=v_b,t[2]=(-1LL),t[3]=v_n,z_pinEquations(t[0],t[1],t[2],t[3]));
+if(((t[0]=v_plus,t[1]=(0LL),t[0]<t[1])&&(t[0]=v_minus,t[1]=(0LL),t[0]<t[1]))){
+(t[0]=v_a,t[1]=v_b,t[2]=(0LL),t[3]=v_n,z_pinEquations(t[0],t[1],t[2],t[3]));
+}
 }
 v_b=(t[0]=v_b,t[1]=(1LL),cl_add(t[0],t[1]));
 }

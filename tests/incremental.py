@@ -475,6 +475,37 @@ fn relay implements Relay { return [pick,x,y,z] = pick(x,y,z,0); }"""
     assert out.strip() == b"8" and "proof_hits=2" in log and "cache=unchanged" in log, log
 
 
+def verify_entry_witness(work):
+    src, cache = work / "pair.cl", work / "pair.clcache"
+    cold = [CLC, "emit-c", src, "pair", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    # The equations force (2, 4). The remaining guard still needs checking,
+    # and a witness with z = 0 cannot restrict z or exclude a different arm.
+    guard = "2*x + 3*y == 16 && 4*x + 5*y == 28 && x*y == 8"
+    program = f"""intent Pair(x: 0..10, y: 0..10, z: 0..10) -> 0..0 {{
+    uses []; requires {guard}; ensures result == 0;
+}}
+proc pair implements Pair {{
+    [x,y] assert x*y > 0;
+    [] return 0;
+}}"""
+    src.write_text(program)
+    expected = execute(*cold)[0]
+    assert execute(*warm)[0] == expected
+    stable = cache.read_bytes()
+    for invalid, reason in [
+            (program.replace("x*y == 8", "x*y == 7"), "domain-unproved Pair"),
+            (program.replace("[x,y] assert x*y > 0", "[z] assert z == 0"), "assertion"),
+            (program.replace(guard, f"({guard}) || (x == 0 && y == 0)"), "assertion")]:
+        src.write_text(invalid)
+        for command in (warm, cold):
+            out, log = execute(*command, ok=False)
+            assert not out and reason in log and cache.read_bytes() == stable, log
+    src.write_text(program)
+    out, log = execute(*warm)
+    assert out == expected and "proof_hits=1 emitted=0 code_hits=1 cache=unchanged" in log, log
+
+
 def verify_i64(work):
     src, graph, cache = work / "numbers.cl", work / "numbers.json", work / "numbers.clcache"
     # The final value fits i32. The intermediate value at the upper bound does not.
@@ -1173,7 +1204,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
         assert stable == {p: p.read_bytes() for p in work.iterdir()}
 
 
-for check in (verify_cache, verify_module_reuse, verify_choice_reuse, verify_i64, verify_native,
+for check in (verify_cache, verify_module_reuse, verify_choice_reuse, verify_entry_witness, verify_i64, verify_native,
               verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_capacity, verify_large_output):

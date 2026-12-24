@@ -121,38 +121,72 @@ unverified proc entryValue(i,n) uses [origin,axisRow,delta,axisOffset] {
     }
     [value] return value;
 }
-// Adding or subtracting two exact premises may eliminate every free
-// coordinate except one. Use integral solutions only as candidates. The
-// final sign check still has to establish all original entry conditions.
-unverified proc pinCoordinate(a,b,k,n) uses [steps,error,origin,delta,axisMin,axisMax,axisRow,axisOffset] {
+// k = +1 or -1 keeps the single-coordinate sum/difference shortcut.
+// If neither eliminates enough terms, k = 0 keeps both original rows.
+// All offsets refer to the same lower corner, even for negative inputs.
+unverified proc pinEquations(a,b,k,n) uses [steps,error,origin,delta,axisMin,axisMax,axisRow,axisOffset,witnessProduct,witnessDifference,witnessOffset,pinCoordinate] {
     [steps,n] steps[0] = steps[0]+n+1;
     [steps] if (steps[0]>1000000) { [error] error("proof-budget"); }
-    [origin,a,k,b] var value = origin[a]+k*origin[b];
-    [] var freeAxis = -1;
-    [] var coeff = 0;
+    [origin,a,k,b] var u = origin[a]+k*origin[b];
+    [origin,b] var v = origin[b];
+    [] var x = -1;
+    [] var y = -1;
+    [] var ax = 0;
+    [] var ay = 0;
+    [] var bx = 0;
+    [] var by = 0;
     [] var j = 0;
     [j,n] while (j<n) {
-        [delta,a,j,k,b] var span = delta[a*16+j]+k*delta[b*16+j];
-        [span] if (span) {
+        [delta,a,j,k,b] var left = delta[a*16+j]+k*delta[b*16+j];
+        [k,delta,b,j] var right = k ? 0 : delta[b*16+j];
+        [left,right] if (left || right) {
             [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
-            [width,span] if (!width || span%width) { [] return 0; }
+            [width,left,right] if (width<=0 || left%width || right%width) { [] return 0; }
+            [left,width] left = left/width;
+            [right,width] right = right/width;
             [axisMin,j,axisMax] if (axisMin[j]==axisMax[j]) {
-                [value,span,width,axisMin,j] value = value+(span/width)*axisMin[j];
+                [u,left,axisMin,j] u = u+left*axisMin[j];
+                [v,right,axisMin,j] v = v+right*axisMin[j];
             } else {
-                [freeAxis] if (freeAxis>=0) { [] return 0; }
-                [j] freeAxis = j;
-                [span,width] coeff = span/width;
+                [x] if (x<0) {
+                    [j] x = j;
+                    [left] ax = left;
+                    [right] bx = right;
+                } else {
+                    // A negative result requests simultaneous elimination.
+                    [k] if (k) { [] return -1; }
+                    [y] if (y>=0) { [] return 0; }
+                    [j] y = j;
+                    [left] ay = left;
+                    [right] by = right;
+                }
             }
         }
         [j] j = j+1;
     }
-    [coeff,value] if (!coeff || value%coeff) { [] return 0; }
-    [value,coeff] var chosen = -value/coeff;
-    [chosen,axisMin,freeAxis,axisMax] if (chosen<axisMin[freeAxis] || chosen>axisMax[freeAxis]) { [] return 0; }
-    [axisMin,freeAxis,chosen] axisMin[freeAxis] = chosen;
-    [axisMax,freeAxis,chosen] axisMax[freeAxis] = chosen;
-    [axisOffset,freeAxis,chosen] axisOffset[freeAxis] = chosen;
-    [] return 0;
+    [x] if (x<0) { [] return 0; }
+    [ax] var divisor = ax;
+    [u] var xNumerator = -u;
+    [] var yNumerator = 0;
+    [k] if (!k) {
+        [y] if (y<0) { [] return 0; }
+        // ax*X + ay*Y + u = 0, bx*X + by*Y + v = 0.
+        [witnessDifference,witnessProduct,ax,by,ay,bx] divisor =
+            witnessDifference(witnessProduct(ax,by),witnessProduct(ay,bx));
+        [witnessDifference,witnessProduct,ay,v,by,u] xNumerator =
+            witnessDifference(witnessProduct(ay,v),witnessProduct(by,u));
+        [witnessDifference,witnessProduct,bx,u,ax,v] yNumerator =
+            witnessDifference(witnessProduct(bx,u),witnessProduct(ax,v));
+    }
+    [witnessOffset,xNumerator,divisor] var first = witnessOffset(xNumerator,divisor);
+    [first,axisMin,x,axisMax] if (first<axisMin[x] || first>axisMax[x]) { [] return 0; }
+    [y] if (y>=0) {
+        [witnessOffset,yNumerator,divisor] var second = witnessOffset(yNumerator,divisor);
+        [second,axisMin,y,axisMax] if (second<axisMin[y] || second>axisMax[y]) { [] return 0; }
+        [pinCoordinate,axisMin,y,axisMax,axisOffset,second] pinCoordinate(axisMin[y,1],axisMax[y,1],axisOffset[y,1],second);
+    }
+    [pinCoordinate,axisMin,x,axisMax,axisOffset,first] pinCoordinate(axisMin[x,1],axisMax[x,1],axisOffset[x,1],first);
+    [] return 1;
 }
 // Distinct candidate values of one array cannot occupy the same cell.
 // Along one free affine coordinate, two different index slopes coincide
@@ -223,7 +257,7 @@ unverified proc separateIndices(n) uses [affineFact,facts,choiceKind,direction,a
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinCoordinate,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,clone,origin,intentLine,lo,hi,axisOffset,facts,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -253,8 +287,11 @@ unverified proc entryWitness(n,s) uses [affineFact,separateIndices,readCount,axi
             [a] var b = a+1;
             [b,facts] while (b<=facts[0]) {
                 [affineFact,choiceKind,b,direction] if (affineFact(choiceKind[b]) && !direction[b]) {
-                    [pinCoordinate,a,b,n] pinCoordinate(a,b,1,n);
-                    [pinCoordinate,a,b,n] pinCoordinate(a,b,-1,n);
+                    [pinEquations,a,b,n] var plus = pinEquations(a,b,1,n);
+                    [pinEquations,a,b,n] var minus = pinEquations(a,b,-1,n);
+                    [plus,minus] if (plus<0 && minus<0) {
+                        [pinEquations,a,b,n] pinEquations(a,b,0,n);
+                    }
                 }
                 [b] b = b+1;
             }

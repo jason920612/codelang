@@ -71,8 +71,9 @@ def partition(code, dispatch=None):
     if dispatch is not None:
         audited = ("builtin", "mathOp", *audit_native.FRAME_PROCEDURES,
                    *audit_native.CONTRACT_PROCEDURES, *audit_native.TRACE_PROCEDURES,
-                   *audit_native.TERM_PROCEDURES, *audit_native.EDGE_PROCEDURES)
-        for procedure in audited:
+                   *audit_native.TERM_PROCEDURES, *audit_native.EDGE_PROCEDURES, *audit_native.ENTRY_PROCEDURES)
+        # Concrete entry checks share three bodies with the frame audit.
+        for procedure in dict.fromkeys(audited):
             name = "z_" + procedure
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)

@@ -211,6 +211,22 @@ reject("${broken}" "proof-required IndexedEdge")
 string(REPLACE "[active,owner,stop] active[owner+2] = stop;"
                "[active,owner,stop] active[3-owner] = stop;" broken "${original}")
 reject("${broken}" "update-index active")
+# Elimination cannot round a fraction or use an overflowing intermediate.
+string(REPLACE "productFits(a,b) == 1 ? a*b"
+               "productFits(a,b) == 0 ? a*b" broken "${original}")
+reject("${broken}" "overflow i64 multiplication")
+string(REPLACE "subtractionFits(a,b) == 0 ? -9223372036854775808"
+               "subtractionFits(a,b) == 1 ? -9223372036854775808" broken "${original}")
+reject("${broken}" "proof-required.*WitnessDifference")
+string(REPLACE "divisor == 0 || numerator % divisor != 0) {"
+               "divisor == 0 || numerator % divisor == 0) {" broken "${original}")
+reject("${broken}" "proof-required.*WitnessOffset")
+string(REPLACE "candidate > 18014398509481984) { [] return -1;"
+               "candidate > 18014398509481983) { [] return -1;" broken "${original}")
+reject("${broken}" "proof-required.*WitnessOffset")
+string(REPLACE "[offset,chosen] offset[0] = chosen;"
+               "[offset,chosen] offset[0] = chosen+1;" broken "${original}")
+reject("${broken}" "update-value offset")
 string(REPLACE "if (remaining == 3)"
                "if (remaining == 4)" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
