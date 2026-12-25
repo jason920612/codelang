@@ -439,6 +439,50 @@ int main(void) {
                        f"fn piece implements Part {{return [t]={expr};}}", encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Reassembly after cutting through arbitrary byte positions, even
+    # inside a UTF-8 encoding, must preserve all bytes and the length.
+    restore = (root / "examples/reassemble.cl").read_text(encoding="utf-8")
+    src.write_text(restore, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    exe = build(invoke(clc, "emit-c", src, "reassemble", "--strict"))
+    for word, i, j in (("", 0, 0), ("abc", 0, 3), ("abc", 3, 3), ("A訪客🙂B", 2, 9),
+                       (limit, 0, 4096), (limit, 4095, 4095), (limit, 4096, 4096)):
+        args = (word, str(i), str(j))
+        expected = word.encode() + b"\n"
+        assert invoke(clc, "run", src, "reassemble", *args, "--strict").replace(b"\r\n", b"\n") == expected
+        assert invoke(exe, *args).replace(b"\r\n", b"\n") == expected
+    for old, new, error in [
+        ("left + middle + right", "left + (middle + right)", None),
+        ("begin <= end && ", "", "slice-range"),
+        (" && end <= #text", "", "slice-range"),
+        ("[text,begin,end]", "[text,begin]", "missing-dependency"),
+        ("result >= text", "result > text", "proof-required"),
+    ]:
+        src.write_text(restore.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "reassemble", "--strict", error=error)
+
+    # The proof needs content equality, not just equal lengths. The
+    # interior endpoints must also coincide, with no gaps or overlap.
+    for args, pre, body, post, deps, error in [
+        ("a:string,b:string", "a==b && #a>=4 && #b>=4", "a[0:2]+b[2:4]", "a[0:4]", "a,b", None),
+        ("a:string,b:string", "#a==#b && #a>=4 && #b>=4", "a[0:2]+b[2:4]", "a[0:4]", "a,b", "proof-required"),
+        ("a:string,i:0..4096,j:0..4096", "i==j && j<=#a && i<=#a", "a[0:i]+a[j:#a]", "a", "a,i,j", None),
+        ("a:string,i:0..4096", "i<#a", "a[0:i]+a[i:#a]", "a && a[0:i]<result", "a,i", None),
+        ("a:string,i:0..4096,j:0..4096,k:0..4096", "i<=j && j<k && k<=#a", "a[i:j]+a[j:k]",
+         "a[i:k] && result>a[i:j]", "a,i,j,k", None),
+        ("a:string", "#a>=4", "a[0:2]+a[2:4]", "a[0:4] && result>a[0:2]", "a", None),
+        ("a:string", "#a>=4", "a[0:2]+a[2:4]", "a[0:4] && result>a[1:3]", "a", "proof-required"),
+        ("a:string", "#a>=4", "a[2:4]+a[0:2]", "a[0:4]", "a", "proof-required"),
+        ("a:string", "#a>=4", "a[0:2]+a[1:3]", "a[0:4]", "a", "proof-required"),
+        ("a:string", "#a>=5", "a[0:2]+a[3:5]", "a[0:4]", "a", "proof-required"),
+        ("a:string", "#a>=1", "a[0:#a]+a[0:1]", "a[0:#a]+a[0:1]", "a", "string-length"),
+    ]:
+        src.write_text(f"intent Join({args})->string {{uses []; requires {pre}; ensures result=={post};}}\n"
+                       f"fn join implements Join {{return [{deps}]={body};}}", encoding="utf-8")
+        invoke(clc, "emit-c", src, "join", "--strict", error=error)
+
     # Concrete witnesses for literal span constraints are proposals.
     # Overlapping conditions must all hold on one replay of the guard.
     tagged = (root / "examples/tagged.cl").read_text(encoding="utf-8")
@@ -454,6 +498,8 @@ int main(void) {
             assert invoke(clc, "run", src, "payload", word, "--strict").replace(b"\r\n", b"\n") == expected
             assert invoke(exe, word).replace(b"\r\n", b"\n") == expected
     for condition, error in [
+        ('text[0:2]+text[2:4] == "ABCD"', None),
+        ('text[0:2]+text[2:4] == "ABCD" && text[2] == 88', "domain-unproved"),
         ('text[1:2] == "x"', None),
         ('text[#text-1:#text] == "x"', None),
         ('text[1:4] == "字"', None),

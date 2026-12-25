@@ -314,6 +314,28 @@ def prove_join(source, module):
 
 
 @lru_cache(maxsize=1)
+def prove_adjacent():
+    """Two spans of one byte sequence meeting at POS form the outer span."""
+    from prove_runtime import ONE, LEN, START, LAST, POS, N, entails
+
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    valid = (zero - START, START - POS, POS - LAST, LAST - LEN, LEN - cap)
+    left, right, total = POS - START, LAST - POS, LAST - START
+    entails(valid, (zero - left, zero - right, total - cap, left + right - total, total - (left + right)),
+            "adjacent span lengths and capacity")
+    # For any output byte N, select its local index in the appropriate
+    # operand. Equal sources give the same byte at identical coordinates.
+    output = valid + (zero - N, N + ONE - total)
+    for condition, base, index, size in ((N + ONE - left, START, N, left),
+                                         (left - N, POS, N - left, right)):
+        src = base + index
+        dst = START + N
+        entails(output + (condition,), (zero - index, index + ONE - size, zero - src,
+                src + ONE - LEN, src - dst, dst - src), "exact adjacent span byte")
+    entails(valid + (POS + ONE - LAST,), (left + ONE - total,), "proper prefix with a nonempty suffix")
+    entails(valid + (LAST - POS,), (total - left, left - total), "empty suffix preserves equality")
+
+
 def prove_span(source):
     """Pin every C token before proving the copy loop for arbitrary allowed offsets."""
     from prove_runtime import ONE, LEN, START, LAST, POS, N, entails, require
@@ -330,6 +352,7 @@ static inline struct cl_string cl_text_span(const char *s, long long start, long
 }
 #endif
 """, "unexpected byte span implementation")
+    prove_adjacent()
     zero, cap = ONE.times(0), ONE.times(LIMIT)
     # START and LAST are the original endpoints. POS denotes the current
     # value of start. n counts the initialized output excluding the zero.

@@ -64,6 +64,8 @@ string(REPLACE "return width < end ? 0 : 1;" "return width <= end ? 0 : 1;" brok
 reject("${broken}" "(proof-required|postcondition) SpanFits")
 string(REPLACE "[text,begin,end] return text[begin:end];" "[text,begin] return text[begin:begin];" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) SpanText")
+string(REPLACE "text[0:begin] + result + text[end:#text]" "result + text[0:begin] + text[end:#text]" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SpanText")
 string(REPLACE "start + sizeInBytes < endLo" "start + sizeInBytes <= endLo" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) SpanPosition")
 string(REPLACE "last - sizeInBytes;" "last - sizeInBytes + 1;" broken "${original}")

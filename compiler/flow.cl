@@ -224,15 +224,20 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
-    [extent,target,e] if (!extent[target[e]]) {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+    // A pair of adjacent span forms supplies the already checked outer
+    // endpoints. Reuse the ordinary span checks and its canonical result.
+    [first,extent,target,e] if (first || !extent[target[e]]) {
         [loc,e] var at = loc[e];
-        [symbolic,child,e,frame] var pos = symbolic(child[e*8],frame,0);
-        [checked,refine,copyVal,env,frame,slot,e,at] var text = checked(refine(copyVal(env[frame+slot[e]],0),at),at);
+        [first,formA,formB,symbolic,child,e,frame] var pos =
+            first ? formA[formB[first]] : symbolic(child[e*8],frame,0);
+        [first,formA,env,frame,slot,e] var owner = first ? formA[first] : env[frame+slot[e]];
+        [checked,refine,copyVal,owner,at] var text = checked(refine(copyVal(owner,0),at),at);
         [interval,textBytes,lo,text,hi] var width = interval(textBytes(lo[text]),textBytes(hi[text]),0);
         [checked,arithmeticTerm,width,text,at] width = checked(arithmeticTerm(width,"#",text,text),at);
-        [op,e] if (op[e]=="span") {
-            [symbolic,child,e,frame] var end = symbolic(child[e*8+1],frame,0);
+        [last,op,e] if (last || op[e]=="span") {
+            [last,formB,symbolic,child,e,frame] var end =
+                last ? formB[formB[last]] : symbolic(child[e*8+1],frame,0);
             [inRange,pos,end] if (!inRange(pos,0,4096) || !inRange(end,0,4096)) {
                 [issue,at,val,e] issue(at,"slice-range",val[e]);
             }

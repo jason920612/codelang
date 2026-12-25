@@ -824,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -861,7 +861,7 @@ unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinS
             }
         }
     }
-    [k] if (k=="at" || k=="span") { [readCell,e,frame] return readCell(e,frame); }
+    [k] if (k=="at" || k=="span") { [readCell,e,frame] return readCell(e,frame,0,0); }
     // Only a terminal rejection of the entry guard can discard a sign.
     // Evaluate both sides of arithmetic and the test of ?: without a demand.
     [symbolic,child,e,frame,demand,demandLeft,guardKind,byte,k,count] var x = symbolic(child[e*8],frame,
@@ -890,6 +890,16 @@ unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinS
     [k,slot,e] if (k=="+" && slot[e]==3) {
         [hi,x] if (!hi[x]) { [y] return y; }
         [hi,y] if (!hi[y]) { [x] return x; }
+        // Both children have been checked. Equal lengths or a common
+        // endpoint alone cannot establish a contiguous sequence of bytes.
+        [formRow,x] var first = formRow[x];
+        [formRow,y] var last = formRow[y];
+        [formKind,first,last,sameTermOperand,formA,formB] if (
+            formKind[first]=="span" && formKind[last]=="span" &&
+            sameTermOperand(formA[first],formA[last],0) &&
+            sameTermOperand(formB[formB[first]],formA[formB[last]],0)) {
+            [readCell,e,frame,first,last] return readCell(e,frame,first,last);
+        }
         [checked,arithmeticTerm,interval,textBytes,lo,x,hi,at] var leftWidth =
             checked(arithmeticTerm(interval(textBytes(lo[x]),textBytes(hi[x]),0),"#",x,x),at);
         [checked,arithmeticTerm,interval,textBytes,lo,y,hi,at] var rightWidth =
@@ -988,6 +998,36 @@ unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinS
             [orderAnswer,comparisonCode,byte,k,prefixSide] var verdict = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),prefixSide);
             [verdict] if (verdict!=2) { [interval,verdict] return interval(verdict,0,2); }
         }
+    }
+    // A common source and start make the shorter slice a prefix.
+    // Against the owner itself, this argument needs a zero start.
+    [slot,e,formKind,formRow,x,y] if ((slot[e]==1 || slot[e]==2) &&
+        (formKind[formRow[x]]=="span" || formKind[formRow[y]]=="span")) {
+        [formRow,x] var a = formRow[x];
+        [formRow,y] var b = formRow[y];
+        [formKind,a] var sliceA = formKind[a]=="span";
+        [formKind,b] var sliceB = formKind[b]=="span";
+        [formB,a] var endsA = formB[a];
+        [formB,b] var endsB = formB[b];
+        [] var side = 3;
+        [sliceA,sliceB,sameTermOperand,formA,a,b,endsA,endsB] if (sliceA && sliceB &&
+            sameTermOperand(formA[a],formA[b],0) && sameTermOperand(formA[endsA],formA[endsB],0)) {
+            [knownOrder,formB,endsA,endsB] side = knownOrder(formB[endsA],formB[endsB],0);
+        } else {
+            [sliceA,hi,formA,endsA,sameTermOperand,a,y] var leftPrefix =
+                sliceA && !hi[formA[endsA]] && sameTermOperand(formA[a],y,0);
+            [leftPrefix,sliceB,hi,formA,endsB,sameTermOperand,b,x] if (leftPrefix ||
+                sliceB && !hi[formA[endsB]] && sameTermOperand(formA[b],x,0)) {
+                [leftPrefix,y,x] var whole = leftPrefix ? y : x;
+                [leftPrefix,formB,endsA,endsB] var stop = leftPrefix ? formB[endsA] : formB[endsB];
+                [checked,arithmeticTerm,interval,textBytes,lo,whole,hi,at] var limit =
+                    checked(arithmeticTerm(interval(textBytes(lo[whole]),textBytes(hi[whole]),0),"#",whole,whole),at);
+                [mergeRange,leftPrefix,knownOrder,stop,limit] side =
+                    mergeRange(leftPrefix ? -2 : 2,knownOrder(stop,limit,0),!leftPrefix);
+            }
+        }
+        [orderAnswer,comparisonCode,byte,k,side] var answer = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),side);
+        [answer] if (answer!=2) { [interval,answer] return interval(answer,0,2); }
     }
     // Byte length encodings have no lexicographic meaning. Give each
     // string a separate position in the finite order of this proof path.

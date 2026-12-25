@@ -981,11 +981,12 @@ def check_windows(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in WINDOW_PROCEDURES}
     params = {p["proc"]: p["args"] for p in procedures if p["proc"] in WINDOW_PROCEDURES}
     require(bodies.keys() == set(WINDOW_PROCEDURES) and
-            params["proveWindow"] == params["readCell"] == ["e", "frame"] and
+            params["proveWindow"] == ["e", "frame"] and
+            params["readCell"] == ["e", "frame", "first", "last"] and
             params["shiftIndex"] == ["start", "x", "at"] and params["proveLoans"] == ["e", "s", "base"],
             "incorrect window parameters")
     for resource, owners in (
-        ("proveWindow", {"readCell", "symbolicCall", "checkStore"}),
+        ("proveWindow", {"readCell", "symbolicCall", "checkStore"}), ("readCell", {"symbolic"}),
         ("symbolicView", {"symbolicCall"}), ("fullWindow", {"proveWindow"}),
         ("proveLoans", {"symbolicCall"}), ("sliceGap", {"proveLoans"}),
         ("shiftIndex", {"readCell", "planUpdates", "proveLoans"}),
@@ -1076,8 +1077,9 @@ def check_windows(procedures):
              ["==", call("len", "sourceId"), call("textBytes", rank)]]
     size = call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                 call("textEndpoint", at("hi", "sizeInBytes"), 1), 0)
-    span = guard(["==", at("op", "e"), ["text", "span"]],
-        ["var", "end", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
+    span = guard(["||", "last", ["==", at("op", "e"), ["text", "span"]]],
+        ["var", "end", ["?:", "last", at("formB", at("formB", "last")),
+                        call("symbolic", at("child", ["+", base, 1]), "frame", 0)]],
         guard(["||", ["!", call("inRange", "pos", 0, 4096)], ["!", call("inRange", "end", 0, 4096)]], bad_span),
         ["var", "sequence", call("knownOrder", "pos", "end", 0)],
         ["var", "sizeInBytes", shifted("end", "pos", -1)],
@@ -1096,9 +1098,11 @@ def check_windows(procedures):
         ["var", "resultRow", size], ["set", at("joinSize", "resultRow"), "sizeInBytes"],
         ["return", call("checked", call("arithmeticTerm", "resultRow", ["text", "span"], "text", "ends"), "at")])
     from_span = ["==", at("formKind", row), ["text", "span"]]
-    byte_read = guard(["!", at("extent", at("target", "e"))],
-        ["var", "at", line], ["var", "pos", call("symbolic", at("child", base), "frame", 0)],
-        ["var", "text", call("checked", call("refine", call("copyVal", source, 0), "at"), "at")],
+    byte_read = guard(["||", "first", ["!", at("extent", at("target", "e"))]],
+        ["var", "at", line], ["var", "pos", ["?:", "first", at("formA", at("formB", "first")),
+                                             call("symbolic", at("child", base), "frame", 0)]],
+        ["var", "owner", ["?:", "first", at("formA", "first"), source]],
+        ["var", "text", call("checked", call("refine", call("copyVal", "owner", 0), "at"), "at")],
         ["var", "width", length_row("text")], ["set", "width", call("checked", length, "at")], span,
         ["var", "safe", call("inRange", "pos", 0, 4096)],
         guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
@@ -1120,7 +1124,7 @@ def check_windows(procedures):
         symbolic_byte)
     shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
     require(bodies["symbolic"][8:10] == [
-        guard(["||", ["==", "k", ["text", "at"]], ["==", "k", ["text", "span"]]], ["return", call("readCell", "e", "frame")]),
+        guard(["||", ["==", "k", ["text", "at"]], ["==", "k", ["text", "span"]]], ["return", call("readCell", "e", "frame", 0, 0)]),
         ["var", "x", symbolic_left()]] and
         bodies["readCell"][:7] == [byte_read, ["var", "x", call("proveWindow", "e", "frame")],
             ["var", "d", at("target", "e")],
@@ -1766,8 +1770,10 @@ def check_unit_contracts(functions):
                 name + ": incorrect ordered contents or length")
     bounds = ["&&", ["<=", "begin", "end"], ["<=", "end", ["#", "text"]]]
     rule = contract("spanText", [["text", ["string"]], ["begin", widths], ["end", widths]], ["string"], pre=bounds)
-    require(rule == ["&&", ["==", "result", ["span", "text", "begin", "end"]],
-                     ["==", ["#", "result"], ["-", "end", "begin"]]], "incorrect span contents or width")
+    piece = ["&&", ["==", "result", ["span", "text", "begin", "end"]],
+             ["==", ["#", "result"], ["-", "end", "begin"]]]
+    restored = ["+", ["+", ["span", "text", 0, "begin"], "result"], ["span", "text", "end", ["#", "text"]]]
+    require(rule == ["&&", piece, ["==", restored, "text"]], "incorrect span contents, width or reconstruction")
     rule = contract("spanFits", [["begin", full], ["end", full], ["width", widths]], [0, 1])
     valid = ["&&", ["&&", [">=", "begin", 0], ["<=", "begin", "end"]], ["<=", "end", "width"]]
     require(specs["spanFits"].get("arithmetic") == "i64" and rule == ["==", "result", ["?:", valid, 1, 0]],
@@ -5191,7 +5197,7 @@ COPY_SOURCES = {
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
-    "readCell": [(at("env", ["+", "frame", at("slot", "e")]), 0)],
+    "readCell": [("owner", 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
     "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
@@ -5294,6 +5300,9 @@ def join_expression():
     def matches(name, row):
         return ["==", call("len", name), call("textBytes", at("lo", row))]
 
+    spans = ["&&", *[["==", at("formKind", row), ["text", "span"]] for row in ("first", "last")]]
+    common = call("sameTermOperand", at("formA", "first"), at("formA", "last"), 0)
+    meeting = call("sameTermOperand", at("formB", at("formB", "first")), at("formA", at("formB", "last")), 0)
     lengths = ("leftWidth", "rightWidth")
     rank = at("strings", 1)
     fixed = ["&&", ["&&", ["&&", [">", at("lo", "x"), 0], singleton("x")],
@@ -5305,6 +5314,8 @@ def join_expression():
     limits = [call("textEndpoint", at(t, "total"), i) for i, t in enumerate(("lo", "hi"))]
     return guard(["&&", ["==", "k", ["text", "+"]], ["==", at("slot", "e"), 3]],
         guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
+        ["var", "first", at("formRow", "x")], ["var", "last", at("formRow", "y")],
+        guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "first", "last")]),
         *(["var", n, term(length_row(v), "#", v, v)] for n, v in zip(lengths, ("x", "y"))),
         ["var", "total", term(call("add", *lengths, 1, "at"), "+", *lengths)],
         guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
@@ -5353,6 +5364,39 @@ def prefix_comparison():
             ["var", "suffixSize", call("checked", width, "at")], ["var", "prefixSide", order],
             ["var", "verdict", call("orderAnswer", predicate, "prefixSide")],
             guard(["!=", "verdict", 2], ["return", constant_row("verdict")])))
+
+
+def span_comparison():
+    """Compare endpoints only after proving one common byte prefix."""
+    def span(form):
+        return ["==", at("formKind", form), ["text", "span"]]
+
+    def equal_source(a, b):
+        return call("sameTermOperand", at("formA", a), at("formA", b), 0)
+
+    def prefix(which, peer):
+        start = at("formA", "ends" + which)
+        return ["&&", ["&&", "slice" + which, ["!", at("hi", start)]],
+                call("sameTermOperand", at("formA", which.lower()), peer, 0)]
+
+    text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
+    x, y = at("formRow", "x"), at("formRow", "y")
+    same = ["&&", ["&&", ["&&", "sliceA", "sliceB"], equal_source("a", "b")], equal_source("endsA", "endsB")]
+    left, right = at("formB", "endsA"), at("formB", "endsB")
+    width = call("arithmeticTerm", length_row("whole"), ["text", "#"], "whole", "whole")
+    relation = call("mergeRange", ["?:", "leftPrefix", -2, 2], call("knownOrder", "stop", "limit", 0), ["!", "leftPrefix"])
+    predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
+    return ["if", ["&&", text, ["||", span(x), span(y)]], [
+        ["var", "a", x], ["var", "b", y], ["var", "sliceA", span("a")], ["var", "sliceB", span("b")],
+        ["var", "endsA", at("formB", "a")], ["var", "endsB", at("formB", "b")], ["var", "side", 3],
+        ["if", same, [["set", "side", call("knownOrder", left, right, 0)]], [
+            ["var", "leftPrefix", prefix("A", "y")],
+            ["if", ["||", "leftPrefix", prefix("B", "x")], [
+                ["var", "whole", ["?:", "leftPrefix", "y", "x"]],
+                ["var", "stop", ["?:", "leftPrefix", left, right]],
+                ["var", "limit", call("checked", width, "at")], ["set", "side", relation]], []]]],
+        ["var", "answer", call("orderAnswer", predicate, "side")],
+        ["if", ["!=", "answer", 2], [["return", constant_row("answer")]], []]], []]
 
 
 def lex_position(row):
@@ -5430,7 +5474,7 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "readCell": ("e frame", [length_row("text"), zero, point(call("textRank", call("len", "literal"), "literal")),
+        "readCell": ("e frame first last", [length_row("text"), zero, point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", 0, 16785408, 0),
                                  call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                                       call("textEndpoint", at("hi", "sizeInBytes"), 1), 0),
@@ -5443,7 +5487,8 @@ def interval_sources():
                                  point(call("textRank", call("joinedSize", call("len", "firstId"), call("len", "lastId")), "literal")),
                                  call("interval", call("textEndpoint", at("lo", "total"), 0),
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
-                                 length_row("suffix"), point("verdict"), point(call("relation", "predicate", 0)),
+                                 length_row("suffix"), point("verdict"), length_row("whole"), point("answer"),
+                                 point(call("relation", "predicate", 0)),
                                  point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
@@ -5895,7 +5940,7 @@ def check_term_evidence(procedures):
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
-        prefix_comparison(),
+        prefix_comparison(), span_comparison(),
         ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],
         ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
          [["set", "prior", ["-", "prior", 1]]]],

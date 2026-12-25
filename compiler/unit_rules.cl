@@ -209,7 +209,8 @@ proc spanFits implements SpanFits {
 intent SpanText(text: string, begin: 0..4096, end: 0..4096) -> string {
     uses [];
     requires begin <= end && end <= #text;
-    ensures result == text[begin:end] && #result == end - begin;
+    ensures result == text[begin:end] && #result == end - begin &&
+        text[0:begin] + result + text[end:#text] == text;
 }
 proc spanText implements SpanText {
     [text,begin,end] return text[begin:end];
