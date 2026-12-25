@@ -422,6 +422,41 @@ proc exactSlope implements ExactSlope {
     [span,width] return span / width;
 }
 
+// Division truncates towards zero. A strict inequality needs one
+// more whole step in its direction, even on an exact multiple.
+intent TrialMove<i64>(value: -306244774661193728..306244774661193728,
+        side: -1..1, span: -18014398509481984..18014398509481984,
+        width: 1..18014398509481984)
+        -> -306244774661193729..306244774661193729 {
+    uses [];
+    requires span % width == 0 && span / width != 0 && (side == 0 || (side > 0 ? value <= 0 : value >= 0));
+    ensures result == (span / width < 0 ? -side : side) - value / (span / width) &&
+        (side == 0 || (span / width > 0 ? side * result > 0 : side * result < 0));
+}
+proc trialMove implements TrialMove {
+    [span,width] var slope = span / width;
+    [slope] if (slope < 0) { [side,value,slope] return -side - value / slope; }
+    [side,value,slope] return side - value / slope;
+}
+
+// Subtracting the old contribution leaves the origin and fifteen other
+// terms, each bounded by 2^54. Add the clamped contribution back once.
+intent TrialResidual<i64>(value: -306244774661193728..306244774661193728,
+        prior: 0..18014398509481984, moved: 0..18014398509481984,
+        span: -18014398509481984..18014398509481984,
+        width: 1..18014398509481984) -> -306244774661193728..306244774661193728 {
+    uses [];
+    requires prior <= width && moved <= width &&
+        value - span / width * prior >= -288230376151711744 &&
+        value - span / width * prior <= 288230376151711744;
+    ensures result == value - span / width * prior + span / width * moved;
+}
+fn trialResidual implements TrialResidual {
+    let slope [span,width] = span / width;
+    let rest [value,slope,prior] = value - slope * prior;
+    return [rest,slope,moved] = rest + slope * moved;
+}
+
 // The offset is relative to the unmodified origin. Never replace the
 // prior interval with a value outside it. MIN cannot be a valid answer.
 intent ForcedInput<i64>(base: -18014398509481984..18014398509481984,

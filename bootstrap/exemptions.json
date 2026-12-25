@@ -55,7 +55,7 @@
     "emitWaves": {"statements": 46, "expressions": 152, "dependencySlots": 136},
     "emptyLoop": {"statements": 15, "expressions": 97, "dependencySlots": 59},
     "enforce": {"statements": 19, "expressions": 84, "dependencySlots": 77},
-    "entryWitness": {"statements": 172, "expressions": 919, "dependencySlots": 693},
+    "entryWitness": {"statements": 168, "expressions": 894, "dependencySlots": 685},
     "error": {"statements": 1, "expressions": 7, "dependencySlots": 11},
     "evaluateGuard": {"statements": 45, "expressions": 272, "dependencySlots": 190},
     "expr": {"statements": 1, "expressions": 4, "dependencySlots": 4},

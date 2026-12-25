@@ -8146,7 +8146,7 @@ def proof_selection():
 
 ENTRY_FUNCTIONS = ("firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "carryDigit", "trialLink",
                    "orientTrial", "trialDigit", "trialPart", "trialProduct", "advanceDigit", "raiseTrial",
-                   "quotientStart", "residueDistance", "setTrial")
+                   "quotientStart", "residueDistance", "setTrial", "trialMove", "moveCoordinate", "trialResidual")
 
 
 def check_entry_contracts(functions):
@@ -8247,6 +8247,34 @@ def check_entry_contracts(functions):
                             ["slope", [str(-(1 << 54)), str(1 << 54)]], ["side", [-1, 1]]], [0, 0], 0,
              [raise_cell("minimum"), raise_cell("point")],
              both(["<=", at("minimum"), at("point")], ["<=", at("point"), "maximum"]))
+    unit = 1 << 54
+    total = ["value", [str(-17 * unit), str(17 * unit)]]
+    span = ["span", [str(-unit), str(unit)]]
+    width = ["width", [1, str(unit)]]
+    slope = ["/", "span", "width"]
+    equality = ["==", "side", 0]
+    pending = ["||", equality, pair([">", "side", 0], ["<=", "value", 0], [">=", "value", 0])]
+    signed = ["*", "side", "result"]
+    contract("trialMove", [total, ["side", [-1, 1]], span, width], [str(-17 * unit - 1), str(17 * unit + 1)],
+             ["-", pair(["<", slope, 0], ["-", "side"], "side"), ["/", "value", slope]],
+             pre=both(["==", ["%", "span", "width"], 0], ["!=", slope, 0], pending),
+             extra=["||", equality, pair([">", slope, 0], [">", signed, 0], ["<", signed, 0])])
+    rest = ["-", "value", ["*", slope, "prior"]]
+    contract("trialResidual", [total, ["prior", offset], ["moved", offset], span, width], total[1],
+             ["+", rest, ["*", slope, "moved"]],
+             pre=both(["<=", "prior", "width"], ["<=", "moved", "width"],
+                      [">=", rest, str(-16 * unit)], ["<=", rest, str(16 * unit)]))
+    point = at("offsets", "position")
+    proposed = ["+", point, "amount"]
+    actual = pair(["<", proposed, "minimum"], "minimum",
+                  pair([">", proposed, "maximum"], "maximum", proposed))
+    contract("moveCoordinate", [["offsets", offset, [16]], ["position", [0, 15]],
+                                ["minimum", offset], ["maximum", offset], ["amount", [str(-(1 << 60)), str(1 << 60)]]],
+             offset, actual, updates=["offsets", "position", actual],
+             pre=both(["<=", "minimum", point], ["<=", point, "maximum"]))
+    for name in ("trialMove", "moveCoordinate", "trialResidual"):
+        require(specs[name].get("arithmetic") == "i64" and specs[name].get("uses") == [],
+                name + ": incorrect coordinate arithmetic")
 
 
 def check_entry_witness(procedures):
@@ -8483,9 +8511,19 @@ def check_entry_witness(procedures):
                    ["set", "single", ["?:", ["<", "single", 0], "j", 16]]], []], step]
     projection = [["set", "j", 0], ["var", "single", -1], ["while", ["<", "j", "n"], columns],
                   ["if", single, tighten, []]]
-    require([stmt[2][:4] for loop in bodies["entryWitness"] if loop[0] == "while"
+    # Move only on an unsatisfied row. Consume the clamped offset,
+    # not the proposed displacement, when replacing its contribution.
+    move = call("trialMove", "v", "side", "span", "width")
+    clamped = call("moveCoordinate", "axisOffset", "j", at("axisMin", "j"), at("axisMax", "j"), move)
+    residual = call("trialResidual", "v", "prior", "moved", "span", "width")
+    updates = [["var", "prior", distance], ["var", "moved", clamped], ["set", "v", residual]]
+    pending = ["&&", ["<", "j", "n"], ["!=", call("sign", "v"), "side"]]
+    projection += [["var", "v", evaluation("i")], ["var", "side", at("direction", "i")], ["set", "j", 0],
+                   ["while", pending, [["var", "width", coefficient(at("axisRow", "j"), "j")],
+                                       ["var", "span", col], ["if", ["&&", "width", "span"], updates, []], step]]]
+    require([stmt[2] for loop in bodies["entryWitness"] if loop[0] == "while"
              for stmt in loop[2] if stmt[:2] == ["if", call("affineFact", at("choiceKind", "i"))]] == [projection],
-            "entryWitness: incorrect single axis lower bound")
+            "entryWitness: incorrect affine displacement or residual")
 
     # Treat all candidate generation as untrusted. Only confirmation may
     # return success. Keep the original symbolic state for the body.

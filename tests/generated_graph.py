@@ -3025,6 +3025,11 @@ def check(source, graph, effects):
             ("entryWitness", ["at", "termTrial", ["-", "parent", 1]], ["at", "termTrial", "i"]),
             ("entryWitness", ["slice", "axisMin", "single", 1], ["slice", "axisMax", "single", 1]),
             ("entryWitness", ["?:", ["<", "single", 0], "j", 16], "j"),
+            ("entryWitness", ["!=", ["call", "sign", "v"], "side"], 1),
+            ("entryWitness", ["call", "trialMove", "v", "side", "span", "width"],
+                             ["call", "trialMove", "v", "side", "width", "span"]),
+            ("entryWitness", ["call", "trialResidual", "v", "prior", "moved", "span", "width"],
+                             ["call", "trialResidual", "v", "moved", "prior", "span", "width"]),
             ("entryWitness", ["&&", "peerEdge", ["<", "i", "terms"]], ["<", "i", ["-", "terms", 1]]),
             ("entryWitness", ["slice", "axisOffset", "trialPos", 1], ["slice", "axisMin", "trialPos", 1]),
             ("entryWitness", ["!", ["at", "orderDir", "peerEdge"]], 1),
@@ -3319,6 +3324,9 @@ def check(source, graph, effects):
                             ("carryDigit", "updates"), ("carryDigit", "requires"), ("carryDigit", "ensures"),
                             ("orientTrial", "ensures"), ("trialLink", "ensures"), ("trialProduct", "ensures"),
                             ("trialPart", "requires"), ("trialPart", "ensures"), ("trialDigit", "ensures"),
+                            ("trialMove", "requires"), ("trialMove", "ensures"), ("trialMove", "arithmetic"),
+                            ("moveCoordinate", "requires"), ("moveCoordinate", "updates"), ("moveCoordinate", "ensures"),
+                            ("trialResidual", "requires"), ("trialResidual", "ensures"),
                             ("advanceDigit", "ensures"), ("raiseTrial", "updates"), ("raiseTrial", "requires")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_entry_contracts(changed), name + ": missing entry condition")

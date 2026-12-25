@@ -2085,6 +2085,34 @@ static V z_exactSlope(V v0,V v1){
 if(v0<-18014398509481984LL||v0>18014398509481984LL) cl_stop("argument-range");
 if(v1<0LL||v1>18014398509481984LL) cl_stop("argument-range");
 return f_exactSlope(v0,v1);}
+static long long f_trialMove(long long v0, long long v1, long long v2, long long v3) {
+long long v4=(v2 / v3);
+if((v4 < (0LL))){
+return (-(v1) - (v0 / v4));
+}
+return (v1 - (v0 / v4));
+}
+static V z_trialMove(V v0,V v1,V v2,V v3){
+if(v0<-306244774661193728LL||v0>306244774661193728LL) cl_stop("argument-range");
+if(v1<-1LL||v1>1LL) cl_stop("argument-range");
+if(v2<-18014398509481984LL||v2>18014398509481984LL) cl_stop("argument-range");
+if(v3<1LL||v3>18014398509481984LL) cl_stop("argument-range");
+if(!(((((v2 % v3) == (0LL)) && ((v2 / v3) != (0LL))) && ((v1 == (0LL)) || ((v1 > (0LL)) ? (v0 <= (0LL)) : (v0 >= (0LL))))))) cl_stop("precondition");
+return f_trialMove(v0,v1,v2,v3);}
+static long long f_trialResidual(long long v0, long long v1, long long v2, long long v3, long long v4) {
+    long long v5 = (v3 / v4);
+    long long v6 = (v0 - (v5 * v1));
+    long long v7 = (v6 + (v5 * v2));
+    return v7;
+}
+static V z_trialResidual(V v0,V v1,V v2,V v3,V v4){
+if(v0<-306244774661193728LL||v0>306244774661193728LL) cl_stop("argument-range");
+if(v1<0LL||v1>18014398509481984LL) cl_stop("argument-range");
+if(v2<0LL||v2>18014398509481984LL) cl_stop("argument-range");
+if(v3<-18014398509481984LL||v3>18014398509481984LL) cl_stop("argument-range");
+if(v4<1LL||v4>18014398509481984LL) cl_stop("argument-range");
+if(!(((((v1 <= v4) && (v2 <= v4)) && ((v0 - ((v3 / v4) * v1)) >= (-288230376151711744LL))) && ((v0 - ((v3 / v4) * v1)) <= (288230376151711744LL))))) cl_stop("precondition");
+return f_trialResidual(v0,v1,v2,v3,v4);}
 static long long f_forcedInput(long long v0, long long v1, long long v2, long long v3, long long v4) {
 if(((v2 < (0LL)) || (v2 > v1))){
 return ((-9223372036854775807LL - 1LL));
@@ -10723,14 +10751,9 @@ while(((t[0]=v_j,t[1]=v_n,t[0]<t[1])&&(t[0]=(t[0]=v_v,z_sign(t[0])),t[1]=v_side,
 V v_width=AT(b_delta,(t[0]=(t[0]=AT(b_axisRow,v_j),t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
 V v_span=AT(b_delta,(t[0]=(t[0]=v_i,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
 if((v_width&&v_span)){
-V v_slope=(t[0]=v_span,t[1]=v_width,cl_div(t[0],t[1]));
 V v_prior=AT(b_axisOffset,v_j);
-V v_move=(t[0]=(t[0]=(t[0]=(t[0]=v_side,t[1]=v_v,cl_sub(t[0],t[1])),z_abs(t[0])),t[1]=(v_side?(t[1]=(t[1]=v_slope,z_abs(t[1])),t[2]=(1LL),cl_sub(t[1],t[2])):(0LL)),cl_add(t[0],t[1])),t[1]=(t[1]=v_slope,z_abs(t[1])),cl_div(t[0],t[1]));
-if((t[0]=(t[0]=(t[0]=v_side,t[1]=v_v,cl_sub(t[0],t[1])),z_sign(t[0])),t[1]=(t[1]=v_slope,z_sign(t[1])),t[0]!=t[1])){
-v_move=cl_sub(0,v_move);
-}
-V v_moved=(t[0]=v_j,t[1]=AT(b_axisMin,v_j),t[2]=AT(b_axisMax,v_j),t[3]=v_move,z_moveCoordinate(b_axisOffset,t[0],t[1],t[2],t[3]));
-v_v=(t[0]=v_v,t[1]=(t[1]=(t[1]=v_moved,t[2]=v_prior,cl_sub(t[1],t[2])),t[2]=v_slope,cl_mul(t[1],t[2])),cl_add(t[0],t[1]));
+V v_moved=(t[0]=v_j,t[1]=AT(b_axisMin,v_j),t[2]=AT(b_axisMax,v_j),t[3]=(t[3]=v_v,t[4]=v_side,t[5]=v_span,t[6]=v_width,z_trialMove(t[3],t[4],t[5],t[6])),z_moveCoordinate(b_axisOffset,t[0],t[1],t[2],t[3]));
+v_v=(t[0]=v_v,t[1]=v_prior,t[2]=v_moved,t[3]=v_span,t[4]=v_width,z_trialResidual(t[0],t[1],t[2],t[3],t[4]));
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }

@@ -345,7 +345,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,trialMove,moveCoordinate,trialResidual,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -416,13 +416,10 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
                 [delta,axisRow,j] var width = delta[axisRow[j]*16+j];
                 [delta,i,j] var span = delta[i*16+j];
                 [width,span] if (width && span) {
-                    [span,width] var slope = span/width;
                     [axisOffset,j] var prior = axisOffset[j];
-                    // Leave an integral residual for the next axis on equality.
-                    [abs,side,v,slope] var move = (abs(side-v)+(side ? abs(slope)-1 : 0))/abs(slope);
-                    [sign,side,v,slope] if (sign(side-v)!=sign(slope)) { [move] move = -move; }
-                    [moveCoordinate,axisOffset,j,axisMin,axisMax,move] var moved = moveCoordinate(axisOffset,j,axisMin[j],axisMax[j],move);
-                    [v,moved,prior,slope] v = v+(moved-prior)*slope;
+                    [moveCoordinate,axisOffset,j,axisMin,axisMax,trialMove,v,side,span,width] var moved =
+                        moveCoordinate(axisOffset,j,axisMin[j],axisMax[j],trialMove(v,side,span,width));
+                    [trialResidual,v,prior,moved,span,width] v = trialResidual(v,prior,moved,span,width);
                 }
                 [j] j = j+1;
             }
