@@ -6083,38 +6083,24 @@ static long long f_concreteUnit(long long v0) {
 static V z_concreteUnit(V v0){
 if(v0<0LL||v0>65536LL) cl_stop("argument-range");
 return f_concreteUnit(v0);}
-static long long f_unitRule(long long v0, long long v1, long long v2) {
+static long long f_unitRule(long long v0, long long v1, long long v2, long long v3) {
+if(((v0 == v3) || (v1 == v3))){
+return (((v2 == (0LL)) && (v0 == v1)) ? v0 : (-3LL));
+}
 if((v2 == (0LL))){
 if((v0 == (65536LL))){
 return v1;
 }
-if(((v0 != v1) && (v1 != (65536LL)))){
-return (-1LL);
+return (((v0 == v1) || (v1 == (65536LL))) ? v0 : (-1LL));
 }
-return v0;
+return (((v1 == (0LL)) || (v1 == (65536LL))) ? ((v0 == (65536LL)) ? (0LL) : v0) : ((v2 == (1LL)) ? (((v0 == (0LL)) || (v0 == (65536LL))) ? v1 : (-2LL)) : ((v0 == v1) ? (0LL) : (-2LL))));
 }
-long long v3=f_concreteUnit(v0);
-long long v4=f_concreteUnit(v1);
-if((v4 == (0LL))){
-return v3;
-}
-if((v2 < (0LL))){
-if((v3 == v4)){
-return (0LL);
-}
-}
-else {
-if((v3 == (0LL))){
-return v4;
-}
-}
-return (-2LL);
-}
-static V z_unitRule(V v0,V v1,V v2){
+static V z_unitRule(V v0,V v1,V v2,V v3){
 if(v0<0LL||v0>65536LL) cl_stop("argument-range");
 if(v1<0LL||v1>65536LL) cl_stop("argument-range");
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
-return f_unitRule(v0,v1,v2);}
+if(v3<1LL||v3>65535LL) cl_stop("argument-range");
+return f_unitRule(v0,v1,v2,v3);}
 static long long f_factorSign(const char *v0, long long v1, long long v2) {
 if((v1 == (0LL))){
 if((((((long long)cl_text_length(v0)) >= (2LL)) && (((long long)(unsigned char)v0[(0LL)]) == (49LL))) && (((long long)(unsigned char)v0[(1LL)]) == (47LL)))){
@@ -12403,18 +12389,14 @@ v_pass=(t[0]=v_pass,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_unitPair(V v_a,V v_b,V v_mode,V v_at){V t[3];static V l[6];cl_enter();
+static V z_unitPair(V v_a,V v_b,V v_mode,V v_at){V t[4];static V l[4];cl_enter();
 {
-V v_pairKind=(t[0]=(t[0]=v_a,t[1]=cl_literal(&l[0],"$string"),t[0]==t[1]),t[1]=(t[1]=v_b,t[2]=cl_literal(&l[1],"$string"),t[1]==t[2]),t[2]=(v_mode?(2LL):(0LL)),z_stringRule(t[0],t[1],t[2]));
-if((t[0]=v_pairKind,t[1]=(0LL),t[0]<t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[2],"type"),t[2]=cl_literal(&l[3],"string"),z_issue(t[0],t[1],t[2]));
+V v_tag=(t[0]=v_a,t[1]=v_b,t[2]=v_mode,t[3]=cl_literal(&l[0],"$string"),z_unitRule(t[0],t[1],t[2],t[3]));
+if((t[0]=v_tag,t[1]=(-3LL),t[0]==t[1])){
+(t[0]=v_at,t[1]=cl_literal(&l[1],"type"),t[2]=cl_literal(&l[2],"string"),z_issue(t[0],t[1],t[2]));
 }
-if(v_pairKind){
-return cl_leave(cl_literal(&l[4],"$string"));
-}
-V v_tag=(t[0]=v_a,t[1]=v_b,t[2]=v_mode,z_unitRule(t[0],t[1],t[2]));
 if((t[0]=v_tag,t[1]=(-1LL),t[0]==t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[5],"unit-mismatch"),t[2]=(v_b?v_b:v_a),z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[3],"unit-mismatch"),t[2]=(v_b?v_b:v_a),z_issue(t[0],t[1],t[2]));
 }
 if((t[0]=v_tag,t[1]=(-2LL),t[0]!=t[1])){
 return cl_leave(v_tag);

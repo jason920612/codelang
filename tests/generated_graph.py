@@ -2841,7 +2841,7 @@ def check(source, graph, effects):
                             ("widthBase", "inputs"), ("widthBase", "ensures"),
                             ("joinedPart", "ensures"), ("joinedPart", "inputs"), ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
-                            ("unitRule", "ensures"), ("addPower", "updates"),
+                            ("unitRule", "ensures"), ("unitRule", "inputs"), ("addPower", "updates"),
                             ("beginParameter", "updates"), ("beginParameter", "ensures"), ("cellOwner", "ensures"),
                             ("declareWidth", "updates"), ("declareWidth", "ensures"), ("declareWidth", "uses"),
                             ("storeBounds", "ensures"), ("storeBounds", "updates"), ("storeBounds", "arithmetic"),
@@ -2854,15 +2854,25 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
         changed = json.loads(json.dumps(graph["functions"]))
-        plan = next(f for f in changed if f["fn"] == "unitRule")["ensures"][1]
-        # Looks identical on representative IDs 1 and 2. The rule must not
-        # be allowed to inspect a particular interned name.
-        plan[2] = ["?:", ["==", "left", 51], 0, plan[2]]
+        decision = next(f for f in changed if f["fn"] == "unitRule")["ensures"]
+        guard = decision[2]
+        decision[2] = 1
+        rejects(lambda: check_unit_contracts(changed), "lost literal guard")
+        decision[2] = guard
+        plan = decision[1]
+        original = plan[2]
+        plan[2] = original[3]
+        rejects(lambda: check_unit_contracts(changed), "text adapted as a literal")
+        # A numeric special case outside the representative IDs must fail.
+        plan[2] = ["?:", ["==", "left", 51], 0, original]
         rejects(lambda: check_unit_contracts(changed), "special-cased unit handle")
         changed = [dict(f, body=[s for s in f["body"] if s[1] != "assert"])
                    if f["fn"] == "textRank" else f for f in graph["functions"]]
         rejects(lambda: check_unit_contracts(changed), "missing literal round trip")
         for name, needle, replacement in [
+            ("unitPair", ["call", "unitRule", "a", "b", "mode", ["text", "$string"]],
+                         ["call", "unitRule", "a", "b", "mode", ["text", "string"]]),
+            ("unitPair", ["==", "tag", -3], ["==", "tag", -1]),
             ("unitPair", ["==", "tag", -1], ["==", "tag", -2]),
             ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
             ("measure", ["?:", ["==", "k", ["text", "id"]], 0, ["call", "measure", ["at", "child", ["*", "e", 8]], "f"]], 0),

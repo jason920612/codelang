@@ -145,7 +145,7 @@
     "traceEmit": {"statements": 72, "expressions": 231, "dependencySlots": 210},
     "traceExpr": {"statements": 75, "expressions": 290, "dependencySlots": 249},
     "traceNodes": {"statements": 14, "expressions": 128, "dependencySlots": 82},
-    "unitPair": {"statements": 15, "expressions": 53, "dependencySlots": 54},
+    "unitPair": {"statements": 12, "expressions": 41, "dependencySlots": 45},
     "unpackDigit": {"statements": 37, "expressions": 200, "dependencySlots": 153},
     "verify": {"statements": 21, "expressions": 69, "dependencySlots": 91},
     "verifyOne": {"statements": 15, "expressions": 93, "dependencySlots": 97},

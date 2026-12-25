@@ -3046,16 +3046,18 @@ def check_unit_contracts(functions):
     concrete = contract("concreteUnit", [["tag", tag]], [0, 65535])
     require(concrete == ["==", "result", ["?:", ["==", "tag", literal], 0, "tag"]],
             "incorrect unit marker")
-    decision = contract("unitRule", [["left", tag], ["right", tag], ["mode", sign]],
-                        [-2, literal], uses=("ConcreteUnit",))
-    require(decision[:1] == ["&&"] and decision[1][:2] == ["==", "result"], "missing unit decision")
+    decision = contract("unitRule", [["left", tag], ["right", tag], ["mode", sign], ["textTag", [1, 65535]]],
+                        [-3, literal])
+    both = ["&&", ["&&", ["==", "mode", 0], ["==", "left", literal]], ["==", "right", literal]]
+    require(len(decision) == 3 and decision[0] == "&&" and decision[1][:2] == ["==", "result"]
+            and decision[2] == ["||", ["!=", "result", literal], both], "missing unit decision or literal guard")
 
-    # Equality with zero, the marker, or the other operand cannot distinguish
-    # a renaming of the nonzero unit IDs. Forbid all other observations,
-    # including comparisons to a particular name and arithmetic on names.
+    # Zero and the literal are fixed. A renaming can map the text marker
+    # to 3 and the two remaining distinct unit names to 1 and 2. Permit
+    # only equality tests invariant under such a renaming.
     def evaluate(expr, args):
         if not isinstance(expr, list):
-            require(expr in ("left", "right", 0, literal, -1, -2), "unsupported unit result")
+            require(expr in ("left", "right", "textTag", 0, literal, -1, -2, -3), "unsupported unit result")
             return args.get(expr, expr)
         require(len(expr) == 4 and expr[0] == "?:", "unsupported unit expression")
         return evaluate(expr[2] if predicate(expr[1], args) else expr[3], args)
@@ -3065,17 +3067,21 @@ def check_unit_contracts(functions):
         if op == "||":
             return predicate(a, args) or predicate(b, args)
         require(op == "==" and (a == "mode" and b in (-1, 0, 1) or
-                a in ("left", "right") and b in ("left", "right", 0, literal)), "unsupported unit predicate")
+                a in ("left", "right") and b in ("left", "right", "textTag", 0, literal)), "unsupported unit predicate")
         return args[a] == args.get(b, b)
 
-    for a in (0, 1, 2, literal):
-        for b in (0, 1, 2, literal):
+    text_tag = 3
+    classes = (0, 1, 2, text_tag, literal)
+    for a in classes:
+        for b in classes:
             x, y = a % literal, b % literal
             expected = (b if a == literal else a if b in (a, literal) else -1,
                         -2 if x and y else x or y,
                         x if not y else 0 if x == y else -2)
+            if text_tag in (a, b):
+                expected = (text_tag if a == b else -3, -3, -3)
             for mode, result in zip((0, 1, -1), expected):
-                require(evaluate(decision[1][2], dict(left=a, right=b, mode=mode)) == result,
+                require(evaluate(decision[1][2], dict(left=a, right=b, mode=mode, textTag=text_tag)) == result,
                         "inconsistent unit decision")
 
     change = ["+", at("power"), "change"]
@@ -3187,10 +3193,8 @@ def check_unit_storage(procedures, buffers):
 
     bad = do("issue", "at", text("type"), "k")
     require(bodies["unitPair"] == [
-        ["var", "pairKind", string_rule(["?:", "mode", 2, 0])],
-        guard(["<", "pairKind", 0], do("issue", "at", text("type"), text("string"))),
-        guard("pairKind", ["return", marker]),
-        ["var", "tag", call("unitRule", "a", "b", "mode")],
+        ["var", "tag", call("unitRule", "a", "b", "mode", marker)],
+        guard(["==", "tag", -3], do("issue", "at", text("type"), text("string"))),
         guard(["==", "tag", -1], do("issue", "at", text("unit-mismatch"), ["?:", "b", "b", "a"])),
         guard(["!=", "tag", -2], ["return", "tag"]), ["set", at("factorState"), 0],
         guard(call("concreteUnit", "a"), do("parseFactors", "a", 1, "at")),

@@ -17,11 +17,9 @@ buffer indexUnit[24584];
 
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.
-unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,factorState,concreteUnit,parseFactors,canonicalUnit] {
-    [stringRule,a,b,mode] var pairKind = stringRule(a=="$string",b=="$string",mode ? 2 : 0);
-    [pairKind] if (pairKind<0) { [issue,at] issue(at,"type","string"); }
-    [pairKind] if (pairKind) { [] return "$string"; }
-    [unitRule,a,b,mode] var tag = unitRule(a,b,mode);
+unverified proc unitPair(a,b,mode,at) uses [unitRule,issue,factorState,concreteUnit,parseFactors,canonicalUnit] {
+    [unitRule,a,b,mode] var tag = unitRule(a,b,mode,"$string");
+    [tag] if (tag==-3) { [issue,at] issue(at,"type","string"); }
     [tag] if (tag==-1) { [issue,at,b,a] issue(at,"unit-mismatch",b ? b : a); }
     [tag] if (tag!=-2) { [tag] return tag; }
     [factorState] factorState[0] = 0;

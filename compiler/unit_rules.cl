@@ -356,33 +356,31 @@ fn concreteUnit implements ConcreteUnit {
     return [tag] = tag < 65536 ? tag : 0;
 }
 
-// Mode zero asks for compatibility, 1 multiplies and -1 divides.
-// -1 rejects a mismatch. -2 requests factor normalization. Only two
-// literal alternatives can preserve the literal marker.
-intent UnitRule(left: 0..65536, right: 0..65536, mode: -1..1) -> -2..65536 {
-    uses [ConcreteUnit];
-    ensures result == (mode == 0 ?
-        (left == 65536 ? right : right == 65536 || left == right ? left : -1) :
+// Mode 0 binds, 1 multiplies and -1 divides. A text operand always
+// takes precedence over integer literal adaptation. Negative results
+// denote a unit mismatch (-1), normalization (-2) or type error (-3).
+intent UnitRule(left: 0..65536, right: 0..65536, mode: -1..1, textTag: 1..65535) -> -3..65536 {
+    uses [];
+    ensures result == (left == textTag || right == textTag ?
+        (mode == 0 ? (left == right ? textTag : -3) : -3) :
+        mode == 0 ? (left == 65536 ? right : right == 65536 || left == right ? left : -1) :
         right == 0 || right == 65536 ? (left == 65536 ? 0 : left) :
         mode == 1 ? (left == 0 || left == 65536 ? right : -2) :
         left == right ? 0 : -2) &&
         (result != 65536 || mode == 0 && left == 65536 && right == 65536);
 }
 proc unitRule implements UnitRule {
+    [left,right,textTag] if (left == textTag || right == textTag) {
+        [left,right,mode] return mode == 0 && left == right ? left : -3;
+    }
     [mode] if (mode == 0) {
         [left] if (left == 65536) { [right] return right; }
-        [left,right] if (left != right && right != 65536) { [] return -1; }
-        [left] return left;
+        [left,right] return left == right || right == 65536 ? left : -1;
     }
-    [concreteUnit,left] var a = concreteUnit(left);
-    [concreteUnit,right] var b = concreteUnit(right);
-    [b] if (b == 0) { [a] return a; }
-    [mode] if (mode < 0) {
-        [a,b] if (a == b) { [] return 0; }
-    } else {
-        [a] if (a == 0) { [b] return b; }
-    }
-    [] return -2;
+    [left,right,mode] return
+        right == 0 || right == 65536 ? (left == 65536 ? 0 : left) :
+        mode == 1 ? (left == 0 || left == 65536 ? right : -2) :
+        left == right ? 0 : -2;
 }
 
 // At offset zero a leading "1/" starts a reciprocal. A positive
