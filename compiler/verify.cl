@@ -824,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -887,7 +887,11 @@ unverified proc symbolic(e,frame,demand) uses [mergeRange,abs,prefixOrder,orderA
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame,0);
-    [k,slot,e] if (k=="+" && slot[e]==3) {
+    // Preserve the original operands for contents, error order and slices.
+    [x] var leftWidth = x;
+    [y] var rightWidth = y;
+    [k,slot,e] var concat = k=="+" && slot[e]==3;
+    [concat] if (concat) {
         [hi,x] if (!hi[x]) { [y] return y; }
         [hi,y] if (!hi[y]) { [x] return x; }
         // Both children have been checked. Equal lengths or a common
@@ -900,11 +904,43 @@ unverified proc symbolic(e,frame,demand) uses [mergeRange,abs,prefixOrder,orderA
             sameTermOperand(formB[formB[first]],formA[formB[last]],0)) {
             [readCell,e,frame,first,last] return readCell(e,frame,first,last);
         }
-        [checked,arithmeticTerm,interval,textBytes,lo,x,hi,at] var leftWidth =
+        [checked,arithmeticTerm,interval,textBytes,lo,x,hi,at] leftWidth =
             checked(arithmeticTerm(interval(textBytes(lo[x]),textBytes(hi[x]),0),"#",x,x),at);
-        [checked,arithmeticTerm,interval,textBytes,lo,y,hi,at] var rightWidth =
+        [checked,arithmeticTerm,interval,textBytes,lo,y,hi,at] rightWidth =
             checked(arithmeticTerm(interval(textBytes(lo[y]),textBytes(hi[y]),0),"#",y,y),at);
-        [checked,arithmeticTerm,add,leftWidth,rightWidth,at] var total =
+    }
+    // Group two byte lengths before a fixed offset. The original inner
+    // expression has already been checked. Each new partial sum is at
+    // most 12288, including on a path where the requested join cannot fit.
+    [] var grouped = 0;
+    [k,hi,leftWidth,lo,rightWidth] if (k=="+" && hi[leftWidth]!=lo[leftWidth] && hi[rightWidth]!=lo[rightWidth]) {
+        [formRow,leftWidth] var front = formRow[leftWidth];
+        [formRow,rightWidth] var back = formRow[rightWidth];
+        [formKind,front,back] var group = formKind[front]=="+" && formKind[back]=="#" ? front :
+            formKind[back]=="+" && formKind[front]=="#" ? back : 0;
+        [group] if (group) {
+            [formA,group] var p = formA[group];
+            [formB,group] var q = formB[group];
+            [widthBase,formKind,formRow,p,q,lo,hi] var keep = widthBase(
+                formKind[formRow[p]]=="#",formKind[formRow[q]]=="#",lo[p],hi[p],lo[q],hi[q]);
+            [keep] if (keep) {
+                [keep,p,q] var unit = keep==1 ? p : q;
+                [group,front,rightWidth,leftWidth] var peer = group==front ? rightWidth : leftWidth;
+                [checked,arithmeticTerm,add,leftWidth,rightWidth,at] var priorSum =
+                    checked(arithmeticTerm(add(leftWidth,rightWidth,1,at),"+",leftWidth,rightWidth),at);
+                [checked,arithmeticTerm,add,unit,peer,at] var lengths =
+                    checked(arithmeticTerm(add(unit,peer,1,at),"+",unit,peer),at);
+                [keep,p,q] var extra = keep==1 ? q : p;
+                [checked,arithmeticTerm,add,lengths,extra,at] grouped =
+                    checked(arithmeticTerm(add(lengths,extra,1,at),"+",lengths,extra),at);
+                // A remaining-capacity guard can mention the original pair.
+                [narrow,lo,hi,grouped,priorSum] narrow(lo[grouped,1],hi[grouped,1],lo[priorSum],hi[priorSum]);
+                [checked,grouped,at] checked(grouped,at);
+            }
+        }
+    }
+    [concat] if (concat) {
+        [grouped,checked,arithmeticTerm,add,leftWidth,rightWidth,at] var total = grouped ? grouped :
             checked(arithmeticTerm(add(leftWidth,rightWidth,1,at),"+",leftWidth,rightWidth),at);
         [hi,total,compareValues,interval,at,e] if (hi[total]>4096 && !compareValues(total,interval(4096,0,2),3,at,e,0)) {
             [issue,at] issue(at,"string-length","cannot prove concatenation fits");
@@ -935,6 +971,7 @@ unverified proc symbolic(e,frame,demand) uses [mergeRange,abs,prefixOrder,orderA
             [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at);
             [joined] if (joined) { [checked,joined,at] return checked(joined,at); }
         }
+        [grouped] if (grouped) { [grouped] return grouped; }
         [checked,arithmeticTerm,add,x,y,k,at] return checked(arithmeticTerm(add(x,y,k=="+" ? 1 : -1,at),k,x,y),at);
     }
     [k] if (k=="*") {

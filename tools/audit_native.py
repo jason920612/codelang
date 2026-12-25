@@ -743,6 +743,16 @@ def check_propagation(procedures):
                ["var", "status", call("projectionState", *pair("x"), *pair("left"), *pair("right"),
                                       "firstMove", "secondMove")],
                ["if", ["<", "status", 0], [["return", 1]], []], remember("status")]
+
+    def not_width(child):
+        return ["!=", at("formKind", at("formRow", at(child, "root"))), ["text", "#"]]
+
+    wrong = ["||", ["!", "root"], ["!=", op, ["text", "+"]]]
+    choose = ["?:", ["==", *pair("right")], "left", ["?:", ["==", *pair("left")], "right", 0]]
+    inverse.extend([
+        ["set", "x", ["?:", ["||", ["!", "descend"], "diff"], 0, choose]], ["set", "descend", 0],
+        ["set", "root", ["?:", "x", at("formRow", "x"), 0]],
+        ["if", ["||", ["||", wrong, not_width("formA")], not_width("formB")], [["set", "root", 0]], []]])
     a, b, sign = (at(key, "edgeId") for key in ("orderLeft", "orderRight", "orderDir"))
     sweep = [["var", "x", ["?:", "reverse", b, a]], ["var", "y", ["?:", "reverse", a, b]],
              ["var", "side", ["?:", "reverse", ["-", sign], sign]],
@@ -754,7 +764,8 @@ def check_propagation(procedures):
                  ["var", "moved", call("applyOrder", *target("subject"), call("textEndpoint", at("lo", "x"), 0),
                                         call("textEndpoint", at("hi", "x"), 1), 0)], remember("moved"),
                  ["if", [">", *pair("subject")], [["return", 1]], []]], []],
-             ["if", ["||", ["==", op, ["text", "+"]], difference], inverse, []],
+             ["var", "descend", 1],
+             ["while", ["&&", "root", ["||", ["==", op, ["text", "+"]], difference]], inverse],
              ["set", "reverse", ["+", "reverse", 1]]]
     edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
             ["if", a, [["var", "reverse", 0], ["while", ["<", "reverse", 2], sweep]], []],
@@ -1757,7 +1768,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1953,6 +1964,17 @@ def check_unit_contracts(functions):
     contract("emitJoin", [[x, [0, 1]] for x in ("needed", "module")], ["string"])
     for module in (False, True):
         join_source(specs["emitJoin"], module)
+
+    def shifted(x, y):
+        variable = ["&&", ["==", "width"+x, 1], ["!=", "low"+x, "high"+x]]
+        constant = ["&&", variable, ["==", "low"+y, "high"+y]]
+        return ["&&", ["&&", constant, ["<", 0, "low"+y]], ["<=", "low"+y, 4096]]
+
+    contract_rule(functions, ("widthBase",), "width grouping", "i64")("widthBase",
+        [["widthA", [0, 1]], ["widthB", [0, 1]]] + [[t, full] for t in ("lowA", "highA", "lowB", "highB")],
+        [0, 2], ["?:", shifted("A", "B"), 1, ["?:", shifted("B", "A"), 2, 0]])
+    from prove_strings import prove_width_grouping
+    prove_width_grouping()
     size = contract("joinedSize", [[x, [0, 4096]] for x in ("a", "b")], [-1, 4096])
     total = ["+", "a", "b"]
     require(size == ["==", "result", ["?:", ["<=", total, 4096], total, -1]], "incorrect combined length")
@@ -5633,20 +5655,56 @@ def join_expression():
     count = call("joinedSize", call("len", "firstId"), call("len", "lastId"))
     fits = call("compareValues", "total", constant_row(4096), 3, "at", "e", 0)
     limits = [call("textEndpoint", at(t, "total"), i) for i, t in enumerate(("lo", "hi"))]
-    return guard(["&&", ["==", "k", ["text", "+"]], ["==", at("slot", "e"), 3]],
-        guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
-        ["var", "first", at("formRow", "x")], ["var", "last", at("formRow", "y")],
-        guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "first", "last")]),
-        *(["var", n, term(length_row(v), "#", v, v)] for n, v in zip(lengths, ("x", "y"))),
-        ["var", "total", term(call("add", *lengths, 1, "at"), "+", *lengths)],
-        guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
-              do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
-        do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
-        guard(fixed, ["var", "firstId", handle("x")], ["var", "lastId", handle("y")],
-            guard(known, ["var", "literal", call("joinText", "firstId", "lastId")], ["set", rank, call("max", rank, "literal")],
-                  ["return", constant_row(call("textRank", count, "literal"))])),
-        ["var", "resultRow", call("interval", *limits, 0)],
-        ["set", at("joinSize", "resultRow"), "total"], ["return", term("resultRow", "join", "x", "y")])
+
+    def checked_sum(a, b):
+        return term(call("add", a, b, 1, "at"), "+", a, b)
+
+    def kind(row, tag):
+        return ["==", at("formKind", row), ["text", tag]]
+
+    def shifted(x, y):
+        return ["&&", kind(x, "+"), kind(y, "#")]
+
+    def variable(row):
+        return ["!=", at("hi", row), at("lo", row)]
+
+    plus = ["==", "k", ["text", "+"]]
+    use_first = ["==", "keep", 1]
+    combine = guard("keep",
+        ["var", "unit", ["?:", use_first, "p", "q"]],
+        ["var", "peer", ["?:", ["==", "group", "front"], "rightWidth", "leftWidth"]],
+        ["var", "priorSum", checked_sum(*lengths)],
+        ["var", "lengths", checked_sum("unit", "peer")],
+        ["var", "extra", ["?:", use_first, "q", "p"]],
+        ["set", "grouped", checked_sum("lengths", "extra")],
+        do("narrow", cell("lo", "grouped"), cell("hi", "grouped"), at("lo", "priorSum"), at("hi", "priorSum")),
+        do("checked", "grouped", "at"))
+    keep = call("widthBase", *(kind(at("formRow", t), "#") for t in ("p", "q")),
+                *(at(table, t) for t in ("p", "q") for table in ("lo", "hi")))
+    regroup = guard(["&&", ["&&", plus, variable("leftWidth")], variable("rightWidth")],
+        ["var", "front", at("formRow", "leftWidth")], ["var", "back", at("formRow", "rightWidth")],
+        ["var", "group", ["?:", shifted("front", "back"), "front", ["?:", shifted("back", "front"), "back", 0]]],
+        guard("group", ["var", "p", at("formA", "group")], ["var", "q", at("formB", "group")],
+              ["var", "keep", keep], combine))
+    return [
+        ["var", "leftWidth", "x"], ["var", "rightWidth", "y"],
+        ["var", "concat", ["&&", plus, ["==", at("slot", "e"), 3]]],
+        guard("concat",
+            guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
+            ["var", "first", at("formRow", "x")], ["var", "last", at("formRow", "y")],
+            guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "first", "last")]),
+            *(["set", n, term(length_row(v), "#", v, v)] for n, v in zip(lengths, ("x", "y")))),
+        ["var", "grouped", 0], regroup,
+        guard("concat",
+            ["var", "total", ["?:", "grouped", "grouped", checked_sum(*lengths)]],
+            guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
+                  do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
+            do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
+            guard(fixed, ["var", "firstId", handle("x")], ["var", "lastId", handle("y")],
+                guard(known, ["var", "literal", call("joinText", "firstId", "lastId")], ["set", rank, call("max", rank, "literal")],
+                      ["return", constant_row(call("textRank", count, "literal"))])),
+            ["var", "resultRow", call("interval", *limits, 0)],
+            ["set", at("joinSize", "resultRow"), "total"], ["return", term("resultRow", "join", "x", "y")])]
 
 
 def lex_interval(row):
@@ -5906,7 +5964,7 @@ def check_term_evidence(procedures):
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
                                                "symbolic", "readCell", "distinctIndices", "matchCell"}),
-                          ("shiftPair", {"sameTermOperand"}),
+                          ("widthBase", {"symbolic"}), ("shiftPair", {"sameTermOperand"}),
                           ("shiftRow", {"sameTermOperand", "arithmeticTerm"}),
                           ("shiftTotal", {"sameTermOperand", "arithmeticTerm"}),
                           ("subtractShift", {"sameTermOperand", "arithmeticTerm"}),
@@ -6077,10 +6135,16 @@ def check_term_evidence(procedures):
 
     both = paired("a", "b")
     crossed = ["&&", ["&&", ["!", "aligned"], "commute"], paired("b", "a")]
+
+    def is_width(row):
+        return ["==", at("formKind", at("formRow", row)), ["text", "#"]]
+
+    either_length = ["||", ["==", "k", ["text", "#"]], ["&&", ["&&", plus, is_width("a")], is_width("b")]]
+    inherited = ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), *bounds(at("identity", "v")))]
     match = [["var", "aligned", both], ["var", "crossed", crossed],
              ["var", "found", call("shareTerm", cell("identity", "v"), at("termValue", "i"),
                                    at("termOp", "i"), "k", "head", "aligned", "crossed")],
-             stop("found", call("refineOrder", "v"))]
+             ["if", "found", [["if", either_length, [inherited], []], ["return", call("refineOrder", "v")]], []]]
     slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
     different = call("differentShifts", "base", at("termBase", "i"), "offset", at("termOffset", "i"))
     eligible = ["&&", ["==", at("termOp", "i"), "k"], ["||", ["!", "base"], ["!", different]]]
@@ -6246,7 +6310,7 @@ def check_term_evidence(procedures):
     nonzero = ["||", ["!=", y0, 0], ["!=", at("hi", "y"), 0]]
     combine = ["||", plus, ["&&", ["!", value_comparison("x", "y")], nonzero]]
     addition = [["if", combine, [["var", "joined", call("rejoinParts", "k", "x", "y", "at")],
-                                stop("joined", checked("joined"))], []],
+                                stop("joined", checked("joined"))], []], stop("grouped", "grouped"),
                 ["return", checked(call("arithmeticTerm", call("add", "x", "y", ["?:", plus, 1, -1], "at"),
                                         "k", "x", "y"))]]
     negative = [["var", "inner", at("formRow", "x")],
@@ -6260,7 +6324,7 @@ def check_term_evidence(procedures):
          ["return", checked(call("arithmeticTerm", "width", "k", "x", "x"))]], []],
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
-        join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
+        *join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
         prefix_comparison(), span_comparison(),
         ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],

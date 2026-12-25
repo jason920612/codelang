@@ -464,7 +464,9 @@ unverified proc main() uses [store,a,b,c] {
     emit(streamed, [], ["main"], "main")
     assert "cache=unchanged" in emit(streamed, [], [], "main")
     before = cache.read_bytes()
-    for bad, error in ((streamed.replace("ensures", "allows"), "stream-result"),
+    for bad, error in ((streamed.replace("4094", "4095"), "string-length"),
+                       (streamed.replace("#value + 2", "#value + 1"), "proof-required"),
+                       (streamed.replace("ensures", "allows"), "stream-result"),
                        (streamed.replace("fn fieldLine", "unverified fn fieldLine"), "stream-result"),
                        (streamed.replace("[put,fieldLine,nargs,arg] stream", "[fieldLine,nargs,arg] stream"),
                         "missing-dependency put")):

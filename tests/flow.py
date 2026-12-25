@@ -900,9 +900,9 @@ unverified proc main() uses [put,welcome] {
     assert code == invoke(clc, "emit-c", graph, "main")
     exe = build(code, utf8_args=True)
     assert invoke(exe).replace(b"\r\n", b"\n") == b"name=\n"
-    for name in ("小林🙂", "a"*4031):
+    for name in ("小林🙂", "a"*4090, "訪"*1362 + "🙂"):
         assert invoke(exe, name).replace(b"\r\n", b"\n") == b"name=" + name.encode() + b"\n"
-    for width, error in [(4032, b"precondition"), (4097, b"string-length")]:
+    for width, error in [(4091, b"precondition"), (4097, b"string-length")]:
         r = subprocess.run([exe, "x"*width], cwd=work, capture_output=True, timeout=10)
         assert r.returncode and not r.stdout and error in r.stderr, r
     for old, new, error in [
@@ -916,6 +916,35 @@ unverified proc main() uses [put,welcome] {
     ]:
         src.write_text(direct.replace(old, new), encoding="utf-8")
         invoke(clc, "emit-c", src, "main", error=error)
+
+    # Widths may be regrouped in the proof. Preserve the actual contents,
+    # operand order and the original remaining-capacity inequality.
+    formatter = direct.split("unverified proc")[0]
+    join = 'key + "=" + value + "\\n"'
+    for old, new, error in [
+        ("#key + #value <= 4094", "#value + 2 + #key <= 4096", None),
+        ("#key + #value <= 4094", "2 + (#value + #key) <= 4096", None),
+        ("#key + #value + 2", "#value + 1 + #key + 1", None),
+        (join, 'key + ("=" + value) + "\\n"', None),
+        (join, '"=" + key + value + "\\n"', None),
+        ("4094", "4095", "string-length"),
+        ("#key + #value <= 4094", "#key + 2 + #value <= 4097", "string-length"),
+        ("#value + 2", "#value + 1", "proof-required"),
+        ("return [key,value] = " + join, 'return [key,value] = value + "=" + key + "\\n"', "proof-required"),
+        ("return [key,value] = " + join, 'return [key,value] = key + ":" + value + "\\n"', "proof-required"),
+    ]:
+        assert old in formatter
+        src.write_text(formatter.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "fieldLine", "--strict", error=error)
+    for guard in ("#a+1<=4096-#b", "#b<=4096-(#a+1)"):
+        src.write_text(f"""intent Pair(a:string, b:string) -> string {{
+    uses []; requires #a<=4095 && {guard}; ensures result == a+":"+b;
+}}
+fn pair implements Pair {{ return [a,b] = a+":"+b; }}
+""", encoding="utf-8")
+        invoke(clc, "check", src, "--strict")
+        src.write_text(src.read_text(encoding="utf-8").replace("4096-", "4097-"), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error="string-length")
 
     # No output handle is allocated. Keep left-to-right evaluation,
     # ordinary handle allocation and nested capture observable.

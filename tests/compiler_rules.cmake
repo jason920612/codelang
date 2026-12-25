@@ -211,6 +211,14 @@ reject("${broken}" "(proof-required|postcondition) LiteralWidth")
 string(REPLACE "afterByte == 92 || afterByte == 34 ? 2 : 0"
                "afterByte == 92 || afterByte == 34 ? 1 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) LiteralWidth")
+# A length may be regrouped only with a fixed, positive offset.
+string(REPLACE "lowB != highB || lowB <= 0" "lowB == highB || lowB <= 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WidthBase")
+string(REPLACE "lowA > 4096 ? 0 : 2" "lowA > 4096 ? 0 : 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WidthBase")
+string(REPLACE "lowB > 4096 ? 0 : 1" "lowB >= 4096 ? 0 : 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WidthBase")
+
 # Direct output must keep both components in order and must not weaken
 # the checked producer requirements at a raw boundary.
 string(REPLACE "[prefix,name] return prefix + name;" "[prefix,name] return name + prefix;" broken "${original}")

@@ -1,8 +1,8 @@
 // The checked formatter has no I/O. Only main writes the result.
 intent FieldLine(key: string, value: string) -> string {
     uses [];
-    requires #key <= 63 && #value <= 4031;
-    ensures result == key + "=" + value + "\n" && #result == #key + 1 + #value + 1;
+    requires #key + #value <= 4094;
+    ensures result == key + "=" + value + "\n" && #result == #key + #value + 2;
 }
 
 fn fieldLine implements FieldLine {

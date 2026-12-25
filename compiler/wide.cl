@@ -546,7 +546,13 @@ unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase
                 sameTermOperand(termA[i],b,0) && sameTermOperand(termB[i],a,0));
             [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
                 shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
-            [found] if (found) { [refineOrder,v] return refineOrder(v); }
+            [found] if (found) {
+                // The entry sum may also have tightened its operands.
+                [k,formKind,formRow,a,b] if (k=="#" || (k=="+" && formKind[formRow[a]]=="#" && formKind[formRow[b]]=="#")) {
+                    [narrow,lo,v,hi,identity] narrow(lo[v,1],hi[v,1],lo[identity[v]],hi[identity[v]]);
+                }
+                [refineOrder,v] return refineOrder(v);
+            }
         }
         [i,direct] if (!i && direct) {
             [] direct = 0;
@@ -631,7 +637,8 @@ unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseE
                         [moved] if (moved) { [] changed = 1; }
                         [lo,hi,subject] if (lo[subject]>hi[subject]) { [] return 1; }
                     }
-                    [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
+                    [] var descend = 1;
+                    [root,formKind] while (root && (formKind[root]=="+" || formKind[root]=="-")) {
                         [chargeSteps,steps] var inverseCharged = chargeSteps(steps,4);
                         [inverseCharged] if (!inverseCharged) { [error] error("proof-budget"); }
                         [identity,formA,root] var left = identity[formA[root]];
@@ -647,6 +654,16 @@ unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseE
                             projectionState(lo[x],hi[x],lo[left],hi[left],lo[right],hi[right],firstMove,secondMove);
                         [status] if (status<0) { [] return 1; }
                         [status] if (status) { [] changed = 1; }
+                        // One more inverse step for a sum of two lengths
+                        // beneath a fixed offset. A zero root stops the walk.
+                        [descend,diff,lo,hi,left,right] x = !descend || diff ? 0 :
+                            lo[right]==hi[right] ? left : lo[left]==hi[left] ? right : 0;
+                        [] descend = 0;
+                        [formRow,x] root = x ? formRow[x] : 0;
+                        [root,formKind,formRow,formA,formB] if (!root || formKind[root]!="+" ||
+                            formKind[formRow[formA[root]]]!="#" || formKind[formRow[formB[root]]]!="#") {
+                            [] root = 0;
+                        }
                     }
                     [reverse] reverse = reverse+1;
                 }

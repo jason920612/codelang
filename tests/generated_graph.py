@@ -2321,6 +2321,7 @@ def check(source, graph, effects):
                             ("spanText", "requires"), ("spanText", "ensures"), ("spanFits", "ensures"), ("emitSpan", "ensures"),
                             ("spanOrdered", "ensures"), ("relativeSpan", "ensures"), ("acrossJoin", "ensures"),
                             ("relativeSpan", "inputs"), ("acrossJoin", "inputs"), ("spanOrdered", "inputs"),
+                            ("widthBase", "inputs"), ("widthBase", "ensures"),
                             ("joinedPart", "ensures"), ("joinedPart", "inputs"), ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
@@ -2688,6 +2689,8 @@ def check(source, graph, effects):
         changed = mutate_body("propagateEntry", ["call", "textEndpoint", ["at", "lo", "x"], 0],
                               ["call", "textEndpoint", ["at", "lo", "x"], 1])
         rejects(lambda: check_propagation(changed), "propagateEntry: wrong string length bound")
+        changed = mutate_body("propagateEntry", ["||", ["!", "descend"], "diff"], "diff")
+        rejects(lambda: check_propagation(changed), "propagateEntry: repeat a nested inverse step")
         for name, needle, replacement in [
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),
@@ -2789,6 +2792,10 @@ def check(source, graph, effects):
             ("arithmeticTerm", ["&&", ["!", "i"], "direct"], ["&&", ["!", "i"], ["!", "direct"]]),
             ("divide", ["call", "remainderRange", ["at", "lo", "x"], ["at", "lo", "y"], ["at", "hi", "y"], 0], 0),
             ("arithmeticTerm", ["at", "joinSize", ["at", "formRow", "a"]], ["at", "joinSize", "a"]),
+            ("arithmeticTerm", ["at", "hi", ["at", "identity", "v"]], ["at", "hi", "a"]),
+            ("symbolic", ["?:", ["==", "keep", 1], "q", "p"], ["?:", ["==", "keep", 1], "p", "q"]),
+            ("symbolic", ["call", "add", "unit", "peer", 1, "at"], ["call", "add", "unit", "unit", 1, "at"]),
+            ("symbolic", ["at", "hi", "priorSum"], ["at", "hi", "lengths"]),
             ("symbolic", [">", ["at", "hi", "total"], 4096], [">", ["at", "hi", "total"], 4097]),
             ("symbolic", ["call", "joinText", "firstId", "lastId"], ["call", "joinText", "firstId", "firstId"]),
             ("symbolic", ["call", "arithmeticTerm", "resultRow", ["text", "join"], "x", "y"],

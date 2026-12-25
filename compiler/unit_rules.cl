@@ -121,6 +121,24 @@ proc stringRule implements StringRule {
     [operation] return operation < 2 ? 1 : -1;
 }
 
+// One child must be a byte length and the other a fixed, small offset.
+// Code 1 keeps the first child. Code 2 keeps the second child.
+intent WidthBase<i64>(widthA: 0..1, widthB: 0..1,
+    lowA: -9223372036854775808..9223372036854775807,
+    highA: -9223372036854775808..9223372036854775807,
+    lowB: -9223372036854775808..9223372036854775807,
+    highB: -9223372036854775808..9223372036854775807) -> 0..2 {
+    uses [];
+    ensures result == (widthA == 1 && lowA != highA && lowB == highB && 0 < lowB && lowB <= 4096 ? 1 :
+        widthB == 1 && lowB != highB && lowA == highA && 0 < lowA && lowA <= 4096 ? 2 : 0);
+}
+proc widthBase implements WidthBase {
+    [lowA,highA] if (lowA == highA) {
+        [widthB,lowB,highB,lowA] return widthB == 0 || lowB == highB || lowA <= 0 || lowA > 4096 ? 0 : 2;
+    }
+    [widthA,lowB,highB] return widthA == 0 || lowB != highB || lowB <= 0 || lowB > 4096 ? 0 : 1;
+}
+
 // Total byte count, with a separate failure result. Every valid
 // output has room for a trailing zero in a 4097-byte object.
 intent JoinedSize(a: 0..4096, b: 0..4096) -> -1..4096 {

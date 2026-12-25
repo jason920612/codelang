@@ -408,6 +408,29 @@ def prove_adjacent():
 
 
 @lru_cache(maxsize=1)
+def prove_width_grouping():
+    """Regroup checked lengths with a bounded offset, preserving both enclosures."""
+    from prove_runtime import ONE, START, LAST, POS, N, LEN, OFF, entails
+
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    # START and LAST represent byte counts. POS is the fixed operand.
+    domain = (zero - START, START - cap, zero - LAST, LAST - cap, ONE - POS, POS - cap)
+    subtotal = START + LAST
+    grouped = subtotal + POS
+    for original in ((START + POS) + LAST, (POS + START) + LAST,
+                     LAST + (START + POS), LAST + (POS + START)):
+        entails(domain, (zero - subtotal, subtotal - cap.times(2),
+                         zero - grouped, grouped - cap.times(3), grouped - ONE.times(2147483647),
+                         original - grouped, grouped - original), "bounded regrouping of lengths")
+        # Either order may have obtained a sharper upper bound. N is
+        # the original upper bound and LEN is the regrouped upper bound.
+        limits = domain + (original - N, grouped - LEN)
+        for bound in (N, LEN):
+            entails(limits + (bound - OFF,), (original - OFF, START + POS - OFF,
+                    LAST + POS - OFF, subtotal - (OFF - POS)), "combined length and partial sums")
+
+
+@lru_cache(maxsize=1)
 def prove_join_parts():
     """Transport an absolute half-open interval down one checked join."""
     from prove_runtime import ONE, START, LAST, POS, N, LEN, OFF, entails
