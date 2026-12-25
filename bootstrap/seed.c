@@ -253,7 +253,7 @@ static V b_varUnit[24584];
 static V b_indexUnit[24584];
 static V b_atoms[32];
 static V b_exponent[32];
-static V b_atomCount[1];
+static V b_factorState[6];
 static V b_edgeMode[65536];
 static V b_listedMode[513];
 static V b_peakCells[1025];
@@ -6109,11 +6109,70 @@ long long v2=(v0[(0LL)] + v1);
 v0[(0LL)]=v2;
 return v2;
 }
-static V z_addPower(V v0[1],V v1){
-for(int j=0;j<1;++j) if(v0[j]<-32LL||v0[j]>32LL) cl_stop("argument-range");
+static long long f_beginFactor(long long v0[6], long long v1, long long v2) {
+long long v3=((v1 == (0LL)) ? (v0[(3LL)] + ((v2 == (0LL)) ? (0LL) : (1LL))) : ((v2 == v1) ? (0LL) : (2LL)));
+v0[(1LL)]=v3;
+v0[(2LL)]=(0LL);
+v0[(3LL)]=v3;
+v0[(4LL)]=((v1 == (0LL)) ? v0[(4LL)] : (0LL));
+v0[(5LL)]=v2;
+return v2;
+}
+static V z_beginFactor(V v0[6],V v1,V v2){
+for(int j=0;j<6;++j) if(v0[j]<-32LL||v0[j]>4096LL) cl_stop("argument-range");
 if(v1<-1LL||v1>1LL) cl_stop("argument-range");
-if(!((((v1 != (0LL)) && ((v0[(0LL)] + v1) >= (-32LL))) && ((v0[(0LL)] + v1) <= (32LL))))) cl_stop("precondition");
-return f_addPower(v0,v1);}
+if(v2<-1LL||v2>2LL) cl_stop("argument-range");
+if(!(((v1 != (0LL)) || ((v0[(3LL)] >= (0LL)) && ((v0[(3LL)] < (4096LL)) || (v2 == (0LL))))))) cl_stop("precondition");
+return f_beginFactor(v0,v1,v2);}
+static long long f_scanFactor(long long v0[6], long long v1) {
+long long v2=v0[(4LL)];
+v0[(2LL)]=((v1 > (0LL)) ? v1 : v0[(2LL)]);
+v0[(4LL)]=(((v1 == (-1LL)) && (v2 < (16LL))) ? (v2 + (1LL)) : v2);
+v0[(3LL)]=(v0[(3LL)] + ((v1 > (0LL)) ? (1LL) : (0LL)));
+return ((v1 == (-2LL)) ? (-2LL) : ((v1 > (0LL)) ? (0LL) : (((v1 == (-3LL)) || (v2 >= (16LL))) ? (-3LL) : (1LL))));
+}
+static V z_scanFactor(V v0[6],V v1){
+for(int j=0;j<6;++j) if(v0[j]<-32LL||v0[j]>4096LL) cl_stop("argument-range");
+if(v1<-3LL||v1>63LL) cl_stop("argument-range");
+if(!((((((v1 != (0LL)) && (v0[(4LL)] >= (0LL))) && (v0[(4LL)] <= (16LL))) && (v0[(3LL)] >= (0LL))) && ((v0[(3LL)] < (4096LL)) || (v1 <= (0LL)))))) cl_stop("precondition");
+return f_scanFactor(v0,v1);}
+static long long f_insertFactor(long long v0[6], long long v1[1], long long v2[1], long long v3, long long v4, long long v5) {
+long long v6=v1[(0LL)];
+long long v7=v2[(0LL)];
+if((v3 == v0[(0LL)])){
+v0[(0LL)]=(v0[(0LL)] + (1LL));
+v1[(0LL)]=v4;
+v2[(0LL)]=v0[(5LL)];
+v0[(5LL)]=(0LL);
+return (0LL);
+}
+v0[(0LL)]=v0[(0LL)];
+if((v6 == v4)){
+v1[(0LL)]=v6;
+long long v8=f_addPower(v2, v0[(5LL)]);
+v0[(5LL)]=(0LL);
+return (0LL);
+}
+if((v5 == (1LL))){
+v1[(0LL)]=v6;
+v2[(0LL)]=v7;
+v0[(5LL)]=v0[(5LL)];
+return v4;
+}
+v1[(0LL)]=v4;
+v2[(0LL)]=v0[(5LL)];
+v0[(5LL)]=v7;
+return v6;
+}
+static V z_insertFactor(V v0[6],V v1[1],V v2[1],V v3,V v4,V v5){
+for(int j=0;j<6;++j) if(v0[j]<-32LL||v0[j]>4096LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<-32LL||v2[j]>32LL) cl_stop("argument-range");
+if(v3<0LL||v3>31LL) cl_stop("argument-range");
+if(v4<1LL||v4>65535LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+if(!(((((((v0[(5LL)] >= (-32LL)) && (v0[(5LL)] <= (32LL))) && (v3 <= v0[(0LL)])) && (v0[(0LL)] < (32LL))) && ((v3 == v0[(0LL)]) || (v1[(0LL)] != (0LL)))) && (((v3 == v0[(0LL)]) || (v1[(0LL)] != v4)) || (((((v0[(5LL)] >= (-1LL)) && (v0[(5LL)] <= (1LL))) && (v0[(5LL)] != (0LL))) && ((v2[(0LL)] + v0[(5LL)]) >= (-32LL))) && ((v2[(0LL)] + v0[(5LL)]) <= (32LL))))))) cl_stop("precondition");
+return f_insertFactor(v0,v1,v2,v3,v4,v5);}
 static long long f_factorCopies(long long v0, long long v1) {
 if((v1 < (0LL))){
 return ((v0 < (0LL)) ? -(v0) : (0LL));
@@ -6649,7 +6708,6 @@ static V z_unitPair(V v_a,V v_b,V v_mode,V v_at);
 static V z_measure(V v_e,V v_f);
 static V z_measureBlock(V v_i,V v_f);
 static V z_checkUnits(V v_f,V v_s);
-static V z_factor(V v_name,V v_k,V v_at);
 static V z_parseFactors(V v_text,V v_scaleBy,V v_at);
 static V z_canonicalUnit(V v_at);
 static V z_dimension(V v_optional);
@@ -12232,8 +12290,8 @@ if((t[0]=v_tag,t[1]=(-1LL),t[0]==t[1])){
 if((t[0]=v_tag,t[1]=(-2LL),t[0]!=t[1])){
 return cl_leave(v_tag);
 }
-t[0]=CL_INDEX(b_atomCount,(0LL));
-b_atomCount[t[0]]=(0LL);
+t[0]=CL_INDEX(b_factorState,(0LL));
+b_factorState[t[0]]=(0LL);
 if((t[0]=v_a,z_concreteUnit(t[0]))){
 (t[0]=v_a,t[1]=(1LL),t[2]=v_at,z_parseFactors(t[0],t[1],t[2]));
 }
@@ -12409,61 +12467,23 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_factor(V v_name,V v_k,V v_at){V t[3];static V l[2];cl_enter();
+static V z_parseFactors(V v_text,V v_scaleBy,V v_at){V t[6];static V l[3];cl_enter();
 {
+V v_k=(t[0]=v_scaleBy,t[1]=(t[1]=v_text,t[2]=(0LL),t[3]=v_scaleBy,z_factorSign(t[1],t[2],t[3])),z_beginFactor(b_factorState,t[0],t[1]));
+while(v_k){
+V v_status=(t[0]=((t[0]=v_k,t[1]=(2LL),t[0]==t[1])?(-2LL):(t[0]=AT(b_factorState,(2LL)),t[1]=(t[1]=v_text,t[2]=AT(b_factorState,(3LL)),z_byte(t[1],t[2])),t[2]=(0LL),z_nameStep(t[0],t[1],t[2]))),z_scanFactor(b_factorState,t[0]));
+if((t[0]=v_status,t[1]=(0LL),t[0]<t[1])){
+(t[0]=v_at,t[1]=((t[1]=v_status,t[2]=(-2LL),t[1]==t[2])?cl_literal(&l[0],"unit"):cl_literal(&l[1],"unit-limit")),t[2]=((t[2]=v_status,t[3]=(-2LL),t[2]==t[3])?v_text:cl_literal(&l[2],"unit")),z_issue(t[0],t[1],t[2]));
+}
+if(v_status){
+V v_carry=(t[0]=v_text,t[1]=AT(b_factorState,(1LL)),t[2]=AT(b_factorState,(2LL)),z_part(t[0],t[1],t[2]));
 V v_j=(0LL);
-while(((t[0]=v_j,t[1]=AT(b_atomCount,(0LL)),t[0]<t[1])&&(t[0]=AT(b_atoms,v_j),t[1]=v_name,z_precedes(t[0],t[1])))){
+while(v_carry){
+v_carry=(t[0]=cl_index(v_j,sizeof(b_atoms)/sizeof(b_atoms[0])-1+1),t[1]=cl_index(v_j,sizeof(b_exponent)/sizeof(b_exponent[0])-1+1),t[2]=v_j,t[3]=v_carry,t[4]=(t[4]=AT(b_atoms,v_j),t[5]=v_carry,z_precedes(t[4],t[5])),z_insertFactor(b_factorState,b_atoms+t[0],b_exponent+t[1],t[2],t[3],t[4]));
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-if(((t[0]=v_j,t[1]=AT(b_atomCount,(0LL)),t[0]<t[1])&&(t[0]=AT(b_atoms,v_j),t[1]=v_name,t[0]==t[1]))){
-(t[0]=cl_index(v_j,sizeof(b_exponent)/sizeof(b_exponent[0])-1+1),t[1]=v_k,z_addPower(b_exponent+t[0],t[1]));
-return cl_leave((0LL));
+v_k=(t[0]=(0LL),t[1]=(t[1]=v_text,t[2]=AT(b_factorState,(3LL)),t[3]=v_scaleBy,z_factorSign(t[1],t[2],t[3])),z_beginFactor(b_factorState,t[0],t[1]));
 }
-V v_n=AT(b_atomCount,(0LL));
-if((t[0]=v_n,t[1]=(32LL),t[0]>=t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[0],"unit-limit"),t[2]=cl_literal(&l[1],"too many factors"),z_issue(t[0],t[1],t[2]));
-}
-t[0]=CL_INDEX(b_atomCount,(0LL));
-b_atomCount[t[0]]=(t[1]=v_n,t[2]=(1LL),cl_add(t[1],t[2]));
-while((t[0]=v_n,t[1]=v_j,t[0]>t[1])){
-t[0]=CL_INDEX(b_atoms,v_n);
-b_atoms[t[0]]=AT(b_atoms,(t[1]=v_n,t[2]=(1LL),cl_sub(t[1],t[2])));
-t[0]=CL_INDEX(b_exponent,v_n);
-b_exponent[t[0]]=AT(b_exponent,(t[1]=v_n,t[2]=(1LL),cl_sub(t[1],t[2])));
-v_n=(t[0]=v_n,t[1]=(1LL),cl_sub(t[0],t[1]));
-}
-t[0]=CL_INDEX(b_atoms,v_j);
-b_atoms[t[0]]=v_name;
-t[0]=CL_INDEX(b_exponent,v_j);
-b_exponent[t[0]]=v_k;
-return cl_leave((0LL));
-}
-}
-static V z_parseFactors(V v_text,V v_scaleBy,V v_at){V t[4];static V l[4];cl_enter();
-{
-V v_k=(t[0]=v_text,t[1]=(0LL),t[2]=v_scaleBy,z_factorSign(t[0],t[1],t[2]));
-V v_j=((t[0]=v_k,t[1]=v_scaleBy,t[0]==t[1])?(0LL):(2LL));
-V v_n=(0LL);
-while(v_k){
-V v_start=v_j;
-V v_used=(0LL);
-while((t[0]=v_used,t[1]=(0LL),t[0]>=t[1])){
-v_j=(t[0]=v_start,t[1]=v_used,cl_add(t[0],t[1]));
-v_used=(t[0]=v_used,t[1]=(t[1]=v_text,t[2]=v_j,z_byte(t[1],t[2])),t[2]=(0LL),z_nameStep(t[0],t[1],t[2]));
-}
-if((t[0]=v_used,t[1]=(-2LL),t[0]==t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[0],"unit"),t[2]=v_text,z_issue(t[0],t[1],t[2]));
-}
-v_n=(t[0]=v_n,t[1]=(1LL),cl_add(t[0],t[1]));
-if(((t[0]=v_used,t[1]=(-3LL),t[0]==t[1])||(t[0]=v_n,t[1]=(16LL),t[0]>t[1]))){
-(t[0]=v_at,t[1]=cl_literal(&l[1],"unit-limit"),t[2]=cl_literal(&l[2],"unit"),z_issue(t[0],t[1],t[2]));
-}
-(t[0]=(t[0]=v_text,t[1]=v_start,t[2]=(t[2]=v_j,t[3]=v_start,cl_sub(t[2],t[3])),z_part(t[0],t[1],t[2])),t[1]=v_k,t[2]=v_at,z_factor(t[0],t[1],t[2]));
-v_k=(t[0]=v_text,t[1]=v_j,t[2]=v_scaleBy,z_factorSign(t[0],t[1],t[2]));
-if((t[0]=v_k,t[1]=(2LL),t[0]==t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[3],"unit"),t[2]=v_text,z_issue(t[0],t[1],t[2]));
-}
-v_j=(t[0]=v_j,t[1]=(t[1]=v_k,t[2]=(0LL),t[1]!=t[2]),cl_add(t[0],t[1]));
 }
 return cl_leave((0LL));
 }
@@ -12472,7 +12492,7 @@ static V z_canonicalUnit(V v_at){V t[3];static V l[5];cl_enter();
 {
 V v_j=(0LL);
 V v_total=(0LL);
-while((t[0]=v_j,t[1]=AT(b_atomCount,(0LL)),t[0]<t[1])){
+while((t[0]=v_j,t[1]=AT(b_factorState,(0LL)),t[0]<t[1])){
 v_total=(t[0]=v_total,t[1]=AT(b_exponent,v_j),z_countFactors(t[0],t[1]));
 if((t[0]=v_total,t[1]=(0LL),t[0]<t[1])){
 (t[0]=v_at,t[1]=cl_literal(&l[0],"unit-limit"),t[2]=cl_literal(&l[1],"unit"),z_issue(t[0],t[1],t[2]));
@@ -12487,7 +12507,7 @@ V v_side=(1LL);
 V v_written=(0LL);
 while((t[0]=v_side,t[1]=(-1LL),t[0]>=t[1])){
 v_j=(0LL);
-while((t[0]=v_j,t[1]=AT(b_atomCount,(0LL)),t[0]<t[1])){
+while((t[0]=v_j,t[1]=AT(b_factorState,(0LL)),t[0]<t[1])){
 V v_times=(t[0]=AT(b_exponent,v_j),t[1]=v_side,z_factorCopies(t[0],t[1]));
 while((t[0]=v_times,t[1]=(0LL),t[0]>t[1])){
 if(((t[0]=v_side,t[1]=(0LL),t[0]<t[1])&&(!v_written))){
@@ -12513,8 +12533,8 @@ if((v_optional&&(!(t[0]=(AT(b_wire,(0LL))?cl_literal(&l[0],","):cl_literal(&l[1]
 return cl_leave((0LL));
 }
 V v_at=(z_row(b_currentToken));
-t[0]=CL_INDEX(b_atomCount,(0LL));
-b_atomCount[t[0]]=(0LL);
+t[0]=CL_INDEX(b_factorState,(0LL));
+b_factorState[t[0]]=(0LL);
 if(AT(b_wire,(0LL))){
 (t[0]=(t[0]=(-1LL),z_readWord(t[0])),t[1]=(1LL),t[2]=v_at,z_parseFactors(t[0],t[1],t[2]));
 }
@@ -12529,7 +12549,7 @@ v_n=(t[0]=v_n,t[1]=(1LL),cl_add(t[0],t[1]));
 if((t[0]=v_n,t[1]=(16LL),t[0]>t[1])){
 (t[0]=v_at,t[1]=cl_literal(&l[4],"unit-limit"),t[2]=cl_literal(&l[5],"unit"),z_issue(t[0],t[1],t[2]));
 }
-(t[0]=(t[0]=(-2LL),z_readWord(t[0])),t[1]=v_k,t[2]=v_at,z_factor(t[0],t[1],t[2]));
+(t[0]=(t[0]=(-2LL),z_readWord(t[0])),t[1]=v_k,t[2]=v_at,z_parseFactors(t[0],t[1],t[2]));
 v_k=((t[0]=cl_literal(&l[6],"*"),z_readWord(t[0]))?(1LL):((t[0]=cl_literal(&l[7],"/"),z_readWord(t[0]))?(-1LL):(0LL)));
 }
 }

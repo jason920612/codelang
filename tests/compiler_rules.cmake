@@ -799,6 +799,29 @@ string(REPLACE "if (a == b) { [] return 0; }" "if (a != b) { [] return 0; }" bro
 reject("${broken}" "proof-required UnitRule")
 string(REPLACE "power[0] = combined;" "power[0] = -combined;" broken "${original}")
 reject("${broken}" "update-value power")
+# A fresh operand resets the per-input limit. A reciprocal skips "1/".
+string(REPLACE "[scan,scaleBy] scan[4] = scaleBy == 0 ? scan[4] : 0;"
+               "[scan,scaleBy] scan[4] = scaleBy != 0 ? scan[4] : 0;" broken "${original}")
+reject("${broken}" "update-value scan")
+string(REPLACE "[scan,pos] scan[1] = pos;" "[scan,pos] scan[1] = pos == 2 ? 0 : pos;" broken "${original}")
+reject("${broken}" "update-value scan")
+# Invalid syntax wins over the 16-factor limit. Advance on the first byte too.
+string(REPLACE "[signal,used] return signal == -2 ? -2 :" "[signal,used] return signal == -2 && used < 16 ? -2 :"
+               broken "${original}")
+reject("${broken}" "proof-required ScanFactor")
+string(REPLACE "[scan,signal] scan[3] = scan[3] + (signal > 0 ? 1 : 0);"
+               "[scan,signal] scan[3] = scan[3] + (signal > 1 ? 1 : 0);" broken "${original}")
+reject("${broken}" "update-value scan")
+# Append to the last row, preserve a displaced negative exponent and
+# merge equal names using the incoming sign.
+string(REPLACE "[scan] scan[0] = scan[0] + 1;" "[scan] scan[0] = scan[0] + (scan[0] == 31 ? 0 : 1);" broken "${original}")
+reject("${broken}" "update-value scan")
+string(REPLACE "[scan,prior] scan[5] = prior;" "[scan,prior] scan[5] = prior < 0 ? -prior : prior;" broken "${original}")
+reject("${broken}" "update-value scan")
+string(REPLACE "addPower(power,scan[5]);" "addPower(power,-scan[5]);" broken "${original}")
+reject("${broken}" "update-value power")
+string(REPLACE "[before] if (before == 1) {" "[before] if (before == 0) {" broken "${original}")
+reject("${broken}" "update-value entry")
 string(REPLACE "[side] if (side < 0) { [power]" "[side] if (side > 0) { [power]" broken "${original}")
 reject("${broken}" "postcondition FactorCopies")
 string(REPLACE "if (width > 16 - prior)" "if (width >= 16 - prior)" broken "${original}")

@@ -17,14 +17,14 @@ buffer indexUnit[24584];
 
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.
-unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,atomCount,concreteUnit,parseFactors,canonicalUnit] {
+unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,factorState,concreteUnit,parseFactors,canonicalUnit] {
     [stringRule,a,b,mode] var pairKind = stringRule(a=="$string",b=="$string",mode ? 2 : 0);
     [pairKind] if (pairKind<0) { [issue,at] issue(at,"type","string"); }
     [pairKind] if (pairKind) { [] return "$string"; }
     [unitRule,a,b,mode] var tag = unitRule(a,b,mode);
     [tag] if (tag==-1) { [issue,at,b,a] issue(at,"unit-mismatch",b ? b : a); }
     [tag] if (tag!=-2) { [tag] return tag; }
-    [atomCount] atomCount[0] = 0;
+    [factorState] factorState[0] = 0;
     [concreteUnit,a] if (concreteUnit(a)) { [parseFactors,a,at] parseFactors(a,1,at); }
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
@@ -138,50 +138,34 @@ unverified proc checkUnits(f,s) uses [ownedText,split,splitSlot,paramUnit,fnLine
 // Two operands can contain at most 32 distinct factors before cancellation.
 buffer atoms[32];
 buffer exponent[32];
-buffer atomCount[1];
-unverified proc factor(name,k,at) uses [atomCount,atoms,precedes,issue,exponent,addPower] {
-    [] var j = 0;
-    [j,atomCount,precedes,atoms,name] while (j<atomCount[0] && precedes(atoms[j],name)) { [j] j = j+1; }
-    [j,atomCount,atoms,name] if (j<atomCount[0] && atoms[j]==name) {
-        [addPower,exponent,j,k] addPower(exponent[j,1],k);
-        [] return 0;
-    }
-    [atomCount] var n = atomCount[0];
-    [n] if (n>=32) { [issue,at] issue(at,"unit-limit","too many factors"); }
-    [atomCount,n] atomCount[0] = n+1;
-    [n,j] while (n>j) {
-        [atoms,n] atoms[n] = atoms[n-1]; [exponent,n] exponent[n] = exponent[n-1];
-        [n] n = n-1;
-    }
-    [atoms,j,name] atoms[j] = name;
-    [exponent,j,k] exponent[j] = k;
-    [] return 0;
-}
-unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,nameStep,factorSign,part,factor] {
-    [factorSign,text,scaleBy] var k = factorSign(text,0,scaleBy);
-    [k,scaleBy] var j = k==scaleBy ? 0 : 2;
-    [] var n = 0;
+// Fields 0..5 are the distinct row count, name start, name width,
+// next byte, completed names in this input, and exponent in transit.
+buffer factorState[6];
+unverified proc parseFactors(text,scaleBy,at) uses [beginFactor,factorState,factorSign,scanFactor,nameStep,byte,issue,part,insertFactor,atoms,exponent,precedes] {
+    [beginFactor,factorState,factorSign,text,scaleBy] var k = beginFactor(factorState,scaleBy,factorSign(text,0,scaleBy));
     [k] while (k) {
-        [j] var start = j;
-        [] var used = 0;
-        [used] while (used>=0) {
-            [start,used] j = start+used;
-            [nameStep,used,byte,text,j] used = nameStep(used,byte(text,j),0);
+        [scanFactor,factorState,nameStep,byte,text,k] var status = scanFactor(factorState,
+            k == 2 ? -2 : nameStep(factorState[2],byte(text,factorState[3]),0));
+        [status] if (status<0) {
+            [issue,at,status,text] issue(at,status==-2?"unit":"unit-limit",status==-2?text:"unit");
         }
-        [used] if (used== -2) { [issue,at,text] issue(at,"unit",text); }
-        [n] n = n+1;
-        [used,n] if (used== -3 || n>16) { [issue,at] issue(at,"unit-limit","unit"); }
-        [factor,part,text,start,j,k,at] factor(part(text,start,j-start),k,at);
-        [factorSign,text,j,scaleBy] k = factorSign(text,j,scaleBy);
-        [k] if (k==2) { [issue,at,text] issue(at,"unit",text); }
-        [j,k] j = j+(k!=0);
+        [status] if (status) {
+            [part,text,factorState] var carry = part(text,factorState[1],factorState[2]);
+            [] var j = 0;
+            [carry] while (carry) {
+                [insertFactor,factorState,atoms,j,exponent,carry,precedes] carry = insertFactor(
+                    factorState,atoms[j,1],exponent[j,1],j,carry,precedes(atoms[j],carry));
+                [j] j = j+1;
+            }
+            [beginFactor,factorState,factorSign,text,scaleBy] k = beginFactor(factorState,0,factorSign(text,factorState[3],scaleBy));
+        }
     }
     [] return 0;
 }
-unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,capture,put,atoms,finish,factorCopies] {
+unverified proc canonicalUnit(at) uses [factorState,countFactors,exponent,issue,capture,put,atoms,finish,factorCopies] {
     [] var j = 0;
     [] var total = 0;
-    [j,atomCount] while (j<atomCount[0]) {
+    [j,factorState] while (j<factorState[0]) {
         [countFactors,total,exponent,j] total = countFactors(total,exponent[j]);
         [total] if (total<0) { [issue,at] issue(at,"unit-limit","unit"); }
         [j] j = j+1;
@@ -192,7 +176,7 @@ unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,ca
     [] var written = 0;
     [side] while (side>=-1) {
         [] j = 0;
-        [j,atomCount] while (j<atomCount[0]) {
+        [j,factorState] while (j<factorState[0]) {
             [factorCopies,side,exponent,j] var times = factorCopies(exponent[j],side);
             [times] while (times>0) {
                 [side,written] if (side<0 && !written) { [put] put("1"); }
@@ -209,10 +193,10 @@ unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,ca
 }
 // A required graph string starts directly at the name. Optional units
 // have a separator. Missing units must not clear a pending factor list.
-unverified proc dimension(optional) uses [row,atomCount,wire,parseFactors,readWord,need,factor,issue,canonicalUnit,currentToken] {
+unverified proc dimension(optional) uses [row,factorState,wire,parseFactors,readWord,need,issue,canonicalUnit,currentToken] {
     [optional,readWord,wire] if (optional && !readWord(wire[0] ? "," : "@")) { [] return 0; }
     [row,currentToken] var at = row(currentToken);
-    [atomCount] atomCount[0] = 0;
+    [factorState] factorState[0] = 0;
     [wire] if (wire[0]) { [parseFactors,readWord,at] parseFactors(readWord(-1),1,at); }
     else {
         [readWord] var k = readWord("1") ? -1 : 1;
@@ -221,7 +205,7 @@ unverified proc dimension(optional) uses [row,atomCount,wire,parseFactors,readWo
         [k] while (k) {
             [n] n = n+1;
             [n] if (n>16) { [issue,at] issue(at,"unit-limit","unit"); }
-            [factor,readWord,k,at] factor(readWord(-2),k,at);
+            [parseFactors,readWord,k,at] parseFactors(readWord(-2),k,at);
             [readWord] k = readWord("*") ? 1 : readWord("/") ? -1 : 0;
         }
     }

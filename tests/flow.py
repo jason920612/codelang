@@ -5879,6 +5879,18 @@ fn mix implements Mix {{ return [a,b] = a {op} b; }}
         invoke(clc, "emit-c", ir, "mix", "--strict", error=reason)
     product("1/A/B", "/", "1/B/C", " @C/A")
     product("A/B", "/", "A/B", "")
+    # Move both a cancelled row and a negative row before reusing them.
+    product("Z/Z/Y/Y*B*Y*Z", "*", "A", " @A*B*Z/Y")
+    # Fill all 32 slots in descending groups before enforcing the output limit.
+    high = "*".join(f"Z{i:02d}" for i in reversed(range(16)))
+    low = "*".join(f"A{i:02d}" for i in reversed(range(16)))
+    product(high, "*", low, "", "unit-limit")
+    # The first eight insertions grow the table to 24. Eight cancellations
+    # then bring the number of surviving factors back to the legal limit.
+    added = "*".join(f"A{i:02d}" for i in range(8, 16))
+    removed = "".join(f"/Z{i:02d}" for i in range(8))
+    kept = "*".join(f"Z{i:02d}" for i in range(8, 16))
+    product(high, "*", added + removed, f" @{added}*{kept}")
     product(full, "*", reciprocal, "")
     product(full, "/", "A", " @" + "*".join(["A"] * 15))
     product("*".join(["A"] * 15), "*", "B", " @" + "*".join(["A"] * 15 + ["B"]))

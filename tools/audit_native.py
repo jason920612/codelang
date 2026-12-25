@@ -2536,8 +2536,9 @@ def check_format_output(procedures):
 
 
 UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+FACTOR_STEPS = ("beginFactor", "scanFactor", "insertFactor")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
-                   "factor", "canonicalUnit", "dimension", "bounds", "readParams", "readRange", "parseFactors", "bindFlow", "bindName")
+                   "canonicalUnit", "dimension", "bounds", "readParams", "readRange", "parseFactors", "bindFlow", "bindName")
 
 
 def join_source(spec, module):
@@ -2573,6 +2574,69 @@ def span_source(spec):
             and choice[2][0] == "text" and isinstance(choice[2][1], str), "emitSpan: incorrect selection")
     prove_span(choice[2][1])
     return choice[2][1]
+
+
+def check_factor_steps(functions):
+    """Check the complete state transitions of a unit scan and one sorted insertion."""
+    from functools import reduce
+    from prove_runtime import require
+
+    def both(*terms):
+        return reduce(lambda a, b: ["&&", a, b], terms)
+
+    rule = contract_rule(functions, FACTOR_STEPS, "unit factor")
+    scan = ["scan", [-32, 4096], [6]]
+    rows, width, pos, used, change = (at("scan", i) for i in (0, 2, 3, 4, 5))
+    # A fresh input resets all fields except the row count. A continuation
+    # consumes the separator only when one exists, including a malformed byte.
+    continuing = ["==", "scaleBy", 0]
+    end = ["==", "mark", 0]
+    start = ["?:", continuing, ["+", pos, ["?:", end, 0, 1]], ["?:", ["==", "mark", "scaleBy"], 0, 2]]
+    rule("beginFactor", [scan, ["scaleBy", [-1, 1]], ["mark", [-1, 2]]], [-1, 2], "mark",
+         pre=["||", ["!=", "scaleBy", 0], both([">=", pos, 0], ["||", ["<", pos, 4096], end])],
+         writes=[["scan", i, value] for i, value in enumerate(
+             (start, 0, start, ["?:", continuing, used, 0], "mark"), 1)])
+    # NameStep advances on a positive signal. At a stop, an invalid
+    # first byte outranks the per-input limit. Only -1 finishes a name.
+    advance = [">", "signal", 0]
+    done = both(["==", "signal", -1], ["<", used, 16])
+    excess = ["||", ["==", "signal", -3], [">=", used, 16]]
+    rule("scanFactor", [scan, ["signal", [-3, 63]]], [-3, 1],
+         ["?:", ["==", "signal", -2], -2, ["?:", advance, 0, ["?:", excess, -3, 1]]],
+         pre=both(["!=", "signal", 0], [">=", used, 0], ["<=", used, 16], [">=", pos, 0],
+                  ["||", ["<", pos, 4096], ["<=", "signal", 0]]),
+         writes=[["scan", 2, ["?:", advance, "signal", width]],
+                 ["scan", 4, ["?:", done, ["+", used, 1], used]],
+                 ["scan", 3, ["+", pos, ["?:", advance, 1, 0]]]])
+    # The tail always appends, even if its stale spelling equals the
+    # incoming one. A swap carries both fields of the displaced row.
+    entry, power = at("entry"), at("power")
+    tail, equal, skip = ["==", "j", rows], ["==", entry, "name"], ["==", "before", 1]
+    merged = ["+", power, change]
+    valid = both([">=", change, -1], ["<=", change, 1], ["!=", change, 0],
+                 [">=", merged, -32], ["<=", merged, 32])
+    stop = ["||", tail, equal]
+    rule("insertFactor", [scan, ["entry", [0, 65535], [1]], ["power", [-32, 32], [1]],
+                          ["j", [0, 31]], ["name", [1, 65535]], ["before", [0, 1]]],
+         [0, 65535], ["?:", stop, 0, ["?:", skip, "name", entry]],
+         pre=both([">=", change, -32], ["<=", change, 32], ["<=", "j", rows], ["<", rows, 32],
+                  ["||", tail, ["!=", entry, 0]], ["||", ["||", tail, ["!=", entry, "name"]], valid]),
+         writes=[["scan", 0, ["+", rows, ["?:", tail, 1, 0]]],
+                 ["entry", 0, ["?:", tail, "name", ["?:", ["||", equal, skip], entry, "name"]]],
+                 ["power", 0, ["?:", tail, change, ["?:", equal, merged, ["?:", skip, power, change]]]],
+                 ["scan", 5, ["?:", stop, 0, ["?:", skip, change, power]]]], uses=["AddPower"])
+
+    # Keep the signed increment tied to the incoming exponent of this row.
+    for spec in functions:
+        name = spec["fn"]
+        if name in (*FACTOR_STEPS, "addPower"):
+            require(spec.get("intent") == name[0].upper() + name[1:] and "allows" not in spec,
+                    name + ": incorrect unit factor owner")
+    clients = [f for f in functions if "AddPower" in (f.get("uses") or [])]
+    require([f["fn"] for f in clients] == ["insertFactor"] and
+            [s[1:] for s in graph_statements(clients[0]["body"]) if "addPower" in s[0]] ==
+            [["var", "merged", [0, -32, 32], call("addPower", "power", change)]],
+            "insertFactor: incorrect signed power delegation")
 
 
 def check_unit_contracts(functions):
@@ -2852,6 +2916,7 @@ def check_unit_contracts(functions):
                 ["?:", [">", "power", 0], "power", 0], ["?:", negative, ["-", "power"], 0]]]
             and size == ["==", "result", ["?:", [">", total, 16], -1, total]],
             "incorrect signed factor contract")
+    check_factor_steps(functions)
 
 
 # For two validated inputs, every preceding byte must be equal and
@@ -2872,12 +2937,50 @@ TEXT_HELPERS = ("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\n", """static 
 """)
 
 
+def prove_factor_bounds():
+    """Lift the single-row contract through the bounded insertion loop."""
+    from prove_runtime import ONE, START, N, LEN, POS, OFF, LAST, entails
+    # START counts the previous input and N the current input *before*
+    # this occurrence. At most one row and one signed unit of exponent
+    # can be added per occurrence, even when zero-power rows are retained.
+    zero, limit, cap = ONE.times(0), ONE.times(16), ONE.times(32)
+    prior, rows, j, power, delta = START + N, LEN, POS, OFF, LAST
+    head = (zero - START, START - limit, zero - N, N + ONE - limit,
+            zero - rows, rows - prior, zero - j, j - rows)
+    entails(head, (prior + ONE - cap, j + ONE - cap, rows + ONE - cap,
+                   rows + ONE - (prior + ONE)), "unit slot and append bound")
+    # Skipping or swapping retains the row count. The final available
+    # slot always appends and returns zero, so j=32 cannot be dereferenced.
+    following = j + ONE
+    entails(head + (following - rows,), (ONE - following, following + ONE - cap,
+            zero - (rows - following), rows - following + ONE - (rows - j)),
+            "unit insertion progress")
+    # Give each distinct spelling its rank in the lexicographic order
+    # checked by Precedes. Strict order on both sides of the current row
+    # makes the displaced name smaller than every remaining name.
+    left, incoming, current, right = START, N, POS, LEN
+    ordered = (left + ONE - current, current + ONE - right)
+    # The two strict branches cover distinct names. On a swap the new
+    # entry precedes the suffix. The old row (now carried) precedes every
+    # later row, even after more than one swap.
+    entails(ordered + (left + ONE - incoming, incoming + ONE - current,),
+            (incoming + ONE - right, left + ONE - right), "ordered factor swap")
+    entails(ordered + (current + ONE - incoming,), (left + ONE - incoming,),
+            "ordered factor skip")
+    # A displaced row precedes the untouched suffix, so only the initial
+    # signed occurrence can merge. Bound both signs of the resulting power.
+    change = head + (power - prior, zero - power - prior, delta - ONE, zero - delta - ONE)
+    merged = power + delta
+    entails(change, (merged - (prior + ONE), zero - merged - (prior + ONE),
+                     merged - cap, zero - merged - cap), "unit exponent induction")
+
+
 def check_unit_storage(procedures, buffers):
     """Bind unit decisions to the selected types, source positions and signed factor rows."""
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in UNIT_PROCEDURES}
     require(bodies.keys() == set(UNIT_PROCEDURES) and buffers.get("atoms") == buffers.get("exponent") == 32
-            and buffers.get("atomCount") == 1, "missing unit processor or factor storage")
+            and buffers.get("factorState") == 6, "missing unit processor or factor storage")
 
     def guard(condition, *actions):
         return ["if", condition, list(actions), []]
@@ -2913,7 +3016,7 @@ def check_unit_storage(procedures, buffers):
         guard("pairKind", ["return", marker]),
         ["var", "tag", call("unitRule", "a", "b", "mode")],
         guard(["==", "tag", -1], do("issue", "at", text("unit-mismatch"), ["?:", "b", "b", "a"])),
-        guard(["!=", "tag", -2], ["return", "tag"]), ["set", at("atomCount"), 0],
+        guard(["!=", "tag", -2], ["return", "tag"]), ["set", at("factorState"), 0],
         guard(call("concreteUnit", "a"), do("parseFactors", "a", 1, "at")),
         do("parseFactors", "b", "mode", "at"), ["return", call("canonicalUnit", "at")]],
         "incorrect unit normalization or rejection")
@@ -3057,32 +3160,34 @@ def check_unit_storage(procedures, buffers):
         do("checkUnits", "f", "s"), guard(at("ownedText", "f"), ["set", at("ownedText"), 1]), ["set", "f", ["+", "f", 1]]] for op in bodies["resolve"]),
         "unit checks skipped during resolution")
 
-    # A shift must move each name and its exponent together. Multiplication
-    # by the sign of the right operand applies to every factor, including 1/x.
+    # Only the paired name and power at the current position may be
+    # exchanged. Both slices are disjoint from the six-cell scan state.
     atom, power = at("atoms", "j"), at("exponent", "j")
-    count = at("atomCount")
+    state = "factorState"
+    count, start, width, pos = (at(state, i) for i in range(4))
     more = ["<", "j", count]
-    require(bodies["factor"] == [
-        ["var", "j", 0], ["while", ["&&", more, call("precedes", atom, "name")], [step]],
-        guard(["&&", more, ["==", atom, "name"]], do("addPower", cell("exponent", "j"), "k"), ["return", 0]),
-        ["var", "n", count], guard([">=", "n", 32], do("issue", "at", text("unit-limit"), text("too many factors"))),
-        ["set", count, ["+", "n", 1]], ["while", [">", "n", "j"], [
-            *[["set", at(field, "n"), at(field, ["-", "n", 1])] for field in ("atoms", "exponent")],
-            ["set", "n", ["-", "n", 1]]]], ["set", atom, "name"], ["set", power, "k"], ["return", 0]],
-        "incorrect signed factor insertion")
+    insert = ["set", "carry", call("insertFactor", state, cell("atoms", "j"), cell("exponent", "j"),
+                                   "j", "carry", call("precedes", atom, "carry"))]
+    require([s[1:] for p in procedures if "insertFactor" in p["uses"]
+             for s in graph_statements(p["body"]) if "insertFactor" in s[0]]
+            == [insert], "parseFactors: incorrect signed factor insertion")
     limit = do("issue", "at", text("unit-limit"), text("unit"))
-    bad_name = do("issue", "at", text("unit"), "text")
+    bad = ["==", "status", -2]
+    reject = do("issue", "at", ["?:", bad, text("unit"), text("unit-limit")],
+                ["?:", bad, "text", text("unit")])
+    # Reuse the caller induction in prove_name_scan. BeginFactor establishes
+    # pos=start+width and ScanFactor preserves it on every successful byte.
+    # A malformed separator rejects before probing the next byte.
+    signal = ["?:", ["==", "k", 2], -2, call("nameStep", width, call("byte", "text", pos), 0)]
+    first = call("beginFactor", state, "scaleBy", call("factorSign", "text", 0, "scaleBy"))
+    following = call("beginFactor", state, 0, call("factorSign", "text", pos, "scaleBy"))
     require(bodies["parseFactors"] == [
-        ["var", "k", call("factorSign", "text", 0, "scaleBy")],
-        ["var", "j", ["?:", ["==", "k", "scaleBy"], 0, 2]], ["var", "n", 0],
-        ["while", "k", [
-            ["var", "start", "j"], *name_scan("text", "start", "j"),
-            guard(["==", "used", -2], bad_name), ["set", "n", ["+", "n", 1]],
-            guard(["||", ["==", "used", -3], [">", "n", 16]], limit),
-            do("factor", call("part", "text", "start", ["-", "j", "start"]), "k", "at"),
-            ["set", "k", call("factorSign", "text", "j", "scaleBy")], guard(["==", "k", 2], bad_name),
-            ["set", "j", ["+", "j", ["!=", "k", 0]]]]],
+        ["var", "k", first], ["while", "k", [
+            ["var", "status", call("scanFactor", state, signal)], guard(["<", "status", 0], reject),
+            guard("status", ["var", "carry", call("part", "text", start, width)],
+                  ["var", "j", 0], ["while", "carry", [insert, step]], ["set", "k", following])]],
         ["return", 0]], "parseFactors: incorrect unit factor name or scale")
+
     def take(symbol):
         return call("readWord", text(symbol))
 
@@ -3104,7 +3209,7 @@ def check_unit_storage(procedures, buffers):
             ["var", "k", ["?:", take("1"), -1, 1]], guard(["<", "k", 0], do("need", text("/"))),
             ["var", "n", 0], ["while", "k", [
                 ["set", "n", ["+", "n", 1]], guard([">", "n", 16], limit),
-                do("factor", call("readWord", -2), "k", "at"),
+                do("parseFactors", call("readWord", -2), "k", "at"),
                 ["set", "k", ["?:", take("*"), 1, ["?:", take("/"), -1, 0]]]]]]],
         ["var", "u", call("canonicalUnit", "at")],
         guard(["!", "u"], do("issue", "at", text("unit"), text("reduces to scalar"))),
@@ -3193,6 +3298,21 @@ def check_unit_storage(procedures, buffers):
                     do("put", atom), ["set", "written", 1], ["set", "times", ["-", "times", 1]]]], step]],
             ["set", "side", ["-", "side", 2]]]], ["return", call("finish")]],
         "incorrect normalized unit output")
+
+    # Only the two input owners reset the count. Each owner parses at
+    # most 16 + 16 names, including repeated or cancelled occurrences.
+    owners = {"unitPair", "dimension"}
+    readers = {"parseFactors", "canonicalUnit"}
+    signatures = {"unitPair": ["a", "b", "mode", "at"], "dimension": ["optional"],
+                  "parseFactors": ["text", "scaleBy", "at"], "canonicalUnit": ["at"]}
+    require({p["proc"]: p["args"] for p in procedures if p["proc"] in signatures} == signatures,
+            "incorrect unit factor arguments")
+    clients = {state: owners | readers, "atoms": readers, "exponent": readers, "addPower": set(),
+               "parseFactors": owners, "canonicalUnit": owners, **{name: {"parseFactors"} for name in FACTOR_STEPS}}
+    for name, expected in clients.items():
+        require({p["proc"] for p in procedures if name in p["uses"]} == expected,
+                name + ": unexpected unit factor clients")
+    prove_factor_bounds()
 
 
 def check_registration(functions):

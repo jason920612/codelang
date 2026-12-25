@@ -421,6 +421,91 @@ proc addPower implements AddPower {
     [combined] return combined;
 }
 
+// A nonzero scale starts a new product and resets all per-input fields.
+// Zero continues from the separator. The accumulated row count survives.
+intent BeginFactor(scan[6]: -32..4096, scaleBy: -1..1, mark: -1..2) -> -1..2 {
+    uses [];
+    requires scaleBy != 0 || (scan[3] >= 0 && (scan[3] < 4096 || mark == 0));
+    updates scan[1] = scaleBy == 0 ? scan[3] + (mark == 0 ? 0 : 1) : mark == scaleBy ? 0 : 2;
+    updates scan[2] = 0;
+    updates scan[3] = scaleBy == 0 ? scan[3] + (mark == 0 ? 0 : 1) : mark == scaleBy ? 0 : 2;
+    updates scan[4] = scaleBy == 0 ? scan[4] : 0;
+    updates scan[5] = mark;
+    ensures result == mark;
+}
+proc beginFactor implements BeginFactor {
+    [scaleBy,scan,mark] var pos: 0..4096 = scaleBy == 0 ? scan[3] + (mark == 0 ? 0 : 1) : mark == scaleBy ? 0 : 2;
+    [scan,pos] scan[1] = pos;
+    [scan] scan[2] = 0;
+    [scan,pos] scan[3] = pos;
+    [scan,scaleBy] scan[4] = scaleBy == 0 ? scan[4] : 0;
+    [scan,mark] scan[5] = mark;
+    [mark] return mark;
+}
+
+// NameStep returns a positive width or one of three stop codes.
+// A bad name takes precedence over the limit on completed factors.
+intent ScanFactor(scan[6]: -32..4096, signal: -3..63) -> -3..1 {
+    uses [];
+    requires signal != 0 && scan[4] >= 0 && scan[4] <= 16 && scan[3] >= 0 && (scan[3] < 4096 || signal <= 0);
+    updates scan[2] = signal > 0 ? signal : scan[2];
+    updates scan[4] = signal == -1 && scan[4] < 16 ? scan[4] + 1 : scan[4];
+    updates scan[3] = scan[3] + (signal > 0 ? 1 : 0);
+    ensures result == (signal == -2 ? -2 : signal > 0 ? 0 : signal == -3 || scan[4] >= 16 ? -3 : 1);
+}
+proc scanFactor implements ScanFactor {
+    [scan] var used: 0..16 = scan[4];
+    [scan,signal] scan[2] = signal > 0 ? signal : scan[2];
+    [scan,signal,used] scan[4] = signal == -1 && used < 16 ? used + 1 : used;
+    [scan,signal] scan[3] = scan[3] + (signal > 0 ? 1 : 0);
+    [signal,used] return signal == -2 ? -2 : signal > 0 ? 0 : signal == -3 || used >= 16 ? -3 : 1;
+}
+
+// Advance one sorted position. The return value carries the displaced
+// name, scan[5] its exponent. A zero return ends insertion. Existing
+// rows have distinct names, so only the original +/-1 may reach AddPower.
+intent InsertFactor(scan[6]: -32..4096, entry[1]: 0..65535, power[1]: -32..32, j: 0..31,
+                    name: 1..65535, before: 0..1) -> 0..65535 {
+    uses [AddPower];
+    requires scan[5] >= -32 && scan[5] <= 32 && j <= scan[0] && scan[0] < 32 &&
+        (j == scan[0] || entry[0] != 0) &&
+        (j == scan[0] || entry[0] != name || (scan[5] >= -1 && scan[5] <= 1 &&
+        scan[5] != 0 && power[0] + scan[5] >= -32 && power[0] + scan[5] <= 32));
+    updates scan[0] = scan[0] + (j == scan[0] ? 1 : 0);
+    updates entry[0] = j == scan[0] ? name : entry[0] == name || before == 1 ? entry[0] : name;
+    updates power[0] = j == scan[0] ? scan[5] : entry[0] == name ? power[0] + scan[5] : before == 1 ? power[0] : scan[5];
+    updates scan[5] = j == scan[0] || entry[0] == name ? 0 : before == 1 ? scan[5] : power[0];
+    ensures result == (j == scan[0] || entry[0] == name ? 0 : before == 1 ? name : entry[0]);
+}
+proc insertFactor implements InsertFactor {
+    [entry] var previous: 0..65535 = entry[0];
+    [power] var prior: -32..32 = power[0];
+    [j,scan] if (j == scan[0]) {
+        [scan] scan[0] = scan[0] + 1;
+        [entry,name] entry[0] = name;
+        [power,scan] power[0] = scan[5];
+        [scan] scan[5] = 0;
+        [] return 0;
+    }
+    [scan] scan[0] = scan[0];
+    [previous,name] if (previous == name) {
+        [entry,previous] entry[0] = previous;
+        [addPower,power,scan] var merged: -32..32 = addPower(power,scan[5]);
+        [scan] scan[5] = 0;
+        [] return 0;
+    }
+    [before] if (before == 1) {
+        [entry,previous] entry[0] = previous;
+        [power,prior] power[0] = prior;
+        [scan] scan[5] = scan[5];
+        [name] return name;
+    }
+    [entry,name] entry[0] = name;
+    [power,scan] power[0] = scan[5];
+    [scan,prior] scan[5] = prior;
+    [previous] return previous;
+}
+
 // The two passes print opposite signs. Zero emits nothing on either pass.
 intent FactorCopies(power: -32..32, side: -1..1) -> 0..32 {
     uses [];

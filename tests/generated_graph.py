@@ -1925,6 +1925,14 @@ def check_symbol_writes(procedures, specs, buffers):
     edge_tables = {"edgeTop": 1, "edgeWindow": 4, "edgeIndex": 65536, "edge": 65536}
     require(all(buffers.get(k) == v for k, v in edge_tables.items()), "wrong dependency index sizes")
 
+    # A fresh product clears only the row count. Starting a new operand
+    # must preserve it. Only insertion may replace a name or its power.
+    factors = {"factorState", "atoms", "exponent"}
+    factor_writers = [(p, None, {"factorState"}) for p in ("unitPair", "dimension")]
+    factor_writers.extend(("parseFactors", name, {"factorState"})
+                          for name in ("beginFactor", "scanFactor", "beginFactor"))
+    factor_writers.append(("parseFactors", "insertFactor", factors))
+
     exclusions = {"orderedUse": 1025, "disjointCount": 1, "disjointLeft": 32, "disjointRight": 32}
     require(all(buffers.get(k) == v for k, v in exclusions.items()), "wrong exclusion table sizes")
     pair = {"disjointCount", "disjointLeft", "disjointRight"}
@@ -1996,6 +2004,12 @@ def check_symbol_writes(procedures, specs, buffers):
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & factors:
+            site = caller, callee, writes
+            require(site in factor_writers, f"{caller}: unexpected unit factor writer")
+            factor_writers.remove(site)
+            if callee is None:
+                require(stmt[1:] == ["set", ["at", "factorState", 0], 0], f"{caller}: wrong factor reset")
         if writes & flow_tables.keys():
             site = caller, callee, writes
             require(site in flow_writers, f"{caller}: unexpected local binding write")
@@ -2092,6 +2106,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
     require(not exclusions_by_site, "missing exclusion target")
+    require(not factor_writers, "missing unit factor write")
     require(not flow_writers, "missing local binding write")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not domain_writers, "missing proof domain write")
@@ -2770,6 +2785,10 @@ def check(source, graph, effects):
                             ("declareWidth", "updates"), ("declareWidth", "ensures"), ("declareWidth", "uses"),
                             ("storeBounds", "ensures"), ("storeBounds", "updates"), ("storeBounds", "arithmetic"),
                             ("factorSign", "requires"), ("factorSign", "ensures"),
+                            ("beginFactor", "requires"), ("beginFactor", "updates"), ("beginFactor", "ensures"),
+                            ("scanFactor", "requires"), ("scanFactor", "updates"), ("scanFactor", "ensures"),
+                            ("insertFactor", "uses"), ("insertFactor", "requires"), ("insertFactor", "inputs"),
+                            ("insertFactor", "updates"), ("insertFactor", "ensures"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
@@ -2837,23 +2856,47 @@ def check(source, graph, effects):
             ("bindFlow", ["slice", "paramUnit", "base", 8], ["slice", "paramUnit", 0, 8]),
             ("bindFlow", ["slice", "declSlot", 0, 8], ["slice", "declSlot", 1, 8]),
             ("bindName", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
-            ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
-            ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
+            ("unitPair", ["at", "factorState", 0], ["at", "factorState", 4]),
+            ("dimension", ["call", "parseFactors", ["call", "readWord", -2], "k", "at"],
+                          ["call", "parseFactors", ["call", "readWord", -2], 1, "at"]),
             ("parseFactors", ["call", "factorSign", "text", 0, "scaleBy"], "scaleBy"),
-            ("parseFactors", ["call", "factorSign", "text", "j", "scaleBy"],
-                             ["call", "factorSign", "text", "start", "scaleBy"]),
-            ("parseFactors", ["+", "start", "used"], ["+", "start", 1]),
-            ("parseFactors", ["!=", "k", 0], 1),
+            ("parseFactors", ["call", "factorSign", "text", ["at", "factorState", 3], "scaleBy"],
+                             ["call", "factorSign", "text", ["at", "factorState", 1], "scaleBy"]),
+            ("parseFactors", ["==", "k", 2], 0),
+            ("parseFactors", ["call", "nameStep", ["at", "factorState", 2],
+                              ["call", "byte", "text", ["at", "factorState", 3]], 0], -1),
+            ("parseFactors", ["?:", ["==", "status", -2], ["text", "unit"], ["text", "unit-limit"]],
+                             ["text", "unit-limit"]),
+            ("parseFactors", ["call", "part", "text", ["at", "factorState", 1], ["at", "factorState", 2]],
+                             ["call", "part", "text", ["at", "factorState", 1], ["at", "factorState", 3]]),
+            ("parseFactors", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
+            ("parseFactors", ["slice", "atoms", "j", 1], ["slice", "atoms", 0, 1]),
+            ("parseFactors", ["call", "precedes", ["at", "atoms", "j"], "carry"],
+                             ["call", "precedes", "carry", ["at", "atoms", "j"]]),
+            ("parseFactors", ["+", "j", 1], ["+", "j", 2]),
             ("dimension", ["call", "parseFactors", ["call", "readWord", -1], 1, "at"],
              ["call", "parseFactors", ["call", "readWord", -1], -1, "at"]),
-            ("parseFactors", ["call", "nameStep", "used", ["call", "byte", "text", "j"], 0], -1),
-            ("parseFactors", ["==", "used", -3], ["==", "used", -2]),
             ("canonicalUnit", ["<", "total", 0], ["<=", "total", 0]),
             ("canonicalUnit", ["call", "factorCopies", ["at", "exponent", "j"], "side"],
              ["call", "factorCopies", ["at", "exponent", "j"], 1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_unit_storage(changed, buffers), name + ": incorrect unit processing")
+        # Each rearrangement keeps the dependency set and all call arguments.
+        # Reject malformed names before slicing, and finish insertion before
+        # advancing the scanner to the next signed factor.
+        parser = next(p for p in graph["procedures"] if p["proc"] == "parseFactors")
+        scan = next(s[3] for s in parser["body"] if s[1:3] == ["while", "k"])
+        finish = scan[-1][3]
+        for block in (scan, finish):
+            changed = mutate_body("parseFactors", block, [*block[:-2], block[-1], block[-2]])
+            rejects(lambda: check_unit_storage(changed, buffers), "reordered unit factor steps")
+        # A writer outside the unit pipeline must not acquire access to a row.
+        extra = [["exponent"], "set", ["at", "exponent", 0], 0]
+        changed = [dict(p, uses=[*p["uses"], "exponent"], body=[extra, *p["body"]])
+                   if p["proc"] == "main" else p for p in graph["procedures"]]
+        rejects(lambda: check_unit_storage(changed, buffers), "extra unit factor writer")
+        rejects(lambda: check_symbol_writes(changed, specs, buffers), "untracked exponent reset")
         # Concatenation and span extraction share a single ownership choice.
         body = next(p["body"] for p in graph["procedures"] if p["proc"] == "showExpr")
         selector = json.dumps(["?:", "own", ["text", ")"], ["text", ").data"]])
