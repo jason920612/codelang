@@ -4326,7 +4326,7 @@ def check_argument_layout(procedures, functions):
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
-                     "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate")
+                     "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate", "loopOperands")
 
 
 def check_write_rules(functions):
@@ -4337,6 +4337,12 @@ def check_write_rules(functions):
         value = code if code in (2, 5) else ["?:", ["==", "orderedText", 1], -1, code]
         predicate = ["?:", ["==", "kind", ["text", token]], value, predicate]
     rule("loopPredicate", [["kind", ["string"]], ["orderedText", [0, 1]]], [-1, 6, "Predicate"], predicate)
+
+    def simple(side):
+        return ["||", ["==", side, ["text", "num"]], ["==", side, ["text", "id"]]]
+
+    rule("loopOperands", [["left", ["string"]], ["right", ["string"]]], [0, 1],
+         ["?:", ["&&", simple("left"), simple("right")], 1, 0])
     candidate = ["+", "used", 1]
     rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
          [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
@@ -4486,7 +4492,7 @@ def check_write_history(procedures):
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock", "readParams"}),
-        ("loopPredicate", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
+        ("loopPredicate", {"emptyLoop"}), ("loopOperands", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -4676,10 +4682,6 @@ def check_loop_writes(bodies):
 
     # Rank intervals have no ordering semantics for strings. A negative
     # dispatch code must evaluate the entire original guard, with no demand.
-    def complex_side(side):
-        tag = at("op", side)
-        return ["&&", ["!=", tag, ["text", "num"]], ["!=", tag, ["text", "id"]]]
-
     condition = at("lo", call("symbolic", "e", 0, 0))
     decide = call("decideRelation", "code", call("orderSign", at("lo", "a"), at("hi", "b")),
                   call("orderSign", at("hi", "a"), at("lo", "b")))
@@ -4688,9 +4690,9 @@ def check_loop_writes(bodies):
         ["var", "code", call("loopPredicate", at("op", "e"), ["==", at("slot", "e"), 2])],
         leave(["<=", "code", 0], ["&&", ["<", "code", 0], ["!", condition]]),
         ["var", "left", at("child", ["*", "e", 8])], ["var", "right", at("child", ["+", ["*", "e", 8], 1])],
-        leave(["||", complex_side("left"), complex_side("right")], 0),
+        leave(["!", call("loopOperands", at("op", "left"), at("op", "right"))], 0),
         ["var", "a", call("symbolic", "left", 0, 0)], ["var", "b", call("symbolic", "right", 0, 0)],
-        ["var", "truth", decide], leave(["!=", "truth", 2], ["!", "truth"]), ["return", ["==", known, 0]]],
+        ["var", "truth", decide], ["return", ["==", ["?:", ["==", "truth", 2], known, "truth"], 0]]],
         "emptyLoop: incorrect initial guard comparison")
 
     invalid = ["!", at("lo", evaluate("invExpr"))]
@@ -6240,6 +6242,9 @@ def check_reachability(procedures, functions, block, record):
     selected = ["&&", ["==", "selected", 1],
                 ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]]
     for name, args, out, pre, updates, result in (
+        ("calledFunction", [["ownerSpec", count], ["bound", count], ["named", count]], count,
+         ["||", ["==", "ownerSpec", 0], [">", "bound", 0]], None,
+         ["?:", ["==", "ownerSpec", 0], "named", "bound"]),
         ("pushEffect", [["seenCell", bit, [1]], ["queueSlot", count, [1]],
                         ["tail", count], ["callee", [1, 1024]]], [1, 1024],
          ["&&", ["==", at("queueSlot"), 0], ["?:", first, ["<", "tail", 1024], [">", "tail", 0]]],
@@ -6266,15 +6271,23 @@ def check_reachability(procedures, functions, block, record):
     builtin = [["var", "key", edge], ["var", "rowId", ["+", at("traceCalls"), 1]], record]
     other = [["var", "b", at("bufIndex", edge)],
              ["if", "b", [["do", call("mergeUse", mode, at("edgeMode", "d"))]], builtin]]
-    scan = [["var", "g", ["?:", "pure", at("impl", at("seen", "d")), at("fnIndex", edge)]],
+    callee = ["var", "g", call("calledFunction", "ruleId", at("impl", at("seen", "d")), at("fnIndex", edge))]
+    scan = [callee,
             ["if", "g", [["set", "tail", enqueue("g", "tail")]], other], advance("d")]
     require(block("summarize") == [
         ["var", "head", 0], ["var", "tail", enqueue("entry", 0)],
         ["while", ["<", "head", "tail"], [
             ["var", "f", at("pending", "head")], advance("head"),
-            ["var", "pure", ["<=", "f", at("pureCount")]],
-            ["var", "d", at("uses", ["?:", "pure", at("spec", "f"), "f"])],
+            ["var", "ruleId", at("spec", "f")],
+            ["var", "d", at("uses", ["?:", "ruleId", "ruleId", "f"])],
             ["while", edge, scan]]], ["return", 0]], "summarize: wrong reachable dependency traversal")
+
+    # A direct query and the reachability walk must resolve the same edge.
+    describe = call("describe", ["?:", "g", at("fnName", "g"), edge], "g", ["?:", "g", 0, at("bufIndex", edge)])
+    require(block("context")[12:14] == [
+        ["var", "d", "list"], ["while", edge, [
+            ["if", ["!=", "d", "list"], [["do", call("put", ["text", ","])]], []],
+            callee, ["do", describe], advance("d")]]], "context: wrong dependency target")
 
     def exempt(i, active=1):
         return call("isExempt", active, i, at("pureCount"), at("exempt", i))
@@ -6324,7 +6337,7 @@ def check_reachability(procedures, functions, block, record):
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord"},
               "listedMode": {"effectRecord", "showEffects", "summarize"},
               "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
-              "effectRecord": {"context", "effects"},
+              "effectRecord": {"context", "effects"}, "calledFunction": {"context", "summarize"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
               "traceDeclare": {"traceBindings"},
@@ -8022,7 +8035,7 @@ def check_edge_index(procedures):
               ["?:", "name", "name", at("edge", "k")])]),
         ["return", "k"]], "has: incorrect dependency window or marker")
     # Only the two reverse lookups may search without recording a marker.
-    direct = ["?:", ["<=", "i", at("pureCount")],
+    direct = ["?:", at("spec", "i"),
               ["&&", "ruleId", call("has", at("uses", at("spec", "i")), at("contract", "f"), 1, -1, 1)],
               call("has", at("uses", "i"), "name", 1, -1, 1)]
     context = bodies["context"]
@@ -8257,9 +8270,9 @@ def check_scope_index(bodies):
     cells = at("viewCells", "s")
     require(record_body[:5] == [guard("query", put(',"directEffects":')), put('{"name":'),
                                  ["do", call("quote", at("fnName", "f"))],
-                                 ["var", "pure", ["<=", "f", at("pureCount")]],
-                                 ["var", "s", ["?:", "pure", at("spec", "f"), "f"]]]
-            and record_body[5][:2] == ["if", "pure"]
+                                 ["var", "ruleId", at("spec", "f")],
+                                 ["var", "s", ["?:", "ruleId", "ruleId", "f"]]]
+            and record_body[5][:2] == ["if", "ruleId"]
             and record_body[5][2][2] == ["if", cells, [put(',"inputCells":'), ["do", call("num", cells)]], []]
             and record_body[5][2][3:5] == updates
             and record_body[5][3] == [
@@ -8270,8 +8283,8 @@ def check_scope_index(bodies):
                 ["do", call("showEffects", 0)]],
             "effectRecord: wrong direct effect projection")
     key = at("edge", "d")
-    target_name = ["?:", "pure", at("fnName", at("impl", at("seen", "d"))), key]
-    emit_call = ["if", ["||", "pure", ["!", at("bufIndex", key)]],
+    target_name = ["?:", "ruleId", at("fnName", at("impl", at("seen", "d"))), key]
+    emit_call = ["if", ["||", "ruleId", ["!", at("bufIndex", key)]],
                  [label(target_name, "found"), ["set", "found", 1]], []]
     require(record_body[6:] == [
         put(',"calls":['), ["var", "d", at("uses", "s")],

@@ -154,6 +154,8 @@ reject("${broken}" "proof-required LoopPredicate")
 string(REPLACE [=[[kind] return kind == "<" ? 1 : kind == "<=" ? 3]=]
                [=[[kind] return kind == "<" ? 1 : kind == "<=" ? 1]=] broken "${original}")
 reject("${broken}" "proof-required LoopPredicate")
+string(REPLACE [=[left != "id" || right != "num"]=] [=[left != "id" && right != "num"]=] broken "${original}")
+reject("${broken}" "proof-required LoopOperands")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")
@@ -1572,6 +1574,8 @@ reject("${broken}" "(output-range indexedEdge|overflow|proof-required IndexedEdg
 string(REPLACE "return [requested,declared] = requested == 0 ?"
                "return [requested,declared] = requested == 1 ?" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EdgeFault")
+string(REPLACE "ownerSpec > 0 ? bound : named" "ownerSpec > 0 ? named : bound" broken "${original}")
+reject("${broken}" "proof-required CalledFunction")
 # A repeated callee must preserve the free slot and the queue length.
 string(REPLACE "prior == 1 ? 0 : callee" "prior == 1 ? callee : 0" broken "${original}")
 reject("${broken}" "update-value queueSlot")

@@ -5,12 +5,12 @@ buffer edgeMode[65536];
 buffer listedMode[513];
 buffer peakCells[1025];
 
-unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
+unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
     [query] if (query) { [put] put(",\"directEffects\":"); }
     [put] put("{\"name\":"); [quote,fnName,f] quote(fnName[f]);
-    [f,pureCount] var pure = f<=pureCount[0];
-    [pure,spec,f] var s = pure ? spec[f] : f;
-    [pure] if (pure) {
+    [spec,f] var ruleId = spec[f];
+    [ruleId,f] var s = ruleId ? ruleId : f;
+    [ruleId] if (ruleId) {
         [put] put(",\"unverified\":"); [put,exempt,f] put(exempt[f] ? "true" : "false");
         [viewCells,s] if (viewCells[s]) { [put] put(",\"inputCells\":"); [num,viewCells,s] num(viewCells[s]); }
         // List each writable parameter once in signature order.
@@ -52,8 +52,8 @@ unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCo
     [uses,s] var d = uses[s];
     [] var found = 0;
     [edge,d] while (edge[d]) {
-        [pure,bufIndex,edge,d] if (pure || !bufIndex[edge[d]]) {
-            [put,argumentLabel,pure,fnName,impl,seen,d,edge,found] stream put(argumentLabel(pure ? fnName[impl[seen[d]]] : edge[d],found,0,1));
+        [ruleId,bufIndex,edge,d] if (ruleId || !bufIndex[edge[d]]) {
+            [put,argumentLabel,ruleId,fnName,impl,seen,d,edge,found] stream put(argumentLabel(ruleId ? fnName[impl[seen[d]]] : edge[d],found,0,1));
             [] found = 1;
         }
         [d] d = d+1;
@@ -88,16 +88,16 @@ buffer pending[1025];
 // the same ordered name set for builtins and for calls at a local site.
 // Module output traverses contracted definitions only.
 // Follow only declared edges, once per reachable function, including cycles.
-unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,listedMode,mergeUse,edgeMode,traceCall,traceBits,callMask,traceCalls] {
+unverified proc summarize(entry) uses [pushEffect,reached,pending,calledFunction,uses,spec,edge,impl,seen,fnIndex,bufIndex,listedMode,mergeUse,edgeMode,traceCall,traceBits,callMask,traceCalls] {
     [] var head = 0;
     [pushEffect,reached,entry,pending] var tail = pushEffect(reached[entry,1],pending[0,1],0,entry);
     [head,tail] while (head<tail) {
         [pending,head] var f = pending[head];
         [head] head = head+1;
-        [f,pureCount] var pure = f<=pureCount[0];
-        [uses,pure,spec,f] var d = uses[pure ? spec[f] : f];
+        [spec,f] var ruleId = spec[f];
+        [uses,ruleId,f] var d = uses[ruleId ? ruleId : f];
         [edge,d] while (edge[d]) {
-            [pure,impl,seen,d,fnIndex,edge] var g = pure ? impl[seen[d]] : fnIndex[edge[d]];
+            [calledFunction,ruleId,impl,seen,d,fnIndex,edge] var g = calledFunction(ruleId,impl[seen[d]],fnIndex[edge[d]]);
             [g] if (g) {
                 [pushEffect,reached,g,pending,tail] tail = pushEffect(reached[g,1],pending[tail,1],tail,g);
             } else {

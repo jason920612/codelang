@@ -3322,6 +3322,14 @@ static V z_loopPredicate(V t0,V v1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return f_loopPredicate(v0,v1);}
+static long long f_loopOperands(const char *v0, const char *v1) {
+    long long v2 = ((((cl_text_different(v0,"num")!=0) && (cl_text_different(v0,"id")!=0)) || ((cl_text_different(v1,"num")!=0) && (cl_text_different(v1,"id")!=0))) ? (0LL) : (1LL));
+    return v2;
+}
+static V z_loopOperands(V t0,V t1){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
+return f_loopOperands(v0,v1);}
 static long long f_loopPlan(long long v0, long long v1, long long v2) {
 if((v2 == (1LL))){
 return (1LL);
@@ -3652,6 +3660,16 @@ for(int j=0;j<1;++j) if(v6[j]<0LL||v6[j]>1048576LL) cl_stop("argument-range");
 if(v7<0LL||v7>1024LL) cl_stop("argument-range");
 if(!((((((v0[(0LL)] > (0LL)) && (v1[(0LL)] != v4)) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] < (1024LL))) && (v5[(0LL)] <= (1047552LL))))) cl_stop("precondition");
 return f_finishVisit(v0,v1,v2,v3,v4,v5,v6,v7);}
+static long long f_calledFunction(long long v0, long long v1, long long v2) {
+    long long v3 = ((v0 > (0LL)) ? v1 : v2);
+    return v3;
+}
+static V z_calledFunction(V v0,V v1,V v2){
+if(v0<0LL||v0>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
+if(v2<0LL||v2>1024LL) cl_stop("argument-range");
+if(!(((v0 == (0LL)) || (v1 > (0LL))))) cl_stop("precondition");
+return f_calledFunction(v0,v1,v2);}
 static long long f_pushEffect(long long v0[1], long long v1[1], long long v2, long long v3) {
 long long v4=v0[(0LL)];
 v0[(0LL)]=(1LL);
@@ -11390,7 +11408,7 @@ if((!v_ok)){
 return cl_leave((0LL));
 }
 }
-static V z_emptyLoop(V v_e){V t[4];static V l[4];cl_enter();
+static V z_emptyLoop(V v_e){V t[4];cl_enter();
 {
 V v_code=(t[0]=AT(b_op,v_e),t[1]=(t[1]=AT(b_slot,v_e),t[2]=(2LL),t[1]==t[2]),z_loopPredicate(t[0],t[1]));
 if((t[0]=v_code,t[1]=(0LL),t[0]<=t[1])){
@@ -11398,16 +11416,13 @@ return cl_leave(((t[0]=v_code,t[1]=(0LL),t[0]<t[1])&&(!AT(b_lo,(t[0]=v_e,t[1]=(0
 }
 V v_left=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])));
 V v_right=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1])));
-if((((t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[0],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[1],"id"),t[0]!=t[1]))||((t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[2],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[3],"id"),t[0]!=t[1])))){
+if((!(t[0]=AT(b_op,v_left),t[1]=AT(b_op,v_right),z_loopOperands(t[0],t[1])))){
 return cl_leave((0LL));
 }
 V v_a=(t[0]=v_left,t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
 V v_b=(t[0]=v_right,t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
 V v_truth=(t[0]=v_code,t[1]=(t[1]=AT(b_lo,v_a),t[2]=AT(b_hi,v_b),z_orderSign(t[1],t[2])),t[2]=(t[2]=AT(b_hi,v_a),t[3]=AT(b_lo,v_b),z_orderSign(t[2],t[3])),z_decideRelation(t[0],t[1],t[2]));
-if((t[0]=v_truth,t[1]=(2LL),t[0]!=t[1])){
-return cl_leave((!v_truth));
-}
-return cl_leave((t[0]=(t[0]=v_code,t[1]=(t[1]=v_a,t[2]=v_b,t[3]=(0LL),z_knownOrder(t[1],t[2],t[3])),z_orderAnswer(t[0],t[1])),t[1]=(0LL),t[0]==t[1]));
+return cl_leave((t[0]=((t[0]=v_truth,t[1]=(2LL),t[0]==t[1])?(t[0]=v_code,t[1]=(t[1]=v_a,t[2]=v_b,t[3]=(0LL),z_knownOrder(t[1],t[2],t[3])),z_orderAnswer(t[0],t[1])):v_truth),t[1]=(0LL),t[0]==t[1]));
 }
 }
 static V z_proveLoop(V v_i){V t[6];static V l[12];cl_enter();
@@ -12450,9 +12465,9 @@ if(v_query){
 }
 (t[0]=cl_literal(&l[1],"{\042name\042:"),z_put(t[0]));
 (t[0]=AT(b_fnName,v_f),z_quote(t[0]));
-V v_pure=(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1]);
-V v_s=(v_pure?AT(b_spec,v_f):v_f);
-if(v_pure){
+V v_ruleId=AT(b_spec,v_f);
+V v_s=(v_ruleId?v_ruleId:v_f);
+if(v_ruleId){
 (t[0]=cl_literal(&l[2],",\042unverified\042:"),z_put(t[0]));
 (t[0]=(AT(b_exempt,v_f)?cl_literal(&l[3],"true"):cl_literal(&l[4],"false")),z_put(t[0]));
 if(AT(b_viewCells,v_s)){
@@ -12502,8 +12517,8 @@ v_dep=(t[0]=v_dep,t[1]=(1LL),cl_add(t[0],t[1]));
 V v_d=AT(b_uses,v_s);
 V v_found=(0LL);
 while(AT(b_edge,v_d)){
-if((v_pure||(!AT(b_bufIndex,AT(b_edge,v_d))))){
-(t[0]=(v_pure?AT(b_fnName,AT(b_impl,AT(b_seen,v_d))):AT(b_edge,v_d)),t[1]=v_found,t[2]=(0LL),t[3]=(1LL),w_argumentLabel(t[0],t[1],t[2],t[3]));
+if((v_ruleId||(!AT(b_bufIndex,AT(b_edge,v_d))))){
+(t[0]=(v_ruleId?AT(b_fnName,AT(b_impl,AT(b_seen,v_d))):AT(b_edge,v_d)),t[1]=v_found,t[2]=(0LL),t[3]=(1LL),w_argumentLabel(t[0],t[1],t[2],t[3]));
 v_found=(1LL);
 }
 v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
@@ -12541,10 +12556,10 @@ V v_tail=(t[0]=cl_index(v_entry,sizeof(b_reached)/sizeof(b_reached[0])-1+1),t[1]
 while((t[0]=v_head,t[1]=v_tail,t[0]<t[1])){
 V v_f=AT(b_pending,v_head);
 v_head=(t[0]=v_head,t[1]=(1LL),cl_add(t[0],t[1]));
-V v_pure=(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1]);
-V v_d=AT(b_uses,(v_pure?AT(b_spec,v_f):v_f));
+V v_ruleId=AT(b_spec,v_f);
+V v_d=AT(b_uses,(v_ruleId?v_ruleId:v_f));
 while(AT(b_edge,v_d)){
-V v_g=(v_pure?AT(b_impl,AT(b_seen,v_d)):AT(b_fnIndex,AT(b_edge,v_d)));
+V v_g=(t[0]=v_ruleId,t[1]=AT(b_impl,AT(b_seen,v_d)),t[2]=AT(b_fnIndex,AT(b_edge,v_d)),z_calledFunction(t[0],t[1],t[2]));
 if(v_g){
 v_tail=(t[0]=cl_index(v_g,sizeof(b_reached)/sizeof(b_reached[0])-1+1),t[1]=cl_index(v_tail,sizeof(b_pending)/sizeof(b_pending[0])-1+1),t[2]=v_tail,t[3]=v_g,z_pushEffect(b_reached+t[0],b_pending+t[1],t[2],t[3]));
 }
@@ -14146,7 +14161,7 @@ while(AT(b_edge,v_d)){
 if((t[0]=v_d,t[1]=v_list,t[0]!=t[1])){
 (t[0]=cl_literal(&l[5],","),z_put(t[0]));
 }
-V v_g=(v_ruleId?AT(b_impl,AT(b_seen,v_d)):AT(b_fnIndex,AT(b_edge,v_d)));
+V v_g=(t[0]=v_ruleId,t[1]=AT(b_impl,AT(b_seen,v_d)),t[2]=AT(b_fnIndex,AT(b_edge,v_d)),z_calledFunction(t[0],t[1],t[2]));
 (t[0]=(v_g?AT(b_fnName,v_g):AT(b_edge,v_d)),t[1]=v_g,t[2]=(v_g?(0LL):AT(b_bufIndex,AT(b_edge,v_d))),z_describe(t[0],t[1],t[2]));
 v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
 }
@@ -14154,7 +14169,7 @@ v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
 V v_i=(1LL);
 V v_found=(0LL);
 while((t[0]=v_i,t[1]=AT(b_nf,(0LL)),t[0]<=t[1])){
-V v_direct=((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])?(v_ruleId&&(t[0]=AT(b_uses,AT(b_spec,v_i)),t[1]=AT(b_contract,v_f),t[2]=(1LL),t[3]=(-1LL),t[4]=(1LL),z_has(t[0],t[1],t[2],t[3],t[4]))):(t[0]=AT(b_uses,v_i),t[1]=v_name,t[2]=(1LL),t[3]=(-1LL),t[4]=(1LL),z_has(t[0],t[1],t[2],t[3],t[4])));
+V v_direct=(AT(b_spec,v_i)?(v_ruleId&&(t[0]=AT(b_uses,AT(b_spec,v_i)),t[1]=AT(b_contract,v_f),t[2]=(1LL),t[3]=(-1LL),t[4]=(1LL),z_has(t[0],t[1],t[2],t[3],t[4]))):(t[0]=AT(b_uses,v_i),t[1]=v_name,t[2]=(1LL),t[3]=(-1LL),t[4]=(1LL),z_has(t[0],t[1],t[2],t[3],t[4])));
 if(v_direct){
 if(v_found){
 (t[0]=cl_literal(&l[7],","),z_put(t[0]));

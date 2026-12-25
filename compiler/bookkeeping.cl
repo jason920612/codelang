@@ -99,6 +99,18 @@ proc finishVisit implements FinishVisit {
     [resumeAt] return resumeAt;
 }
 
+// Contracted callers declare intent names, raw callers declare names
+// directly. An intent must resolve to an implementation even if its
+// spelling also names a different function or a buffer.
+intent CalledFunction(ownerSpec: 0..1024, bound: 0..1024, named: 0..1024) -> 0..1024 {
+    uses [];
+    requires ownerSpec == 0 || bound > 0;
+    ensures result == (ownerSpec == 0 ? named : bound);
+}
+fn calledFunction implements CalledFunction {
+    return [ownerSpec,bound,named] = ownerSpec > 0 ? bound : named;
+}
+
 // pending[1024] is a spare slot. A back edge at full capacity
 // still checks the visited flag and leaves the spare slot empty.
 intent PushEffect(seenCell[1]: 0..1, queueSlot[1]: 0..1024,

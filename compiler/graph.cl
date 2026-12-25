@@ -202,7 +202,7 @@ unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,f
     }
     [put] return put("}");
 }
-unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,uses,edge,impl,seen,fnName,nf,has,contract] {
+unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,calledFunction,showSource,spec,uses,edge,impl,seen,fnName,nf,has,contract] {
     [fnIndex,name] var f = fnIndex[name];
     [bufIndex,name] var b = bufIndex[name];
     [f,b] if (!(f || b)) { [issue,name] issue(1,"unknown-symbol",name); }
@@ -217,7 +217,7 @@ unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex
     [list] var d = list;
     [edge,d] while (edge[d]) {
         [d,list] if (d!=list) { [put] put(","); }
-        [ruleId,impl,seen,d,fnIndex,edge] var g = ruleId ? impl[seen[d]] : fnIndex[edge[d]];
+        [calledFunction,ruleId,impl,seen,d,fnIndex,edge] var g = calledFunction(ruleId,impl[seen[d]],fnIndex[edge[d]]);
         [describe,g,fnName,edge,d,bufIndex] describe(g ? fnName[g] : edge[d],g,g ? 0 : bufIndex[edge[d]]);
         [d] d = d+1;
     }
@@ -225,7 +225,7 @@ unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex
     [] var i = 1;
     [] var found = 0;
     [i,nf] while (i<=nf[0]) {
-        [i,pureCount,ruleId,has,uses,spec,contract,f,name] var direct = i<=pureCount[0] ? (ruleId && has(uses[spec[i]],contract[f],1,-1,1)) : has(uses[i],name,1,-1,1);
+        [i,spec,ruleId,has,uses,contract,f,name] var direct = spec[i] ? (ruleId && has(uses[spec[i]],contract[f],1,-1,1)) : has(uses[i],name,1,-1,1);
         [direct] if (direct) {
             [found] if (found) { [put] put(","); }
             [describe,fnName,i] describe(fnName[i],i,0);

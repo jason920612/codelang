@@ -2538,6 +2538,7 @@ def check(source, graph, effects):
                             ("projectWrite", "ensures"), ("projectWrite", "inputs"),
                             ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
                             ("loopPredicate", "inputs"), ("loopPredicate", "output"), ("loopPredicate", "ensures"),
+                            ("loopOperands", "inputs"), ("loopOperands", "ensures"),
                             ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
@@ -3001,7 +3002,7 @@ def check(source, graph, effects):
             ("bindBuffers", ["call", "has", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
              ["call", "has", "d", "name", ["at", "loc", "a"], 1, 0]),
             ("summarize", ["at", "edgeMode", "d"], ["at", "edgeMode", "b"]),
-            ("effectRecord", ["?:", "pure", ["at", "spec", "f"], "f"], "f"),
+            ("effectRecord", ["?:", "ruleId", "ruleId", "f"], "f"),
             ("effectRecord", ["call", "argumentLabel", ["at", "parameter", "p"], "listed", 0, 1], 0),
             ("effectRecord", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
             ("effectRecord", ["at", "edgeMode", "dep"], ["at", "edgeMode", "b"]),
@@ -3124,6 +3125,9 @@ def check(source, graph, effects):
             ("emptyLoop", ["==", ["at", "slot", "e"], 2], ["==", ["at", "slot", "e"], 1]),
             ("emptyLoop", ["<", "code", 0], [">", "code", 0]),
             ("emptyLoop", ["call", "symbolic", "e", 0, 0], ["call", "symbolic", "left", 0, 0]),
+            ("emptyLoop", ["call", "loopOperands", ["at", "op", "left"], ["at", "op", "right"]],
+                          ["call", "loopOperands", ["at", "op", "left"], ["at", "op", "left"]]),
+            ("emptyLoop", ["==", "truth", 2], ["!=", "truth", 2]),
             ("proveLoop", ["slice", "regionCount", 2, 1], ["slice", "regionCount", 1, 1]),
             ("proveLoop", ["at", "loopKind", "i"], ["at", "loopKind", 0]),
             ("proveLoop", ["<=", "completed", 16], ["<", "completed", 16]),
@@ -3596,6 +3600,9 @@ def check(source, graph, effects):
             ("summarize", ["slice", "reached", "g", 1], ["slice", "reached", "f", 1]),
             ("summarize", ["slice", "pending", "tail", 1], ["slice", "pending", "head", 1]),
             ("summarize", ["at", "impl", ["at", "seen", "d"]], ["at", "impl", "d"]),
+            ("summarize", ["at", "spec", "f"], 0),
+            ("context", ["at", "impl", ["at", "seen", "d"]], ["at", "fnIndex", ["at", "edge", "d"]]),
+            ("context", ["at", "fnIndex", ["at", "edge", "d"]], ["at", "impl", ["at", "seen", "d"]]),
             ("summarize", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
              ["slice", "traceBits", ["/", "key", 32], 1]),
             ("summarize", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
@@ -3661,6 +3668,7 @@ def check(source, graph, effects):
             rejects(lambda: check_partition_rules(changed), name + ": missing proof domain rule")
         for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures"),
                             ("traceCall", "arithmetic"), ("callMask", "arithmetic"),
+                            ("calledFunction", "requires"), ("calledFunction", "ensures"),
                             ("pushEffect", "updates"), ("pushEffect", "requires"),
                             ("pushEffect", "ensures"), ("isExempt", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

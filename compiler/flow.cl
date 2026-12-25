@@ -526,17 +526,16 @@ unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,ta
 }
 // Only numeric comparisons and equality admit interval tests on
 // these rows. Ordered strings use the same expression as the loop step.
-unverified proc emptyLoop(e) uses [op,slot,child,symbolic,loopPredicate,orderSign,lo,hi,decideRelation,knownOrder,orderAnswer] {
+unverified proc emptyLoop(e) uses [op,slot,child,symbolic,loopOperands,loopPredicate,orderSign,lo,hi,decideRelation,knownOrder,orderAnswer] {
     [loopPredicate,op,e,slot] var code = loopPredicate(op[e],slot[e]==2);
     [code] if (code<=0) { [code,lo,symbolic,e] return code<0 && !lo[symbolic(e,0,0)]; }
     [child,e] var left = child[e*8];
     [child,e] var right = child[e*8+1];
-    [op,left,right] if ((op[left]!="num" && op[left]!="id") || (op[right]!="num" && op[right]!="id")) { [] return 0; }
+    [loopOperands,op,left,right] if (!loopOperands(op[left],op[right])) { [] return 0; }
     [symbolic,left] var a = symbolic(left,0,0);
     [symbolic,right] var b = symbolic(right,0,0);
     [decideRelation,code,orderSign,lo,a,hi,b] var truth = decideRelation(code,orderSign(lo[a],hi[b]),orderSign(hi[a],lo[b]));
-    [truth] if (truth!=2) { [truth] return !truth; }
-    [orderAnswer,code,knownOrder,a,b] return orderAnswer(code,knownOrder(a,b,0))==0;
+    [truth,orderAnswer,code,knownOrder,a,b] return (truth==2 ? orderAnswer(code,knownOrder(a,b,0)) : truth)==0;
 }
 // A positive row is a function return. Zero falls through, -1 closes an
 // induction obligation, with no path from that step directly to the tail.

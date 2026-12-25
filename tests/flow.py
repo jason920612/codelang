@@ -6752,6 +6752,31 @@ def check_effects():
     for args in (("0", "0", "1024"), ("1", "0", "0"), ("0", "1", "0")):
         invoke(clc, "run", core, "pushEffect", *args, "1", "--strict", error="precondition")
 
+    # A contract name can also name a raw procedure or a buffer.
+    # Forward and reverse edges must agree with the reachable effects.
+    src.write_text("""intent Value() -> 1..1 { uses []; ensures result == 1; }
+fn constant implements Value { return [] = 1; }
+intent Alias() -> 1..1 { uses [Value]; ensures result == 1; }
+fn choose implements Alias { return [constant] = constant(); }
+intent Top() -> 1..1 { uses [Alias]; ensures result == 1; }
+fn top implements Top { return [choose] = choose(); }
+buffer Value[1];
+unverified proc Alias() uses [Value] { [Value] return Value[0]; }
+unverified proc main() uses [Alias,num] { [num,Alias] num(Alias()); [] return 0; }
+""", encoding="ascii")
+    by_name = {key: json.loads(invoke(clc, "context", src, key))
+               for key in ("top", "choose", "constant", "Alias", "Value", "main")}
+    for owner, dep in (("top", "choose"), ("choose", "constant"), ("Alias", "Value"), ("main", "Alias")):
+        ctx = by_name[owner]
+        expected = [dep, "num"] if owner == "main" else [dep]
+        direct = ctx["directEffects"]
+        assert [d["name"] for d in ctx["dependencies"]] == expected
+        assert direct["calls"] + direct.get("reads", []) == expected
+        assert [d["name"] for d in by_name[dep]["dependents"]] == [owner]
+    assert by_name["top"]["reachableEffects"] == dict(reads=[], writes=[], builtins=[], exemptions=[])
+    assert by_name["main"]["reachableEffects"] == dict(reads=["Value"], writes=[], builtins=["num"],
+                                                       exemptions=["Alias", "main"])
+
     # Across adjacent records all four modes occur. Read-only and
     # write-only cells must be empty for the next record and after
     # replaying the entire effects lock. Buffer and call order differ.

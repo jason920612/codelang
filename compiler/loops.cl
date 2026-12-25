@@ -15,6 +15,16 @@ proc loopPredicate implements LoopPredicate {
     [kind] return kind == "<" ? 1 : kind == "<=" ? 3 : kind == ">" ? 4 : 6;
 }
 
+// A compound operand can introduce its own branches. Only a number
+// or a bound name on both sides is eligible for the interval shortcut.
+intent LoopOperands(left: string, right: string) -> 0..1 {
+    uses [];
+    ensures result == ((left == "num" || left == "id") && (right == "num" || right == "id") ? 1 : 0);
+}
+fn loopOperands implements LoopOperands {
+    return [left,right] = left != "num" && left != "id" || right != "num" && right != "id" ? 0 : 1;
+}
+
 // A normal loop uses induction. A returning body cannot reach a
 // back edge. If a borrowed output can change on a back edge we
 // must enumerate the steps and check each declared write instead.
