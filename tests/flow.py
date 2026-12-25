@@ -253,12 +253,23 @@ fn greeting implements Greeting {
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
 
-    def build(code):
+    def build(code, *, utf8_args=False):
         (work / "strings.c").write_bytes(code)
+        # Raw entry points receive argv from the C runtime. Match the
+        # Windows active code page used by the native project driver.
+        extra = []
+        if utf8_args and sys.platform == "win32":
+            if msvc:
+                extra = ["/link", "/MANIFEST:EMBED", "/MANIFESTINPUT:" + str(root / "bootstrap/utf8.manifest")]
+            else:
+                windres = Path(cc).with_name("windres.exe")
+                invoke(windres if windres.exists() else "windres", "-I", root / "bootstrap",
+                       root / "bootstrap/utf8.rc", "-o", "utf8.o")
+                extra = ["utf8.o"]
         if msvc:
-            invoke(cc, "/nologo", "/std:c11", "/I" + str(root / "bootstrap"), "strings.c", "/Festrings.exe")
+            invoke(cc, "/nologo", "/std:c11", "/I" + str(root / "bootstrap"), "strings.c", "/Festrings.exe", *extra)
         else:
-            invoke(cc, "-std=c11", "-O1", "-I", root / "bootstrap", "strings.c", "-o", "strings.exe")
+            invoke(cc, "-std=c11", "-O1", "-I", root / "bootstrap", "strings.c", "-o", "strings.exe", *extra)
         return work / "strings.exe"
 
     limit = "名" * 1365 + "a"
@@ -870,6 +881,82 @@ unverified proc main() uses [put,welcome] {
 }
 """, encoding="utf-8")
     assert invoke(build(invoke(clc, "emit-c", src, "main"))) == "訪客".encode()
+
+
+    # A stream is one explicit output effect. Keep both calls in the graph
+    # and check the entire typed boundary before exposing any result byte.
+    direct = (root / "examples/stream.cl").read_text(encoding="utf-8")
+    src.write_text(direct, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src))
+    src.write_bytes(invoke(clc, "source", graph))
+    assert invoke(clc, "graph", src) == graph.read_bytes()
+    invoke(clc, "emit-c", src, "main", "--strict", error="unverified-forbidden")
+    for path in (src, graph):
+        site = json.loads(invoke(clc, "context", path, "main", "--links"))["sites"][0]
+        assert site["kind"] == "stream" and site["calls"] == site["depends"] == ["put", "fieldLine", "nargs", "arg"]
+        producer, sink = site["links"]["nodes"][-2:]
+        assert producer["callee"] == "fieldLine" and sink["callee"] == "put" and sink["inputs"] == [producer["id"]]
+    code = invoke(clc, "emit-c", src, "main")
+    assert code == invoke(clc, "emit-c", graph, "main")
+    exe = build(code, utf8_args=True)
+    assert invoke(exe).replace(b"\r\n", b"\n") == b"name=\n"
+    for name in ("小林🙂", "a"*4031):
+        assert invoke(exe, name).replace(b"\r\n", b"\n") == b"name=" + name.encode() + b"\n"
+    for width, error in [(4032, b"precondition"), (4097, b"string-length")]:
+        r = subprocess.run([exe, "x"*width], cwd=work, capture_output=True, timeout=10)
+        assert r.returncode and not r.stdout and error in r.stderr, r
+    for old, new, error in [
+        ("fn fieldLine", "unverified fn fieldLine", "stream-result"),
+        ("ensures", "allows", "stream-result"),
+        ("stream put(fieldLine", "stream num(fieldLine", "stream-output"),
+        ("stream put(fieldLine", "stream put(0,fieldLine", "stream-output"),
+        ("[put,fieldLine,nargs,arg] stream", "[fieldLine,nargs,arg] stream", "missing-dependency put"),
+        ("[put,fieldLine,nargs,arg] stream", "[put,nargs,arg] stream", "missing-dependency fieldLine"),
+        ("uses [put,fieldLine", "uses [fieldLine", "missing-dependency put"),
+    ]:
+        src.write_text(direct.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "main", error=error)
+
+    # No output handle is allocated. Keep left-to-right evaluation,
+    # ordinary handle allocation and nested capture observable.
+    src.write_text(direct[:direct.index("unverified proc")] + """
+intent Zero() -> string { uses []; ensures result == ""; }
+fn zero implements Zero { return [] = ""; }
+unverified proc mark(x) uses [put] { [put,x] put(x); [x] return x; }
+unverified proc main() uses [put,capture,finish,fieldLine,mark,zero,num] {
+    [put,zero] stream put(zero());
+    [capture] capture();
+    [put,fieldLine,mark] stream put(fieldLine(mark("K"),mark("V")));
+    [finish] var saved = finish();
+    [put,saved] put(saved);
+    [num,saved] num(saved);
+    [put,fieldLine] put(fieldLine("K","V"));
+    [num,fieldLine] num(fieldLine("K","V"));
+    [] return 0;
+}
+""", encoding="utf-8")
+    assert invoke(build(invoke(clc, "emit-c", src, "main"))).replace(b"\r\n", b"\n") == b"KVK=V\n3K=V\n4"
+
+    # 41^3 different results exceed the entire runtime handle table.
+    # Only the individual input letters may enter that table.
+    alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcde"
+    src.write_text("""intent Trio(a: string, b: string, c: string) -> string {
+    uses []; requires #a == 1 && #b == 1 && #c == 1;
+    ensures result == a + b + c && #result == 3;
+}
+fn trio implements Trio { return [a,b,c] = a + b + c; }
+unverified proc main() uses [put,trio,part] {
+    [] var chars = "ALPHABET";
+    [] var i = 0;
+    [i] while (i<68921) {
+        [put,trio,part,chars,i] stream put(trio(part(chars,i/1681,1),part(chars,i/41%41,1),part(chars,i%41,1)));
+        [i] i = i+1;
+    }
+    [] return 0;
+}
+""".replace("ALPHABET", alphabet), encoding="utf-8")
+    expected = "".join(x+y+z for x in alphabet for y in alphabet for z in alphabet).encode()
+    assert invoke(build(invoke(clc, "emit-c", src, "main"))) == expected
 
 
 def check_intent():

@@ -65,7 +65,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
                 [need] need("=");
                 [rhs,i,expr] rhs[i] = expr();
             } else {
-                [k,safe,tokenKind,tokens,nextToken,cursor,currentToken] var transfer = safe && (k=="seal" || k=="release") && tokenKind(tokens[nextToken(cursor,currentToken)])==1;
+                [k,safe,tokenKind,tokens,nextToken,cursor,currentToken] var transfer = (safe ? k=="seal" || k=="release" : k=="stream") && tokenKind(tokens[nextToken(cursor,currentToken)])==1;
                 [safe,k,tokenText,tokens,nextToken,cursor,currentToken] var proofStep = safe && k=="assert" && tokenText(tokens[nextToken(cursor,currentToken)])!="=" && tokenText(tokens[nextToken(cursor,currentToken)])!="[";
                 [transfer,k,proofStep] if (transfer || k=="return" || proofStep) {
                     [action,i,take] action[i] = take(0);
@@ -211,6 +211,8 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
 // binary operators save earlier operands. Lazy branches reuse the same slots.
 buffer scratch[1025];
 buffer literalCount[1025];
+// Only string producers used by stream statements need a direct writer.
+buffer streamed[1025];
 unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,advanceTemp,pureCount,spec,viewCells,mergeUse,edgeMode,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
@@ -265,7 +267,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -284,7 +286,24 @@ unverified proc checkBlock(f,i,n) uses [local,nameSlots,varLine,writeRoot,issue,
             }
         }
         [k,op,l] if (k=="var" || k=="return" || k=="do" || (k=="set" && op[l]=="id")) { [writeRoot,i] writeRoot[0] = i; }
-        [checkProcExpr,rhs,i,f,n,deps] var words = checkProcExpr(rhs[i],f,n,deps[i],0);
+        // Keep both calls in the graph. The outer put has no temporary
+        // string handle. Bind the producer in the ordinary argument walk.
+        [rhs,i] var root = rhs[i];
+        [k] if (k=="stream") {
+            [op,root,val,count,child] if (op[root]!="call" || val[root]!="put" || count[root]!=1 || op[child[root*8]]!="call") {
+                [issue,stLine,i] issue(stLine[i],"stream-output","expected put(call)");
+            }
+            [requireEdge,deps,i,loc,root] requireEdge(deps[i],"put",loc[root],1,0);
+            [requireEdge,uses,f,loc,root] requireEdge(uses[f],"put",loc[root],1,1);
+            [child,root] root = child[root*8];
+            [fnIndex,val,root] var g = fnIndex[val[root]];
+            [streamTarget,g,pureCount,exempt,multiResult,spec,outUnit] if (!streamTarget(g,pureCount[0],exempt[g],multiResult[spec[g]],outUnit[spec[g]]=="$string")) {
+                [issue,loc,root,val] issue(loc[root],"stream-result",val[root]);
+            }
+            [streamed,g] streamed[g] = 1;
+            [slot,root] slot[root] = 1;
+        }
+        [checkProcExpr,root,f,n,deps,i] var words = checkProcExpr(root,f,n,deps[i],0);
         [writeRoot] writeRoot[0] = 0;
         [tempUse,peak,scratch,f,held,words] var required = tempUse(peak(scratch[f],held,words),held);
         [required] if (required<0) { [issue,stLine,i] issue(stLine[i],"limit","temporary slots"); }
@@ -345,7 +364,6 @@ unverified proc tmp(i) uses [tempSlot,capacity,error,put,num] {
     [index] if (index<0) { [error] error("internal-temporary-range"); }
     [put] put("t["); [num,index] num(index); [put] return put("]");
 }
-unverified proc cname(prefix,name) uses [put] { [put,prefix] put(prefix); [put,name] return put(name); }
 // C11 translates trigraphs before string processing. Fixed-width octal
 // escapes preserve question marks, controls and non-ASCII bytes exactly.
 unverified proc emitBytes(text) uses [put,len,byte,literalDigit,num,part] {
@@ -404,20 +422,20 @@ unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,p
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
     [k] if (k=="num") { [put] put("("); [showNumber,val,e] showNumber(val[e],2); [put] return put(")"); }
-    [k] if (k=="id") { [cname,val,e] return cname("v_",val[e]); }
+    [k] if (k=="id") { [put,cname,val,e] stream put(cname("v_",val[e])); [] return 0; }
     [k] if (k=="text") {
         [val,e] if (!val[e]) { [put] return put("(0LL)"); }
         [put] put("cl_literal(&l["); [num,slot,e] num(slot[e]); [put] put("],");
         [emitBytes,val,e] emitBytes(val[e]); [put] return put(")");
     }
     [k] if (k=="at") {
-        [cname,val,e] cname("AT(b_",val[e]); [put] put(","); [procExpr,x,t] procExpr(x,t); [put] return put(")");
+        [put,cname,val,e] stream put(cname("AT(b_",val[e])); [put] put(","); [procExpr,x,t] procExpr(x,t); [put] return put(")");
     }
     [k] if (k=="slice") {
         // Save a checked offset in argument order. sizeof binds the current
         // backing length even when this C body was reused from the cache.
         [put] put("cl_index("); [procExpr,x,t] procExpr(x,t);
-        [cname,val,e] cname(",sizeof(b_",val[e]); [cname,val,e] cname(")/sizeof(b_",val[e]);
+        [put,cname,val,e] stream put(cname(",sizeof(b_",val[e])); [put,cname,val,e] stream put(cname(")/sizeof(b_",val[e]));
         [put] put("[0])-"); [num,val,y] num(val[y]); [put] return put("+1)");
     }
     [k] if (k=="call") {
@@ -435,16 +453,16 @@ unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,p
         }
         [guardPairs,writeSite,e] var mask = guardPairs[writeSite[e]];
         [mask] if (mask) { [emitGuards,e,t,mask] emitGuards(e,t,mask); }
-        [cname,val,e] cname("z_",val[e]); [put] put("(");
+        [put,cname,slot,e,val] stream put(cname(slot[e] ? "w_" : "z_",val[e])); [put] put("(");
         [] j = 0;
         [t] next = t;
         [j,count,e] while (j<count[e]) {
             [j] if (j) { [put] put(","); }
             [child,e,j] var a = child[e*8+j];
             [advanceTemp,next,op,target,a] var end = advanceTemp(next,op[a]=="id",target[a]);
-            [end,next] if (end==next) { [cname,val,a] cname("b_",val[a]); }
+            [end,next] if (end==next) { [put,cname,val,a] stream put(cname("b_",val[a])); }
             else {
-                [op,a] if (op[a]=="slice") { [cname,val,a] cname("b_",val[a]); [put] put("+"); }
+                [op,a] if (op[a]=="slice") { [put,cname,val,a] stream put(cname("b_",val[a])); [put] put("+"); }
                 [tmp,next] tmp(next); [end] next = end;
             }
             [j] j = j+1;
@@ -484,17 +502,17 @@ unverified proc emitBlock(i) uses [put,action,lhs,procExpr,rhs,emitBlock,yes,no,
             [no,i] if (no[i]) { [put] put("else "); [emitBlock,no,i] emitBlock(no[i]); }
         } else {
             [k] if (k=="return") { [put] put("return cl_leave("); }
-            [k] if (k=="var") { [cname,variable,i] cname("V v_",variable[i]); [put] put("="); }
+            [k] if (k=="var") { [put,cname,variable,i] stream put(cname("V v_",variable[i])); [put] put("="); }
             [k] if (k=="set") {
                 [op,l] if (op[l]=="at") {
                     // Validate the destination in a separate full expression.
                     // C does not order the two operands of an assignment.
-                    [tmp] tmp(0); [cname,val,l] cname("=CL_INDEX(b_",val[l]); [put] put(",");
+                    [tmp] tmp(0); [put,cname,val,l] stream put(cname("=CL_INDEX(b_",val[l])); [put] put(",");
                     [procExpr,child,l] procExpr(child[l*8],0); [put] put(");\n");
-                    [cname,val,l] cname("b_",val[l]); [put] put("["); [tmp] tmp(0); [put] put("]=");
-                } else { [cname,val,l] cname("v_",val[l]); [put] put("="); }
+                    [put,cname,val,l] stream put(cname("b_",val[l])); [put] put("["); [tmp] tmp(0); [put] put("]=");
+                } else { [put,cname,val,l] stream put(cname("v_",val[l])); [put] put("="); }
             }
-            [procExpr,rhs,i,l,op] procExpr(rhs[i],l && op[l]=="at");
+            [procExpr,k,child,rhs,i,l,op] procExpr(k=="stream" ? child[rhs[i]*8] : rhs[i],l && op[l]=="at");
             [k] if (k=="return") { [put] put(")"); }
             [put] put(";\n");
         }
@@ -503,17 +521,17 @@ unverified proc emitBlock(i) uses [put,action,lhs,procExpr,rhs,emitBlock,yes,no,
     [put] return put("}\n");
 }
 unverified proc signature(f) uses [cname,fnName,put,arity,local] {
-    [cname,fnName,f] cname("static V z_",fnName[f]); [put] put("(");
+    [put,cname,fnName,f] stream put(cname("static V z_",fnName[f])); [put] put("(");
     [arity,f] if (!arity[f]) { [put] put("void"); }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(","); }
-        [cname,local,f,j] cname("V v_",local[f*64+j]);
+        [put,cname,local,f,j] stream put(cname("V v_",local[f*64+j]));
         [j] j = j+1;
     }
     [put] return put(")");
 }
-unverified proc emitProcs(entry) uses [ownedText,emitJoin,emitSpan,strings,arity,error,put,nb,cname,bufName,num,size,pureCount,schedule,emitUnit,boundary,nf,signature,fnName] {
+unverified proc emitProcs(entry) uses [streamed,ownedText,emitJoin,emitSpan,strings,arity,error,put,nb,cname,bufName,num,size,pureCount,schedule,emitUnit,boundary,nf,signature,fnName] {
     [arity,entry] if (arity[entry]) { [error] error("entry-arity"); }
     [put] put("/* Generated by Codelang. z_ procedures and the C runtime are unverified. */\n#include \"cl_runtime.h\"\n");
     [strings] if (strings[0]) { [put] put("#define cl_text_different strcmp\n#define cl_text_length strlen\n"); }
@@ -521,14 +539,15 @@ unverified proc emitProcs(entry) uses [ownedText,emitJoin,emitSpan,strings,arity
     [put,emitSpan,strings] put(emitSpan(strings[2]));
     [] var i = 1;
     [i,nb] while (i<=nb[0]) {
-        [cname,bufName,i] cname("static V b_",bufName[i]); [put] put("["); [num,size,i] num(size[i]); [put] put("];\n");
+        [put,cname,bufName,i] stream put(cname("static V b_",bufName[i])); [put] put("["); [num,size,i] num(size[i]); [put] put("];\n");
         [i] i = i+1;
     }
     [] i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [schedule,i] var g = schedule[i];
         [emitUnit,g] emitUnit(g);
-        [boundary,g] boundary(g);
+        [boundary,g] boundary(g,0);
+        [streamed,g] if (streamed[g]) { [boundary,g] boundary(g,1); }
         [i] i = i+1;
     }
     [pureCount] i = pureCount[0]+1;
@@ -539,14 +558,14 @@ unverified proc emitProcs(entry) uses [ownedText,emitJoin,emitSpan,strings,arity
         [i] i = i+1;
     }
     [put] put("int main(int n,char **a){cl_ac=n;cl_av=a;V r=");
-    [cname,fnName,entry] cname("z_",fnName[entry]);
+    [put,cname,fnName,entry] stream put(cname("z_",fnName[entry]));
     [put] return put("();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n");
 }
 
 // Recheck a contract's inputs when entering from unverified code.
-unverified proc boundary(f) uses [paramUnit,outUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc boundary(f,direct) uses [paramUnit,outUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,showNumber] {
     [spec,f] var s = spec[f];
-    [cname,fnName,f] cname("static V z_",fnName[f]); [put] put("(");
+    [put,cname,direct,fnName,f] stream put(cname(direct ? "static V w_" : "static V z_",fnName[f])); [put] put("(");
     [] var j = 0;
     [arity,f] if (!arity[f]) { [put] put("void"); }
     [j,arity,f] while (j<arity[f]) {
@@ -576,12 +595,12 @@ unverified proc boundary(f) uses [paramUnit,outUnit,rangeGuard,extent,updateCoun
         [j] j = j+1;
     }
     [pre,s] if (pre[s]) { [put] put("if(!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) cl_stop(\"precondition\");\n"); }
-    [put,outUnit,s] put(outUnit[s]=="$string" ? "return cl_s(f_" : "return f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [put,direct,outUnit,s] put(direct ? "struct cl_string out=f_" : outUnit[s]=="$string" ? "return cl_s(f_" : "return f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(","); }
         [put] put("v"); [num,j] num(j);
         [j] j = j+1;
     }
-    [put,outUnit,s] return put(outUnit[s]=="$string" ? ").data);}\n" : ");}\n");
+    [put,direct,outUnit,s] return put(direct ? ");return cl_write(out.data,strlen(out.data));}\n" : outUnit[s]=="$string" ? ").data);}\n" : ");}\n");
 }

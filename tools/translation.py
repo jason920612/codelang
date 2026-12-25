@@ -278,7 +278,7 @@ def borrowed_arguments(contract, arguments, buffers):
     return borrowed
 
 
-def runtime(expr, base=0, contracts=None, buffers=None, literals=None):
+def runtime(expr, base=0, contracts=None, buffers=None, literals=None, *, stream=False):
     if not isinstance(expr, list):
         if identifier(expr) and buffers is not None and expr in buffers:
             raise ValueError("buffer used as a scalar")
@@ -306,7 +306,7 @@ def runtime(expr, base=0, contracts=None, buffers=None, literals=None):
     if op == "call":
         name, *children = children
         borrowed = borrowed_arguments(contracts.get(name) if contracts else None, children, buffers)
-        target = ("call", "z_" + name)
+        target = ("call", ("w_" if stream else "z_") + name)
     elif op in ARITHMETIC:
         target = ("call", ARITHMETIC[op])
     else:
@@ -358,6 +358,14 @@ def runtime_statement(item, action, operands, store=None, contracts=None, buffer
         match(item.cond, value(operands[0]))
     elif action == "return":
         match(item.expr, ("call", "cl_leave", value(operands[0])))
+    elif action == "stream":
+        expr, = operands
+        expect(isinstance(expr, list) and len(expr) == 3 and expr[:2] == ["call", "put"]
+               and isinstance(expr[2], list) and len(expr[2]) >= 2 and expr[2][0] == "call",
+               item, "invalid stream sink")
+        call = expr[2]
+        check_writer(item, (contracts or {}).get(call[1]))
+        match(item, runtime(call, 0, contracts, buffers, literals, stream=True))
     elif action == "do":
         match(item, value(operands[0]))
     else:
@@ -755,7 +763,13 @@ def array_guard(loop, extent):
     return loop.stmt
 
 
-def boundary(function, contract):
+def check_writer(node, contract):
+    expect(contract and contract.get("unverified") is False and contract.get("ensures") is not None
+           and contract.get("allows") is None and contract.get("output") == ["string"]
+           and not contract.get("updates"), node, "expected a verified string producer without writes")
+
+
+def boundary(function, contract, *, stream=False):
     bits = width(contract)
     slots = {v[0]: f"v{i}" for i, v in enumerate(contract["inputs"])}
     strings = {name for name, bounds, *_ in contract["inputs"] if bounds == ["string"]}
@@ -779,8 +793,9 @@ def boundary(function, contract):
     if contract["requires"] is not None:
         checks.append((("!", pure(contract["requires"], slots, bits, strings)), "precondition", None))
     items = function.body.block_items or []
-    expect(len(items) == len(checks) + len(strings) + 1, function, "missing boundary check")
-    cursor = iter(items[:-1])
+    tail = 2 if stream else 1
+    expect(len(items) == len(checks) + len(strings) + tail, function, "missing boundary check")
+    cursor = iter(items[:-tail])
     for guard, code, extent in checks:
         item = next(cursor)
         if code == "string-length":
@@ -796,7 +811,18 @@ def boundary(function, contract):
         match(item.iftrue, ("call", "cl_stop", ("bytes", code.encode())))
     expect(isinstance(items[-1], c.Return), items[-1], "boundary return")
     result = ("call", "f_" + contract["fn"], *slots.values())
-    if contract.get("output") == ["string"]:
+    if stream:
+        check_writer(function, contract)
+        local = items[-2]
+        declaration(local, initialized=True)
+        ty = local.type
+        expect(local.name == "out" and isinstance(ty, c.TypeDecl) and not ty.quals and not ty.align
+               and isinstance(ty.type, c.Struct) and ty.type.name == "cl_string" and ty.type.decls is None,
+               local, "expected an owned output buffer")
+        match(local.init, result)
+        data = ("data", "out")
+        result = ("call", "cl_write", data, ("call", "strlen", data))
+    elif contract.get("output") == ["string"]:
         result = ("call", "cl_s", ("data", result))
     match(items[-1].expr, result)
 

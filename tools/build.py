@@ -22,12 +22,12 @@ FLAGS = ["-std=c11", "-pipe", "-O1", "-Werror=implicit-function-declaration"]
 # clc emits top-level declarations at column zero. Strings contain no raw
 # newlines. Split only at those declarations, never at a brace in a string.
 TOP = re.compile(rb"\n(?:static (?:V |long long |struct cl_string |const char \*)|int main\()")
-FUNCTION = re.compile(rb"static (?:V |long long |struct cl_string |const char \*)([fz]_[a-zA-Z_0-9]+)\([^)\n]*\)")
+FUNCTION = re.compile(rb"static (?:V |long long |struct cl_string |const char \*)([fzw]_[a-zA-Z_0-9]+)\([^)\n]*\)")
 STORAGE = re.compile(rb"static V (b_[a-zA-Z_0-9]+)\[")
 # Skip C strings before looking up names. Match the two-byte prefix first
 # so the regex can skip other bytes, then check the boundary before it.
 STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
-SYMBOL = re.compile(rb'[fzb]_(?<=\b..)\w+')
+SYMBOL = re.compile(rb'[fzwb]_(?<=\b..)\w+')
 PROJECT = re.compile(rb'(?:\xef\xbb\xbf)?[ \t\r\n]*(?://[^\n]*\n[ \t\r\n]*)*project\b')
 MEMBER = re.compile(rb'//[^\n]*|' + STRING.pattern)
 
@@ -102,6 +102,7 @@ def partition(code, dispatch=None):
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           *audit_native.FORMAT_FUNCTIONS, *audit_native.SHIFT_FUNCTIONS,
                                                           "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
+        symbols.extend(name for name in sorted(definitions) if name.startswith("w_"))
         for name in symbols:
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)
@@ -277,7 +278,6 @@ def run(args):
              digest(Path(__file__).read_bytes()), digest(clc.read_bytes()),
              digest((RUNTIME / "cl_runtime.h").read_bytes()),
              digest((RUNTIME / "local_cache.h").read_bytes()) if compiler else None,
-             [digest((RUNTIME / name).read_bytes()) for name in ("utf8.rc", "utf8.manifest")] if compiler else None,
              [os.environ.get(k) for k in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "GCC_EXEC_PREFIX")]]
     old, objects = ({}, {}) if args.clean else unpack(pack)
     dispatch = {} if compiler_source else None
@@ -329,11 +329,18 @@ def run(args):
             raise
     else:
         units = translate(cache)
+    # The compiler and raw programs that call arg() receive the C runtime's
+    # argv. On Windows enable UTF-8 in their executable. The two resource
+    # inputs affect linking only. A fully reused build never runs windres.
+    utf8 = os.name == "nt" and (compiler or any(
+        b"z_arg(" in data and re.search(rb"\bz_arg\(", STRING.sub(b" ", data)) for data in units.values()))
+    resource_key = [digest((RUNTIME / name).read_bytes()) for name in ("utf8.rc", "utf8.manifest")] if utf8 else None
     hashes = {k: digest(v) for k, v in units.items()}
     prior = old.get("units", {}) if old.get("stamp") == stamp else {}
     dirty = [k for k in units if k not in objects or
              prior.get(k) != [hashes[k], digest(objects[k])]]
-    if not dirty and set(prior) == set(units) and out.is_file() and digest(out.read_bytes()) == old.get("exe"):
+    if (not dirty and set(prior) == set(units) and old.get("resource") == resource_key
+            and out.is_file() and digest(out.read_bytes()) == old.get("exe")):
         # A changed checker or specification can require a fresh audit
         # without changing any C unit. Publish its accepted fingerprints
         # once, without invoking GCC or replacing the existing executable.
@@ -358,7 +365,7 @@ def run(args):
                 objects[name] = obj.read_bytes()
             else:
                 obj.write_bytes(objects[name])
-        if compiler:
+        if utf8:
             resource = tmp / "utf8.o"
             windres = cc_file.with_name("windres.exe")
             subprocess.run([windres if windres.exists() else "windres", "-I", RUNTIME,
@@ -366,7 +373,7 @@ def run(args):
             members.append(resource)
         program = tmp / "out.exe"
         subprocess.run([cc, *members, *link_flags, *libraries, "-o", program], check=True)
-        state = {"stamp": stamp, "exe": digest(program.read_bytes()),
+        state = {"stamp": stamp, "resource": resource_key, "exe": digest(program.read_bytes()),
                  "units": {k: [hashes[k], digest(objects[k])] for k in units}}
         if compiler_source:
             state["dispatch"] = dispatch

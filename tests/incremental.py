@@ -456,6 +456,23 @@ unverified proc main() uses [store,a,b,c] {
         out, log = execute(CLC, "emit-c", source, "gap", "--incremental", cache, ok=False)
         assert not out and expected in log and cache.read_bytes() == before, log
 
+    # Same edges, different observable handle allocation. Invalidate only
+    # the caller and reconstruct the writer when reusing its cached body.
+    streamed = (ROOT / "examples/stream.cl").read_text(encoding="utf-8")
+    ordinary = streamed.replace("stream put(", "put(")
+    emit(ordinary, ["fieldLine"], ["fieldLine", "main"], "main")
+    emit(streamed, [], ["main"], "main")
+    assert "cache=unchanged" in emit(streamed, [], [], "main")
+    before = cache.read_bytes()
+    for bad, error in ((streamed.replace("ensures", "allows"), "stream-result"),
+                       (streamed.replace("fn fieldLine", "unverified fn fieldLine"), "stream-result"),
+                       (streamed.replace("[put,fieldLine,nargs,arg] stream", "[fieldLine,nargs,arg] stream"),
+                        "missing-dependency put")):
+        source.write_text(bad, encoding="utf-8")
+        out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
+        assert not out and error in log and cache.read_bytes() == before, log
+    emit(ordinary, [], ["main"], "main")
+
     # The unchanged raw caller uses the same C name for the procedure
     # and its checked replacement's boundary wrapper.
     caller = "unverified proc main() uses [step] { [step] return step(1); }"
@@ -514,6 +531,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         else:
             raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
+        ("emitProcs", "boundary(g, 1);", "boundary(g, 0);", check_format_output, "incorrect writer selection"),
         ("readCell", 'rejoinParts("-", end, joinCut, at)', 'rejoinParts("-", width, joinCut, at)',
          check_windows, "incorrect window binding"),
         ("readCell", '"ends", outerPos, outerEnd', '"ends", outerEnd, outerPos',
@@ -1257,6 +1276,26 @@ unverified proc main() uses [prefix,slots,echo,use,number,arg,num] {
     assert "native compiled=0 reused=4 linked=0" in build(text, "main")
     assert execute(out)[0] == expected
     assert len(list(work.iterdir())) == 4
+
+
+def verify_stream(work):
+    source = work / "raw.cl"
+    source.write_bytes((ROOT / "examples/stream.cl").read_bytes())
+    exe = work / "stream.exe"
+    cache, pack = Path(str(exe) + ".clcache"), Path(str(exe) + ".clpack")
+    cmd = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, source, "main", "-o", exe]
+    execute(*cmd)
+    expected = "name=小林🙂\n".encode()
+    assert execute(exe, "小林🙂")[0].replace(b"\r\n", b"\n") == expected
+    stable = tuple(p.stat().st_mtime_ns for p in (exe, cache, pack))
+    log = execute(*cmd)[1]
+    assert "native compiled=0" in log and "linked=0" in log, log
+    assert tuple(p.stat().st_mtime_ns for p in (exe, cache, pack)) == stable
+    source.write_bytes(source.read_bytes().replace(b"stream put(", b"put("))
+    log = execute(*cmd)[1]
+    assert "compile z_main" in log and "compile f_fieldLine" not in log and "linked=1" in log, log
+    assert execute(exe, "小林🙂")[0].replace(b"\r\n", b"\n") == expected
+    assert set(work.iterdir()) == {source, exe, cache, pack}
 
 
 def verify_cc_identity(work):
@@ -2292,7 +2331,7 @@ for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_m
               verify_affine_orders,
               verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
-              verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_cc_identity, verify_project,
+              verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_stream, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:

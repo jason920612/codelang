@@ -34,7 +34,7 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
             [yes,i,graphBlock,depth,safe] yes[i] = graphBlock(depth+1,safe);
             [k] if (k=="if") { [need] need(","); [no,i,graphBlock,depth,safe] no[i] = graphBlock(depth+1,safe); }
         } else {
-            [k] if (k=="do") {
+            [k,safe] if (k=="do" || !safe && k=="stream") {
                 [op,rhs,i] if (op[rhs[i]]!="call") { [error] error("statement"); }
             } else {
                 [k,safe] if (k!="var" && k!="set" && k!="return" && !(safe && (k=="seal" || k=="release" || k=="assert"))) { [error] error("action"); }
@@ -113,7 +113,7 @@ unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,n
                 [no,i] if (no[i]) { [put] put(" else "); [showBlock,no,i,d] showBlock(no[i],0,d+1); }
             } else {
                 [k] if (k=="var") { [put] put("var "); [put,variable,i] put(variable[i]); [showRange,i] showRange(i,0); [put] put(" = "); }
-                [k] if (k=="return" || k=="seal" || k=="release" || k=="assert") { [put,k] put(k); [put] put(" "); }
+                [k] if (k=="return" || k=="stream" || k=="seal" || k=="release" || k=="assert") { [put,k] put(k); [put] put(" "); }
                 // A statement may start with a legal identifier that is
                 // also a keyword. Keep calls and lvalues unambiguous.
                 [k,val,lhs,i,rhs] var head = k=="set" ? val[lhs[i]] : k=="do" ? val[rhs[i]] : 0;

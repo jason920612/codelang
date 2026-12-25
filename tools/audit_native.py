@@ -1558,12 +1558,13 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
-FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit")
-FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock")
+FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname")
+FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
+                     "emitBlock", "emitProcs", "checkBlock")
 
 
 def check_format_contracts(functions):
-    """Bind the three proved formatters to the source and C representations."""
+    """Bind the proved formatters to the source and C representations."""
     from prove_runtime import require
 
     specs = {f["fn"]: f for f in functions if f["fn"] in FORMAT_FUNCTIONS}
@@ -1590,6 +1591,23 @@ def check_format_contracts(functions):
          ["&&", ["&&", ["==", "result", tag], spelling], ["<=", size, len(prefix) + 63 + 2]],
          ["&&", [">", length, 0], ["<=", length, 63]])
 
+    bit = [0, 1]
+    allowed = [">", "callee", 0]
+    for condition in (["<=", "callee", "limit"], ["==", "skipped", 0],
+                      ["==", "relationOnly", 0], ["==", "textResult", 1]):
+        allowed = ["&&", allowed, condition]
+    rule("streamTarget", [["callee", [0, 1024]], ["limit", [0, 1024]], ["skipped", bit],
+                          ["relationOnly", bit], ["textResult", bit]], bit,
+         ["==", "result", ["?:", allowed, 1, 0]])
+    cut = ["#", "prefix"]
+    post = ["==", "result", ["+", "prefix", "name"]]
+    for clause in (["==", size, ["+", cut, length]], ["<=", size, 75],
+                   ["==", ["span", "result", 0, cut], "prefix"],
+                   ["==", ["span", "result", cut, size], "name"]):
+        post = ["&&", post, clause]
+    rule("cname", [["prefix", ["string"]], ["name", ["string"]]], ["string"], post,
+         ["&&", ["&&", ["<=", cut, 12], [">", length, 0]], ["<=", length, 63]])
+
     # The first octal digit covers bits 6..7. The next two cover bits
     # 3..5 and 0..2. A fixed width prevents an adjacent octal digit
     # from joining the escape. '?' must not start a C11 trigraph.
@@ -1602,11 +1620,73 @@ def check_format_contracts(functions):
          ["==", "result", ["?:", escaped, digit, -1]])
 
 
+def stream_name(prefix, name):
+    return ["stream", call("put", call("cname", ["text", prefix] if isinstance(prefix, str) else prefix, name))]
+
+
+def check_streams(procedures, bodies):
+    """Pin the producer, its two direct edges and its one output boundary."""
+    from prove_runtime import require
+    # Every emitted identifier uses a literal prefix and one validated name.
+    # Keep the order even where the same buffer is reused on both sides.
+    value = at("val", "e")
+    operands = {
+        "procExpr": [(prefix, value) for prefix in ("v_", "AT(b_", ",sizeof(b_", ")/sizeof(b_")] +
+                    [(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], value)] +
+                    [("b_", at("val", "a"))] * 2,
+        "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
+        "signature": [("static V z_", at("fnName", "f")), ("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
+        "emitProcs": [("static V b_", at("bufName", "i")), ("z_", at("fnName", "entry"))],
+        "boundary": [(["?:", "direct", ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
+    }
+    require({p["proc"] for p in procedures if "cname" in p["uses"]} == operands.keys(), "incorrect C name clients")
+    for p in procedures:
+        if p["proc"] in operands:
+            writes = [s[1:] for s in graph_statements(p["body"]) if "cname" in s[0]]
+            require(writes == [stream_name(*args) for args in operands[p["proc"]]],
+                    p["proc"] + ": incorrect C name fragments")
+    kind = ["==", "k", ["text", "stream"]]
+    root = at("rhs", "i")
+    inner = at("child", ["*", "root", 8])
+    op = ["text", "call"]
+    sink = ["text", "put"]
+    bad = ["!=", at("op", "root"), op]
+    for check in (["!=", at("val", "root"), sink], ["!=", at("count", "root"), 1],
+                  ["!=", at("op", inner), op]):
+        bad = ["||", bad, check]
+    spec = at("spec", "g")
+    loc = at("loc", "root")
+    valid = call("streamTarget", "g", at("pureCount"), at("exempt", "g"), at("multiResult", spec),
+                 ["==", at("outUnit", spec), ["text", "$string"]])
+    require(bodies["checkBlock"][1][2][6:10] == [
+        ["var", "root", root], ["if", kind, [
+            ["if", bad, [["do", call("issue", at("stLine", "i"), ["text", "stream-output"],
+                                     ["text", "expected put(call)"])]], []],
+            ["do", call("requireEdge", at("deps", "i"), sink, loc, 1, 0)],
+            ["do", call("requireEdge", at("uses", "f"), sink, loc, 1, 1)],
+            ["set", "root", inner], ["var", "g", at("fnIndex", at("val", "root"))],
+            ["if", ["!", valid], [["do", call("issue", loc, ["text", "stream-result"], at("val", "root"))]], []],
+            ["set", at("streamed", "g"), 1], ["set", at("slot", "root"), 1]], []],
+        ["var", "words", call("checkProcExpr", "root", "f", "n", at("deps", "i"), 0)],
+        ["set", at("writeRoot"), 0]], "checkBlock: incorrect stream binding")
+    require(bodies["emitProcs"][8] == ["while", ["<", "i", at("pureCount")], [
+        ["var", "g", at("schedule", "i")], ["do", call("emitUnit", "g")], ["do", call("boundary", "g", 0)],
+        ["if", at("streamed", "g"), [["do", call("boundary", "g", 1)]], []], ["set", "i", ["+", "i", 1]]]],
+        "emitProcs: incorrect writer selection")
+    emit = ["do", call("procExpr", ["?:", kind, at("child", ["*", root, 8]), root],
+                       ["&&", "l", ["==", at("op", "l"), ["text", "at"]]])]
+    require(bodies["emitBlock"][1][2][2][3][-3] == emit, "emitBlock: incorrect stream root")
+    for key, users in (("streamed", {"checkBlock", "emitProcs"}), ("streamTarget", {"checkBlock"}),
+                       ("boundary", {"emitProcs"})):
+        require({p["proc"] for p in procedures if key in p["uses"]} == users, key + ": wrong stream clients")
+
+
 def check_format_output(procedures):
     """Match each unverified write with the exact formatter inputs and order."""
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in FORMAT_PROCEDURES}
     require(bodies.keys() == set(FORMAT_PROCEDURES), "missing formatter caller")
+    check_streams(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader", "moduleSignature"}),
                          ("indent", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
@@ -2944,8 +3024,8 @@ def check_guard_plan(bodies):
     require(emit[1:3] == [["var", "x", child("e")], ["var", "y", child("e", 1)]] and
             emit[7] == guard(["==", "k", ["text", "slice"]],
                 put("cl_index("), ["do", call("procExpr", "x", "t")],
-                ["do", call("cname", ["text", ",sizeof(b_"], at("val", "e"))],
-                ["do", call("cname", ["text", ")/sizeof(b_"], at("val", "e"))],
+                stream_name(",sizeof(b_", at("val", "e")),
+                stream_name(")/sizeof(b_", at("val", "e")),
                 put("[0])-"), ["do", call("num", at("val", "y"))],
                 ["return", call("put", ["text", "+1)"])]), "procExpr: incorrect slice bounds")
 
@@ -3013,7 +3093,7 @@ def check_temp_layout(bodies, put):
     emit = bodies["procExpr"]
     tmp = ["do", call("tmp", "next")]
     change = ["set", "next", "end"]
-    base = ["do", call("cname", ["text", "b_"], at("val", "a"))]
+    base = stream_name("b_", at("val", "a"))
     sliced = ["if", ["==", at("op", "a"), ["text", "slice"]], [base, put("+")], []]
     require(emit[8] == ["if", is_call, [
         put("("), ["var", "j", 0], ["var", "next", "t"],
@@ -3022,7 +3102,7 @@ def check_temp_layout(bodies, put):
                                            put(","), change], []], inc]],
         ["var", "mask", at("guardPairs", at("writeSite", "e"))],
         ["if", "mask", [["do", call("emitGuards", "e", "t", "mask")]], []],
-        ["do", call("cname", ["text", "z_"], at("val", "e"))], put("("), ["set", "j", 0], ["set", "next", "t"],
+        stream_name(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], at("val", "e")), put("("), ["set", "j", 0], ["set", "next", "t"],
         ["while", more, [["if", "j", [put(",")], []], ["var", "a", child("j")],
             ["var", "end", step("next", "a")], ["if", ["==", "end", "next"], [base], [sliced, tmp, change]], inc]],
         put("))", "return")], []] and emit[11][3][4] == ["var", "right", call("advanceTemp", "t", 0, 0)],
@@ -3174,7 +3254,7 @@ def check_argument_layout(procedures, functions):
               put("if(v"), *element, put("<"), action("showNumber", left, 2), put("||v"), *element,
               put(">"), action("showNumber", right, 2), put(') cl_stop("argument-range");\n')]
     require(bodies["boundary"] == [
-        declaration, action("cname", ["text", "static V z_"], at("fnName", "f")), put("("),
+        declaration, stream_name(select("direct", "static V w_", "static V z_"), at("fnName", "f")), put("("),
         ["var", "j", 0], branch(["!", arity], [put("void")]),
         loop("j", arity, comma, slot, view,
              branch(["&&", "width", ["!", at("updateCount", "p")]], [put("const ")]),
@@ -3184,9 +3264,10 @@ def check_argument_layout(procedures, functions):
              put("const char *v"), num("j"), put("=cl_ptr(t"), num("j"), put(");if(strlen(v"),
              num("j"), put(')>4096) cl_stop("string-length");\n')], [branch(call("rangeGuard", left, right), bounds)])),
         branch(pre, [put("if(!("), action("showExpr", pre, 2), put(')) cl_stop("precondition");\n')]),
-        action("put", select(text_out, "return cl_s(f_", "return f_")), action("put", at("fnName", "f")), put("("), ["set", "j", 0],
+        action("put", ["?:", "direct", ["text", "struct cl_string out=f_"], select(text_out, "return cl_s(f_", "return f_")]), action("put", at("fnName", "f")), put("("), ["set", "j", 0],
         loop("j", arity, comma, put("v"), num("j")),
-        ["return", call("put", select(text_out, ").data);}\n", ");}\n"))]],
+        ["return", call("put", ["?:", "direct", ["text", ");return cl_write(out.data,strlen(out.data));}\n"],
+                         select(text_out, ").data);}\n", ");}\n")])]],
         "boundary: incorrect argument guards")
 
 

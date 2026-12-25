@@ -92,12 +92,19 @@ def declarations(nodes, procedures):
     return buffers
 
 
+def raw_symbols(names, prefixes):
+    # A direct writer implements one call to its producer and one to put.
+    found = {n[2:] for n in names if n.startswith(prefixes)}
+    writers = {n[2:] for n in names if n.startswith("w_")}
+    return found | writers | ({"put"} if writers else set())
+
+
 def direct(node, visible):
     names = refs(node)
-    extra = {n for n in names - INTERNAL if not n.startswith(("v_", "z_", "b_"))}
+    extra = {n for n in names - INTERNAL if not n.startswith(("v_", "z_", "w_", "b_"))}
     extra.update(n for n in names if n.startswith("v_") and n[2:] not in visible)
     require(not extra, f"{node.coord}: undeclared C access {extra}")
-    return {n[2:] for n in names if n.startswith(("v_", "z_", "b_"))}
+    return raw_symbols(names, ("v_", "z_", "b_"))
 
 
 def compare_block(body, statements, contracts, buffers, visible=(), reserved=(), literals=None):
@@ -139,7 +146,7 @@ def compare_block(body, statements, contracts, buffers, visible=(), reserved=(),
             require(isinstance(item, c.If if action == "if" else c.While), str(item.coord))
             actual = direct(item.cond, visible)
         else:
-            require(action in ("return", "do") and isinstance(item, c.Return) == (action == "return"),
+            require(action in ("return", "do", "stream") and isinstance(item, c.Return) == (action == "return"),
                     str(item.coord))
             actual = direct(item, visible)
         translation.runtime_statement(item, action, operands, store, contracts, buffers, literals)
@@ -499,7 +506,7 @@ class BufferAccess(c.NodeVisitor):
         # A sliced pointer is valid only as the final argument use of an
         # offset saved in this call's own left-to-right comma expression.
         *saved, call = node.exprs
-        if isinstance(call, c.FuncCall) and isinstance(call.name, c.ID) and call.name.name.startswith("z_"):
+        if isinstance(call, c.FuncCall) and isinstance(call.name, c.ID) and call.name.name.startswith(("z_", "w_")):
             spec = self.contracts.get(call.name.name[2:])
             args = translation.args(call)
             if spec and any(isinstance(arg, c.BinaryOp) for arg in args):
@@ -549,7 +556,7 @@ class BufferAccess(c.NodeVisitor):
         elif name in {"AT", "CL_INDEX"}:
             require(len(args) == 2, f"{node.coord}: buffer access arity")
             (self.reads if name == "AT" else self.writes).add(self.buffer_name(args[0]))
-        elif name.startswith("z_") and name[2:] in self.contracts:
+        elif name.startswith(("z_", "w_")) and name[2:] in self.contracts:
             contract = self.contracts[name[2:]]
             require(len(args) == len(contract["inputs"]), f"{node.coord}: boundary arity")
             updates = translation.update_parameters(contract)
@@ -2035,6 +2042,13 @@ def check(source, graph, effects):
     peaks = {}
     total = 0
     # Callees must precede callers in C. Graph order is immaterial.
+    writers = {s[2][2][1] for proc in graph["procedures"]
+               for s in graph_statements(proc["body"]) if s[1] == "stream"}
+    for name in writers:
+        wrapper = "w_" + name
+        require(wrapper in bodies and name in specs, f"{name}: missing direct writer")
+        translation.boundary(definitions[wrapper], specs[name], stream=True)
+        bodies.pop(wrapper)
     for name in (symbol[2:] for symbol in definitions if symbol.startswith("f_")):
         f = specs[name]
         total += compare_checked(definitions["f_" + name], f, specs, access.pop(name), peaks, reserved)
@@ -2052,14 +2066,14 @@ def check(source, graph, effects):
         body = bodies.pop("z_" + name)
         require(proc["unverified"] is True, f"{name}: missing exemption")
         symbols = refs(body)
-        used = {n[2:] for n in symbols if n.startswith(("z_", "b_"))}
+        used = raw_symbols(symbols, ("z_", "b_"))
         require(len(used) == len(proc["uses"]) and used == set(proc["uses"]),
                 f"{name}: C reads or calls {used} vs {proc['uses']}")
         mapped = BufferAccess(specs, buffers, arities)
         mapped.visit(body)
         effect = access.pop(name)
         require(effect["unverified"] and effect["args"] == proc["args"], f"{name}: invalid exemption")
-        calls = {n[2:] for n in symbols if n.startswith("z_")}
+        calls = raw_symbols(symbols, ("z_",))
         for key, actual in (("reads", mapped.reads), ("writes", mapped.writes), ("calls", calls)):
             require(len(actual) == len(effect[key]) and actual == set(effect[key]),
                     f"{name}: C {key} differ from declaration")
@@ -2269,10 +2283,18 @@ def check(source, graph, effects):
                 changed = [dict(f, **{field: value}) if f["fn"] == name else f for f in graph["functions"]]
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
-                            ("literalDigit", "ensures")):
+                            ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
+                            ("cname", "requires")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
+            ("checkBlock", ["at", "multiResult", ["at", "spec", "g"]], 0),
+            ("checkBlock", ["at", "exempt", "g"], 0),
+            ("checkBlock", ["at", "slot", "root"], ["at", "slot", "i"]),
+            ("emitBlock", ["at", "child", ["*", ["at", "rhs", "i"], 8]], ["at", "rhs", "i"]),
+            ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
+            ("signature", ["text", "V v_"], ["text", "V b_"]),
+            ("emitProcs", ["call", "boundary", "g", 1], ["call", "boundary", "g", 0]),
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
             ("showBlock", ["call", "indent", ["+", "d", 1]], ["call", "indent", "d"]),
             ("showBlock", ["call", "part", "lead", 0, ["call", "indent", "d"]],
@@ -2421,7 +2443,9 @@ def check(source, graph, effects):
             ("checkProcExpr", ["slice", "literalCount", "f", 1], ["slice", "literalCount", 0, 1]),
             ("emitDefinition", ["call", "num", ["at", "literalCount", "i"]],
              ["call", "num", ["at", "literalCount", 0]]),
-            ("procExpr", ["at", "slot", "e"], ["at", "slot", 0]),
+            ("procExpr", ["call", "num", ["at", "slot", "e"]], ["call", "num", ["at", "slot", 0]]),
+            ("procExpr", ["?:", ["at", "slot", "e"], ["text", "w_"], ["text", "z_"]],
+                         ["?:", ["at", "slot", "e"], ["text", "z_"], ["text", "w_"]]),
             ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
             ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
@@ -3231,6 +3255,9 @@ def check(source, graph, effects):
         ordering = definitions["f_joinText"]
         ordering.body.block_items[0].expr.args.exprs.reverse()
         rejects(lambda: translation.contracted(ordering, specs["joinText"], specs), "reversed string inputs")
+        writer = definitions["w_cname"]
+        writer.body.block_items[-1].expr.args.exprs[1].args.exprs[0].name.name = "v0"
+        rejects(lambda: translation.boundary(writer, specs["cname"], stream=True), "writer uses wrong byte length")
         wrapper = definitions["z_assembleText"]
         wrapper.body.block_items[-1].expr.args.exprs[0].field.name = "other"
         rejects(lambda: translation.boundary(wrapper, specs["assembleText"]), "incorrect owned result")

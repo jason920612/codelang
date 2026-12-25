@@ -1,3 +1,28 @@
+// Accept only a non-exempt, single-result string contract. Zero is
+// the missing-function sentinel. Raw procedures follow the checked set.
+intent StreamTarget(callee: 0..1024, limit: 0..1024, skipped: 0..1,
+                    relationOnly: 0..1, textResult: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (callee > 0 && callee <= limit && skipped == 0 &&
+        relationOnly == 0 && textResult == 1 ? 1 : 0);
+}
+proc streamTarget implements StreamTarget {
+    [callee,limit] if (callee == 0 || callee > limit) { [] return 0; }
+    [skipped,relationOnly,textResult] return skipped == 1 || relationOnly == 1 ? 0 : textResult;
+}
+
+// All fragments are compiler literals. The name has already passed
+// the source or graph identifier check. Keep both components intact.
+intent CName(prefix: string, name: string) -> string {
+    uses [];
+    requires #prefix <= 12 && #name > 0 && #name <= 63;
+    ensures result == prefix + name && #result == #prefix + #name && #result <= 75 &&
+        result[0:#prefix] == prefix && result[#prefix:#result] == name;
+}
+proc cname implements CName {
+    [prefix,name] return prefix + name;
+}
+
 // Statement indentation covers the outer level plus at most 48
 // nested blocks. Beyond eight levels add only one space per level.
 intent Indent(depth: 0..49) -> 0..73 {

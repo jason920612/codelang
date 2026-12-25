@@ -253,6 +253,29 @@ fn byteAt implements ByteAt {
 
 編譯器能在證明索引時合併連續加減的常數。例如已知 `#text >= 2`，就能證明 `text[(#text - 2) + 1]` 讀到最後一個位元組。改成 `text[(#text - 2) + 2]` 會碰到長度上界，編譯器會拒絕。每個中間值仍須符合原本的整數範圍。
 
+### 直接寫出字串
+
+只需要把字串寫到標準輸出或目前的擷取區時，可在 `unverified proc` 中使用 `stream put(...)`。下列[範例](examples/stream.cl)把文字組合交給有契約的 `fieldLine`，由入口負責讀取參數和輸出。
+
+```codelang
+unverified proc main() uses [put,fieldLine,nargs,arg] {
+    [put,fieldLine,nargs,arg] stream put(fieldLine("name",nargs()>1 ? arg(1) : ""));
+    [] return 0;
+}
+```
+
+```powershell
+python tools/build.py examples/stream.cl main -o build/stream.exe
+.\build\stream.exe 小林
+.\build\clc.exe context examples/stream.cl main --links
+```
+
+有參數時輸出 `name=小林` 和換行，省略時輸出 `name=` 和換行。換行由 `fieldLine` 加入。這個範例為鍵名保留 63 位元組，值最多 4,031 位元組，等號和換行各占一個位元組。
+
+- `stream put(f(...));` 要求 `f` 回傳 `string`，有唯一結果的 `ensures` 並通過驗證。不能用 `allows`、豁免函數或需要改寫借入陣列的程序。入口本身有 I/O，專案加上 `--strict` 仍會被拒絕。
+- 引數從左到右各求值一次，入口照常檢查範圍和前置條件。直接寫出的回傳值不會加入永久文字池。需要保存文字代號時，仍可用 `var` 或普通的 `put(f(...))`。引數和 `finish()` 所建立的文字照常管理。
+- 程式圖以 `stream` 標記敘述，保留 `put` 和 `f` 兩個呼叫。切換普通輸出和直接輸出會使呼叫端的 C 本體失效。
+
 ## 給 AI 使用的診斷
 
 ```powershell
@@ -274,7 +297,7 @@ python -B tools/audit_native.py --compiler .\build\clc.exe
 python -B tools/audit_native.py --cc gcc
 ```
 
-第一條命令要求 102 個純函數和 280 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+第一條命令要求 102 個純函數和 282 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
 | 範圍 | 目前檢查方式 |
 |---|---|
@@ -295,8 +318,8 @@ python -B tools/audit_native.py --cc gcc
 | [陣列位址](compiler/addresses.cl) | 十六項契約涵蓋文字編號的儲存位置、有效字面值、可寫切片重疊、切片合法起點、同一變數的相對位移、動態檢查的選擇、登記與位元順序、暫存容量及位置、入口陣列界限與實體索引，以及本地或借入陣列位址 |
 | [名稱與依賴](compiler/symbols.cl) | 三十九項契約驗證運算子分類、運算元數量與型別、名稱可見範圍、依賴標記、陣列宣告選擇、內建名稱表初始化、依名稱查詢參數個數、區域名稱與緩衝區、函數及內建操作的衝突判斷、算術運算子對應的 C 函數選擇、區域名稱的登記與查找、陣列參數的界限與單位、資料流節點的配置與行號、前置節點與執行層級、名稱、編號與來源位置的一致登記、意圖與實作的唯一連結、重複依賴的目標一致性、依賴清單的登記、索引與區間判斷，以及變數圖的計數器重設、宣告登記、清單追加、呼叫去重、父子位置、名稱篩選、參數對應、區域宣告編號、讀寫權限及運算元位置 |
 | [型別與單位規則](compiler/unit_rules.cl) | 二十九項契約涵蓋串接後的相對位置與分界、取回各段內容、單位字串的乘除方向、字串的指派與比較、切片端點與內容、切片重組後還原原文、入口切片位置的選擇、產生 C 切片函數、串接容量與索引分界、字串與其前綴的順序、兩段和三段串接的內容與長度、產生 C 字串複製函數、名稱的位元組順序、長度與符號值的對應、非空推導、相等條件對順序的影響、入口字串下界及可列印位元組的選取、整數常數的型別、單位相容性、乘除與相消、指數更新及約分後的因子數量 |
-| [輸出格式](compiler/format.cl) | 三項契約驗證原始碼縮排寬度、C 模組的陣列型別名稱及字串常值的八進位跳脫數字 |
-| 自舉編譯器其餘部分 | 198 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
+| [輸出格式](compiler/format.cl) | 五項契約驗證直接輸出的函數資格、產生 C 名稱時的內容與順序、原始碼縮排寬度、C 模組的陣列型別名稱及字串常值的八進位跳脫數字 |
+| 自舉編譯器其餘部分 | 197 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
 | [早期手寫 C 純函數編譯器](src/) | 63 個豁免函數，僅供獨立交叉比對。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
@@ -439,7 +462,7 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 .\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
 ```
 
-要連同 GCC 編譯和連結一起重用，可用 [tools/build.py](tools/build.py)。它只需要 Python 3.9 以上的標準函式庫、GCC 和已建好的 `build/clc.exe`。以下兩次建置使用相同的輸出路徑。
+要連同 GCC 編譯和連結一起重用，可用 [tools/build.py](tools/build.py)。需要 Python 3.9 以上的標準函式庫、GCC 和已建好的 `build/clc.exe`。在 Windows 上建置編譯器或使用 `arg` 的原生程式還需要 `windres`。以下兩次建置使用相同的輸出路徑。
 
 ```powershell
 python tools/build.py examples/checkout.cl checkout -o build/checkout.exe
@@ -492,7 +515,7 @@ python tools/build.py compiler/compiler.cl main -o build/clc-dev.exe
 
 預設建置會逐位元組比對第二、三代產生的 C。在本機 MinGW GCC Release 組態還會檢查這兩代執行檔。測試另外重建第四代、檢查整個編譯器經 JSON 往返後的 C 輸出，並在建置目錄改動一份編譯器副本的診斷文字，確認子代真的採用修改。
 
-舊編譯器若在自舉時對 `joinText` 的後置條件回報 `unknown-value result` 或 `slice-range result`，請使用隨附的 C 種子重建。這份契約會讀取回傳字串中兩段原文的切片。
+舊編譯器若無法解析 `stream put(...)`，可從隨附的 C 種子重建。舊編譯器若在自舉時對 `joinText` 的後置條件回報 `unknown-value result` 或 `slice-range result`，請使用隨附的 C 種子重建。這份契約會讀取回傳字串中兩段原文的切片。
 
 若指定的編譯器能以契約與副作用基準驗證 `compiler/compiler.cl`，便可略過 C 種子。否則 CMake 會自動使用 C 種子。Windows 的第一代使用 `build-host/compiler.clcache`，設定時可加上 `-DCL_INCREMENTAL=OFF` 關閉。後兩代獨立產生 C 並比對。請讓原編譯器與輸出使用不同的建置目錄。
 
@@ -932,6 +955,13 @@ if ($LASTEXITCODE -eq 0) {
 - 豁免程序只能用已宣告且長度相符的 `buffer` 或其切片傳遞陣列。逐句依賴與 `uses` 都須列出它和被呼叫者。產生的 C 會逐一檢查所有輸入元素。借出的緩衝區列入讀取，可寫的另列入寫入。編譯器本身把 `direction`、`choiceNode`、`choiceStart`、`choiceEnd` 一起交給 `startChoice`，由契約保證四筆寫入都對應同一分支。
 - 豁免程序以有號 64 位元值運算，文字以執行期代號表示。執行期檢查整數運算、緩衝區索引、文字代號和呼叫深度。程序可以讀取檔案與寫出文字，未提供沙箱，不應直接執行不受信任的程序。
 - `unverified proc` 只受結構和執行期檢查，沒有行為正確性、終止性或完整資源證明。可用 `clc check compiler/compiler.cl` 查詢目前數量。程序參數或區域變數不得遮蔽函數、內建操作或緩衝區。寫入緩衝區時先驗證目的索引，再求右側值。
+
+在 Windows 上，[增量工具](tools/build.py)會為使用 `arg` 的程式連結 [UTF-8 資源](bootstrap/utf8.rc)。以手動方式編譯 `emit-c` 產生的原始碼時，請一併連結這份資源，否則原生 `argv` 可能使用本機字碼頁。下例在專案目錄執行，假設已將輸出存成 `build/stream.c`。
+
+```powershell
+windres -I bootstrap bootstrap/utf8.rc -o build/utf8.o
+gcc -std=c11 -Ibootstrap build/stream.c build/utf8.o -o build/stream.exe
+```
 
 ### 副作用基準
 

@@ -211,6 +211,17 @@ reject("${broken}" "(proof-required|postcondition) LiteralWidth")
 string(REPLACE "afterByte == 92 || afterByte == 34 ? 2 : 0"
                "afterByte == 92 || afterByte == 34 ? 1 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) LiteralWidth")
+# Direct output must keep both components in order and must not weaken
+# the checked producer requirements at a raw boundary.
+string(REPLACE "[prefix,name] return prefix + name;" "[prefix,name] return name + prefix;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) CName")
+string(REPLACE "callee == 0 || callee > limit" "callee == 0 || callee >= limit" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StreamTarget")
+string(REPLACE "skipped == 1 || relationOnly == 1 ? 0 : textResult"
+               "skipped == 1 && relationOnly == 1 ? 0 : textResult" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StreamTarget")
+string(REPLACE "relationOnly == 1 ? 0 : textResult" "relationOnly == 1 ? 0 : 1-textResult" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StreamTarget")
 # The suffix length must be checked before the first byte of the slice.
 string(REPLACE "if (#name <= 3)" "if (#name <= 2)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) MemberLength")
