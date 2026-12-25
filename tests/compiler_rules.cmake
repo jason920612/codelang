@@ -800,19 +800,31 @@ string(REPLACE "slotA != slotB || valueA != valueB ? 0 : 1"
   "slotA != slotB && valueA != valueB ? 0 : 1" broken "${original}")
 reject("${broken}" "proof-required SameNode")
 string(REPLACE "[a,x,b,y] if (a - x != b - y)"
-  "[a,x,b,y] if (a - x < b - y)" broken "${original}")
+               "[a,x,b,y] if (a - x < b - y)" broken "${original}")
 reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[x,first] return x < first ? x : first;"
-  "[x,first] return x > first ? x : first;" broken "${original}")
+string(REPLACE "[a,x,covered] return a - x > covered ? a - x : covered;"
+               "[a,x,covered] return a - x < covered ? a - x : covered;" broken "${original}")
+reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[position,width] if (position >= width)"
+               "[position,width] if (position > width)" broken "${original}")
+reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[covered,a,b] if (covered < 0 || covered >= a || covered >= b)"
+               "[covered,a,b] if (covered < -1 || covered >= a || covered >= b)" broken "${original}")
+reject("${broken}" "proof-required ExtendMatch")
+string(REPLACE "[x,a,b] if (x == 0 || x >= a || a - x >= b)"
+               "[x,a,b] if (x == 0 || x >= a || a - x > b)" broken "${original}")
 reject("${broken}" "proof-required ExtendMatch")
 string(REPLACE "[invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3)"
                "[invoked,equal,width] if (invoked == 0 || equal == 0 || width > 3)" broken "${original}")
 reject("${broken}" "proof-required MatchOperands")
-string(REPLACE "[one,two] var earliest = one < two ? one : two;"
-               "[one,two] var earliest = one > two ? one : two;" broken "${original}")
+string(REPLACE "[invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3)"
+               "[invoked,equal,width] if (invoked == 1 || equal == 0 || width >= 3)" broken "${original}")
 reject("${broken}" "proof-required MatchOperands")
-string(REPLACE "width == 3 && three < earliest ? three : earliest;"
-               "width == 3 && three > earliest ? three : earliest;" broken "${original}")
+string(REPLACE "[remaining,a,b] if (remaining > a || remaining > b)"
+               "[remaining,a,b] if (remaining > a && remaining > b)" broken "${original}")
+reject("${broken}" "proof-required MatchOperands")
+string(REPLACE "[remaining] return remaining - 1;"
+               "[remaining] return remaining - 2;" broken "${original}")
 reject("${broken}" "proof-required MatchOperands")
 string(REPLACE "[isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0)"
                "[isReturn,next,writes] if (isReturn == 1 || next != 0 || writes != 0)" broken "${original}")

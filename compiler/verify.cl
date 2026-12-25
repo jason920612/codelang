@@ -300,19 +300,21 @@ unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
 // Scan the two postorder ranges together. Compare all fields and each
 // ordered edge, so even a gap or a shared subtree cannot hide a mismatch.
 // An equal call site is not evidence for equality of two calls.
-unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matchOperands,child] {
-    [a] var first = a;
-    [a,first] while (a>=first) {
-        [matchOperands,first,count,a,sameNode,op,b,val,slot,extendMatch,child] first = matchOperands(first,count[a],
-            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),op[a]=="call",
-            extendMatch(a,b,child[a*8],child[b*8],first),
-            extendMatch(a,b,child[a*8+1],child[b*8+1],first),
-            extendMatch(a,b,child[a*8+2],child[b*8+2],first));
-        [first] if (!first) { [] return 0; }
+unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matchOperands,child,childEdge] {
+    // Count the current row plus all rows down to the furthest child.
+    // A positive next count fits both sides after decrementing a and b.
+    [] var remaining = 1;
+    [remaining] while (remaining>0) {
+        [extendMatch,a,b,child,childEdge,count,matchOperands,remaining,sameNode,op,val,slot] remaining =
+            extendMatch(a,b,child[childEdge(a,2)],child[childEdge(b,2)],count[a],2,
+                extendMatch(a,b,child[childEdge(a,1)],child[childEdge(b,1)],count[a],1,
+                    extendMatch(a,b,child[childEdge(a,0)],child[childEdge(b,0)],count[a],0,
+                        matchOperands(a,b,remaining,count[a],
+                            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),op[a]=="call"))));
         [a] a = a-1;
         [b] b = b-1;
     }
-    [] return 1;
+    [remaining] return remaining==0;
 }
 // Keep pending expressions separate from bound input identities. Even
 // after a failed scan the full row slice must fit the symbolic domain.

@@ -4286,44 +4286,47 @@ if(v5<0LL||v5>63LL) cl_stop("argument-range");
 if(v6<0LL||v6>8LL) cl_stop("argument-range");
 if(v7<0LL||v7>8LL) cl_stop("argument-range");
 return f_sameNode(v0,v1,v2,v3,v4,v5,v6,v7);}
-static long long f_extendMatch(long long v0, long long v1, long long v2, long long v3, long long v4) {
-if(((((v2 == (0LL)) || (v2 >= v0)) || (v3 == (0LL))) || (v3 >= v1))){
-return (0LL);
+static long long f_matchOperands(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+if((((v5 == (1LL)) || (v4 == (0LL))) || (v3 > (3LL)))){
+return (-1LL);
+}
+if(((v2 > v0) || (v2 > v1))){
+return (-1LL);
+}
+return (v2 - (1LL));
+}
+static V z_matchOperands(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v0<1LL||v0>65535LL) cl_stop("argument-range");
+if(v1<1LL||v1>65535LL) cl_stop("argument-range");
+if(v2<1LL||v2>65535LL) cl_stop("argument-range");
+if(v3<0LL||v3>8LL) cl_stop("argument-range");
+if(v4<0LL||v4>1LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+return f_matchOperands(v0,v1,v2,v3,v4,v5);}
+static long long f_extendMatch(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6) {
+if((((v6 < (0LL)) || (v6 >= v0)) || (v6 >= v1))){
+return (-1LL);
+}
+if((v5 >= v4)){
+return v6;
+}
+if((((v2 == (0LL)) || (v2 >= v0)) || ((v0 - v2) >= v1))){
+return (-1LL);
 }
 if(((v0 - v2) != (v1 - v3))){
-return (0LL);
+return (-1LL);
 }
-return ((v2 < v4) ? v2 : v4);
+return (((v0 - v2) > v6) ? (v0 - v2) : v6);
 }
-static V z_extendMatch(V v0,V v1,V v2,V v3,V v4){
+static V z_extendMatch(V v0,V v1,V v2,V v3,V v4,V v5,V v6){
 if(v0<1LL||v0>65535LL) cl_stop("argument-range");
 if(v1<1LL||v1>65535LL) cl_stop("argument-range");
 if(v2<0LL||v2>65535LL) cl_stop("argument-range");
 if(v3<0LL||v3>65535LL) cl_stop("argument-range");
-if(v4<1LL||v4>65535LL) cl_stop("argument-range");
-return f_extendMatch(v0,v1,v2,v3,v4);}
-static long long f_matchOperands(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6) {
-if((((v3 == (1LL)) || (v2 == (0LL))) || (v1 > (3LL)))){
-return (0LL);
-}
-if((v1 == (0LL))){
-return v0;
-}
-if((v1 == (1LL))){
-return v4;
-}
-long long v7=((v4 < v5) ? v4 : v5);
-return (((v1 == (3LL)) && (v6 < v7)) ? v6 : v7);
-}
-static V z_matchOperands(V v0,V v1,V v2,V v3,V v4,V v5,V v6){
-if(v0<1LL||v0>65535LL) cl_stop("argument-range");
-if(v1<0LL||v1>8LL) cl_stop("argument-range");
-if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>1LL) cl_stop("argument-range");
-if(v4<0LL||v4>65535LL) cl_stop("argument-range");
-if(v5<0LL||v5>65535LL) cl_stop("argument-range");
-if(v6<0LL||v6>65535LL) cl_stop("argument-range");
-return f_matchOperands(v0,v1,v2,v3,v4,v5,v6);}
+if(v4<0LL||v4>8LL) cl_stop("argument-range");
+if(v5<0LL||v5>2LL) cl_stop("argument-range");
+if(v6<-1LL||v6>65534LL) cl_stop("argument-range");
+return f_extendMatch(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_pendingSlot(long long v0, long long v1) {
     long long v2 = (((8LL) * v0) + v1);
     return v2;
@@ -9210,18 +9213,15 @@ if(((!AT(b_activeWidth,(0LL)))&&(!(t[0]=v_v,t[1]=(-2147483648LL),t[2]=(214748364
 return cl_leave(v_v);
 }
 }
-static V z_identical(V v_a,V v_b){V t[11];static V l[1];cl_enter();
+static V z_identical(V v_a,V v_b){V t[30];static V l[1];cl_enter();
 {
-V v_first=v_a;
-while((t[0]=v_a,t[1]=v_first,t[0]>=t[1])){
-v_first=(t[0]=v_first,t[1]=AT(b_count,v_a),t[2]=(t[2]=AT(b_op,v_a),t[3]=AT(b_op,v_b),t[4]=AT(b_val,v_a),t[5]=AT(b_val,v_b),t[6]=AT(b_slot,v_a),t[7]=AT(b_slot,v_b),t[8]=AT(b_count,v_a),t[9]=AT(b_count,v_b),z_sameNode(t[2],t[3],t[4],t[5],t[6],t[7],t[8],t[9])),t[3]=(t[3]=AT(b_op,v_a),t[4]=cl_literal(&l[0],"call"),t[3]==t[4]),t[4]=(t[4]=v_a,t[5]=v_b,t[6]=AT(b_child,(t[6]=v_a,t[7]=(8LL),cl_mul(t[6],t[7]))),t[7]=AT(b_child,(t[7]=v_b,t[8]=(8LL),cl_mul(t[7],t[8]))),t[8]=v_first,z_extendMatch(t[4],t[5],t[6],t[7],t[8])),t[5]=(t[5]=v_a,t[6]=v_b,t[7]=AT(b_child,(t[7]=(t[7]=v_a,t[8]=(8LL),cl_mul(t[7],t[8])),t[8]=(1LL),cl_add(t[7],t[8]))),t[8]=AT(b_child,(t[8]=(t[8]=v_b,t[9]=(8LL),cl_mul(t[8],t[9])),t[9]=(1LL),cl_add(t[8],t[9]))),t[9]=v_first,z_extendMatch(t[5],t[6],t[7],t[8],t[9])),t[6]=(t[6]=v_a,t[7]=v_b,t[8]=AT(b_child,(t[8]=(t[8]=v_a,t[9]=(8LL),cl_mul(t[8],t[9])),t[9]=(2LL),cl_add(t[8],t[9]))),t[9]=AT(b_child,(t[9]=(t[9]=v_b,t[10]=(8LL),cl_mul(t[9],t[10])),t[10]=(2LL),cl_add(t[9],t[10]))),t[10]=v_first,z_extendMatch(t[6],t[7],t[8],t[9],t[10])),z_matchOperands(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
-if((!v_first)){
-return cl_leave((0LL));
-}
+V v_remaining=(1LL);
+while((t[0]=v_remaining,t[1]=(0LL),t[0]>t[1])){
+v_remaining=(t[0]=v_a,t[1]=v_b,t[2]=AT(b_child,(t[2]=v_a,t[3]=(2LL),z_childEdge(t[2],t[3]))),t[3]=AT(b_child,(t[3]=v_b,t[4]=(2LL),z_childEdge(t[3],t[4]))),t[4]=AT(b_count,v_a),t[5]=(2LL),t[6]=(t[6]=v_a,t[7]=v_b,t[8]=AT(b_child,(t[8]=v_a,t[9]=(1LL),z_childEdge(t[8],t[9]))),t[9]=AT(b_child,(t[9]=v_b,t[10]=(1LL),z_childEdge(t[9],t[10]))),t[10]=AT(b_count,v_a),t[11]=(1LL),t[12]=(t[12]=v_a,t[13]=v_b,t[14]=AT(b_child,(t[14]=v_a,t[15]=(0LL),z_childEdge(t[14],t[15]))),t[15]=AT(b_child,(t[15]=v_b,t[16]=(0LL),z_childEdge(t[15],t[16]))),t[16]=AT(b_count,v_a),t[17]=(0LL),t[18]=(t[18]=v_a,t[19]=v_b,t[20]=v_remaining,t[21]=AT(b_count,v_a),t[22]=(t[22]=AT(b_op,v_a),t[23]=AT(b_op,v_b),t[24]=AT(b_val,v_a),t[25]=AT(b_val,v_b),t[26]=AT(b_slot,v_a),t[27]=AT(b_slot,v_b),t[28]=AT(b_count,v_a),t[29]=AT(b_count,v_b),z_sameNode(t[22],t[23],t[24],t[25],t[26],t[27],t[28],t[29])),t[23]=(t[23]=AT(b_op,v_a),t[24]=cl_literal(&l[0],"call"),t[23]==t[24]),z_matchOperands(t[18],t[19],t[20],t[21],t[22],t[23])),z_extendMatch(t[12],t[13],t[14],t[15],t[16],t[17],t[18])),z_extendMatch(t[6],t[7],t[8],t[9],t[10],t[11],t[12])),z_extendMatch(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
 v_a=(t[0]=v_a,t[1]=(1LL),cl_sub(t[0],t[1]));
 v_b=(t[0]=v_b,t[1]=(1LL),cl_sub(t[0],t[1]));
 }
-return cl_leave((1LL));
+return cl_leave((t[0]=v_remaining,t[1]=(0LL),t[0]==t[1]));
 }
 }
 static V z_collectChoices(V v_x,V v_y,V v_frame,V v_resultSlot){V t[5];static V l[4];cl_enter();

@@ -872,7 +872,7 @@ def check_integer_rules(functions):
          pre=["||", negative, [">", "x", full[0]]])
 
 
-DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
+DEFINITION_FUNCTIONS = ("childEdge", "sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
                         "advanceTemp", "tempUse", "saveOperands", "initBody", "finishNode", "dataSlot", "publishPure")
 
 
@@ -926,16 +926,30 @@ def check_definition_rules(functions):
     same = both(*[["==", name + "A", name + "B"] for name, _ in fields])
     rule("sameNode", [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"],
          bit, ["?:", same, 1, 0], width="i64")
-    earlier = both([">", "x", 0], ["<", "x", "a"], [">", "y", 0], ["<", "y", "b"],
-                   ["==", ["-", "a", "x"], ["-", "b", "y"]])
-    rule("extendMatch", [["a", row], ["b", row], ["x", optional], ["y", optional], ["first", row]],
-         optional, ["?:", earlier, ["?:", ["<", "x", "first"], "x", "first"], 0])
-    miss = ["||", ["||", ["==", "equal", 0], ["==", "invoked", 1]], [">", "width", 3]]
-    third = both(["==", "width", 3], ["<", "three", "two"], ["<", "three", "one"])
-    least = ["?:", third, "three", ["?:", ["<", "two", "one"], "two", "one"]]
-    rule("matchOperands", [["first", row], ["width", [0, 8]], ["equal", bit], ["invoked", bit],
-                           ["one", optional], ["two", optional], ["three", optional]], optional,
-         ["?:", miss, 0, ["?:", ["==", "width", 0], "first", ["?:", ["==", "width", 1], "one", least]]])
+    rule("childEdge", [["parentNode", row], ["position", [0, 7]]], [8, 524287],
+         ["+", ["*", "parentNode", 8], "position"])
+
+    # The pending row count is inclusive on entry. Consuming one row
+    # leaves room for that count on both sides after the cursors move.
+    def bounded(value):
+        return both(["==", "result", value], ["<", "result", "a"], ["<", "result", "b"])
+
+    def any_of(*terms):
+        return reduce(lambda a, b: ["||", a, b], terms)
+
+    pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 65534]
+    rejected = any_of(["==", "equal", 0], ["==", "invoked", 1], [">", "width", 3],
+                      [">", "remaining", "a"], [">", "remaining", "b"])
+    rule("matchOperands", [*pair, ["remaining", row], width, ["equal", bit], ["invoked", bit]], pending,
+         bounded(["?:", rejected, -1, ["-", "remaining", 1]]), full_post=True)
+    invalid = any_of(["<", "covered", 0], [">=", "covered", "a"], [">=", "covered", "b"])
+    distance = ["-", "a", "x"]
+    aligned = both([">", "x", 0], ["<", "x", "a"], ["<", distance, "b"], ["==", distance, ["-", "b", "y"]])
+    furthest = ["?:", [">", distance, "covered"], distance, "covered"]
+    active = ["?:", aligned, furthest, -1]
+    rule("extendMatch", [*pair, ["x", optional], ["y", optional], width,
+                         ["position", [0, 2]], ["covered", pending]], pending,
+         bounded(["?:", invalid, -1, ["?:", [">=", "position", "width"], "covered", active]]), full_post=True)
     slot = [-1, 63]
     matched = ["||", both(["==", "leftSlot", "ret"], ["==", "right", "solved"]),
                both(["==", "rightSlot", "ret"], ["==", "left", "solved"])]
@@ -5198,13 +5212,18 @@ def check_identity(bodies):
         return ["if", test, [["return", 0]], []]
 
     fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
-    links = [call("extendMatch", "a", "b", operand("a", j), operand("b", j), "first") for j in (None, 1, 2)]
-    match = call("matchOperands", "first", at("count", "a"), call("sameNode", *fields), leaf("a", "call"), *links)
+    width = at("count", "a")
+    match = call("matchOperands", "a", "b", "remaining", width, call("sameNode", *fields), leaf("a", "call"))
+    for position in range(3):
+        left, right = (at("child", call("childEdge", row, position)) for row in ("a", "b"))
+        match = call("extendMatch", "a", "b", left, right, width, position, match)
+    # At both roots one row is available. The checked result is strictly
+    # smaller than both current row numbers. A positive result therefore
+    # keeps both decremented cursors valid. Only zero closes the scan.
     require(operations(bodies["identical"]) == [
-        ["var", "first", "a"], ["while", [">=", "a", "first"], [
-            ["set", "first", match], stop(["!", "first"]),
-            ["set", "a", ["-", "a", 1]], ["set", "b", ["-", "b", 1]]]], ["return", 1]],
-        "identical: incorrect structural comparison")
+        ["var", "remaining", 1], ["while", [">", "remaining", 0], [
+            ["set", "remaining", match], ["set", "a", ["-", "a", 1]], ["set", "b", ["-", "b", 1]]]],
+        ["return", ["==", "remaining", 0]]], "identical: incorrect structural comparison")
     count = at("nodeCount", "f")
     last = at("nodeExpr", ["-", ["+", ["*", "f", 32], count], 1])
     direct = call("directPost", "a", "b", "x", "y", call("retSlot", at("arity", "f"), count), "eq")

@@ -2512,7 +2512,9 @@ def check(source, graph, effects):
                             ("decimalValue", "requires"), ("decimalValue", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
-        for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),
+        for name, field in [("sameNode", "inputs"), ("childEdge", "inputs"), ("childEdge", "ensures"),
+                            ("extendMatch", "inputs"), ("extendMatch", "output"), ("extendMatch", "ensures"),
+                            ("matchOperands", "inputs"), ("matchOperands", "output"), ("matchOperands", "ensures"),
                             ("returnExpression", "ensures"), ("directPost", "ensures"),
                             ("initBody", "updates"), ("finishNode", "requires"), ("finishNode", "updates"),
                             ("dataSlot", "ensures"), ("dataSlot", "requires"), ("publishPure", "inputs"),
@@ -2847,8 +2849,9 @@ def check(source, graph, effects):
                 rejects(lambda: check_frame_access(changed), name + ": redirected array access")
         for name, before, after in [
             ("identical", ["at", "slot", "b"], ["at", "slot", "a"]),
-            ("identical", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["*", "b", 8]]),
-            ("identical", ["at", "child", ["+", ["*", "b", 8], 2]], ["at", "child", ["+", ["*", "b", 8], 1]]),
+            ("identical", ["call", "childEdge", "a", 0], ["call", "childEdge", "b", 0]),
+            ("identical", ["call", "childEdge", "b", 1], ["call", "childEdge", "b", 0]),
+            ("identical", ["call", "childEdge", "b", 2], ["call", "childEdge", "b", 1]),
             ("identical", ["==", ["at", "op", "a"], ["text", "call"]], 0),
             ("checkBox", ["at", "rhs", "head"], ["at", "rhs", 1]),
             ("checkBox", ["at", "after", "head"], 0),
@@ -2857,7 +2860,10 @@ def check(source, graph, effects):
             ("proveBlock", ["call", "symbolic", ["at", "rhs", "i"], 0, 0], "i"),
             ("checkPath", ["call", "proveUpdate", "s"], 0),
             ("checkPath", ["call", "inRange", "out", ["at", "outLo", "s"], ["at", "outHi", "s"]], 1),
-            ("identical", [">=", "a", "first"], [">", "a", "first"]),
+            ("identical", [">", "remaining", 0], [">=", "remaining", 0]),
+            ("identical", ["-", "a", 1], ["-", "a", 2]),
+            ("identical", ["-", "b", 1], ["-", "a", 1]),
+            ("identical", ["==", "remaining", 0], ["<=", "remaining", 0]),
             ("checkBox", ["at", "solution", "f"], ["at", "solution", 1]),
             ("checkBox", ["call", "retSlot", ["at", "arity", "f"], ["at", "nodeCount", "f"]], 0),
             ("reducedFormula", ["at", "height", "b"], ["at", "height", "a"]),

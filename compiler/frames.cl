@@ -293,36 +293,38 @@ fn sameNode implements SameNode {
         kindA != kindB || arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
 }
 
-// A postorder scan closes over every child on both sides. A valid edge
-// decreases the node ID by the same distance on the two sides. Failure
-// returns zero, outside the valid node range.
-intent ExtendMatch(a: 1..65535, b: 1..65535, x: 0..65535, y: 0..65535, first: 1..65535) -> 0..65535 {
+// Consume one row. A negative result rejects the comparison, zero
+// means the scan is complete unless an operand extends it.
+intent MatchOperands(a: 1..65535, b: 1..65535, remaining: 1..65535,
+                     width: 0..8, equal: 0..1, invoked: 0..1) -> -1..65534 {
     uses [];
-    ensures result == (x > 0 && x < a && y > 0 && y < b && a - x == b - y ?
-                       (x < first ? x : first) : 0);
-}
-proc extendMatch implements ExtendMatch {
-    [x,a,y,b] if (x == 0 || x >= a || y == 0 || y >= b) { [] return 0; }
-    [a,x,b,y] if (a - x != b - y) { [] return 0; }
-    [x,first] return x < first ? x : first;
-}
-
-// Each edge contributes the first covered row, or zero on mismatch.
-// The minimum absorbs any mismatch and ignores unused child slots.
-// The only nodes with more than three children are calls, always excluded.
-intent MatchOperands(first: 1..65535, width: 0..8, equal: 0..1, invoked: 0..1,
-                     one: 0..65535, two: 0..65535, three: 0..65535) -> 0..65535 {
-    uses [];
-    ensures result == (equal == 0 || invoked == 1 || width > 3 ? 0 :
-        width == 0 ? first : width == 1 ? one :
-        width == 3 && three < two && three < one ? three : two < one ? two : one);
+    ensures result == (equal == 0 || invoked == 1 || width > 3 || remaining > a || remaining > b ?
+        -1 : remaining - 1) && result < a && result < b;
 }
 proc matchOperands implements MatchOperands {
-    [invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3) { [] return 0; }
-    [width] if (width == 0) { [first] return first; }
-    [width] if (width == 1) { [one] return one; }
-    [one,two] var earliest = one < two ? one : two;
-    [width,three,earliest] return width == 3 && three < earliest ? three : earliest;
+    [invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3) { [] return -1; }
+    [remaining,a,b] if (remaining > a || remaining > b) { [] return -1; }
+    [remaining] return remaining - 1;
+}
+
+// An active edge extends both scans by the same positive distance.
+// Since 0 < a - x < b, equality with b - y also implies 0 < y < b.
+// Unused slots preserve a valid count. A mismatch cannot be undone.
+intent ExtendMatch(a: 1..65535, b: 1..65535, x: 0..65535, y: 0..65535,
+                   width: 0..8, position: 0..2, covered: -1..65534) -> -1..65534 {
+    uses [];
+    ensures result == (covered < 0 || covered >= a || covered >= b ? -1 :
+        position >= width ? covered :
+        x > 0 && x < a && a - x < b && a - x == b - y ?
+        (a - x > covered ? a - x : covered) : -1) &&
+        result < a && result < b;
+}
+proc extendMatch implements ExtendMatch {
+    [covered,a,b] if (covered < 0 || covered >= a || covered >= b) { [] return -1; }
+    [position,width] if (position >= width) { [covered] return covered; }
+    [x,a,b] if (x == 0 || x >= a || a - x >= b) { [] return -1; }
+    [a,x,b,y] if (a - x != b - y) { [] return -1; }
+    [a,x,covered] return a - x > covered ? a - x : covered;
 }
 
 // Variadic nodes keep eight slots per enclosing operator until their

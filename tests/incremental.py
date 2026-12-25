@@ -770,6 +770,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_write_history, "incorrect history lookup"),
         ("checkBox", "var pivot = facts[2];", "var pivot = facts[1];",
          check_contract_import, "incorrect replay prefix"),
+        ("identical", "childEdge(b, 2)], count[a], 2,", "childEdge(b, 2)], count[a], 1,",
+         check_contract_import, "incorrect structural comparison"),
         ("identical", "val[a], val[b], slot[a], slot[b]", "val[a], val[b], slot[a], slot[a]",
          check_contract_import, "incorrect structural comparison"),
         ("readDeclaration", "intentLine[id, 1]", "intentLine[0 * id, 1]",
