@@ -490,7 +490,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_join_preamble, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
+    from audit_native import (check_join_preamble, check_format_output, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
                               check_frame_access, check_graph_expression, check_literal_layout, check_token_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
@@ -514,6 +514,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     else:
         raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("emitBytes", "literalDigit(c, 2)", "literalDigit(c, 1)",
+         check_format_output, "incorrect C literal output"),
+        ("showBlock", "part(lead, 0, indent(d))", "part(lead, 1, indent(d))",
+         check_format_output, "wrong indentation"),
         ("invoke", "env[argumentSlot(frame, j)] = evalValue",
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),
         ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",

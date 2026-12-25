@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
-                          check_range_flow, check_range_rules,
+                          check_range_flow, check_range_rules, check_format_contracts, check_format_output,
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
@@ -1983,6 +1983,8 @@ def check(source, graph, effects):
     check_literal_layout(graph["procedures"])
     check_cursor_contracts(graph["functions"])
     check_registration(graph["functions"])
+    check_format_contracts(graph["functions"])
+    check_format_output(graph["procedures"])
     check_unit_contracts(graph["functions"])
     check_unit_storage(graph["procedures"], buffers)
     check_token_storage(graph["procedures"], buffers)
@@ -2227,6 +2229,27 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
+        for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
+                            ("literalDigit", "ensures")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
+        for name, needle, replacement in [
+            ("showBlock", ["text", " " * 73], ["text", " " * 72]),
+            ("showBlock", ["call", "indent", ["+", "d", 1]], ["call", "indent", "d"]),
+            ("showBlock", ["call", "part", "lead", 0, ["call", "indent", "d"]],
+                          ["call", "part", "lead", 1, ["call", "indent", "d"]]),
+            ("graphBlock", [">", "depth", 48], [">", "depth", 49]),
+            ("moduleHeader", ["text", " { long long data["], ["text", " { long long data[1+"]),
+            ("moduleSignature", ["call", "argType", ["at", "fnName", "f"], "j"],
+                                ["call", "argType", ["at", "fnName", "f"], 0]),
+            ("emitBytes", ["call", "literalDigit", "c", 2], ["call", "literalDigit", "c", 1]),
+            ("emitBytes", [["i"], "set", "start", ["+", "i", 1]], [["i"], "set", "start", "i"]),
+            ("emitBytes", [">=", "first", 0], [">", "first", 0]),
+            ("emitBytes", ["<", "i", "sizeInBytes"], ["<=", "i", "sizeInBytes"]),
+            ("showExpr", ["call", "emitBytes", "v"], ["call", "quote", "v"]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_format_output(changed), name + ": incorrect formatting")
         for name, field in [("textPresence", "ensures"), ("textConsequence", "requires"),
                             ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
                             ("textBytes", "ensures"), ("textRank", "requires"),

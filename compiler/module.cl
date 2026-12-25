@@ -7,7 +7,7 @@ unverified proc moduleSignature(f) uses [paramUnit,extent,spec,argType,put,fnNam
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(", "); }
-        [extent,spec,f,j] if (extent[8192+spec[f]*8+j]) { [argType,f,j] argType(f,j); [put] put(" input"); }
+        [extent,spec,f,j] if (extent[8192+spec[f]*8+j]) { [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" input"); }
         else { [put,paramUnit,spec,f,j] put(paramUnit[spec[f]*8+j]=="$string" ? "struct cl_string input" : "long long v"); }
         [num,j] num(j);
         [j] j = j+1;
@@ -52,7 +52,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [j,arity,f] while (j<arity[f]) {
         [extent,s,j] var width = extent[8192+s*8+j];
         [width] if (width) {
-            [put] put("\n"); [argType,f,j] argType(f,j); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
+            [put] put("\n"); [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
         }
         [j] j = j+1;
     }
@@ -61,7 +61,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [updateCount,s,j] if (updateCount[s*8+j]) {
-            [put] put(" "); [argType,f,j] argType(f,j); [put] put(" updated");
+            [put] put(" "); [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" updated");
             [writes] if (writes>1) { [num,j] num(j); }
             [put] put(";");
         }
@@ -212,8 +212,4 @@ unverified proc showWaves(f) uses [nodeCount,wave,put,quote,nodeName] {
         [level] level = level+1;
     }
     [put] return put("]");
-}
-
-unverified proc argType(f,j) uses [put,fnName,num] {
-    [put] put("struct cl_arg_"); [put,fnName,f] put(fnName[f]); [put] put("_"); [num,j] return num(j);
 }

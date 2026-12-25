@@ -1,0 +1,39 @@
+// Statement indentation covers the outer level plus at most 48
+// nested blocks. Beyond eight levels add only one space per level.
+intent Indent(depth: 0..49) -> 0..73 {
+    uses [];
+    ensures result == (depth <= 8 ? 4 * depth : 32 + (depth - 8));
+}
+proc indent implements Indent {
+    [depth] if (depth > 8) { [depth] return depth + 24; }
+    [depth] return depth * 4;
+}
+
+// A single module can expose up to eight array parameters. The
+// spelling is shared by declarations, signatures and returned arrays.
+intent ArgType(name: string, position: 0..7) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == "struct cl_arg_" + name +
+        (position == 0 ? "_0" : position == 1 ? "_1" : position == 2 ? "_2" :
+         position == 3 ? "_3" : position == 4 ? "_4" : position == 5 ? "_5" :
+         position == 6 ? "_6" : "_7") && #result == 14 + #name + 2 && #result <= 79;
+}
+proc argType implements ArgType {
+    [name,position] return "struct cl_arg_" + name + (position < 4 ?
+        (position < 2 ? (position == 0 ? "_0" : "_1") : (position == 2 ? "_2" : "_3")) :
+        (position < 6 ? (position == 4 ? "_4" : "_5") : (position == 6 ? "_6" : "_7")));
+}
+
+// -1 permits a direct source byte. All other bytes are escaped with
+// exactly three octal digits so a following digit cannot extend them.
+intent LiteralDigit(c: 1..255, place: 0..2) -> -1..7 {
+    uses [];
+    ensures result == (c < 32 || c >= 127 || c == 34 || c == 63 || c == 92 ?
+        (place == 0 ? c / 64 : place == 1 ? c / 8 % 8 : c % 8) : -1);
+}
+proc literalDigit implements LiteralDigit {
+    [c] if (c >= 32 && c <= 126 && c != 34 && c != 63 && c != 92) { [] return -1; }
+    [place] if (place == 0) { [c] return c / 64; }
+    [c,place] return place == 2 ? c % 8 : c / 8 % 8;
+}

@@ -18,6 +18,7 @@ project [
     "addresses.cl",
     "symbols.cl",
     "unit_rules.cl",
+    "format.cl",
     "syntax.cl",
     "procedures.cl",
     "functions.cl",

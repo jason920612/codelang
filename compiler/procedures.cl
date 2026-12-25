@@ -347,20 +347,24 @@ unverified proc tmp(i) uses [tempSlot,capacity,error,put,num] {
 unverified proc cname(prefix,name) uses [put] { [put,prefix] put(prefix); [put,name] return put(name); }
 // C11 translates trigraphs before string processing. Fixed-width octal
 // escapes preserve question marks, controls and non-ASCII bytes exactly.
-unverified proc emitBytes(text) uses [put,len,byte,num,part] {
+unverified proc emitBytes(text) uses [put,len,byte,literalDigit,num,part] {
     [put] put("\"");
     [] var i = 0;
     [] var start = 0;
-    [i,len,text] while (i<len(text)) {
+    [len,text] var sizeInBytes = len(text);
+    [i,sizeInBytes] while (i<sizeInBytes) {
         [byte,text,i] var c = byte(text,i);
-        [c] if (c<32 || c>=127 || c==63 || c==34 || c==92) {
-            [put,part,text,start,i] put(part(text,start,i-start));
-            [put] put("\\"); [num,c] num(c/64); [num,c] num(c/8%8); [num,c] num(c%8);
+        [literalDigit,c] var first = literalDigit(c,0);
+        [first] if (first>=0) {
+            [start,i] if (start<i) { [put,part,text,start,i] put(part(text,start,i-start)); }
+            [put] put("\\"); [num,first] num(first);
+            [num,literalDigit,c] num(literalDigit(c,1)); [num,literalDigit,c] num(literalDigit(c,2));
             [i] start = i+1;
         }
         [i] i = i+1;
     }
-    [put,part,text,start,i] put(part(text,start,i-start));
+    // A plain literal already owns the complete span.
+    [start,i] if (start<i) { [put,start,part,text,i] put(start ? part(text,start,i-start) : text); }
     [put] return put("\"");
 }
 // cl_index has already checked both starts. Adding either width is now

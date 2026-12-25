@@ -83,6 +83,15 @@ string(REPLACE "[a,b,c] return (a + b) + c;" "[a,b,c] return (a + c) + b;" broke
 reject("${broken}" "(proof-required|postcondition) AssembleText")
 string(REPLACE "+ (module == 0 ?" "+ (module == 1 ?" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EmitJoin")
+# The last level fits, slot numbers survive and '?' never begins a trigraph.
+string(REPLACE "return depth + 24;" "return depth + 23;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) Indent")
+string(REPLACE "position == 6 ? \"_6\" : \"_7\")))" "position == 6 ? \"_7\" : \"_6\")))" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ArgType")
+string(REPLACE "c != 34 && c != 63 && c != 92" "c != 34 && c != 64 && c != 92" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralDigit")
+string(REPLACE "return place == 2 ? c % 8 : c / 8 % 8;" "return place == 2 ? c % 8 : c / 16 % 8;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralDigit")
 # A possibly empty suffix gives a weak order. Direction matters.
 string(REPLACE "least == 0 ? 2 : 1" "least == 0 ? 1 : 2" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) PrefixOrder")

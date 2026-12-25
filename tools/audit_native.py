@@ -1461,6 +1461,125 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
+FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit")
+FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock")
+
+
+def check_format_contracts(functions):
+    """Bind the three proved formatters to the source and C representations."""
+    from prove_runtime import require
+
+    specs = {f["fn"]: f for f in functions if f["fn"] in FORMAT_FUNCTIONS}
+    require(specs.keys() == set(FORMAT_FUNCTIONS), "missing formatter contract")
+
+    def rule(name, inputs, output, post, pre=None):
+        spec = specs[name]
+        require(spec.get("unverified") is False and not spec.get("arithmetic")
+                and spec["inputs"] == inputs and spec["output"] == output and spec["uses"] == []
+                and spec.get("requires") == pre and spec.get("ensures") == post and not spec.get("updates"),
+                name + ": incorrect formatter contract")
+
+    columns = ["?:", ["<=", "depth", 8], ["*", 4, "depth"], ["+", 32, ["-", "depth", 8]]]
+    rule("indent", [["depth", [0, 49]]], [0, 73], ["==", "result", columns])
+
+    prefix = "struct cl_arg_"
+    suffix = ["text", "_7"]
+    for i in reversed(range(7)):
+        suffix = ["?:", ["==", "position", i], ["text", "_" + str(i)], suffix]
+    tag = ["+", ["+", ["text", prefix], "name"], suffix]
+    length, size = ["#", "name"], ["#", "result"]
+    spelling = ["==", size, ["+", ["+", len(prefix), length], 2]]
+    rule("argType", [["name", ["string"]], ["position", [0, 7]]], ["string"],
+         ["&&", ["&&", ["==", "result", tag], spelling], ["<=", size, len(prefix) + 63 + 2]],
+         ["&&", [">", length, 0], ["<=", length, 63]])
+
+    # The first octal digit covers bits 6..7. The next two cover bits
+    # 3..5 and 0..2. A fixed width prevents an adjacent octal digit
+    # from joining the escape. '?' must not start a C11 trigraph.
+    escaped = ["||", ["<", "c", 32], [">=", "c", 127]]
+    for char in '"?\\':
+        escaped = ["||", escaped, ["==", "c", ord(char)]]
+    digit = ["?:", ["==", "place", 0], ["/", "c", 64],
+             ["?:", ["==", "place", 1], ["%", ["/", "c", 8], 8], ["%", "c", 8]]]
+    rule("literalDigit", [["c", [1, 255]], ["place", [0, 2]]], [-1, 7],
+         ["==", "result", ["?:", escaped, digit, -1]])
+
+
+def check_format_output(procedures):
+    """Match each unverified write with the exact formatter inputs and order."""
+    from prove_runtime import require
+    bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in FORMAT_PROCEDURES}
+    require(bodies.keys() == set(FORMAT_PROCEDURES), "missing formatter caller")
+    for name, owners in (("argType", {"moduleHeader", "moduleSignature"}),
+                         ("indent", {"showBlock"}), ("literalDigit", {"emitBytes"}),
+                         ("emitBytes", {"procExpr", "showExpr"})):
+        require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
+
+    def guard(test, *body):
+        return ["if", test, list(body), []]
+
+    def put(value):
+        return ["do", call("put", value)]
+
+    def num(value):
+        return ["do", call("num", value)]
+
+    # The opening span is one level deeper than the closing span.
+    # The JSON path never takes a slice of the single '[' byte.
+    limit = guard([">", "depth", 48], ["do", call("error", ["text", "limit"])])
+    require(all(bodies[name][0] == limit for name in ("procBlock", "graphBlock")), "wrong block depth")
+    block = bodies["showBlock"]
+    lead = call("part", ["text", " " * 73], 0, call("indent", ["+", "d", 1]))
+    close = put(call("part", "lead", 0, call("indent", "d")))
+    require(block[0] == ["var", "lead", ["?:", "json", ["text", "["], lead]]
+            and block[3][2][0] == put("lead") and block[-4:-1] == [
+                guard("json", ["return", call("put", ["text", "]"])]), guard(["!", "d"], ["return", 0]), close],
+            "showBlock: wrong indentation")
+
+    # start..i is the pending direct span. Only a completed escape
+    # advances start, and the last span ends at the input length.
+    span = call("part", "text", "start", ["-", "i", "start"])
+    nonempty = ["<", "start", "i"]
+    digits = [num("first"), num(call("literalDigit", "c", 1)), num(call("literalDigit", "c", 2))]
+    quote = ["text", '"']
+    require(bodies["emitBytes"] == [
+        put(quote), ["var", "i", 0], ["var", "start", 0], ["var", "sizeInBytes", call("len", "text")],
+        ["while", ["<", "i", "sizeInBytes"], [
+            ["var", "c", call("byte", "text", "i")], ["var", "first", call("literalDigit", "c", 0)],
+            guard([">=", "first", 0], guard(nonempty, put(span)), put(["text", "\\"]), *digits,
+                  ["set", "start", ["+", "i", 1]]), ["set", "i", ["+", "i", 1]]]],
+        guard(nonempty, put(["?:", "start", span, "text"])), ["return", call("put", quote)]],
+        "emitBytes: incorrect C literal output")
+    require(bodies["showExpr"][7] == guard(["==", "k", ["text", "text"]],
+            guard(["==", "mode", 2], ["return", call("emitBytes", "v")]), ["return", call("quote", "v")]),
+            "showExpr: incorrect literal target")
+
+    def parameters(*body):
+        return ["while", ["<", "j", at("arity", "f")], [*body, ["set", "j", ["+", "j", 1]]]]
+
+    def index(s):
+        return ["+", ["*", s, 8], "j"]
+
+    def extent(s):
+        return at("extent", ["+", ["+", 8192, ["*", s, 8]], "j"])
+
+    tag = put(call("argType", at("fnName", "f"), "j"))
+    s = at("spec", "f")
+    scalar = ["?:", ["==", at("paramUnit", index(s)), ["text", "$string"]],
+              ["text", "struct cl_string input"], ["text", "long long v"]]
+    require(bodies["moduleSignature"][6:8] == [["var", "j", 0], parameters(
+        guard("j", put(["text", ", "])),
+        ["if", extent(s), [tag, put(["text", " input"])], [put(scalar)]], num("j"))],
+        "moduleSignature: incorrect parameter type")
+    header = bodies["moduleHeader"]
+    require(header[0] == ["var", "s", s] and header[25:27] == [["set", "j", 0], parameters(
+        ["var", "width", extent("s")], guard("width", put(["text", "\n"]), tag,
+            put(["text", " { long long data["]), num("width"), put(["text", "]; };"])))]
+        and header[30:32] == [["set", "j", 0], parameters(guard(at("updateCount", index("s")),
+            put(["text", " "]), tag, put(["text", " updated"]), guard([">", "writes", 1], num("j")),
+            put(["text", ";"])))], "moduleHeader: incorrect array type")
+
+
 UNIT_FUNCTIONS = ("emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
@@ -5707,7 +5826,7 @@ def check_flow_links(bodies):
                 ["do", call("emitFlow", yes, "asText")], ["if", live(no), [
                     ["do", call("put", ["text", "else "])], ["do", call("emitFlow", no, "asText")]], []]],
             "emitFlow: wrong executable statement")
-    graph = bodies["showBlock"]
+    graph = bodies["showBlock"][1:]
     native = ["==", "json", 2]
     following = ["?:", native, live(after), after]
     require(graph[1] == ["if", native, [["set", "i", live("i")]], []] and
@@ -6485,6 +6604,8 @@ def audit_compiler(clc, source=None):
         check_cursor_contracts(parsed["functions"])
         check_registration(parsed["functions"])
         check_declarations(procedures)
+        check_format_contracts(parsed["functions"])
+        check_format_output(procedures)
         check_unit_contracts(parsed["functions"])
         if source is not None:
             check_join_preamble(source, next(f for f in parsed["functions"] if f["fn"] == "emitJoin"))
@@ -6532,7 +6653,7 @@ def audit_compiler(clc, source=None):
                 strict += 1
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, nominal units, string joins, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
+    print("Checked compiler dispatch, nominal units, string joins, output formatters, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
           "entry witnesses, scaled ranges, versioned read hints, equation projections, "
           "expression construction, array window bounds, write histories and step charges.")

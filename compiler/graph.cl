@@ -87,16 +87,13 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
     [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
     [] return 0;
 }
-unverified proc indent(n) uses [put] {
-    // Deep blocks still gain a column without fourfold whitespace growth.
-    [n] while (n>0) { [put,n] put(n>8 ? " " : "    "); [n] n = n-1; }
-    [] return 0;
-}
-unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,num,showRange,showProof,put,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,num,showRange,showProof,put,part,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+    // One space per column, including the deepest statement at level 49.
+    [json,part,indent,d] var lead = json ? "[" : part("                                                                         ",0,indent(d+1));
     [put,json] put(json ? "[" : "{\n");
     [json] if (json==2) { [executable,statementAfter,i] i = executable(i,statementAfter[i]); }
     [i] while (i) {
-        [json] if (json) { [put] put("["); } else { [indent,d] indent(d+1); }
+        [put,lead] put(lead);
         [json] if (json!=2) { [showEdges,deps,i,json] showEdges(deps[i],json); }
         [action,i] var k = action[i];
         [json] if (json) {
@@ -138,7 +135,7 @@ unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,n
     // Outer source blocks are closed by their owner after any proof.
     [json] if (json) { [put] return put("]"); }
     [d] if (!d) { [] return 0; }
-    [indent,d] indent(d);
+    [put,part,lead,indent,d] put(part(lead,0,indent(d)));
     [put] return put("}");
 }
 unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,uses,showBlock,body] {

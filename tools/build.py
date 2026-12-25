@@ -88,6 +88,7 @@ def partition(code, dispatch=None):
                    *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES,
                    *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
                    *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
+                   *audit_native.FORMAT_FUNCTIONS, *audit_native.FORMAT_PROCEDURES,
                    "node", "callMask", "traceCall", "pushEffect", "isExempt", "isolate", "registerSymbol")
         # Several checks share the same entry and frame procedures.
         symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
@@ -99,6 +100,7 @@ def partition(code, dispatch=None):
                                                           *audit_native.WINDOW_FUNCTIONS, *audit_native.LOAN_FUNCTIONS, *audit_native.FACTOR_FUNCTIONS,
                                                           *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
+                                                          *audit_native.FORMAT_FUNCTIONS,
                                                           "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
         for name in symbols:
             if name not in definitions:
