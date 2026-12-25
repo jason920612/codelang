@@ -2396,6 +2396,7 @@ def check(source, graph, effects):
                             ("viewSlot", "uses"), ("traceSiteId", "requires"),
                             ("loanShift", "updates"), ("loanShift", "ensures"), ("loanGuard", "ensures"),
                             ("relativeGuard", "ensures"), ("appendGuard", "ensures"), ("knownAlias", "inputs"),
+                            ("knownAlias", "ensures"), ("elementAt", "requires"), ("elementAt", "ensures"),
                             ("publishGuards", "updates"), ("publishGuards", "requires"), ("viewStarts", "uses"),
                             ("literalOffset", "inputs"), ("memberLength", "ensures"), ("memberLength", "inputs"),
                             ("memberStep", "ensures"), ("memberStep", "output")):
@@ -3608,6 +3609,7 @@ def check(source, graph, effects):
             rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
         for name, field in (("divisionEnd", "requires"), ("divisionEnd", "ensures"),
                             ("multipleRange", "updates"), ("multipleRange", "uses"),
+                            ("residualFits", "inputs"), ("residualFits", "ensures"),
                             ("remainderBound", "ensures"), ("wholeEdge", "ensures"), ("remainderEdge", "ensures"),
                             ("quotientPair", "ensures"), ("reversePlan", "ensures"), ("reverseSum", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

@@ -2413,8 +2413,11 @@ string(REPLACE "savedPaths[0] * 1000001 + cost" "savedPaths[0] * 1000000 + cost"
 reject("${broken}" "assertion")
 string(REPLACE "if (yLo <= -1 && yHi >= -1)" "if (yLo < -1 && yHi >= -1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "return\n        lowDigit < -limit || highDigit > limit ? 0"
-               "return\n        lowDigit < -limit || highDigit >= limit ? 0" broken "${original}")
+string(REPLACE "lowDigit < -limit || highDigit > limit ? 0 : 1;"
+               "lowDigit < -limit || highDigit >= limit ? 0 : 1;" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) ResidualFits")
+string(REPLACE "return\n        lowPart < 0 && (subtracting == 0 ? highDigit > 0 : lowDigit < 0)"
+               "return\n        lowPart < 0 && (subtracting == 1 ? highDigit > 0 : lowDigit < 0)" broken "${original}")
 reject("${broken}" "(postcondition|proof-required) ResidualFits")
 string(REPLACE "if (endpoint > limit) { [endpoint,limit] return endpoint - limit;" "if (endpoint > limit) { [endpoint,limit] return endpoint - limit - 1;" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
@@ -2572,6 +2575,8 @@ string(REPLACE "[entryCell,startCell,width] = entryCell(startCell,width,width - 
 reject("${broken}" "output-range.*entryEnd")
 string(REPLACE "[address] = address - 1048576;" "[address] = 1049599 - address;" broken "${original}")
 reject("${broken}" "proof-required.*EntrySlot")
+string(REPLACE "if (subscript <= -1 || subscript >= width)" "if (subscript <= 0 || subscript >= width)" broken "${original}")
+reject("${broken}" "proof-required.*ElementAt")
 string(REPLACE "if (startCell >= baseFrame * 16 && startCell < 1048576)"
                "if (startCell > baseFrame * 16 && startCell < 1048576)" broken "${original}")
 reject("${broken}" "proof-required.*ElementAt")
@@ -2589,9 +2594,9 @@ string(REPLACE "knownAlias(capacityLimit,leftWidth,rightWidth,left,right)"
 reject("${broken}" "proof-required.*LoanGuard")
 string(REPLACE "if (firstOwner != secondOwner || writes == 0)"
                "if (firstOwner != secondOwner || writes == 1)" broken "${original}")
-reject("${broken}" "postcondition.*LoanGuard")
-string(REPLACE "left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth ? 0 : 1"
-               "left <= capacityLimit - leftWidth || right <= capacityLimit - rightWidth ? 0 : 1" broken "${original}")
+reject("${broken}" "proof-required.*LoanGuard")
+string(REPLACE "left > capacityLimit - leftWidth || right > capacityLimit - rightWidth ? 1 : 0"
+               "left > capacityLimit - leftWidth && right > capacityLimit - rightWidth ? 1 : 0" broken "${original}")
 reject("${broken}" "proof-required.*LoanGuard")
 string(REPLACE "amount = signOp < 0 ? -right : right"
                "amount = signOp < 0 ? right : -right" broken "${original}")
@@ -2605,6 +2610,8 @@ reject("${broken}" "update-value originCell")
 string(REPLACE "if (firstKey == 0 || firstKey != secondKey)"
                "if (firstKey != secondKey)" broken "${original}")
 reject("${broken}" "proof-required.*RelativeGuard")
+string(REPLACE "if (leftWidth * rightWidth == 0)" "if (leftWidth + rightWidth == 0)" broken "${original}")
+reject("${broken}" "proof-required.*KnownAlias")
 string(REPLACE "[left,leftWidth,right,rightWidth] return right - left >= leftWidth"
                "[left,leftWidth,right,rightWidth] return right - left > leftWidth" broken "${original}")
 reject("${broken}" "proof-required.*KnownAlias")

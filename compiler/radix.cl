@@ -8,17 +8,15 @@ intent ResidualFits<i64>(lowPart: -9223372036854775808..9223372036854775807,
     highDigit: -9223372036854775808..9223372036854775807,
     limit: 0..9223372036854775807, subtracting: 0..1) -> 0..1 {
     uses [];
-    ensures result == (lowDigit < -limit || highDigit > limit ? 0 :
-        subtracting == 0 ?
-            (lowPart < 0 && highDigit > 0 || highPart > 0 && lowDigit < 0 ? 0 : 1) :
-            (lowPart < 0 && lowDigit < 0 || highPart > 0 && highDigit > 0 ? 0 : 1));
+    ensures result == (lowPart < 0 && (subtracting == 0 ? highDigit > 0 : lowDigit < 0) ||
+        highPart > 0 && (subtracting == 0 ? lowDigit < 0 : highDigit > 0) ||
+        lowDigit < -limit || highDigit > limit ? 0 : 1);
 }
 proc residualFits implements ResidualFits {
-    [lowDigit,highDigit,limit,subtracting,lowPart,highPart] return
-        lowDigit < -limit || highDigit > limit ? 0 :
-        subtracting == 0 ?
-            (lowPart < 0 && highDigit > 0 || highPart > 0 && lowDigit < 0 ? 0 : 1) :
-            (lowPart < 0 && lowDigit < 0 || highPart > 0 && highDigit > 0 ? 0 : 1);
+    [lowPart,highPart,subtracting,lowDigit,highDigit,limit] return
+        lowPart < 0 && (subtracting == 0 ? highDigit > 0 : lowDigit < 0) ||
+        highPart > 0 && (subtracting == 0 ? lowDigit < 0 : highDigit > 0) ||
+        lowDigit < -limit || highDigit > limit ? 0 : 1;
 }
 
 // Truncation toward zero gives |trunc(x/d)*m| <= |x| whenever

@@ -146,20 +146,16 @@ intent LoanGuard(firstOwner: 1..512, secondOwner: 1..512, writes: 0..16,
         left: -1..1048575, right: -1..1048575) -> -1..1 {
     uses [KnownAlias];
     ensures result == (firstOwner != secondOwner || writes == 0 ? 0 :
-        leftWidth == 0 || rightWidth == 0 ||
-        left >= 0 && right >= 0 && left + leftWidth <= capacityLimit &&
-        right + rightWidth <= capacityLimit &&
-        left + leftWidth > right && right + rightWidth > left ? -1 :
-        left >= 0 && right >= 0 && left + leftWidth <= capacityLimit &&
-        right + rightWidth <= capacityLimit ? 0 : 1);
+        leftWidth * rightWidth == 0 ? -1 :
+        left == -1 || right == -1 || left + leftWidth > capacityLimit || right + rightWidth > capacityLimit ? 1 :
+        left + leftWidth <= right || right + rightWidth <= left ? 0 : -1);
 }
 proc loanGuard implements LoanGuard {
     [firstOwner,secondOwner,writes] if (firstOwner != secondOwner || writes == 0) { [] return 0; }
     [knownAlias,capacityLimit,leftWidth,rightWidth,left,right] if (
         knownAlias(capacityLimit,leftWidth,rightWidth,left,right) == 1) { [] return -1; }
-    [left,right] if (left < 0 || right < 0) { [] return 1; }
-    [left,right,leftWidth,rightWidth,capacityLimit] return
-        left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth ? 0 : 1;
+    [left,right,leftWidth,rightWidth,capacityLimit] return left == -1 || right == -1 ||
+        left > capacityLimit - leftWidth || right > capacityLimit - rightWidth ? 1 : 0;
 }
 
 // Only literal offsets that could name a cell in some raw buffer
@@ -174,20 +170,19 @@ proc literalOffset implements LiteralOffset {
     [offset] return offset;
 }
 
-// A zero width denotes a whole buffer. For two in-bounds slices,
+// A zero width denotes a whole buffer. Products fit in 1024 squared.
+// Only -1 denotes an unknown offset. For two in-bounds slices,
 // compare the gap between starts with the width of the earlier slice.
 intent KnownAlias(capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
     left: -1..1048575, right: -1..1048575) -> 0..1 {
     uses [];
-    ensures result == (leftWidth == 0 || rightWidth == 0 ? 1 :
-        left >= 0 && right >= 0 &&
-        left <= capacityLimit - leftWidth && right <= capacityLimit - rightWidth &&
-        left + leftWidth > right && right + rightWidth > left ? 1 : 0);
+    ensures result == (leftWidth * rightWidth == 0 ? 1 :
+        left == -1 || right == -1 || left + leftWidth > capacityLimit || right + rightWidth > capacityLimit ? 0 :
+        left + leftWidth <= right || right + rightWidth <= left ? 0 : 1);
 }
 proc knownAlias implements KnownAlias {
-    [leftWidth,rightWidth] if (leftWidth == 0 || rightWidth == 0) { [] return 1; }
-    [left,right] if (left < 0 || right < 0) { [] return 0; }
-    [left,leftWidth,right,rightWidth,capacityLimit] if (
+    [leftWidth,rightWidth] if (leftWidth * rightWidth == 0) { [] return 1; }
+    [left,leftWidth,right,rightWidth,capacityLimit] if (left == -1 || right == -1 ||
         left + leftWidth > capacityLimit || right + rightWidth > capacityLimit) { [] return 0; }
     [left,leftWidth,right,rightWidth] return right - left >= leftWidth || left - right >= rightWidth ? 0 : 1;
 }
@@ -241,20 +236,19 @@ proc relativeGuard implements RelativeGuard {
 
 // Declaration IDs 16384..16391 belong to the unused signature zero.
 // Borrowed views must still point into an ancestor or the entry block.
+// The shared subscript check also rejects every index when width is zero.
 // ViewAddress prevents the far end from spilling into the next frame.
 intent ElementAt(owner: 1..24583, baseFrame: 0..65472, startCell: 0..1049599,
     width: 0..1024, subscript: -2147483648..2147483647) -> -1..1049599 {
     uses [CellAddress,ViewAddress];
-    requires baseFrame % 64 == 0 && (owner >= 16392 || owner < 16384 && startCell <= 1023);
-    ensures result == (width == 0 ? -1 :
-        owner < 16384 ? (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
-            baseFrame * 16 + startCell + subscript : -1) :
+    requires baseFrame % 64 == 0 && (owner > 16391 || owner < 16384 && startCell < 1024);
+    ensures result == (subscript < 0 || subscript >= width ? -1 :
+        owner < 16384 ? (startCell + width <= 1024 ? baseFrame * 16 + startCell + subscript : -1) :
         (startCell < baseFrame * 16 || startCell >= 1048576) &&
-            startCell + width <= 1049600 && startCell % 1024 + width <= 1024 &&
-            subscript >= 0 && subscript < width ? startCell + subscript : -1);
+            startCell + width <= 1049600 && startCell % 1024 + width <= 1024 ? startCell + subscript : -1);
 }
 proc elementAt implements ElementAt {
-    [width] if (width == 0) { [] return -1; }
+    [width,subscript] if (subscript <= -1 || subscript >= width) { [] return -1; }
     [owner] if (owner < 16384) {
         [cellAddress,baseFrame,startCell,width,subscript] return cellAddress(baseFrame,startCell,width,subscript);
     }

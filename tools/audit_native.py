@@ -4470,7 +4470,7 @@ def check_coefficient(procedures):
 
 
 LOAN_FUNCTIONS = ("loanShift", "relativeGuard", "publishGuards", "literalOffset",
-                  "knownAlias", "loanGuard", "appendGuard", "viewStarts")
+                  "knownAlias", "loanGuard", "appendGuard", "viewStarts", "elementAt")
 
 
 def check_loan_rules(functions):
@@ -4518,20 +4518,33 @@ def check_loan_rules(functions):
          width="i64")
     inputs = [["capacityLimit", capacity], ["leftWidth", width], ["rightWidth", width],
               ["left", bounded], ["right", bounded]]
-    whole = ["||", ["==", "leftWidth", 0], ["==", "rightWidth", 0]]
-    valid = [[">=", "left", 0], [">=", "right", 0]]
-    overlap = [[">", a, "right"], [">", b, "left"]]
-    limits = [["<=", side, ["-", "capacityLimit", side + "Width"]] for side in ("left", "right")]
-    rule("knownAlias", inputs, bit, choose(whole, 1, choose(both(*valid, *limits, *overlap), 1, 0)))
-    inside = both(*valid, ["<=", a, "capacityLimit"], ["<=", b, "capacityLimit"])
-    conflict = ["||", whole, both(inside, *overlap)]
+    # Widths are nonnegative and their product fits i32. A zero factor
+    # means a whole buffer even when the other offset is unknown.
+    whole = ["==", ["*", "leftWidth", "rightWidth"], 0]
+    unknown = ["||", ["==", "left", -1], ["==", "right", -1]]
+    outside = ["||", ["||", unknown, [">", a, "capacityLimit"]], [">", b, "capacityLimit"]]
+    rule("knownAlias", inputs, bit, choose(whole, 1, choose(outside, 0, choose(gap, 0, 1))))
     unrelated = ["||", ["!=", "firstOwner", "secondOwner"], ["==", "writes", 0]]
     rule("loanGuard", [["firstOwner", [1, 512]], ["secondOwner", [1, 512]], ["writes", [0, 16]], *inputs],
-         [-1, 1], choose(unrelated, 0, choose(conflict, -1, choose(inside, 0, 1))), uses=["KnownAlias"])
+         [-1, 1], choose(unrelated, 0, choose(whole, -1, choose(outside, 1, choose(gap, 0, -1)))), uses=["KnownAlias"])
     ok = both(["==", "window", "expected"], ["<=", "window", "physical"])
     rule("viewStarts", [["physical", capacity], ["window", width], ["expected", [1, 1024]]], [0, 1 << 20],
          choose(["==", "window", 0], choose(["==", "physical", "expected"], 1, 0),
                 choose(ok, ["+", ["-", "physical", "window"], 1], 0)), uses=["SliceLimit"])
+    # The same half-open index test rejects all zero-width windows.
+    local = ["<", "owner", STATEMENT_ROWS]
+    owner = ["||", [">", "owner", STATEMENT_ROWS+7], both(local, ["<", "startCell", 1024])]
+    frame = ["*", "baseFrame", 16]
+    end = ["+", "startCell", "width"]
+    ancestor = ["||", ["<", "startCell", frame], [">=", "startCell", 1 << 20]]
+    fits = both(ancestor, ["<=", end, 1049600], ["<=", ["+", ["%", "startCell", 1024], "width"], 1024])
+    invalid = ["||", ["<", "subscript", 0], [">=", "subscript", "width"]]
+    rule("elementAt", [["owner", [1, DECLARATION_ROWS-1]], ["baseFrame", [0, 65472]], ["startCell", [0, 1049599]],
+         ["width", width], ["subscript", [-(1 << 31), (1 << 31)-1]]], [-1, 1049599],
+         choose(invalid, -1, choose(local,
+                choose(["<=", end, 1024], ["+", ["+", frame, "startCell"], "subscript"], -1),
+                choose(fits, ["+", "startCell", "subscript"], -1))),
+         both(["==", ["%", "baseFrame", 64], 0], owner), uses=["CellAddress", "ViewAddress"])
     packed = next(f for f in functions if f["fn"] == "appendGuard")
     require(packed["inputs"] == [["saved", [0, (1 << 27) - 1]], ["needed", bit]] and packed["output"] == mask
             and not packed.get("requires") and not packed.get("unverified") and not packed.get("uses")
@@ -8340,7 +8353,7 @@ def check_shift_contract(functions):
                 name + ": incorrect shift cache contract")
 
 
-RECONSTRUCTION_FUNCTIONS = ("multipleRange", "wholeEdge", "remainderEdge", "remainderBound", "divisionEnd",
+RECONSTRUCTION_FUNCTIONS = ("residualFits", "multipleRange", "wholeEdge", "remainderEdge", "remainderBound", "divisionEnd",
                             "reversePlan", "reverseSum", "quotientPair")
 
 
@@ -8382,6 +8395,16 @@ def check_reconstruction_rules(functions):
     rule = contract_rule(functions, RECONSTRUCTION_FUNCTIONS, "operand recovery")
     bit, row, live = [0, 1], [0, 32767], [33, 32767]
     full, radius = [str(MIN), str(MAX)], [0, str(MAX)]
+
+    # A possible negative product excludes a positive signed residual,
+    # and vice versa. Subtraction swaps those signs without negating MIN.
+    plus = ["==", "subtracting", 0]
+    negative, positive = ["<", "lowDigit", 0], [">", "highDigit", 0]
+    left = ["&&", ["<", "lowPart", 0], ["?:", plus, positive, negative]]
+    right = ["&&", [">", "highPart", 0], ["?:", plus, negative, positive]]
+    bad = ["||", ["||", ["||", left, right], ["<", "lowDigit", ["-", "limit"]]], [">", "highDigit", "limit"]]
+    rule("residualFits", [[k, full] for k in ("lowPart", "highPart", "lowDigit", "highDigit")] +
+         [["limit", radius], ["subtracting", bit]], bit, ["?:", bad, 0, 1], width="i64")
 
     # On a single nonzero half-line, -1 occurs iff yh == -1.
     ordered = ["&&", ["<=", "xl", "xh"], ["<=", "yl", "yh"]]
@@ -8440,6 +8463,7 @@ def check_term_evidence(procedures):
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
                           ("initialOrder", {"sameTermOperand", "knownOrder"}),
+                          ("residualFits", {"unpackDigit"}),
                           ("multipleRange", {"rejoinParts"}), ("divisionEnd", {"divide"}), ("reversePlan", {"rejoinParts"}),
                           ("reverseSum", {"rejoinParts"}), ("quotientPair", {"symbolic"}),
                           ("rejoinParts", {"readCell", "symbolic"}),

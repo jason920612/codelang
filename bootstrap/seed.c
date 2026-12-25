@@ -4567,7 +4567,7 @@ if(v4<0LL||v4>2LL) cl_stop("argument-range");
 if(!((((((v0 <= v1) && (v2 <= v3)) && ((v2 > (0LL)) || (v3 < (0LL)))) && ((v0 > ((-9223372036854775807LL - 1LL))) || (v3 != (-1LL)))) && ((v4 != (1LL)) || ((v0 == v1) && (v2 == v3)))))) cl_stop("precondition");
 return f_divisionEnd(v0,v1,v2,v3,v4);}
 static long long f_residualFits(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-return (((v2 < -(v4)) || (v3 > v4)) ? (0LL) : ((v5 == (0LL)) ? ((((v0 < (0LL)) && (v3 > (0LL))) || ((v1 > (0LL)) && (v2 < (0LL)))) ? (0LL) : (1LL)) : ((((v0 < (0LL)) && (v2 < (0LL))) || ((v1 > (0LL)) && (v3 > (0LL)))) ? (0LL) : (1LL))));
+return ((((((v0 < (0LL)) && ((v5 == (0LL)) ? (v3 > (0LL)) : (v2 < (0LL)))) || ((v1 > (0LL)) && ((v5 == (0LL)) ? (v2 < (0LL)) : (v3 > (0LL))))) || (v2 < -(v4))) || (v3 > v4)) ? (0LL) : (1LL));
 }
 static V z_residualFits(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v4<0LL||v4>9223372036854775807LL) cl_stop("argument-range");
@@ -4925,13 +4925,10 @@ if(v4<0LL||v4>268435455LL) cl_stop("argument-range");
 if(!(((v0[(0LL)] == (0LL)) && (v1[(0LL)] == (0LL))))) cl_stop("precondition");
 return f_publishGuards(v0,v1,v2,v3,v4);}
 static long long f_knownAlias(long long v0, long long v1, long long v2, long long v3, long long v4) {
-if(((v1 == (0LL)) || (v2 == (0LL)))){
+if(((v1 * v2) == (0LL))){
 return (1LL);
 }
-if(((v3 < (0LL)) || (v4 < (0LL)))){
-return (0LL);
-}
-if((((v3 + v1) > v0) || ((v4 + v2) > v0))){
+if(((((v3 == (-1LL)) || (v4 == (-1LL))) || ((v3 + v1) > v0)) || ((v4 + v2) > v0))){
 return (0LL);
 }
 return ((((v4 - v3) >= v1) || ((v3 - v4) >= v2)) ? (0LL) : (1LL));
@@ -4943,10 +4940,7 @@ return (0LL);
 if((f_knownAlias(v3, v4, v5, v6, v7) == (1LL))){
 return (-1LL);
 }
-if(((v6 < (0LL)) || (v7 < (0LL)))){
-return (1LL);
-}
-return (((v6 <= (v3 - v4)) && (v7 <= (v3 - v5))) ? (0LL) : (1LL));
+return (((((v6 == (-1LL)) || (v7 == (-1LL))) || (v6 > (v3 - v4))) || (v7 > (v3 - v5))) ? (1LL) : (0LL));
 }
 static V z_loanGuard(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
 if(v0<1LL||v0>512LL) cl_stop("argument-range");
@@ -5000,7 +4994,7 @@ if(v4<1LL||v4>1024LL) cl_stop("argument-range");
 if(v5<1LL||v5>1024LL) cl_stop("argument-range");
 return f_relativeGuard(v0,v1,v2,v3,v4,v5);}
 static long long f_elementAt(long long v0, long long v1, long long v2, long long v3, long long v4) {
-if((v3 == (0LL))){
+if(((v4 <= (-1LL)) || (v4 >= v3))){
 return (-1LL);
 }
 if((v0 < (16384LL))){
@@ -5017,7 +5011,7 @@ if(v1<0LL||v1>65472LL) cl_stop("argument-range");
 if(v2<0LL||v2>1049599LL) cl_stop("argument-range");
 if(v3<0LL||v3>1024LL) cl_stop("argument-range");
 if(v4<-2147483648LL||v4>2147483647LL) cl_stop("argument-range");
-if(!((((v1 % (64LL)) == (0LL)) && ((v0 >= (16392LL)) || ((v0 < (16384LL)) && (v2 <= (1023LL))))))) cl_stop("precondition");
+if(!((((v1 % (64LL)) == (0LL)) && ((v0 > (16391LL)) || ((v0 < (16384LL)) && (v2 < (1024LL))))))) cl_stop("precondition");
 return f_elementAt(v0,v1,v2,v3,v4);}
 static long long f_entryCell(long long v0, long long v1, long long v2) {
     long long v3 = (v0 + v2);
