@@ -236,7 +236,10 @@ fn second implements Second { return [x] = x; }
     for invalid, reason in [
             (changed.replace("x >= 8;", "x > 8;"), "precondition Part8"),
             (changed.replace(",Part8]", "]"), "missing-dependency Part8"),
-            (changed.replace(",part8]", "]"), "missing-dependency part8")]:
+            (changed.replace(",part8]", "]"), "missing-dependency part8"),
+            # Even an indexed list must report the first unused declaration.
+            (changed.replace(",part8]", ",spare,other,part8]"), "unused-dependency spare"),
+            (changed.replace(",Part8]", ",Spare,Other,Part8]"), "unused-dependency Spare")]:
         source.write_text(invalid)
         out, log = execute(CLC, "check", source, "--incremental", cache, ok=False)
         assert not out and reason in log and cache.read_bytes() == before, log
@@ -799,6 +802,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("bindName", "referenceScope(ctx, arity[f], nodeCount[f], flowScope[0],",
          "referenceScope(ctx, arity[f], nodeCount[f], 1 + flowScope[0],",
          check_edge_index, "incorrect reference or dependency"),
+        ("has", "scanEdge(d, edge[d], name, seen[d])", "scanEdge(d, edge[d], name, seen[0])",
+         check_edge_index, "incorrect dependency window"),
         ("has", "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 2)])",
          "indexedEdge(edgeIndex[name], owner, list, edgeWindow[(owner + 1)])",
          check_edge_index, "incorrect dependency window"),

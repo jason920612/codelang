@@ -1981,7 +1981,7 @@ def check_symbol_writes(procedures, specs, buffers):
     for caller, stmt in sites.items():
         body = definitions[caller]["body"]
         _, _, success, call = stmt
-        error_code = "duplicate"
+        error_code = ["text", "duplicate"]
         if caller == "requireEdge":
             # The name checked against the declaration and the updated
             # marker must come from the same position in the same list.
@@ -1992,7 +1992,7 @@ def check_symbol_writes(procedures, specs, buffers):
             origins = {slot: ["call", "has", base, name, owner]}
             expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
                         ["at", "edge", slot], name, target]
-            error_code = "missing-dependency"
+            error_code = ["?:", name, ["text", "missing-dependency"], ["text", "unused-dependency"]]
         else:  # link
             require(len(body) >= 2 and len(call) == 8, "link must pair each function with its intent")
             fn, spec = call[4:6]
@@ -2017,7 +2017,7 @@ def check_symbol_writes(procedures, specs, buffers):
                             for s in graph_statements(before)), f"{caller}: wrong symbol row source")
         require(pos + 1 < len(body) and body[pos + 1][1:3] == ["if", ["!", success]]
                 and any(s[1] == "do" and s[2][:2] == ["call", "issue"]
-                        and ["text", error_code] in s[2] for s in body[pos + 1][3]),
+                        and s[2][3] == error_code for s in body[pos + 1][3]),
                 f"{caller}: unchecked {error_code}")
 
 
@@ -2171,7 +2171,8 @@ def check(source, graph, effects):
                             ("operatorType", "uses"), ("referenceScope", "ensures"), ("retSlot", "ensures"),
                             ("referenceMark", "ensures"), ("referenceView", "ensures"), ("markResult", "ensures"),
                             ("scanEdge", "requires"), ("scanEdge", "ensures"), ("finishEdges", "requires"),
-                            ("finishEdges", "updates"), ("finishEdges", "ensures"), ("recordDependency", "updates"),
+                            ("finishEdges", "updates"), ("finishEdges", "ensures"), ("recordDependency", "requires"),
+                            ("recordDependency", "updates"),
                             ("recordDependency", "ensures"), ("indexEdge", "inputs"), ("indexEdge", "ensures"),
                             ("indexEdge", "updates"), ("declareEdge", "updates"), ("declareEdge", "requires"),
                             ("indexedEdge", "ensures"), ("openEdgeList", "updates"),
@@ -2661,19 +2662,23 @@ def check(source, graph, effects):
             ("has", ["at", "edge", "slotId"], ["at", "edge", "list"]),
             ("requireEdge", ["call", "has", "list", "name", "owner"], ["call", "has", "list", "name", 1]),
             ("edges", ["at", "seen", "i"], ["at", "seen", "base"]),
-            ("has", ["call", "scanEdge", "d", ["at", "edge", "d"], "name", 0],
-             ["call", "scanEdge", "d", ["at", "edge", "d"], 0, 0]),
-            ("exact", ["at", "seen", "list"], ["at", "seen", 0]),
-            ("exact", ["at", "edge", ["-", "list"]], ["at", "edge", "list"]),
-            ("resolve", ["call", "exact", ["at", "uses", "s"], ["at", "intentLine", "s"]],
-             ["call", "exact", ["at", "uses", "f"], ["at", "intentLine", "s"]]),
-            ("checkProcs", ["call", "exact", ["at", "uses", "f"], ["at", "fnLine", "f"]],
-             ["call", "exact", 0, ["at", "fnLine", "f"]]),
-            ("checkBlock", ["call", "exact", ["at", "deps", "i"], ["at", "stLine", "i"]],
-             ["call", "exact", ["at", "deps", "f"], ["at", "stLine", "i"]]),
-            ("bindFlow", ["call", "exact", ["at", "deps", "i"], "at"], ["call", "exact", 0, "at"]),
-            ("bindFlow", ["call", "exact", ["at", "rankDeps", "i"], "at"],
-             ["call", "exact", ["at", "invDeps", "i"], "at"]),
+            ("has", ["call", "scanEdge", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"]],
+             ["call", "scanEdge", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"]]),
+            ("has", ["at", "seen", "d"], ["at", "seen", 0]),
+            ("has", ["||", ["!", "name"], ["<", "d", ["+", "list", 8]]], ["<", "d", ["+", "list", 8]]),
+            ("has", ["||", ["!", "name"], ["!=", ["at", "edgeWindow", "owner"], "list"]],
+             ["!=", ["at", "edgeWindow", "owner"], "list"]),
+            ("requireEdge", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
+            ("resolve", ["call", "requireEdge", ["at", "uses", "s"], 0, ["at", "intentLine", "s"], 0, 1],
+             ["call", "requireEdge", ["at", "uses", "f"], 0, ["at", "intentLine", "s"], 0, 1]),
+            ("checkProcs", ["call", "requireEdge", ["at", "uses", "f"], 0, ["at", "fnLine", "f"], 0, 1],
+             ["call", "requireEdge", 0, 0, ["at", "fnLine", "f"], 0, 1]),
+            ("checkBlock", ["call", "requireEdge", ["at", "deps", "i"], 0, ["at", "stLine", "i"], 0, 0],
+             ["call", "requireEdge", ["at", "deps", "f"], 0, ["at", "stLine", "i"], 0, 0]),
+            ("bindFlow", ["call", "requireEdge", ["at", "deps", "i"], 0, "at", 0, 0],
+             ["call", "requireEdge", 0, 0, "at", 0, 0]),
+            ("bindFlow", ["call", "requireEdge", ["at", "rankDeps", "i"], 0, "at", 0, 0],
+             ["call", "requireEdge", ["at", "invDeps", "i"], 0, "at", 0, 0]),
             ("checkProcExpr", ["?:", "writing", 2, 1], ["?:", "writing", 1, 2]),
             ("bindBuffers", ["?:", ["at", "updateCount", "p"], 3, 1],
              ["?:", ["at", "updateCount", "p"], 2, 1]),

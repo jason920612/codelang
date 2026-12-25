@@ -144,14 +144,14 @@ buffer edgeTop[1];
 // Keep both indexes live without changing the original declaration order.
 buffer edgeIndex[65536];
 buffer edgeWindow[4];
-unverified proc has(list,name,owner) uses [edgeWindow,edge,scanEdge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
-    [list,name] if (!list || !name) { [] return 0; }
-    [edgeWindow,owner,list] if (edgeWindow[owner]!=list) {
-        // Most lists are short. Stop at their own sentinel, even when
-        // that sentinel occupies the last cell of the entire table.
+unverified proc has(list,name,owner) uses [edgeWindow,edge,seen,scanEdge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
+    [list] if (!list) { [] return 0; }
+    // A closure (name zero) always inspects the markers in declaration
+    // order, even when an index already exists for this list.
+    [name,edgeWindow,owner,list] if (!name || edgeWindow[owner]!=list) {
         [list] var d = list;
-        [d,list] while (d>0 && d<list+8) {
-            [scanEdge,edge,d,name] d = scanEdge(d,edge[d],name,0);
+        [d,name,list] while (d>0 && (!name || d<list+8)) {
+            [scanEdge,edge,d,name,seen] d = scanEdge(d,edge[d],name,seen[d]);
         }
         [d] if (d<=0) { [d] return -d; }
         [edge,d] if (!edge[d]) { [] return 0; }
@@ -190,15 +190,10 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declare
 unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,edge,recordDependency] {
     [has,list,name,owner] var k = has(list,name,owner);
     [recordDependency,seen,k,edge,name,reference] var ok = recordDependency(seen[k,1],edge[k],name,reference);
-    [ok] if (!ok) { [issue,at,name] issue(at,"missing-dependency",name); }
-    [k] return k;
-}
-unverified proc exact(list,at) uses [edge,seen,issue,scanEdge] {
-    [list] while (list>0) {
-        [scanEdge,list,edge,seen] list = scanEdge(list,edge[list],0,seen[list]);
+    [ok] if (!ok) {
+        [issue,at,name,edge,k] issue(at,name?"missing-dependency":"unused-dependency",name?name:edge[k]);
     }
-    [list] if (list<0) { [issue,at,edge,list] issue(at,"unused-dependency",edge[-list]); }
-    [] return 0;
+    [k] return k;
 }
 unverified proc showEdges(list,json) uses [put,edge,quote] {
     [put] put("[");

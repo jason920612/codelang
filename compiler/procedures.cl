@@ -266,7 +266,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,exact,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -307,7 +307,7 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
         [tempUse,peak,scratch,f,held,words] var required = tempUse(peak(scratch[f],held,words),held);
         [required] if (required<0) { [issue,stLine,i] issue(stLine[i],"limit","temporary slots"); }
         [scratch,f,required] scratch[f] = required;
-        [exact,deps,i,stLine] exact(deps[i],stLine[i]);
+        [requireEdge,deps,i,stLine] requireEdge(deps[i],0,stLine[i],0,0);
         [k] if (k=="var") {
             [globalName,variable,i,len,builtinNames,bufIndex,fnIndex] if (globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
             [n] if (n>=64) { [issue,varLine,i,variable] issue(varLine[i],"limit",variable[i]); }
@@ -325,7 +325,7 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,exact,uses] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,requireEdge,uses] {
     [] var f = 1;
     [f,pureCount] while (f<=pureCount[0]) {
         [currentFn,f] currentFn[0] = f;
@@ -350,7 +350,7 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
             [j] j = j+1;
         }
         [checkBlock,f,body,arity] if (!checkBlock(f,body[f],arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-        [exact,uses,f,fnLine] exact(uses[f],fnLine[f]);
+        [requireEdge,uses,f,fnLine] requireEdge(uses[f],0,fnLine[f],0,1);
         [f] f = f+1;
     }
     [currentFn] currentFn[0] = 0;

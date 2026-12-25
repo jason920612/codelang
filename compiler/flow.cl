@@ -124,7 +124,7 @@ unverified proc checkFlowNames(i) uses [variable,globalName,len,builtinNames,buf
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,requireEdge,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -159,7 +159,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statem
             [bind,rhs,i,f,deps,branch,k] if (bind(rhs[i],f,-1-deps[i])!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
-        [exact,deps,i,at] exact(deps[i],at);
+        [requireEdge,deps,i,at] requireEdge(deps[i],0,at,0,0);
         [k] if (k=="var") {
             [wide,spec,f] var big = wide[spec[f]];
             [typed,i] if (!typed[i]) {
@@ -187,9 +187,9 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statem
         [k] if (k=="while") {
             [scopeAt,i,n] scopeAt[i] = n;
             [bind,invExpr,i,f,invDeps] if (!bind(invExpr[i],f,-1-invDeps[i])) { [issue,at] issue(at,"type","invariant"); }
-            [exact,invDeps,i,at] exact(invDeps[i],at);
+            [requireEdge,invDeps,i,at] requireEdge(invDeps[i],0,at,0,0);
             [bind,rankExpr,i,f,rankDeps] if (bind(rankExpr[i],f,-1-rankDeps[i])) { [issue,at] issue(at,"type","decreases"); }
-            [exact,rankDeps,i,at] exact(rankDeps[i],at);
+            [requireEdge,rankDeps,i,at] requireEdge(rankDeps[i],0,at,0,0);
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");

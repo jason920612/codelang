@@ -1214,6 +1214,15 @@ reject("${broken}" "(proof-required|postcondition) ScanEdge")
 string(REPLACE "declared != requested ? position + 1 : -position"
                "declared != requested ? position : -position" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "binding[0] = declared == requested && prior == 0 ? reference : prior;"
+               "binding[0] = requested == 0 ? 1 : declared == requested && prior == 0 ? reference : prior;" broken "${original}")
+reject("${broken}" "update-value binding")
+string(REPLACE "[declared,requested] if (declared != requested) { [] return 0; }"
+               "[declared,requested] if (declared != requested) { [requested] return requested == 0 ? 1 : 0; }" broken "${original}")
+reject("${broken}" "proof-required RecordDependency")
+string(REPLACE "[binding,reference] return binding[0] == reference ? 1 : 0;"
+               "[binding,reference] return binding[0] == reference || reference == 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required RecordDependency")
 # Keep both positions independent and the list's exclusive upper bound intact.
 string(REPLACE "owner == 0 ? ownerPos * 65536 + position"
                "owner == 1 ? ownerPos * 65536 + position" broken "${original}")

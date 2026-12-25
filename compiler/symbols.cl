@@ -136,11 +136,15 @@ proc linkDefinition implements LinkDefinition {
 
 // Each edge stores its resolved intent, or a nonzero mark on an ordinary
 // dependency list. A second occurrence must resolve to the same target.
+// A zero request closes the list. It must leave the marker unchanged
+// and succeeds only at an empty row with a clean marker.
 intent RecordDependency(binding[1]: 0..1024, declared: 0..65535,
-                        requested: 1..65535, reference: 1..1024) -> 0..1 {
+                        requested: 0..65535, reference: 0..1024) -> 0..1 {
     uses [];
-    updates binding[0] = declared == requested && binding[0] == 0 ? reference : binding[0];
-    ensures result == (declared == requested && (binding[0] == 0 || binding[0] == reference) ? 1 : 0);
+    requires requested == 0 && reference == 0 || requested > 0 && reference > 0;
+    updates binding[0] = requested > 0 && declared == requested && binding[0] == 0 ? reference : binding[0];
+    ensures result == (requested == 0 ? (declared == 0 && binding[0] == 0 ? 1 : 0) :
+        declared == requested && (binding[0] == 0 || binding[0] == reference) ? 1 : 0);
 }
 proc recordDependency implements RecordDependency {
     [binding] var prior: 0..1024 = binding[0];

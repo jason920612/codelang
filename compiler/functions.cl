@@ -336,12 +336,12 @@ unverified proc bind(e,f,ctx) uses [max,strings,orderedUse,wide,spec,bindName,op
 }
 // Bind once, then follow the recorded slots in declared dependency order.
 // A shared predecessor has already published its wave and order position.
-unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arity,wave,issue,nodeLine,nodeName,bind,nodeExpr,exact,nodeDeps,order,dataParent,nextWave,finishNode,error] {
+unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arity,wave,issue,nodeLine,nodeName,bind,nodeExpr,requireEdge,nodeDeps,order,dataParent,nextWave,finishNode,error] {
     [beginNode,wave,i] var stateId = beginNode(wave[i,1]);
     [stateId] if (stateId>0) { [placed] return placed; }
     [stateId] if (stateId<0) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"cycle",nodeName[i]); }
     [bind,nodeExpr,i,f] if (bind(nodeExpr[i],f,i)) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"type",nodeName[i]); }
-    [exact,nodeDeps,i,nodeLine] exact(nodeDeps[i],nodeLine[i]);
+    [requireEdge,nodeDeps,i,nodeLine] requireEdge(nodeDeps[i],0,nodeLine[i],0,0);
     [nodeDeps,i] var d = nodeDeps[i];
     [] var level = 1;
     [edge,d] while (edge[d]) {
@@ -381,7 +381,7 @@ unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentI
     }
     [] return 0;
 }
-unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
+unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,requireEdge,uses,sortFn] {
     [link] link();
     // Later statements already know the first live sibling in their block.
     [stTop] var point = stTop[0];
@@ -421,7 +421,7 @@ unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,mark
             [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
             [i] i = i+1;
         }
-        [exact,uses,s,intentLine] exact(uses[s],intentLine[s]);
+        [requireEdge,uses,s,intentLine] requireEdge(uses[s],0,intentLine[s],0,1);
         [checkUnits,f,s] checkUnits(f,s);
         [ownedText,f] if (ownedText[f]) { [ownedText] ownedText[0] = 1; }
         [f] f = f+1;
