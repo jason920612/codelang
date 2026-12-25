@@ -789,7 +789,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_contract_import, "incorrect structural comparison"),
         ("readDeclaration", "intentLine[id, 1]", "intentLine[0 * id, 1]",
          check_declarations, "incorrect symbol registration"),
-        ("readBuffer", "bufLine[b, 1]", "bufLine[0 * b, 1]",
+        ("graphProcs", "bufLine[b, 1]", "bufLine[0 * b, 1]",
          check_declarations, "incorrect symbol registration"),
         ("graphFn", "var s = readDeclaration(1);", "var s = readDeclaration(0);",
          check_declarations, "incorrect declaration namespace"),

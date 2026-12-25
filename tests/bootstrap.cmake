@@ -116,11 +116,21 @@ native(probe)
 assert_run(0 "^full-literal" "${work}/probe.exe" full-literal)
 assert_run(0 "SELFTEST" "${work}/probe.exe" check "${source}")
 
+# Both input forms should locate the invalid name, even when the next
+# delimiter is on a different line.
+file(WRITE "${work}/change.cl" "unverified proc num\n() uses [] { [] return 0; }\n")
+assert_run(1 ":1: reserved num" "${CLC}" check "${work}/change.cl")
+file(WRITE "${work}/change.cl" [=[
+{"version":2,"functions":[],"buffers":[],"procedures":[
+{"unverified":true,"proc":"num","args":[],"uses":[],"body":[[[],"return",0]]}]}
+]=])
+assert_run(1 ":2: reserved num" "${CLC}" check "${work}/change.cl")
+
 # A stored destination, an earlier argument, then two operands. The lazy
 # branch reuses its caller's storage. Effects in the skipped branch must not run.
 file(WRITE "${work}/change.cl" [=[
-buffer data[3];
 unverified proc zero() uses [] { [] return 0; }
+buffer data[3];
 unverified proc step(x) uses [data] {
     [data,x] data[0] = data[0]*10+x;
     [x] return x;
@@ -135,7 +145,11 @@ unverified proc main() uses [data,step,pair,zero,num] {
     [] return 0;
 }
 ]=])
+translate(graph.json graph "${work}/change.cl")
+translate(recovered.cl source "${work}/graph.json")
+translate(restored.c emit-c "${work}/recovered.cl" main)
 translate(scratch.c emit-c "${work}/change.cl" main)
+equal("${work}/scratch.c" "${work}/restored.c")
 file(READ "${work}/scratch.c" generated)
 foreach(wanted "z_zero(void){cl_enter();" "z_main(void){V t[4];")
   string(FIND "${generated}" "${wanted}" index)

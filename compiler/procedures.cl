@@ -19,19 +19,6 @@ buffer varLine[16384];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
-unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,wire,size,integer,currentToken] {
-    [nb,nextIndex] var b = nextIndex(nb[0],513);
-    [b] if (!b) { [error] error("limit"); }
-    [row,currentToken] var at = row(currentToken);
-    [readWord] var name = readWord(-2);
-    [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
-    [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
-    [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
-    [need,wire] need(wire[0] ? "," : "[");
-    [size,b,integer] size[b] = integer(0);
-    [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
-    [need] return need("]");
-}
 unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,readWord,stTop,after,stLine,row,deps,edges,peek,action,rhs,graphExpr,yes,procBlock,no,variable,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
@@ -89,36 +76,32 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     }
     [start] return start;
 }
-unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,readWord,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
-    [peek,currentToken] while (peek(currentToken,"$string")) {
-        [readWord] if (readWord("buffer")) {
-            [readBuffer] readBuffer();
-            [need] need(";");
-        } else {
-            [need] need("unverified");
-            [need] need("proc");
-            [readDeclaration] var f = readDeclaration(0);
-            [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
-            [need] need("(");
-            [readWord] if (!readWord(")")) {
-                [] var more = 1;
-                [more] while (more) {
-                    [arity,f] if (arity[f]>=8) { [error] error("arity"); }
-                    [row,currentToken] var at = row(currentToken);
-                    [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                    [readWord] var key = readWord(-2);
-                    [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
-                    [arity,f,added] arity[f] = added;
-                    [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
-                    [readWord] more = readWord(",");
-                }
-                [need] need(")");
-            }
-            [need] need("uses");
-            [uses,f,edges] uses[f] = edges();
-            [body,f,procBlock] body[f] = procBlock(0,0);
+// The outer reader has consumed the two keywords or their graph fields.
+// Both formats now register argument names, slots and locations together.
+unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,error,row,readDeclaration,arity,argLine,addLocal,uses,edges,body,graphBlock,procBlock,currentToken] {
+    [readDeclaration] var f = readDeclaration(0);
+    [json] if (json) { [field] field("args",","); }
+    [need,json] need(json ? "[" : "(");
+    [json] var close = json ? "]" : ")";
+    [readWord,close] if (!readWord(close)) {
+        [] var argsLeft = 1;
+        [argsLeft] while (argsLeft) {
+            [arity,f] if (arity[f]>=8) { [error] error("arity"); }
+            [row,currentToken] var at = row(currentToken);
+            [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
+            [readWord] var key = readWord(-2);
+            [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
+            [arity,f,added] arity[f] = added;
+            [added] if (!added) { [issue,at,key] issue(at,"duplicate",key); }
+            [readWord] argsLeft = readWord(",");
         }
+        [need,close] need(close);
     }
+    [json] if (json) { [field] field("uses",","); } else { [need] need("uses"); }
+    [uses,f,edges] uses[f] = edges();
+    [json] if (json) {
+        [field] field("body",","); [body,f,graphBlock] body[f] = graphBlock(0,0);
+    } else { [body,f,procBlock] body[f] = procBlock(0,0); }
     [] return 0;
 }
 // A stateful call occupies the root of one statement. Its 8 arguments
@@ -328,13 +311,15 @@ unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,mu
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,has,uses,bodyStop,stTop,variable,varLine] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,has,uses,bodyStop,stTop,variable,varLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [currentFn,f] currentFn[0] = f;
-        [f,pureCount] var contracted = f<=pureCount[0];
-        [bufIndex,fnName,f,contracted,builtin,len,builtinNames] if (bufIndex[fnName[f]] || contracted && builtin(fnName[f],len(fnName[f]),builtinNames)>=0) {
-            [issue,fnLine,f,contracted,fnName] issue(fnLine[f],contracted ? "reserved" : "duplicate",fnName[f]);
+        [spec,f] var contracted = spec[f]!=0;
+        // Resolve all procedure names here, after reading every declaration.
+        // Raw procedures have no intent and no result node to exclude.
+        [bufIndex,fnName,f,builtin,len,builtinNames] if (bufIndex[fnName[f]] || builtin(fnName[f],len(fnName[f]),builtinNames)>=0) {
+            [issue,fnLine,f,contracted,fnName,bufIndex] issue(fnLine[f],contracted || !bufIndex[fnName[f]] ? "reserved" : "duplicate",fnName[f]);
         }
         // Late buffer and procedure names are now available. Check the
         // contracted body's declarations before its parameters and lets.
@@ -353,7 +338,7 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
         }
         [] var j = 0;
         // Only a nonempty node list has a final result to exclude.
-        [j,arity,f,nodeCount] while (j<arity[f]+(nodeCount[f] ? nodeCount[f]-1 : 0)) {
+        [j,arity,f,nodeCount,contracted] while (j<arity[f]+nodeCount[f]-contracted) {
             [local,f,j] var key = local[f*64+j];
             [globalName,key,builtin,len,builtinNames,bufIndex,fnIndex] if (globalName(bufIndex[key],fnIndex[key],builtin(key,len(key),builtinNames))) {
                 [issue,j,arity,f,argLine,contracted,spec,nodeIdLine,key] issue(j<arity[f] ? argLine[(contracted ? spec[f] : f)*8+j] : nodeIdLine[f*32+j-arity[f]],"reserved",key);

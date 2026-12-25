@@ -107,9 +107,7 @@ CACHE_STUBS = {"z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"}
 
 
 DISPATCH_FUNCTIONS = ("installNames", "builtin", "mathOp", "globalName")
-BUILTIN_KEYS = {"readBuffer": "name", "readProcs": ["at", "fnName", "f"],
-                "checkProcExpr": "name",
-                "checkProcs": ["at", "fnName", "f"], "graphProcs": ["at", "fnName", "f"]}
+BUILTIN_KEYS = {"graphProcs": "name", "checkProcExpr": "name", "checkProcs": ["at", "fnName", "f"]}
 DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS, "checkBlock")
 
 
@@ -304,16 +302,16 @@ def debit(cost, variable="charged", reason="proof-budget"):
 # A quoted word (-1) or identifier (-2) must stay at its exact grammar site.
 WORD_INPUTS = {
     "edges": [(1, -2)], "primary": [(3, -2)], "readDeclaration": [(0, -2)],
-    "readBuffer": [(0, -2)], "procBlock": [(4, -2)], "readProcs": [(2, -2)],
+    "procBlock": [(4, -2)], "readProcs": [(1, -2)],
     "field": [(0, -1)], "graphExpr": [(0, -2), (2, -1), (3, -1), (4, -2)],
     "readParams": [(2, -2)], "readFn": [(2, -2), (4, -2), (6, -2)],
     "graphFn": [(0, -1), (3, -1), (4, -2), (7, -2)], "readRange": [(2, -2)],
     "readClause": [(0, -2)], "dimension": [(1, -1), (3, -2)],
-    "graphBlock": [(1, -1), (2, -2)], "graphProcs": [(3, -2)],
+    "graphBlock": [(1, -1), (2, -2)], "graphProcs": [(2, -2)],
     "manifest": [(0, -1), (5, -1)],
 }
 INTEGER_INPUTS = {
-    "primary": [1, 0], "readBuffer": [0], "graphExpr": [2], "bounds": [2, 2],
+    "primary": [1, 0], "graphProcs": [0], "graphExpr": [2], "bounds": [2, 2],
     "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "loadProgram": [3],
 }
 # Each listed pair is a value and the requested spelling mode. Include
@@ -1738,8 +1736,8 @@ TOKEN_READERS = {
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
-    "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0), "readBuffer": (1, 0),
-    "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
+    "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0),
+    "procBlock": (2, 2), "readProcs": (1, 0), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
     "readUpdate": (5, 1), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
@@ -3434,9 +3432,9 @@ def check_registration(functions):
 def check_declarations(procedures):
     """Bind each reservation to the right namespace, name token and source row."""
     from prove_runtime import require
-    declarations = {p["proc"]: p for p in procedures if p["proc"] in ("readDeclaration", "readBuffer")}
+    declarations = {p["proc"]: p for p in procedures if p["proc"] in ("readDeclaration", "graphProcs")}
     require(len(declarations) == 2 and declarations["readDeclaration"]["args"] == ["isIntent"]
-            and not declarations["readBuffer"]["args"], "missing declaration reader")
+            and declarations["graphProcs"]["args"] == ["json"], "missing declaration reader")
 
     def reservation(row, used, capacity):
         return [["var", row, call("nextIndex", used, capacity)],
@@ -3456,12 +3454,17 @@ def check_declarations(procedures):
          [["set", "inserted", register("fn", "nf", "id")]]],
         reject, ["return", "inserted"]], "readDeclaration: incorrect symbol registration")
     reserved = call("builtin", "name", call("len", "name"), "builtinNames")
-    require(operations(declarations["readBuffer"]["body"])[:7] == reservation("b", at("nb"), 513) + [
+    # Only the buffer arm can publish to the global buffer tables.
+    listing = operations(declarations["graphProcs"]["body"])
+    branch = ["||", "json", call("readWord", ["text", "buffer"])]
+    require(len(listing) == 5 and listing[2][0] == "while" and len(listing[2][2]) == 1
+            and listing[2][2][0][:2] == ["if", branch], "graphProcs: incorrect declaration selection")
+    arm = listing[2][2][0][2]
+    require(arm[1:8] == reservation("b", at("nb"), 513) + [
         ["if", [">=", reserved, 0], duplicate, []],
-        ["var", "inserted", register("buf", "nb", "b")], reject], "readBuffer: incorrect symbol registration")
+        ["var", "inserted", register("buf", "nb", "b")], reject], "graphProcs: incorrect symbol registration")
 
-    clients = {"readIntent": ["s"], "readFn": ["f"], "graphFn": ["f", "s"],
-               "graphProcs": ["f"], "readProcs": ["f"]}
+    clients = {"readIntent": ["s"], "readFn": ["f"], "graphFn": ["f", "s"], "readProcs": ["f"]}
     for proc in procedures:
         name = proc["proc"]
         if "readDeclaration" in proc["uses"] or name in clients:
@@ -4058,8 +4061,8 @@ def check_token_requests(procedures):
             continue
         name = proc["proc"]
         explicit = []
-        # These two delimiter variables select between nonempty literals.
-        delimiter = {"readParams": "end", "readOperands": "close"}.get(name)
+        # Each delimiter variable selects between two nonempty literals.
+        delimiter = {"readParams": "end", "readOperands": "close", "readProcs": "close"}.get(name)
         for statement in graph_statements(proc["body"]):
             step = statement[1:3] if statement[1] in ("if", "while") else statement[1:]
             if delimiter and step[0] in ("var", "set") and step[1] == delimiter:
@@ -4195,7 +4198,8 @@ def check_token_storage(procedures, buffers):
                     field("uses", ","), field("inputs", ","), field("output", ","), field("requires"),
                     field(post), field("id", "{"), field("unit"), field("depends"), field("expr", ","), field("split")],
         "graphProcs": [field("buffers"), field("procedures", ","), field("unverified", "{"),
-                       *(field(key, ",") for key in ("proc", "args", "uses", "body"))],
+                       field("proc", ",")],
+        "readProcs": [field(key, ",") for key in ("args", "uses", "body")],
     })
     require(bodies["field"] == [
         ["if", "lead", [["do", call("need", "lead")]], []],
@@ -4205,22 +4209,32 @@ def check_token_storage(procedures, buffers):
     # A member can overwrite the manifest tokens. Reload the first word
     # after scanning, and reload the saved word before parsing each tail.
     load = bodies["loadProgram"]
-    require(load[2:4] == [["do", call("lex", "input", 0, 0)], ["do", select(0)]]
-            and load[5][:2] == ["if", call("readWord", ["text", "project"])], "missing first token")
-    members = load[5][2]
-    require(members[0] == ["do", call("manifest", "root")] and members[1:4] == [["var", "next", 0], ["var", "total", 0], ["var", "i", 1]]
-            and members[4][:2] == ["while", ["<=", "i", at("fileCount")]], "incorrect member loop")
-    scan = members[4][2]
-    require(scan[3:6] == [["var", "end", call("lex", "src", "next", "i")],
-                          ["do", select("next")], ["set", "next", ["+", "end", 1]]]
-            and scan[7:9] == [["do", call("readPure")], ["set", at("tails", "i"), at("cursor")]]
-            and scan[-1] == ["set", "i", ["+", "i", 1]]
-            and load[5][3][-1] == ["set", at("tails"), at("cursor")], "incorrect member cursor")
-    require(load[10][2][0][3] == [
-        ["var", "j", ["!=", at("fileCount"), 0]],
-        ["while", ["<=", "j", at("fileCount")], [
-            ["do", select(at("tails", "j"))], ["do", call("readProcs")],
-            ["set", "j", ["+", "j", 1]]]]], "incorrect tail restoration")
+    first = ["!=", at("fileCount"), 0]
+    present = call("peek", "currentToken", ["text", "$string"])
+    require(load[1:4] == [["do", call("lex", call("read", "root"), 0, 0)], ["do", select(0)], ["var", "seq", 0]]
+            and load[4][:3] == ["if", call("readWord", ["text", "project"]), [["do", call("manifest", "root")]]],
+            "missing first token")
+    require(load[5:8] == [["var", "next", 0], ["var", "total", 0], ["var", "i", first]]
+            and load[8][:2] == ["while", ["<=", "i", at("fileCount")]], "incorrect member loop")
+    scan = load[8][2]
+    require(scan[0][:2] == ["if", "i"] and not scan[0][3] and scan[0][2][3:6] == [
+        ["var", "end", call("lex", "src", "next", "i")], ["do", select("next")], ["set", "next", ["+", "end", 1]]]
+        and scan[1:] == [["do", call("readPure")], ["set", at("tails", "i"), at("cursor")],
+                          ["set", "seq", ["||", ["||", "seq", ["==", at("wire"), 2]], present]],
+                          ["set", "i", ["+", "i", 1]]], "incorrect member cursor")
+    def reject_if(condition, reason):
+        return ["if", condition, [["do", call("error", ["text", reason])]], []]
+
+    require(load[10:] == [
+        ["set", at("pureCount"), at("nf")], ["do", call("resolve")], ["do", call("verify")],
+        ["if", "seq", [
+            ["var", "j", first],
+            ["while", ["<=", "j", at("fileCount")], [
+                ["do", select(at("tails", "j"))], ["do", call("graphProcs", at("wire"))],
+                ["set", "j", ["+", "j", 1]]]],
+            ["if", at("wire"), [["do", call("need", ["text", "}"])], reject_if(present, "trailing-data")], []],
+            reject_if(["==", at("nf"), at("pureCount")], "missing-procedure"), ["do", call("checkProcs")]], []],
+        ["return", "seq"]], "incorrect tail restoration")
 
     # Both readers must stop before indexing with a rejected allocation.
     # Check the row origin as well as the extent. A shifted window may fit
@@ -4233,6 +4247,39 @@ def check_token_storage(procedures, buffers):
 
     def need(keyword):
         return ["do", call("need", ["text", keyword])]
+
+    # Graph fields require quoted keys and punctuation, source requires
+    # both explicit keywords. Neither path can enter the wrong body reader.
+    raw_reader = bodies["readProcs"]
+    require(raw_reader[:4] == [
+        ["var", "f", call("readDeclaration", 0)], ["if", "json", [field("args", ",")], []],
+        ["do", call("need", ["?:", "json", ["text", "["], ["text", "("]])],
+        ["var", "close", ["?:", "json", ["text", "]"], ["text", ")"]]]]
+        and raw_reader[5:] == [
+            ["if", "json", [field("uses", ",")], [need("uses")]],
+            ["set", at("uses", "f"), call("edges")],
+            ["if", "json", [field("body", ","), ["set", at("body", "f"), call("graphBlock", 0, 0)]],
+             [["set", at("body", "f"), call("procBlock", 0, 0)]]], ["return", 0]],
+        "readProcs: incorrect raw signature, edges or body")
+    tail = bodies["graphProcs"]
+    source_arm = [need("unverified"), need("proc"), ["do", call("readProcs", 0)]]
+    listing = tail[2][2][0]
+    size = at("size", "b")
+    require(tail[:2] == [
+        ["if", "json", [field("buffers"), need("[")], []],
+        ["var", "more", ["&&", "json", ["!", take("]")]]]]
+        and tail[2][:2] == ["while", ["?:", "json", "more", present]]
+        and listing[3] == source_arm and listing[2][0] == ["if", "json", [need("[")], []]
+        and listing[2][8:] == [
+            ["do", call("need", ["?:", "json", ["text", ","], ["text", "["]])],
+            ["set", size, call("integer", 0)],
+            reject_if(["||", ["<", size, 1], [">", size, 1048576]], "buffer-size"), need("]"),
+            ["if", "json", [["set", "more", take(",")], ["if", ["!", "more"], [need("]")], []]], [need(";")]]]
+        and tail[3:] == [
+            ["if", "json", [field("procedures", ","), need("["), ["set", "more", 1],
+                ["while", "more", [field("unverified", "{"), need("true"), field("proc", ","),
+                                    ["do", call("readProcs", 1)], need("}"), ["set", "more", take(",")]]],
+                need("]")], []], ["return", 0]], "graphProcs: incorrect raw declaration sequence")
 
     intent = bodies["readIntent"]
     require(intent[1] == ["if", take("<"), [
@@ -4294,8 +4341,8 @@ def check_token_storage(procedures, buffers):
         "bounds": [call("typeToken", "currentToken", "json", ["text", "string"])],
         "readRange": [call("typeToken", "currentToken", "json", t) for t in (0, ["text", "string"])],
         "procBlock": [at("tokens", ahead), *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
-        "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
-                        select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
+        "loadProgram": [call("lex", call("read", "root"), 0, 0), select(0), call("lex", "src", "next", "i"),
+                        select("next"), at("tails", "i"), at("cursor"),
                         select(at("tails", "j"))],
     }
     for proc in procedures:
@@ -9009,10 +9056,16 @@ def check_scope_index(bodies):
     def miss(dest, key, line="at"):
         return guard(["<", dest, 0], issue(line, "unknown-value", key))
 
-    for owner in ("readProcs", "graphProcs"):
-        require(sequence(owner, ["var", "key", call("readWord", -2)], ["var", "added", declare("key", arity)],
-                         ["set", arity, "added"], guard(["!", arity], issue("at", "duplicate", "key"))),
-                owner + ": wrong parameter slot")
+    # No argument row may be touched until the arity guard has passed.
+    reader = bodies["readProcs"]
+    require(reader[4] == ["if", ["!", call("readWord", "close")], [
+        ["var", "argsLeft", 1], ["while", "argsLeft", [
+            guard([">=", arity, 8], ["do", call("error", ["text", "arity"])]), ["var", "at", call("row", "currentToken")],
+            ["set", at("argLine", ["+", ["*", "f", 8], arity]), "at"],
+            ["var", "key", call("readWord", -2)], ["var", "added", declare("key", arity)],
+            ["set", arity, "added"], guard(["!", "added"], issue("at", "duplicate", "key")),
+            ["set", "argsLeft", call("readWord", ["text", ","])]]], ["do", call("need", "close")]], []],
+        "readProcs: wrong parameter slot")
     key = at("variable", "i")
     require(sequence("checkBlock", guard([">=", "n", 64], issue(at("varLine", "i"), "limit", key)),
                      ["set", "n", declare(key)], guard(["!", "n"], issue(at("varLine", "i"), "duplicate", key))),
@@ -9056,19 +9109,19 @@ def check_scope_index(bodies):
         ["set", "i", at("after", "i")]], "checkBlock: incorrect branch traversal")
     name, line = at("fnName", "f"), at("fnLine", "f")
     builtin = builtin_lookup(name)
-    conflict = ["||", at("bufIndex", name), ["&&", "contracted", [">=", builtin, 0]]]
-    problem = ["?:", "contracted", ["text", "reserved"], ["text", "duplicate"]]
+    conflict = ["||", at("bufIndex", name), [">=", builtin, 0]]
+    problem = ["?:", ["||", "contracted", ["!", at("bufIndex", name)]], ["text", "reserved"], ["text", "duplicate"]]
     owner = ["?:", "contracted", at("spec", "f"), "f"]
     source = ["?:", ["<", "j", arity], at("argLine", ["+", ["*", owner, 8], "j"]),
               at("nodeIdLine", ["-", ["+", ["*", "f", 32], "j"], arity])]
-    size = ["+", arity, ["?:", count, ["-", count, 1], 0]]
+    size = ["-", ["+", arity, count], "contracted"]
     raw = ["!", "contracted"]
     key = ["var", "key", at("local", ["+", ["*", "f", 64], "j"])]
     install = ["do", call("indexLocal", cell("nameSlots", ["/", "key", 2]), "key", "j")]
     body = at("body", "f")
     require(bodies["checkProcs"] == [
         ["var", "f", 1], ["while", ["<=", "f", at("nf")], [
-            ["set", at("currentFn"), "f"], ["var", "contracted", ["<=", "f", at("pureCount")]],
+            ["set", at("currentFn"), "f"], ["var", "contracted", ["!=", at("spec", "f"), 0]],
             guard(conflict, ["do", call("issue", line, problem, name)]),
             ["var", "i", body], ["if", ["&&", "contracted", "i"], declaration_scan(reserve, optional=False), []],
             ["var", "j", 0], ["while", ["<", "j", size], [

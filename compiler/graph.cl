@@ -45,45 +45,45 @@ unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRang
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,readWord,builtin,len,builtinNames,error,row,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
-    [field] field("buffers",0); [need] need("[");
-    [readWord] if (!readWord("]")) {
-        [] var more = 1;
+// Source permits buffers between procedures. A version 2 graph puts
+// buffers first, then requires at least one explicit unverified procedure.
+// Each path enters readProcs just before the procedure name.
+unverified proc graphProcs(json) uses [nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,size,integer,currentToken,readProcs,peek,field] {
+    [json] if (json) { [field] field("buffers",0); [need] need("["); }
+    [json,readWord] var more = json && !readWord("]");
+    [more,json,peek,currentToken] while (json ? more : peek(currentToken,"$string")) {
+        [json,readWord] if (json || readWord("buffer")) {
+            [json] if (json) { [need] need("["); }
+            [nb,nextIndex] var b = nextIndex(nb[0],513);
+            [b] if (!b) { [error] error("limit"); }
+            [row,currentToken] var at = row(currentToken);
+            [readWord] var name = readWord(-2);
+            [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
+            [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
+            [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
+            [need,json] need(json ? "," : "[");
+            [size,b,integer] size[b] = integer(0);
+            [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
+            [need] need("]");
+            [json] if (json) {
+                [readWord] more = readWord(",");
+                [more] if (!more) { [need] need("]"); }
+            } else { [need] need(";"); }
+        } else {
+            [need] need("unverified"); [need] need("proc"); [readProcs] readProcs(0);
+        }
+    }
+    [json] if (json) {
+        [field] field("procedures",","); [need] need("[");
+        [] more = 1;
         [more] while (more) {
-            [need] need("[");
-            [readBuffer] readBuffer();
+            [field] field("unverified","{"); [need] need("true"); [field] field("proc",",");
+            [readProcs] readProcs(1);
+            [need] need("}");
             [readWord] more = readWord(",");
         }
         [need] need("]");
     }
-    [field] field("procedures",","); [need] need("[");
-    [] var again = 1;
-    [again] while (again) {
-        [field] field("unverified","{"); [need] need("true"); [field] field("proc",",");
-        [readDeclaration] var f = readDeclaration(0);
-        [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
-        [field] field("args",","); [need] need("[");
-        [readWord] if (!readWord("]")) {
-            [] var argsLeft = 1;
-            [argsLeft] while (argsLeft) {
-                [arity,f] if (arity[f]>=8) { [error] error("arity"); }
-                [row,currentToken] var at = row(currentToken);
-                [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                [readWord] var key = readWord(-2);
-                [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
-                [arity,f,added] arity[f] = added;
-                [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
-                [readWord] argsLeft = readWord(",");
-            }
-            [need] need("]");
-        }
-        [field] field("uses",","); [uses,f,edges] uses[f] = edges();
-        [field] field("body",","); [body,f,graphBlock] body[f] = graphBlock(0,0);
-        [need] need("}");
-        [readWord] again = readWord(",");
-    }
-    [need] need("]"); [need] need("}");
-    [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
     [] return 0;
 }
 unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,statementHead,proofHead,invExpr,invDeps,rankExpr,rankDeps,put,part,indent,showEdges,deps,action,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {

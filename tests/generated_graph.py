@@ -1919,7 +1919,7 @@ def check_symbol_writes(procedures, specs, buffers):
     tables = {"fn": ("fnIndex", "fnName", "nf", "fnLine"),
               "intent": ("intentIndex", "intentName", "ns", "intentLine"),
               "buf": ("bufIndex", "bufName", "nb", "bufLine")}
-    registrations = {"fn": "readDeclaration", "intent": "readDeclaration", "buf": "readBuffer"}
+    registrations = {"fn": "readDeclaration", "intent": "readDeclaration", "buf": "graphProcs"}
     symbol_rows = {name for group in tables.values() for name in group}
     writers = {"link": ("impl", "spec"), "has": ("seen",)}
     protected = {name for group in writers.values() for name in group}
@@ -3152,6 +3152,13 @@ def check(source, graph, effects):
             ("loadProgram", ["at", "tokens", "next"], ["at", "tokens", "end"]),
             ("loadProgram", ["at", "tokens", ["at", "tails", "j"]], ["at", "tokens", "j"]),
             ("loadProgram", ["+", "end", 1], "end"),
+            ("loadProgram", ["call", "graphProcs", ["at", "wire", 0]], ["call", "graphProcs", 0]),
+            ("graphProcs", ["call", "readProcs", 0], ["call", "readProcs", 1]),
+            ("graphProcs", ["call", "readProcs", 1], ["call", "readProcs", 0]),
+            ("graphProcs", [">", ["at", "size", "b"], 1048576], 0),
+            ("graphProcs", ["call", "need", ["text", "unverified"]], ["call", "need", ["text", "fn"]]),
+            ("readProcs", ["call", "graphBlock", 0, 0], ["call", "graphBlock", 0, 1]),
+            ("readProcs", ["call", "procBlock", 0, 0], ["call", "procBlock", 0, 1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_token_storage(changed, buffers), name + ": incorrect packed token access")
@@ -3245,7 +3252,7 @@ def check(source, graph, effects):
             ("bindName", ["at", "declSlot", ["at", "slot", "e"]], ["at", "declSlot", 0]),
             ("bindName", ["at", "accessState", ["at", "slot", "e"]], 0),
             ("readProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
-            ("graphProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
+            ("readProcs", [">=", ["at", "arity", "f"], 8], [">", ["at", "arity", "f"], 8]),
             ("checkProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("checkProcs", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
             ("checkProcs", ["at", "varLine", "i"], ["at", "stLine", "i"]),
@@ -3254,7 +3261,7 @@ def check(source, graph, effects):
             ("checkProcs", ["?:", "contracted", ["at", "spec", "f"], "f"], "f"),
             ("checkProcs", ["call", "checkBlock", "f", "i", ["at", "arity", "f"]],
                            ["call", "checkBlock", "f", 0, ["at", "arity", "f"]]),
-            ("checkProcs", ["-", ["at", "nodeCount", "f"], 1], ["at", "nodeCount", "f"]),
+            ("checkProcs", ["-", ["+", ["at", "arity", "f"], ["at", "nodeCount", "f"]], "contracted"], ["at", "arity", "f"]),
             ("checkBlock", ["&&", ["call", "checkBlock", "f", ["at", "no", "i"], "n"], "left"],
                            ["&&", "left", ["call", "checkBlock", "f", ["at", "no", "i"], "n"]]),
             ("checkBlock", ["text", "reserved"], ["text", "duplicate"]),
@@ -4160,7 +4167,7 @@ def check(source, graph, effects):
         # The same dependencies and writable buffers can designate a different cell.
         for namespace, offset, replacement in (("fn", 2, "id"), ("intent", 5, 0), ("buf", 3, 0)):
             procedures = json.loads(json.dumps(graph["procedures"]))
-            reader = "readBuffer" if namespace == "buf" else "readDeclaration"
+            reader = "graphProcs" if namespace == "buf" else "readDeclaration"
             body = next(p["body"] for p in procedures if p["proc"] == reader)
             register = next(s[3] for s in graph_statements(body) if s[1] in ("var", "set")
                             and isinstance(s[3], list) and s[3][:2] == ["call", "registerSymbol"]
@@ -4172,7 +4179,7 @@ def check(source, graph, effects):
         registration["updates"][-1][2][-1] = "at"
         rejects(lambda: check_registration(changed), "duplicate may change location")
         for reader, key in (("readIntent", "s"), ("readFn", "f"), ("readProcs", "f"),
-                            ("graphFn", "f"), ("graphFn", "s"), ("graphProcs", "f")):
+                            ("graphFn", "f"), ("graphFn", "s")):
             procedures = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in procedures if p["proc"] == reader)
             assignment = next(s for s in graph_statements(body) if s[1:3] == ["var", key]
