@@ -20,7 +20,7 @@ RECORD = ROOT / "bootstrap/native.json"
 EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "3b02be1aae3bd0e7916aba94e4eee4a660968992f66557cbb52ab0e296d7ec7a"
+AUDITED_GRAPH = "b300c0027f3844452b66d97b296fac2e9b1babae808613c1f0757bb597deb7cf"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 

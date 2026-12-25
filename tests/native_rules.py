@@ -71,7 +71,7 @@ def check_reference():
     from prove_reference import prove as prove_reference
     ast = audit_native.syntax(cc, "src/proof.c")
     expected = {"min64", "max64", "sign64", "constant", "interval",
-                "narrow", "bound", "parallel", "scale", "refine"}
+                "narrow", "bound", "parallel", "scale", "refine", "add", "multiply"}
     checked = prove_reference(ast)
     assert set(checked) == expected
     # A reviewed exemption cannot override a failed or missing proof.
@@ -111,6 +111,23 @@ def check_reference():
     change("refine", lambda b: setattr(b[6].stmt.block_items[3].init, "op", "+"))
     change("refine", lambda b: setattr(b[6].stmt.block_items[5].cond, "op", "<="))
     change("refine", lambda b: setattr(b[6].stmt.block_items[5].iffalse.iftrue.rvalue.args.exprs[1], "op", "-"))
+    change("add", lambda b: setattr(b[0].init.exprs[0].expr.right, "op", "+"))
+    change("add", lambda b: setattr(b[0].init.exprs[1].expr, "op", "&&"))
+    change("add", lambda b: setattr(b[0].init.exprs[2].expr.right.cond, "op", "<"))
+    change("add", lambda b: setattr(b[0].init.exprs[2].expr.right.iffalse.expr.field, "name", "lo"))
+    change("add", lambda b: setattr(b[0].init.exprs[3].expr.right.iftrue.field, "name", "lo"))
+    change("add", lambda b: setattr(b[2].cond, "op", "<="))
+    change("add", lambda b: setattr(b[2].stmt.rvalue.right.left, "name", "i"))
+    change("add", lambda b: setattr(b[3].expr.name, "name", "interval"))
+    change("multiply", lambda b: setattr(b[0].cond, "op", "!="))
+    change("multiply", lambda b: setattr(b[1].cond, "op", "||"))
+    change("multiply", lambda b: setattr(b[1].iftrue.block_items[1].init.left.field, "name", "hi"))
+    change("multiply", lambda b: setattr(b[1].iftrue.block_items[3].rvalue.name, "name", "max64"))
+    change("multiply", lambda b: setattr(b[1].iftrue.block_items[4].stmt.rvalue.args.exprs[1], "name", "i"))
+    change("multiply", lambda b: setattr(b[1].iftrue.block_items[5].rvalue.name, "name", "max64"))
+    change("multiply", lambda b: setattr(b[3].init.right.field, "name", "lo"))
+    change("multiply", lambda b: setattr(b[6].expr.args.exprs[0].args.exprs[1].name, "name", "max64"))
+    change("multiply", lambda b: setattr(b[6].expr.args.exprs[1].args.exprs[0].args.exprs[0], "name", "z"))
 
     # Equivalent ties and the opposite ordering of the two cuts are fine.
     for name, op in (("min64", "<="), ("max64", ">=")):
@@ -120,6 +137,11 @@ def check_reference():
         if name == "scale":
             guard = guard.right
         guard.left, guard.right = guard.right, guard.left
+    # k cannot be zero. Corner coverage is independent of reduction order.
+    for field in declaration(ast, "add").body.block_items[0].init.exprs[2:]:
+        field.expr.right.cond.op = ">="
+    for op in declaration(ast, "multiply").body.block_items[6].expr.args.exprs:
+        op.args.exprs.reverse()
     assert prove_reference(ast) == checked
 
 

@@ -10,7 +10,7 @@ from itertools import product
 
 from pycparser import c_ast as c
 from prove_capture_cache import rules, shape
-from prove_runtime import ID as X, LEN as Y, MIN, MAX, ONE, entails, require, split, decimal
+from prove_runtime import ID as X, LEN as Y, MIN, MAX, ONE, call_args, entails, require, split, decimal
 
 ARGS, FACTS, LIMIT = 8, 32, 1 << 54
 ZERO = ONE.times(0)
@@ -20,6 +20,11 @@ PREMISES = [
     "at common coordinates in [0,1], fact values are integral with recorded signs in {-1,0,1}",
     "preservation applies to integral values in the input interval at those coordinates", FAIL,
 ]
+OPERANDS = [
+    "both inputs are initialized, with i32 endpoints enclosing their integral values",
+    "nonopaque inputs are exact affine forms at the same coordinates",
+    *PREMISES,
+]
 ASSUMPTIONS = {
     "min64": [], "max64": [], "sign64": [], "constant": [], "interval": [],
     "narrow": ["a points to one writable initialized Value"],
@@ -27,6 +32,8 @@ ASSUMPTIONS = {
     "scale": ["b is an i32", FAIL],
     "parallel": ["a and b point to readable Values, abs(b.delta[i]) <= 2^54, k in {-1,1}"],
     "refine": PREMISES,
+    "add": ["k in {-1,1}, both bases and all nonopaque coefficients have magnitude <= 2^54", *OPERANDS],
+    "multiply": OPERANDS,
 }
 
 
@@ -203,6 +210,70 @@ def projections(body):
     block(stmts[7:], "return a;", "refine result")
 
 
+def sums(body):
+    from copy import deepcopy
+    stmts = body("add", "Value", "Value a, Value b, int k, int line")
+    require(len(stmts) == 4 and isinstance(stmts[0], c.Decl)
+            and isinstance(stmts[0].init, c.InitList) and len(stmts[0].init.exprs) == 4, "add initializer")
+    # Both bases are used even on an opaque path. For nonopaque inputs
+    # the same linear combination is applied to each of the eight slopes.
+    for magnitude in (LIMIT, 1 << 31):
+        require(MIN <= -2*magnitude and 2*magnitude <= MAX, "add intermediate range")
+    for k in (-1, 1):
+        decl = deepcopy(stmts[0])
+        for field in decl.init.exprs[2:]:
+            require(isinstance(field, c.NamedInitializer) and isinstance(field.expr, c.BinaryOp)
+                    and isinstance(field.expr.right, c.TernaryOp), "add interval endpoint")
+            choice = field.expr.right
+            for positive, path in compare(choice.cond, (), {"k": ONE.times(k)}):
+                if positive != (k > 0):
+                    entails(path, (ONE,), "add endpoint direction")
+            field.expr.right = choice.iftrue if k > 0 else choice.iffalse
+        # Negation reverses endpoints. Checking the selected expressions
+        # separately also covers INT32_MIN, negated in int64_t.
+        low, high = ("b.lo", "b.hi") if k > 0 else ("-b.hi", "-b.lo")
+        block([decl], "Value c={.base=a.base+k*b.base, .opaque=a.opaque||b.opaque,"
+              f".lo=a.lo+{low}, .hi=a.hi+{high}}};", "add signed bounds")
+    block(stmts[1:2], "if(c.opaque) return interval(c.lo,c.hi);", "add interval fallback")
+    block([loop(stmts[2], "i", "MAX_ARGS")], "c.delta[i]=a.delta[i]+k*b.delta[i];", "add coefficients")
+    block(stmts[3:], "return refine(c,line);", "add projection")
+
+
+def products(body):
+    stmts = body("multiply", "Value", "Value a, Value b, int line")
+    require(len(stmts) == 7 and isinstance(stmts[1], c.If) and stmts[1].iffalse is None and
+            isinstance(stmts[1].iftrue, c.Compound), "multiply branches")
+    # All direct products are of two i32 endpoints stored in int64_t.
+    # Coefficients instead pass through the proved, rejecting scale guard.
+    require(MIN <= -(1 << 62) and (1 << 62) <= MAX, "multiply endpoint range")
+    block(stmts[:1], "if(a.lo==a.hi) {Value tmp=a; a=b; b=tmp;}", "multiply normalization")
+    exact_guard = pattern("bool exact = b.lo == b.hi && !a.opaque;")[0].init
+    require(shape(stmts[1].cond) == shape(exact_guard), "multiply exact operand")
+    exact = stmts[1].iftrue.block_items
+    require(len(exact or []) == 8, "multiply affine path")
+    block(exact[:4], "int64_t k=b.lo, l=a.lo*k, h=a.hi*k; a.base=scale(a.base,k,line);", "multiply scaling")
+    block([loop(exact[4], "i", "MAX_ARGS")], "a.delta[i]=scale(a.delta[i],k,line);", "multiply slopes")
+    block(exact[5:], "a.lo=min64(l,h); a.hi=max64(l,h); return refine(a,line);", "multiply signed bounds")
+
+    # Holding either operand fixed makes the product affine in the other.
+    # Two endpoint reductions therefore suffice, even for correlated inputs.
+    corners = dict(zip("xyzw", product(("lo", "hi"), repeat=2)))
+    block(stmts[2:6], "int64_t " + ",".join(f"{v}=a.{i}*b.{j}" for v, (i, j) in corners.items()) + ";",
+          "multiply corners")
+    require(isinstance(stmts[6], c.Return), "multiply interval result")
+    for expr, op in zip(call_args(stmts[6].expr, "interval", 2), ("min64", "max64")):
+        # Each internal node takes the proved extremum of its children.
+        # Every corner must occur once, in any evaluation order.
+        pending, leaves = [expr], []
+        while pending:
+            node = pending.pop()
+            if isinstance(node, c.ID):
+                leaves.append(node.name)
+            else:
+                pending.extend(call_args(node, op, 2))
+        require(sorted(leaves) == sorted(corners), "multiply incomplete extremum")
+
+
 def prove(ast):
     layout(ast)
     functions = {}
@@ -231,5 +302,7 @@ def prove(ast):
           "a->lo=max64(a->lo,lo); a->hi=min64(a->hi,hi);", "intersection")
     coefficient_rules(body)
     projections(body)
+    sums(body)
+    products(body)
     require(verified.keys() == ASSUMPTIONS.keys(), "missing reference proof")
     return verified

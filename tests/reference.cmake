@@ -53,5 +53,27 @@ execute_process(COMMAND "${CLC}" check "${sample}" --strict
 if(NOT rc STREQUAL "1" OR NOT err MATCHES "intent-uniqueness-unproved")
   message(FATAL_ERROR "Main compiler did not reject the ambiguous intent: ${err}")
 endif()
+
+# Subtracting i32 endpoints for a comparison may require 33 signed bits.
+# The same mathematical difference in the user's expression must fit i32.
+function(arithmetic_case span output expr post expected)
+  file(WRITE "${sample}" "intent I(x: ${span}) -> ${output} {
+      uses []; ensures result == ${post};
+    }
+    fn example implements I { return [x] = ${expr}; }")
+  foreach(exe "${REFERENCE}" "${CLC}")
+    execute_process(COMMAND "${exe}" check "${sample}" RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET TIMEOUT 10)
+    if(NOT rc STREQUAL "${expected}" OR (rc STREQUAL "1" AND NOT err MATCHES "overflow"))
+      message(FATAL_ERROR "${exe} disagrees with ${span}, ${expr}, ${post} (${rc}) ${err}")
+    endif()
+  endforeach()
+endfunction()
+set(i32 "-2147483648..2147483647")
+arithmetic_case("${i32}" "-2147483647..2147483647" "x < 2147483647 ? x + 1 : x" "(x == 2147483647 ? x : x + 1)" 0)
+arithmetic_case("${i32}" "${i32}" "x - 2147483647" "0" 1)
+arithmetic_case("0..1" "-2147483648..0" "x * -2147483648" "x * -2147483648" 0)
+arithmetic_case("-4..7" "-21..12" "-3 * x" "0 - 3 * x" 0)
+arithmetic_case("${i32}" "${i32}" "x * -1" "0" 1)
+arithmetic_case("${i32}" "${i32}" "x * x" "0" 1)
 file(REMOVE "${sample}")
 
