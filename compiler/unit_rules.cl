@@ -1,15 +1,39 @@
+// Only a fixed, positive rank can name a literal. The last rank of
+// each block has remainder zero, outside the nonempty handle range.
+// The caller must still match the byte length before using the handle.
+intent LiteralId<i64>(lowCode: -9223372036854775808..9223372036854775807,
+                      highCode: -9223372036854775808..9223372036854775807, known: 0..65535) -> 0..65535 {
+    uses [];
+    ensures result == (lowCode == highCode && lowCode > 0 && lowCode <= 536870912 &&
+        lowCode % 131072 <= known ? lowCode % 131072 : 0) && result <= known;
+}
+proc literalId implements LiteralId {
+    [lowCode,highCode] if (lowCode != highCode || lowCode <= 0 || lowCode > 536870912) { [] return 0; }
+    [lowCode] var candidate = lowCode % 131072;
+    [candidate,known] return candidate > known ? 0 : candidate;
+}
+
 // Ranks model equality and length. Zero is empty. Each
 // nonzero length owns a disjoint interval with room for every literal
 // plus all independent input classes, including ones unseen at compile time.
 intent TextRank(sizeInBytes: 0..4096, symbol: 0..65535) -> 0..536870912 {
-    uses [];
+    uses [LiteralId,TextBytes];
     requires sizeInBytes == 0 && symbol == 0 || sizeInBytes > 0 && symbol > 0;
     ensures result == (sizeInBytes == 0 ? 0 : (sizeInBytes - 1) * 131072 + symbol) &&
         result <= sizeInBytes * 131072 && (sizeInBytes == 0 || result > (sizeInBytes - 1) * 131072);
 }
 proc textRank implements TextRank {
-    [symbol] if (symbol == 0) { [] return 0; }
-    [sizeInBytes,symbol] return (sizeInBytes - 1) * 131072 + symbol;
+    [symbol] if (symbol == 0) {
+        [literalId,symbol] assert literalId(0,0,0) == symbol;
+        [textBytes,sizeInBytes] assert textBytes(0) == sizeInBytes;
+        [] return 0;
+    }
+    [sizeInBytes,symbol] var code = (sizeInBytes - 1) * 131072 + symbol;
+    [literalId,code,symbol] assert literalId(code,code,symbol) == symbol;
+    // Align the numerator of TextBytes with a full block of 131072.
+    [code,sizeInBytes,symbol] assert code == sizeInBytes * 131072 + (symbol - 1) - 131071;
+    [textBytes,sizeInBytes,symbol] assert textBytes(sizeInBytes * 131072 + (symbol - 1) - 131071) == sizeInBytes;
+    [code] return code;
 }
 
 intent TextBytes(code: 0..536870912) -> 0..4096 {

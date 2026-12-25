@@ -1133,7 +1133,6 @@ def check_windows(procedures):
         "proveWindow: incorrect window proof")
     # For scalar subscripts the checked owner is an immutable string.
     # A positive subtraction must start at this exact string's byte count.
-    rank = at("lo", "text")
     pos = at("lo", "pos")
     source = at("env", ["+", "frame", at("slot", "e")])
     length = call("arithmeticTerm", "width", ["text", "#"], "text", "text")
@@ -1141,15 +1140,14 @@ def check_windows(procedures):
              call("compareValues", "pos", "width", 1, "at", 0, 0)]
     suffix = ["&&", ["&&", ["!", "safe"], ["==", at("formKind", "root"), ["text", "-"]]],
               [">", at("lo", at("formB", "root")), 0]]
-    fixed = ["&&", ["&&", [">", rank, 0], ["==", *ends("text")]], ["==", *ends("pos")]]
+    fixed = ["==", *ends("pos")]
     symbolic_byte = ["return", call("checked", call("arithmeticTerm", call("interval", 1, 255, 0),
                      ["text", "byte"], "text", "pos"), "at")]
     row = at("formRow", "text")
     boundary = call("checked", call("arithmeticTerm", length_row("left"), ["text", "#"], "left", "left"), "at")
     moved = call("checked", call("arithmeticTerm", call("add", "pos", "splitAt", -1, "at"),
                  ["text", "-"], "pos", "splitAt"), "at")
-    literal = ["&&", ["<=", "handle", at("strings", 1)],
-               ["==", call("len", "handle"), call("textBytes", rank)]]
+    literal = ["&&", ["&&", "handle", fixed], literal_length("handle", "text")]
     # Check both endpoint expressions in this frame before permitting
     # either a simplification or a concrete call into the copying helper.
     def shifted(a, b, sign):
@@ -1160,8 +1158,7 @@ def check_windows(procedures):
     reversed_ = ["&&", [">", "sequence", 0], ["<", at("lo", "sizeInBytes"), 0]]
     exceeds = ["&&", [">", call("knownOrder", "end", "width", 0), 0],
                [">", at("hi", call("add", "end", "width", -1, "at")), 0]]
-    exact = ["&&", ["<=", "sourceId", at("strings", 1)],
-             ["==", call("len", "sourceId"), call("textBytes", rank)]]
+    exact = ["&&", ["&&", ["&&", "sourceId", fixed], ["==", *ends("end")]], literal_length("sourceId", "text")]
     size = call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                 call("textEndpoint", at("hi", "sizeInBytes"), 1), 0)
     # A search step may choose only a direct child. The absolute
@@ -1223,11 +1220,10 @@ def check_windows(procedures):
         ["do", call("checked", "sizeInBytes", "at")],
         guard(["||", ["==", "sequence", 0], ["!", at("hi", "sizeInBytes")]], ["return", constant_row(0)]),
         guard(["&&", ["!", at("hi", "pos")], ["==", call("knownOrder", "end", "width", 0), 0]], ["return", "text"]),
-        guard(["&&", fixed, ["==", *ends("end")]],
-              ["var", "sourceId", ["+", ["%", ["-", rank, 1], 131072], 1]],
-              guard(exact, ["var", "literal", call("spanText", "sourceId", pos, at("lo", "end"))],
-                    ["set", at("strings", 1), call("max", at("strings", 1), "literal")],
-                    ["return", constant_row(call("textRank", call("len", "literal"), "literal"))])),
+        ["var", "sourceId", literal_id("text")],
+        guard(exact, ["var", "literal", call("spanText", "sourceId", pos, at("lo", "end"))],
+              ["set", at("strings", 1), call("max", at("strings", 1), "literal")],
+              ["return", constant_row(call("textRank", call("len", "literal"), "literal"))]),
         ["var", "ends", call("arithmeticTerm", call("interval", 0, 4097 ** 2 - 1, 0), ["text", "ends"], "pos", "end")],
         ["var", "resultRow", size], ["set", at("joinSize", "resultRow"), "sizeInBytes"],
         ["var", "piece", call("checked", call("arithmeticTerm", "resultRow", ["text", "span"], "text", "ends"), "at")],
@@ -1258,9 +1254,9 @@ def check_windows(procedures):
                 guard(["!", "way"], symbolic_byte),
                 ["if", ["<", "way", 0], [["set", "text", "left"]],
                     [["set", "text", at("formB", row)], ["set", "pos", moved]]]]]]],
-        guard(fixed, ["var", "handle", ["+", ["%", ["-", rank, 1], 131072], 1]],
-              guard(["&&", ["&&", literal, [">=", pos, 0]], ["<", pos, call("len", "handle")]],
-                    ["return", constant_row(call("byte", "handle", pos))])),
+        ["var", "handle", literal_id("text")],
+        guard(["&&", ["&&", literal, [">=", pos, 0]], ["<", pos, call("len", "handle")]],
+              ["return", constant_row(call("byte", "handle", pos))]),
         symbolic_byte)
     shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
     require(bodies["symbolic"][8:10] == [
@@ -2301,7 +2297,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "bounds", "parseFactors", "bindLength", "bindName")
 
@@ -2410,7 +2406,18 @@ def check_unit_contracts(functions):
     empty, none = ["==", size, 0], ["==", "symbol", 0]
     before, end = ["*", ["-", size, 1], stride], ["*", size, stride]
     valid = ["||", ["&&", empty, none], ["&&", [">", size, 0], [">", "symbol", 0]]]
-    rank = contract("textRank", [[size, widths], ["symbol", [0, 65535]]], codes, pre=valid)
+    # A nonzero handle must be within the caller's table and come from
+    # one fixed, nonempty rank. Unusable rows must not be dereferenced.
+    full = [str(-(1 << 63)), str((1 << 63)-1)]
+    tag = [0, 65535]
+    rem = ["%", "lowCode", stride]
+    fixed = ["&&", ["==", "lowCode", "highCode"], [">", "lowCode", 0]]
+    known = ["&&", ["&&", fixed, ["<=", "lowCode", codes[1]]], ["<=", rem, "known"]]
+    contract_rule(functions, ("literalId",), "literal", "i64")("literalId",
+        [["lowCode", full], ["highCode", full], ["known", tag]], tag,
+        ["&&", ["==", "result", ["?:", known, rem, 0]], ["<=", "result", "known"]], full_post=True)
+    rank = contract("textRank", [[size, widths], ["symbol", tag]], codes,
+                    pre=valid, uses=["LiteralId", "TextBytes"])
     require(rank == ["&&", ["&&", ["==", "result", ["?:", empty, 0, ["+", before, "symbol"]]],
                      ["<=", "result", end]], ["||", empty, [">", "result", before]]], "bad literal rank")
     require(contract("textBytes", [["code", codes]], widths) ==
@@ -2418,8 +2425,14 @@ def check_unit_contracts(functions):
     require(contract("textEndpoint", [[size, widths], ["upperBound", [0, 1]]], codes) ==
             ["==", "result", ["?:", ["==", "upperBound", 1], end, ["?:", empty, 0, ["+", before, 1]]]],
             "incorrect inverse of string length")
-    full = [str(-(1 << 63)), str((1 << 63)-1)]
-    tag = [0, 65535]
+    aligned = ["-", ["+", end, ["-", "symbol", 1]], stride-1]
+    require(operations(specs["textRank"]["body"]) == [
+        ["if", none, [["assert", ["==", call("literalId", 0, 0, 0), "symbol"]],
+                      ["assert", ["==", call("textBytes", 0), size]], ["return", 0]], []],
+        ["var", "code", [0, -(1 << 31), (1 << 31)-1], ["+", before, "symbol"]],
+        ["assert", ["==", call("literalId", "code", "code", "symbol"), "symbol"]],
+        ["assert", ["==", "code", aligned]], ["assert", ["==", call("textBytes", aligned), size]],
+        ["return", "code"]], "missing literal round-trip proof")
     fits = ["&&", [">=", "lowValue", -(1 << 31)], ["<=", "highValue", (1 << 31)-1]]
     allowed = ["&&", ["<=", "lowValue", "highValue"], ["||", ["==", "fullWidth", 1], fits]]
     fields = (("lowCell", "lowValue", full), ("highCell", "highValue", full), ("unitCell", "tag", tag))
@@ -6898,6 +6911,18 @@ def constant_row(value):
     return call("interval", value, 0, 2)
 
 
+def literal_id(row):
+    return call("literalId", at("lo", row), at("hi", row), at("strings", 1))
+
+
+def literal_length(name, row):
+    return ["==", call("len", name), call("textBytes", at("lo", row))]
+
+
+def literal_pair(left, right):
+    return ["&&", ["&&", ["&&", left, right], literal_length(left, "x")], literal_length(right, "y")]
+
+
 def length_row(row):
     return call("interval", call("textBytes", at("lo", row)), call("textBytes", at("hi", row)), 0)
 
@@ -6913,25 +6938,12 @@ def join_expression():
     def term(v, op, a, b):
         return call("checked", call("arithmeticTerm", v, ["text", op], a, b), "at")
 
-    def handle(row):
-        return ["+", ["%", ["-", at("lo", row), 1], 131072], 1]
-
-    def singleton(row):
-        return ["==", at("lo", row), at("hi", row)]
-
-    def matches(name, row):
-        return ["==", call("len", name), call("textBytes", at("lo", row))]
-
     spans = ["&&", *[["==", at("formKind", row), ["text", "span"]] for row in ("first", "last")]]
     common = call("sameTermOperand", at("formA", "first"), at("formA", "last"), 0)
     meeting = call("sameTermOperand", at("formB", at("formB", "first")), at("formA", at("formB", "last")), 0)
     lengths = ("leftWidth", "rightWidth")
     rank = at("strings", 1)
-    fixed = ["&&", ["&&", ["&&", [">", at("lo", "x"), 0], singleton("x")],
-             [">", at("lo", "y"), 0]], singleton("y")]
-    ids = ["&&", ["<=", "firstId", rank], ["<=", "lastId", rank]]
-    known = ["&&", ["&&", ids, matches("firstId", "x")], matches("lastId", "y")]
-    count = call("joinedSize", call("len", "firstId"), call("len", "lastId"))
+    known = literal_pair("firstId", "lastId")
     fits = call("compareValues", "total", constant_row(4096), 3, "at", "e", 0)
     limits = [call("textEndpoint", at(t, "total"), i) for i, t in enumerate(("lo", "hi"))]
 
@@ -6979,9 +6991,10 @@ def join_expression():
             guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
                   do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
             do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
-            guard(fixed, ["var", "firstId", handle("x")], ["var", "lastId", handle("y")],
-                guard(known, ["var", "literal", call("joinText", "firstId", "lastId")], ["set", rank, call("max", rank, "literal")],
-                      ["return", constant_row(call("textRank", count, "literal"))])),
+            ["var", "firstId", literal_id("x")], ["var", "lastId", literal_id("y")],
+            guard(known, ["var", "literal", call("joinText", "firstId", "lastId")],
+                  ["set", rank, call("max", rank, "literal")],
+                  ["return", constant_row(call("textRank", call("len", "literal"), "literal"))]),
             ["var", "resultRow", call("interval", *limits, 0)],
             ["set", at("joinSize", "resultRow"), "total"], ["return", term("resultRow", "join", "x", "y")])]
 
@@ -7072,22 +7085,13 @@ def lex_comparison():
     def answer(side):
         return ["return", constant_row(call("relation", "predicate", side))]
 
-    def literal(row):
-        return ["+", ["%", ["-", at("lo", row), 1], 131072], 1]
-
-    def width(name, row):
-        return ["==", call("len", name), call("textBytes", at("lo", row))]
-
-    x, y = at("lo", "x"), at("lo", "y")
-    pinned = ["&&", ["&&", ["&&", [">", x, 0], [">", y, 0]], ["==", x, at("hi", "x")]], ["==", y, at("hi", "y")]]
-    ids = ["&&", ["<=", "leftId", at("strings", 1)], ["<=", "rightId", at("strings", 1)]]
-    valid = ["&&", ["&&", ids, width("leftId", "x")], width("rightId", "y")]
+    valid = literal_pair("leftId", "rightId")
     ordered = ["==", at("slot", "e"), 2]
     return condition(["||", ordered, "prior"],
         ["var", "predicate", call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))],
         condition(ordered, condition(["==", call("knownOrder", "x", "y", 1), 0], answer(0)),
-                  condition(pinned, ["var", "leftId", literal("x")], ["var", "rightId", literal("y")],
-                            condition(valid, answer(lex_sign("leftId", "rightId"))))),
+                  ["var", "leftId", literal_id("x")], ["var", "rightId", literal_id("y")],
+                  condition(valid, answer(lex_sign("leftId", "rightId")))),
         ["var", "lx", lex_position("x")], ["var", "ly", lex_position("y")],
         ["if", ordered, [["set", "x", "lx"], ["set", "y", "ly"]], [
             ["var", "side", call("knownOrder", "lx", "ly", 0)],
@@ -7143,7 +7147,7 @@ def interval_sources():
         "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
                                   point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero,
                                  length_row("x"), length_row("y"), point(4096),
-                                 point(call("textRank", call("joinedSize", call("len", "firstId"), call("len", "lastId")), "literal")),
+                                 point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", call("textEndpoint", at("lo", "total"), 0),
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
                                  length_row("suffix"), point("verdict"), length_row("whole"), point("answer"),
@@ -8536,15 +8540,12 @@ def check_entry_witness(procedures):
     def trial(test, *items):
         return ["if", test, list(items), []]
 
-    code = at("lo", "operand")
-    handle = ["+", ["%", ["-", code, 1], 131072], 1]
-    singleton = ["&&", [">", code, 0], ["==", code, at("hi", "operand")]]
-    valid = ["&&", ["<=", "id", at("strings", 1)], ["==", call("len", "id"), call("textBytes", code)]]
+    valid = ["&&", "id", literal_length("id", "operand")]
     choice = call("choosePrefix", "best", "id", "strict", call("knownOrder", "orderRow", at("termValue", "q"), 0))
     probe = trial(["==", at("termOp", "q"), ["text", "lex"]],
         ["var", "operand", at("termA", "q")],
-        trial(singleton, ["var", "id", handle], trial(valid, ["var", "pick", choice],
-            trial("pick", ["set", "best", "id"], ["set", "strict", ["==", "pick", 2]]))))
+        ["var", "id", literal_id("operand")], trial(valid, ["var", "pick", choice],
+            trial("pick", ["set", "best", "id"], ["set", "strict", ["==", "pick", 2]])))
     limit = call("textBytes", at("hi", at("axisRow", "j")))
     grow = trial(["&&", "best", ["<=", ["+", call("len", "best"), "strict"], limit]],
         ["set", "sample", "best"], trial("strict", extend("best", ["text", "\t"])),
@@ -8567,25 +8568,25 @@ def check_entry_witness(procedures):
         ["var", "offset", call("printableOffset", "index", "width", low, high)],
         trial(["&&", [">=", "offset", 0], ["||", ["<", octet, low], [">", octet, high]]],
               ["set", "patch", call("part", alphabet, "offset", 1)]))
-    fixed = ["&&", ["&&", [">", low, 0], ["==", low, high]], ["==", at("formKind", "indexRow"), ["text", "ends"]]]
-    literal = ["&&", ["<=", "id", at("strings", 1)], ["==", call("len", "id"), call("textBytes", low)]]
+    literal = ["&&", ["&&", "id", ["==", at("formKind", "indexRow"), ["text", "ends"]]],
+               literal_length("id", "cell")]
     position = call("spanPosition", at("lo", "beginRow"), at("hi", "beginRow"),
                     at("lo", "endRow"), at("hi", "endRow"), "width", call("len", "id"))
-    span = trial(fixed, ["var", "id", ["+", ["%", ["-", low, 1], 131072], 1]],
-        trial(literal, ["var", "beginRow", at("formA", "indexRow")], ["var", "endRow", at("formB", "indexRow")],
-              ["set", "index", position], trial([">=", "index", 0], ["set", "patch", "id"])))
+    span = [["var", "id", literal_id("cell")],
+            trial(literal, ["var", "beginRow", at("formA", "indexRow")], ["var", "endRow", at("formB", "indexRow")],
+                  ["set", "index", position], trial([">=", "index", 0], ["set", "patch", "id"]))]
     match = ["&&", ["||", ["==", "kind", ["text", "byte"]], ["==", "kind", ["text", "span"]]],
              ["==", call("knownOrder", at("termA", "t"), at("axisRow", "j"), 1), 0]]
     suffix = call("spanText", "sample", ["+", "index", call("len", "patch")], "width")
     replace = trial(match, ["var", "indexRow", at("termB", "t")], ["var", "cell", at("termValue", "t")],
         ["var", "patch", 0], ["var", "index", at("lo", "indexRow")],
-        ["if", ["==", "kind", ["text", "byte"]], [amend], [span]],
+        ["if", ["==", "kind", ["text", "byte"]], [amend], span],
         trial("patch", ["set", "sample", call("assembleText", call("spanText", "sample", 0, "index"), "patch", suffix)]))
     param_kind = at("paramUnit", ["+", ["*", "s", 8], "param"])
     materialize = ["if", ["&&", ["==", param_kind, ["text", "$string"]], "sample"], [
         ["var", "width", call("textBytes", "sample")],
-        ["var", "candidate", ["+", ["%", ["-", "sample", 1], 131072], 1]],
-        ["if", ["&&", ["&&", free, ["<=", "candidate", at("strings", 1)]], ["==", call("len", "candidate"), "width"]],
+        ["var", "candidate", call("literalId", "sample", "sample", at("strings", 1))],
+        ["if", ["&&", ["&&", free, "candidate"], ["==", call("len", "candidate"), "width"]],
          [["set", "sample", "candidate"]], repeat],
         ["var", "t", 0], ["while", ["<", "t", at("termCount")], [
             ["var", "kind", at("termOp", "t")], replace,

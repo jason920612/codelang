@@ -67,7 +67,7 @@ unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joine
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formKind,formA,formB,spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formKind,formA,formB,spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,literalId,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -110,8 +110,8 @@ unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formK
             // never a reason to accept an impossible combination of tests.
             [paramUnit,s,param,sample] if (paramUnit[s*8+param]=="$string" && sample) {
                 [textBytes,sample] var width = textBytes(sample);
-                [sample] var candidate = (sample-1)%131072+1;
-                [position,candidate,strings,len,width] if (position<0 && candidate<=strings[1] && len(candidate)==width) {
+                [literalId,sample,strings] var candidate = literalId(sample,sample,strings[1]);
+                [position,candidate,len,width] if (position<0 && candidate && len(candidate)==width) {
                     [candidate] sample = candidate;
                 } else {
                     [part,sample,position,min] sample = position<0 ? part("ABCDEFGH",(sample-1)%8,1) : part(" !{|}~",min(position,5),1);
@@ -125,15 +125,13 @@ unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formK
                         [q] q = q-1;
                         [termOp,q] if (termOp[q]=="lex") {
                             [termA,q] var operand = termA[q];
-                            [lo,operand,hi] if (lo[operand]>0 && lo[operand]==hi[operand]) {
-                                [lo,operand] var id = (lo[operand]-1)%131072+1;
-                                [id,strings,len,textBytes,lo,operand] if (id<=strings[1] && len(id)==textBytes(lo[operand])) {
-                                    [choosePrefix,best,id,strict,knownOrder,orderRow,termValue,q] var pick =
-                                        choosePrefix(best,id,strict,knownOrder(orderRow,termValue[q],0));
-                                    [pick] if (pick) {
-                                        [id] best = id;
-                                        [pick] strict = pick==2;
-                                    }
+                            [literalId,lo,operand,hi,strings] var id = literalId(lo[operand],hi[operand],strings[1]);
+                            [id,len,textBytes,lo,operand] if (id && len(id)==textBytes(lo[operand])) {
+                                [choosePrefix,best,id,strict,knownOrder,orderRow,termValue,q] var pick =
+                                    choosePrefix(best,id,strict,knownOrder(orderRow,termValue[q],0));
+                                [pick] if (pick) {
+                                    [id] best = id;
+                                    [pick] strict = pick==2;
                                 }
                             }
                         }
@@ -170,15 +168,14 @@ unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formK
                                 }
                             }
                         } else {
-                            [lo,cell,hi,formKind,indexRow] if (lo[cell]>0 && lo[cell]==hi[cell] && formKind[indexRow]=="ends") {
-                                [lo,cell] var id = (lo[cell]-1)%131072+1;
-                                [id,strings,len,textBytes,lo,cell] if (id<=strings[1] && len(id)==textBytes(lo[cell])) {
-                                    [formA,indexRow] var beginRow = formA[indexRow];
-                                    [formB,indexRow] var endRow = formB[indexRow];
-                                    [spanPosition,lo,hi,beginRow,endRow,width,len,id] index =
-                                        spanPosition(lo[beginRow],hi[beginRow],lo[endRow],hi[endRow],width,len(id));
-                                    [index] if (index>=0) { [id] patch = id; }
-                                }
+                            [literalId,lo,cell,hi,strings] var id = literalId(lo[cell],hi[cell],strings[1]);
+                            [id,formKind,indexRow,len,textBytes,lo,cell] if (
+                                id && formKind[indexRow]=="ends" && len(id)==textBytes(lo[cell])) {
+                                [formA,indexRow] var beginRow = formA[indexRow];
+                                [formB,indexRow] var endRow = formB[indexRow];
+                                [spanPosition,lo,hi,beginRow,endRow,width,len,id] index =
+                                    spanPosition(lo[beginRow],hi[beginRow],lo[endRow],hi[endRow],width,len(id));
+                                [index] if (index>=0) { [id] patch = id; }
                             }
                         }
                         [patch] if (patch) {

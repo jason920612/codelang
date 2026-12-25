@@ -2323,6 +2323,7 @@ def check(source, graph, effects):
             return [altered if p is owner else p for p in graph["procedures"]]
 
         for name, needle, replacement in [
+            ("readCell", ["==", ["call", "len", "sourceId"], ["call", "textBytes", ["at", "lo", "text"]]], 1),
             ("readCell", ["call", "proveWindow", "e", "frame"], ["call", "proveWindow", "e", 0]),
             ("symbolic", ["call", "readCell", "e", "frame", 0, 0], ["call", "readCell", "e", 0, 0, 0]),
             ("readCell", ["at", "formA", ["at", "formB", "first"]], 0),
@@ -2624,6 +2625,7 @@ def check(source, graph, effects):
             rejects(lambda: check_format_output(changed), name + ": incorrect formatting")
         for name, field in [("textPresence", "ensures"), ("textConsequence", "requires"),
                             ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
+                            ("literalId", "ensures"), ("literalId", "inputs"), ("textRank", "uses"),
                             ("textBytes", "ensures"), ("textRank", "requires"),
                             ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
                             ("spanPosition", "ensures"), ("spanPosition", "inputs"),
@@ -2647,6 +2649,9 @@ def check(source, graph, effects):
         # be allowed to inspect a particular interned name.
         plan[2] = ["?:", ["==", "left", 51], 0, plan[2]]
         rejects(lambda: check_unit_contracts(changed), "special-cased unit handle")
+        changed = [dict(f, body=[s for s in f["body"] if s[1] != "assert"])
+                   if f["fn"] == "textRank" else f for f in graph["functions"]]
+        rejects(lambda: check_unit_contracts(changed), "missing literal round trip")
         for name, needle, replacement in [
             ("unitPair", ["==", "tag", -1], ["==", "tag", -2]),
             ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
@@ -3070,6 +3075,7 @@ def check(source, graph, effects):
             ("confirmEntry", ["at", "hi", "endRow"], ["at", "hi", "beginRow"]),
             ("confirmEntry", ["+", "index", ["call", "len", "patch"]], ["+", "index", 1]),
             ("confirmEntry", [">=", "index", 0], 1),
+            ("confirmEntry", ["call", "literalId", "sample", "sample", ["at", "strings", 1]], 0),
             ("confirmEntry", ["call", "textBytes", "sample"], "sample"),
             ("confirmEntry", ["call", "knownOrder", "orderRow", ["at", "termValue", "q"], 0],
                              ["call", "knownOrder", ["at", "termValue", "q"], "orderRow", 0]),
@@ -3245,6 +3251,7 @@ def check(source, graph, effects):
             ("symbolic", ["call", "add", "unit", "peer", 1, "at"], ["call", "add", "unit", "unit", 1, "at"]),
             ("symbolic", ["at", "hi", "priorSum"], ["at", "hi", "lengths"]),
             ("symbolic", [">", ["at", "hi", "total"], 4096], [">", ["at", "hi", "total"], 4097]),
+            ("symbolic", ["&&", "firstId", "lastId"], "firstId"),
             ("symbolic", ["call", "joinText", "firstId", "lastId"], ["call", "joinText", "firstId", "firstId"]),
             ("symbolic", ["call", "arithmeticTerm", "resultRow", ["text", "join"], "x", "y"],
                          ["call", "arithmeticTerm", "resultRow", ["text", "+"], "x", "y"]),
@@ -3306,6 +3313,7 @@ def check(source, graph, effects):
             ("symbolic", ["call", "sameTermOperand", ["at", "formA", "endsA"], ["at", "formA", "endsB"], 0], 1),
             ("symbolic", ["!", ["at", "hi", ["at", "formA", "endsA"]]], 1),
             ("symbolic", ["?:", "leftPrefix", -2, 2], ["?:", "leftPrefix", -1, 1]),
+            ("symbolic", ["&&", "leftId", "rightId"], "rightId"),
             ("symbolic", ["call", "precedes", "leftId", "rightId"], ["call", "precedes", "rightId", "leftId"]),
             ("symbolic", ["==", "answer", ["==", "k", ["text", "=="]]], "answer"),
             ("symbolic", ["!=", "derived", 3], 1),

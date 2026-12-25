@@ -205,9 +205,15 @@ reject("${broken}" "(proof-required|postcondition) Precedes")
 string(REPLACE "predicate == 1 || predicate == 6 ? 1 : -1;" "predicate == 1 || predicate == 6 ? -1 : 1;" broken "${original}")
 reject("${broken}" "(assertion|proof-required|postcondition)")
 # Text length buckets must be disjoint and keep zero for the empty string.
-string(REPLACE "return (sizeInBytes - 1) * 131072 + symbol;"
-               "return (sizeInBytes - 1) * 131072 + symbol - 1;" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) TextRank")
+string(REPLACE "var code = (sizeInBytes - 1) * 131072 + symbol;"
+               "var code = (sizeInBytes - 1) * 131072 + symbol - 1;" broken "${original}")
+reject("${broken}" "assertion proof required")
+string(REPLACE "candidate > known ? 0 : candidate" "candidate >= known ? 0 : candidate" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralId")
+string(REPLACE "var candidate = lowCode % 131072;" "var candidate = lowCode % 65536;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralId")
+string(REPLACE "if (lowCode != highCode ||" "if (lowCode == highCode ||" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralId")
 string(REPLACE "return [code] = (code + 131071) / 131072;"
                "return [code] = (code + 131070) / 131072;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextBytes")

@@ -780,7 +780,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -904,16 +904,13 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [narrow,lo,total,hi] narrow(lo[total,1],hi[total,1],0,4096);
         [checked,total,at] checked(total,at);
         // Evaluate constants by their bytes, never by adding handles.
-        [lo,x,hi,y] if (lo[x]>0 && lo[x]==hi[x] && lo[y]>0 && lo[y]==hi[y]) {
-            [lo,x] var firstId = (lo[x]-1)%131072+1;
-            [lo,y] var lastId = (lo[y]-1)%131072+1;
-            [firstId,strings,lastId,len,textBytes,lo,x,y] if (firstId<=strings[1] && lastId<=strings[1] &&
-                len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y])) {
-                [joinText,firstId,lastId] var literal = joinText(firstId,lastId);
-                [strings,max,literal] strings[1] = max(strings[1],literal);
-                [interval,textRank,joinedSize,len,firstId,lastId,literal] return interval(
-                    textRank(joinedSize(len(firstId),len(lastId)),literal),0,2);
-            }
+        [literalId,lo,x,hi,strings] var firstId = literalId(lo[x],hi[x],strings[1]);
+        [literalId,lo,y,hi,strings] var lastId = literalId(lo[y],hi[y],strings[1]);
+        [firstId,lastId,len,textBytes,lo,x,y] if (firstId && lastId &&
+            len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y])) {
+            [joinText,firstId,lastId] var literal = joinText(firstId,lastId);
+            [strings,max,literal] strings[1] = max(strings[1],literal);
+            [interval,textRank,len,literal] return interval(textRank(len(literal),literal),0,2);
         }
         // Store the exact width independently from the ordered pair.
         // Repeated doubling must never expand an expression tree.
@@ -1034,13 +1031,11 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
             [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
                 [interval,relation,predicate] return interval(relation(predicate,0),0,2);
             }
-            [lo,x,y,hi] if (lo[x]>0 && lo[y]>0 && lo[x]==hi[x] && lo[y]==hi[y]) {
-                [lo,x] var leftId = (lo[x]-1)%131072+1;
-                [lo,y] var rightId = (lo[y]-1)%131072+1;
-                [strings,leftId,rightId,len,textBytes,lo,x,y] if (leftId<=strings[1] && rightId<=strings[1] &&
-                    len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
-                    [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
-                }
+            [literalId,lo,x,hi,strings] var leftId = literalId(lo[x],hi[x],strings[1]);
+            [literalId,lo,y,hi,strings] var rightId = literalId(lo[y],hi[y],strings[1]);
+            [leftId,rightId,len,textBytes,lo,x,y] if (leftId && rightId &&
+                len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
+                [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
             }
         }
         [checked,arithmeticTerm,interval,lo,x,hi,at] var lx =

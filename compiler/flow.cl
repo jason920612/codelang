@@ -205,7 +205,7 @@ unverified proc bindLength(f,i) uses [setExtent,parameterRow,local,nameSlots,len
     }
     [] return 0;
 }
-unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     // A pair of adjacent span forms supplies the already checked outer
     // endpoints. Reuse the ordinary span checks and its canonical result.
     [first,extent,target,e] if (first || !extent[target[e]]) {
@@ -299,13 +299,12 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
             // Bounds are proved before empty and full spans simplify.
             [hi,sizeInBytes,sequence] if (sequence==0 || !hi[sizeInBytes]) { [interval] return interval(0,0,2); }
             [hi,pos,knownOrder,end,width] if (!hi[pos] && knownOrder(end,width,0)==0) { [text] return text; }
-            [lo,text,hi,pos,end] if (lo[text]>0 && lo[text]==hi[text] && lo[pos]==hi[pos] && lo[end]==hi[end]) {
-                [lo,text] var sourceId = (lo[text]-1)%131072+1;
-                [sourceId,strings,len,textBytes,lo,text] if (sourceId<=strings[1] && len(sourceId)==textBytes(lo[text])) {
-                    [spanText,sourceId,lo,pos,end] var literal = spanText(sourceId,lo[pos],lo[end]);
-                    [strings,max,literal] strings[1] = max(strings[1],literal);
-                    [interval,textRank,len,literal] return interval(textRank(len(literal),literal),0,2);
-                }
+            [literalId,lo,text,hi,strings] var sourceId = literalId(lo[text],hi[text],strings[1]);
+            [sourceId,lo,pos,hi,end,len,textBytes,text] if (sourceId && lo[pos]==hi[pos] && lo[end]==hi[end] &&
+                len(sourceId)==textBytes(lo[text])) {
+                [spanText,sourceId,lo,pos,end] var literal = spanText(sourceId,lo[pos],lo[end]);
+                [strings,max,literal] strings[1] = max(strings[1],literal);
+                [interval,textRank,len,literal] return interval(textRank(len(literal),literal),0,2);
             }
             // Pair the ordered endpoints independently of their difference.
             // There are 4097 possible positions, including one-past-end.
@@ -368,11 +367,10 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
                 }
             }
         }
-        [lo,text,hi,pos] if (lo[text]>0 && lo[text]==hi[text] && lo[pos]==hi[pos]) {
-            [lo,text] var handle = (lo[text]-1)%131072+1;
-            [handle,strings,len,textBytes,lo,text,pos] if (handle<=strings[1] && len(handle)==textBytes(lo[text]) && lo[pos]>=0 && lo[pos]<len(handle)) {
-                [interval,byte,handle,lo,pos] return interval(byte(handle,lo[pos]),0,2);
-            }
+        [literalId,lo,text,hi,strings] var handle = literalId(lo[text],hi[text],strings[1]);
+        [handle,lo,pos,hi,len,textBytes,text] if (handle && lo[pos]==hi[pos] &&
+            len(handle)==textBytes(lo[text]) && lo[pos]>=0 && lo[pos]<len(handle)) {
+            [interval,byte,handle,lo,pos] return interval(byte(handle,lo[pos]),0,2);
         }
         [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);
     }
