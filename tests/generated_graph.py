@@ -2467,6 +2467,7 @@ def check(source, graph, effects):
             rejects(lambda: check_definition_rules(changed), name + ": altered definition rule")
         for name, field in [("max", "ensures"), ("reserveCells", "inputs"), ("includePeak", "ensures"),
                             ("startVisit", "updates"), ("advanceVisit", "requires"),
+                            ("advanceVisit", "ensures"), ("advanceVisit", "updates"),
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
@@ -2884,10 +2885,10 @@ def check(source, graph, effects):
             ("has", ["at", "edge", "slotId"], ["at", "edge", "list"]),
             ("requireEdge", ["call", "has", "list", "name", "owner"], ["call", "has", "list", "name", 1]),
             ("edges", ["at", "seen", "i"], ["at", "seen", "base"]),
-            ("has", ["call", "scanEdge", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"]],
-             ["call", "scanEdge", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"]]),
+            ("has", ["call", "scanEdge", "list", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"]],
+             ["call", "scanEdge", "list", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"]]),
             ("has", ["at", "seen", "d"], ["at", "seen", 0]),
-            ("has", ["||", ["!", "name"], ["<", "d", ["+", "list", 8]]], ["<", "d", ["+", "list", 8]]),
+            ("has", ["!=", "d", -65535], ["!=", "d", -65534]),
             ("has", ["||", ["!", "name"], ["!=", ["at", "edgeWindow", "owner"], "list"]],
              ["!=", ["at", "edgeWindow", "owner"], "list"]),
             ("requireEdge", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
@@ -2911,6 +2912,9 @@ def check(source, graph, effects):
             ("effectRecord", ["call", "showEffects", 0], ["call", "showEffects", "f"]),
             ("effectRecord", ["?:", "query", ["call", "showEffects", "f"], 0], 0),
             ("effectRecord", ["at", "seen", "d"], ["at", "seen", "f"]),
+            ("sortFn", ["at", "intentIndex", ["at", "edge", "d"]], ["at", "intentIndex", "d"]),
+            ("sortFn", ["at", "intentName", ["at", "seen", "d"]], ["at", "intentName", "f"]),
+            ("sortFn", ["at", "impl", ["at", "seen", "d"]], ["at", "impl", "f"]),
             ("sortFn", ["at", "peakCells", "g"], ["at", "cellsUsed", "g"]),
             ("sortFn", ["slice", "peakCells", ["at", "visitParent", "f"], 1], ["slice", "peakCells", 0, 1]),
             ("sortFn", ["slice", "schedule", ["at", "scheduled", 0], 1], ["slice", "schedule", "f", 1]),

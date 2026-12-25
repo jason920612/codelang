@@ -357,12 +357,11 @@ unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentI
     [state,root] if (state[root]<0) { [] return 0; }
     [startVisit,state,root,visitParent,uses,spec] var f = startVisit(state[root,1],visitParent[root,1],0,root,uses[spec[root]]);
     [f] while (f) {
-        [edge,state,f] if (edge[state[f]]) {
-            [advanceVisit,state,f] var d = advanceVisit(state[f,1]);
-            // Check each recorded binding against both maps once before
-            // the verifier, effects and cache consume it.
-            [seen,d,intentIndex,edge,intentName] if (!seen[d] || seen[d]!=intentIndex[edge[d]] || intentName[seen[d]]!=edge[d]) { [error] error("internal-edge"); }
-            [impl,seen,d] var g = impl[seen[d]];
+        [state,f] var d = state[f];
+        [edge,d] if (edge[d]) {
+            [advanceVisit,state,f,edge,d,seen,intentIndex,intentName,impl] var g = advanceVisit(
+                state[f,1],edge[d],seen[d],intentIndex[edge[d]],intentName[seen[d]],impl[seen[d]]);
+            [g] if (!g) { [error] error("internal-edge"); }
             [state,g] if (state[g]>0) { [issue,fnLine,g,fnName] issue(fnLine[g],"cycle",fnName[g]); }
             [state,g] if (!state[g]) {
                 [startVisit,state,g,visitParent,f,uses,spec] f = startVisit(state[g,1],visitParent[g,1],f,g,uses[spec[g]]);

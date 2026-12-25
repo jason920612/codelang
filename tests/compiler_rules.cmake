@@ -1431,8 +1431,14 @@ reject("${broken}" "proof-required.*DoubleDivision")
 string(REPLACE "[cursorCell,stop] cursorCell[0] = stop;"
                "[cursorCell,stop] cursorCell[0] = stop-1;" broken "${original}")
 reject("${broken}" "update-value cursorCell")
-string(REPLACE "if (declared == 0) { [] return 0; }"
-               "if (declared == 0) { [] return 1; }" broken "${original}")
+string(REPLACE "proc scanEdge implements ScanEdge {\n    [declared] if (declared == 0) { [] return 0; }"
+               "proc scanEdge implements ScanEdge {\n    [declared] if (declared == 0) { [] return 1; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "if (position - first >= 8) { [] return -65535; }"
+               "if (position - first >= 7) { [] return -65535; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "if (position - first >= 8) { [] return -65535; }"
+               "if (position - first >= 8) { [] return -65534; }" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
 string(REPLACE "binding != 0 ? position + 1 : -position"
                "binding == 0 ? position + 1 : -position" broken "${original}")
@@ -1915,6 +1921,12 @@ string(REPLACE "[capacityLimit] return capacityLimit;" "[capacityLimit] return c
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "[seenCell] seenCell[0] = 1;" "[seenCell] seenCell[0] = 0;" broken "${original}")
 reject("${broken}" "update-value")
+string(REPLACE "binding == 0 || binding != mappedIntent"
+               "binding == 0 || binding == mappedIntent" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdvanceVisit")
+string(REPLACE "return mappedName == declared ? callee : 0;"
+               "return mappedName != declared ? callee : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AdvanceVisit")
 string(REPLACE "[scanCell,priorEdge] scanCell[0] = priorEdge + 1;" "[scanCell,priorEdge] scanCell[0] = priorEdge;" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "[scanCell] scanCell[0] = -1;" "[scanCell] scanCell[0] = 0;" broken "${original}")
@@ -2055,8 +2067,8 @@ reject("${broken}" "update-value used")
 string(REPLACE "[used,status] used[0] = status == 1 ? used[0]+1 : used[0];"
   "[used,status] used[0] = status == 1 ? used[0] : used[0];" broken "${original}")
 reject("${broken}" "update-value used")
-string(REPLACE "[declared] if (declared == 0) { [] return 0; }"
-               "[declared] if (declared == 0) { [] return 1; }" broken "${original}")
+string(REPLACE "proc writeDebt implements WriteDebt {\n    [declared] if (declared == 0) { [] return 0; }"
+               "proc writeDebt implements WriteDebt {\n    [declared] if (declared == 0) { [] return 1; }" broken "${original}")
 reject("${broken}" "postcondition WriteDebt")
 string(REPLACE "return declared * (remaining + 1);"
                "return declared * (remaining + 0);" broken "${original}")

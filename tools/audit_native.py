@@ -988,8 +988,11 @@ def check_peak_rules(functions):
     rule("startVisit", visit + [["caller", slots], ["callee", row], ["firstEdge", [1, 65535]]], row, "callee",
          ["&&", ["&&", ["!=", "caller", "callee"], ["==", scan, 0]], ["==", caller, 0]],
          [["scanCell", 0, "firstEdge"], ["callerCell", 0, "caller"]])
-    rule("advanceVisit", [["scanCell", [1, 65535], [1]]], [1, 65534], scan,
-         ["<", scan, 65535], ["scanCell", 0, ["+", scan, 1]])
+    bound = ["&&", ["!=", "binding", 0], ["==", "mappedIntent", "binding"]]
+    linked = ["&&", bound, ["==", "mappedName", "declared"]]
+    rule("advanceVisit", [["scanCell", [1, 65535], [1]], ["declared", [1, 65535]], ["binding", slots],
+                          ["mappedIntent", slots], ["mappedName", [0, 65535]], ["callee", slots]],
+         slots, ["?:", linked, "callee", 0], ["<", scan, 65535], ["scanCell", 0, ["+", scan, 1]])
     total, parent = at("totalCell"), at("parentPeak")
     done = ["+", at("ownPeak"), "localSize"]
     keep = ["||", ["==", caller, 0], [">=", parent, done]]
@@ -3046,9 +3049,11 @@ def check_binding_rules(functions):
               ["==", "terminal", 0], ["==", "marker", 0]), ["cursorCell", 0, "stop"], full_post=True)
     empty = ["==", "declared", 0]
     hit = either(both(["==", "requested", 0], ["==", "binding", 0]), ["==", "requested", "declared"])
-    rule("scanEdge", [position, declared, ["requested", field], ["binding", mark]], [-65534, 65535],
-         cases([(empty, 0), (hit, ["-", "position"])], successor),
-         both(either(["<", "position", 65535], empty), either(["!=", "declared", 0], ["==", "binding", 0])))
+    indexed = both(["!=", "requested", 0], [">=", "position", ["+", "first", 8]])
+    rule("scanEdge", [first, position, declared, ["requested", field], ["binding", mark]], [-65535, 65535],
+         cases([(empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor),
+         both(["<=", "first", "position"], either(["<", "position", 65535], empty),
+              either(["!=", "declared", 0], ["==", "binding", 0])))
     bound = at("binding")
     same, fresh = ["==", "declared", "requested"], ["==", bound, 0]
     closing, lookup = ["==", "requested", 0], [">", "requested", 0]
@@ -7720,10 +7725,9 @@ def check_edge_index(procedures):
         guard(["!", "list"], ["return", 0]),
         ["if", ["||", ["!", "name"], ["!=", at("edgeWindow", "owner"), "list"]], [
             ["var", "d", "list"],
-            ["while", ["&&", [">", "d", 0], ["||", ["!", "name"], ["<", "d", ["+", "list", 8]]]], [
-                ["set", "d", call("scanEdge", "d", key, "name", at("seen", "d"))]]],
-            guard(["<=", "d", 0], ["return", ["-", "d"]]),
-            guard(["!", key], ["return", 0]),
+            ["while", [">", "d", 0], [
+                ["set", "d", call("scanEdge", "list", "d", key, "name", at("seen", "d"))]]],
+            guard(["!=", "d", -65535], ["return", ["-", "d"]]),
             ["set", "d", "list"],
             ["while", key, [["set", "d", call("indexEdge", cell("edgeIndex", key), "owner", "d")]]],
             ["do", call("openEdgeList", "edgeWindow", "owner", "list", "d")]], []],
@@ -8129,13 +8133,12 @@ def check_call_peaks(bodies, sequence, guard, issue):
                     at("uses", at("spec", fn)))
 
     key, binding = at("edge", "d"), at("seen", "d")
-    stale = ["||", ["||", ["!", binding], ["!=", binding, at("intentIndex", key)]],
-             ["!=", at("intentName", binding), key]]
+    target = call("advanceVisit", cell("state", "f"), key, binding, at("intentIndex", key),
+                  at("intentName", binding), at("impl", binding))
     peak, local = at("peakCells", "f"), at("cellsUsed", "f")
     include = call("includePeak", "f", peak, at("peakCells", "g"))
-    descend = [["var", "d", call("advanceVisit", cell("state", "f"))],
-               guard(stale, ["do", call("error", ["text", "internal-edge"])]),
-               ["var", "g", at("impl", binding)],
+    descend = [["var", "g", target],
+               guard(["!", "g"], ["do", call("error", ["text", "internal-edge"])]),
                guard([">", at("state", "g"), 0], issue(at("fnLine", "g"), "cycle", at("fnName", "g"))),
                ["if", ["!", at("state", "g")], [["set", "f", start("g", "f")]], [["set", peak, include]]]]
     finish = call("finishVisit", cell("state", "f"), cell("visitParent", "f"),
@@ -8143,7 +8146,7 @@ def check_call_peaks(bodies, sequence, guard, issue):
                   cell("peakCells", at("visitParent", "f")), local)
     require(bodies["sortFn"] == [
         guard(["<", at("state", "root"), 0], ["return", 0]), ["var", "f", start("root", 0)],
-        ["while", "f", [["if", at("edge", at("state", "f")), descend, [["set", "f", finish]]]]],
+        ["while", "f", [["var", "d", at("state", "f")], ["if", key, descend, [["set", "f", finish]]]]],
         ["return", 0]], "sortFn: incorrect call schedule or frame peak")
     require(bodies["resolve"][-3:] == [
         ["set", "f", 1], ["while", ["<=", "f", at("nf")],

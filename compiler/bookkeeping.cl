@@ -43,17 +43,20 @@ proc startVisit implements StartVisit {
     [callee] return callee;
 }
 
-// Every nonempty list has a trailing zero, including the last list.
-intent AdvanceVisit(scanCell[1]: 1..65535) -> 1..65534 {
+// A scheduled edge must resolve in both directions to the same intent.
+// The last cell is always a terminator, so a real edge can advance once.
+intent AdvanceVisit(scanCell[1]: 1..65535, declared: 1..65535, binding: 0..1024,
+                    mappedIntent: 0..1024, mappedName: 0..65535, callee: 0..1024) -> 0..1024 {
     uses [];
     requires scanCell[0] < 65535;
     updates scanCell[0] = scanCell[0] + 1;
-    ensures result == scanCell[0];
+    ensures result == (binding != 0 && mappedIntent == binding && mappedName == declared ? callee : 0);
 }
 proc advanceVisit implements AdvanceVisit {
     [scanCell] var priorEdge: 1..65534 = scanCell[0];
     [scanCell,priorEdge] scanCell[0] = priorEdge + 1;
-    [priorEdge] return priorEdge;
+    [binding,mappedIntent] if (binding == 0 || binding != mappedIntent) { [] return 0; }
+    [mappedName,declared,callee] return mappedName == declared ? callee : 0;
 }
 
 // Only one callee frame is active at a time. An already scheduled

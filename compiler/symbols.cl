@@ -169,14 +169,14 @@ proc finishEdges implements FinishEdges {
     [first] return first;
 }
 
-// A nonzero request looks for a name. Zero looks for the first unused
-// declaration. Negative results identify a hit, zero ends the scan,
-// and the only continuation is the immediately following legal cell.
-intent ScanEdge(position: 1..65535, declared: 0..65535, requested: 0..65535,
-                binding: 0..1024) -> -65534..65535 {
+// A negative position is a hit. The last cell is always a terminator,
+// so -65535 can only request indexing after eight misses. A zero name
+// instead asks for the first unused declaration, with no scan cutoff.
+intent ScanEdge(first: 1..65535, position: 1..65535, declared: 0..65535,
+                requested: 0..65535, binding: 0..1024) -> -65535..65535 {
     uses [];
-    requires (position < 65535 || declared == 0) && (declared != 0 || binding == 0);
-    ensures result == (declared == 0 ? 0 :
+    requires first <= position && (position < 65535 || declared == 0) && (declared != 0 || binding == 0);
+    ensures result == (declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :
         (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1);
 }
 proc scanEdge implements ScanEdge {
@@ -184,6 +184,7 @@ proc scanEdge implements ScanEdge {
     [requested] if (requested == 0) {
         [binding,position] return binding != 0 ? position + 1 : -position;
     }
+    [position,first] if (position - first >= 8) { [] return -65535; }
     [declared,requested,position] return declared != requested ? position + 1 : -position;
 }
 

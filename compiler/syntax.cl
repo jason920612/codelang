@@ -150,11 +150,10 @@ unverified proc has(list,name,owner) uses [edgeWindow,edge,seen,scanEdge,indexEd
     // order, even when an index already exists for this list.
     [name,edgeWindow,owner,list] if (!name || edgeWindow[owner]!=list) {
         [list] var d = list;
-        [d,name,list] while (d>0 && (!name || d<list+8)) {
-            [scanEdge,edge,d,name,seen] d = scanEdge(d,edge[d],name,seen[d]);
+        [d] while (d>0) {
+            [scanEdge,list,d,edge,name,seen] d = scanEdge(list,d,edge[d],name,seen[d]);
         }
-        [d] if (d<=0) { [d] return -d; }
-        [edge,d] if (!edge[d]) { [] return 0; }
+        [d] if (d!=-65535) { [d] return -d; }
         [list] d = list;
         [edge,d] while (edge[d]) {
             [indexEdge,edgeIndex,edge,d,owner] d = indexEdge(edgeIndex[edge[d],1],owner,d);
