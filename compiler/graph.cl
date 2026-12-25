@@ -86,7 +86,7 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
     [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
     [] return 0;
 }
-unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,num,showRange,showProof,put,part,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,showProof,put,part,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
     // One space per column, including the deepest statement at level 49.
     [json,part,indent,d] var lead = json ? "[" : part("                                                                         ",0,indent(d+1));
     [put,json] put(json ? "[" : "{\n");
@@ -95,41 +95,45 @@ unverified proc showBlock(i,json,d) uses [val,executable,statementAfter,extent,n
         [put,lead] put(lead);
         [json] if (json!=2) { [showEdges,deps,i,json] showEdges(deps[i],json); }
         [action,i] var k = action[i];
+        [k] var branch = k=="if" || k=="while";
+        [] var grouped = 0;
         [json] if (json) {
             [put] put(","); [quote,k] quote(k); [put] put(",");
-            [k] if (k=="var") { [quote,variable,i] quote(variable[i]); [put] put(","); [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); } else { [showRange,i] showRange(i,1); } }
+            [k] if (k=="var") {
+                [quote,variable,i] quote(variable[i]); [put] put(",");
+                [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); }
+                else { [showRange,i] showRange(i,1); }
+            }
             [k] if (k=="set") { [showExpr,lhs,i] showExpr(lhs[i],1); [put] put(","); }
-            [showExpr,rhs,i] showExpr(rhs[i],1);
-            [k] if (k=="if" || k=="while") { [put] put(","); [json] if (json==1) { [showProof,i] showProof(i,1); } [showBlock,yes,i,d,json] showBlock(yes[i],json,d+1); }
-            [k] if (k=="if") { [put] put(","); [showBlock,no,i,d,json] showBlock(no[i],json,d+1); }
-            [put] put("]");
-            [json,after,i,executable,statementAfter] if (json==2 ? executable(after[i],statementAfter[after[i]]) : after[i]) { [put] put(","); }
         } else {
             [put] put(" ");
-            [k] if (k=="if" || k=="while") {
-                [put,k] put(k); [put] put(" ("); [showExpr,rhs,i] showExpr(rhs[i],0); [put] put(") "); [showProof,i] showProof(i,0);
-                [showBlock,yes,i,d] showBlock(yes[i],0,d+1);
-                [no,i] if (no[i]) { [put] put(" else "); [showBlock,no,i,d] showBlock(no[i],0,d+1); }
-            } else {
-                [k] if (k=="var") { [put] put("var "); [put,variable,i] put(variable[i]); [showRange,i] showRange(i,0); [put] put(" = "); }
-                [k] if (k=="return" || k=="stream" || k=="seal" || k=="release" || k=="assert") { [put,k] put(k); [put] put(" "); }
-                // A statement may start with a legal identifier that is
-                // also a keyword. Keep calls and lvalues unambiguous.
-                [k,val,lhs,i,rhs] var head = k=="set" ? val[lhs[i]] : k=="do" ? val[rhs[i]] : 0;
-                [head] var grouped = head=="if" || head=="while" || head=="var" || head=="return";
+            [k] if (k=="set" || k=="do") {
+                [groupHead,val,k,lhs,rhs,i] grouped = groupHead(val[k=="set" ? lhs[i] : rhs[i]]);
                 [grouped] if (grouped) { [put] put("("); }
                 [k] if (k=="set") {
                     [showExpr,lhs,i] showExpr(lhs[i],0);
-                    [grouped] if (grouped) { [put] put(")"); }
-                    [put] put(" = ");
+                    [put,grouped] put(grouped ? ") = " : " = ");
                 }
-                [showExpr,rhs,i] showExpr(rhs[i],0);
-                [k,grouped] if (k=="do" && grouped) { [put] put(")"); }
-                [put] put(";");
+            } else {
+                [put,k] put(k); [put,branch] put(branch ? " (" : " ");
+                [k] if (k=="var") {
+                    [put,variable,i] put(variable[i]); [showRange,i] showRange(i,0); [put] put(" = ");
+                }
             }
-            [put] put("\n");
         }
+        [showExpr,rhs,i,json] showExpr(rhs[i],json!=0);
+        [branch] if (branch) {
+            [put,json] put(json ? "," : ") ");
+            [json] if (json!=2) { [showProof,i,json] showProof(i,json); }
+            [showBlock,yes,i,json,d] showBlock(yes[i],json,d+1);
+            [json,k,no,i] if (json ? k=="if" : no[i]) {
+                [put,json] put(json ? "," : " else ");
+                [showBlock,no,i,json,d] showBlock(no[i],json,d+1);
+            }
+        }
+        [put,json,branch,k,grouped] put(json ? "]" : branch ? "\n" : k=="do" && grouped ? ");\n" : ";\n");
         [json,executable,statementAfter,after,i] i = json==2 ? executable(after[i],statementAfter[after[i]]) : after[i];
+        [json,i] if (json && i) { [put] put(","); }
     }
     // Outer source blocks are closed by their owner after any proof.
     [json] if (json) { [put] return put("]"); }

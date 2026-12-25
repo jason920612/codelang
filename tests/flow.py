@@ -4936,6 +4936,19 @@ fn safe implements Safe {
         assert int(invoke(clc, "run", src, "safe", n, "--strict")) == int(n)
     for text in [
         base + "proc test implements I { [] var if = 0; [x] (if) = x; [if] return if; }",
+        """unverified proc return() uses [] { [] return 1; }
+unverified proc var() uses [] { [] return 2; }
+buffer while[2];
+unverified proc main() uses [while,return,var] {
+    [] var if = 0;
+    [if] (if) = if+2;
+    [if,while] (while[0]) = if;
+    [return] (return());
+    [var] (var());
+    [if] if (if) {} else { [while] (while[0]) = 0; }
+    [if] while (if) { [if] (if) = if-1; }
+    [while] return while[0];
+}""",
         "unverified proc return() uses [] { [] return 1; } "
         "unverified proc main() uses [return] { [return] (return()); [] return 0; }",
     ]:

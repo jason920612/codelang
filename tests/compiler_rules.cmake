@@ -126,6 +126,15 @@ reject("${broken}" "(proof-required|postcondition) AssembleText")
 string(REPLACE "+ (module == 0 ?" "+ (module == 1 ?" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EmitJoin")
 # The last level fits, slot numbers survive and '?' never begins a trigraph.
+string(REPLACE "[name] if (name == \"var\" || name == \"return\") { [] return 1; }"
+               "[name] if (name == \"var\" || name == \"return\") { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required GroupHead")
+string(REPLACE "[name] return name == \"if\" || name == \"while\" ? 1 : 0;"
+               "[name] return name == \"if\" || name == \"while\" ? 0 : 0;" broken "${original}")
+reject("${broken}" "proof-required GroupHead")
+string(REPLACE "[name] return name == \"if\" || name == \"while\" ? 1 : 0;"
+               "[name] return name == \"if\" || name == \"while\" ? 1 : 1;" broken "${original}")
+reject("${broken}" "postcondition GroupHead")
 string(REPLACE "return depth + 24;" "return depth + 23;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) Indent")
 string(REPLACE "position == 6 ? \"_6\" : \"_7\")))" "position == 6 ? \"_7\" : \"_6\")))" broken "${original}")

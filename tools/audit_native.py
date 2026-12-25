@@ -1663,7 +1663,7 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
-FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
+FORMAT_FUNCTIONS = ("indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
 
@@ -1675,6 +1675,11 @@ def check_format_contracts(functions):
 
     columns = ["?:", ["<=", "depth", 8], ["*", 4, "depth"], ["+", 32, ["-", "depth", 8]]]
     rule("indent", [["depth", [0, 49]]], [0, 73], ["==", "result", columns])
+
+    keyword = ["==", "name", ["text", "if"]]
+    for word in ("while", "var", "return"):
+        keyword = ["||", keyword, ["==", "name", ["text", word]]]
+    rule("groupHead", [["name", ["string"]]], [0, 1], ["==", "result", ["?:", keyword, 1, 0]])
 
     prefix = "struct cl_arg_"
     suffix = ["text", "_7"]
@@ -1859,7 +1864,7 @@ def check_format_output(procedures):
     require(bodies.keys() == set(FORMAT_PROCEDURES), "missing formatter caller")
     check_streams(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader", "moduleSignature"}),
-                         ("indent", {"showBlock"}), ("literalDigit", {"emitBytes"}),
+                         ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
 
@@ -1883,6 +1888,37 @@ def check_format_output(procedures):
             and block[3][2][0] == put("lead") and block[-4:-1] == [
                 guard("json", ["return", call("put", ["text", "]"])]), guard(["!", "d"], ["return", 0]), close],
             "showBlock: wrong indentation")
+
+    # One expression and one traversal for source, graph and body keys.
+    # The body key's mode 2 must never reach showExpr (where 2 means C).
+    def kind(word):
+        return ["==", "k", ["text", word]]
+
+    def nested(arm):
+        return ["do", call("showBlock", at(arm, "i"), "json", ["+", "d", 1])]
+
+    items = block[3][2]
+    require(items[2:5] == [["var", "k", at("action", "i")],
+            ["var", "branch", ["||", kind("if"), kind("while")]], ["var", "grouped", 0]]
+            and items[5][:2] == ["if", "json"], "showBlock: incorrect statement header")
+    left, right = at("lhs", "i"), at("rhs", "i")
+    prefix = items[5][3]
+    name = at("val", ["?:", kind("set"), left, right])
+    require(prefix[1][:3] == ["if", ["||", kind("set"), kind("do")], [
+            ["set", "grouped", call("groupHead", name)], guard("grouped", put(["text", "("])),
+            guard(kind("set"), ["do", call("showExpr", left, 0)],
+                  put(["?:", "grouped", ["text", ") = "], ["text", " = "]]))]],
+            "showBlock: ambiguous source name")
+    separator = ["?:", "json", ["text", ","], ["text", ") "]]
+    other = guard(["?:", "json", kind("if"), at("no", "i")],
+                  put(["?:", "json", ["text", ","], ["text", " else "]]), nested("no"))
+    closing = ["?:", ["&&", kind("do"), "grouped"], ["text", ");\n"], ["text", ";\n"]]
+    require(items[6:-2] == [
+        ["do", call("showExpr", right, ["!=", "json", 0])],
+        guard("branch", put(separator), guard(["!=", "json", 2], ["do", call("showProof", "i", "json")]),
+              nested("yes"), other),
+        put(["?:", "json", ["text", "]"], ["?:", "branch", ["text", "\n"], closing]])],
+        "showBlock: incorrect expression, proof or branch")
 
     # start..i is the pending direct span. Only a completed escape
     # advances start, and the last span ends at the input length.
@@ -7196,8 +7232,9 @@ def check_flow_links(bodies):
     native = ["==", "json", 2]
     following = ["?:", native, live(after), after]
     require(graph[1] == ["if", native, [["set", "i", live("i")]], []] and
-            graph[2][:2] == ["while", "i"] and graph[2][2][-1] == ["set", "i", following] and
-            graph[2][2][3][2][-1] == ["if", following, [["do", call("put", ["text", ","])]], []],
+            graph[2][:2] == ["while", "i"] and graph[2][2][-2:] == [
+                ["set", "i", following],
+                ["if", ["&&", "json", "i"], [["do", call("put", ["text", ","])]], []]],
             "showBlock: wrong executable key")
 
 

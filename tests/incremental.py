@@ -285,6 +285,12 @@ proc keep implements Keep {
     emit(branch, ["keep"], ["keep"], "keep")
     emit(branch.replace("[n] return n; }", "[n] return n; } else { [n] assert n <= 3; }"),
          ["keep"], [], "keep")
+    # Skip proof-only statements at both ends of the nested block.
+    # The executable key must not have a trailing comma after the variable.
+    nested = branch.replace("[n] return n; }", "[n] var t = n; }")
+    emit(nested, ["keep"], ["keep"], "keep")
+    emit(nested.replace("[n] var t = n;", "[n] assert n > 3; [n] var t = n; [t] assert t <= 10;"),
+         ["keep"], [], "keep")
 
     typed = (ROOT / "examples/units.cl").read_text(encoding="utf-8")
     emit(typed, ["twice", "onShelf"], ["twice", "onShelf"], "onShelf")

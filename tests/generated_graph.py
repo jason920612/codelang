@@ -2403,7 +2403,8 @@ def check(source, graph, effects):
             for field, value in [("output", [0, 0]), ("arithmetic", "i32"), ("ensures", None)]:
                 changed = [dict(f, **{field: value}) if f["fn"] == name else f for f in graph["functions"]]
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
-        for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
+        for name, field in (("groupHead", "ensures"), ("groupHead", "inputs"), ("indent", "ensures"),
+                            ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
                             ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
@@ -2428,6 +2429,12 @@ def check(source, graph, effects):
             ("showContract", ["call", "showUnit", ["at", "outUnit", "s"], 1], ["call", "showUnit", ["at", "outUnit", "s"], 0]),
             ("showSource", ["call", "showUnit", ["at", "declaredUnit", "n"], 0], 0),
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
+            ("showBlock", ["call", "showExpr", ["at", "rhs", "i"], ["!=", "json", 0]],
+                          ["call", "showExpr", ["at", "rhs", "i"], "json"]),
+            ("showBlock", ["?:", ["==", "k", ["text", "set"]], ["at", "lhs", "i"], ["at", "rhs", "i"]],
+                          ["at", "rhs", "i"]),
+            ("showBlock", ["?:", "json", ["==", "k", ["text", "if"]], ["at", "no", "i"]], ["at", "no", "i"]),
+            ("showBlock", ["call", "showProof", "i", "json"], ["call", "showProof", "i", 0]),
             ("showBlock", ["call", "indent", ["+", "d", 1]], ["call", "indent", "d"]),
             ("showBlock", ["call", "part", "lead", 0, ["call", "indent", "d"]],
                           ["call", "part", "lead", 1, ["call", "indent", "d"]]),
@@ -2584,6 +2591,7 @@ def check(source, graph, effects):
              ["?:", "x", ["at", "no", "i"], ["at", "yes", "i"]]),
             ("emitFlow", ["at", "statementAfter", ["at", "no", "i"]], ["at", "statementAfter", "i"]),
             ("showBlock", ["call", "executable", "i", ["at", "statementAfter", "i"]], "i"),
+            ("showBlock", ["&&", "json", "i"], ["&&", "json", ["at", "after", "i"]]),
         ]:
             changed = mutate_body(name, before, after)
             rejects(lambda: check_edge_index(changed), name + ": wrong flow link")

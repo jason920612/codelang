@@ -113,3 +113,14 @@ proc showView implements ShowView {
     [mode] if (mode == 2) { [decimal] return ",[" + decimal + "]"; }
     [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
 }
+
+// These four words unconditionally start a statement in the source
+// reader. A call or assignment to a name like this needs parentheses.
+intent GroupHead(name: string) -> 0..1 {
+    uses [];
+    ensures result == (name == "if" || name == "while" || name == "var" || name == "return" ? 1 : 0);
+}
+proc groupHead implements GroupHead {
+    [name] if (name == "var" || name == "return") { [] return 1; }
+    [name] return name == "if" || name == "while" ? 1 : 0;
+}
