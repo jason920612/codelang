@@ -64,9 +64,9 @@ intent TextPresence(side: -2..2, peerPositive: 0..1, peerEmpty: 0..1) -> -2..2 {
                        side <= 0 && peerEmpty == 1 ? -2 : 2);
 }
 proc textPresence implements TextPresence {
-    [side] if (side == 1) { [] return 1; }
-    [peerPositive,side] if (peerPositive == 1 && (side == 0 || side == 2)) { [] return 1; }
-    [peerEmpty,side] return peerEmpty == 1 && side <= 0 ? -2 : 2;
+    [side,peerPositive,peerEmpty] return
+        side == 1 || side >= 0 && peerPositive == 1 ? 1 :
+        side <= 0 && peerEmpty == 1 ? -2 : 2;
 }
 
 // Strengthen an existing weak comparison only if equality was
@@ -452,6 +452,5 @@ intent Precedes(a: string, b: string) -> 0..1 {
     ensures result == (a < b ? 1 : 0);
 }
 proc precedes implements Precedes {
-    [a,b] if (a == b) { [] return 0; }
-    [a,b] return b <= a ? 0 : 1;
+    [a,b] return a < b ? 1 : 0;
 }

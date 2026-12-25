@@ -441,14 +441,11 @@ intent ContainsRow(rows[4]: 0..32767, remaining: -2..8, rowId: 33..32767) -> 0..
         remaining > 3 && rows[3] == rowId ? 1 : 0);
 }
 proc containsRow implements ContainsRow {
-    [remaining] if (remaining <= 0) { [] return 0; }
-    [rows,rowId] if (rows[0] == rowId) { [] return 1; }
-    [remaining] if (remaining == 1) { [] return 0; }
-    [rows,rowId] if (rows[1] == rowId) { [] return 1; }
-    [remaining] if (remaining == 2) { [] return 0; }
-    [rows,rowId] if (rows[2] == rowId) { [] return 1; }
-    [remaining] if (remaining == 3) { [] return 0; }
-    [rows,rowId] return rows[3] == rowId ? 1 : 0;
+    [remaining,rows,rowId] return
+        remaining > 0 && rows[0] == rowId ||
+        remaining > 1 && rows[1] == rowId ||
+        remaining > 2 && rows[2] == rowId ||
+        remaining > 3 && rows[3] == rowId ? 1 : 0;
 }
 
 // A maximum is an input dominating every candidate, a minimum an

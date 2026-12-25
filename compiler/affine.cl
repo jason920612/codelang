@@ -136,23 +136,11 @@ intent SameTerms<i64>(a[16]: -9223372036854775808..9223372036854775807,
         a[15] == b[15] ? 1 : 0);
 }
 proc sameTerms implements SameTerms {
-    [a,b] if (a[0] != b[0]) { [] return 0; }
-    [a,b] if (a[1] != b[1]) { [] return 0; }
-    [a,b] if (a[2] != b[2]) { [] return 0; }
-    [a,b] if (a[3] != b[3]) { [] return 0; }
-    [a,b] if (a[4] != b[4]) { [] return 0; }
-    [a,b] if (a[5] != b[5]) { [] return 0; }
-    [a,b] if (a[6] != b[6]) { [] return 0; }
-    [a,b] if (a[7] != b[7]) { [] return 0; }
-    [a,b] if (a[8] != b[8]) { [] return 0; }
-    [a,b] if (a[9] != b[9]) { [] return 0; }
-    [a,b] if (a[10] != b[10]) { [] return 0; }
-    [a,b] if (a[11] != b[11]) { [] return 0; }
-    [a,b] if (a[12] != b[12]) { [] return 0; }
-    [a,b] if (a[13] != b[13]) { [] return 0; }
-    [a,b] if (a[14] != b[14]) { [] return 0; }
-    [a,b] if (a[15] != b[15]) { [] return 0; }
-    [] return 1;
+    [a,b] return
+        a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] &&
+        a[4] == b[4] && a[5] == b[5] && a[6] == b[6] && a[7] == b[7] &&
+        a[8] == b[8] && a[9] == b[9] && a[10] == b[10] && a[11] == b[11] &&
+        a[12] == b[12] && a[13] == b[13] && a[14] == b[14] && a[15] == b[15] ? 1 : 0;
 }
 
 // A - k*B is a residual with a zero second weight. Every coordinate

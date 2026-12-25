@@ -236,14 +236,16 @@ string(REPLACE "last - sizeInBytes;" "last - sizeInBytes + 1;" broken "${origina
 reject("${broken}" "(proof-required|postcondition) SpanPosition")
 # Text positions carry only zero and nonzero into a length. Treating
 # weak order as strict or reversing a prefix comparison changes the rule.
-string(REPLACE "side == 1) { [] return 1; }\n    [peerPositive,side]" "side >= 1) { [] return 1; }\n    [peerPositive,side]" broken "${original}")
+string(REPLACE "return\n        side == 1 || side >= 0 && peerPositive"
+               "return\n        side >= 1 || side >= 0 && peerPositive" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextPresence")
 string(REPLACE "return prior == -2 ? -1 : 3;" "return prior == -2 ? 1 : 3;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextConsequence")
 string(REPLACE "if (best > candidate)" "if (best < candidate)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ChoosePrefix")
 # Reversing the strict comparison or choosing the other sign must fail.
-string(REPLACE "return b <= a ? 0 : 1;" "return a <= b ? 0 : 1;" broken "${original}")
+string(REPLACE "[a,b] return a < b ? 1 : 0;"
+               "[a,b] return b < a ? 1 : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) Precedes")
 string(REPLACE "predicate == 1 || predicate == 6 ? 1 : -1;" "predicate == 1 || predicate == 6 ? -1 : 1;" broken "${original}")
 reject("${broken}" "(assertion|proof-required|postcondition)")
@@ -541,8 +543,8 @@ reject("${broken}" "(proof-required|postcondition) MatchBases")
 string(REPLACE "unknownA != 0 || unknownB != 0 || baseA != baseB"
   "unknownA != 0 && unknownB != 0 || baseA != baseB" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) MatchBases")
-string(REPLACE "[a,b] if (a[15] != b[15]) { [] return 0; }"
-  "[a,b] if (a[14] != b[14]) { [] return 0; }" broken "${original}")
+string(REPLACE "a[14] == b[14] && a[15] == b[15]"
+               "a[14] == b[14] && a[14] == b[14]" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) SameTerms")
 string(REPLACE "id != y ? (id != x ? 0 : 1) : -1;"
   "id != y ? (id != x ? 0 : -1) : 1;" broken "${original}")
@@ -583,11 +585,11 @@ reject("${broken}" "proof-required FullWindow")
 
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
-string(REPLACE "first < 0 || last < first || first > limit"
-  "first < -1 || last < first || first > limit" broken "${original}")
+string(REPLACE "return\n        first >= 0 && first <= last && first <= limit"
+               "return\n        first >= -1 && first <= last && first <= limit" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
-string(REPLACE "most < least || most > capacityLimit"
-  "most < least || most >= capacityLimit" broken "${original}")
+string(REPLACE "least <= most && most <= capacityLimit ? 1 : 0;"
+               "least <= most && most < capacityLimit ? 1 : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
 string(REPLACE "[highEnd] return highEnd;"
   "[lowEnd] return lowEnd;" broken "${original}")
@@ -1663,8 +1665,8 @@ reject("${broken}" "proof-required RootMatch")
 string(REPLACE "[hiA,loB,hiB,loA] if (hiA < loB || hiB < loA) { [] return 0; }"
                "[hiA,loB,hiB,loA] if (hiA <= loB || hiB < loA) { [] return 0; }" broken "${original}")
 reject("${broken}" "proof-required RootMatch")
-string(REPLACE "if (remaining == 3)"
-               "if (remaining == 4)" broken "${original}")
+string(REPLACE "remaining > 3 && rows[3] == rowId ? 1 : 0;"
+               "remaining > 4 && rows[3] == rowId ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
 string(REPLACE "prior < 0 && against > 0 || prior > 0 && against < 0"
                "prior < 0 && against > 0 || prior > 0 && against > 0" broken "${original}")
@@ -1757,11 +1759,11 @@ reject("${broken}" "proof-required EntryOrder")
 string(REPLACE "if (linear == 1 || collectingGuard == 0)"
   "if (linear == 1 && collectingGuard == 0)" broken "${original}")
 reject("${broken}" "proof-required EntryOrder")
-string(REPLACE "mHi > dLo && side > 0 ? 0 : source;"
-  "mHi > dLo && side > 1 ? 0 : source;" broken "${original}")
+string(REPLACE "return\n        dLo > 0 && mLo >= 0 && (mHi <= dLo || side <= 0)"
+               "return\n        dLo > 0 && mLo >= 0 && (mHi <= dLo || side <= 1)" broken "${original}")
 reject("${broken}" "proof-required PartialProduct")
-string(REPLACE "mLo < dHi && (side < 0 || side == 3)"
-  "mLo < dHi && (side < 0 || side == 2)" broken "${original}")
+string(REPLACE "mLo >= dHi || side >= 0 && side <= 2)\n        ? source"
+               "mLo >= dHi || side >= 0 && side <= 3)\n        ? source" broken "${original}")
 reject("${broken}" "proof-required PartialProduct")
 string(REPLACE "remainderBound(dLo < 0 ? dLo : dHi);"
   "remainderBound(dLo < 0 ? dHi : dLo);" broken "${original}")
@@ -1913,8 +1915,9 @@ string(REPLACE "[originCell,a] originCell[0] = a;" "[originCell,b] originCell[0]
 reject("${broken}" "update-value")
 string(REPLACE "[keys,position,keyId] keys[position] = keyId;" "[keys,position,keyId] keys[15-position] = keyId;" broken "${original}")
 reject("${broken}" "update-index")
-string(REPLACE "a[15] != b[15]" "a[15] != b[14]" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "a[14] == b[14] && a[15] == b[15]"
+               "a[14] == b[14] && a[15] == b[14]" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) SameTerms")
 string(REPLACE "orderBound(lowOld,lowPeer,side,0)" "orderBound(lowOld,lowPeer,side,1)" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "[relationCell,joined] relationCell[0] = joined;" "[relationCell,joined] relationCell[0] = -joined;" broken "${original}")
@@ -2111,8 +2114,9 @@ string(REPLACE "savedPaths[0] * 1000001 + cost" "savedPaths[0] * 1000000 + cost"
 reject("${broken}" "assertion")
 string(REPLACE "if (yLo <= -1 && yHi >= -1)" "if (yLo < -1 && yHi >= -1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "highDigit > limit || lowDigit < -limit" "highDigit >= limit || lowDigit < -limit" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "return\n        lowDigit < -limit || highDigit > limit ? 0"
+               "return\n        lowDigit < -limit || highDigit >= limit ? 0" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) ResidualFits")
 string(REPLACE "if (endpoint > limit) { [endpoint,limit] return endpoint - limit;" "if (endpoint > limit) { [endpoint,limit] return endpoint - limit - 1;" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "    [reads] reads[1] = 0;" "    [reads] reads[1] = reads[1];" broken "${original}")

@@ -14,13 +14,11 @@ intent ResidualFits<i64>(lowPart: -9223372036854775808..9223372036854775807,
             (lowPart < 0 && lowDigit < 0 || highPart > 0 && highDigit > 0 ? 0 : 1));
 }
 proc residualFits implements ResidualFits {
-    [lowDigit,highDigit,limit] if (highDigit > limit || lowDigit < -limit) { [] return 0; }
-    [subtracting] if (subtracting == 1) {
-        [lowPart,lowDigit,highPart,highDigit] return (lowPart >= 0 || lowDigit >= 0) &&
-            (highPart <= 0 || highDigit <= 0) ? 1 : 0;
-    }
-    [lowPart,highDigit,highPart,lowDigit] return (lowPart >= 0 || highDigit <= 0) &&
-        (highPart <= 0 || lowDigit >= 0) ? 1 : 0;
+    [lowDigit,highDigit,limit,subtracting,lowPart,highPart] return
+        lowDigit < -limit || highDigit > limit ? 0 :
+        subtracting == 0 ?
+            (lowPart < 0 && highDigit > 0 || highPart > 0 && lowDigit < 0 ? 0 : 1) :
+            (lowPart < 0 && lowDigit < 0 || highPart > 0 && highDigit > 0 ? 0 : 1);
 }
 
 // Truncation toward zero gives |trunc(x/d)*m| <= |x| whenever
@@ -38,13 +36,10 @@ intent PartialProduct<i64>(source: 33..32767,
         dHi < 0 && mHi <= 0 && (mLo >= dHi || side >= 0 && side <= 2) ? source : 0);
 }
 proc partialProduct implements PartialProduct {
-    [dLo,mLo] if (dLo > 0 && mLo >= 0) {
-        [mHi,dLo,side,source] return mHi > dLo && side > 0 ? 0 : source;
-    }
-    [dHi,mHi] if (dHi < 0 && mHi <= 0) {
-        [mLo,dHi,side,source] return mLo < dHi && (side < 0 || side == 3) ? 0 : source;
-    }
-    [] return 0;
+    [dLo,mLo,mHi,side,dHi,source] return
+        dLo > 0 && mLo >= 0 && (mHi <= dLo || side <= 0) ||
+        dHi < 0 && mHi <= 0 && (mLo >= dHi || side >= 0 && side <= 2)
+        ? source : 0;
 }
 
 // With a nonzero divisor interval the greatest possible |d|-1

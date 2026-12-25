@@ -472,10 +472,7 @@ static V z_fullWindow(V v0,V v1,V v2){
 if(v2<1LL||v2>1024LL) cl_stop("argument-range");
 return f_fullWindow(v0,v1,v2);}
 static long long f_windowSource(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if((((v0 < (0LL)) || (v1 < v0)) || (v0 > v5))){
-return (0LL);
-}
-return ((((v2 < (0LL)) || (v3 < v2)) || (v3 > v4)) ? (0LL) : (1LL));
+return (((((((v0 >= (0LL)) && (v0 <= v1)) && (v0 <= v5)) && (v2 >= (0LL))) && (v2 <= v3)) && (v3 <= v4)) ? (1LL) : (0LL));
 }
 static V z_windowSource(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v4<1LL||v4>1024LL) cl_stop("argument-range");
@@ -2188,55 +2185,7 @@ if(v0<0LL||v0>1LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return f_matchBases(v0,v1,v2,v3);}
 static long long f_sameTerms(const long long v0[16], const long long v1[16]) {
-if((v0[(0LL)] != v1[(0LL)])){
-return (0LL);
-}
-if((v0[(1LL)] != v1[(1LL)])){
-return (0LL);
-}
-if((v0[(2LL)] != v1[(2LL)])){
-return (0LL);
-}
-if((v0[(3LL)] != v1[(3LL)])){
-return (0LL);
-}
-if((v0[(4LL)] != v1[(4LL)])){
-return (0LL);
-}
-if((v0[(5LL)] != v1[(5LL)])){
-return (0LL);
-}
-if((v0[(6LL)] != v1[(6LL)])){
-return (0LL);
-}
-if((v0[(7LL)] != v1[(7LL)])){
-return (0LL);
-}
-if((v0[(8LL)] != v1[(8LL)])){
-return (0LL);
-}
-if((v0[(9LL)] != v1[(9LL)])){
-return (0LL);
-}
-if((v0[(10LL)] != v1[(10LL)])){
-return (0LL);
-}
-if((v0[(11LL)] != v1[(11LL)])){
-return (0LL);
-}
-if((v0[(12LL)] != v1[(12LL)])){
-return (0LL);
-}
-if((v0[(13LL)] != v1[(13LL)])){
-return (0LL);
-}
-if((v0[(14LL)] != v1[(14LL)])){
-return (0LL);
-}
-if((v0[(15LL)] != v1[(15LL)])){
-return (0LL);
-}
-return (1LL);
+return (((((((((((((((((v0[(0LL)] == v1[(0LL)]) && (v0[(1LL)] == v1[(1LL)])) && (v0[(2LL)] == v1[(2LL)])) && (v0[(3LL)] == v1[(3LL)])) && (v0[(4LL)] == v1[(4LL)])) && (v0[(5LL)] == v1[(5LL)])) && (v0[(6LL)] == v1[(6LL)])) && (v0[(7LL)] == v1[(7LL)])) && (v0[(8LL)] == v1[(8LL)])) && (v0[(9LL)] == v1[(9LL)])) && (v0[(10LL)] == v1[(10LL)])) && (v0[(11LL)] == v1[(11LL)])) && (v0[(12LL)] == v1[(12LL)])) && (v0[(13LL)] == v1[(13LL)])) && (v0[(14LL)] == v1[(14LL)])) && (v0[(15LL)] == v1[(15LL)])) ? (1LL) : (0LL));
 }
 static V z_sameTerms(const V v0[16],const V v1[16]){
 return f_sameTerms(v0,v1);}
@@ -3137,28 +3086,7 @@ if(v3<0LL||v3>7LL) cl_stop("argument-range");
 if(!((((v3 < v2) && (v0[v3] >= (33LL))) && (v0[v3] < v1)))) cl_stop("precondition");
 return f_groupRow(v0,v1,v2,v3);}
 static long long f_containsRow(const long long v0[4], long long v1, long long v2) {
-if((v1 <= (0LL))){
-return (0LL);
-}
-if((v0[(0LL)] == v2)){
-return (1LL);
-}
-if((v1 == (1LL))){
-return (0LL);
-}
-if((v0[(1LL)] == v2)){
-return (1LL);
-}
-if((v1 == (2LL))){
-return (0LL);
-}
-if((v0[(2LL)] == v2)){
-return (1LL);
-}
-if((v1 == (3LL))){
-return (0LL);
-}
-return ((v0[(3LL)] == v2) ? (1LL) : (0LL));
+return ((((((v1 > (0LL)) && (v0[(0LL)] == v2)) || ((v1 > (1LL)) && (v0[(1LL)] == v2))) || ((v1 > (2LL)) && (v0[(2LL)] == v2))) || ((v1 > (3LL)) && (v0[(3LL)] == v2))) ? (1LL) : (0LL));
 }
 static V z_containsRow(const V v0[4],V v1,V v2){
 for(int j=0;j<4;++j) if(v0[j]<0LL||v0[j]>32767LL) cl_stop("argument-range");
@@ -4493,26 +4421,14 @@ if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
 return f_doubleDivision(v0,v1,v2,v3,v4);}
 static long long f_residualFits(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if(((v3 > v4) || (v2 < -(v4)))){
-return (0LL);
-}
-if((v5 == (1LL))){
-return ((((v0 >= (0LL)) || (v2 >= (0LL))) && ((v1 <= (0LL)) || (v3 <= (0LL)))) ? (1LL) : (0LL));
-}
-return ((((v0 >= (0LL)) || (v3 <= (0LL))) && ((v1 <= (0LL)) || (v2 >= (0LL)))) ? (1LL) : (0LL));
+return (((v2 < -(v4)) || (v3 > v4)) ? (0LL) : ((v5 == (0LL)) ? ((((v0 < (0LL)) && (v3 > (0LL))) || ((v1 > (0LL)) && (v2 < (0LL)))) ? (0LL) : (1LL)) : ((((v0 < (0LL)) && (v2 < (0LL))) || ((v1 > (0LL)) && (v3 > (0LL)))) ? (0LL) : (1LL))));
 }
 static V z_residualFits(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v4<0LL||v4>9223372036854775807LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
 return f_residualFits(v0,v1,v2,v3,v4,v5);}
 static long long f_partialProduct(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if(((v1 > (0LL)) && (v3 >= (0LL)))){
-return (((v4 > v1) && (v5 > (0LL))) ? (0LL) : v0);
-}
-if(((v2 < (0LL)) && (v4 <= (0LL)))){
-return (((v3 < v2) && ((v5 < (0LL)) || (v5 == (3LL)))) ? (0LL) : v0);
-}
-return (0LL);
+return (((((v1 > (0LL)) && (v3 >= (0LL))) && ((v4 <= v1) || (v5 <= (0LL)))) || (((v2 < (0LL)) && (v4 <= (0LL))) && ((v3 >= v2) || ((v5 >= (0LL)) && (v5 <= (2LL)))))) ? v0 : (0LL));
 }
 static V z_partialProduct(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v0<33LL||v0>32767LL) cl_stop("argument-range");
@@ -5703,13 +5619,7 @@ if(v0<0LL||v0>4096LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return f_textEndpoint(v0,v1);}
 static long long f_textPresence(long long v0, long long v1, long long v2) {
-if((v0 == (1LL))){
-return (1LL);
-}
-if(((v1 == (1LL)) && ((v0 == (0LL)) || (v0 == (2LL))))){
-return (1LL);
-}
-return (((v2 == (1LL)) && (v0 <= (0LL))) ? (-2LL) : (2LL));
+return (((v0 == (1LL)) || ((v0 >= (0LL)) && (v1 == (1LL)))) ? (1LL) : (((v0 <= (0LL)) && (v2 == (1LL))) ? (-2LL) : (2LL)));
 }
 static V z_textPresence(V v0,V v1,V v2){
 if(v0<-2LL||v0>2LL) cl_stop("argument-range");
@@ -6045,10 +5955,7 @@ if(v0<0LL||v0>16LL) cl_stop("argument-range");
 if(v1<-32LL||v1>32LL) cl_stop("argument-range");
 return f_countFactors(v0,v1);}
 static long long f_precedes(const char *v0, const char *v1) {
-if((cl_text_different(v0,v1)==0)){
-return (0LL);
-}
-return ((cl_text_different(v1,v0)<=0) ? (0LL) : (1LL));
+return ((cl_text_different(v0,v1)<0) ? (1LL) : (0LL));
 }
 static V z_precedes(V t0,V t1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");

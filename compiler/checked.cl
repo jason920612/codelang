@@ -95,8 +95,9 @@ intent WindowSource<i64>(first: -9223372036854775808..9223372036854775807,
                        least >= 0 && least <= most && most <= capacityLimit ? 1 : 0);
 }
 proc windowSource implements WindowSource {
-    [first,last,limit] if (first < 0 || last < first || first > limit) { [] return 0; }
-    [least,most,capacityLimit] return least < 0 || most < least || most > capacityLimit ? 0 : 1;
+    [first,last,limit,least,most,capacityLimit] return
+        first >= 0 && first <= last && first <= limit &&
+        least >= 0 && least <= most && most <= capacityLimit ? 1 : 0;
 }
 
 // For start = base + offset use the greatest possible offset. A
