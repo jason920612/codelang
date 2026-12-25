@@ -755,6 +755,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_term_evidence, "unproved operand equality"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
          check_contract_import, "wrong comparison choice"),
+        ("inRange", "projectionPair(residualRow, remaining,", "projectionPair(residualRow, 0 * remaining,",
+         check_range_flow, "incorrect range projection"),
         ("refine", "origin[v], 0, 0, 0, 0);", "origin[v], 1, 0, 1, 0);",
          check_range_flow, "incorrect range projection"),
         ("symbolic", "var ordered = (slot[e] == 2);", "var ordered = (slot[e] == 1);",

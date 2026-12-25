@@ -1,23 +1,3 @@
-// Given the previously established multiple, compare the next two
-// coefficients without ever forming a product. Zero means no nonzero
-// coordinate yet. M+1 is outside the set of possible exact quotients.
-intent RatioStep<i64>(prior: -18014398509481984..18014398509481984,
-                      fact: -18014398509481984..18014398509481984,
-                      wanted: -18014398509481984..18014398509481984)
-    -> -18014398509481984..18014398509481985 {
-    uses [];
-    ensures result == (wanted == 0 ? (fact == 0 ? prior : 18014398509481985) :
-        fact != 0 && fact % wanted == 0 && (prior == 0 || prior == fact / wanted)
-        ? fact / wanted : 18014398509481985);
-}
-proc ratioStep implements RatioStep {
-    [wanted] if (wanted == 0) { [fact,prior] return fact == 0 ? prior : 18014398509481985; }
-    [fact,wanted] if (fact == 0 || fact % wanted != 0) { [] return 18014398509481985; }
-    [fact,wanted] var quotient: -18014398509481984..18014398509481984 = fact / wanted;
-    [prior,quotient] if (prior != 0 && quotient != prior) { [] return 18014398509481985; }
-    [quotient] return quotient;
-}
-
 // Test fact = scale * wanted on the 16 coefficients without multiplying.
 // For M = 2^54, the quotient difference has magnitude <= 2M and the
 // remainder has magnitude < M. With B = 2^56, each (x+B)%B is in [0,B)

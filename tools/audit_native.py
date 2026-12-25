@@ -6368,7 +6368,7 @@ RANGE_PROCEDURES = ("refine", "inRange")
 def check_range_flow(procedures):
     """Only project affine rows, with the source, orientation and budget of each projection fixed."""
     from prove_runtime import require
-    projection = {"projectFact", "residualRow", "residualTerms", "rowExcess"}
+    projection = {"projectFact", "residualRow", "residualTerms", "rowExcess", "pivotScale", "projectionPair"}
     clients = {p["proc"] for p in procedures if projection.intersection(p["uses"])}
     raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
     require(clients == {"inRange", "refine"} and raw.keys() == set(RANGE_PROCEDURES),
@@ -6420,24 +6420,25 @@ def check_range_flow(procedures):
     args = [at("origin", "v"), at("origin", "a"), "scale", at("direction", "a")]
     # The pivot only proposes a ratio. Its orientation must also be used for
     # the two full vectors and for the subsequent translation of constants.
-    multiple = call("zeroMultiple", "scale", terms("large"), terms("small"))
-    valid = ["&&", ["&&", "scale", call("fitsCoefficient", "scale")], multiple]
+    inverse, large, small = (at("residualRow", i) for i in range(3))
+    multiple = call("zeroMultiple", "scale", terms(large), terms(small))
     single = [
-        ["var", "inverse", [">", call("abs", slope("a")), call("abs", slope("v"))]],
-        ["var", "large", ["?:", "inverse", "a", "v"]],
-        ["var", "small", ["?:", "inverse", "v", "a"]],
-        ["var", "scale", call("ratioStep", 0, slope("large"), slope("small"))],
-        ["if", valid, [
-            ["var", "endpoint", ["?:", "inverse", call("dividedBound", *args), call("scaledBound", *args)]],
+        ["var", "scale", call("pivotScale", "residualRow", "a", "v", slope("a"), slope("v"))],
+        ["if", ["&&", "scale", multiple], [
+            ["var", "endpoint", ["?:", inverse, call("dividedBound", *args), call("scaledBound", *args)]],
             ["do", call("applyBound", *endpoints, "endpoint", "scale", at("direction", "a"))],
             refresh], []]]
+
+    def pair(prior):
+        return call("projectionPair", "residualRow", prior, at("direction", "a"), at("direction", "b"))
+
+    # The old plan is dead before the first pair. Save both weights
+    # before residualTerms writes all sixteen cells, then advance once.
     pairs = [
-        ["var", "signs", call("premiseSign", at("direction", "a"), at("direction", "b"))],
-        ["var", "remaining", ["?:", "signs", 2, 4]], *debit("remaining", "paid"),
+        ["var", "remaining", pair(0)], *debit("remaining", "paid"),
         ["while", "remaining", [
-            ["var", "ka", call("projectionFactor", "remaining", "signs", 0)],
-            ["var", "kb", call("projectionFactor", "remaining", "signs", 1)],
-            *project("ka", "kb"), ["set", "remaining", ["-", "remaining", 1]]]], refresh]
+            ["var", "ka", at("residualRow", 1)], ["var", "kb", at("residualRow", 2)],
+            *project("ka", "kb"), ["set", "remaining", pair("remaining")]]], refresh]
     more = ["!", "verdict"]
     probe = [
         *debit(17), ["var", "j", call("firstAxis", terms("a"))],
@@ -6451,9 +6452,9 @@ def check_range_flow(procedures):
 
 
 RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
-                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "equationFact", "premiseSign", "projectRange",
-                   "projectBound", "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
-                   "projectionFactor", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
+                   "abs", "fitsCoefficient", "pivotScale", "zeroMultiple", "affineFact", "equationFact", "premiseSign",
+                   "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
+                   "projectionPair", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
 
 
 def check_range_rules(functions):
@@ -6497,12 +6498,17 @@ def check_range_rules(functions):
          choose(["==", score(diffs), 0], 0, 1), writes=[["dst", j, d] for j, d in enumerate(diffs)],
          uses=["ResidualTerms", "RowExcess"])
 
-    quotient, invalid = ["/", "fact", "wanted"], str(m + 1)
-    exact = ["&&", ["!=", "fact", 0], ["==", ["%", "fact", "wanted"], 0]]
-    compatible = ["||", ["==", "prior", 0], ["==", "prior", quotient]]
-    rule("ratioStep", [[n, coef] for n in ("prior", "fact", "wanted")], [coef[0], invalid],
-         choose(["==", "wanted", 0], choose(["==", "fact", 0], "prior", invalid),
-                choose(["&&", exact, compatible], quotient, invalid)))
+    # A quotient truncated toward zero is nonzero exactly when the
+    # dividend has at least the magnitude of the nonzero divisor.
+    q = ["/", "wanted", "fact"]
+    forward = ["!=", q, 0]
+    plan = [choose(forward, 0, 1), choose(forward, "value", "premise"), choose(forward, "premise", "value")]
+    exact = choose(["==", ["%", "wanted", "fact"], 0], q, 0)
+    inverse = ["&&", ["!=", "wanted", 0], ["==", ["%", "fact", "wanted"], 0]]
+    rule("pivotScale", [["plan", full, [16]], ["premise", [1, 32]], ["value", [1, 32767]],
+                        ["fact", coef], ["wanted", coef]], coef,
+         choose(forward, exact, choose(inverse, ["/", "fact", "wanted"], 0)),
+         ["!=", "fact", 0], [["plan", j, value] for j, value in enumerate(plan)])
 
     # |fact/scale - wanted| <= 2m and |fact%scale| < m. With B = 4m
     # both residues are nonnegative and vanish only at zero. Even all
@@ -6544,9 +6550,9 @@ def check_range_rules(functions):
         return [cell_name, 0, choose(["&&", valid, [op, limit, prior]], limit, prior)]
 
     cells = [[name, full, [1]] for name in ("left", "right")]
-    sides = [("left", ">", "lowR"), ("right", "<", "highR")]
+    sides = [("left", ">"), ("right", "<")]
     writes = [update(name, op, ["&&", ["!=", "limit", marker], [op+"=", product, 0]], "limit")
-              for name, op, _ in sides]
+              for name, op in sides]
     rule("applyBound", cells + [["limit", domain]] + params[2:], [0, 0], 0, ["!=", k, 0], writes)
     rule("affineFact", [["factKind", [0, 3]]], bit,
          choose(["||", ["==", "factKind", 0], ["==", "factKind", 2]]), width="i32")
@@ -6556,22 +6562,6 @@ def check_range_rules(functions):
     rule("premiseSign", [["coefficient", sign], ["originalSign", sign]], sign,
          ["*", "coefficient", "originalSign"], width="i32")
     r = 3*m
-    residual = [str(-17*r), str(17*r)]
-    # Even treating the lower envelope as independent, the upper
-    # difference is in [-18,18] - [-17,1] in units of r.
-    difference = [str(-19*r), str(35*r)]
-    writes = [update(name, op, ["&&", [op+"=", "signA", 0], [op+"=", "signB", 0]],
-                     ["+", ["+", bound, "signA"], "signB"]) for name, op, bound in sides]
-    rule("projectRange", cells + [["lowR", residual], ["highR", difference], ["signA", sign], ["signB", sign]],
-         [0, 0], 0, writes=writes, uses=["ProjectBound"])
-
-    def candidate(op):
-        limit = ["+", ["+", "residual", "signA"], "signB"]
-        valid = ["&&", [op+"=", "signA", 0], [op+"=", "signB", 0]]
-        return choose(["&&", valid, [op, limit, "prior"]], limit, "prior")
-
-    rule("projectBound", [["prior", full], ["residual", difference], ["signA", sign], ["signB", sign],
-                          ["upperEnd", bit]], full, choose(["==", "upperEnd", 1], candidate("<"), candidate(">")))
 
     def subtract(v, a, b):
         return ["-", ["-", v, ["*", "ka", a]], ["*", "kb", b]]
@@ -6584,11 +6574,17 @@ def check_range_rules(functions):
     rule("residualTerms", [["dst", full, [16]], *vectors, *factors], [0, 0], 0,
          writes=[["dst", j, subtract(at("v", j), at("a", j), at("b", j))] for j in range(16)],
          uses=["ResidualTerm"])
-    same = ["||", ["==", "second", 0], ["==", "signs", 1]]
-    slots = ["||", ["==", "signs", 0], ["<=", "position", 2]]
-    rule("projectionFactor", [["position", [1, 4]], ["signs", sign], ["second", bit]], sign,
-         choose(same, choose(["||", ["==", "position", 2], ["==", "position", 4]], 1, -1),
-                choose(["||", ["==", "position", 1], ["==", "position", 4]], 1, -1)), slots, width="i32")
+    product = ["*", "sideA", "sideB"]
+    start, stop = ["==", "prior", 0], ["==", "prior", 1]
+    two, four = ["==", "prior", 2], ["==", "prior", 4]
+    equality = ["==", product, 0]
+    size = choose(equality, 4, 2)
+    first = choose(stop, 0, choose(["||", two, four], -1, 1))
+    second = choose(stop, 0, choose(start, choose(["<", product, 0], -1, 1),
+                                   choose(["&&", two, ["<=", product, 0]], 1, -1)))
+    rule("projectionPair", [["weights", full, [16]], ["prior", [0, 4]], ["sideA", sign], ["sideB", sign]],
+         [0, 4], choose(start, size, ["-", "prior", 1]), ["||", equality, ["<=", "prior", 2]],
+         [["weights", 1, first], ["weights", 2, second]], uses=["PremiseSign"])
 
     def negative(x):
         return ["*", x, ["/", ["-", str(r), x], str(r+1)]]
@@ -6604,10 +6600,15 @@ def check_range_rules(functions):
     # Each coordinate contributes x = min(0,x) + max(0,x).
     limits = {"left": low, "right": ["-", total, low]}
     da, db = ["*", "ka", "sideA"], ["*", "kb", "sideB"]
-    writes = [update(name, op, ["&&", [op+"=", da, 0], [op+"=", db, 0]], ["+", ["+", limits[name], da], db])
-              for name, op, _ in sides]
+    # A signed premise in {-1,0,1} excludes a direction exactly when
+    # the corresponding factor is zero. For equality both factors are 1.
+    writes = []
+    for name, op in sides:
+        offset = "+" if op == ">" else "-"
+        enabled = [">", ["*", [offset, 1, da], [offset, 1, db]], 0]
+        writes.append(update(name, op, enabled, ["+", ["+", limits[name], da], db]))
     rule("projectFact", cells + values + factors + [["sideA", sign], ["sideB", sign]], [0, 0], 0,
-         writes=writes, uses=["LowerEnvelope", "PremiseSign", "ProjectRange"])
+         writes=writes, uses=["LowerEnvelope", "PremiseSign"])
 
 
 def check_trace_membership(functions):

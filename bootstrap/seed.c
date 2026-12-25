@@ -1947,16 +1947,6 @@ if(v1<0LL||v1>18624LL) cl_stop("argument-range");
 if(v2<0LL||v2>32LL) cl_stop("argument-range");
 if(!((v0[(0LL)] < (65536LL)))) cl_stop("precondition");
 return f_chargeProbe(v0,v1,v2);}
-static long long f_projectBound(long long v0, long long v1, long long v2, long long v3, long long v4) {
-if(((v4 == (1LL)) ? ((v2 > (0LL)) || (v3 > (0LL))) : ((v2 < (0LL)) || (v3 < (0LL))))){
-return v0;
-}
-long long v5=((v1 + v2) + v3);
-if(((v4 == (1LL)) ? (v0 > v5) : (v0 < v5))){
-return v5;
-}
-return v0;
-}
 static long long f_trialAxis(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5, long long v6, long long v7) {
 v0[(0LL)]=((v5 == (0LL)) ? v6 : v4);
 v1[(0LL)]=((v5 == (0LL)) ? v7 : v4);
@@ -2475,19 +2465,10 @@ return (0LL);
 }
 static V z_narrow(V v0[1],V v1[1],V v2,V v3){
 return f_narrow(v0,v1,v2,v3);}
-static long long f_projectRange(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
-v0[(0LL)]=f_projectBound(v0[(0LL)], v2, v4, v5, (0LL));
-v1[(0LL)]=f_projectBound(v1[(0LL)], v3, v4, v5, (1LL));
-return (0LL);
-}
 static long long f_premiseSign(long long v0, long long v1) {
-    long long v2 = ((v0 == (0LL)) ? (0LL) : ((v0 < (0LL)) ? -(v1) : v1));
+    long long v2 = (v0 * v1);
     return v2;
 }
-static V z_premiseSign(V v0,V v1){
-if(v0<-1LL||v0>1LL) cl_stop("argument-range");
-if(v1<-1LL||v1>1LL) cl_stop("argument-range");
-return f_premiseSign(v0,v1);}
 static long long f_negativePart(long long v0) {
     long long v1 = ((v0 < (0LL)) ? v0 : (0LL));
     return v1;
@@ -2603,22 +2584,52 @@ if(v3<-18014398509481984LL||v3>18014398509481984LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(!((v3 != (0LL)))) cl_stop("precondition");
 return f_applyBound(v0,v1,v2,v3,v4);}
-static long long f_projectionFactor(long long v0, long long v1, long long v2) {
-long long v3=(((v0 == (1LL)) || (v0 == (3LL))) ? (-1LL) : (1LL));
-return ((((v2 == (1LL)) && (v1 != (1LL))) && (v0 <= (2LL))) ? -(v3) : v3);
+static long long f_pivotScale(long long v0[16], long long v1, long long v2, long long v3, long long v4) {
+if(((v4 / v3) != (0LL))){
+v0[(0LL)]=(0LL);
+v0[(1LL)]=v2;
+v0[(2LL)]=v1;
+return (((v4 % v3) == (0LL)) ? (v4 / v3) : (0LL));
 }
-static V z_projectionFactor(V v0,V v1,V v2){
-if(v0<1LL||v0>4LL) cl_stop("argument-range");
-if(v1<-1LL||v1>1LL) cl_stop("argument-range");
-if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(!(((v1 == (0LL)) || (v0 <= (2LL))))) cl_stop("precondition");
-return f_projectionFactor(v0,v1,v2);}
+v0[(0LL)]=(1LL);
+v0[(1LL)]=v1;
+v0[(2LL)]=v2;
+if((v4 == (0LL))){
+return (0LL);
+}
+return (((v3 % v4) == (0LL)) ? (v3 / v4) : (0LL));
+}
+static V z_pivotScale(V v0[16],V v1,V v2,V v3,V v4){
+if(v1<1LL||v1>32LL) cl_stop("argument-range");
+if(v2<1LL||v2>32767LL) cl_stop("argument-range");
+if(v3<-18014398509481984LL||v3>18014398509481984LL) cl_stop("argument-range");
+if(v4<-18014398509481984LL||v4>18014398509481984LL) cl_stop("argument-range");
+if(!((v3 != (0LL)))) cl_stop("precondition");
+return f_pivotScale(v0,v1,v2,v3,v4);}
+static long long f_projectionPair(long long v0[16], long long v1, long long v2, long long v3) {
+long long v4=f_premiseSign(v2, v3);
+long long v5=((v1 == (0LL)) ? ((v4 == (0LL)) ? (4LL) : (2LL)) : (v1 - (1LL)));
+long long v6=((v5 == (0LL)) ? (0LL) : (((v5 == (2LL)) || (v5 == (4LL))) ? (1LL) : (-1LL)));
+v0[(1LL)]=v6;
+v0[(2LL)]=(((v4 != (1LL)) && (v5 <= (2LL))) ? -(v6) : v6);
+return v5;
+}
+static V z_projectionPair(V v0[16],V v1,V v2,V v3){
+if(v1<0LL||v1>4LL) cl_stop("argument-range");
+if(v2<-1LL||v2>1LL) cl_stop("argument-range");
+if(v3<-1LL||v3>1LL) cl_stop("argument-range");
+if(!((((v2 * v3) == (0LL)) || (v1 <= (2LL))))) cl_stop("precondition");
+return f_projectionPair(v0,v1,v2,v3);}
 static long long f_projectFact(long long v0[1], long long v1[1], const long long v2[16], long long v3, long long v4, long long v5, long long v6, long long v7) {
 long long v8=f_lowerEnvelope(v2, v3);
 long long v9=((((((((((((((((((v3 + v3) + v2[(0LL)]) + v2[(1LL)]) + v2[(2LL)]) + v2[(3LL)]) + v2[(4LL)]) + v2[(5LL)]) + v2[(6LL)]) + v2[(7LL)]) + v2[(8LL)]) + v2[(9LL)]) + v2[(10LL)]) + v2[(11LL)]) + v2[(12LL)]) + v2[(13LL)]) + v2[(14LL)]) + v2[(15LL)]) - v8);
 long long v10=f_premiseSign(v4, v6);
 long long v11=f_premiseSign(v5, v7);
-return f_projectRange(v0, v1, v8, v9, v10, v11);
+long long v12=((v8 + v10) + v11);
+long long v13=((v9 + v10) + v11);
+v0[(0LL)]=((((((1LL) + v10) * ((1LL) + v11)) > (0LL)) && (v12 > v0[(0LL)])) ? v12 : v0[(0LL)]);
+v1[(0LL)]=((((((1LL) - v10) * ((1LL) - v11)) > (0LL)) && (v13 < v1[(0LL)])) ? v13 : v1[(0LL)]);
+return (0LL);
 }
 static V z_projectFact(V v0[1],V v1[1],const V v2[16],V v3,V v4,V v5,V v6,V v7){
 for(int j=0;j<16;++j) if(v2[j]<-54043195528445952LL||v2[j]>54043195528445952LL) cl_stop("argument-range");
@@ -2923,24 +2934,6 @@ static V z_signedCoefficient(V v0,V v1,V v2){
 if(v1<0LL||v1>64LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_signedCoefficient(v0,v1,v2);}
-static long long f_ratioStep(long long v0, long long v1, long long v2) {
-if((v2 == (0LL))){
-return ((v1 == (0LL)) ? v0 : (18014398509481985LL));
-}
-if(((v1 == (0LL)) || ((v1 % v2) != (0LL)))){
-return (18014398509481985LL);
-}
-long long v3=(v1 / v2);
-if(((v0 != (0LL)) && (v3 != v0))){
-return (18014398509481985LL);
-}
-return v3;
-}
-static V z_ratioStep(V v0,V v1,V v2){
-if(v0<-18014398509481984LL||v0>18014398509481984LL) cl_stop("argument-range");
-if(v1<-18014398509481984LL||v1>18014398509481984LL) cl_stop("argument-range");
-if(v2<-18014398509481984LL||v2>18014398509481984LL) cl_stop("argument-range");
-return f_ratioStep(v0,v1,v2);}
 static long long f_zeroMultiple(long long v0, const long long v1[16], const long long v2[16]) {
     long long v3 = ((((((((((((((v1[(0LL)] / v0) - v2[(0LL)]) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(0LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(1LL)] / v0) - v2[(1LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(1LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(2LL)] / v0) - v2[(2LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(2LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(3LL)] / v0) - v2[(3LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(3LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL)) && ((((((((((((((((((((((((((((v1[(4LL)] / v0) - v2[(4LL)]) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(4LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(5LL)] / v0) - v2[(5LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(5LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(6LL)] / v0) - v2[(6LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(6LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(7LL)] / v0) - v2[(7LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(7LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(8LL)] / v0) - v2[(8LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(8LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(9LL)] / v0) - v2[(9LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(9LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(10LL)] / v0) - v2[(10LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(10LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(11LL)] / v0) - v2[(11LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(11LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(12LL)] / v0) - v2[(12LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(12LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(13LL)] / v0) - v2[(13LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(13LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(14LL)] / v0) - v2[(14LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(14LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(15LL)] / v0) - v2[(15LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(15LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL))) ? (1LL) : (0LL));
     return v3;
@@ -9322,12 +9315,9 @@ if((!v_charged)){
 }
 V v_j=(t[0]=cl_index((t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_firstAxis(b_delta+t[0]));
 if((t[0]=v_j,t[1]=(16LL),t[0]<t[1])){
-V v_inverse=(t[0]=(t[0]=AT(b_delta,(t[0]=(t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),z_abs(t[0])),t[1]=(t[1]=AT(b_delta,(t[1]=(t[1]=v_v,t[2]=(16LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),z_abs(t[1])),t[0]>t[1]);
-V v_large=(v_inverse?v_a:v_v);
-V v_small=(v_inverse?v_v:v_a);
-V v_scale=(t[0]=(0LL),t[1]=AT(b_delta,(t[1]=(t[1]=v_large,t[2]=(16LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),t[2]=AT(b_delta,(t[2]=(t[2]=v_small,t[3]=(16LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),z_ratioStep(t[0],t[1],t[2]));
-if(((v_scale&&(t[0]=v_scale,z_fitsCoefficient(t[0])))&&(t[0]=v_scale,t[1]=cl_index((t[1]=v_large,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_small,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],b_delta+t[1],b_delta+t[2])))){
-V v_endpoint=(v_inverse?(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_dividedBound(t[0],t[1],t[2],t[3])):(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_scaledBound(t[0],t[1],t[2],t[3])));
+V v_scale=(t[0]=v_a,t[1]=v_v,t[2]=AT(b_delta,(t[2]=(t[2]=v_a,t[3]=(16LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),t[3]=AT(b_delta,(t[3]=(t[3]=v_v,t[4]=(16LL),cl_mul(t[3],t[4])),t[4]=v_j,cl_add(t[3],t[4]))),z_pivotScale(b_residualRow,t[0],t[1],t[2],t[3]));
+if((v_scale&&(t[0]=v_scale,t[1]=cl_index((t[1]=AT(b_residualRow,(1LL)),t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=AT(b_residualRow,(2LL)),t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],b_delta+t[1],b_delta+t[2])))){
+V v_endpoint=(AT(b_residualRow,(0LL))?(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_dividedBound(t[0],t[1],t[2],t[3])):(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_scaledBound(t[0],t[1],t[2],t[3])));
 (t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=v_endpoint,t[3]=v_scale,t[4]=AT(b_direction,v_a),z_applyBound(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4]));
 v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeState(t[0],t[1],t[2],t[3]));
 }
@@ -9335,18 +9325,17 @@ v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeS
 V v_b=(t[0]=v_a,t[1]=(1LL),cl_add(t[0],t[1]));
 while(((!v_verdict)&&(t[0]=v_b,t[1]=AT(b_facts,(0LL)),t[0]<=t[1]))){
 if((t[0]=AT(b_choiceKind,v_b),z_affineFact(t[0]))){
-V v_signs=(t[0]=AT(b_direction,v_a),t[1]=AT(b_direction,v_b),z_premiseSign(t[0],t[1]));
-V v_remaining=(v_signs?(2LL):(4LL));
+V v_remaining=(t[0]=(0LL),t[1]=AT(b_direction,v_a),t[2]=AT(b_direction,v_b),z_projectionPair(b_residualRow,t[0],t[1],t[2]));
 V v_paid=(t[0]=v_remaining,z_chargeSteps(b_steps,t[0]));
 if((!v_paid)){
 (t[0]=cl_literal(&l[1],"proof-budget"),z_error(t[0]));
 }
 while(v_remaining){
-V v_ka=(t[0]=v_remaining,t[1]=v_signs,t[2]=(0LL),z_projectionFactor(t[0],t[1],t[2]));
-V v_kb=(t[0]=v_remaining,t[1]=v_signs,t[2]=(1LL),z_projectionFactor(t[0],t[1],t[2]));
+V v_ka=AT(b_residualRow,(1LL));
+V v_kb=AT(b_residualRow,(2LL));
 (t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_a,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=v_ka,t[4]=v_kb,z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));
 (t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=AT(b_origin,v_v),t[3]=AT(b_origin,v_a),t[4]=AT(b_origin,v_b),t[5]=v_ka,t[6]=v_kb,z_residualTerm(t[2],t[3],t[4],t[5],t[6])),t[3]=v_ka,t[4]=v_kb,t[5]=AT(b_direction,v_a),t[6]=AT(b_direction,v_b),z_projectFact(b_lo+t[0],b_hi+t[1],b_residualRow,t[2],t[3],t[4],t[5],t[6]));
-v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
+v_remaining=(t[0]=v_remaining,t[1]=AT(b_direction,v_a),t[2]=AT(b_direction,v_b),z_projectionPair(b_residualRow,t[0],t[1],t[2]));
 }
 v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeState(t[0],t[1],t[2],t[3]));
 }

@@ -17,7 +17,7 @@ intent PremiseSign(coefficient: -1..1, originalSign: -1..1) -> -1..1 {
     ensures result == coefficient * originalSign;
 }
 fn premiseSign implements PremiseSign {
-    return [coefficient,originalSign] = coefficient == 0 ? 0 : coefficient < 0 ? -originalSign : originalSign;
+    return [coefficient,originalSign] = coefficient * originalSign;
 }
 
 intent ResidualTerm<i64>(value: -18014398509481984..18014398509481984, a: -18014398509481984..18014398509481984,
@@ -281,31 +281,75 @@ proc applyBound implements ApplyBound {
     [] return 0;
 }
 
-// Visit slots in descending order. For two strict premises the
-// product of their directions chooses one pair of orientations.
-// If either premise is an equality, all four orientations are useful.
-intent ProjectionFactor(position: 1..4, signs: -1..1, second: 0..1) -> -1..1 {
+// FirstAxis selects a nonzero fact. Truncation toward zero gives
+// wanted / fact != 0 exactly when |wanted| >= |fact|, including ties.
+// Zero rejects a zero target or a pair with no integral ratio. Only a
+// nonzero result may select rows for the full sixteen-coordinate check.
+intent PivotScale<i64>(plan[16]: -9223372036854775808..9223372036854775807,
+                       premise: 1..32, value: 1..32767,
+                       fact: -18014398509481984..18014398509481984,
+                       wanted: -18014398509481984..18014398509481984)
+    -> -18014398509481984..18014398509481984 {
     uses [];
-    requires signs == 0 || position <= 2;
-    ensures result == (second == 0 || signs == 1 ?
-        (position == 2 || position == 4 ? 1 : -1) :
-        (position == 1 || position == 4 ? 1 : -1));
+    requires fact != 0;
+    updates plan[0] = wanted / fact != 0 ? 0 : 1;
+    updates plan[1] = wanted / fact != 0 ? value : premise;
+    updates plan[2] = wanted / fact != 0 ? premise : value;
+    ensures result == (wanted / fact != 0 ? (wanted % fact == 0 ? wanted / fact : 0) :
+        wanted != 0 && fact % wanted == 0 ? fact / wanted : 0);
 }
-proc projectionFactor implements ProjectionFactor {
-    [position] var first = position == 1 || position == 3 ? -1 : 1;
-    [second,signs,position,first] return second == 1 && signs != 1 && position <= 2 ? -first : first;
+proc pivotScale implements PivotScale {
+    [wanted,fact] if (wanted / fact != 0) {
+        [plan] plan[0] = 0;
+        [plan,value] plan[1] = value;
+        [plan,premise] plan[2] = premise;
+        [wanted,fact] return wanted % fact == 0 ? wanted / fact : 0;
+    }
+    [plan] plan[0] = 1;
+    [plan,premise] plan[1] = premise;
+    [plan,value] plan[2] = value;
+    [wanted] if (wanted == 0) { [] return 0; }
+    [fact,wanted] return fact % wanted == 0 ? fact / wanted : 0;
+}
+
+// Position zero starts a pair. Each later call consumes the last
+// emitted pair and prepares its successor. Zero ends the sequence.
+// Opposite strict signs require opposite weights. An equality permits
+// every orientation, with equal weights visited first.
+intent ProjectionPair<i64>(weights[16]: -9223372036854775808..9223372036854775807,
+                           prior: 0..4, sideA: -1..1, sideB: -1..1) -> 0..4 {
+    uses [PremiseSign];
+    requires sideA*sideB == 0 || prior <= 2;
+    updates weights[1] = prior == 1 ? 0 : prior == 2 || prior == 4 ? -1 : 1;
+    updates weights[2] = prior == 1 ? 0 : prior == 0 ? (sideA*sideB < 0 ? -1 : 1) :
+        prior == 2 && sideA*sideB <= 0 ? 1 : -1;
+    ensures result == (prior == 0 ? (sideA*sideB == 0 ? 4 : 2) : prior - 1);
+}
+proc projectionPair implements ProjectionPair {
+    [premiseSign,sideA,sideB] var signs: -1..1 = premiseSign(sideA,sideB);
+    [prior,signs] var remaining: 0..4 = prior == 0 ? (signs == 0 ? 4 : 2) : prior - 1;
+    [remaining] var first: -1..1 = remaining == 0 ? 0 : remaining == 2 || remaining == 4 ? 1 : -1;
+    [weights,first] weights[1] = first;
+    [weights,first,remaining,signs] weights[2] = signs != 1 && remaining <= 2 ? -first : first;
+    [remaining] return remaining;
 }
 
 // Every term equals its negative part plus its positive part. Thus
 // lower + upper = 2*base + sum(terms). Compute only the lower envelope.
 // The contract uses the integer indicator for x < 0 from NegativePart.
-// The same two factors govern the constant, residual row and signs.
+// da = ka * sideA and db = kb * sideB belong to {-1,0,1}.
+// Each positive premise adds at least one to a lower endpoint. Each
+// negative premise subtracts at least one from an upper endpoint.
+// (1+da)*(1+db) is positive exactly when neither premise is negative.
+// (1-da)*(1-db) tests the opposite direction. Both products fit 0..4.
+// In units of 3 * 2^54 the sum is in [-18,18] and the lower envelope
+// in [-17,1]. Their difference fits [-19,35], with room for both signs.
 intent ProjectFact<i64>(left[1]: -9223372036854775808..9223372036854775807,
     right[1]: -9223372036854775808..9223372036854775807,
     terms[16]: -54043195528445952..54043195528445952,
     base: -54043195528445952..54043195528445952, ka: -1..1, kb: -1..1, sideA: -1..1, sideB: -1..1) -> 0..0 {
-    uses [LowerEnvelope,PremiseSign,ProjectRange];
-    updates left[0] = ka*sideA >= 0 && kb*sideB >= 0 && (base
+    uses [LowerEnvelope,PremiseSign];
+    updates left[0] = (1 + ka*sideA) * (1 + kb*sideB) > 0 && (base
         + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
         + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
         + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
@@ -339,7 +383,7 @@ intent ProjectFact<i64>(left[1]: -9223372036854775808..9223372036854775807,
         + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
         + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
         + terms[15]*((54043195528445952 - terms[15])/54043195528445953) + ka*sideA + kb*sideB) : left[0];
-    updates right[0] = ka*sideA <= 0 && kb*sideB <= 0 && ((base + base
+    updates right[0] = (1 - ka*sideA) * (1 - kb*sideB) > 0 && ((base + base
         + terms[0] + terms[1] + terms[2] + terms[3]
         + terms[4] + terms[5] + terms[6] + terms[7]
         + terms[8] + terms[9] + terms[10] + terms[11]
@@ -392,6 +436,9 @@ proc projectFact implements ProjectFact {
         + terms[12] + terms[13] + terms[14] + terms[15]) - lowerBound;
     [premiseSign,ka,sideA] var da = premiseSign(ka,sideA);
     [premiseSign,kb,sideB] var db = premiseSign(kb,sideB);
-    [projectRange,left,right,lowerBound,upperBound,da,db] return projectRange(
-        left,right,lowerBound,upperBound,da,db);
+    [lowerBound,da,db] var lowCandidate = lowerBound + da + db;
+    [upperBound,da,db] var highCandidate = upperBound + da + db;
+    [left,da,db,lowCandidate] left[0] = (1 + da) * (1 + db) > 0 && lowCandidate > left[0] ? lowCandidate : left[0];
+    [right,da,db,highCandidate] right[0] = (1 - da) * (1 - db) > 0 && highCandidate < right[0] ? highCandidate : right[0];
+    [] return 0;
 }

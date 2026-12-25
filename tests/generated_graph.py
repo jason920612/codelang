@@ -3458,15 +3458,21 @@ def check(source, graph, effects):
         changed = mutate_body("proveUnique", ["call", "inRange", "diff", 0, 0], 1)
         rejects(lambda: check_contract_import(changed), "proveUnique: omitted difference check")
         for name, needle, replacement in [
-            ("inRange", ["slice", "delta", ["*", "small", 16], 16], ["slice", "delta", ["*", "large", 16], 16]),
+            ("inRange", ["slice", "delta", ["*", ["at", "residualRow", 2], 16], 16],
+                        ["slice", "delta", ["*", ["at", "residualRow", 1], 16], 16]),
             ("inRange", ["call", "affineFact", ["at", "choiceKind", "b"]], 1),
-            ("inRange", ["call", "fitsCoefficient", "scale"], 1),
-            ("inRange", ["call", "projectionFactor", "remaining", "signs", 1],
-             ["call", "projectionFactor", "remaining", "signs", 0]),
-            ("inRange", ["-", "remaining", 1], ["-", "remaining", 2]),
+            ("inRange", ["at", "delta", ["+", ["*", "a", 16], "j"]],
+                        ["at", "delta", ["+", ["*", "v", 16], "j"]]),
+            ("inRange", ["at", "residualRow", 0], 0),
+            ("inRange", [["residualRow"], "var", "kb", ["at", "residualRow", 2]],
+                        [["residualRow"], "var", "kb", ["at", "residualRow", 1]]),
+            ("inRange", ["call", "projectionPair", "residualRow", "remaining",
+                         ["at", "direction", "a"], ["at", "direction", "b"]],
+                        ["call", "projectionPair", "residualRow", 0,
+                         ["at", "direction", "a"], ["at", "direction", "b"]]),
             ("inRange", ["call", "chargeSteps", "steps", "remaining"], ["call", "chargeSteps", "steps", 1]),
-            ("inRange", ["?:", "signs", 2, 4], 2),
-            ("inRange", ["?:", "inverse", "a", "v"], ["?:", "inverse", "v", "a"]),
+            ("inRange", ["call", "projectionPair", "residualRow", 0,
+                         ["at", "direction", "a"], ["at", "direction", "b"]], 2),
             ("inRange", ["==", "verdict", 1], "verdict"),
             ("refine", ["call", "rowExcess", ["at", "origin", "v"], ["slice", "delta", ["*", "v", 16], 16]], 0),
             ("refine", ["call", "projectFact", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1],
@@ -3485,9 +3491,11 @@ def check(source, graph, effects):
                             ("equationFact", "ensures"), ("equationFact", "uses"),
                             ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
                             ("coefficientExcess", "ensures"), ("rowExcess", "ensures"), ("differenceTerms", "updates"),
-                            ("premiseSign", "ensures"), ("projectRange", "updates"), ("projectBound", "inputs"),
+                            ("premiseSign", "ensures"), ("projectFact", "uses"), ("projectFact", "inputs"),
                             ("residualTerms", "updates"), ("residualTerm", "ensures"), ("negativePart", "output"),
-                            ("lowerEnvelope", "uses"), ("projectionFactor", "requires"), ("projectFact", "updates")):
+                            ("lowerEnvelope", "uses"), ("projectionPair", "requires"), ("projectFact", "updates"),
+                            ("projectionPair", "updates"), ("projectionPair", "ensures"), ("pivotScale", "requires"),
+                            ("pivotScale", "updates"), ("pivotScale", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_range_rules(changed), name + ": missing range rule")
         for name in ("interval", "proveLoans", "symbolic"):

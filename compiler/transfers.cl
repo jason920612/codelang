@@ -143,23 +143,3 @@ proc narrow implements Narrow {
     [right,min,maximum] right[0] = min(right[0],maximum);
     [] return 0;
 }
-
-// Lower and upper residuals must be applied to their respective ends.
-// A positive and a negative premise together supply neither bound.
-intent ProjectRange<i64>(left[1]: -9223372036854775808..9223372036854775807,
-    right[1]: -9223372036854775808..9223372036854775807,
-    lowR: -918734323983581184..918734323983581184, highR: -1026820715040473088..1891511843495608320,
-    signA: -1..1, signB: -1..1) -> 0..0 {
-    uses [ProjectBound];
-    updates left[0] = (signA >= 0 && signB >= 0 && lowR + signA + signB > left[0] ?
-        lowR + signA + signB : left[0]);
-    updates right[0] = (signA <= 0 && signB <= 0 && highR + signA + signB < right[0] ?
-        highR + signA + signB : right[0]);
-    ensures result == 0;
-}
-proc projectRange implements ProjectRange {
-    [left,projectBound,lowR,signA,signB] left[0] = projectBound(left[0],lowR,signA,signB,0);
-    [right,projectBound,highR,signA,signB] right[0] = projectBound(right[0],highR,signA,signB,1);
-    [] return 0;
-}
-

@@ -62,7 +62,7 @@
     "havocBlock": {"statements": 35, "expressions": 258, "dependencySlots": 188},
     "identical": {"statements": 6, "expressions": 85, "dependencySlots": 32},
     "importBounds": {"statements": 52, "expressions": 315, "dependencySlots": 240},
-    "inRange": {"statements": 35, "expressions": 232, "dependencySlots": 183},
+    "inRange": {"statements": 31, "expressions": 209, "dependencySlots": 165},
     "integer": {"statements": 21, "expressions": 90, "dependencySlots": 83},
     "interval": {"statements": 9, "expressions": 65, "dependencySlots": 60},
     "invoke": {"statements": 45, "expressions": 182, "dependencySlots": 178},

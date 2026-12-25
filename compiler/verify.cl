@@ -58,8 +58,9 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
     [copyTerms,delta,b,a] copyTerms(delta[b*16,16],delta[a*16,16]);
     [b] return b;
 }
-// Private scratch shared by the two nonrecursive callers. Each use
-// overwrites all sixteen entries before passing the row to ProjectFact.
+// Nonrecursive scratch. PivotScale publishes the orientation and two
+// row numbers here. ProjectionPair publishes two weights. Consume either
+// plan before ResidualTerms overwrites all 16 entries for ProjectFact.
 buffer residualRow[16];
 unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,rowExcess,origin,delta,issue,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
     [opaque,v] if (opaque[v]) { [refineOrder,v] return refineOrder(v); }
@@ -241,7 +242,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
 // A single affine fact may bound a scaled copy of its linear part.
 // The first nonzero fact axis proposes the orientation and the ratio. A
 // match requires all 16 axes, with the constants handled separately.
-unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,abs,ratioStep,fitsCoefficient,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,premiseSign,projectionFactor,residualTerms,residualRow,projectFact,residualTerm] {
+unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,pivotScale,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,projectionPair,residualTerms,residualRow,projectFact,residualTerm] {
     [rangeState,lo,v,hi,left,right] var verdict = rangeState(lo[v],hi[v],left,right);
     [] var a = 1;
     [verdict,opaque,v,a,facts] while (!verdict && !opaque[v] && a<=facts[0]) {
@@ -250,14 +251,13 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
             [charged] if (!charged) { [error] error("proof-budget"); }
             [firstAxis,delta,a] var j = firstAxis(delta[a*16,16]);
             [j] if (j<16) {
-                [abs,delta,a,j,v] var inverse = abs(delta[a*16+j]) > abs(delta[v*16+j]);
-                [inverse,a,v] var large = inverse ? a : v;
-                [inverse,a,v] var small = inverse ? v : a;
-                [ratioStep,delta,large,small,j] var scale = ratioStep(0,delta[large*16+j],delta[small*16+j]);
-                [scale,fitsCoefficient,zeroMultiple,delta,large,small] if (scale && fitsCoefficient(scale) &&
-                    zeroMultiple(scale,delta[large*16,16],delta[small*16,16])) {
-                    [inverse,dividedBound,origin,v,a,scale,direction,scaledBound] var endpoint =
-                        inverse ? dividedBound(origin[v],origin[a],scale,direction[a]) :
+                // Entries 0..2 hold the inverse flag, dividend and divisor.
+                [pivotScale,residualRow,a,v,delta,j] var scale =
+                    pivotScale(residualRow,a,v,delta[a*16+j],delta[v*16+j]);
+                [scale,zeroMultiple,delta,residualRow] if (scale &&
+                    zeroMultiple(scale,delta[residualRow[1]*16,16],delta[residualRow[2]*16,16])) {
+                    [residualRow,dividedBound,origin,v,a,scale,direction,scaledBound] var endpoint =
+                        residualRow[0] ? dividedBound(origin[v],origin[a],scale,direction[a]) :
                                   scaledBound(origin[v],origin[a],scale,direction[a]);
                     [applyBound,lo,v,hi,endpoint,scale,direction,a] applyBound(lo[v,1],hi[v,1],endpoint,scale,direction[a]);
                     [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
@@ -269,19 +269,21 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
             [a] var b = a+1;
             [verdict,b,facts] while (!verdict && b<=facts[0]) {
                 [affineFact,choiceKind,b] if (affineFact(choiceKind[b])) {
-                    [premiseSign,direction,a,b] var signs = premiseSign(direction[a],direction[b]);
-                    [signs] var remaining = signs ? 2 : 4;
+                    [projectionPair,residualRow,direction,a,b] var remaining =
+                        projectionPair(residualRow,0,direction[a],direction[b]);
                     [chargeSteps,steps,remaining] var paid = chargeSteps(steps,remaining);
                     [paid] if (!paid) { [error] error("proof-budget"); }
                     [remaining] while (remaining) {
-                        [projectionFactor,remaining,signs] var ka = projectionFactor(remaining,signs,0);
-                        [projectionFactor,remaining,signs] var kb = projectionFactor(remaining,signs,1);
+                        // Snapshot both weights before computing the residual.
+                        [residualRow] var ka = residualRow[1];
+                        [residualRow] var kb = residualRow[2];
                         [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
                             residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
                         [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction] projectFact(
                             lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[a],origin[b],ka,kb),
                             ka,kb,direction[a],direction[b]);
-                        [remaining] remaining = remaining-1;
+                        [projectionPair,residualRow,direction,a,b,remaining] remaining =
+                            projectionPair(residualRow,remaining,direction[a],direction[b]);
                     }
                     [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
                 }
