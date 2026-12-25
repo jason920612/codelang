@@ -980,6 +980,12 @@ string(REPLACE "[prior] return prior;
     }
     [baseCell,candidate,ceiling]" broken "${original}")
 reject("${broken}" "proof-required.*AlignTrial")
+string(REPLACE "[whole,limit] return whole - limit;" "[whole,limit] return whole - limit + 1;" broken "${original}")
+reject("${broken}" "proof-required.*QuotientStart")
+string(REPLACE "[gap,limit] return gap + limit + 1;" "[gap,limit] return gap + limit;" broken "${original}")
+reject("${broken}" "proof-required.*ResidueDistance|output-range residueDistance")
+string(REPLACE "[shiftCell] shiftCell[0] = 0;" "[shiftCell] shiftCell[0] = shiftCell[0];" broken "${original}")
+reject("${broken}" "update-value shiftCell")
 string(REPLACE "baseCell[0] = candidate < ceiling ? candidate : ceiling;"
                "baseCell[0] = candidate < ceiling ? ceiling : candidate;" broken "${original}")
 reject("${broken}" "update-value baseCell")

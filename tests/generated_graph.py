@@ -2422,7 +2422,7 @@ def check(source, graph, effects):
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
-                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
+                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
         for name in ("applyValue", "stepFlow"):
@@ -2708,6 +2708,15 @@ def check(source, graph, effects):
             ("confirmEntry", ["call", "knownOrder", "orderRow", ["at", "termValue", "q"], 0],
                              ["call", "knownOrder", ["at", "termValue", "q"], "orderRow", 0]),
             ("confirmEntry", ["+", ["call", "len", "best"], "strict"], ["call", "len", "best"]),
+            ("entryWitness", ["&&", "changed", ["call", "confirmEntry", "n", "s", 0]], "changed"),
+            ("entryWitness", ["call", "productFits", "q", "divisor"], 1),
+            ("entryWitness", ["&&", [">=", "residue", 0], "maxDigit"], [">=", "residue", 0]),
+            ("entryWitness", ["at", "identity", ["at", "termA", "childPos"]], ["at", "termA", "childPos"]),
+            ("entryWitness", [["termTrial", "quotientPos"], "var", "q", ["at", "termTrial", "quotientPos"]],
+             [["termTrial", "residue"], "var", "q", ["at", "termTrial", "residue"]]),
+            ("entryWitness", ["<", "i", "terms"], ["<", "i", ["-", "terms", 1]]),
+            ("entryWitness", ["slice", "axisOffset", "trialPos", 1], ["slice", "axisMin", "trialPos", 1]),
+            ("entryWitness", ["!", ["at", "orderDir", "peerEdge"]], 1),
             ("entryWitness", ["&&", "adjusted", ["call", "confirmEntry", "n", "s", 0]], "adjusted"),
             ("entryWitness", ["call", "alignTrial", ["slice", "axisBase", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"],
              ["call", "alignTrial", ["slice", "axisCeil", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"]),
@@ -2741,6 +2750,7 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),
+            ("entryWitness", ["!", "paid"], ["!", "trialCharged"]),
             ("entryWitness", ["!", "trialCharged"], ["!", "charged"]),
             ("propagateEntry", ["!", "sweepCharged"], ["!", "charged"]),
             ("propagateEntry", ["call", "chargeSteps", "steps", 4], ["call", "chargeSteps", "steps", 0]),
@@ -2977,6 +2987,8 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
         for name, field in [("projectionState", "ensures"), ("applyOrder", "updates"), ("applyOrder", "ensures"),
+                            ("quotientStart", "ensures"), ("residueDistance", "ensures"),
+                            ("setTrial", "updates"), ("setTrial", "ensures"),
                             ("alignTrial", "updates"), ("alignTrial", "ensures"), ("alignTrial", "requires"),
                             ("inverseEnd", "ensures"), ("sumEnd", "updates"), ("sumEnd", "ensures"), ("sumEnd", "requires"),
                             ("boundRow", "ensures"), ("boundRow", "requires"), ("hasBound", "ensures"),

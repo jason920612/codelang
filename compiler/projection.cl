@@ -86,6 +86,56 @@ proc projectionState implements ProjectionState {
     [firstMove,secondMove] return firstMove == 1 ? 1 : secondMove;
 }
 
+// A positive multiple is the first dividend with its quotient.
+// A nonpositive one can also have a negative residual. Clip that
+// lower endpoint without forming |MIN| or overflowing subtraction.
+intent QuotientStart<i64>(whole: -9223372036854775808..9223372036854775807,
+    limit: 0..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (whole > 0 ? whole :
+        whole < -9223372036854775808 + limit ? -9223372036854775808 : whole - limit);
+}
+proc quotientStart implements QuotientStart {
+    [whole] if (whole > 0) { [whole] return whole; }
+    [whole,limit] if (whole < -9223372036854775808 + limit) { [] return -9223372036854775808; }
+    [whole,limit] return whole - limit;
+}
+
+// gap is the requested remainder minus the current one on the same
+// side of zero. A negative gap wraps once. Add it before the final
+// unit so even a divisor of MIN needs no positive magnitude in i64.
+intent ResidueDistance<i64>(gap: -9223372036854775808..9223372036854775807,
+    limit: 0..9223372036854775807) -> -9223372036854775807..9223372036854775807 {
+    uses [];
+    ensures result == (gap >= 0 ? gap : limit + gap + 1);
+}
+proc residueDistance implements ResidueDistance {
+    [gap] if (gap >= 0) { [gap] return gap; }
+    [gap,limit] return gap + limit + 1;
+}
+
+// Use absolute trial values only in the last replay. Reset the old
+// displacement at the same time, leaving the proof interval untouched.
+intent SetTrial<i64>(baseCell[1]: -9223372036854775808..9223372036854775807,
+    shiftCell[1]: 0..18014398509481984, lowerEnd: -9223372036854775808..9223372036854775807,
+    upperEnd: -9223372036854775808..9223372036854775807, point: -9223372036854775808..9223372036854775807,
+    prior: 0..1) -> 0..1 {
+    uses [];
+    updates baseCell[0] = point < lowerEnd || point > upperEnd ? baseCell[0] : point;
+    updates shiftCell[0] = point < lowerEnd || point > upperEnd ? shiftCell[0] : 0;
+    ensures result == (point >= lowerEnd && point <= upperEnd ? 1 : prior);
+}
+proc setTrial implements SetTrial {
+    [point,lowerEnd,upperEnd] if (point < lowerEnd || point > upperEnd) {
+        [baseCell] baseCell[0] = baseCell[0];
+        [shiftCell] shiftCell[0] = shiftCell[0];
+        [prior] return prior;
+    }
+    [baseCell,point] baseCell[0] = point;
+    [shiftCell] shiftCell[0] = 0;
+    [] return 1;
+}
+
 // Only the lower trial may change. The solved affine coordinates
 // have identical bases, so they are never eligible for adjustment.
 intent AlignTrial<i64>(baseCell[1]: -9223372036854775808..9223372036854775807,

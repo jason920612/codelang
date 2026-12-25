@@ -1466,6 +1466,55 @@ fn guard implements Guard { return [a,b] = a < b ? 1 : 0; }
         verify(variant.replace("a < b ?", f"a {false_claim} b ?"), "proof-required")
 
 
+def check_division_witness():
+    src = work / "division-entry.cl"
+    full = "-9223372036854775808..9223372036854775807"
+
+    def check(bounds, guard, args=None, error=None):
+        src.write_text(f"""intent Select<i64>({bounds}) -> {full} {{
+    uses []; requires {guard}; ensures result == x;
+}}
+fn select implements Select {{ return [x] = x; }}
+""")
+        invoke(clc, "check", src, "--strict", error=error)
+        if args:
+            assert int(invoke(clc, "run", src, "select", *map(str, args), "--strict")) == args[0]
+
+    declaration = root / "examples/declaration.cl"
+    for record, key, source in [(786433, 1, 1), (67658620665855, 65535, 129048577)]:
+        assert int(invoke(clc, "run", declaration, "localLine", str(record), str(key), str(source), "--strict")) == source
+    invoke(clc, "run", declaration, "localLine", "786433", "2", "1", "--strict", error="precondition LocalLine")
+    missing = "domain-unproved Select"
+    check("x:0..2", "x%2 == 1", (1,))
+    check("x:0..9", "x/2 == 1", (2,))
+    check("x:1..2, k:0..1", "k == x%2", (1, 1))
+    check("x:1..4", "x%2 == 0 && x/2%2 == 0", (4,))
+    check("x:1..3", "x/2%2 == 0 && x%2 == 0", error=missing)
+    packed = "x/3/5%7 == 0 && x%3 == 0 && x/3/5/7%11 == 0 && x/3%5 == 0"
+    check("x:1..1155", packed, (1155,))
+    check("x:1..1154", packed, error=missing)
+    # The low digit carries through the tag into the high field.
+    unpack = "x%3 == k && 1 == x/3%2 && x/3/2 == h"
+    check("x:17..23, h:1..3, k:1..1", unpack, (22, 3, 1))
+    check("x:17..21, h:1..3, k:1..1", unpack, error=missing)
+    check("x:6..11, h:1..3, k:1..2", unpack + " && x!=10", (11, 1, 2))
+    check("x:6..10, h:1..3, k:1..2", unpack + " && x!=10", error=missing)
+    check("x:524288..67658620665855, key:1..65535, source:1..129048577",
+          "x % 65536 == key && x / 65536 % 8 == 4 && x / 65536 / 8 == source", (786433, 1, 1))
+    check("x:19..100, q:-10..-1", "q == x / -10 && x % -10 == 5", (25, -2))
+    check("x:19..24, q:-10..-1", "x % -10 == 5 && x / -10 == q", error=missing)
+    check("x:0..95", "x / -10 % 2 == -1 && x % -10 == 5", (95,))
+    low = "x / 10 == -922337203685477580 && x % 10 == "
+    high = "x / 10 == 922337203685477580 && x % 10 == "
+    check("x:" + full, low + "-7", (-(1 << 63) + 1,))
+    check("x:" + full, low + "-9", error=missing)
+    check("x:" + full, high + "6", ((1 << 63) - 2,))
+    check("x:" + full, high + "8", error=missing)
+    check("x:" + full, "x % -9223372036854775808 == -1", (-1,))
+    check("x:" + full, "x % -1 == 0", error="overflow")
+    check("x:0..10, d:0..2", "x % d == 1", error="division-by-zero")
+
+
 def check_division_forms():
     src = work / "division.cl"
     low, high = -(2**63), 2**63-1
@@ -6414,6 +6463,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_affine_orders()
     check_correlated_products()
     check_partial_products()
+    check_division_witness()
     check_division_forms()
     check_order()
     check_order_reductions()

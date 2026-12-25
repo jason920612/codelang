@@ -666,8 +666,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("propagateEntry", "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 0)",
          "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 1)",
          check_propagation, "incorrect entry projection"),
-        ("entryWitness", "return (adjusted && confirmEntry(n, s, 0));",
-         "return (adjusted || confirmEntry(n, s, 0));", check_entry_witness, "unconfirmed candidate"),
+        ("entryWitness", "return (changed && confirmEntry(n, s, 0));",
+         "return (changed || confirmEntry(n, s, 0));", check_entry_witness, "unconfirmed candidate"),
         ("confirmEntry", "spanText(sample, (index + len(patch)), width)",
          "spanText(sample, (index + len(sample)), width)", check_entry_witness, "missing concrete precondition"),
         ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",
@@ -933,6 +933,17 @@ proc pair implements Pair {{
         (program.replace("x*y == 8", "x*y == 7"), "domain-unproved Pair"),
         (program.replace("[x,y] assert x*y > 0", "[z] assert z == 0"), "assertion"),
         (program.replace(guard, f"({guard}) || (x == 0 && y == 0)"), "assertion")])
+
+    # A feasible digit is a witness for existence only. It cannot
+    # eliminate the other numbers with the same low digit.
+    digits = """intent Digit(x: 0..100) -> 0..100 {
+    uses []; requires x % 10 == 5; ensures result == x;
+}
+fn digit implements Digit { return [x] = x; }"""
+    check_entry_edits(work, "digit", digits, [
+        (digits.replace("0..100", "0..4", 1), "empty-domain Digit"),
+        (digits.replace("return [x] = x;", "return [] = 5;"), "proof-required Digit"),
+        (digits.replace("x % 10 == 5", "x % 10 == 5 && x % 5 == 2"), "domain-unproved Digit")])
 
 
 def verify_read_hints(work):

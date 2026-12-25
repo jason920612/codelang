@@ -186,6 +186,7 @@ static V b_axisOffset[16];
 static V b_axisMin[16];
 static V b_axisMax[16];
 static V b_axisWidth[16];
+static V b_termTrial[96];
 static V b_excluded[121];
 static V b_projected[16];
 static V b_varLo[24584];
@@ -1752,6 +1753,41 @@ static V z_projectionState(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
 if(v6<0LL||v6>1LL) cl_stop("argument-range");
 if(v7<0LL||v7>1LL) cl_stop("argument-range");
 return f_projectionState(v0,v1,v2,v3,v4,v5,v6,v7);}
+static long long f_quotientStart(long long v0, long long v1) {
+if((v0 > (0LL))){
+return v0;
+}
+if((v0 < (((-9223372036854775807LL - 1LL)) + v1))){
+return ((-9223372036854775807LL - 1LL));
+}
+return (v0 - v1);
+}
+static V z_quotientStart(V v0,V v1){
+if(v1<0LL||v1>9223372036854775807LL) cl_stop("argument-range");
+return f_quotientStart(v0,v1);}
+static long long f_residueDistance(long long v0, long long v1) {
+if((v0 >= (0LL))){
+return v0;
+}
+return ((v0 + v1) + (1LL));
+}
+static V z_residueDistance(V v0,V v1){
+if(v1<0LL||v1>9223372036854775807LL) cl_stop("argument-range");
+return f_residueDistance(v0,v1);}
+static long long f_setTrial(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
+if(((v4 < v2) || (v4 > v3))){
+v0[(0LL)]=v0[(0LL)];
+v1[(0LL)]=v1[(0LL)];
+return v5;
+}
+v0[(0LL)]=v4;
+v1[(0LL)]=(0LL);
+return (1LL);
+}
+static V z_setTrial(V v0[1],V v1[1],V v2,V v3,V v4,V v5){
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+return f_setTrial(v0,v1,v2,v3,v4,v5);}
 static long long f_alignTrial(long long v0[1], long long v1, long long v2, long long v3) {
 if((v2 <= v0[(0LL)])){
 v0[(0LL)]=v0[(0LL)];
@@ -10029,7 +10065,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave(v_changed);
 }
 }
-static V z_entryWitness(V v_n,V v_s){V t[8];static V l[5];cl_enter();
+static V z_entryWitness(V v_n,V v_s){V t[8];static V l[14];cl_enter();
 {
 V v_j=(0LL);
 V v_hasWideAxis=(0LL);
@@ -10145,7 +10181,126 @@ v_adjusted=v_moved;
 }
 }
 }
-return cl_leave((v_adjusted&&(t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))));
+if((v_adjusted&&(t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2])))){
+return cl_leave((1LL));
+}
+V v_terms=AT(b_termCount,(0LL));
+while(((v_terms&&(t[0]=AT(b_termOp,(t[0]=v_terms,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=cl_literal(&l[5],"/"),t[0]!=t[1]))&&(t[0]=AT(b_termOp,(t[0]=v_terms,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=cl_literal(&l[6],"%"),t[0]!=t[1]))){
+v_terms=(t[0]=v_terms,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+if((!v_terms)){
+return cl_leave((0LL));
+}
+V v_spanRows=(t[0]=v_terms,t[1]=v_n,cl_add(t[0],t[1]));
+V v_paid=(t[0]=(t[0]=(t[0]=v_spanRows,t[1]=(1LL),cl_add(t[0],t[1])),t[1]=(t[1]=(t[1]=(t[1]=(2LL),t[2]=v_terms,cl_mul(t[1],t[2])),t[2]=(3LL),cl_add(t[1],t[2])),t[2]=AT(b_orderCount,(0LL)),cl_add(t[1],t[2])),cl_mul(t[0],t[1])),z_chargeSteps(b_steps,t[0]));
+if((!v_paid)){
+(t[0]=cl_literal(&l[7],"proof-budget"),z_error(t[0]));
+}
+V v_changed=(0LL);
+v_i=(0LL);
+while((t[0]=v_i,t[1]=v_terms,t[0]<t[1])){
+t[0]=CL_INDEX(b_termTrial,v_i);
+b_termTrial[t[0]]=AT(b_lo,AT(b_termValue,v_i));
+v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+V v_visits=(t[0]=(2LL),t[1]=v_spanRows,cl_mul(t[0],t[1]));
+while(v_visits){
+V v_carry=(t[0]=v_visits,t[1]=v_spanRows,t[0]>t[1]);
+V v_trialPos=(v_carry?(t[0]=(t[0]=(2LL),t[1]=v_spanRows,cl_mul(t[0],t[1])),t[1]=v_visits,cl_sub(t[0],t[1])):(t[0]=v_visits,t[1]=(1LL),cl_sub(t[0],t[1])));
+v_visits=(t[0]=v_visits,t[1]=(1LL),cl_sub(t[0],t[1]));
+V v_trialRow=((t[0]=v_trialPos,t[1]=v_n,t[0]<t[1])?AT(b_axisRow,v_trialPos):AT(b_termValue,(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1]))));
+V v_floorValue=((t[0]=v_trialPos,t[1]=v_n,t[0]<t[1])?AT(b_lo,v_trialRow):AT(b_termTrial,(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1]))));
+V v_divisor=(0LL);
+V v_quotientPos=(-1LL);
+V v_residue=(-1LL);
+V v_childPos=((t[0]=v_trialPos,t[1]=v_n,t[0]<t[1])?(0LL):(t[0]=(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1])));
+while((t[0]=v_childPos,t[1]=v_terms,t[0]<t[1])){
+V v_trialOp=AT(b_termOp,v_childPos);
+if((((t[0]=v_trialOp,t[1]=cl_literal(&l[8],"/"),t[0]==t[1])||(t[0]=v_trialOp,t[1]=cl_literal(&l[9],"%"),t[0]==t[1]))&&(t[0]=AT(b_identity,AT(b_termA,v_childPos)),t[1]=v_trialRow,t[0]==t[1]))){
+V v_operand=AT(b_termB,v_childPos);
+V v_d=AT(b_lo,v_operand);
+if(((v_d&&(t[0]=v_d,t[1]=AT(b_hi,v_operand),t[0]==t[1]))&&((!v_divisor)||(t[0]=v_d,t[1]=v_divisor,t[0]==t[1])))){
+v_divisor=v_d;
+if((t[0]=v_trialOp,t[1]=cl_literal(&l[10],"/"),t[0]==t[1])){
+v_quotientPos=v_childPos;
+}
+else {
+v_residue=v_childPos;
+}
+}
+}
+v_childPos=(t[0]=v_childPos,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+if((v_divisor&&((!v_carry)||((t[0]=v_divisor,t[1]=(0LL),t[0]>t[1])&&(t[0]=v_quotientPos,t[1]=(0LL),t[0]>=t[1]))))){
+V v_maxDigit=(t[0]=v_divisor,z_remainderBound(t[0]));
+if((t[0]=v_quotientPos,t[1]=(0LL),t[0]>=t[1])){
+V v_q=AT(b_termTrial,v_quotientPos);
+if((t[0]=v_q,t[1]=v_divisor,z_productFits(t[0],t[1]))){
+v_floorValue=(t[0]=v_floorValue,t[1]=(t[1]=(t[1]=v_q,t[2]=v_divisor,cl_mul(t[1],t[2])),t[2]=v_maxDigit,z_quotientStart(t[1],t[2])),z_max(t[0],t[1]));
+}
+}
+if(((t[0]=v_residue,t[1]=(0LL),t[0]>=t[1])&&v_maxDigit)){
+V v_firstDigit=AT(b_termTrial,v_residue);
+V v_lastDigit=AT(b_hi,AT(b_termValue,v_residue));
+if(((t[0]=v_floorValue,t[1]=(0LL),t[0]<t[1])&&(t[0]=v_firstDigit,t[1]=(0LL),t[0]>t[1]))){
+v_floorValue=v_firstDigit;
+}
+else {
+V v_currentDigit=(t[0]=v_floorValue,t[1]=v_divisor,cl_mod(t[0],t[1]));
+if(((t[0]=v_currentDigit,t[1]=v_firstDigit,t[0]<t[1])||(t[0]=v_currentDigit,t[1]=v_lastDigit,t[0]>t[1]))){
+if(((t[0]=v_floorValue,t[1]=(0LL),t[0]>=t[1])&&(t[0]=v_firstDigit,t[1]=(0LL),t[0]<t[1]))){
+v_firstDigit=(0LL);
+}
+V v_distance=(t[0]=(t[0]=v_firstDigit,t[1]=v_currentDigit,t[2]=(1LL),z_shiftTotal(t[0],t[1],t[2])),t[1]=v_maxDigit,z_residueDistance(t[0],t[1]));
+v_floorValue=(t[0]=v_floorValue,t[1]=(t[1]=v_floorValue,t[2]=v_distance,t[3]=(0LL),z_shiftTotal(t[1],t[2],t[3])),z_max(t[0],t[1]));
+}
+}
+if((!v_carry)){
+t[0]=CL_INDEX(b_termTrial,v_residue);
+b_termTrial[t[0]]=(t[1]=v_floorValue,t[2]=v_divisor,cl_mod(t[1],t[2]));
+}
+}
+if(((t[0]=v_quotientPos,t[1]=(0LL),t[0]>=t[1])&&v_maxDigit)){
+t[0]=CL_INDEX(b_termTrial,v_quotientPos);
+b_termTrial[t[0]]=(t[1]=v_floorValue,t[2]=v_divisor,cl_div(t[1],t[2]));
+}
+}
+if((!v_carry)){
+if((t[0]=v_trialPos,t[1]=v_n,t[0]>=t[1])){
+V v_reverse=(((!v_divisor)&&(t[0]=AT(b_termOp,(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1]))),t[1]=cl_literal(&l[11],"/"),t[0]==t[1]))&&(t[0]=AT(b_lo,AT(b_termB,(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1])))),t[1]=(0LL),t[0]<t[1]));
+t[0]=CL_INDEX(b_termTrial,(t[0]=v_trialPos,t[1]=v_n,cl_sub(t[0],t[1])));
+b_termTrial[t[0]]=(v_reverse?AT(b_hi,v_trialRow):v_floorValue);
+}
+else {
+if(v_divisor){
+v_changed=(t[0]=cl_index(v_trialPos,sizeof(b_axisBase)/sizeof(b_axisBase[0])-1+1),t[1]=cl_index(v_trialPos,sizeof(b_axisOffset)/sizeof(b_axisOffset[0])-1+1),t[2]=AT(b_lo,v_trialRow),t[3]=AT(b_hi,v_trialRow),t[4]=v_floorValue,t[5]=v_changed,z_setTrial(b_axisBase+t[0],b_axisOffset+t[1],t[2],t[3],t[4],t[5]));
+}
+}
+}
+}
+V v_peerEdge=AT(b_orderCount,(0LL));
+while(v_peerEdge){
+V v_leftPeer=AT(b_orderLeft,v_peerEdge);
+if((v_leftPeer&&(!AT(b_orderDir,v_peerEdge)))){
+V v_rightPeer=AT(b_orderRight,v_peerEdge);
+V v_t=v_terms;
+while(((v_t&&(t[0]=AT(b_termValue,(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=v_leftPeer,t[0]!=t[1]))&&(t[0]=AT(b_termValue,(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=v_rightPeer,t[0]!=t[1]))){
+v_t=(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+if((v_t&&((t[0]=AT(b_termOp,(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=cl_literal(&l[12],"/"),t[0]==t[1])||(t[0]=AT(b_termOp,(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=cl_literal(&l[13],"%"),t[0]==t[1])))){
+V v_otherRow=((t[0]=AT(b_termValue,(t[0]=v_t,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=v_leftPeer,t[0]==t[1])?v_rightPeer:v_leftPeer);
+v_j=(0LL);
+while(((t[0]=v_j,t[1]=v_n,t[0]<t[1])&&(t[0]=AT(b_axisRow,v_j),t[1]=v_otherRow,t[0]!=t[1]))){
+v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+if((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
+v_changed=(t[0]=cl_index(v_j,sizeof(b_axisBase)/sizeof(b_axisBase[0])-1+1),t[1]=cl_index(v_j,sizeof(b_axisOffset)/sizeof(b_axisOffset[0])-1+1),t[2]=AT(b_lo,v_otherRow),t[3]=AT(b_hi,v_otherRow),t[4]=AT(b_termTrial,(t[4]=v_t,t[5]=(1LL),cl_sub(t[4],t[5]))),t[5]=v_changed,z_setTrial(b_axisBase+t[0],b_axisOffset+t[1],t[2],t[3],t[4],t[5]));
+}
+}
+}
+v_peerEdge=(t[0]=v_peerEdge,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+return cl_leave((v_changed&&(t[0]=v_n,t[1]=v_s,t[2]=(0LL),z_confirmEntry(t[0],t[1],t[2]))));
 }
 }
 static V z_readRange(V v_i){V t[2];static V l[20];cl_enter();
