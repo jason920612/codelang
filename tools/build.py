@@ -21,8 +21,8 @@ SOURCE_LIMIT = 1024 * 1024
 FLAGS = ["-std=c11", "-pipe", "-O1", "-Werror=implicit-function-declaration"]
 # clc emits top-level declarations at column zero. Strings contain no raw
 # newlines. Split only at those declarations, never at a brace in a string.
-TOP = re.compile(rb"\n(?:static (?:V |long long |const char \*)|int main\()")
-FUNCTION = re.compile(rb"static (?:V |long long |const char \*)([fz]_[a-zA-Z_0-9]+)\([^)\n]*\)")
+TOP = re.compile(rb"\n(?:static (?:V |long long |struct cl_string |const char \*)|int main\()")
+FUNCTION = re.compile(rb"static (?:V |long long |struct cl_string |const char \*)([fz]_[a-zA-Z_0-9]+)\([^)\n]*\)")
 STORAGE = re.compile(rb"static V (b_[a-zA-Z_0-9]+)\[")
 # Skip C strings before looking up names. Match the two-byte prefix first
 # so the regex can skip other bytes, then check the boundary before it.

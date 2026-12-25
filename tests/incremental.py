@@ -2123,6 +2123,24 @@ fn same implements Same {
         assert code == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
     assert set(work.iterdir()) == {src, cache}
 
+    # Reversing concatenation preserves all lengths and dependencies.
+    # No invalid certificate or body may be installed under the old key.
+    joined = (ROOT / "examples/join.cl").read_text(encoding="utf-8")
+    args = (CLC, "emit-c", src, "atBoundary", "--strict")
+    src.write_text(joined, encoding="utf-8")
+    cold = execute(*args)[0]
+    assert execute(*args, "--incremental", cache)[0] == cold
+    before = cache.read_bytes()
+    for wrong, reason in ((joined.replace("[a,b] = a + b", "[a,b] = b + a"), "proof-required"),
+                          (joined.replace("4096", "4097"), "string-length")):
+        src.write_text(wrong, encoding="utf-8")
+        output, log = execute(*args, "--incremental", cache, ok=False)
+        assert reason in log and not output and cache.read_bytes() == before, log
+    src.write_text(joined, encoding="utf-8")
+    warm, log = execute(*args, "--incremental", cache)
+    assert warm == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
     # A length comparison or a reversed predicate cannot reuse byte-order
     # evidence. A rejected edit must leave the single snapshot intact.
     code = (ROOT / "examples/text_order.cl").read_text(encoding="utf-8")

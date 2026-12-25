@@ -76,6 +76,13 @@ string(REPLACE "return [code] = (code + 131071) / 131072;"
 reject("${broken}" "(proof-required|postcondition) TextBytes")
 string(REPLACE "upperBound == 0 ? 131071 : 0" "upperBound == 0 ? 131072 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextEndpoint")
+# Keep the last valid capacity and the exact join boundary.
+string(REPLACE "if (b > 4096 - a)" "if (b >= 4096 - a)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinedSize")
+string(REPLACE "side >= 0 && side < 3" "side > 0 && side < 3" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinedSide")
+string(REPLACE "if (operation == 3) { [] return 2; }" "if (operation == 3) { [] return 1; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StringRule")
 # A text comparison accepts two strings, never an integer operand or arithmetic.
 string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
                "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")

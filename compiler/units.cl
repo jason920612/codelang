@@ -4,6 +4,9 @@
 // using strings needs the corresponding C declarations and cache keys.
 // Field 1 bounds literal handles for concrete byte reads and guard trials.
 buffer strings[2];
+// Slot zero requests the value helper for the generated translation
+// unit. A positive slot marks only bodies that need the new layout.
+buffer ownedText[1025];
 buffer paramUnit[8200];
 buffer outUnit[1025];
 buffer declaredUnit[32800];
@@ -36,7 +39,7 @@ unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,atomCount,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -56,6 +59,7 @@ unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,sp
             [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
+        [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
         [outUnit,s] return outUnit[s];
     }
     [measure,child,e,f] var a = measure(child[e*8],f);
@@ -84,10 +88,11 @@ unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,sp
         [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
     }
     // A comparison has no variable slot. Distinguish equality (1)
-    // from byte order (2), keeping arithmetic and integer comparisons at 0.
+    // from byte order (2) and concatenation (3). Numeric plus keeps 0.
     [k] var ordered = k=="<" || k=="<=" || k==">" || k==">=";
-    [stringRule,a,b,k,ordered] var textOp = stringRule(a=="$string",b=="$string",k=="==" || k=="!=" || ordered ? 1 : 2);
+    [stringRule,a,b,k,ordered] var textOp = stringRule(a=="$string",b=="$string",k=="==" || k=="!=" || ordered ? 1 : k=="+" ? 3 : 2);
     [textOp] if (textOp<0) { [issue,at,k] issue(at,"type",k); }
+    [textOp] if (textOp==2) { [ownedText,f] ownedText[f] = 1; [slot,e] slot[e] = 3; [] return "$string"; }
     [textOp] if (textOp) { [slot,e,ordered] slot[e] = ordered ? 2 : 1; [] return 0; }
     [k] if (k=="*" || k=="/") {
         [unitPair,a,b,k,at] return unitPair(a,b,k=="*" ? 1 : -1,at);
@@ -97,11 +102,12 @@ unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,sp
     [] return 0;
 }
 
-unverified proc measureBlock(i,f) uses [issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
+unverified proc measureBlock(i,f) uses [ownedText,issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [measure,rhs,i,f] var u = measure(rhs[i],f);
         [stLine,i] var at = stLine[i];
+        [k,u] if (k=="var" && u=="$string") { [ownedText,f] ownedText[f] = 1; }
         [k] if (k=="var") { [unitPair,varUnit,i,u,at] unitPair(varUnit[i],u,0,at); }
         [k] if (k=="set") { [unitPair,measure,lhs,i,f,u,at] unitPair(measure(lhs[i],f),u,0,at); }
         [k] if (k=="return") { [unitPair,outUnit,spec,f,u,at] unitPair(outUnit[spec[f]],u,0,at); }
@@ -112,10 +118,11 @@ unverified proc measureBlock(i,f) uses [issue,action,measure,rhs,stLine,unitPair
     }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
+unverified proc checkUnits(f,s) uses [ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
     [split,f,paramUnit,s,splitSlot] if (split[f] && splitSlot[f]>=0 && paramUnit[s*8+splitSlot[f]]=="$string") {
         [issue,fnLine,f] issue(fnLine[f],"type","split string");
     }
+    [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
     [pre,s] if (pre[s]) { [measure,pre,s,f] measure(pre[s],f); }
     [measure,post,s,f] measure(post[s],f);
     [body,f] if (body[f]) { [measureBlock,body,f] return measureBlock(body[f],f); }
@@ -123,6 +130,7 @@ unverified proc checkUnits(f,s) uses [split,splitSlot,paramUnit,fnLine,issue,pre
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
         [measure,nodeExpr,i,f] var u = measure(nodeExpr[i],f);
+        [u] if (u=="$string") { [ownedText,f] ownedText[f] = 1; }
         [nodeName,i] if (nodeName[i]=="result") { [nodeUnit,i,unitPair,outUnit,s,u,nodeLine] nodeUnit[i] = unitPair(outUnit[s],u,0,nodeLine[i]); }
         else {
             [declaredUnit,i] if (declaredUnit[i]) { [unitPair,declaredUnit,i,u,nodeLine] u = unitPair(declaredUnit[i],u,0,nodeLine[i]); }

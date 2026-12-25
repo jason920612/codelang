@@ -494,6 +494,8 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,ide
     [k] if (k=="neg") {
         [isolate,child,a,b,op,s,r] return isolate(child[a*8],b && op[b]=="neg" ? child[b*8] : 0,s,r);
     }
+    // Addition permits swapping operands. Concatenation does not.
+    [k,slot,a] if (k=="+" && slot[a]==3) { [] return 0; }
     [k] if (k!="+" && k!="-" && k!="*") { [] return 0; }
     [mentions,height,child,a] var j = !mentions(height[child[a*8]]);
     [child,a,j] var next = child[a*8+j];
@@ -822,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,capture,put,finish,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -885,6 +887,41 @@ unverified proc symbolic(e,frame,demand) uses [textConsequence,termOp,addOrder,o
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame,0);
+    [k,slot,e] if (k=="+" && slot[e]==3) {
+        [hi,x] if (!hi[x]) { [y] return y; }
+        [hi,y] if (!hi[y]) { [x] return x; }
+        [checked,arithmeticTerm,interval,textBytes,lo,x,hi,at] var leftWidth =
+            checked(arithmeticTerm(interval(textBytes(lo[x]),textBytes(hi[x]),0),"#",x,x),at);
+        [checked,arithmeticTerm,interval,textBytes,lo,y,hi,at] var rightWidth =
+            checked(arithmeticTerm(interval(textBytes(lo[y]),textBytes(hi[y]),0),"#",y,y),at);
+        [checked,arithmeticTerm,add,leftWidth,rightWidth,at] var total =
+            checked(arithmeticTerm(add(leftWidth,rightWidth,1,at),"+",leftWidth,rightWidth),at);
+        [hi,total,compareValues,interval,at,e] if (hi[total]>4096 && !compareValues(total,interval(4096,0,2),3,at,e,0)) {
+            [issue,at] issue(at,"string-length","cannot prove concatenation fits");
+        }
+        [narrow,lo,total,hi] narrow(lo[total,1],hi[total,1],0,4096);
+        [checked,total,at] checked(total,at);
+        // Evaluate constants by their bytes, never by adding handles.
+        [lo,x,hi,y] if (lo[x]>0 && lo[x]==hi[x] && lo[y]>0 && lo[y]==hi[y]) {
+            [lo,x] var firstId = (lo[x]-1)%131072+1;
+            [lo,y] var lastId = (lo[y]-1)%131072+1;
+            [firstId,strings,lastId,len,textBytes,lo,x,y] if (firstId<=strings[1] && lastId<=strings[1] &&
+                len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y])) {
+                [capture] capture();
+                [put,firstId] put(firstId); [put,lastId] put(lastId);
+                [finish] var literal = finish();
+                [strings,max,literal] strings[1] = max(strings[1],literal);
+                [interval,textRank,joinedSize,len,firstId,lastId,literal] return interval(
+                    textRank(joinedSize(len(firstId),len(lastId)),literal),0,2);
+            }
+        }
+        // Store the exact width independently from the ordered pair.
+        // Repeated doubling must never expand an expression tree.
+        [interval,textEndpoint,lo,total,hi] var resultRow =
+            interval(textEndpoint(lo[total],0),textEndpoint(hi[total],1),0);
+        [joinSize,resultRow,total] joinSize[resultRow] = total;
+        [checked,arithmeticTerm,resultRow,x,y,at] return checked(arithmeticTerm(resultRow,"join",x,y),at);
+    }
     [k] if (k=="+" || k=="-") {
         [k,equalValue,identity,lo,hi,x,y] if (k=="+" || (!equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]) && (lo[y]!=0 || hi[y]!=0))) {
             [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at);

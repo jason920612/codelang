@@ -385,7 +385,7 @@ unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentI
     }
     [] return 0;
 }
-unverified proc resolve() uses [stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
+unverified proc resolve() uses [ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
     [link] link();
     // Later statements already know the first live sibling in their block.
     [stTop] var point = stTop[0];
@@ -427,6 +427,7 @@ unverified proc resolve() uses [stTop,statementAfter,markStatement,after,action,
         }
         [exact,uses,s,intentLine] exact(uses[s],intentLine[s]);
         [checkUnits,f,s] checkUnits(f,s);
+        [ownedText,f] if (ownedText[f]) { [ownedText] ownedText[0] = 1; }
         [f] f = f+1;
     }
     [currentFn] currentFn[0] = 0;

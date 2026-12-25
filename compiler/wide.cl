@@ -465,7 +465,15 @@ unverified proc sameTermOperand(a,b,lowerOffset) uses [equalValue,identity,lo,hi
     }
     [] return 0;
 }
-unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
+// Only rows explicitly tagged "join" read this field. Their width
+// is computed once, before the row is published. Copies retain formRow.
+buffer joinSize[32768];
+unverified proc arithmeticTerm(v,k,a,b) uses [joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
+    [k,formKind,formRow,a] if (k=="#" && formKind[formRow[a]]=="join") {
+        [copyVal,joinSize,formRow,a] var width = copyVal(joinSize[formRow[a]],0);
+        [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
+        [refineOrder,width] return refineOrder(width);
+    }
     // Simplification may return an existing operand or a clone. Do not
     // change its identity or overwrite a relation on a previous row.
     [v,a,b] if (v<=a || v<=b) { [v] return v; }

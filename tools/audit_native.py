@@ -286,7 +286,7 @@ STEP_COSTS = {
     "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [33],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
-    "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1],
+    "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1], "readCell": [1],
     "pinEquations": [["+", "n", 1]],
     "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
     "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]], ["*", "pos", ["+", "n", 1]]],
@@ -627,8 +627,13 @@ def check_graph_expression(procedures):
     named = ["||", ["||", ["||", tag("call"), tag("at")], tag("slice")], tag("text")]
     child = at("child", ["+", ["*", "e", 8], "j"])
     expr = owners["showExpr"]
-    require(expr["args"] == ["e", "mode"] and operations(expr["body"][:5]) == [
+    require(expr["args"] == ["e", "mode"] and operations(expr["body"][:7]) == [
         ["var", "k", at("op", "e")], ["var", "v", at("val", "e")],
+        ["var", "own", ["==", "mode", 3]],
+        guard("own",
+              guard(["&&", ["!=", "k", ["text", "call"]], ["!", ["&&", tag("+"), ["==", at("slot", "e"), 3]]]],
+                    put("cl_text_join("), ["do", call("showExpr", "e", 2)], ["return", call("put", ["text", ',"")'])]),
+              ["set", "mode", 2]),
         guard(tag("num"),
               guard(native, put("("), ["do", call("showNumber", "v", 2)], ["return", call("put", ["text", ")"])]),
               ["return", call("showNumber", "v", "mode")]),
@@ -1044,19 +1049,33 @@ def check_windows(procedures):
     suffix = ["&&", ["&&", ["!", "safe"], ["==", at("formKind", "root"), ["text", "-"]]],
               [">", at("lo", at("formB", "root")), 0]]
     fixed = ["&&", ["&&", [">", rank, 0], ["==", *ends("text")]], ["==", *ends("pos")]]
+    symbolic_byte = ["return", call("checked", call("arithmeticTerm", call("interval", 1, 255, 0),
+                     ["text", "byte"], "text", "pos"), "at")]
+    row = at("formRow", "text")
+    boundary = call("checked", call("arithmeticTerm", length_row("left"), ["text", "#"], "left", "left"), "at")
+    moved = call("checked", call("arithmeticTerm", call("add", "pos", "splitAt", -1, "at"),
+                 ["text", "-"], "pos", "splitAt"), "at")
+    literal = ["&&", ["<=", "handle", at("strings", 1)],
+               ["==", call("len", "handle"), call("textBytes", rank)]]
     byte_read = guard(["!", at("extent", at("target", "e"))],
         ["var", "at", line], ["var", "pos", call("symbolic", at("child", base), "frame", 0)],
         ["var", "text", call("checked", call("refine", call("copyVal", source, 0), "at"), "at")],
         ["var", "width", length_row("text")], ["set", "width", call("checked", length, "at")],
-        ["var", "safe", call("inRange", "pos", 0, 4095)],
+        ["var", "safe", call("inRange", "pos", 0, 4096)],
         guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
               guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]]),
               guard(["!", "safe"], ["set", "safe", call("sameTermOperand", "pos", "width", 1)])),
         guard(["!", "safe"], ["do", call("issue", "at", ["text", "index-range"], at("val", "e"))]),
+        ["while", ["==", at("formKind", row), ["text", "join"]], [
+            *debit(1), ["var", "left", at("formA", row)], ["var", "splitAt", boundary],
+            ["var", "way", call("joinedSide", call("knownOrder", "pos", "splitAt", 0))],
+            guard(["!", "way"], symbolic_byte),
+            ["if", ["<", "way", 0], [["set", "text", "left"]],
+                [["set", "text", at("formB", row)], ["set", "pos", moved]]]]],
         guard(fixed, ["var", "handle", ["+", ["%", ["-", rank, 1], 131072], 1]],
-              guard(["&&", ["<=", "handle", at("strings", 1)], ["==", call("len", "handle"), at("lo", "width")]],
+              guard(["&&", ["&&", literal, [">=", pos, 0]], ["<", pos, call("len", "handle")]],
                     ["return", constant_row(call("byte", "handle", pos))])),
-        ["return", call("checked", call("arithmeticTerm", call("interval", 1, 255, 0), ["text", "byte"], "text", "pos"), "at")])
+        symbolic_byte)
     shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
     require(bodies["symbolic"][8:10] == [
         guard(["==", "k", ["text", "at"]], ["return", call("readCell", "e", "frame")]),
@@ -1440,8 +1459,8 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
-UNIT_PROCEDURES = ("applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
+UNIT_FUNCTIONS = ("joinedSize", "joinedSide", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_PROCEDURES = ("emitJoin", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
 
@@ -1513,11 +1532,18 @@ def check_unit_contracts(functions):
     require(offset == ["==", "result", ["?:", invalid, -1, ["?:", ["<=", "first", 32], 0,
                                                     ["-", "first", 32]]]], "incorrect witness byte selection")
 
+    size = contract("joinedSize", [[x, [0, 4096]] for x in ("a", "b")], [-1, 4096])
+    total = ["+", "a", "b"]
+    require(size == ["==", "result", ["?:", ["<=", total, 4096], total, -1]], "incorrect combined length")
+    side = contract("joinedSide", [["side", [-2, 3]]], [-1, 1])
+    undecided = ["||", ["==", "side", -2], ["==", "side", 3]]
+    require(side == ["==", "result", ["?:", ["==", "side", -1], -1, ["?:", undecided, 0, 1]]],
+            "incorrect side of joined byte")
     rule = contract("stringRule", [["leftText", [0, 1]], ["rightText", [0, 1]],
-                                   ["operation", [0, 2]]], [-1, 1])
+                                   ["operation", [0, 3]]], [-1, 2])
     require(rule == ["==", "result", ["?:", ["&&", ["==", "leftText", 0], ["==", "rightText", 0]], 0,
                     ["?:", ["&&", ["&&", ["==", "leftText", 1], ["==", "rightText", 1]],
-                            ["!=", "operation", 2]], 1, -1]]], "incorrect string type rule")
+                            ["!=", "operation", 2]], ["?:", ["==", "operation", 3], 2, 1], -1]]], "incorrect string type rule")
     literal = 65536
     tag, sign, power = [0, literal], [-1, 1], [-32, 32]
     concrete = contract("concreteUnit", [["tag", tag]], [0, 65535])
@@ -1620,6 +1646,9 @@ def check_unit_storage(procedures, buffers):
         return call("measure", node, "f")
 
     require(buffers.get("strings") == 2, "incorrect string flag storage")
+    require(buffers.get("ownedText") == 1025 and buffers.get("joinSize") == 32768,
+            "incorrect string storage dimensions")
+    owned = ["set", at("ownedText", "f"), 1]
     marker = text("$string")
 
     def string_rule(mode):
@@ -1645,6 +1674,12 @@ def check_unit_storage(procedures, buffers):
     value = at("varUnit", slot)
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
     comparison = ["?:", ["==", "x", "y"], 0, lex_sign("x", "y")]
+    join = ["&&", kind("+"), ["==", at("slot", "e"), 3]]
+    require(bodies["applyValue"][11:13] == [
+        guard(join, guard(["<", call("joinedSize", call("len", "x"), call("len", "y")), 0],
+                          do("error", text("string-length"))),
+              do("capture"), do("put", "x"), do("put", "y"), ["return", call("finish")]),
+        guard(kind("+"), ["return", ["+", "x", "y"]])], "incorrect concrete concatenation")
     require(bodies["applyValue"][-2:] == [
         guard(["==", at("slot", "e"), 2], ["return", call("relation", predicate, comparison)]),
         ["return", call("relation", predicate, call("orderSign", "x", "y"))]], "wrong comparison operands")
@@ -1652,12 +1687,35 @@ def check_unit_storage(procedures, buffers):
     for token in ("!=", "<", "<=", ">", ">="):
         operators = ["||", operators, kind(token)]
     emit = ["&&", ["&&", ["==", "mode", 2], at("slot", "e")], operators]
-    require(bodies["showExpr"][7] == guard(emit,
+    require(bodies["showExpr"][9] == guard(emit,
             do("put", text("(cl_text_different(")), do("showExpr", at("child", args), 2), do("put", text(",")),
             do("showExpr", at("child", ["+", args, 1]), 2), do("put", text(")")), do("put", "k"),
             ["return", call("put", text("0)"))]), "wrong C string comparison")
     require(bodies["emitModule"][6] == guard(at("strings"), *(do("put", text(s)) for s in TEXT_HELPERS)),
             "incorrect freestanding byte comparison")
+    # The C operands each remain live through the enclosing expression.
+    # Both loops advance the source once for every output byte. The
+    # invariant 0 <= n <= 4096 keeps the terminator inside the object.
+    require(bodies["emitJoin"] == [
+        guard(["!", at("ownedText")], ["return", 0]), do("put", text(TEXT_HEADER)),
+        do("put", text("#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\n"
+                       "static inline struct cl_string cl_text_join(const char *a, const char *b) {\n"
+                       "    struct cl_string out = {{0}};\n    int n = 0;\n")),
+        do("put", text("    while (n < 4096 && *a) out.data[n++] = *a++;\n"
+                       "    while (n < 4096 && *b) out.data[n++] = *b++;\n")),
+        guard(["!", "module"], do("put", text("    if (*a || *b) abort();\n"))),
+        ["return", call("put", text("    out.data[n] = 0;\n    return out;\n}\n#endif\n"))]],
+        "incorrect C concatenation loop or terminator")
+    require(bodies["emitModule"][7] == do("emitJoin", 1) and
+            bodies["emitModule"][-9] == do("put", text("    r.value = f_")), "unowned module result")
+    require(bodies["showExpr"][10] == guard(["&&", ["&&", ["==", "mode", 2], kind("+")],
+            ["==", at("slot", "e"), 3]], do("put", text("cl_text_join(")),
+            do("showExpr", at("child", args), 2), do("put", text(",")),
+            do("showExpr", at("child", ["+", args, 1]), 2),
+            ["return", call("put", ["?:", "own", text(")"), text(").data")])]) and
+            bodies["showExpr"][14][2][-2] == guard(["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
+                ["==", at("outUnit", at("spec", slot)), marker]], ["return", call("put", text(").data"))]),
+            "wrong C string value or lifetime")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
         guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
@@ -1670,7 +1728,7 @@ def check_unit_storage(procedures, buffers):
               ["while", ["<", "j", at("count", "e")], [
                   ["var", "argExpr", at("child", ["+", args, "j"])],
                   ["do", pair(param, measure("argExpr"), pos=at("loc", "argExpr"))], step]],
-              ["return", at("outUnit", "s")]),
+              guard(["==", at("outUnit", "s"), marker], owned), ["return", at("outUnit", "s")]),
         ["var", "a", measure(at("child", args))],
         guard(["&&", kind("at"), ["!", at("extent", slot)]],
               ["var", "idx", at("slot", "e")],
@@ -1685,8 +1743,9 @@ def check_unit_storage(procedures, buffers):
         ["var", "b", measure(at("child", ["+", args, 1]))],
         guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),
         ["var", "ordered", ["||", ["||", ["||", kind("<"), kind("<=")], kind(">")], kind(">=")]],
-        ["var", "textOp", string_rule(["?:", ["||", ["||", kind("=="), kind("!=")], "ordered"], 1, 2])],
+        ["var", "textOp", string_rule(["?:", ["||", ["||", kind("=="), kind("!=")], "ordered"], 1, ["?:", kind("+"), 3, 2]])],
         guard(["<", "textOp", 0], bad),
+        guard(["==", "textOp", 2], owned, ["set", at("slot", "e"), 3], ["return", marker]),
         guard("textOp", ["set", at("slot", "e"), ["?:", "ordered", 2, 1]], ["return", 0]),
         guard(["||", kind("*"), kind("/")], ["return", pair("a", "b", ["?:", kind("*"), 1, -1])]),
         ["var", "merged", pair("a", "b")],
@@ -1696,6 +1755,7 @@ def check_unit_storage(procedures, buffers):
     require(bodies["measureBlock"] == [["while", "i", [
         ["var", "k", at("action", "i")], ["var", "u", measure(at("rhs", "i"))],
         ["var", "at", at("stLine", "i")],
+        guard(["&&", kind("var"), ["==", "u", marker]], owned),
         guard(kind("var"), ["do", pair(at("varUnit", "i"), "u")]),
         guard(kind("set"), ["do", pair(measure(at("lhs", "i")), "u")]),
         guard(kind("return"), ["do", pair(out, "u")]),
@@ -1709,10 +1769,12 @@ def check_unit_storage(procedures, buffers):
         guard(["&&", ["&&", at("split", "f"), [">=", split, 0]],
                ["==", at("paramUnit", ["+", ["*", "s", 8], split]), marker]],
               do("issue", at("fnLine", "f"), text("type"), text("split string"))),
+        guard(["==", at("outUnit", "s"), marker], owned),
         guard(at("pre", "s"), ["do", measure(at("pre", "s"))]), ["do", measure(at("post", "s"))],
         guard(at("body", "f"), ["return", call("measureBlock", at("body", "f"), "f")]),
         ["var", "j", 0], ["while", ["<", "j", at("nodeCount", "f")], [
             ["var", "i", at("order", ["+", ["*", "f", 32], "j"])], ["var", "u", measure(at("nodeExpr", "i"))],
+            guard(["==", "u", marker], owned),
             ["if", ["==", at("nodeName", "i"), text("result")],
              [["set", at("nodeUnit", "i"), pair(at("outUnit", "s"), "u", pos=line)]],
              [guard(declared, ["set", "u", pair(declared, "u", pos=line)]),
@@ -1728,8 +1790,8 @@ def check_unit_storage(procedures, buffers):
             and bodies["bindLength"][-3] == guard(["&&", at("paramUnit", "p"),
                 ["!=", at("paramUnit", "p"), at("indexUnit", "i")]], reject),
             "incorrect index unit")
-    require(any(op[0] == "while" and op[2][-2:] == [
-        do("checkUnits", "f", "s"), ["set", "f", ["+", "f", 1]]] for op in bodies["resolve"]),
+    require(any(op[0] == "while" and op[2][-3:] == [
+        do("checkUnits", "f", "s"), guard(at("ownedText", "f"), ["set", at("ownedText"), 1]), ["set", "f", ["+", "f", 1]]] for op in bodies["resolve"]),
         "unit checks skipped during resolution")
 
     # A shift must move each name and its exponent together. Multiplication
@@ -2372,6 +2434,8 @@ def check_guard_plan(bodies):
                 guard(["==", at("outUnit", dep), string], put("+"),
                       ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]]),
             "bodyKey: incorrect string dependency traversal")
+    require(bodies["bodyKey"][-2][2][1] == guard(at("ownedText", "f"), put("owned")),
+            "bodyKey: missing string storage layout")
     require(bodies["bodyKey"][-2][3][-2:] == [
         ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
             guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
@@ -2570,7 +2634,7 @@ def check_argument_layout(procedures, functions):
     show = branch(at("updateCount", "p"), [
         put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
         put("[j])<0) return 2;\n")])
-    write_back = [action("put", select("asText", ');\n    if (printf("%s",result)<0) return 2;\n',
+    write_back = [action("put", select("asText", ');\n    if (printf("%s",result.data)<0) return 2;\n',
                                        ');\n    if (printf("%lld",result)<0) return 2;\n')), reset,
                   loop("i", arity, ["var", "p", ["+", row, "i"]], show),
                   ["return", call("put", ["text", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n"])]]
@@ -2582,7 +2646,7 @@ def check_argument_layout(procedures, functions):
         put('    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, '
             'args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n')
     ]), "incorrect Windows string conversion")
-    require(bodies["emitPure"][4:] == [
+    require(bodies["emitPure"][2] == action("emitJoin", 0) and bodies["emitPure"][5:] == [
         declaration, put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
         put(") return 2;\n"), branch(arity, [put("    char *end;\n")]),
         branch(at("strings"), [put("    (void)argv;\n"), branch(arity, [put("    (void)sizeof end;\n")])]), reset,
@@ -2590,11 +2654,12 @@ def check_argument_layout(procedures, functions):
         branch(pre, [put("    if (!("), action("showExpr", pre, 2), put(")) return 2;\n")]),
         ["var", "writes", at("writeCount", "s")],
         ["var", "asText", text_out],
-        action("put", ["?:", "writes", select("asText", "    const char *result = f_", "    long long result = f_"),
+        action("put", ["?:", "writes", select("asText", "    struct cl_string result = f_", "    long long result = f_"),
                        select("asText", '    return printf("%s\\n",f_', '    return printf("%lld\\n",f_')]),
         action("put", at("fnName", "f")), put("("), reset,
         loop("i", arity, branch("i", [put(",")]), put("v"), num("i")), branch("writes", write_back),
-        ["return", call("put", ["text", "))<0 || fflush(stdout) ? 2 : 0;\n}\n"])]],
+        action("put", select("asText", ").data", ")")),
+        ["return", call("put", ["text", ")<0 || fflush(stdout) ? 2 : 0;\n}\n"])]],
         "emitPure: incorrect argument layout")
 
     # The wrapper sits between an unverified caller and a verified body.
@@ -2627,7 +2692,7 @@ def check_argument_layout(procedures, functions):
         branch(pre, [put("if(!("), action("showExpr", pre, 2), put(')) cl_stop("precondition");\n')]),
         action("put", select(text_out, "return cl_s(f_", "return f_")), action("put", at("fnName", "f")), put("("), ["set", "j", 0],
         loop("j", arity, comma, put("v"), num("j")),
-        ["return", call("put", select(text_out, "));}\n", ");}\n"))]],
+        ["return", call("put", select(text_out, ").data);}\n", ");}\n"))]],
         "boundary: incorrect argument guards")
 
 
@@ -3122,11 +3187,12 @@ def check_identity(bodies):
         ["return", ["?:", "l", call("isolate", "a", "b", "s", "r"), 0]]],
         "reducedFormula: wrong result operand")
     isolate = operations(bodies["isolate"])
-    require(isolate[4:7] == [["var", "j", ["!", mentions(operand("a"))]],
+    require(isolate[3] == stop(["&&", ["==", "k", ["text", "+"]], ["==", at("slot", "a"), 3]]) and
+            isolate[5:8] == [["var", "j", ["!", mentions(operand("a"))]],
         ["var", "next", operand("a", "j")],
         ["var", "common", at("child", ["-", ["+", ["*", "a", 8], 1], "j"])]] and
-        isolate[9][:2] == ["if", mentions("common")] and
-        isolate[9][2][0] == stop(["!", call("identical", "next", "common")]),
+        isolate[10][:2] == ["if", mentions("common")] and
+        isolate[10][2][0] == stop(["!", call("identical", "next", "common")]),
         "isolate: wrong result subtree")
     post = at("post", "s")
     require(["if", ["||", ["!", call("bind", post, "f", -1)], ["!", mentions(post)]],
@@ -3406,7 +3472,7 @@ def symbolic_left():
 
 # Each value is the number of ordinary (unrestricted) evaluations.
 # A new caller needs review before it can assume any comparison result.
-DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 1, "proveUnique": 1, "checkPath": 2,
+DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 2, "proveUnique": 1, "checkPath": 2,
                   "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 2, "compareReads": 0,
                   "proveLoans": 3, "planUpdates": 2, "findStore": 1, "proveUpdate": 2}
 
@@ -3945,7 +4011,7 @@ def check_contract_import(procedures):
     sub = lambda pos: at("child", pos)
     common = lambda pos: call("identical", "common", sub(pos))
     isolate = operations(bodies["isolate"])
-    require(isolate[11:16] == [
+    require(isolate[12:17] == [
         ["var", "nz", ["!=", "coefficient", 0]],
         ["if", ["&&", ["==", "k", ["text", "*"]], ["!", "coefficient"]], [
             ["var", "basis", "common"], unsigned("basis"),
@@ -3955,7 +4021,7 @@ def check_contract_import(procedures):
         ["if", ["&&", ["&&", ["!", "coefficient"], "b"], ["==", at("op", "b"), "k"]], [
             ["if", common(opposite), [["set", "term", sub(key)]], [
                 ["if", ["&&", ["==", "how", 2], common(key)], [["set", "term", sub(opposite)]], []]]]], []]]
-        and isolate[17:] == [["return", call("isolate", "next", "term", "s", "r")]],
+        and isolate[18:] == [["return", call("isolate", "next", "term", "s", "r")]],
         "isolate: incorrect guarded cancellation")
 
 
@@ -4862,6 +4928,7 @@ def check_product_evidence(procedures, functions):
 # The two fact snapshots write the newly recorded fact. Every other
 # call must reserve a new destination, including after a scratch rewind.
 COPY_SOURCES = {
+    "arithmeticTerm": [(at("joinSize", at("formRow", "a")), 0)],
     "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
@@ -4949,6 +5016,50 @@ def length_row(row):
     return call("interval", call("textBytes", at("lo", row)), call("textBytes", at("hi", row)), 0)
 
 
+def join_expression():
+    """Width evidence and ordered contents must originate in the same operand rows."""
+    def guard(test, *body):
+        return ["if", test, list(body), []]
+
+    def do(name, *args):
+        return ["do", call(name, *args)]
+
+    def term(v, op, a, b):
+        return call("checked", call("arithmeticTerm", v, ["text", op], a, b), "at")
+
+    def handle(row):
+        return ["+", ["%", ["-", at("lo", row), 1], 131072], 1]
+
+    def singleton(row):
+        return ["==", at("lo", row), at("hi", row)]
+
+    def matches(name, row):
+        return ["==", call("len", name), call("textBytes", at("lo", row))]
+
+    lengths = ("leftWidth", "rightWidth")
+    rank = at("strings", 1)
+    fixed = ["&&", ["&&", ["&&", [">", at("lo", "x"), 0], singleton("x")],
+             [">", at("lo", "y"), 0]], singleton("y")]
+    ids = ["&&", ["<=", "firstId", rank], ["<=", "lastId", rank]]
+    known = ["&&", ["&&", ids, matches("firstId", "x")], matches("lastId", "y")]
+    count = call("joinedSize", call("len", "firstId"), call("len", "lastId"))
+    fits = call("compareValues", "total", constant_row(4096), 3, "at", "e", 0)
+    limits = [call("textEndpoint", at(t, "total"), i) for i, t in enumerate(("lo", "hi"))]
+    return guard(["&&", ["==", "k", ["text", "+"]], ["==", at("slot", "e"), 3]],
+        guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
+        *(["var", n, term(length_row(v), "#", v, v)] for n, v in zip(lengths, ("x", "y"))),
+        ["var", "total", term(call("add", *lengths, 1, "at"), "+", *lengths)],
+        guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
+              do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
+        do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
+        guard(fixed, ["var", "firstId", handle("x")], ["var", "lastId", handle("y")],
+            guard(known, do("capture"), do("put", "firstId"), do("put", "lastId"),
+                  ["var", "literal", call("finish")], ["set", rank, call("max", rank, "literal")],
+                  ["return", constant_row(call("textRank", count, "literal"))])),
+        ["var", "resultRow", call("interval", *limits, 0)],
+        ["set", at("joinSize", "resultRow"), "total"], ["return", term("resultRow", "join", "x", "y")])
+
+
 def lex_interval(row):
     # A path can only name 32767 rows. Positive positions leave room
     # for all distinct nonempty values, with position zero reserved for "".
@@ -5031,10 +5142,15 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "readCell": ("e frame", [length_row("text"), point(call("byte", "handle", at("lo", "pos"))),
+        "readCell": ("e frame", [length_row("text"), length_row("left"), call("interval", 1, 255, 0),
+                                 point(call("byte", "handle", at("lo", "pos"))),
                                  call("interval", 1, 255, 0)]),
         "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
-                                  point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero, zero,
+                                  point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero,
+                                 length_row("x"), length_row("y"), point(4096),
+                                 point(call("textRank", call("joinedSize", call("len", "firstId"), call("len", "lastId")), "literal")),
+                                 call("interval", call("textEndpoint", at("lo", "total"), 0),
+                                      call("textEndpoint", at("hi", "total"), 1), 0), zero,
                                  point(call("relation", "predicate", 0)),
                                  point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
@@ -5196,7 +5312,13 @@ def check_term_evidence(procedures):
     # key may turn a multiplication into a repeated addition.
     product = ["==", "k", ["text", "*"]]
     plus = ["==", "k", ["text", "+"]]
-    term = bodies["arithmeticTerm"]
+    source = at("formRow", "a")
+    require(bodies["arithmeticTerm"][0] == ["if", ["&&", ["==", "k", ["text", "#"]],
+            ["==", at("formKind", source), ["text", "join"]]], [
+        ["var", "width", call("copyVal", at("joinSize", source), 0)],
+        ["do", call("narrow", cell("lo", "width"), cell("hi", "width"), *bounds("v"))],
+        ["return", call("refineOrder", "width")]], []], "incorrect length of concatenation")
+    term = bodies["arithmeticTerm"][1:]
     skip = ["&&", ["&&", ["!", at("opaque", "v")], ["!=", "k", ["text", "whole"]]], ["!=", "k", ["text", "%"]]]
     require(term[:8] == [
         stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
@@ -5396,7 +5518,7 @@ def check_term_evidence(procedures):
          ["return", checked(call("arithmeticTerm", "width", "k", "x", "x"))]], []],
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
-        ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
+        join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
         ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],
         ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
@@ -5524,8 +5646,8 @@ def check_flow_links(bodies):
     emit = bodies["emitFlow"]
     require(emit[1] == ["set", "i", live("i")] and emit[2][:2] == ["while", "i"] and
             emit[2][2][-1] == ["set", "i", live(after)] and emit[2][2][1][2][-2:] == [
-                ["do", call("emitFlow", yes)], ["if", live(no), [
-                    ["do", call("put", ["text", "else "])], ["do", call("emitFlow", no)]], []]],
+                ["do", call("emitFlow", yes, "asText")], ["if", live(no), [
+                    ["do", call("put", ["text", "else "])], ["do", call("emitFlow", no, "asText")]], []]],
             "emitFlow: wrong executable statement")
     graph = bodies["showBlock"]
     native = ["==", "json", 2]
@@ -5973,6 +6095,8 @@ def check_entry_witness(procedures):
         reject(["&&", kind("neg"), ["!", call("subtractionFits", 0, first)]]),
         ["if", either(*(kind(op) for op in "+-*/%")), [
             ["var", "x", first], ["var", "y", at("evalValue", at("child", ["+", index, 1]))],
+            reject(["&&", ["&&", kind("+"), ["==", at("slot", "e"), 3]],
+                    ["<", call("joinedSize", call("len", "x"), call("len", "y")), 0]]),
             reject(either(*checks))], []],
         ["var", "value", call("applyValue", "e", 64)],
         reject(["&&", ["!", at("activeWidth")], either(["<", "value", -2147483648], [">", "value", 2147483647])]),

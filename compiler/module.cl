@@ -71,7 +71,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc emitModule(f,mode) uses [emitJoin,strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
@@ -87,6 +87,7 @@ unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writ
         [put] put("static inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\n");
         [put] put("static inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
     }
+    [emitJoin] emitJoin(1);
     [] i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [schedule,i] var g = schedule[i];
@@ -128,7 +129,7 @@ unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writ
     [pre,s] if (pre[s]) {
         [put] put("    r.status = 2;\n    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return r;\n");
     }
-    [put,asText] put(asText ? "    const char *value = f_" : "    r.value = f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [put] put("    r.value = f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [i] if (i) { [put] put(", "); }
@@ -136,9 +137,6 @@ unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writ
         [i] i = i+1;
     }
     [put] put(");\n");
-    [asText] if (asText) {
-        [put] put("    int n = cl_text_length(value);\n    if (n<0) return r;\n    for (int j=0; j<=n; ++j) r.value.data[j] = value[j];\n");
-    }
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [updateCount,s,i] if (updateCount[s*8+i]) {
@@ -152,12 +150,17 @@ unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writ
 
 // Each wave is an antichain of the checked dataflow graph. Only the selected
 // entry uses parallel sections. All child calls remain serial and local.
-unverified proc emitWaves(f) uses [nodeUnit,nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
+unverified proc emitWaves(f,asText) uses [nodeUnit,nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
     [f] var first = f*32;
     [first,nodeCount,f] var limit = first+nodeCount[f];
     [first] var i = first;
     [i,limit] while (i<limit) {
-        [put,nodeUnit,i] put(nodeUnit[i]=="$string" ? "    const char *v" : "    long long v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(";\n");
+        [nodeUnit,i] var text = nodeUnit[i]=="$string";
+        [arity,f,i,first] var idx = arity[f]+i-first;
+        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx); [put] put(";\n");
+        [text,i,limit] if (text && i+1<limit) {
+            [put] put("    const char *v"); [num,idx] num(idx); [put] put(" = s"); [num,idx] num(idx); [put] put(".data;\n");
+        }
         [i] i = i+1;
     }
     [] var level = 1;
@@ -176,15 +179,16 @@ unverified proc emitWaves(f) uses [nodeUnit,nodeCount,put,num,arity,wave,showExp
         [i,limit] while (i<limit) {
             [wave,i,level] if (wave[i]==level) {
                 [width] if (width>1) { [put] put("#ifdef _OPENMP\n#pragma omp section\n#endif\n"); }
-                [put] put("    { v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(" = ");
-                [showExpr,nodeExpr,i] showExpr(nodeExpr[i],2); [put] put("; }\n");
+                [nodeUnit,i] var owned = nodeUnit[i]=="$string";
+                [put,owned] put(owned ? "    { s" : "    { v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(" = ");
+                [showExpr,nodeExpr,i,owned] showExpr(nodeExpr[i],owned ? 3 : 2); [put] put("; }\n");
             }
             [i] i = i+1;
         }
         [width] if (width>1) { [put] put("    }\n"); }
         [level] level = level+1;
     }
-    [put] put("    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
+    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
 }
 unverified proc showWaves(f) uses [nodeCount,wave,put,quote,nodeName] {
     [f] var first = f*32;

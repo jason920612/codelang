@@ -224,14 +224,16 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame) uses [sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame) uses [joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     [extent,target,e] if (!extent[target[e]]) {
         [loc,e] var at = loc[e];
         [symbolic,child,e,frame] var pos = symbolic(child[e*8],frame,0);
         [checked,refine,copyVal,env,frame,slot,e,at] var text = checked(refine(copyVal(env[frame+slot[e]],0),at),at);
         [interval,textBytes,lo,text,hi] var width = interval(textBytes(lo[text]),textBytes(hi[text]),0);
         [checked,arithmeticTerm,width,text,at] width = checked(arithmeticTerm(width,"#",text,text),at);
-        [inRange,pos] var safe = inRange(pos,0,4095);
+        // A length used as an index may still have upper bound 4096.
+        // The strict comparison below excludes the one-past endpoint.
+        [inRange,pos] var safe = inRange(pos,0,4096);
         [safe] if (safe) {
             [hi,pos,lo,width,compareValues,at] safe = hi[pos]<lo[width] || compareValues(pos,width,1,at,0,0);
             [formRow,pos] var root = formRow[pos];
@@ -241,9 +243,28 @@ unverified proc readCell(e,frame) uses [sameTermOperand,child,extent,symbolic,ch
             [safe] if (!safe) { [sameTermOperand,pos,width] safe = sameTermOperand(pos,width,1); }
         }
         [safe] if (!safe) { [issue,at,val,e] issue(at,"index-range",val[e]); }
+        // Walk a single proved path to a component. A position with
+        // unknown side still denotes a valid byte of the entire string.
+        [formKind,formRow,text] while (formKind[formRow[text]]=="join") {
+            [chargeSteps,steps] var charged = chargeSteps(steps,1);
+            [charged] if (!charged) { [error] error("proof-budget"); }
+            [formA,formRow,text] var left = formA[formRow[text]];
+            [checked,arithmeticTerm,interval,textBytes,lo,left,hi,at] var splitAt =
+                checked(arithmeticTerm(interval(textBytes(lo[left]),textBytes(hi[left]),0),"#",left,left),at);
+            [joinedSide,knownOrder,pos,splitAt] var way = joinedSide(knownOrder(pos,splitAt,0));
+            [way] if (!way) {
+                [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);
+            }
+            [way] if (way<0) { [left] text = left; }
+            else {
+                [formB,formRow,text] text = formB[formRow[text]];
+                [checked,arithmeticTerm,add,pos,splitAt,at] pos =
+                    checked(arithmeticTerm(add(pos,splitAt,-1,at),"-",pos,splitAt),at);
+            }
+        }
         [lo,text,hi,pos] if (lo[text]>0 && lo[text]==hi[text] && lo[pos]==hi[pos]) {
             [lo,text] var handle = (lo[text]-1)%131072+1;
-            [handle,strings,len,lo,width] if (handle<=strings[1] && len(handle)==lo[width]) {
+            [handle,strings,len,textBytes,lo,text,pos] if (handle<=strings[1] && len(handle)==textBytes(lo[text]) && lo[pos]>=0 && lo[pos]<len(handle)) {
                 [interval,byte,handle,lo,pos] return interval(byte(handle,lo[pos]),0,2);
             }
         }

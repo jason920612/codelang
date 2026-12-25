@@ -40,7 +40,7 @@ unverified proc sampleCell(e) uses [byte,argumentSlot,claimCell,target,slot,env,
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+unverified proc evaluateGuard(e) uses [slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
@@ -62,6 +62,7 @@ unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,co
     [k] if (k=="+" || k=="-" || k=="*" || k=="/" || k=="%") {
         [evalValue,child,e] var x = evalValue[child[e*8]];
         [evalValue,child,e] var y = evalValue[child[e*8+1]];
+        [k,slot,e,joinedSize,len,x,y] if (k=="+" && slot[e]==3 && joinedSize(len(x),len(y))<0) { [] return 0; }
         [k,additionFits,subtractionFits,productFits,divisionSafety,x,y,activeWidth] if (
             k=="+" && !additionFits(x,y) || k=="-" && !subtractionFits(x,y) ||
             k=="*" && !productFits(x,y) || (k=="/" || k=="%") && divisionSafety(x,x,y,y,0,activeWidth[0])<0) {

@@ -94,16 +94,39 @@ proc printableOffset implements PrintableOffset {
 
 // Strings have one semantic type, independent of numeric units.
 // Only matching string operands may be compared or selected.
-// Operation 0 is a binding, 1 is a comparison, 2 is integer arithmetic.
-intent StringRule(leftText: 0..1, rightText: 0..1, operation: 0..2) -> -1..1 {
+// Operation 0 binds, 1 compares, 2 requires numbers, 3 adds or joins.
+intent StringRule(leftText: 0..1, rightText: 0..1, operation: 0..3) -> -1..2 {
     uses [];
     ensures result == (leftText == 0 && rightText == 0 ? 0 :
-        leftText == 1 && rightText == 1 && operation != 2 ? 1 : -1);
+        leftText == 1 && rightText == 1 && operation != 2 ? (operation == 3 ? 2 : 1) : -1);
 }
 proc stringRule implements StringRule {
     [leftText,rightText] if (leftText != rightText) { [] return -1; }
     [leftText] if (leftText == 0) { [] return 0; }
+    [operation] if (operation == 3) { [] return 2; }
     [operation] return operation < 2 ? 1 : -1;
+}
+
+// Total byte count, with a separate failure result. Every valid
+// output has room for a trailing zero in a 4097-byte object.
+intent JoinedSize(a: 0..4096, b: 0..4096) -> -1..4096 {
+    uses [];
+    ensures result == (a + b <= 4096 ? a + b : -1);
+}
+proc joinedSize implements JoinedSize {
+    [a,b] if (b > 4096 - a) { [] return -1; }
+    [a,b] return a + b;
+}
+
+// A known strict order points into the left part. Equality with
+// its length designates the first byte of the right part.
+intent JoinedSide(side: -2..3) -> -1..1 {
+    uses [];
+    ensures result == (side == -1 ? -1 : side == -2 || side == 3 ? 0 : 1);
+}
+proc joinedSide implements JoinedSide {
+    [side] if (side >= 0 && side < 3) { [] return 1; }
+    [side] return side == -1 ? -1 : 0;
 }
 
 // Interned unit names are in 1..65535. Zero denotes an ordinary

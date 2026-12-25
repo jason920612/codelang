@@ -338,6 +338,70 @@ int main(void) {
 """)
         assert not invoke(exe)
 
+    # Joining two unknown strings must preserve ordered contents, the
+    # length sum and the provenance of a byte across a function call.
+    join = (root / "examples/join.cl").read_text(encoding="utf-8")
+    src.write_text(join, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for entry in ("join", "atBoundary"):
+        exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
+        for a, b in (("", ""), ("", "a"), ("a", ""), ("訪客", "🙂"), ("x"*4095, "z"), (limit, "")):
+            if not b and entry == "atBoundary":
+                invoke(clc, "run", src, entry, a, b, "--strict", error="precondition")
+                continue
+            expected = ((a+b).encode() if entry == "join" else str(b.encode()[0]).encode()) + b"\n"
+            assert invoke(clc, "run", src, entry, a, b, "--strict").replace(b"\r\n", b"\n") == expected
+            assert invoke(exe, a, b).replace(b"\r\n", b"\n") == expected
+        assert subprocess.run([exe, limit, "a"], cwd=work, capture_output=True, timeout=10).returncode == 2
+    for old, new, error in [
+        ("#a + #b <= 4096", "#a <= 4096 - #b", None),
+        ("#a + #b <= 4096", "#a + #b <= 4097", "string-length"),
+        ("[a,b] = a + b", "[a,b] = b + a", "proof-required"),
+        ("[a,b] = a + b", "[a] = a + b", "missing-dependency"),
+        (" && #b > 0", "", "index-range"),
+        ("text[#a]", "text[#a+1]", "index-range"),
+    ]:
+        src.write_text(join.replace(old, new), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A return value must own its bytes through later calls, branch
+    # temporaries and assignment to the same variable in an outer scope.
+    src.write_text(join + """
+intent Bracket(s:string) -> string {
+    uses [Join]; requires #s<=4094; ensures result == ("[" + s) + "]";
+}
+proc bracket implements Bracket {
+    [s,join] var x:string = join("[",s);
+    [x] x = x + "]";
+    [x] return x;
+}
+intent Both(a:string,b:string) -> string {
+    uses [Join]; requires #a<=2047 && #b<=2047; ensures result == (a+"1")+(b+"2");
+}
+fn both implements Both {
+    let left [a,join] = join(a,"1");
+    let right [b] = b+"2";
+    return [left,right,join] = join(left,right);
+}
+""", encoding="utf-8")
+    assert invoke(clc, "run", src, "bracket", "X", "--strict").strip() == b"[X]"
+    assert invoke(build(invoke(clc, "emit-c", src, "bracket", "--strict")), "X").strip() == b"[X]"
+    for command in ("emit-module", "emit-parallel"):
+        code = invoke(clc, command, src, "both", "--strict")
+        assert b"#include" not in code and b"abort()" not in code
+        exe = build(code + br"""
+int main(void) {
+    struct cl_string a={{"A"}}, b={{"B"}};
+    struct cl_result_both r = cl_api_both(a,b);
+    struct cl_result_both other = cl_api_both(b,a);
+    return r.status || other.status || cl_text_different(r.value.data,"A1B2")
+        || cl_text_different(other.value.data,"B1A2");
+}
+""")
+        assert not invoke(exe)
+
     # Stored lengths and current aliases of a text must use the same
     # proof of emptiness. Reassigning a local changes its origin.
     initial = (root / "examples/first_byte.cl").read_text(encoding="utf-8")
@@ -455,7 +519,8 @@ fn caller implements Caller { return [a,b,floor] = floor(a,b) <= a ? 1 : 0; }"""
         ('name == ""', 'name < 1', 'type'),
         ('name == ""', 'name', 'type'),
         ('? "訪客" : name', '? 0 : name', 'type'),
-        ('? "訪客" : name', '? "訪客" : name + "!"', 'type'),
+        ('? "訪客" : name', '? "訪客" : name + "!"', 'string-length'),
+        ('? "訪客" : name', '? "訪客" : name + 1', 'type'),
         ('fallback != ""', 'fallback == "x" && fallback != "x"', 'empty-domain'),
         ('ensures result == (name == "" ? "訪客" : name);', 'ensures result == result;', 'intent-uniqueness-unproved'),
     ]:

@@ -48,7 +48,7 @@ unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,int
 // local slot numbers as well as topological order. Each writable parameter
 // changes the signature once, independent of its number of updated cells.
 // Boundary wrappers and entry checks are always fresh.
-unverified proc bodyKey(f) uses [strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
+unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
     [capture] capture();
     [f,pureCount] if (f<=pureCount[0]) {
         // Input types and direct call results determine every inferred
@@ -64,6 +64,7 @@ unverified proc bodyKey(f) uses [strings,outUnit,paramUnit,uses,edge,seen,fnName
                 [d] d = d+1;
             }
         }
+        [ownedText,f] if (ownedText[f]) { [put] put("owned"); }
         [num,exempt,f] num(exempt[f]);
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {

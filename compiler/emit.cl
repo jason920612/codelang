@@ -22,10 +22,32 @@ unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
     [] return 0;
 }
 
-// Print expressions as source (0), graph (1), or C for verified inputs (2).
-unverified proc showExpr(e,mode) uses [extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+// C11 temporaries are live through the full expression. Materialize
+// values at every storage boundary. The terminating byte is reserved,
+// including when both inputs together occupy exactly 4096 bytes.
+unverified proc emitJoin(module) uses [ownedText,put] {
+    [ownedText] if (!ownedText[0]) { [] return 0; }
+    [put] put("#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n");
+    [put] put("#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n");
+    [put] put("    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n");
+    [module] if (!module) { [put] put("    if (*a || *b) abort();\n"); }
+    [put] return put("    out.data[n] = 0;\n    return out;\n}\n#endif\n");
+}
+
+// Print source (0), graph (1), a C expression (2) or an owned C string (3).
+unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
+    // An owned return or local can consume a fresh value directly.
+    // All other string expressions are borrowed for this expression only.
+    [mode] var own = mode==3;
+    [own] if (own) {
+        [k,slot,e] if (k!="call" && !(k=="+" && slot[e]==3)) {
+            [put] put("cl_text_join("); [showExpr,e] showExpr(e,2);
+            [put] return put(",\"\")");
+        }
+        [] mode = 2;
+    }
     [k] if (k=="num") {
         [mode] if (mode==2) { [put] put("("); [showNumber,v] showNumber(v,2); [put] return put(")"); }
         [showNumber,v,mode] return showNumber(v,mode);
@@ -59,6 +81,11 @@ unverified proc showExpr(e,mode) uses [extent,target,emitBytes,op,val,put,num,qu
         [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
         [put] put(")"); [put,k] put(k); [put] return put("0)");
     }
+    [mode,k,slot,e] if (mode==2 && k=="+" && slot[e]==3) {
+        [put] put("cl_text_join("); [showExpr,child,e] showExpr(child[e*8],2);
+        [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
+        [put,own] return put(own ? ")" : ").data");
+    }
     [k] if (k=="slice") {
         [mode] if (mode==2) {
             [put] put("(v"); [num,slot,e] num(slot[e]); [put] put("+(");
@@ -82,6 +109,9 @@ unverified proc showExpr(e,mode) uses [extent,target,emitBytes,op,val,put,num,qu
             [i] if (i) { [put] put(", "); }
             [showExpr,child,e,i,mode] showExpr(child[e*8+i],mode);
             [i] i = i+1;
+        }
+        [mode,own,outUnit,spec,target,e] if (mode==2 && !own && outUnit[spec[target[e]]]=="$string") {
+            [put] return put(").data");
         }
         [put] return put(")");
     }
@@ -183,7 +213,8 @@ unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,p
 }
 unverified proc showC(f,concurrent) uses [outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
     [exempt,f] if (exempt[f]) { [put] put("/* unverified */\n"); }
-    [put,outUnit,spec,f] put(outUnit[spec[f]]=="$string" ? "static const char *f_" : "static long long f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [outUnit,spec,f] var asText = outUnit[spec[f]]=="$string";
+    [put,asText] put(asText ? "static struct cl_string f_" : "static long long f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [] var j = 0;
     [arity,f] if (!arity[f]) { [put] put("void"); }
     [j,arity,f] while (j<arity[f]) {
@@ -195,24 +226,31 @@ unverified proc showC(f,concurrent) uses [outUnit,paramUnit,nodeUnit,updateCount
         [width] if (width) { [put] put("["); [num,width] num(width); [put] put("]"); }
         [j] j = j+1;
     }
-    [body,f] if (body[f]) { [put] put(") "); [emitFlow,body,f] return emitFlow(body[f]); }
+    [body,f] if (body[f]) { [put] put(") "); [emitFlow,body,f,asText] return emitFlow(body[f],asText); }
     [put] put(") {\n");
-    [concurrent] if (concurrent) { [emitWaves,f] return emitWaves(f); }
+    [concurrent] if (concurrent) { [emitWaves,f,asText] return emitWaves(f,asText); }
     [] j = 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var n = order[f*32+j];
-        [put,nodeUnit,n] put(nodeUnit[n]=="$string" ? "    const char *v" : "    long long v"); [num,arity,f,n] num(arity[f]+n-f*32); [put] put(" = "); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],2); [put] put(";\n");
+        [nodeUnit,n] var text = nodeUnit[n]=="$string";
+        [arity,f,n] var idx = arity[f]+n-f*32;
+        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx); [put] put(" = ");
+        [showExpr,nodeExpr,n,text] showExpr(nodeExpr[n],text ? 3 : 2); [put] put(";\n");
+        [text,j,nodeCount,f] if (text && j+1<nodeCount[f]) {
+            [put] put("    const char *v"); [num,idx] num(idx); [put] put(" = s"); [num,idx] num(idx); [put] put(".data;\n");
+        }
         [j] j = j+1;
     }
-    [put] put("    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
+    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
 }
-unverified proc emitPure(f) uses [strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
+unverified proc emitPure(f) uses [emitJoin,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
     [strings] if (strings[0]) {
         [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
         [put] put("static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n");
         [put] put("    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
     }
+    [emitJoin] emitJoin(0);
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [emitUnit,schedule,i] emitUnit(schedule[i]);
@@ -232,7 +270,7 @@ unverified proc emitPure(f) uses [strings,outUnit,writeCount,updateCount,extent,
     [pre,s] if (pre[s]) { [put] put("    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return 2;\n"); }
     [writeCount,s] var writes = writeCount[s];
     [outUnit,s] var asText = outUnit[s]=="$string";
-    [put,writes,asText] put(writes ? (asText ? "    const char *result = f_" : "    long long result = f_") :
+    [put,writes,asText] put(writes ? (asText ? "    struct cl_string result = f_" : "    long long result = f_") :
         (asText ? "    return printf(\"%s\\n\",f_" : "    return printf(\"%lld\\n\",f_"));
     [put,fnName,f] put(fnName[f]); [put] put("(");
     [] i = 0;
@@ -243,7 +281,7 @@ unverified proc emitPure(f) uses [strings,outUnit,writeCount,updateCount,extent,
     }
     // Complete the call before observing each writable input in parameter order.
     [writes] if (writes) {
-        [put,asText] put(asText ? ");\n    if (printf(\"%s\",result)<0) return 2;\n" : ");\n    if (printf(\"%lld\",result)<0) return 2;\n");
+        [put,asText] put(asText ? ");\n    if (printf(\"%s\",result.data)<0) return 2;\n" : ");\n    if (printf(\"%lld\",result)<0) return 2;\n");
         [] i = 0;
         [i,arity,f] while (i<arity[f]) {
             [s,i] var p = s*8+i;
@@ -256,7 +294,8 @@ unverified proc emitPure(f) uses [strings,outUnit,writeCount,updateCount,extent,
         }
         [put] return put("    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
     }
-    [put] return put("))<0 || fflush(stdout) ? 2 : 0;\n}\n");
+    [put,asText] put(asText ? ").data" : ")");
+    [put] return put(")<0 || fflush(stdout) ? 2 : 0;\n}\n");
 }
 unverified proc report(command) uses [multiResult,put,pureCount,schedule,exempt,fnName,contract,num,paths,split,showGraph,spec,showSource] {
     [command] if (command=="graph") { [put] put("{\"version\":1,\"functions\":[\n"); }
@@ -282,26 +321,35 @@ unverified proc report(command) uses [multiResult,put,pureCount,schedule,exempt,
 
 // The entry boundary has checked the contract. Proof-only loop annotations
 // and range constraints generate no runtime instructions.
-unverified proc emitFlow(i) uses [varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
+unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
     [put] put("{\n");
     [executable,statementAfter,i] i = executable(i,statementAfter[i]);
     [i] while (i) {
         [action,i] var k = action[i];
         [k] if (k=="if" || k=="while") {
             [put,k] put(k); [put] put("("); [showExpr,rhs,i] showExpr(rhs[i],2); [put] put(")");
-            [emitFlow,yes,i] emitFlow(yes[i]);
-            [executable,statementAfter,no,i] if (executable(no[i],statementAfter[no[i]])) { [put] put("else "); [emitFlow,no,i] emitFlow(no[i]); }
+            [emitFlow,yes,i,asText] emitFlow(yes[i],asText);
+            [executable,statementAfter,no,i] if (executable(no[i],statementAfter[no[i]])) { [put] put("else "); [emitFlow,no,i,asText] emitFlow(no[i],asText); }
         } else {
+            [k,asText,varUnit,lhs,target,i] var text = k=="return" ? asText :
+                k=="var" ? varUnit[i]=="$string" : k=="set" && varUnit[target[lhs[i]]]=="$string";
             [k] if (k=="return") { [put] put("return "); }
             [k] if (k=="var") {
-                [put,varUnit,i] put(varUnit[i]=="$string" ? "const char *v" : "long long v"); [num,varSlot,i] num(varSlot[i]);
+                [put,text] put(text ? "struct cl_string s" : "long long v"); [num,varSlot,i] num(varSlot[i]);
                 [extent,i] if (extent[i]) { [put] put("["); [num,extent,i] num(extent[i]); [put] put("]"); }
                 [put] put("=");
             }
-            [k] if (k=="set") { [showExpr,lhs,i] showExpr(lhs[i],2); [put] put("="); }
+            [k] if (k=="set") {
+                [text] if (text) { [put] put("s"); [num,slot,lhs,i] num(slot[lhs[i]]); }
+                else { [showExpr,lhs,i] showExpr(lhs[i],2); }
+                [put] put("=");
+            }
             [extent,i] if (extent[i]) { [put] put("{0}"); }
-            else { [showExpr,rhs,i] showExpr(rhs[i],2); }
+            else { [showExpr,rhs,i,text] showExpr(rhs[i],text ? 3 : 2); }
             [put] put(";\n");
+            [k,text] if (k=="var" && text) {
+                [put] put("const char *v"); [num,varSlot,i] num(varSlot[i]); [put] put("=s"); [num,varSlot,i] num(varSlot[i]); [put] put(".data;\n");
+            }
         }
         [executable,statementAfter,after,i] i = executable(after[i],statementAfter[after[i]]);
     }
