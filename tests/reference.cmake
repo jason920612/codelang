@@ -37,6 +37,12 @@ function(reference_case guard post expr status pattern)
     message(FATAL_ERROR "Reference case ${guard}, ${post}, ${expr} got ${rc}: ${out}${err}")
   endif()
 endfunction()
+# A definition may put the result on either side. Reordering children,
+# changing a literal or naming another slot must not bypass the postcondition.
+reference_case("x >= 0" "10 - x == result" "10 - x" 0 "^REFERENCE-RELATION ")
+reference_case("x >= 0" "result == x - 10" "10 - x" 1 "proof-required|postcondition")
+reference_case("x >= 0" "result == 9 - x" "10 - x" 1 "proof-required|postcondition")
+reference_case("x >= 0" "result == y" "x" 1 "proof-required|postcondition")
 reference_case("x == 10" "result == x" "x" 0 "^REFERENCE-RELATION ")
 reference_case("x == y && y == 5" "result == x" "x" 0 "^REFERENCE-RELATION ")
 reference_case("2*x + y == 11" "result == x" "x" 0 "^REFERENCE-RELATION ")

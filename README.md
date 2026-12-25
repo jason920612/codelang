@@ -340,7 +340,7 @@ python -B tools/audit_native.py --cc gcc
 | 自舉編譯器其餘部分 | 161 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
-| [早期手寫 C 純函數編譯器](src/) | 僅供獨立交叉比對。15 個函數通過[區間、係數、乘積與比較規則](tools/prove_reference.py)檢查，48 個仍有豁免。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
+| [早期手寫 C 純函數編譯器](src/) | 僅供獨立交叉比對。18 個函數通過[區間、係數、乘積、比較與算式結構規則](tools/prove_reference.py)檢查，45 個仍有豁免。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
 
 [原生檢查器](tools/audit_native.py) 讀取 C 語法樹，對照函數、參數、直接呼叫、外部名稱、區域變數和陳述式的讀寫及控制關係。新增函數預設要求證明，缺少對應規則或明確豁免會被拒絕。`--preview` 只輸出候選依賴圖，更新基準前須審查變更。CMake 設定時會核對手寫 C 內容並在工具可用時重做稽核。只有 C 工具鏈時，僅能重用已核對過且原始檔與依賴圖均吻合的版本。
 

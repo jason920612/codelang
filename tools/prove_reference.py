@@ -1,4 +1,4 @@
-"""Local arithmetic proofs for the independent C reference verifier.
+"""Local arithmetic and structural proofs for the independent C reference verifier.
 
 Use the actual typed AST, with C11 semantics for int64_t, INT64_C, bool,
 llabs, designated initializers and signed division. Reject unknown statements.
@@ -27,6 +27,10 @@ OPERANDS = [
     "nonopaque inputs are exact affine forms at the same coordinates",
     *PREMISES,
 ]
+TREES = [
+    "readable initialized expression trees of height <= 64, 0..8 children, NUM and VAR leaves, EQ binary",
+    "resolved variable slots in one scope and stack space for the bounded descent",
+]
 ASSUMPTIONS = {
     "min64": [], "max64": [], "sign64": [], "constant": [], "interval": [],
     "narrow": ["a points to one writable initialized Value"],
@@ -40,13 +44,17 @@ ASSUMPTIONS = {
     "compare": ["op is one of the six distinct comparison codes, d is an initialized integer difference",
                 "0 <= depth,replay <= 32, replay slots are initialized, origin is a boolean", ROOT_NAME, FAIL],
     "advance": ["0 <= depth <= 32, active facts have -1 <= sign <= last <= 1"],
+    "mentions": TREES,
+    "identical": TREES,
+    "definition": ["valid Fn and contract, 0..8 parameters and 1..32 nodes, result in final slot", *TREES],
 }
 
 
 @lru_cache(maxsize=None)
 def pattern(code):
     # Typedefs only guide the parser. Check the concrete layouts below.
-    return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;" + code)[4:]
+    return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
+                 "typedef int Expr; typedef int Fn;" + code)[6:]
 
 
 def block(items, code, label):
@@ -61,10 +69,34 @@ def layout(ast):
     for n in ast.ext:
         if isinstance(n, c.Decl) and isinstance(n.type, c.Enum) and n.type.values:
             for v in n.type.values.enumerators:
-                if v.name in ("MAX_ARGS", "MAX_FACTS"):
+                if v.name in ("MAX_ARGS", "MAX_FACTS", "MAX_VARS", "MAX_DEPTH"):
                     require(v.name not in values, "duplicate reference limit")
                     values[v.name] = decimal(v.value)
-    require(values == {"MAX_ARGS": ARGS, "MAX_FACTS": FACTS}, "reference table sizes")
+    require(values == {"MAX_ARGS": ARGS, "MAX_FACTS": FACTS, "MAX_VARS": 32, "MAX_DEPTH": 64},
+            "reference table sizes")
+    # The expression rules access only these fields. Check their signed
+    # types, pointer targets and array sizes, independent of field order.
+    fields = rules("""
+        typedef int int32_t; typedef int Expr; typedef int Intent; typedef int Node;
+        struct Expr { int op, slot, count; int32_t value; struct Expr *child[MAX_ARGS]; };
+        struct Node { Expr *expr; };
+        struct Intent { int argc; struct Expr *post; };
+        struct Fn { Intent *spec; int count; Node nodes[MAX_VARS]; };
+    """)[4:]
+    for record in fields:
+        name = record.type.name
+        matches = [n for n in ast.ext if isinstance(n, c.Typedef) and n.name == name]
+        require(len(matches) == 1 and isinstance(matches[0].type, c.TypeDecl)
+                and isinstance(matches[0].type.type, c.Struct), "reference struct " + name)
+        found = matches[0].type.type
+        require(found.name == (None if name == "Node" else name), "reference struct tag " + name)
+        for item in record.type.decls:
+            actual = [shape(f) for f in found.decls or [] if f.name == item.name]
+            require(actual == [shape(item)], "reference field " + name + "." + item.name)
+    codes = rules("enum { NUM=256, VAR, CALL, EQ, NE, LE, GE, AND, OR, NEG, SELECT };")[0]
+    require(sum(shape(n) == shape(codes) for n in ast.ext if isinstance(n, c.Decl)
+                and isinstance(n.type, c.Enum)) == 1, "reference expression codes")
+
     expected = rules("""
         typedef long long int64_t;
         typedef int bool;
@@ -401,6 +433,73 @@ def successor(body):
         require(more == (sign+1 <= last), "advance skips or repeats a sign")
 
 
+def truth_rule(expr, atoms, expected, label):
+    # Each equality is an independent proposition. Check the full truth
+    # table, including combinations that valid inputs might never reach.
+    keys = [frozenset((operand(x), operand(y))) for x, y in atoms]
+
+    def evaluate(node, bits):
+        require(isinstance(node, c.BinaryOp), label)
+        if node.op in ("&&", "||"):
+            a, b = evaluate(node.left, bits), evaluate(node.right, bits)
+            return a and b if node.op == "&&" else a or b
+        key = frozenset((shape(node.left), shape(node.right)))
+        require(node.op in ("==", "!=") and key in keys, label)
+        return bits[keys.index(key)] == (node.op == "==")
+
+    for bits in product((False, True), repeat=len(keys)):
+        require(evaluate(expr, bits) == expected(*bits), label)
+
+
+def expressions(body):
+    # Induction on height. Both recursive calls use a direct child, and
+    # the verified loop visits the prefix [0,count) with no other exits.
+    def guard(item, result):
+        require(isinstance(item, c.If) and item.iffalse is None, "expression guard")
+        block([item.iftrue], "return " + result + ";", "expression decision")
+        return item.cond
+
+    scan = body("mentions", "bool", "Expr *e, int slot")
+    require(len(scan) == 3, "mentions structure")
+    truth_rule(guard(scan[0], "true"), [("e->op", "VAR"), ("e->slot", "slot")],
+               lambda variable, target: variable and target, "mentions variable")
+    block([loop(scan[1], "i", "e->count"), scan[2]],
+          "if(mentions(e->child[i],slot)) return true; return false;", "mentions child search")
+
+    same = body("identical", "bool", "Expr *a, Expr *b")
+    require(len(same) == 5, "identical structure")
+    truth_rule(guard(same[0], "false"), [("a->op", "b->op"), ("a->count", "b->count"), ("a->op", "CALL")],
+               lambda op, count, call: not (op and count) or call, "identical shape")
+    # At this point both widths agree, so indexing the second tree with
+    # the first tree's counter is valid. A call is never an identity.
+    block(same[1:3], """
+        if(a->op==NUM) return a->value==b->value;
+        if(a->op==VAR) return a->slot==b->slot;
+    """, "identical leaves")
+    block([loop(same[3], "i", "a->count"), same[4]],
+          "if(!identical(a->child[i],b->child[i])) return false; return true;", "identical child pairs")
+
+    definition = body("definition", "bool", "Fn *f")
+    require(len(definition) == 4, "definition structure")
+    block([definition[0], definition[1], definition[3]], """
+        Expr *post=f->spec->post;
+        if(post->op!=EQ) return false;
+        return false;
+    """, "definition equality")
+    step = loop(definition[2], "i", "2")
+    require(isinstance(step, c.Compound) and len(step.block_items or []) == 2, "definition sides")
+    lhs, test = step.block_items
+    block([lhs], "Expr *lhs=post->child[i];", "definition selected side")
+    condition = guard(test, "true")
+    require(isinstance(condition, c.BinaryOp) and condition.op == "&&", "definition conjunction")
+    truth_rule(condition.left, [("lhs->op", "VAR"), ("lhs->slot", "f->spec->argc+f->count-1")],
+               lambda variable, result: variable and result, "definition result slot")
+    # For 1..MAX_VARS nodes the last index is valid, and the result slot
+    # is at most MAX_ARGS+MAX_VARS-1. For i in {0,1}, 1-i selects its peer.
+    require(shape(condition.right) == operand("identical(f->nodes[f->count-1].expr,post->child[1-i])"),
+            "definition opposite side")
+
+
 def prove(ast):
     layout(ast)
     functions = {}
@@ -434,5 +533,6 @@ def prove(ast):
     ranges(body)
     comparisons(body)
     successor(body)
+    expressions(body)
     require(verified.keys() == ASSUMPTIONS.keys(), "missing reference proof")
     return verified

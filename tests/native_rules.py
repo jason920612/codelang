@@ -72,7 +72,7 @@ def check_reference():
     ast = audit_native.syntax(cc, "src/proof.c")
     expected = {"min64", "max64", "sign64", "constant", "interval",
                 "narrow", "bound", "parallel", "scale", "refine", "add", "multiply",
-                "checked", "compare", "advance"}
+                "checked", "compare", "advance", "mentions", "identical", "definition"}
     checked = prove_reference(ast)
     assert set(checked) == expected
     # A reviewed exemption cannot override a failed or missing proof.
@@ -150,6 +150,29 @@ def check_reference():
     change("advance", lambda b: setattr(b[0].stmt.block_items[1].iftrue.block_items[0], "op", "p--"))
     change("advance", lambda b: setattr(b[0].stmt.block_items[2], "op", "p++"))
     change("advance", lambda b: setattr(b[1].expr, "name", "true"))
+    reject_ref("MAX_VARS", lambda d: setattr(d.value, "value", "31"))
+    reject_ref("MAX_DEPTH", lambda d: setattr(d.value, "value", "65"))
+    reject_ref("Expr", lambda d: setattr(d.type.type.decls[-1].type, "dim", c.Constant("int", "7")))
+    reject_ref("Fn", lambda d: setattr(next(n for n in d.type.type.decls if n.name == "nodes").type,
+                                      "dim", c.Constant("int", "1")))
+    change("mentions", lambda b: setattr(b[0].cond, "op", "||"))
+    change("mentions", lambda b: setattr(b[0].cond.right, "op", "!="))
+    change("mentions", lambda b: setattr(b[1].cond, "op", "<="))
+    change("mentions", lambda b: setattr(b[1].stmt.cond.args.exprs[0], "subscript", c.Constant("int", "0")))
+    change("mentions", lambda b: setattr(b[1].stmt.cond.args.exprs[1], "name", "i"))
+    change("identical", lambda b: setattr(b[0].cond.left, "op", "&&"))
+    change("identical", lambda b: setattr(b[0].cond.right.right, "name", "NUM"))
+    change("identical", lambda b: setattr(b[1].iftrue.expr.right.name, "name", "a"))
+    change("identical", lambda b: setattr(b[2].iftrue.expr.right.field, "name", "value"))
+    change("identical", lambda b: setattr(b[3].stmt.cond.expr.args.exprs[1], "subscript", c.Constant("int", "0")))
+    change("identical", lambda b: setattr(b[3].cond, "op", "<="))
+    change("definition", lambda b: setattr(b[1].cond.right, "name", "NE"))
+    change("definition", lambda b: setattr(b[2].cond.right, "value", "1"))
+    change("definition", lambda b: setattr(b[2].stmt.block_items[1].cond.left.right.right.right, "value", "0"))
+    change("definition", lambda b: setattr(b[2].stmt.block_items[1].cond.right.args.exprs[0].name,
+                                          "subscript", c.Constant("int", "0")))
+    change("definition", lambda b: setattr(b[2].stmt.block_items[1].cond.right.args.exprs[1],
+                                          "subscript", c.ID("i")))
 
     # Equivalent ties and the opposite ordering of the two cuts are fine.
     for name, op in (("min64", "<="), ("max64", ">=")):
@@ -172,6 +195,12 @@ def check_reference():
         cond = guard.cond if name == "checked" else guard.stmt.block_items[0].stmts[0].cond.left
         cond.left, cond.right = cond.right, cond.left
         cond.op = "<" if name == "checked" else ">"
+    # Equality is symmetric and the independent shape checks commute.
+    for name in ("mentions", "identical"):
+        test = declaration(ast, name).body.block_items[0].cond.left
+        test.left, test.right = test.right, test.left
+    test = declaration(ast, "definition").body.block_items[2].stmt.block_items[1].cond.left.right
+    test.left, test.right = test.right, test.left
     assert prove_reference(ast) == checked
 
 
