@@ -169,7 +169,7 @@ unverified proc planGuards(e,f,s) uses [parameterRow,count,child,extent,updateCo
 
 // Keep the base buffer ID for effects and alias checks. Only the offset
 // may enter a numeric slot.
-unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
+unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,has,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
     [] var j = 0;
     // The raw caller can skip a proof, but must keep a write visible.
     [writeCount,s,writeRoot,rhs,e] if (writeCount[s] && (!writeRoot[0] || rhs[writeRoot[0]]!=e)) {
@@ -197,8 +197,8 @@ unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs
                     literalOffset(op[lhsId]=="num",val[lhsId]),literalOffset(op[rhsId]=="num",val[rhsId]));
                 [loanTerms,j,shift] loanTerms[8+j] = shift;
             }
-            [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1,0);
-            [requireEdge,uses,f,name,loc,a] var idx = requireEdge(uses[f],name,loc[a],1,1);
+            [has,d,name,loc,a] has(d,name,loc[a],1,0);
+            [has,uses,f,name,loc,a] var idx = has(uses[f],name,loc[a],1,1);
             [target,a,b] target[a] = b;
             [edgeMode,idx,mergeUse,updateCount,p] mergeUse(edgeMode[idx,1],updateCount[p] ? 3 : 1);
         }
@@ -213,7 +213,7 @@ buffer scratch[1025];
 buffer literalCount[1025];
 // Only string producers used by stream statements need a direct writer.
 buffer streamed[1025];
-unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,saveOperands,advanceTemp,pureCount,spec,viewCells,mergeUse,edgeMode,op,val,requireEdge,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
+unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,saveOperands,advanceTemp,pureCount,spec,viewCells,mergeUse,edgeMode,op,val,has,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [k,name] if (k=="text" && name) {
@@ -228,12 +228,12 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     [k] if (k=="span") { [issue,loc,e] issue(loc[e],"type","use part in an unverified procedure"); }
     [k] if (k=="#") { [issue,loc,e] issue(loc[e],"type","use len in an unverified procedure"); }
     [k] if (k=="id" || k=="call" || k=="at") {
-        [requireEdge,d,name,loc,e] requireEdge(d,name,loc[e],1,0);
+        [has,d,name,loc,e] has(d,name,loc[e],1,0);
         [k] if (k=="id") {
             [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
             [slot,e] if (slot[e]<0) { [issue,loc,e,name] issue(loc[e],"unknown-value",name); }
         } else {
-            [requireEdge,uses,f,name,loc,e] var idx = requireEdge(uses[f],name,loc[e],1,1);
+            [has,uses,f,name,loc,e] var idx = has(uses[f],name,loc[e],1,1);
             [k] if (k=="at") {
                 [target,e,bufIndex,name] target[e] = bufIndex[name];
                 [target,e] if (!target[e]) { [issue,loc,e,name] issue(loc[e],"unknown-buffer",name); }
@@ -267,7 +267,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,builtin,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,builtin,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -293,8 +293,8 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
             [op,root,val,count,child] if (op[root]!="call" || val[root]!="put" || count[root]!=1 || op[child[root*8]]!="call") {
                 [issue,stLine,i] issue(stLine[i],"stream-output","expected put(call)");
             }
-            [requireEdge,deps,i,loc,root] requireEdge(deps[i],"put",loc[root],1,0);
-            [requireEdge,uses,f,loc,root] requireEdge(uses[f],"put",loc[root],1,1);
+            [has,deps,i,loc,root] has(deps[i],"put",loc[root],1,0);
+            [has,uses,f,loc,root] has(uses[f],"put",loc[root],1,1);
             [child,root] root = child[root*8];
             [fnIndex,val,root] var g = fnIndex[val[root]];
             [streamTarget,g,pureCount,exempt,multiResult,spec,outUnit] if (!streamTarget(g,pureCount[0],exempt[g],multiResult[spec[g]],outUnit[spec[g]]=="$string")) {
@@ -308,7 +308,7 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
         [tempUse,peak,scratch,f,held,words] var required = tempUse(peak(scratch[f],held,words),held);
         [required] if (required<0) { [issue,stLine,i] issue(stLine[i],"limit","temporary slots"); }
         [scratch,f,required] scratch[f] = required;
-        [requireEdge,deps,i,stLine] requireEdge(deps[i],0,stLine[i],0,0);
+        [has,deps,i,stLine] has(deps[i],0,stLine[i],0,0);
         [k] if (k=="var") {
             [globalName,variable,i,builtin,len,builtinNames,bufIndex,fnIndex] if (globalName(bufIndex[variable[i]],fnIndex[variable[i]],builtin(variable[i],len(variable[i]),builtinNames))) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
             [n] if (n>=64) { [issue,varLine,i,variable] issue(varLine[i],"limit",variable[i]); }
@@ -326,7 +326,7 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,requireEdge,uses,bodyStop,stTop,variable,varLine] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,has,uses,bodyStop,stTop,variable,varLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [currentFn,f] currentFn[0] = f;
@@ -361,7 +361,7 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
         }
         [contracted] if (!contracted) {
             [checkBlock,f,i,arity] if (!checkBlock(f,i,arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-            [requireEdge,uses,f,fnLine] requireEdge(uses[f],0,fnLine[f],0,1);
+            [has,uses,f,fnLine] has(uses[f],0,fnLine[f],0,1);
         }
         [f] f = f+1;
     }

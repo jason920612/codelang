@@ -148,23 +148,33 @@ proc linkDefinition implements LinkDefinition {
     [prior] return prior == 0 ? 1 : 0;
 }
 
-// Each edge stores its resolved intent, or a nonzero mark on an ordinary
-// dependency list. A second occurrence must resolve to the same target.
-// A zero request closes the list. It must leave the marker unchanged
-// and succeeds only at an empty row with a clean marker.
+// Positive references bind a name. Zero closes a list. A query (-1)
+// may inspect a name but must leave the binding untouched, even on a hit.
 intent RecordDependency(binding[1]: 0..1024, declared: 0..65535,
-                        requested: 0..65535, reference: 0..1024) -> 0..1 {
+                        requested: 0..65535, reference: -1..1024) -> 0..1 {
     uses [];
-    requires requested == 0 && reference == 0 || requested > 0 && reference > 0;
-    updates binding[0] = requested > 0 && declared == requested && binding[0] == 0 ? reference : binding[0];
+    requires requested == 0 && reference == 0 || requested > 0 && reference != 0;
+    updates binding[0] = reference > 0 && declared == requested && binding[0] == 0 ? reference : binding[0];
     ensures result == (requested == 0 ? (declared == 0 && binding[0] == 0 ? 1 : 0) :
+        reference == -1 ? (declared == 0 || declared == requested ? 1 : 0) :
         declared == requested && (binding[0] == 0 || binding[0] == reference) ? 1 : 0);
 }
 proc recordDependency implements RecordDependency {
     [binding] var prior: 0..1024 = binding[0];
-    [binding,declared,requested,prior,reference] binding[0] = declared == requested && prior == 0 ? reference : prior;
+    [binding,declared,requested,prior,reference] binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;
+    [reference] if (reference == -1) { [declared,requested] return declared == 0 || declared == requested ? 1 : 0; }
     [declared,requested] if (declared != requested) { [] return 0; }
     [binding,reference] return binding[0] == reference ? 1 : 0;
+}
+
+intent EdgeFault(requested: 0..65535, declared: 0..65535) -> string {
+    uses [];
+    ensures result == (requested == 0 ? "unused-dependency" :
+        declared == 0 || declared == requested ? "missing-dependency" : "internal-edge");
+}
+fn edgeFault implements EdgeFault {
+    return [requested,declared] = requested == 0 ? "unused-dependency" :
+        declared == 0 || declared == requested ? "missing-dependency" : "internal-edge";
 }
 
 // Publish a disjoint list only when its sentinel is still clean. The
@@ -184,14 +194,16 @@ proc finishEdges implements FinishEdges {
 // A negative position is a hit. The last cell is always a terminator,
 // so -65535 can only request indexing after eight misses. A zero name
 // instead asks for the first unused declaration, with no scan cutoff.
+// -65536 requests a lookup in the owner's already published interval.
 intent ScanEdge(first: 1..65535, position: 1..65535, declared: 0..65535,
-                requested: 0..65535, binding: 0..1024) -> -65535..65535 {
+                requested: 0..65535, binding: 0..1024, cached: 0..65535) -> -65536..65535 {
     uses [];
     requires first <= position && (position < 65535 || declared == 0) && (declared != 0 || binding == 0);
-    ensures result == (declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :
+    ensures result == (requested != 0 && cached == first ? -65536 : declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :
         (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1);
 }
 proc scanEdge implements ScanEdge {
+    [requested,cached,first] if (requested != 0 && cached == first) { [] return -65536; }
     [declared] if (declared == 0) { [] return 0; }
     [requested] if (requested == 0) {
         [binding,position] return binding != 0 ? position + 1 : -position;
@@ -240,35 +252,26 @@ proc declareEdge implements DeclareEdge {
     [accepted,position] return accepted == 0 ? 0 : position + 1;
 }
 
-// List positions are disjoint half-open intervals. Binding can visit
-// lists in either direction, so both endpoints must be checked.
-intent IndexedEdge<i64>(packed: 0..4294967295, owner: 0..1,
-                        first: 1..65535, stop: 1..65535) -> 0..65534 {
+// A short scan returns its own answer without changing either window.
+// Only a newly built index publishes both endpoints. The end is exclusive.
+intent IndexedEdge<i64>(packed: 0..4294967295, owner: 0..1, first: 0..65535,
+                        active[4]: 0..65535, probe: -65536..0, stop: 0..65535) -> 0..65534 {
     uses [];
-    requires first <= stop;
-    ensures result == (owner == 0 ?
-        (first <= packed % 65536 && packed % 65536 < stop ? packed % 65536 : 0) :
-        (first <= packed / 65536 && packed / 65536 < stop ? packed / 65536 : 0));
+    requires (probe == -65535 ? first > 0 && first < stop : stop == 0) &&
+        (probe != -65536 || first > 0 && active[owner] == first && first < active[owner+2]);
+    updates active[owner] = probe == -65535 ? first : active[owner];
+    updates active[owner+2] = probe == -65535 ? stop : active[owner+2];
+    ensures result == (probe >= -65534 ? -probe : owner == 0 ?
+        (first <= packed % 65536 && packed % 65536 < (probe == -65535 ? stop : active[owner+2]) ? packed % 65536 : 0) :
+        (first <= packed / 65536 && packed / 65536 < (probe == -65535 ? stop : active[owner+2]) ? packed / 65536 : 0));
 }
 proc indexedEdge implements IndexedEdge {
+    [active,owner,probe,first] active[owner] = probe == -65535 ? first : active[owner];
+    [active,owner,probe,stop] active[owner+2] = probe == -65535 ? stop : active[owner+2];
+    [probe] if (probe >= -65534) { [probe] return -probe; }
     [owner,packed] var position: 0..65535 = owner == 1 ? packed / 65536 : packed % 65536;
-    [position,first,stop] if (position < first || position >= stop) { [] return 0; }
+    [position,first,active,owner] if (position < first || position >= active[owner+2]) { [] return 0; }
     [position] return position;
-}
-
-// Both positions of the new interval are published to the same owner.
-intent OpenEdgeList(active[4]: 0..65535, owner: 0..1, first: 1..65535,
-                    stop: 1..65535) -> 0..0 {
-    uses [];
-    requires first < stop;
-    updates active[owner] = first;
-    updates active[owner+2] = stop;
-    ensures result == 0;
-}
-proc openEdgeList implements OpenEdgeList {
-    [active,owner,first] active[owner] = first;
-    [active,owner,stop] active[owner+2] = stop;
-    [] return 0;
 }
 
 // Local graphs reuse scratch storage. Only a completed site may hand off

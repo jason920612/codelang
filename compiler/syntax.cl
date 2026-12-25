@@ -144,26 +144,24 @@ buffer edgeTop[1];
 // Keep both indexes live without changing the original declaration order.
 buffer edgeIndex[65536];
 buffer edgeWindow[4];
-unverified proc has(list,name,owner) uses [edgeWindow,edge,seen,scanEdge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
-    [list] if (!list) { [] return 0; }
-    // A closure (name zero) always inspects the markers in declaration
-    // order, even when an index already exists for this list.
-    [name,edgeWindow,owner,list] if (!name || edgeWindow[owner]!=list) {
-        [list] var d = list;
-        [d] while (d>0) {
-            [scanEdge,list,d,edge,name,seen] d = scanEdge(list,d,edge[d],name,seen[d]);
-        }
-        [d] if (d!=-65535) { [d] return -d; }
-        [list] d = list;
-        [edge,d] while (edge[d]) {
-            [indexEdge,edgeIndex,edge,d,owner] d = indexEdge(edgeIndex[edge[d],1],owner,d);
-        }
-        [openEdgeList,edgeWindow,owner,list,d] openEdgeList(edgeWindow,owner,list,d);
+// A positive reference binds a name. Zero checks the entire list for
+// unused declarations. Only a context query may pass -1 to read a name.
+unverified proc has(list,name,at,reference,owner) uses [edgeWindow,edge,seen,scanEdge,indexEdge,edgeIndex,indexedEdge,recordDependency,edgeFault,issue] {
+    [list] var d = list;
+    [d] while (d>0) {
+        [scanEdge,list,d,edge,name,seen,edgeWindow,owner] d = scanEdge(list,d,edge[d],name,seen[d],edgeWindow[owner]);
     }
-    [indexedEdge,edgeIndex,name,owner,list,edgeWindow] var slotId =
-        indexedEdge(edgeIndex[name],owner,list,edgeWindow[owner+2]);
-    [slotId,edge,name] if (slotId && edge[slotId]!=name) { [error] error("internal-edge"); }
-    [slotId] return slotId;
+    // Slot zero is empty. Only a failed short scan builds the index.
+    [d,list] var stop = d==-65535 ? list : 0;
+    [edge,stop] while (edge[stop]) {
+        [indexEdge,edgeIndex,edge,stop,owner] stop = indexEdge(edgeIndex[edge[stop],1],owner,stop);
+    }
+    [indexedEdge,edgeIndex,name,owner,list,edgeWindow,d,stop] var k = indexedEdge(edgeIndex[name],owner,list,edgeWindow,d,stop);
+    [recordDependency,seen,k,edge,name,reference] var ok = recordDependency(seen[k,1],edge[k],name,reference);
+    [ok] if (!ok) {
+        [issue,at,edgeFault,name,edge,k] issue(at,edgeFault(name,edge[k]),name?name:edge[k]);
+    }
+    [k] return k;
 }
 unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken,finishEdges,seen] {
     [need] need("[");
@@ -185,14 +183,6 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declare
         [need] need("]");
     }
     [finishEdges,edgeTop,base,i,edge,seen] return finishEdges(edgeTop,base,i,edge[i],seen[i]);
-}
-unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,edge,recordDependency] {
-    [has,list,name,owner] var k = has(list,name,owner);
-    [recordDependency,seen,k,edge,name,reference] var ok = recordDependency(seen[k,1],edge[k],name,reference);
-    [ok] if (!ok) {
-        [issue,at,name,edge,k] issue(at,name?"missing-dependency":"unused-dependency",name?name:edge[k]);
-    }
-    [k] return k;
 }
 unverified proc showEdges(list,json) uses [put,edge,argumentLabel] {
     [put] put("[");

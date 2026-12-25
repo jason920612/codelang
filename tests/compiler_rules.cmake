@@ -1485,8 +1485,8 @@ reject("${broken}" "proof-required.*DoubleDivision")
 string(REPLACE "[cursorCell,stop] cursorCell[0] = stop;"
                "[cursorCell,stop] cursorCell[0] = stop-1;" broken "${original}")
 reject("${broken}" "update-value cursorCell")
-string(REPLACE "proc scanEdge implements ScanEdge {\n    [declared] if (declared == 0) { [] return 0; }"
-               "proc scanEdge implements ScanEdge {\n    [declared] if (declared == 0) { [] return 1; }" broken "${original}")
+string(REPLACE "return -65536; }\n    [declared] if (declared == 0) { [] return 0; }"
+               "return -65536; }\n    [declared] if (declared == 0) { [] return 1; }" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
 string(REPLACE "if (position - first >= 8) { [] return -65535; }"
                "if (position - first >= 7) { [] return -65535; }" broken "${original}")
@@ -1500,8 +1500,8 @@ reject("${broken}" "(proof-required|postcondition) ScanEdge")
 string(REPLACE "declared != requested ? position + 1 : -position"
                "declared != requested ? position : -position" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
-string(REPLACE "binding[0] = declared == requested && prior == 0 ? reference : prior;"
-               "binding[0] = requested == 0 ? 1 : declared == requested && prior == 0 ? reference : prior;" broken "${original}")
+string(REPLACE "binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;"
+               "binding[0] = requested == 0 ? 1 : reference > 0 && declared == requested && prior == 0 ? reference : prior;" broken "${original}")
 reject("${broken}" "update-value binding")
 string(REPLACE "[declared,requested] if (declared != requested) { [] return 0; }"
                "[declared,requested] if (declared != requested) { [requested] return requested == 0 ? 1 : 0; }" broken "${original}")
@@ -1519,15 +1519,33 @@ reject("${broken}" "update-value entry")
 string(REPLACE "duplicate == 0 && position < 65535"
                "duplicate == 0 && position < 65534" broken "${original}")
 reject("${broken}" "update-value entry")
-string(REPLACE "position < first || position >= stop"
-               "position < first || position > stop" broken "${original}")
+string(REPLACE "position < first || position >= active[owner+2]"
+               "position < first || position > active[owner+2]" broken "${original}")
 reject("${broken}" "output-range indexedEdge")
 string(REPLACE "[owner,packed] var position: 0..65535 = owner == 1"
                "[owner,packed] var position: 0..65535 = owner == 0" broken "${original}")
 reject("${broken}" "proof-required IndexedEdge")
-string(REPLACE "[active,owner,stop] active[owner+2] = stop;"
-               "[active,owner,stop] active[3-owner] = stop;" broken "${original}")
+string(REPLACE "[active,owner,probe,stop] active[owner+2] = probe == -65535 ? stop : active[owner+2];"
+               "[active,owner,probe,stop] active[3-owner] = probe == -65535 ? stop : active[owner+2];" broken "${original}")
 reject("${broken}" "update-index active")
+string(REPLACE "[requested,cached,first] if (requested != 0 && cached == first)"
+               "[requested,cached,first] if (requested == 0 && cached == first)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;"
+               "binding[0] = reference == -1 ? 1 : reference > 0 && declared == requested && prior == 0 ? reference : prior;" broken "${original}")
+reject("${broken}" "update-value binding")
+string(REPLACE "[declared,requested] return declared == 0 || declared == requested ? 1 : 0;"
+               "[declared,requested] return declared == 0 || declared != requested ? 1 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) RecordDependency")
+string(REPLACE "[active,owner,probe,first] active[owner] = probe == -65535 ? first : active[owner];"
+               "[active,owner,probe,first] active[owner] = probe == -65536 ? first : active[owner];" broken "${original}")
+reject("${broken}" "update-value active")
+string(REPLACE "[probe] return -probe;"
+               "[probe] return 0-probe-1;" broken "${original}")
+reject("${broken}" "(output-range indexedEdge|overflow|proof-required IndexedEdge|postcondition IndexedEdge)")
+string(REPLACE "return [requested,declared] = requested == 0 ?"
+               "return [requested,declared] = requested == 1 ?" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EdgeFault")
 # A repeated callee must preserve the free slot and the queue length.
 string(REPLACE "prior == 1 ? 0 : callee" "prior == 1 ? callee : 0" broken "${original}")
 reject("${broken}" "update-value queueSlot")

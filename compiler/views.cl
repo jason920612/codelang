@@ -16,7 +16,7 @@ unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,v
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
+unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthName,local,nameSlots,op,val,loc,issue,has,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -34,10 +34,10 @@ unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthN
             ctx==-1 && name=="result" ? retSlot(arity[f],nodeCount[f]) : localIndex(local[f*64,64],n,name,nameSlots[name/2]);
     }
     [ctx] if (ctx && ctx!=-1) {
-        [requireEdge,ctx,nodeDeps,name,at,referenceMark,g,slot,e] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
+        [has,ctx,nodeDeps,name,at,referenceMark,g,slot,e] has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
     }
     [g] if (g) {
-        [requireEdge,uses,spec,f,intentName,g,at] requireEdge(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
+        [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
         [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
         [target,e,g] target[e] = g;
         [] var j = 0;

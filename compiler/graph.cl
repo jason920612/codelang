@@ -208,16 +208,16 @@ unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex
     [f,b] if (!f && !b) { [issue,name] issue(1,"unknown-symbol",name); }
     [put] put("{\"symbol\":"); [describe,name,f,b] describe(name,f,b);
     [f] if (f) { [effectRecord,f] effectRecord(f,1); }
-    [f,pureCount] var pure = f && f<=pureCount[0];
-    [pure,body,f] if (pure && !body[f]) { [showWaves,f] showWaves(f); }
+    [f,spec] var ruleId = spec[f];
+    [ruleId,body,f] if (ruleId && !body[f]) { [showWaves,f] showWaves(f); }
     [put] put(",\"definition\":");
     [f] if (f) { [showSource,f] showSource(f,1); } else { [put] put("null"); }
     [put] put(",\"dependencies\":[");
-    [uses,pure,spec,f] var list = uses[pure ? spec[f] : f];
+    [uses,ruleId,f] var list = uses[ruleId ? ruleId : f];
     [list] var d = list;
     [edge,d] while (edge[d]) {
         [d,list] if (d!=list) { [put] put(","); }
-        [pure,impl,seen,d,fnIndex,edge] var g = pure ? impl[seen[d]] : fnIndex[edge[d]];
+        [ruleId,impl,seen,d,fnIndex,edge] var g = ruleId ? impl[seen[d]] : fnIndex[edge[d]];
         [describe,g,fnName,edge,d,bufIndex] describe(g ? fnName[g] : edge[d],g,g ? 0 : bufIndex[edge[d]]);
         [d] d = d+1;
     }
@@ -225,7 +225,7 @@ unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex
     [] var i = 1;
     [] var found = 0;
     [i,nf] while (i<=nf[0]) {
-        [i,pureCount,pure,has,uses,spec,contract,f,name] var direct = i<=pureCount[0] ? (pure && has(uses[spec[i]],contract[f],1)) : has(uses[i],name,1);
+        [i,pureCount,ruleId,has,uses,spec,contract,f,name] var direct = i<=pureCount[0] ? (ruleId && has(uses[spec[i]],contract[f],1,-1,1)) : has(uses[i],name,1,-1,1);
         [direct] if (direct) {
             [found] if (found) { [put] put(","); }
             [describe,fnName,i] describe(fnName[i],i,0);

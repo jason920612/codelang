@@ -104,7 +104,7 @@ unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showU
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bind,deps,rhs,requireEdge,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bind,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -117,7 +117,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         // Resolve it before deciding whether an initializer is scalar.
         [lengthName,i] var key = lengthName[i];
         [key] if (key) {
-            [requireEdge,deps,i,key,at] requireEdge(deps[i],key,at,1,0);
+            [has,deps,i,key,at] has(deps[i],key,at,1,0);
             [spec,f] var base = spec[f]*8;
             [setExtent,extent,i,lengthSlot,localIndex,local,f,arity,key,nameSlots,declSlot,lower,base,upper,paramUnit,indexUnit] var status =
                 setExtent(extent[i,1],lengthSlot[i,1],localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]),
@@ -154,7 +154,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
             [bind,value,i,f,deps,branch,k] if (bind(value,f,-1-deps[i])!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
-        [requireEdge,deps,i,at] requireEdge(deps[i],0,at,0,0);
+        [has,deps,i,at] has(deps[i],0,at,0,0);
         [k] if (k=="var") {
             [variable,i] var name = variable[i];
             [prepareLocal,typed,i,varLo,varHi,wide,spec,f,name,fnIndex,varSlot,n] var invalid = prepareLocal(
@@ -177,9 +177,9 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         [k] if (k=="while") {
             [scopeAt,i,n] scopeAt[i] = n;
             [bind,invExpr,i,f,invDeps] if (!bind(invExpr[i],f,-1-invDeps[i])) { [issue,at] issue(at,"type","invariant"); }
-            [requireEdge,invDeps,i,at] requireEdge(invDeps[i],0,at,0,0);
+            [has,invDeps,i,at] has(invDeps[i],0,at,0,0);
             [bind,rankExpr,i,f,rankDeps] if (bind(rankExpr[i],f,-1-rankDeps[i])) { [issue,at] issue(at,"type","decreases"); }
-            [requireEdge,rankDeps,i,at] requireEdge(rankDeps[i],0,at,0,0);
+            [has,rankDeps,i,at] has(rankDeps[i],0,at,0,0);
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");
@@ -606,7 +606,7 @@ buffer accessState[64];
 // A branch at depth d owns one row across both recursive calls.
 buffer entryState[3072];
 // Transfer and assignment targets share the same lookup and descriptor.
-unverified proc transition(f,i,n,e,at,k) uses [local,nameSlots,changeAccess,issue,val,slot,localIndex,target,declSlot,extent,requireEdge,deps,accessState] {
+unverified proc transition(f,i,n,e,at,k) uses [local,nameSlots,changeAccess,issue,val,slot,localIndex,target,declSlot,extent,has,deps,accessState] {
     [val,e] var name = val[e];
     [localIndex,local,f,n,name,nameSlots] var j = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
     [j] if (j<0) { [issue,at,name] issue(at,"unknown-value",name); }
@@ -617,7 +617,7 @@ unverified proc transition(f,i,n,e,at,k) uses [local,nameSlots,changeAccess,issu
         [d,extent,issue,at,name] return !d || extent[d] ? issue(at,"immutable",name) : 0;
     }
     [d,extent] if (d>=16384 || !extent[d]) { [issue,at,name] issue(at,"resource",name); }
-    [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
+    [has,deps,i,name,at] has(deps[i],name,at,1,0);
     [changeAccess,accessState,j,k] var next = changeAccess(accessState[j,1],k=="seal");
     [next,issue,at,accessState,j,name] return next ? 0 : issue(at,accessState[j]==3 ? "released" : "read-only",name);
 }

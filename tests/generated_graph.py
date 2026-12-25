@@ -1910,7 +1910,7 @@ def check_symbol_writes(procedures, specs, buffers):
               "buf": ("bufIndex", "bufName", "nb", "bufLine")}
     registrations = {"fn": "readDeclaration", "intent": "readDeclaration", "buf": "readBuffer"}
     symbol_rows = {name for group in tables.values() for name in group}
-    writers = {"link": ("impl", "spec"), "requireEdge": ("seen",)}
+    writers = {"link": ("impl", "spec"), "has": ("seen",)}
     protected = {name for group in writers.values() for name in group}
     for index, names, count, lines in tables.values():
         capacity = 513 if count == "nb" else 1025
@@ -2083,17 +2083,17 @@ def check_symbol_writes(procedures, specs, buffers):
         body = definitions[caller]["body"]
         _, _, success, call = stmt
         error_code = ["text", "duplicate"]
-        if caller == "requireEdge":
+        if caller == "has":
             # The name checked against the declaration and the updated
             # marker must come from the same position in the same list.
             base, name, _, target, owner = definitions[caller]["args"]
             require(len(call) == 6 and call[2][:2] == ["slice", "seen"]
                     and translation.identifier(call[2][2]), "wrong marker slice")
             slot = call[2][2]
-            origins = {slot: ["call", "has", base, name, owner]}
+            origins = {slot: ["call", "indexedEdge", ["at", "edgeIndex", name], owner, base, "edgeWindow", "d", "stop"]}
             expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
                         ["at", "edge", slot], name, target]
-            error_code = ["?:", name, ["text", "missing-dependency"], ["text", "unused-dependency"]]
+            error_code = ["call", "edgeFault", name, ["at", "edge", slot]]
         else:  # link
             require(len(body) >= 2 and len(call) == 8, "link must pair each function with its intent")
             fn, spec = call[4:6]
@@ -2113,8 +2113,11 @@ def check_symbol_writes(procedures, specs, buffers):
         pos = body.index(stmt)
         before = body[:pos]
         bindings = {s[2]: s[3] for s in before if s[1] == "var"}
+        # The two scan cursors may advance before selecting the row.
+        # check_edge_index pins their complete loops and both initial values.
+        cursors = ("d", "stop") if caller == "has" else ()
         require(all(bindings.get(k) == v for k, v in origins.items())
-                and not any(s[1] == "return" or (s[1] == "set" and isinstance(s[2], str))
+                and not any(s[1] == "return" or (s[1] == "set" and isinstance(s[2], str) and s[2] not in cursors)
                             for s in graph_statements(before)), f"{caller}: wrong symbol row source")
         require(pos + 1 < len(body) and body[pos + 1][1:3] == ["if", ["!", success]]
                 and any(s[1] == "do" and s[2][:2] == ["call", "issue"]
@@ -2301,7 +2304,8 @@ def check(source, graph, effects):
                             ("recordDependency", "updates"),
                             ("recordDependency", "ensures"), ("indexEdge", "inputs"), ("indexEdge", "ensures"),
                             ("indexEdge", "updates"), ("declareEdge", "updates"), ("declareEdge", "requires"),
-                            ("indexedEdge", "ensures"), ("openEdgeList", "updates"),
+                            ("indexedEdge", "ensures"), ("indexedEdge", "updates"), ("indexedEdge", "requires"),
+                            ("edgeFault", "ensures"),
                             ("parameterRow", "output"), ("viewSlot", "uses"), ("traceSiteId", "requires"),
                             ("loanShift", "updates"), ("loanShift", "ensures"), ("loanGuard", "ensures"),
                             ("relativeGuard", "ensures"), ("appendGuard", "ensures"), ("knownAlias", "inputs"),
@@ -2912,32 +2916,36 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("edges", ["slice", "edgeIndex", "name", 1], ["slice", "edgeIndex", "i", 1]),
             ("edges", ["at", "edgeWindow", 0], ["at", "edgeWindow", 1]),
-            ("has", ["at", "edgeWindow", ["+", "owner", 2]], ["at", "edgeWindow", ["+", "owner", 1]]),
-            ("has", ["at", "edge", "slotId"], ["at", "edge", "list"]),
-            ("requireEdge", ["call", "has", "list", "name", "owner"], ["call", "has", "list", "name", 1]),
+            ("has", ["at", "edgeWindow", "owner"], ["at", "edgeWindow", 0]),
+            ("has", ["slice", "edgeIndex", ["at", "edge", "stop"], 1], ["slice", "edgeIndex", "name", 1]),
+            ("has", ["call", "indexedEdge", ["at", "edgeIndex", "name"], "owner", "list", "edgeWindow", "d", "stop"],
+                    ["call", "indexedEdge", ["at", "edgeIndex", "name"], 1, "list", "edgeWindow", "d", "stop"]),
             ("edges", ["at", "seen", "i"], ["at", "seen", "base"]),
-            ("has", ["call", "scanEdge", "list", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"]],
-             ["call", "scanEdge", "list", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"]]),
+            ("has", ["call", "scanEdge", "list", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"], ["at", "edgeWindow", "owner"]],
+                    ["call", "scanEdge", "list", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"], ["at", "edgeWindow", "owner"]]),
             ("has", ["at", "seen", "d"], ["at", "seen", 0]),
-            ("has", ["!=", "d", -65535], ["!=", "d", -65534]),
-            ("has", ["||", ["!", "name"], ["!=", ["at", "edgeWindow", "owner"], "list"]],
-             ["!=", ["at", "edgeWindow", "owner"], "list"]),
-            ("requireEdge", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
-            ("resolve", ["call", "requireEdge", ["at", "uses", "s"], 0, ["at", "intentLine", "s"], 0, 1],
-             ["call", "requireEdge", ["at", "uses", "f"], 0, ["at", "intentLine", "s"], 0, 1]),
-            ("checkProcs", ["call", "requireEdge", ["at", "uses", "f"], 0, ["at", "fnLine", "f"], 0, 1],
-             ["call", "requireEdge", 0, 0, ["at", "fnLine", "f"], 0, 1]),
-            ("checkBlock", ["call", "requireEdge", ["at", "deps", "i"], 0, ["at", "stLine", "i"], 0, 0],
-             ["call", "requireEdge", ["at", "deps", "f"], 0, ["at", "stLine", "i"], 0, 0]),
-            ("bindFlow", ["call", "requireEdge", ["at", "deps", "i"], 0, "at", 0, 0],
-             ["call", "requireEdge", 0, 0, "at", 0, 0]),
-            ("bindFlow", ["call", "requireEdge", ["at", "rankDeps", "i"], 0, "at", 0, 0],
-             ["call", "requireEdge", ["at", "invDeps", "i"], 0, "at", 0, 0]),
+            ("has", ["==", "d", -65535], ["==", "d", -65534]),
+            ("has", ["call", "edgeFault", "name", ["at", "edge", "k"]], ["text", "missing-dependency"]),
+            ("has", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
+            ("context", ["call", "has", ["at", "uses", "i"], "name", 1, -1, 1],
+                        ["call", "has", ["at", "uses", "i"], "name", 1, 1, 1]),
+            ("transition", ["call", "has", ["at", "deps", "i"], "name", "at", 1, 0],
+                           ["call", "has", ["at", "deps", "i"], "name", "at", -1, 0]),
+            ("resolve", ["call", "has", ["at", "uses", "s"], 0, ["at", "intentLine", "s"], 0, 1],
+             ["call", "has", ["at", "uses", "f"], 0, ["at", "intentLine", "s"], 0, 1]),
+            ("checkProcs", ["call", "has", ["at", "uses", "f"], 0, ["at", "fnLine", "f"], 0, 1],
+             ["call", "has", 0, 0, ["at", "fnLine", "f"], 0, 1]),
+            ("checkBlock", ["call", "has", ["at", "deps", "i"], 0, ["at", "stLine", "i"], 0, 0],
+             ["call", "has", ["at", "deps", "f"], 0, ["at", "stLine", "i"], 0, 0]),
+            ("bindFlow", ["call", "has", ["at", "deps", "i"], 0, "at", 0, 0],
+             ["call", "has", 0, 0, "at", 0, 0]),
+            ("bindFlow", ["call", "has", ["at", "rankDeps", "i"], 0, "at", 0, 0],
+             ["call", "has", ["at", "invDeps", "i"], 0, "at", 0, 0]),
             ("checkProcExpr", ["?:", "writing", 2, 1], ["?:", "writing", 1, 2]),
             ("bindBuffers", ["?:", ["at", "updateCount", "p"], 3, 1],
              ["?:", ["at", "updateCount", "p"], 2, 1]),
-            ("bindBuffers", ["call", "requireEdge", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
-             ["call", "requireEdge", "d", "name", ["at", "loc", "a"], 1, 0]),
+            ("bindBuffers", ["call", "has", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
+             ["call", "has", "d", "name", ["at", "loc", "a"], 1, 0]),
             ("summarize", ["at", "edgeMode", "d"], ["at", "edgeMode", "b"]),
             ("effectRecord", ["?:", "pure", ["at", "spec", "f"], "f"], "f"),
             ("effectRecord", ["call", "argumentLabel", ["at", "parameter", "p"], "listed", 0, 1], 0),
@@ -3011,8 +3019,8 @@ def check(source, graph, effects):
             ("checkProcExpr", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "nameSlots", ["/", "key", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "arity", "f"], "n"),
-            ("bindFlow", ["call", "requireEdge", ["at", "deps", "i"], "key", "at", 1, 0],
-                         ["call", "requireEdge", ["at", "deps", "i"], "key", "at", 0, 0]),
+            ("bindFlow", ["call", "has", ["at", "deps", "i"], "key", "at", 1, 0],
+                         ["call", "has", ["at", "deps", "i"], "key", "at", 0, 0]),
             ("showWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
             ("emitWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
         ]:
@@ -3823,7 +3831,7 @@ def check(source, graph, effects):
             assignment[3][-1] = 1 - assignment[3][-1]
             rejects(lambda: check_declarations(procedures), reader + ": swapped declaration namespace")
         procedures = json.loads(json.dumps(graph["procedures"]))
-        body = next(p["body"] for p in procedures if p["proc"] == "requireEdge")
+        body = next(p["body"] for p in procedures if p["proc"] == "has")
         marker = next(s[3] for s in body if s[1] == "var" and s[3][:2] == ["call", "recordDependency"])
         marker[3][2] = 0
         rejects(lambda: check_symbol_writes(procedures, specs, buffers), "mismatched edge and marker")

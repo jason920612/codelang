@@ -243,7 +243,7 @@ TRACE_PROCEDURES = ("localGraph", "traceEmit",
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
-EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "visit", "resolve", "link",
+EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit", "resolve", "link",
                    "bind", "bindName", "checkProcs", "checkBlock", "bindFlow",
                    "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
@@ -2008,8 +2008,8 @@ def check_streams(procedures, bodies):
         ["var", "root", root], ["if", kind, [
             ["if", bad, [["do", call("issue", at("stLine", "i"), ["text", "stream-output"],
                                      ["text", "expected put(call)"])]], []],
-            ["do", call("requireEdge", at("deps", "i"), sink, loc, 1, 0)],
-            ["do", call("requireEdge", at("uses", "f"), sink, loc, 1, 1)],
+            ["do", call("has", at("deps", "i"), sink, loc, 1, 0)],
+            ["do", call("has", at("uses", "f"), sink, loc, 1, 1)],
             ["set", "root", inner], ["var", "g", at("fnIndex", at("val", "root"))],
             ["if", ["!", valid], [["do", call("issue", loc, ["text", "stream-result"], at("val", "root"))]], []],
             ["set", at("streamed", "g"), 1], ["set", at("slot", "root"), 1]], []],
@@ -2993,7 +2993,7 @@ def extent_binding():
                       ["slice", "declSlot", 0, 8], ["slice", "lower", "base", 8], ["slice", "upper", "base", 8],
                       ["slice", "paramUnit", "base", 8], at("indexUnit", "i"))
     return [["var", name, at("lengthName", "i")], ["if", name, [
-        ["do", call("requireEdge", at("deps", "i"), name, "at", 1, 0)],
+        ["do", call("has", at("deps", "i"), name, "at", 1, 0)],
         ["var", "base", ["*", at("spec", "f"), 8]], ["var", "status", resolution],
         ["if", ["!=", "status", ["text", ""]], [["do", call("issue", "at", "status", name)]], []]], []],
         ["var", "width", at("extent", "i")]]
@@ -3002,7 +3002,7 @@ def extent_binding():
 BINDING_FUNCTIONS = ("setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
                      "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
-                     "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "openEdgeList")
+                     "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "edgeFault")
 
 
 def check_binding_rules(functions):
@@ -3135,18 +3135,24 @@ def check_binding_rules(functions):
     empty = ["==", "declared", 0]
     hit = either(both(["==", "requested", 0], ["==", "binding", 0]), ["==", "requested", "declared"])
     indexed = both(["!=", "requested", 0], [">=", "position", ["+", "first", 8]])
-    rule("scanEdge", [first, position, declared, ["requested", field], ["binding", mark]], [-65535, 65535],
-         cases([(empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor),
+    cached = both(["!=", "requested", 0], ["==", "cached", "first"])
+    rule("scanEdge", [first, position, declared, ["requested", field], ["binding", mark], ["cached", field]], [-65536, 65535],
+         cases([(cached, -65536), (empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor),
          both(["<=", "first", "position"], either(["<", "position", 65535], empty),
               either(["!=", "declared", 0], ["==", "binding", 0])))
     bound = at("binding")
     same, fresh = ["==", "declared", "requested"], ["==", bound, 0]
     closing, lookup = ["==", "requested", 0], [">", "requested", 0]
     accepted = both(same, either(fresh, ["==", bound, "reference"]))
-    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", mark]], bit,
-         cases([(closing, ["?:", both(empty, fresh), 1, 0]), (accepted, 1)], 0),
-         either(both(closing, ["==", "reference", 0]), both(lookup, [">", "reference", 0])),
-         writes=["binding", 0, ["?:", both(lookup, same, fresh), "reference", bound]])
+    reading = ["==", "reference", -1]
+    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", [-1, 1024]]], bit,
+         cases([(closing, ["?:", both(empty, fresh), 1, 0]), (reading, ["?:", either(empty, same), 1, 0]),
+                (accepted, 1)], 0),
+         either(both(closing, ["==", "reference", 0]), both(lookup, ["!=", "reference", 0])),
+         writes=["binding", 0, ["?:", both([">", "reference", 0], same, fresh), "reference", bound]])
+    rule("edgeFault", [["requested", field], declared], ["string"],
+         cases([(closing, ["text", "unused-dependency"]), (either(empty, same), ["text", "missing-dependency"])],
+               ["text", "internal-edge"]))
     packed, owner = [0, (1 << 32) - 1], ["owner", bit]
     positions = ["positions", packed, [1]]
     low, high = ["%", at("positions"), 65536], ["/", at("positions"), 65536]
@@ -3162,14 +3168,21 @@ def check_binding_rules(functions):
          [["entry", 0, ["?:", rejected, 0, "key"]], ["positions", 0, ["?:", rejected, at("positions"), local]]],
          width="i64")
 
+    publish = ["==", "probe", -65535]
+    last = ["+", "owner", 2]
+    end = ["?:", publish, "stop", at("active", last)]
+    valid = both([">", "first", 0], ["==", at("active", "owner"), "first"], ["<", "first", at("active", last)])
+
     def inside(operator):
         candidate = [operator, "packed", 65536]
-        return ["?:", both(["<=", "first", candidate], ["<", candidate, "stop"]), candidate, 0]
+        return ["?:", both(["<=", "first", candidate], ["<", candidate, end]), candidate, 0]
 
-    rule("indexedEdge", [["packed", packed], owner, first, stop], [0, 65534],
-         ["?:", ["==", "owner", 0], inside("%"), inside("/")], ["<=", "first", "stop"], width="i64")
-    rule("openEdgeList", [["active", field, [4]], owner, first, stop], [0, 0], 0, ["<", "first", "stop"],
-         [["active", "owner", "first"], ["active", ["+", "owner", 2], "stop"]])
+    rule("indexedEdge", [["packed", packed], owner, ["first", field], ["active", field, [4]],
+                         ["probe", [-65536, 0]], ["stop", field]], [0, 65534],
+         cases([([">=", "probe", -65534], ["-", "probe"]), (["==", "owner", 0], inside("%"))], inside("/")),
+         both(["?:", publish, both([">", "first", 0], ["<", "first", "stop"]), ["==", "stop", 0]],
+              either(["!=", "probe", -65536], valid)),
+         [["active", "owner", ["?:", publish, "first", at("active", "owner")]], ["active", last, end]], width="i64")
     rule("parameterRow", [["position", [8, 1025 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
          both(["==", "result", ["+", "position", STATEMENT_ROWS]],
               ["==", ["-", "result", STATEMENT_ROWS], "position"], [">", "result", LAST_STATEMENT]), full_post=True)
@@ -3799,8 +3812,8 @@ def check_guard_plan(bodies):
         guard(["!", "b"], issue("a", "array-boundary", at("val", "e"))),
         ["var", "window", ["?:", "sliced", at("val", child("a", 1)), 0]],
         guard(["!", call("viewStarts", at("size", "b"), "window", "width")], issue("a", "array-length", "name")),
-        offset, ["do", call("requireEdge", "d", "name", pos, 1, 0)],
-        ["var", "idx", call("requireEdge", at("uses", "f"), "name", pos, 1, 1)],
+        offset, ["do", call("has", "d", "name", pos, 1, 0)],
+        ["var", "idx", call("has", at("uses", "f"), "name", pos, 1, 1)],
         ["set", left, "b"], ["do", call("mergeUse", mode, ["?:", at("updateCount", "p"), 3, 1])]]
     invalid = ["||", ["!", root], ["!=", at("rhs", root), "e"]]
     require(bodies["bindBuffers"] == [
@@ -7842,35 +7855,47 @@ def check_edge_index(procedures):
         ["return", call("finishEdges", "edgeTop", "base", "i", at("edge", "i"), at("seen", "i"))]],
         "edges: wrong declaration position")
 
-    key = at("edge", "d")
-    stop = at("edgeWindow", ["+", "owner", 2])
+    key = at("edge", "stop")
     require(bodies["has"] == [
-        guard(["!", "list"], ["return", 0]),
-        ["if", ["||", ["!", "name"], ["!=", at("edgeWindow", "owner"), "list"]], [
-            ["var", "d", "list"],
-            ["while", [">", "d", 0], [
-                ["set", "d", call("scanEdge", "list", "d", key, "name", at("seen", "d"))]]],
-            guard(["!=", "d", -65535], ["return", ["-", "d"]]),
-            ["set", "d", "list"],
-            ["while", key, [["set", "d", call("indexEdge", cell("edgeIndex", key), "owner", "d")]]],
-            ["do", call("openEdgeList", "edgeWindow", "owner", "list", "d")]], []],
-        ["var", "slotId", call("indexedEdge", at("edgeIndex", "name"), "owner", "list", stop)],
-        guard(["&&", "slotId", ["!=", at("edge", "slotId"), "name"]], fail("internal-edge")),
-        ["return", "slotId"]], "has: incorrect dependency window")
-    require(bodies["requireEdge"] == [
-        ["var", "k", call("has", "list", "name", "owner")],
+        ["var", "d", "list"],
+        ["while", [">", "d", 0], [
+            ["set", "d", call("scanEdge", "list", "d", at("edge", "d"), "name", at("seen", "d"), at("edgeWindow", "owner"))]]],
+        ["var", "stop", ["?:", ["==", "d", -65535], "list", 0]],
+        ["while", key, [["set", "stop", call("indexEdge", cell("edgeIndex", key), "owner", "stop")]]],
+        ["var", "k", call("indexedEdge", at("edgeIndex", "name"), "owner", "list", "edgeWindow", "d", "stop")],
         ["var", "ok", call("recordDependency", cell("seen", "k"), at("edge", "k"), "name", "reference")],
-        guard(["!", "ok"], ["do", call("issue", "at",
-              ["?:", "name", ["text", "missing-dependency"], ["text", "unused-dependency"]],
+        guard(["!", "ok"], ["do", call("issue", "at", call("edgeFault", "name", at("edge", "k")),
               ["?:", "name", "name", at("edge", "k")])]),
-        ["return", "k"]], "requireEdge: incorrect dependency marker")
+        ["return", "k"]], "has: incorrect dependency window or marker")
+    # Only the two reverse lookups may search without recording a marker.
+    direct = ["?:", ["<=", "i", at("pureCount")],
+              ["&&", "ruleId", call("has", at("uses", at("spec", "i")), at("contract", "f"), 1, -1, 1)],
+              call("has", at("uses", "i"), "name", 1, -1, 1)]
+    context = bodies["context"]
+    require(context[0] == ["var", "f", at("fnIndex", "name")] and
+            context[6] == ["var", "ruleId", at("spec", "f")] and
+            context[11] == ["var", "list", at("uses", ["?:", "ruleId", "ruleId", "f"])] and
+            context[-2][2][0] == ["var", "direct", direct], "context: incorrect reverse dependency lookup")
+    callers = {p["proc"]: [s[1:] for s in graph_statements(p["body"]) if "has" in s[0]]
+               for p in procedures if "has" in p["uses"]}
+    require(callers.pop("context", []) == [["var", "direct", direct]] and
+            callers.keys() == {"bindBuffers", "checkProcExpr", "checkBlock", "checkProcs", "visit",
+                               "resolve", "bindFlow", "transition", "bindName"},
+            "has: incorrect dependency clients")
+    marker = call("referenceMark", "ctx", ["!=", "g", 0], at("slot", "e"))
+    for caller, sites in callers.items():
+        for statement in sites:
+            request = statement[-1]
+            allowed = (marker, at("spec", "g")) if caller == "bindName" else (0, 1)
+            require(statement[:-1] in (["do"], ["var", "idx"]) and request[:2] == ["call", "has"] and
+                    len(request) == 7 and request[5] in allowed, caller + ": incorrect reference or dependency")
     # No statement, contract, data-flow node or loop clause may close
     # a different list. The check must stay directly in its own block.
     def close(table, index, line):
-        return ["do", call("requireEdge", at(table, index), 0, line, 0, int(table == "uses"))]
+        return ["do", call("has", at(table, index), 0, line, 0, int(table == "uses"))]
 
     def closures(block):
-        return [s for s in block if s[0] == "do" and s[1][:2] == ["call", "requireEdge"] and s[1][3] == 0]
+        return [s for s in block if s[0] == "do" and s[1][:2] == ["call", "has"] and s[1][3] == 0]
 
     for name, loop, table, index, line in (
             ("resolve", 4, "uses", "s", at("intentLine", "s")),
@@ -7957,7 +7982,7 @@ def check_flow_links(bodies):
         ["set", at("slot", "e"), "j"], ["var", "d", at("declSlot", "j")], ["set", at("target", "e"), "d"],
         ["if", tag("set"), [["return", ["?:", ["||", ["!", "d"], at("extent", "d")], immutable, 0]]], []],
         ["if", ["||", [">=", "d", STATEMENT_ROWS], ["!", at("extent", "d")]], [resource], []],
-        ["do", call("requireEdge", at("deps", "i"), "name", "at", 1, 0)],
+        ["do", call("has", at("deps", "i"), "name", "at", 1, 0)],
         ["var", "next", call("changeAccess", active, tag("seal"))],
         ["return", ["?:", "next", 0, call("issue", "at", message, "name")]]], "transition: incorrect state change")
     writable = ["||", ["||", tag("return"), ["&&", tag("var"), ["!", "width"]]],
@@ -8038,7 +8063,7 @@ def check_scope_index(bodies):
 
     # The owner edge, never the site edge, holds the direct effect.
     def record(node):
-        return ["var", "idx", call("requireEdge", at("uses", "f"), "name", at("loc", node), 1, 1)]
+        return ["var", "idx", call("has", at("uses", "f"), "name", at("loc", node), 1, 1)]
 
     def merge(mode):
         return ["do", call("mergeUse", cell("edgeMode", "idx"), ["?:", *mode])]
@@ -8186,7 +8211,7 @@ def check_scope_index(bodies):
                 key, guard(global_lookup("key"), issue(source, "reserved", "key")),
                 guard(raw, install), advance("j")]],
             ["if", raw, [guard(["!", call("checkBlock", "f", "i", arity)], issue(line, "missing-return", name)),
-                         ["do", call("requireEdge", at("uses", "f"), 0, line, 0, 1)]], []], advance("f")]],
+                         ["do", call("has", at("uses", "f"), 0, line, 0, 1)]], []], advance("f")]],
         ["set", at("currentFn"), 0], ["return", 0]], "checkProcs: wrong name order, reservation or dependency closure")
 
     param = ["+", ["*", "s", 8], "n"]
@@ -8272,9 +8297,9 @@ def check_scope_index(bodies):
             guard(["||", ["==", "ctx", 0], ["==", "ctx", -1]], issue("at", "contract", "name")),
             ["set", "g", at("fnIndex", "name")], guard(["!", "g"], issue("at", "unknown-function", "name"))],
             [["var", "n", scope], ["set", slot, ["?:", result, call("retSlot", arity, count), lookup("name")]]]],
-        guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("requireEdge", edge_list, "name", "at", marker, 0)]),
+        guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("has", edge_list, "name", "at", marker, 0)]),
         ["if", "g", [
-            ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee), "at", callee, 1)],
+            ["do", call("has", at("uses", at("spec", "f")), at("intentName", callee), "at", callee, 1)],
             guard(["!=", at("count", "e"), at("arity", "g")], issue("at", "arity", "name")),
             ["set", destination, "g"], ["var", "j", 0],
             ["while", ["<", "j", at("arity", "g")], [
@@ -8349,7 +8374,7 @@ def check_node_order(bodies, sequence, guard, issue):
         guard([">", "stateId", 0], ["return", "placed"]),
         guard(["<", "stateId", 0], issue(line, "cycle", name)),
         guard(call("bind", at("nodeExpr", "i"), "f", "i"), issue(line, "type", name)),
-        ["do", call("requireEdge", deps, 0, line, 0, 0)], ["var", "d", deps], ["var", "level", 1],
+        ["do", call("has", deps, 0, line, 0, 0)], ["var", "d", deps], ["var", "level", 1],
         ["while", edge, [
             ["var", "parent", call("dataParent", "f", at("arity", "f"), count, at("seen", "d"))],
             guard(["||", ["<", "parent", 0], ["&&", "parent", ["!=", at("nodeName", "parent"), edge]]],
