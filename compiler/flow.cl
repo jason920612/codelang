@@ -101,17 +101,6 @@ unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showU
     }
     [] return 0;
 }
-unverified proc showProof(i,json) uses [invExpr,put,showEdges,invDeps,showExpr,rankDeps,rankExpr] {
-    [invExpr,i] if (!invExpr[i]) { [] return 0; }
-    [put,json] put(json ? "[" : "invariant ");
-    [showEdges,invDeps,i,json] showEdges(invDeps[i],json);
-    [put,json] put(json ? "," : " "); [showExpr,invExpr,i,json] showExpr(invExpr[i],json);
-    [put,json] put(json ? "," : "; decreases ");
-    [showEdges,rankDeps,i,json] showEdges(rankDeps[i],json);
-    [put,json] put(json ? "," : " "); [showExpr,rankExpr,i,json] showExpr(rankExpr[i],json);
-    [put,json] return put(json ? "]," : "; ");
-}
-
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];

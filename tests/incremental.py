@@ -594,6 +594,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_windows, "incorrect window binding"),
         ("emitBytes", "literalDigit(c, 2)", "literalDigit(c, 1)",
          check_format_output, "incorrect C literal output"),
+        ("showBlock", "(j ? rankDeps[i] : invDeps[i])", "(j ? invDeps[i] : rankDeps[i])",
+         check_format_output, "incorrect expression, proof or branch"),
         ("showBlock", "part(lead, 0, indent(d))", "part(lead, 1, indent(d))",
          check_format_output, "wrong indentation"),
         ("invoke", "env[argumentSlot(frame, j)] = evalValue",

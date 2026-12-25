@@ -1703,7 +1703,7 @@ DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
-                    "indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
+                    "indent", "groupHead", "statementHead", "proofHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
 
@@ -1848,6 +1848,24 @@ def check_format_contracts(functions):
                 return [replace(part) for part in node]
             return key if node == "width" else node
         return replace(decimal)
+
+    def action(word):
+        return ["==", "kind", ["text", word]]
+
+    quoted_name = join(["text", '"'], "name", ["text", '",'])
+    wire = join(["text", ',"'], "kind", ["text", '",'], ["?:", action("var"), quoted_name, ["text", ""]])
+    branch = ["||", action("if"), action("while")]
+    ordinary = join(["text", " "], "kind", ["?:", branch, ["text", " ("], ["text", " "]])
+    prefix = ["?:", ["==", "grouped", 1], ["text", " ("], ["text", " "]]
+    source = ["?:", ["||", action("set"), action("do")], prefix,
+              ["?:", action("var"), join(["text", " var "], "name"), ordinary]]
+    limits = ["&&", ["&&", [">", ["#", "kind"], 0], ["<=", ["#", "kind"], 7]], ["<=", ["#", "name"], 63]]
+    rule("statementHead", [["kind", ["string"]], ["name", ["string"]], ["mode", [0, 2]], ["grouped", bit]],
+         ["string"], ["==", "result", ["?:", ["!=", "mode", 0], wire, source]], limits)
+    invariant = ["==", "position", 0]
+    rule("proofHead", [["json", bit], ["position", bit]], ["string"],
+         ["==", "result", ["?:", graph, ["?:", invariant, ["text", "["], ["text", ","]],
+                           ["?:", invariant, ["text", "invariant "], ["text", "; decreases "]]]])
 
     listing = ["==", "command", ["text", "check"]]
     for cmd in ("diagnose", "contracts", "effects", "source", "graph"):
@@ -2146,6 +2164,7 @@ def check_format_output(procedures):
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
                          ("argumentLabel", {"showContract", "showSource"}), ("rawHead", {"showSource"}),
+                         ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
@@ -2179,26 +2198,55 @@ def check_format_output(procedures):
     def nested(arm):
         return ["do", call("showBlock", at(arm, "i"), "json", ["+", "d", 1])]
 
-    items = block[3][2]
-    require(items[2:5] == [["var", "k", at("action", "i")],
-            ["var", "branch", ["||", kind("if"), kind("while")]], ["var", "grouped", 0]]
-            and items[5][:2] == ["if", "json"], "showBlock: incorrect statement header")
+    def stream(name, *args):
+        return ["stream", call("put", call(name, *args))]
+
+    # Only assignments populate lhs. Both readers allocate a fresh index
+    # before storing the left operand, which must have a name.
     left, right = at("lhs", "i"), at("rhs", "i")
-    prefix = items[5][3]
-    name = at("val", ["?:", kind("set"), left, right])
-    require(prefix[1][:3] == ["if", ["||", kind("set"), kind("do")], [
-            ["set", "grouped", call("groupHead", name)], guard("grouped", put(["text", "("])),
-            guard(kind("set"), ["do", call("showExpr", left, 0)],
-                  put(["?:", "grouped", ["text", ") = "], ["text", " = "]]))]],
-            "showBlock: ambiguous source name")
-    separator = ["?:", "json", ["text", ","], ["text", ") "]]
+    writers = [(p["proc"], s[2], s[3]) for p in procedures for s in graph_statements(p["body"])
+               if s[1] == "set" and isinstance(s[2], list) and s[2][:2] == ["at", "lhs"]]
+    require(sorted(writers) == [("graphBlock", left, "l"), ("procBlock", left, "v")],
+            "unexpected assignment operand writer")
+    for owner, key, test in (("graphBlock", "l", kind("set")), ("procBlock", "v", call("take", ["text", "="]))):
+        branches = [operations(s[3]) for p in procedures if p["proc"] == owner
+                    for s in graph_statements(p["body"]) if s[1:3] == ["if", test]]
+        valid = ["&&", ["!=", at("op", key), ["text", "id"]], ["!=", at("op", key), ["text", "at"]]]
+        require(len(branches) == 1 and ["set", left, key] in branches[0] and
+                guard(valid, ["do", call("error", ["text", "assignment"])]) in branches[0],
+                owner + ": missing assignment validation")
+
+    items = block[3][2]
+    name = at("val", ["?:", kind("do"), right, left])
+    as_graph = ["!=", "json", 0]
+    comma = ["text", ","]
+    normal = [["do", call("showRange", "i", "json")], guard(["!", "json"], put(["text", " = "]))]
+    require(items[1:8] == [
+        guard(["!=", "json", 2], ["do", call("showEdges", at("deps", "i"), "json")]),
+        ["var", "k", at("action", "i")], ["var", "branch", ["||", kind("if"), kind("while")]],
+        ["var", "grouped", call("groupHead", name)],
+        stream("statementHead", "k", at("variable", "i"), "json", "grouped"),
+        guard(kind("var"), ["if", ["==", "json", 2], [num(at("extent", "i")), put(comma)], normal]),
+        guard(left, ["do", call("showExpr", left, as_graph)],
+              put(["?:", "json", comma, ["?:", "grouped", ["text", ") = "], ["text", " = "]]]))],
+        "showBlock: incorrect statement header")
+
+    def clause(field):
+        return ["?:", "j", at("rank" + field, "i"), at("inv" + field, "i")]
+
+    proof = guard(["&&", ["!=", "json", 2], at("invExpr", "i")],
+                  ["var", "j", 0], ["while", ["<", "j", 2], [
+                      stream("proofHead", "json", "j"),
+                      ["do", call("showEdges", clause("Deps"), "json")],
+                      put(["?:", "json", comma, ["text", " "]]),
+                      ["do", call("showExpr", clause("Expr"), "json")], ["set", "j", ["+", "j", 1]]]],
+                  put(["?:", "json", ["text", "],"], ["text", "; "]]))
+    separator = ["?:", "json", comma, ["text", ") "]]
     other = guard(["?:", "json", kind("if"), at("no", "i")],
-                  put(["?:", "json", ["text", ","], ["text", " else "]]), nested("no"))
+                  put(["?:", "json", comma, ["text", " else "]]), nested("no"))
     closing = ["?:", ["&&", kind("do"), "grouped"], ["text", ");\n"], ["text", ";\n"]]
-    require(items[6:-2] == [
-        ["do", call("showExpr", right, ["!=", "json", 0])],
-        guard("branch", put(separator), guard(["!=", "json", 2], ["do", call("showProof", "i", "json")]),
-              nested("yes"), other),
+    require(items[8:-2] == [
+        ["do", call("showExpr", right, as_graph)], guard("branch", put(separator), proof, nested("yes"), other),
         put(["?:", "json", ["text", "]"], ["?:", "branch", ["text", "\n"], closing]])],
         "showBlock: incorrect expression, proof or branch")
 

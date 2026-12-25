@@ -339,15 +339,19 @@ def compare_checked(function, spec, specs, effect, peaks, reserved=()):
         total = compare_flow(block, spec["body"], slots, emitted, limits)
     else:
         total = len(spec["nodes"])
-        for decl, node in zip(block, spec["nodes"]):
+        declarations = iter(block)
+        for node in spec["nodes"]:
+            decl = next(declarations)
             read = set()
             for symbol in refs(decl.init):
                 if symbol.startswith("f_"):
                     read.add(symbol[2:])
                     emitted.add(symbol[2:])
-                else:
+                elif symbol not in ("cl_text_different", "cl_text_join", "cl_text_length", "cl_text_span"):
                     read.add(slots[symbol])
             require(read == set(node["depends"]), f"{name}: wrong node dependencies")
+            if node["id"] in audit.text_nodes and node["id"] != "result":
+                decl = next(declarations)
             slots[decl.name] = node["id"]
         require(slots[block[-1].expr.name] == "result", f"{name}: wrong result")
     require(audit.executable == emitted, f"{name}: invalid executable calls")
@@ -758,6 +762,29 @@ def check_erasure():
     fn.body.block_items[0].iftrue.block_items[0].expr.name.name = "f_lemma"
     rejects(lambda: compare_checked(fn, spec, specs, effect, peaks),
             "executable proof call")
+
+
+def check_dataflow_strings():
+    spec = {"fn": "label", "inputs": [["name", ["string"]]], "output": ["string"],
+            "uses": [], "requires": None, "unverified": False, "nodes": [
+                {"id": "wrapped", "depends": ["name"], "expr": ["+", ["text", "["], "name"]},
+                {"id": "result", "depends": ["wrapped"], "expr": ["+", "wrapped", ["text", "]"]]}]}
+    fn = c_parser.CParser().parse("""
+        static struct cl_string f_label(const char *v0) {
+            struct cl_string s1 = cl_text_join("[", v0);
+            const char *v1 = s1.data;
+            struct cl_string s2 = cl_text_join(v1, "]");
+            return s2;
+        }
+    """).ext[0]
+    effect = {"calls": [], "unverified": False, "localCells": 0, "peakCells": 0}
+    compare_checked(fn, spec, {}, effect, {})
+    _, view, result, ret = fn.body.block_items
+    for node, wrong in ((view.init.name, "s0"), (result.init.args.exprs[0], "v0"), (ret.expr, "s1")):
+        saved = node.name
+        node.name = wrong
+        rejects(lambda: translation.contracted(fn, spec), "wrong string dataflow slot")
+        node.name = saved
 
 
 def check_i64():
@@ -2211,6 +2238,7 @@ def check(source, graph, effects):
         check_storage()
         check_erasure()
         check_i64()
+        check_dataflow_strings()
         check_operator_pairs()
         check_dispatch_mutations(graph)
         check_exemption_changes()
@@ -2497,6 +2525,7 @@ def check(source, graph, effects):
                 changed = [dict(f, **{field: value}) if f["fn"] == name else f for f in graph["functions"]]
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
         for name, field in (("groupHead", "ensures"), ("groupHead", "inputs"), ("indent", "ensures"),
+                            ("statementHead", "requires"), ("statementHead", "ensures"), ("proofHead", "ensures"),
                             ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
@@ -2561,10 +2590,17 @@ def check(source, graph, effects):
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
             ("showBlock", ["call", "showExpr", ["at", "rhs", "i"], ["!=", "json", 0]],
                           ["call", "showExpr", ["at", "rhs", "i"], "json"]),
-            ("showBlock", ["?:", ["==", "k", ["text", "set"]], ["at", "lhs", "i"], ["at", "rhs", "i"]],
+            ("showBlock", ["?:", ["==", "k", ["text", "do"]], ["at", "rhs", "i"], ["at", "lhs", "i"]],
                           ["at", "rhs", "i"]),
             ("showBlock", ["?:", "json", ["==", "k", ["text", "if"]], ["at", "no", "i"]], ["at", "no", "i"]),
-            ("showBlock", ["call", "showProof", "i", "json"], ["call", "showProof", "i", 0]),
+            ("procBlock", ["at", "lhs", "i"], ["at", "lhs", "v"]),
+            ("graphBlock", ["==", "k", ["text", "set"]], ["==", "k", ["text", "var"]]),
+            ("showBlock", ["call", "proofHead", "json", "j"], ["call", "proofHead", "json", 0]),
+            ("showBlock", ["&&", ["!=", "json", 2], ["at", "invExpr", "i"]], ["at", "invExpr", "i"]),
+            ("showBlock", ["?:", "j", ["at", "rankDeps", "i"], ["at", "invDeps", "i"]],
+                          ["?:", "j", ["at", "invDeps", "i"], ["at", "rankDeps", "i"]]),
+            ("showBlock", ["?:", "j", ["at", "rankExpr", "i"], ["at", "invExpr", "i"]],
+                          ["?:", "j", ["at", "invExpr", "i"], ["at", "rankExpr", "i"]]),
             ("showBlock", ["call", "indent", ["+", "d", 1]], ["call", "indent", "d"]),
             ("showBlock", ["call", "part", "lead", 0, ["call", "indent", "d"]],
                           ["call", "part", "lead", 1, ["call", "indent", "d"]]),

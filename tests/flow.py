@@ -269,6 +269,11 @@ proc countSteps implements Count {{
 """
         src.write_text(program, encoding="ascii")
         graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        # The invariant and ranking expression have distinct dependency lists.
+        rebuilt = invoke(clc, "source", graph, "--strict")
+        assert b"invariant [n,a] " in rebuilt and b"; decreases [n] " in rebuilt
+        src.write_bytes(rebuilt)
+        assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
         for path in (src, graph):
             assert int(invoke(clc, "run", path, "countSteps", "--strict")) == 1
         src.write_text(program.replace("result == 1", "result == 0"), encoding="ascii")

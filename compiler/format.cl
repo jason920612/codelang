@@ -195,6 +195,33 @@ proc groupHead implements GroupHead {
     [name] return name == "if" || name == "while" ? 1 : 0;
 }
 
+// Source uses spaces and grouping. Both JSON modes preserve the action
+// tag and variable name. Identifiers have already passed the name check.
+intent StatementHead(kind: string, name: string, mode: 0..2, grouped: 0..1) -> string {
+    uses [];
+    requires #kind > 0 && #kind <= 7 && #name <= 63;
+    ensures result == (mode != 0 ? ",\"" + kind + "\"," + (kind == "var" ? "\"" + name + "\"," : "") :
+        kind == "set" || kind == "do" ? (grouped == 1 ? " (" : " ") :
+        kind == "var" ? " var " + name :
+        " " + kind + (kind == "if" || kind == "while" ? " (" : " "));
+}
+fn statementHead implements StatementHead {
+    return [mode,kind,name,grouped] = mode != 0 ? ",\"" + kind + "\"," + (kind == "var" ? "\"" + name + "\"," : "") :
+        kind == "set" || kind == "do" ? (grouped == 1 ? " (" : " ") :
+        kind == "var" ? " var " + name :
+        " " + kind + (kind == "if" || kind == "while" ? " (" : " ");
+}
+
+intent ProofHead(json: 0..1, position: 0..1) -> string {
+    uses [];
+    ensures result == (json == 1 ? (position == 0 ? "[" : ",") :
+        position == 0 ? "invariant " : "; decreases ");
+}
+proc proofHead implements ProofHead {
+    [position] if (position == 0) { [json] return json == 1 ? "[" : "invariant "; }
+    [json] return json == 1 ? "," : "; decreases ";
+}
+
 // Function and binding names have passed the identifier checks. A selector
 // other than --locals must have matched a binding before we emit the header.
 intent TraceHeader(name: string, selector: string, skipped: 0..1) -> string {

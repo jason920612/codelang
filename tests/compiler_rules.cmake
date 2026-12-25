@@ -256,6 +256,13 @@ reject("${broken}" "proof-required GroupHead")
 string(REPLACE "[name] return name == \"if\" || name == \"while\" ? 1 : 0;"
                "[name] return name == \"if\" || name == \"while\" ? 1 : 1;" broken "${original}")
 reject("${broken}" "postcondition GroupHead")
+# The executable key uses the graph header, with no proof clauses.
+string(REPLACE [=[return [mode,kind,name,grouped] = mode != 0 ?]=]
+               [=[return [mode,kind,name,grouped] = mode == 1 ?]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StatementHead")
+string(REPLACE [=[[position] if (position == 0) { [json] return json == 1 ? "[" : "invariant "; }]=]
+               [=[[position] if (position == 1) { [json] return json == 1 ? "[" : "invariant "; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ProofHead")
 string(REPLACE "return depth + 24;" "return depth + 23;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) Indent")
 string(REPLACE "position == 6 ? \"_6\" : \"_7\")))" "position == 6 ? \"_7\" : \"_6\")))" broken "${original}")

@@ -86,7 +86,7 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
     [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
     [] return 0;
 }
-unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,showProof,put,part,indent,showEdges,deps,action,quote,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,statementHead,proofHead,invExpr,invDeps,rankExpr,rankDeps,put,part,indent,showEdges,deps,action,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
     // One space per column, including the deepest statement at level 49.
     [json,part,indent,d] var lead = json ? "[" : part("                                                                         ",0,indent(d+1));
     [put,json] put(json ? "[" : "{\n");
@@ -96,35 +96,34 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
         [json] if (json!=2) { [showEdges,deps,i,json] showEdges(deps[i],json); }
         [action,i] var k = action[i];
         [k] var branch = k=="if" || k=="while";
-        [] var grouped = 0;
-        [json] if (json) {
-            [put] put(","); [quote,k] quote(k); [put] put(",");
-            [k] if (k=="var") {
-                [quote,variable,i] quote(variable[i]); [put] put(",");
-                [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); }
-                else { [showRange,i] showRange(i,1); }
+        // Only assignments have a left operand. Calls group the callee instead.
+        [groupHead,val,k,rhs,i,lhs] var grouped = groupHead(val[k=="do" ? rhs[i] : lhs[i]]);
+        [put,statementHead,k,variable,i,json,grouped] stream put(statementHead(k,variable[i],json,grouped));
+        [k] if (k=="var") {
+            [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); }
+            else {
+                [showRange,i,json] showRange(i,json);
+                [json] if (!json) { [put] put(" = "); }
             }
-            [k] if (k=="set") { [showExpr,lhs,i] showExpr(lhs[i],1); [put] put(","); }
-        } else {
-            [put] put(" ");
-            [k] if (k=="set" || k=="do") {
-                [groupHead,val,k,lhs,rhs,i] grouped = groupHead(val[k=="set" ? lhs[i] : rhs[i]]);
-                [grouped] if (grouped) { [put] put("("); }
-                [k] if (k=="set") {
-                    [showExpr,lhs,i] showExpr(lhs[i],0);
-                    [put,grouped] put(grouped ? ") = " : " = ");
-                }
-            } else {
-                [put,k] put(k); [put,branch] put(branch ? " (" : " ");
-                [k] if (k=="var") {
-                    [put,variable,i] put(variable[i]); [showRange,i] showRange(i,0); [put] put(" = ");
-                }
-            }
+        }
+        [lhs,i] if (lhs[i]) {
+            [showExpr,lhs,i,json] showExpr(lhs[i],json!=0);
+            [put,json,grouped] put(json ? "," : grouped ? ") = " : " = ");
         }
         [showExpr,rhs,i,json] showExpr(rhs[i],json!=0);
         [branch] if (branch) {
             [put,json] put(json ? "," : ") ");
-            [json] if (json!=2) { [showProof,i,json] showProof(i,json); }
+            [json,invExpr,i] if (json!=2 && invExpr[i]) {
+                [] var j = 0;
+                [j] while (j<2) {
+                    [put,proofHead,json,j] stream put(proofHead(json,j));
+                    [showEdges,j,rankDeps,i,invDeps,json] showEdges(j ? rankDeps[i] : invDeps[i],json);
+                    [put,json] put(json ? "," : " ");
+                    [showExpr,j,rankExpr,i,invExpr,json] showExpr(j ? rankExpr[i] : invExpr[i],json);
+                    [j] j = j+1;
+                }
+                [put,json] put(json ? "]," : "; ");
+            }
             [showBlock,yes,i,json,d] showBlock(yes[i],json,d+1);
             [json,k,no,i] if (json ? k=="if" : no[i]) {
                 [put,json] put(json ? "," : " else ");

@@ -506,6 +506,7 @@ class ContractGraph:
         self.bits = width(contract)
         updates = update_parameters(contract)
         scope = {}
+        self.text_nodes = set()
         self.check(len(contract["inputs"]) <= 8, "too many parameters")
         for param in contract["inputs"]:
             name, bounds = param[:2]
@@ -542,9 +543,12 @@ class ContractGraph:
                 self.check((node["id"] == "result") == (i + 1 == len(contract["nodes"])),
                            "result must be the final node")
                 self.edges(node["depends"], self.expr(node["expr"], scope))
+                unit = result
                 if node["id"] != "result":
-                    unit = node.get("unit") or self.integer_unit(node["expr"], scope)
+                    unit = node.get("unit") or self.node_unit(node["expr"], scope)
                     self.declare(scope, node["id"], None if unit == "$literal" else unit)
+                if unit is TEXT:
+                    self.text_nodes.add(node["id"])
         self.edges(contract["uses"], {contracts[g]["intent"] for g in self.executable | self.proofs})
 
     def check(self, ok, reason):
@@ -569,12 +573,23 @@ class ContractGraph:
         return view
 
     def integer_unit(self, expr, scope):
-        """Infer index units, including offsets computed by earlier dataflow nodes."""
+        unit = self.node_unit(expr, scope)
+        self.check(unit is not TEXT, "expected integer index")
+        return unit
+
+    def node_unit(self, expr, scope):
+        """Infer string bindings and the units of earlier dataflow nodes."""
         if not isinstance(expr, list):
             return scope[expr] if identifier(expr) else "$literal"
         op, *args = expr
+        if op in ("text", "span"):
+            return TEXT
+        if op == "#":
+            return None
         if op == "call":
             out = self.contracts[args[0]]["output"]
+            if out == ["string"]:
+                return TEXT
             return out[2] if len(out) > 2 else None
         if op == "at":
             if scope.get(args[0]) is TEXT:
@@ -583,7 +598,10 @@ class ContractGraph:
         if op == "-" and len(args) == 1:
             return self.integer_unit(args[0], scope)
         self.check(op in ("+", "-", "*", "/", "%", "?:"), "expected integer index")
-        a, b = (self.integer_unit(x, scope) for x in args[-2:])
+        a, b = (self.node_unit(x, scope) for x in args[-2:])
+        if a is TEXT or b is TEXT:
+            self.check(op in ("+", "?:") and a is b, "invalid dataflow string operands")
+            return TEXT
         if op in ("*", "/"):
             return product_unit(a, b, op == "/")
         self.check(a == b or "$literal" in (a, b), "inconsistent index units")
@@ -917,22 +935,43 @@ def contracted(function, contract, contracts=None, reserved=()):
     expect(len(slots) == len(contract["inputs"]), function, "duplicate input")
     owned = contract.get("output") == ["string"]
     signature(function, list(slots.values()), "long long", contract["inputs"], updates, owned=owned)
+    strings = {v[0] for v in contract["inputs"] if v[1] == ["string"]}
     if "body" in contract:
         limits = {v[0]: v[1][1] for v in contract["inputs"] if v[1] != ["string"]}
-        strings = set(slots) - limits.keys()
         block(function.body, contract["body"], slots, limits, bits, updates, strings, owned, contracts)
         return audit
+    # A string node owns storage sN. Only intermediate nodes expose a
+    # borrowed vN view. A string result must return the structure itself.
     items = function.body.block_items
-    expect(len(items) == len(contract["nodes"]) + 1, function, "node count")
-    available = {f"v{i}" for i in range(len(slots), len(slots) + len(contract["nodes"]))}
-    for item, node in zip(items, contract["nodes"]):
-        expect(node["id"] not in slots, item, "shadowed dataflow name")
-        expect(isinstance(item, c.Decl) and item.name in available, item, "dataflow slot")
-        available.remove(item.name)
+    views = audit.text_nodes - {"result"}
+    expect(len(items) == len(contract["nodes"]) + len(views) + 1, function, "node count")
+    available = {str(i) for i in range(len(slots), len(slots) + len(contract["nodes"]))}
+    cursor = iter(items)
+    for node in contract["nodes"]:
+        item = next(cursor)
+        name = node["id"]
+        text = name in audit.text_nodes
+        expect(name not in slots, item, "shadowed dataflow name")
         declaration(item, initialized=True)
-        integer_type(item.type, "long long")
-        match(item.init, pure(node["expr"], slots, bits))
-        slots[node["id"]] = item.name
+        prefix = "s" if text else "v"
+        expect(isinstance(item.name, str) and item.name.startswith(prefix) and item.name[1:] in available,
+               item, "dataflow slot")
+        index = item.name[1:]
+        available.remove(index)
+        if text:
+            owned_buffer(item.type)
+        else:
+            integer_type(item.type, "long long")
+        match(item.init, pure(node["expr"], slots, bits, strings, owned=text, contracts=contracts))
+        if name in views:
+            view = next(cursor)
+            text_pointer(view, initialized=True)
+            expect(view.name == "v" + index, view, "dataflow string view")
+            match(view.init, ("data", item.name))
+            strings.add(name)
+            slots[name] = view.name
+        else:
+            slots[name] = item.name
     expect(isinstance(items[-1], c.Return), items[-1], "dataflow return")
     match(items[-1].expr, slots["result"])
     return audit
