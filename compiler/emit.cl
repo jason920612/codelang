@@ -136,13 +136,13 @@ unverified proc showContract(f,s,includeUses) uses [showUpdate,multiResult,showV
         [j] if (j) { [put] put(","); }
         [put] put("["); [quote,parameter,p] quote(parameter[p]); [put] put(",[");
         [paramUnit,p] if (paramUnit[p]=="$string") { [quote] quote("string"); }
-        else { [showNumber,lower,p] showNumber(lower[p],1); [put] put(","); [showNumber,upper,p] showNumber(upper[p],1); [showUnit,paramUnit,p] showUnit(paramUnit[p],1); }
+        else { [showNumber,lower,p] showNumber(lower[p],1); [put] put(","); [showNumber,upper,p] showNumber(upper[p],1); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],1)); }
         [put] put("]"); [showView,p] showView(p,1); [put] put("]");
         [j] j = j+1;
     }
     [put] put("],\"output\":[");
     [outUnit,s] if (outUnit[s]=="$string") { [quote] quote("string"); }
-    else { [showNumber,outLo,s] showNumber(outLo[s],1); [put] put(","); [showNumber,outHi,s] showNumber(outHi[s],1); [showUnit,outUnit,s] showUnit(outUnit[s],1); }
+    else { [showNumber,outLo,s] showNumber(outLo[s],1); [put] put(","); [showNumber,outHi,s] showNumber(outHi[s],1); [put,showUnit,outUnit,s] stream put(showUnit(outUnit[s],1)); }
     [put] put("],\"requires\":");
     [pre,s] if (pre[s]) { [showExpr,pre,s] showExpr(pre[s],1); } else { [put] put("null"); }
     [showUpdate,s] showUpdate(s,1);
@@ -180,12 +180,12 @@ unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,p
         [j] if (j) { [put] put(", "); }
         [put,parameter,p] put(parameter[p]); [showView,p] showView(p,0); [put] put(": ");
         [paramUnit,p] if (paramUnit[p]=="$string") { [put] put("string"); }
-        else { [num,lower,p] num(lower[p]); [put] put(".."); [num,upper,p] num(upper[p]); [showUnit,paramUnit,p] showUnit(paramUnit[p],0); }
+        else { [num,lower,p] num(lower[p]); [put] put(".."); [num,upper,p] num(upper[p]); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],0)); }
         [j] j = j+1;
     }
     [put] put(") -> ");
     [outUnit,s] if (outUnit[s]=="$string") { [put] put("string"); }
-    else { [num,outLo,s] num(outLo[s]); [put] put(".."); [num,outHi,s] num(outHi[s]); [showUnit,outUnit,s] showUnit(outUnit[s],0); }
+    else { [num,outLo,s] num(outLo[s]); [put] put(".."); [num,outHi,s] num(outHi[s]); [put,showUnit,outUnit,s] stream put(showUnit(outUnit[s],0)); }
     [put] put(" {\n    uses ");
     [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n");
     [pre,s] if (pre[s]) { [put] put("    requires "); [showExpr,pre,s] showExpr(pre[s],0); [put] put(";\n"); }
@@ -201,7 +201,7 @@ unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,p
         [j,nodeCount,f] while (j<nodeCount[f]) {
             [order,f,j] var n = order[f*32+j];
             [j,nodeCount,f] if (j+1==nodeCount[f]) { [put] put("    return "); }
-            else { [put] put("    let "); [put,nodeName,n] put(nodeName[n]); [showUnit,declaredUnit,n] showUnit(declaredUnit[n],0); [put] put(" "); }
+            else { [put] put("    let "); [put,nodeName,n] put(nodeName[n]); [put,showUnit,declaredUnit,n] stream put(showUnit(declaredUnit[n],0)); [put] put(" "); }
             [showEdges,nodeDeps,n] showEdges(nodeDeps[n],0); [put] put(" = "); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],0); [put] put(";\n");
             [j] j = j+1;
         }

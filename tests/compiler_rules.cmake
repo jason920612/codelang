@@ -221,6 +221,18 @@ reject("${broken}" "(proof-required|postcondition) WidthBase")
 
 # Direct output must keep both components in order and must not weaken
 # the checked producer requirements at a raw boundary.
+# A declaration commits all three cells or none. Preserve both i32
+# endpoints and the empty, source and graph spellings of a unit.
+string(REPLACE "fullWidth == 0 && (lowValue < -2147483648" "fullWidth == 0 && (lowValue <= -2147483648" broken "${original}")
+reject("${broken}" "update-value lowCell")
+string(REPLACE "valid == 1 ? highValue : highCell[0]" "valid == 0 ? highValue : highCell[0]" broken "${original}")
+reject("${broken}" "update-value highCell")
+string(REPLACE "valid == 1 ? tag : unitCell[0]" "valid == 1 ? tag : 0" broken "${original}")
+reject("${broken}" "update-value unitCell")
+string(REPLACE "if (#unit == 0)" "if (#unit == 1)" broken "${original}")
+reject("${broken}" "proof-required ShowUnit")
+string(REPLACE "[json] if (json == 1) { [unit] return" "[json] if (json == 0) { [unit] return" broken "${original}")
+reject("${broken}" "proof-required ShowUnit")
 string(REPLACE "[prefix,name] return prefix + name;" "[prefix,name] return name + prefix;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) CName")
 string(REPLACE "callee == 0 || callee > limit" "callee == 0 || callee >= limit" broken "${original}")

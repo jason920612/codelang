@@ -5484,12 +5484,17 @@ fn mix implements Mix {{ return [a,b] = a {op} b; }}
     full = "*".join(["A"] * 16)
     reciprocal = "1" + "/A" * 16
     longest = "_" + "9" * 62
+    # Sixteen maximum names in a pure denominator need 1 + 16 * 64 bytes.
+    denominator = "1" + ("/" + longest) * 16
+    product(denominator, "*", longest, " @" + denominator[:-64])
+    product("string", "*", "Time", " @Time*string")
     product(longest + "/B", "*", "B", " @" + longest)
     product(longest + "*B", "/", "B", " @" + longest)
     product("1/" + longest, "*", longest, "")
     template = json.loads(ir.read_bytes())
     for malformed, reason in (("", "unit "), ("1/", "unit "), ("A/", "unit "), ("A**B", "unit "),
-                              ("A/1", "unit "), ("A-B", "unit "), (longest + "a", "unit-limit")):
+                              ("A/1", "unit "), ("A-B", "unit "), (longest + "a", "unit-limit"),
+                              ('M"Q', "unit "), ("M\\Q", "unit "), ("M\nQ", "unit "), ("$string", "unit ")):
         template["functions"][0]["inputs"][0][1][2] = malformed
         ir.write_text(json.dumps(template))
         invoke(clc, "emit-c", ir, "mix", "--strict", error=reason)
@@ -5779,6 +5784,16 @@ def check_token_cursor():
     graph = work / "cursor.json"
     graph.write_bytes(emitted)
     assert invoke(clc, "graph", graph) == emitted
+    # Keys are quoted words. A mismatch is reported after the key, a
+    # missing delimiter at the still-current token.
+    for prefix, detail in (('{\n"wrong"\n:1', '3: expected-field version'),
+                           ('{\nversion\n:1', '2: graph-string version'),
+                           ('{\n"version"\n1', '3: expected :'),
+                           ('{"version":1,"functions":[\n{"fn":"id"\n"intent":', '3: expected ,'),
+                           ('{"version":1,"functions":[\n"fn":', '2: expected {')):
+        graph.write_text(prefix)
+        invoke(clc, "check", graph, error="cursor.json:" + detail)
+
     # Matching punctuation or keywords must never consume quoted data.
     for token in ("", "if", "return", ")", ";", ",", "string", "$string"):
         first.write_text(f'unverified proc first() uses [put] {{ [put] put("{token}"); [] return 0; }}')
@@ -5796,6 +5811,12 @@ def check_token_cursor():
         return list(map(int, invoke(clc, "run", root / "compiler/core.cl", name,
                                     *map(str, values), "--strict").split()))
 
+    # Width failures and empty ranges preserve all three input cells.
+    for low, high, wide, ok in [
+            (-(1 << 31), (1 << 31)-1, 0, 1), (-(1 << 31)-1, 0, 0, 0),
+            (0, 1 << 31, 0, 0), (-(1 << 63), (1 << 63)-1, 1, 1), (4, 3, 1, 0)]:
+        actual = read("storeBounds", 1, 2, 3, low, high, 65535, wide)
+        assert actual == ([1, low, high, 65535] if ok else [0, 1, 2, 3]), actual
     assert read("nextToken", 25, 524288) == [25]  # non-final member EOF
     assert read("nextToken", 1048574, 589824) == [1048575]
     assert read("nextToken", 1048575, 589824) == [1048575]

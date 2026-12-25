@@ -62,3 +62,17 @@ proc literalDigit implements LiteralDigit {
     [place] if (place == 0) { [c] return c / 64; }
     [c,place] return place == 2 ? c % 8 : c / 8 % 8;
 }
+
+// Sixteen 63-byte names and their separators, with a leading 1 if
+// all factors are in the denominator. Canonical names need no escaping.
+intent ShowUnit(unit: string, json: 0..1) -> string {
+    uses [];
+    requires #unit <= 1025;
+    ensures result == (#unit == 0 ? "" : json == 1 ? ",\"" + unit + "\"" : " @" + unit) &&
+        #result == (#unit == 0 ? 0 : #unit + (json == 1 ? 3 : 2));
+}
+proc showUnit implements ShowUnit {
+    [unit] if (#unit == 0) { [] return ""; }
+    [json] if (json == 1) { [unit] return ",\"" + unit + "\""; }
+    [unit] return " @" + unit;
+}

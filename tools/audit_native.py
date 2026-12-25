@@ -310,7 +310,7 @@ WORD_INPUTS = {
     "edges": [1], "primary": [1], "readDeclaration": [1], "readBuffer": [1],
     "procBlock": [1], "readProcs": [1], "field": [0], "graphExpr": [1, 0, 0, 1],
     "readParams": [1], "readFn": [1, 1, 1], "graphFn": [0, 0, 1, 1], "readRange": [1],
-    "readClause": [1], "dimension": [0, 1, 1], "graphBlock": [0, 1], "graphProcs": [1],
+    "readClause": [1], "dimension": [0, 1], "graphBlock": [0, 1], "graphProcs": [1],
     "manifest": [0, 0],
 }
 INTEGER_INPUTS = {
@@ -1594,16 +1594,16 @@ TOKEN_QUERIES = {
     "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
-    "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
+    "readUpdate": (5, 1), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
 TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
-FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname")
+FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit")
 FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
-                     "emitBlock", "emitProcs", "checkBlock")
+                     "emitBlock", "emitProcs", "checkBlock", "showView", "showRange", "showSource", "showContract")
 
 
 def check_format_contracts(functions):
@@ -1651,6 +1651,14 @@ def check_format_contracts(functions):
     rule("cname", [["prefix", ["string"]], ["name", ["string"]]], ["string"], post,
          ["&&", ["&&", ["<=", cut, 12], [">", length, 0]], ["<=", length, 63]])
 
+    length = ["#", "unit"]
+    empty, graph = ["==", length, 0], ["==", "json", 1]
+    printed = ["?:", graph, ["+", ["+", ["text", ',"'], "unit"], ["text", '"']], ["+", ["text", " @"], "unit"]]
+    width = ["?:", empty, 0, ["+", length, ["?:", graph, 3, 2]]]
+    rule("showUnit", [["unit", ["string"]], ["json", bit]], ["string"],
+         ["&&", ["==", "result", ["?:", empty, ["text", ""], printed]], ["==", size, width]],
+         ["<=", length, 1 + 16 * (63 + 1)])
+
     # The first octal digit covers bits 6..7. The next two cover bits
     # 3..5 and 0..2. A fixed width prevents an adjacent octal digit
     # from joining the escape. '?' must not start a C11 trigraph.
@@ -1661,6 +1669,14 @@ def check_format_contracts(functions):
              ["?:", ["==", "place", 1], ["%", ["/", "c", 8], 8], ["%", "c", 8]]]
     rule("literalDigit", [["c", [1, 255]], ["place", [0, 2]]], [-1, 7],
          ["==", "result", ["?:", escaped, digit, -1]])
+
+
+def check_sites(procedures, callee, expected):
+    """Compare complete statements at each direct use in declaration order."""
+    from prove_runtime import require
+    actual = {p["proc"]: [s[1:] for s in graph_statements(p["body"]) if callee in s[0]]
+              for p in procedures if callee in p["uses"]}
+    require(actual == expected, callee + ": incorrect callers or arguments")
 
 
 def stream_name(prefix, name):
@@ -1688,6 +1704,19 @@ def check_streams(procedures, bodies):
             writes = [s[1:] for s in graph_statements(p["body"]) if "cname" in s[0]]
             require(writes == [stream_name(*args) for args in operands[p["proc"]]],
                     p["proc"] + ": incorrect C name fragments")
+    # Unit suffixes are streamed from declared names, never from arbitrary
+    # string data. The native body key deliberately skips the suffix.
+    def suffix(table, index, mode):
+        return ["stream", call("put", call("showUnit", at(table, index), mode))]
+
+    check_sites(procedures, "showUnit", {
+        "showContract": [suffix("paramUnit", "p", 1), suffix("outUnit", "s", 1)],
+        "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0), suffix("declaredUnit", "n", 0)],
+        "showView": [suffix("indexUnit", "d", "mode")],
+        "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
+    })
+    require(bodies["showView"][1][2][2] == ["if", ["!=", "mode", 2], [suffix("indexUnit", "d", "mode")], []],
+            "showView: incorrect unit in body key")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
     inner = at("child", ["*", "root", 8])
@@ -1800,9 +1829,9 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
-                   "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
+                   "factor", "canonicalUnit", "dimension", "bounds", "parseFactors", "bindLength", "bindName")
 
 
 def join_source(spec, module):
@@ -1918,6 +1947,16 @@ def check_unit_contracts(functions):
             ["==", "result", ["?:", ["==", "upperBound", 1], end, ["?:", empty, 0, ["+", before, 1]]]],
             "incorrect inverse of string length")
     full = [str(-(1 << 63)), str((1 << 63)-1)]
+    tag = [0, 65535]
+    fits = ["&&", [">=", "lowValue", -(1 << 31)], ["<=", "highValue", (1 << 31)-1]]
+    allowed = ["&&", ["<=", "lowValue", "highValue"], ["||", ["==", "fullWidth", 1], fits]]
+    fields = (("lowCell", "lowValue", full), ("highCell", "highValue", full), ("unitCell", "tag", tag))
+    args = [[name, bounds, [1]] for name, _, bounds in fields] + [[value, bounds] for _, value, bounds in fields]
+    writes = [[name, 0, ["?:", allowed, value, at(name)]] for name, value, _ in fields]
+    require(specs["storeBounds"].get("arithmetic") == "i64" and
+            contract("storeBounds", [*args, ["fullWidth", [0, 1]]], [0, 1], writes=writes) ==
+            ["==", "result", ["?:", allowed, 1, 0]], "incorrect declaration range or unit update")
+
     # Clamp the exclusive end, then move the interval back by its
     # byte count. The chosen right endpoint must still fit both lows.
     cut = ["<", "endHi", "width"]
@@ -2192,22 +2231,18 @@ def check_unit_storage(procedures, buffers):
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
         guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
-        guard(kind("id"), guard(["==", at("val", "e"), text("result")], ["return", out]),
-              ["var", "idx", at("slot", "e")], guard(["<", "idx", at("arity", "f")],
-                  ["return", at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"])]),
-              guard(slot, ["return", value]),
-              ["return", at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]),
         guard(kind("call"), ["var", "s", at("spec", slot)], ["var", "j", 0],
               ["while", ["<", "j", at("count", "e")], [
                   ["var", "argExpr", at("child", ["+", args, "j"])],
                   ["do", pair(param, measure("argExpr"), pos=at("loc", "argExpr"))], step]],
               guard(["==", at("outUnit", "s"), marker], owned), ["return", at("outUnit", "s")]),
-        ["var", "a", measure(at("child", args))],
-        guard(["||", kind("span"), ["&&", kind("at"), ["!", at("extent", slot)]]],
+        ["var", "a", ["?:", kind("id"), 0, measure(at("child", args))]],
+        guard(["||", ["||", kind("id"), kind("span")], ["&&", kind("at"), ["!", at("extent", slot)]]],
               ["var", "idx", at("slot", "e")],
               ["var", "source", ["?:", ["==", at("val", "e"), text("result")], at("outUnit", at("spec", "f")),
                   ["?:", ["<", "idx", at("arity", "f")], at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"]),
                    ["?:", slot, value, at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]]],
+              guard(kind("id"), ["return", "source"]),
               guard(["!=", "source", marker], do("issue", "at", text("type"), at("val", "e"))),
               ["do", pair(0, "a")],
               guard(kind("span"), ["do", pair(0, measure(at("child", ["+", args, 1])))],
@@ -2295,11 +2330,49 @@ def check_unit_storage(procedures, buffers):
             ["set", "k", call("factorSign", "text", "j", "scaleBy")], guard(["==", "k", 2], bad_name),
             ["set", "j", ["+", "j", ["!=", "k", 0]]]]],
         ["return", 0]], "parseFactors: incorrect unit factor name or scale")
-    source = bodies["dimension"]
-    require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("readWord", 0), 1, "at")]
-            and source[2][3][-1][2][-3:] == [guard([">", "n", 16], limit),
-                ["set", "k", ["?:", ["==", call("take", 0), text("*")], 1, -1]],
-                do("factor", call("readWord", 1), "k", "at")], "incorrect declared unit scale")
+    def take(symbol):
+        return call("take", text(symbol))
+
+    def unit(table, index, optional):
+        return ["set", at(table, index), call("dimension", optional)]
+
+    check_sites(procedures, "dimension", {
+        "bounds": [["set", "tag", call("dimension", 1)]],
+        "readView": [unit("indexUnit", "d", 1)],
+        "readRange": [unit(name, "i", optional) for name, optional in
+                      (("indexUnit", 1), ("varUnit", 0), ("indexUnit", 1), ("varUnit", 1))],
+        "readFn": [unit("declaredUnit", "i", 1)], "graphFn": [unit("declaredUnit", "i", 0)],
+    })
+    separator = call("take", ["?:", at("wire"), text(","), text("@")])
+    require(bodies["dimension"] == [
+        guard(["&&", "optional", ["!", separator]], ["return", 0]),
+        ["var", "at", call("row", "currentToken")], ["set", count, 0],
+        ["if", at("wire"), [do("parseFactors", call("readWord", 0), 1, "at")], [
+            ["var", "k", ["?:", take("1"), -1, 1]], guard(["<", "k", 0], do("need", text("/"))),
+            ["var", "n", 0], ["while", "k", [
+                ["set", "n", ["+", "n", 1]], guard([">", "n", 16], limit),
+                do("factor", call("readWord", 1), "k", "at"),
+                ["set", "k", ["?:", take("*"), 1, ["?:", take("/"), -1, 0]]]]]]],
+        ["var", "u", call("canonicalUnit", "at")],
+        guard(["!", "u"], do("issue", "at", text("unit"), text("reduces to scalar"))),
+        ["return", "u"]], "dimension: incorrect declared unit scale")
+
+    def publish(index, *names):
+        cells = [cell(name, index) for name in names]
+        return ["set", "valid", call("storeBounds", *cells, "lowBound", "highBound", "tag", at("wide", "s"))]
+
+    token = at("currentToken")
+    quoted = ["&&", ["==", call("tokenKind", token), 3], ["==", call("tokenText", token), text("string")]]
+    require({p["proc"] for p in procedures if "storeBounds" in p["uses"]} == {"bounds"} and bodies["bounds"] == [
+        ["var", "json", at("wire")], guard("json", do("need", text("["))),
+        ["var", "textType", ["?:", "json", quoted, take("string")]],
+        ["var", "lowBound", 0], ["var", "highBound", 4096 * 131072], ["var", "tag", marker],
+        ["if", "textType", [guard("json", do("take", 0)), ["set", at("strings"), 1]], [
+            ["set", "lowBound", call("integer", 2)], do("need", ["?:", "json", text(","), text("..")]),
+            ["set", "highBound", call("integer", 2)], ["set", "tag", call("dimension", 1)]]],
+        guard("json", do("need", text("]"))), ["var", "valid", 0],
+        ["if", "p", [publish("p", "lower", "upper", "paramUnit")], [publish("s", "outLo", "outHi", "outUnit")]],
+        guard(["!", "valid"], do("error", text("range"))), ["return", 0]], "bounds: incorrect declared interval")
 
     negative = ["<", "side", 0]
     require(bodies["canonicalUnit"] == [
@@ -2712,7 +2785,6 @@ def check_token_requests(procedures):
         "readWord": [["return", read]], "integer": [consume], "bounds": [consume], "readRange": [consume],
         "primary": [["return", call("make", ["text", "text"], read, "at")]],
         "parseExpr": [["var", "k", read], consume], "procBlock": [action, action],
-        "dimension": [["set", "k", ["?:", ["==", read, ["text", "*"]], 1, -1]]],
     }
 
     def requests(expr):
@@ -2742,7 +2814,8 @@ def check_token_requests(procedures):
                     explicit.append(step)
                 else:
                     require(syntax(request[2]) or delimiter and request[2] == delimiter or
-                            name == "need" and request == call("take", "s"), name + ": invalid syntax request")
+                            name == "need" and request == call("take", "s") or
+                            name == "field" and request == call("need", "lead"), name + ": invalid syntax request")
         require(explicit == reads.pop(name, []), name + ": incorrect unconditional token reads")
     require(not reads, "missing unconditional token reader")
 
@@ -2846,6 +2919,25 @@ def check_token_storage(procedures, buffers):
     require(bodies["need"] == [
         ["if", ["!", call("take", "s")], [["do", call("issue", row, ["text", "expected"], "s")]], []],
         ["return", 0]], "incorrect required token handling")
+
+    # A delimiter is fixed by the grammar. Zero is only for fields whose
+    # delimiter has already been consumed by their caller.
+    def field(key, lead=None):
+        return ["do", call("field", ["text", key] if isinstance(key, str) else key, ["text", lead] if lead else 0)]
+
+    post = ["?:", at("multiResult", "s"), ["text", "allows"], ["text", "ensures"]]
+    check_sites(procedures, "field", {
+        "loadProgram": [field("version")], "readPure": [field("functions")], "readUpdate": [field("updates")],
+        "graphFn": [field("fn", "{"), field("intent", ","), field("arithmetic"), field("unverified"),
+                    field("uses", ","), field("inputs", ","), field("output", ","), field("requires"),
+                    field(post), field("id", "{"), field("unit"), field("depends"), field("expr", ","), field("split")],
+        "graphProcs": [field("buffers"), field("procedures", ","), field("unverified", "{"),
+                       *(field(key, ",") for key in ("proc", "args", "uses", "body"))],
+    })
+    require(bodies["field"] == [
+        ["if", "lead", [["do", call("need", "lead")]], []],
+        ["return", ["?:", ["==", call("readWord", 0), "key"], call("need", ["text", ":"]),
+                    call("issue", row, ["text", "expected-field"], "key")]]], "field: incorrect graph delimiter")
 
     # A member can overwrite the manifest tokens. Reload the first word
     # after scanning, and reload the saved word before parsing each tail.

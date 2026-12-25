@@ -337,6 +337,27 @@ proc pop implements Pop {
     [expected,prior] return expected == 0 ? prior : 1;
 }
 
+// A typed declaration publishes all three cells together. A rejected
+// interval must not replace any part of the previous declaration.
+intent StoreBounds<i64>(lowCell[1]: -9223372036854775808..9223372036854775807,
+    highCell[1]: -9223372036854775808..9223372036854775807, unitCell[1]: 0..65535,
+    lowValue: -9223372036854775808..9223372036854775807, highValue: -9223372036854775808..9223372036854775807,
+    tag: 0..65535, fullWidth: 0..1) -> 0..1 {
+    uses [];
+    updates lowCell[0] = lowValue <= highValue && (fullWidth == 1 || lowValue >= -2147483648 && highValue <= 2147483647) ? lowValue : lowCell[0];
+    updates highCell[0] = lowValue <= highValue && (fullWidth == 1 || lowValue >= -2147483648 && highValue <= 2147483647) ? highValue : highCell[0];
+    updates unitCell[0] = lowValue <= highValue && (fullWidth == 1 || lowValue >= -2147483648 && highValue <= 2147483647) ? tag : unitCell[0];
+    ensures result == (lowValue <= highValue && (fullWidth == 1 || lowValue >= -2147483648 && highValue <= 2147483647) ? 1 : 0);
+}
+proc storeBounds implements StoreBounds {
+    [lowValue,highValue,fullWidth] var valid: 0..1 =
+        lowValue > highValue || fullWidth == 0 && (lowValue < -2147483648 || highValue > 2147483647) ? 0 : 1;
+    [lowCell,valid,lowValue] lowCell[0] = valid == 1 ? lowValue : lowCell[0];
+    [highCell,valid,highValue] highCell[0] = valid == 1 ? highValue : highCell[0];
+    [unitCell,valid,tag] unitCell[0] = valid == 1 ? tag : unitCell[0];
+    [valid] return valid;
+}
+
 // Only scan a quoted member after checking its full extension. Zero
 // denotes failure. A valid relative name is longer than the suffix.
 intent MemberLength(name: string, baseline: 0..1) -> 0..4096 {

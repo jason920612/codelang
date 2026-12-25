@@ -1,7 +1,7 @@
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
 buffer viewCells[1025];
-unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,viewCells,error,indexUnit,readUnit] {
+unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,viewCells,error,indexUnit,dimension] {
     [wire] var json = wire[0];
     [take,json] if (!take(json ? "," : "[")) { [] return 0; }
     [json] if (json) { [need] need("["); }
@@ -10,7 +10,7 @@ unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,v
     [extent,d] if (extent[d]<1 || extent[d]>1024) { [error] error("array-size"); }
     [viewCells,s,extent,d] viewCells[s] = viewCells[s]+extent[d];
     [viewCells,s] if (viewCells[s]>1024) { [error] error("array-size"); }
-    [indexUnit,d,readUnit] indexUnit[d] = readUnit();
+    [indexUnit,d,dimension] indexUnit[d] = dimension(1);
     [need] return need("]");
 }
 // Source (0) and contract JSON (1) retain units. The C body key (2)
@@ -20,7 +20,7 @@ unverified proc showView(p,mode) uses [parameterRow,extent,put,num,showUnit,inde
     [extent,d] if (extent[d]) {
         [put,mode] put(mode ? ",[" : "[");
         [num,extent,d] num(extent[d]);
-        [mode] if (mode!=2) { [showUnit,indexUnit,d,mode] showUnit(indexUnit[d],mode); }
+        [mode] if (mode!=2) { [put,showUnit,indexUnit,d,mode] stream put(showUnit(indexUnit[d],mode)); }
         [put] put("]");
     }
     [] return 0;

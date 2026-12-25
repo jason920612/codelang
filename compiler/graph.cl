@@ -45,8 +45,8 @@ unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRang
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,readWord,builtin,len,builtinNames,error,row,comma,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
-    [field] field("buffers"); [need] need("[");
+unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,readWord,builtin,len,builtinNames,error,row,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
+    [field] field("buffers",0); [need] need("[");
     [take] if (!take("]")) {
         [] var more = 1;
         [more] while (more) {
@@ -56,13 +56,13 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
         }
         [need] need("]");
     }
-    [comma] comma("procedures"); [need] need("[");
+    [field] field("procedures",","); [need] need("[");
     [] var again = 1;
     [again] while (again) {
-        [need] need("{"); [field] field("unverified"); [need] need("true"); [comma] comma("proc");
+        [field] field("unverified","{"); [need] need("true"); [field] field("proc",",");
         [readDeclaration] var f = readDeclaration(0);
         [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
-        [comma] comma("args"); [need] need("[");
+        [field] field("args",","); [need] need("[");
         [take] if (!take("]")) {
             [] var argsLeft = 1;
             [argsLeft] while (argsLeft) {
@@ -77,8 +77,8 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
             }
             [need] need("]");
         }
-        [comma] comma("uses"); [uses,f,edges] uses[f] = edges();
-        [comma] comma("body"); [body,f,graphBlock] body[f] = graphBlock(0,0);
+        [field] field("uses",","); [uses,f,edges] uses[f] = edges();
+        [field] field("body",","); [body,f,graphBlock] body[f] = graphBlock(0,0);
         [need] need("}");
         [take] again = take(",");
     }

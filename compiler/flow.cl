@@ -20,7 +20,7 @@ buffer rankExpr[16384];
 buffer scopeAt[16384];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [strings,tokenText,tokenKind,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0];
     [json,take] if (json || take("[")) {
         [json] if (json) { [need] need("["); }
@@ -29,7 +29,7 @@ unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthN
             [extent,i,integer] extent[i] = integer(0);
             [extent,i,json] if (extent[i]>1024 || (!json && !extent[i])) { [error] error("array-size"); }
         }
-        [json] if (!json) { [indexUnit,i,readUnit] indexUnit[i] = readUnit(); }
+        [json] if (!json) { [indexUnit,i,dimension] indexUnit[i] = dimension(1); }
         [need,json] need(json ? "," : "]");
     }
     [json,take] if (json || take(":")) {
@@ -51,12 +51,12 @@ unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthN
         [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
         [json] if (json) {
             [take] if (take(",")) {
-                [take] if (!take("null")) { [varUnit,i,dimension] varUnit[i] = dimension(); }
-                [indexUnit,i,readUnit] indexUnit[i] = readUnit();
+                [take] if (!take("null")) { [varUnit,i,dimension] varUnit[i] = dimension(0); }
+                [indexUnit,i,dimension] indexUnit[i] = dimension(1);
                 [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
             }
             [need] need("]"); [need] need(",");
-        } else { [varUnit,i,readUnit] varUnit[i] = readUnit(); }
+        } else { [varUnit,i,dimension] varUnit[i] = dimension(1); }
     }
     [] return 0;
 }
@@ -88,15 +88,15 @@ unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showU
             [json] if (json) { [quote,lengthName,i] quote(lengthName[i]); }
             else { [put,lengthName,i] put(lengthName[i]); }
         } else { [num,extent,i] num(extent[i]); }
-        [json] if (!json) { [showUnit,indexUnit,i] showUnit(indexUnit[i],0); }
+        [json] if (!json) { [put,showUnit,indexUnit,i] stream put(showUnit(indexUnit[i],0)); }
         [put,json] put(json ? "," : "]");
     }
     [json] if (!json) { [put] put(": "); }
     [showNumber,varLo,i,json] showNumber(varLo[i],json); [put,json] put(json ? "," : ".."); [showNumber,varHi,i,json] showNumber(varHi[i],json);
-    [showUnit,varUnit,i,json] showUnit(varUnit[i],json);
+    [put,showUnit,varUnit,i,json] stream put(showUnit(varUnit[i],json));
     [json] if (json) {
         [indexUnit,i,varUnit] if (indexUnit[i] && !varUnit[i]) { [put] put(",null"); }
-        [showUnit,indexUnit,i] showUnit(indexUnit[i],1);
+        [put,showUnit,indexUnit,i] stream put(showUnit(indexUnit[i],1));
         [put] put("],");
     }
     [] return 0;

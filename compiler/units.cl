@@ -15,17 +15,6 @@ buffer nodeUnit[32800];
 buffer varUnit[24584];
 buffer indexUnit[24584];
 
-unverified proc readUnit() uses [wire,take,dimension] {
-    [take,wire] if (take(wire[0] ? "," : "@")) { [dimension] return dimension(); }
-    [] return 0;
-}
-unverified proc showUnit(u,json) uses [put,quote] {
-    [u] if (u) {
-        [json] if (json) { [put] put(","); [quote,u] quote(u); }
-        else { [put] put(" @"); [put,u] put(u); }
-    }
-    [] return 0;
-}
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.
 unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,atomCount,concreteUnit,parseFactors,canonicalUnit] {
@@ -45,13 +34,6 @@ unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
     [k] if (k=="num") { [] return 65536; }
-    [k] if (k=="id") {
-        [val,e] if (val[e]=="result") { [outUnit,spec,f] return outUnit[spec[f]]; }
-        [slot,e] var idx = slot[e];
-        [idx,arity,f] if (idx<arity[f]) { [paramUnit,spec,f,idx] return paramUnit[spec[f]*8+idx]; }
-        [target,e] if (target[e]) { [varUnit,target,e] return varUnit[target[e]]; }
-        [nodeUnit,f,idx,arity] return nodeUnit[f*32+idx-arity[f]];
-    }
     [k] if (k=="call") {
         [spec,target,e] var s = spec[target[e]];
         [] var j = 0;
@@ -63,12 +45,14 @@ unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,
         [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
         [outUnit,s] return outUnit[s];
     }
-    [measure,child,e,f] var a = measure(child[e*8],f);
-    [k,extent,target,e] if (k=="span" || k=="at" && !extent[target[e]]) {
+    // Identifiers and text views resolve their source from the same binding.
+    [k,measure,child,e,f] var a = k=="id" ? 0 : measure(child[e*8],f);
+    [k,extent,target,e] if (k=="id" || k=="span" || k=="at" && !extent[target[e]]) {
         [slot,e] var idx = slot[e];
         [val,e,outUnit,spec,f,idx,arity,paramUnit,target,varUnit,nodeUnit] var source =
             val[e]=="result" ? outUnit[spec[f]] : idx<arity[f] ? paramUnit[spec[f]*8+idx] :
             target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
+        [k] if (k=="id") { [source] return source; }
         [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
         [unitPair,a,at] unitPair(0,a,0,at);
         [k] if (k=="span") {
@@ -223,20 +207,22 @@ unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,ca
     }
     [finish] return finish();
 }
-unverified proc dimension() uses [row,atomCount,wire,parseFactors,readWord,take,need,factor,peek,issue,canonicalUnit,currentToken] {
+// A required graph string starts directly at the name. Optional units
+// have a separator. Missing units must not clear a pending factor list.
+unverified proc dimension(optional) uses [row,atomCount,wire,parseFactors,readWord,take,need,factor,issue,canonicalUnit,currentToken] {
+    [optional,take,wire] if (optional && !take(wire[0] ? "," : "@")) { [] return 0; }
     [row,currentToken] var at = row(currentToken);
     [atomCount] atomCount[0] = 0;
     [wire] if (wire[0]) { [parseFactors,readWord,at] parseFactors(readWord(0),1,at); }
     else {
-        [] var k = 1;
-        [take] if (take("1")) { [need] need("/"); [] k = -1; }
-        [factor,readWord,k,at] factor(readWord(1),k,at);
-        [] var n = 1;
-        [peek,currentToken] while (peek(currentToken,"$string")=="*" || peek(currentToken,"$string")=="/") {
+        [take] var k = take("1") ? -1 : 1;
+        [k] if (k<0) { [need] need("/"); }
+        [] var n = 0;
+        [k] while (k) {
             [n] n = n+1;
             [n] if (n>16) { [issue,at] issue(at,"unit-limit","unit"); }
-            [take] k = take(0)=="*" ? 1 : -1;
             [factor,readWord,k,at] factor(readWord(1),k,at);
+            [take] k = take("*") ? 1 : take("/") ? -1 : 0;
         }
     }
     [canonicalUnit,at] var u = canonicalUnit(at);

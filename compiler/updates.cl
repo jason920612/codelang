@@ -36,7 +36,7 @@ unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,take,cur
         }
         [] return 0;
     }
-    [field] field("updates");
+    [field] field("updates",0);
     [need] need("[");
     [take] if (!take("[")) { [readClause,s,row,currentToken] return readClause(s,row(currentToken),1); }
     [readClause,s,row,currentToken] readClause(s,row(currentToken),1);

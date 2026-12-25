@@ -82,7 +82,7 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
         }
     } else {
         [take] if (take("{")) {
-            [field] field("version");
+            [field] field("version",0);
             [wire,integer] wire[0] = integer(3);
             [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }
             [need] need(",");

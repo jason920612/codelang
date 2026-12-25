@@ -2326,7 +2326,7 @@ def check(source, graph, effects):
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
-                            ("cname", "requires")):
+                            ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
@@ -2337,6 +2337,10 @@ def check(source, graph, effects):
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("signature", ["text", "V v_"], ["text", "V b_"]),
             ("emitProcs", ["call", "boundary", "g", 1], ["call", "boundary", "g", 0]),
+            ("showView", ["!=", "mode", 2], ["!=", "mode", 1]),
+            ("showRange", ["call", "showUnit", ["at", "varUnit", "i"], "json"], ["call", "showUnit", ["at", "indexUnit", "i"], "json"]),
+            ("showContract", ["call", "showUnit", ["at", "outUnit", "s"], 1], ["call", "showUnit", ["at", "outUnit", "s"], 0]),
+            ("showSource", ["call", "showUnit", ["at", "declaredUnit", "n"], 0], 0),
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
             ("showBlock", ["call", "indent", ["+", "d", 1]], ["call", "indent", "d"]),
             ("showBlock", ["call", "part", "lead", 0, ["call", "indent", "d"]],
@@ -2367,6 +2371,7 @@ def check(source, graph, effects):
                             ("joinedPart", "ensures"), ("joinedPart", "inputs"), ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
+                            ("storeBounds", "ensures"), ("storeBounds", "updates"), ("storeBounds", "arithmetic"),
                             ("factorSign", "requires"), ("factorSign", "ensures"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2380,6 +2385,15 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("unitPair", ["==", "tag", -1], ["==", "tag", -2]),
             ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
+            ("measure", ["?:", ["==", "k", ["text", "id"]], 0, ["call", "measure", ["at", "child", ["*", "e", 8]], "f"]], 0),
+            ("bounds", ["slice", "paramUnit", "p", 1], ["slice", "paramUnit", "s", 1]),
+            ("bounds", ["slice", "outHi", "s", 1], ["slice", "outLo", "s", 1]),
+            ("bounds", ["!", "valid"], "valid"),
+            ("bounds", ["call", "dimension", 1], ["call", "dimension", 0]),
+            ("readView", ["call", "dimension", 1], ["call", "dimension", 0]),
+            ("graphFn", ["call", "dimension", 0], ["call", "dimension", 1]),
+            ("dimension", ["call", "take", ["text", "*"]], ["call", "take", ["text", "/"]]),
+            ("dimension", [">", "n", 16], [">=", "n", 16]),
             ("measure", [[], "return", 65536], [[], "return", 0]),
             ("measure", ["==", "b", ["text", "$string"]], ["==", "a", ["text", "$string"]]),
             ("measure", ["?:", "ordered", 2, 1], 1),
@@ -2522,7 +2536,11 @@ def check(source, graph, effects):
             ("readParams", ["call", "take", "end"], ["call", "take", ["text", ""]]),
             ("readParams", ["?:", "json", ["text", "]"], ["text", ")"]], ["?:", "json", 0, ["text", ")"]]),
             ("readRange", ["call", "take", 0], ["call", "take", ["text", "string"]]),
-            ("readUnit", ["text", "@"], ["text", ""]),
+            ("dimension", ["text", "@"], ["text", ""]),
+            ("field", ["call", "need", "lead"], ["call", "need", ["text", ","]]),
+            ("field", ["==", ["call", "readWord", 0], "key"], 1),
+            ("graphFn", ["call", "field", ["text", "intent"], ["text", ","]], ["call", "field", ["text", "intent"], 0]),
+            ("graphProcs", ["call", "field", ["text", "unverified"], ["text", "{"]], ["call", "field", ["text", "unverified"], 0]),
             ("readPure", ["call", "nextToken", "cursor", "currentToken"], ["+", ["at", "cursor", 0], 1]),
             ("readFn", ["slice", "nodeCount", "f", 1], ["slice", "nodeCount", 0, 1]),
             ("graphFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
