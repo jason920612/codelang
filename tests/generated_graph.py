@@ -2683,7 +2683,8 @@ def check(source, graph, effects):
                             ("entryCall", "inputs"), ("entryCall", "requires"), ("entryCall", "ensures"),
                             ("traceFields", "requires"), ("traceFields", "ensures"),
                             ("showView", "inputs"), ("showView", "requires"), ("showView", "ensures"),
-                            ("showView", "uses"), ("emitBefore", "uses"), ("emitBefore", "requires"),
+                            ("showView", "uses"), ("layoutKey", "inputs"), ("layoutKey", "requires"),
+                            ("layoutKey", "ensures"), ("layoutKey", "uses"), ("emitBefore", "uses"), ("emitBefore", "requires"),
                             ("emitBefore", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
@@ -2738,8 +2739,9 @@ def check(source, graph, effects):
             ("showContract", ["!=", "s", 0], 1),
             ("showContract", ["at", "wide", "s"], ["at", "wide", "f"]),
             ("showContract", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
-            ("bodyKey", ["call", "showView", ["text", "0123456789"], ["at", "extent", ["call", "parameterRow", "p"]], ["text", ""], 2],
-                        ["call", "showView", ["text", "0123456789"], ["at", "extent", ["call", "parameterRow", "p"]], ["text", ""], 1]),
+            ("bodyKey", ["at", "extent", ["call", "parameterRow", "p"]], 0),
+            ("moduleHeader", ["at", "extent", ["call", "parameterRow", "p"]], 0),
+            ("moduleHeader", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
             ("showRange", ["call", "formalPosition", "i"], "i"),
             ("showRange", ["&&", ["!", "p"], ["!", ["at", "typed", "i"]]], ["&&", ["!", ["at", "typed", "i"]], ["!", "p"]]),
             ("showRange", ["at", "paramUnit", "p"], ["at", "paramUnit", "i"]),
@@ -2822,12 +2824,11 @@ def check(source, graph, effects):
         changed = mutate_body("main", usage, [usage[0], *usage])
         rejects(lambda: check_format_output(changed), "main: extra operation before usage exit")
         key = next(p["body"] for p in graph["procedures"] if p["proc"] == "bodyKey")
-        for condition in (["at", "spec", "f"], ["at", "extent", ["call", "parameterRow", "p"]]):
-            guard = next(s for s in graph_statements(key) if s[1:3] == ["if", condition])
-            altered = list(guard)
-            altered[2] = 1
-            changed = mutate_body("bodyKey", guard, altered)
-            rejects(lambda: check_format_output(changed), "bodyKey: missing signature or width guard")
+        guard = next(s for s in graph_statements(key) if s[1:3] == ["if", ["at", "spec", "f"]])
+        altered = list(guard)
+        altered[2] = 1
+        changed = mutate_body("bodyKey", guard, altered)
+        rejects(lambda: check_format_output(changed), "bodyKey: missing signature guard")
         for name, field in [("textPresence", "ensures"), ("textConsequence", "requires"),
                             ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
                             ("literalId", "ensures"), ("literalId", "inputs"), ("textRank", "uses"),

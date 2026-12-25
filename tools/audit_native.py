@@ -1779,7 +1779,7 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "r
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
                     "literalRun", "callHead", "operatorText",
-                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
+                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "showEdges")
@@ -2148,15 +2148,25 @@ def check_format_contracts(functions):
     rule("bufferLabel", [["name", ["string"]], ["index", [1, 512]], ["json", bit]], ["string"],
          ["&&", ["==", "result", heading], ["<=", size, 71]], name_limit)
 
-    # Sources and contracts carry the index unit. C layout uses only the width.
+    # Source and contract views carry the index unit.
     opening = ["?:", ["==", "mode", 0], ["text", "["], ["text", ",["]]
-    suffix = ["?:", ["||", ["==", "mode", 2], empty], ["text", ""],
+    suffix = ["?:", empty, ["text", ""],
               ["?:", ["==", "mode", 1], printed[2], printed[3]]]
     view = ["+", ["+", ["+", opening, decimal], suffix], ["text", "]"]]
     result = ["?:", ["==", "width", 0], ["text", ""], view]
-    rule("showView", [digits, ["width", [0, 1024]], ["unit", ["string"]], ["mode", [0, 2]]], ["string"],
+    rule("showView", [digits, ["width", [0, 1024]], ["unit", ["string"]], ["mode", bit]], ["string"],
          ["&&", ["==", "result", result], ["<=", size, 1035]], ["&&", alphabet, unit_limit],
          uses=["WidthText", "ShowUnit"], width="i64")
+    # Exported layouts bind writable positions separately. In code keys
+    # both markers precede the optional width. Neither uses proof units.
+    text_flag = ["==", "asText", 1]
+    exported = ["+", ["text", "_"], ["?:", text_flag, ["text", "t"], decimal]]
+    local_key = join(["?:", text_flag, ["text", "t"], ["text", ""]],
+                     ["?:", [">", "writes", 0], ["text", "!"], ["text", ""]],
+                     ["?:", ["==", "width", 0], ["text", ""], join(["text", ",["], decimal, ["text", "]"])])
+    layout = ["?:", ["==", "exported", 1], exported, local_key]
+    rule("layoutKey", [digits, ["width", [0, 1024]], ["asText", bit], ["writes", [0, 16]], ["exported", bit]],
+         ["string"], ["&&", ["==", "result", layout], ["<=", size, 9]], alphabet, uses=["WidthText"], width="i64")
     # A formal view follows the numeric range in JSON. Locals instead
     # carry a leading width and a nullable value unit before the index unit.
     view_args = [digits, ["width", [0, 1024]], ["unit", ["string"]]]
@@ -2284,24 +2294,27 @@ def check_streams(procedures, bodies):
         ["do", call("put", at("fnName", "entry"))],
         ["return", call("put", ["text", "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n"])]],
         "emitProcs: incorrect entry call")
-    # Native layout keys deliberately skip the index unit. Contract
-    # and source views are rendered by the checked range formatters.
-    view = ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", parameter_row("p")), ["text", ""], 2))]
+    width = at("extent", parameter_row("p"))
+    as_text = ["==", at("paramUnit", "p"), ["text", "$string"]]
+    key_field = ["stream", call("put", call("layoutKey", DECIMAL_DIGITS, width, as_text, at("updateCount", "p"), 0))]
+    module_field = ["stream", call("put", call("layoutKey", DECIMAL_DIGITS, width, as_text, 0, 1))]
+    check_sites(procedures, "layoutKey", {"bodyKey": [key_field], "moduleHeader": [module_field]})
     suffix = ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]
-    check_sites(procedures, "showView", {"bodyKey": [view], "showC": [suffix], "boundary": [suffix]})
+    check_sites(procedures, "showView", {"showC": [suffix], "boundary": [suffix]})
     check_sites(procedures, "emitWaves", {"showC": [["do", call("emitWaves", "f", 1)]],
                                          "context": [["do", call("emitWaves", "f", 0)]]})
-    # Parameter type and mutability are independent of the result. Only
-    # an empty view can be omitted from a key, because ShowView(0) is "".
+    # Both encodings must follow all formal slots in declaration order.
     parameter = at("local", ["+", ["*", "f", 64], "j"])
-    width = at("extent", parameter_row("p"))
+    next_param = ["set", "j", ["+", "j", 1]]
+    params = ["<", "j", at("arity", "f")]
+    header = bodies["moduleHeader"]
+    require(header[7:9] == [["set", "j", 0], ["while", params, [
+        ["var", "p", ["+", ["*", "s", 8], "j"]], module_field, next_param]]],
+        "moduleHeader: incorrect parameter layout")
     require(key[2][1:4] == [
         ["do", call("num", at("exempt", "f"))], ["var", "j", 0],
-        ["while", ["<", "j", at("arity", "f")], [
-            ["do", call("quote", parameter)], ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
-            ["if", ["==", at("paramUnit", "p"), ["text", "$string"]], [["do", call("put", ["text", "t"])]], []],
-            ["if", at("updateCount", "p"), [["do", call("put", ["text", "!"])]], []],
-            ["if", width, [view], []], ["set", "j", ["+", "j", 1]]]]],
+        ["while", params, [["do", call("quote", parameter)],
+                           ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]], key_field, next_param]]],
         "bodyKey: incorrect parameter identity or array width")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")

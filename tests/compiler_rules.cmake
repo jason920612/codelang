@@ -2022,9 +2022,18 @@ reject("${broken}" "proof-required WidthText")
 string(REPLACE "[mode] return mode == 0 ? \"[1]\" : \",[1]\";"
                "[mode] return mode == 0 ? \"[1]\" : \"[1]\";" broken "${original}")
 reject("${broken}" "proof-required ShowView")
-string(REPLACE "[decimal] return \",[\" + decimal + \"]\";"
-               "[decimal] return \"[\" + decimal + \"]\";" broken "${original}")
-reject("${broken}" "proof-required ShowView")
+string(REPLACE [=[return asText == 1 ? "_t" : "_" + widthText]=]
+               [=[return asText == 1 ? "_0" : "_" + widthText]=] broken "${original}")
+reject("${broken}" "proof-required LayoutKey")
+string(REPLACE [=[(writes == 0 ? "" : "!");]=]
+               [=[(writes <= 1 ? "" : "!");]=] broken "${original}")
+reject("${broken}" "proof-required LayoutKey")
+string(REPLACE [=[return tags + (",[" + widthText]=]
+               [=[return tags + ("[" + widthText]=] broken "${original}")
+reject("${broken}" "proof-required LayoutKey")
+string(REPLACE "[width] if (width == 0) { [tags] return tags; }"
+               "[width] if (width == 0) { [] return \"\"; }" broken "${original}")
+reject("${broken}" "proof-required LayoutKey")
 string(REPLACE "+ decimal + showUnit(unit,mode) + \"]\";"
                "+ decimal + showUnit(unit,0) + \"]\";" broken "${original}")
 reject("${broken}" "proof-required ShowView")

@@ -134,25 +134,45 @@ proc widthText implements WidthText {
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1];
 }
 
-// Source (0) and contract JSON (1) retain units. The C body key (2)
-// needs only an array's width. Scalars have no suffix in any mode.
-intent ShowView<i64>(digits: string, width: 0..1024, unit: string, mode: 0..2) -> string {
+// Source (0) and contract JSON (1) retain units for arrays.
+intent ShowView<i64>(digits: string, width: 0..1024, unit: string, mode: 0..1) -> string {
     uses [WidthText,ShowUnit];
     requires digits == "0123456789" && #unit <= 1025;
     ensures result == (width == 0 ? "" :
         (mode == 0 ? "[" : ",[") + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
-        (mode == 2 || #unit == 0 ? "" : mode == 1 ? ",\"" + unit + "\"" : " @" + unit) + "]") &&
+        (#unit == 0 ? "" : mode == 1 ? ",\"" + unit + "\"" : " @" + unit) + "]") &&
         #result <= 1035;
 }
 proc showView implements ShowView {
     [width] if (width == 0) { [] return ""; }
-    [width,mode,unit] if (width == 1 && (mode == 2 || #unit == 0)) {
+    [width,unit] if (width == 1 && #unit == 0) {
         [mode] return mode == 0 ? "[1]" : ",[1]";
     }
     [digits,width,widthText] var decimal: string = widthText(digits,width);
-    [mode] if (mode == 2) { [decimal] return ",[" + decimal + "]"; }
     [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
+}
+
+// The C cache and the exported layout both ignore proof-only units.
+// A module lists writable positions separately, ahead of the parameters.
+intent LayoutKey<i64>(digits: string, width: 0..1024, asText: 0..1, writes: 0..16, exported: 0..1) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == (exported == 1 ? "_" + (asText == 1 ? "t" :
+        (width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) :
+        (asText == 1 ? "t" : "") + (writes > 0 ? "!" : "") + (width == 0 ? "" :
+        ",[" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "]")) &&
+        #result <= 9;
+}
+proc layoutKey implements LayoutKey {
+    [exported] if (exported == 1) {
+        [asText,digits,width,widthText] return asText == 1 ? "_t" : "_" + widthText(digits,width);
+    }
+    [asText,writes] var tags: string = (asText == 1 ? "t" : "") + (writes == 0 ? "" : "!");
+    [width] if (width == 0) { [tags] return tags; }
+    [tags,digits,width,widthText] return tags + (",[" + widthText(digits,width) + "]");
 }
 
 // Read suffixes from right to left. A run separator (-1) consumes

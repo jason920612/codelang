@@ -18,7 +18,7 @@ unverified proc moduleSignature(f) uses [pureCount,parameterRow,paramUnit,extent
     }
     [put] return put(")");
 }
-unverified proc moduleHeader(f) uses [parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+unverified proc moduleHeader(f) uses [layoutKey,parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
     // Check same-unit includes and separate linking against the same layout.
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
@@ -37,9 +37,9 @@ unverified proc moduleHeader(f) uses [parameterRow,paramUnit,outUnit,strings,wri
     [num,arity,f] num(arity[f]);
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [put] put("_");
-        [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [put] put("t"); }
-        else { [parameterRow,num,extent,s,j] num(extent[parameterRow(s*8+j)]); }
+        [s,j] var p = s*8+j;
+        [put,layoutKey,extent,parameterRow,p,paramUnit] stream put(
+            layoutKey("0123456789",extent[parameterRow(p)],paramUnit[p]=="$string",0,1));
         [j] j = j+1;
     }
     [put] put("_"); [put,fnName,f] put(fnName[f]);
