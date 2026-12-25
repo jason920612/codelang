@@ -6411,6 +6411,12 @@ def check_lifetimes():
     release = "[inventory] release inventory;"
     for a, b, err in [
         (seal, "[] seal inventory;", "missing-dependency"),
+        # Name and kind errors precede edge checks. Once the destination
+        # is an array, the required edge precedes a late access error.
+        (seal, "[] seal missing;", "unknown-value missing"),
+        (release, "[] release amount;", "resource amount"),
+        (seal, seal + " [] seal inventory;", "missing-dependency inventory"),
+        (release, release + " [] release inventory;", "missing-dependency inventory"),
         (seal, seal + seal, "read-only"),
         (seal, seal + " [inventory] inventory[0] = 1;", "read-only"),
         (seal, release, "released"),
@@ -6465,6 +6471,14 @@ proc clear implements Clear {
     assert invoke(clc, "run", src, "clear", "1", "--strict").strip() == b"0"
     ctx = json.loads(invoke(clc, "context", src, "clear"))
     assert ctx["directEffects"]["localCells"] == 1024
+    # A scalar can reuse the slot of a released array. It must remain
+    # assignable, but it cannot inherit the array's resource identity.
+    scalar = reuse.replace("first[1023] = 7;", "release first;").replace(
+        "second[1024] = 0;", "second = 1; [] second = 0;").replace("second[1023]", "second")
+    src.write_text(scalar, encoding="utf-8")
+    assert invoke(clc, "run", src, "clear", "1", "--strict").strip() == b"0"
+    src.write_text(scalar.replace("[] second = 0;", "[second] seal second;"), encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="resource second")
     src.write_text(reuse.replace("[x] if", "[] var outer[1] = 0; [x] if"), encoding="utf-8")
     invoke(clc, "check", src, "--strict", error="array-size")
 

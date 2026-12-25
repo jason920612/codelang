@@ -1930,7 +1930,21 @@ def check_symbol_writes(procedures, specs, buffers):
     pair = {"disjointCount", "disjointLeft", "disjointRight"}
     exclusions_by_site = {("checkPath", "resetPath"): {"disjointCount"},
                           ("compareReads", "recordDistinct"): pair, ("compareValues", "recordDistinct"): pair,
-                          **{(p, None): {"orderedUse"} for p in ("bind", "bindName", "bindFlow")}}
+                          ("bindFlow", "beginBinding"): {"orderedUse"},
+                          **{(p, None): {"orderedUse"} for p in ("bind", "bindName")}}
+    # Only publication may replace a local descriptor. Count all writers,
+    # including both save/restore calls and both raw write-root updates.
+    flow_tables = {"scopeAt": 16384, "flowScope": 1, "accessState": 64, "declSlot": 64,
+                   "writeRoot": 1, "memOffset": 16384, "cellsUsed": 1025}
+    require(all(buffers.get(k) == v for k, v in flow_tables.items()), "wrong local binding table sizes")
+    publication = ("bindFlow", "publishLocal", {"accessState", "cellsUsed", "declSlot", "memOffset"})
+    flow_writers = [publication, ("resolve", None, {"declSlot"}),
+                    ("bindFlow", "beginBinding", {"orderedUse", "flowScope", "scopeAt"}),
+                    ("bindFlow", "transition", {"slot", "target", "accessState"}),
+                    ("bindFlow", "writeGate", {"writeRoot"}), ("bindFlow", None, {"writeRoot"}),
+                    ("bindBranches", "mergeAccess", {"accessState"}),
+                    *[("bindBranches", "saveAccess", {"accessState", "entryState"})] * 2,
+                    *[("checkBlock", None, {"writeRoot"})] * 2]
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 16384 and buffers.get("stepId") == 1025,
@@ -1978,10 +1992,14 @@ def check_symbol_writes(procedures, specs, buffers):
         ("sortFn", "advanceVisit", {"state"}),
         ("sortFn", "finishVisit", schedule - {"cellsUsed"}),
         ("sortFn", None, {"peakCells"}),
-        ("bindFlow", None, {"cellsUsed"})]
+        publication]
     # Count sites, since an additional write need not change a set of effects.
     sites = {}
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
+        if writes & flow_tables.keys():
+            site = caller, callee, writes
+            require(site in flow_writers, f"{caller}: unexpected local binding write")
+            flow_writers.remove(site)
         if writes & schedule:
             site = caller, callee, writes
             require(site in schedule_writers, f"{caller}: unexpected schedule or frame peak write")
@@ -2074,6 +2092,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     f"{caller}: unexpected symbol table writer")
             sites[caller] = stmt
     require(not exclusions_by_site, "missing exclusion target")
+    require(not flow_writers, "missing local binding write")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not domain_writers, "missing proof domain write")
     require(not binding_writers, "missing binding declaration or slot")
@@ -2320,7 +2339,15 @@ def check(source, graph, effects):
                             ("symbolWidth", "inputs"), ("symbolWidth", "ensures"),
                             ("literalWidth", "inputs"), ("literalWidth", "ensures"),
                             ("accessRow", "ensures"), ("saveAccess", "updates"), ("mergeAccess", "updates"),
-                            ("mergeAccess", "ensures"), ("changeAccess", "updates"), ("changeAccess", "ensures"),
+                            ("mergeAccess", "ensures"), ("changeAccess", "inputs"), ("changeAccess", "updates"),
+                            ("changeAccess", "ensures"), ("transition", "uses"), ("transition", "inputs"),
+                            ("transition", "output"), ("transition", "updates"), ("transition", "ensures"),
+                            ("bindingFault", "inputs"), ("bindingFault", "ensures"),
+                            ("beginBinding", "inputs"), ("beginBinding", "updates"), ("beginBinding", "ensures"),
+                            ("writeGate", "inputs"), ("writeGate", "updates"), ("writeGate", "ensures"),
+                            ("publishLocal", "uses"), ("publishLocal", "inputs"), ("publishLocal", "updates"),
+                            ("publishLocal", "ensures"), ("requireWrite", "inputs"), ("requireWrite", "requires"),
+                            ("requireWrite", "updates"), ("requireWrite", "ensures"),
                             ("setExtent", "inputs"), ("setExtent", "updates"), ("setExtent", "ensures"),
                             ("prepareLocal", "inputs"), ("prepareLocal", "updates"), ("prepareLocal", "ensures"),
                             ("operatorClass", "uses"), ("operatorClass", "ensures"), ("prec", "ensures"),
@@ -2876,10 +2903,23 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, before, after)
             rejects(lambda: check_contract_import(changed), name + ": wrong expression identity")
+        # A late transfer error must not allocate its diagnostic string
+        # before the mandatory dependency check, even near capacity.
+        flow = next(p for p in graph["procedures"] if p["proc"] == "bindFlow")
+        named = next(s[3] for s in graph_statements(flow["body"])
+                     if s[1:3] == ["if", ["==", ["at", "op", "l"], ["text", "id"]]])
+        changed = mutate_body("bindFlow", named, [*named[:-2], named[-1], named[-2]])
+        rejects(lambda: check_edge_index(changed), "bindFlow: diagnostic before dependency")
+        # Restoring access directly preserves the set of written buffers.
+        bypass = [["accessState"], "set", ["at", "accessState", 0], 1]
+        changed = mutate_body("bindFlow", named, [*named, bypass])
+        rejects(lambda: check_symbol_writes(changed, specs, buffers), "bindFlow: untracked access reset")
         for name, before, after in [
             ("resolve", ["at", "statementAfter", ["at", "after", "point"]], ["at", "statementAfter", "point"]),
             ("bindFlow", ["slice", "statementAfter", "i", 1], ["slice", "statementAfter", 1, 1]),
-            ("transition", ["slice", "accessState", "j", 1], ["slice", "accessState", 0, 1]),
+            ("bindFlow", ["slice", "orderedUse", "f", 1], ["slice", "orderedUse", 0, 1]),
+            ("bindFlow", ["slice", "scopeAt", "i", 1], ["slice", "scopeAt", 0, 1]),
+            ("bindFlow", ["slice", "slot", "l", 1], ["slice", "slot", 0, 1]),
             ("bindBranches", ["at", "entryState", ["call", "accessRow", "depth", "j"]], ["at", "entryState", "j"]),
             ("bindBranches", ["call", "saveAccess", ["slice", "entryState", ["call", "accessRow", "depth", "j"], 1],
                               ["slice", "accessState", "j", 1], 1], 0),
@@ -3028,8 +3068,8 @@ def check(source, graph, effects):
             ("has", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
             ("context", ["call", "has", ["at", "uses", "i"], "name", 1, -1, 1],
                         ["call", "has", ["at", "uses", "i"], "name", 1, 1, 1]),
-            ("transition", ["call", "has", ["at", "deps", "i"], "name", "at", 1, 0],
-                           ["call", "has", ["at", "deps", "i"], "name", "at", -1, 0]),
+            ("bindFlow", ["call", "has", ["at", "deps", "i"], "subject", "at", 1, 0],
+                         ["call", "has", ["at", "deps", "i"], "subject", "at", -1, 0]),
             ("resolve", ["call", "has", ["at", "uses", "s"], 0, ["at", "intentLine", "s"], 0, 1],
              ["call", "has", ["at", "uses", "f"], 0, ["at", "intentLine", "s"], 0, 1]),
             ("checkProcs", ["call", "has", ["at", "uses", "f"], 0, ["at", "fnLine", "f"], 0, 1],
@@ -3061,7 +3101,8 @@ def check(source, graph, effects):
             ("sortFn", ["slice", "schedule", ["at", "scheduled", 0], 1], ["slice", "schedule", "f", 1]),
             ("sortFn", ["at", "cellsUsed", "f"], ["at", "cellsUsed", 0]),
             ("effectRecord", ["at", "peakCells", "f"], ["at", "cellsUsed", "f"]),
-            ("bindFlow", ["call", "max", ["at", "cellsUsed", "f"], "used"], "used"),
+            ("bindFlow", ["slice", "cellsUsed", "f", 1], ["slice", "cellsUsed", 0, 1]),
+            ("bindFlow", ["slice", "memOffset", "i", 1], ["slice", "memOffset", "f", 1]),
             ("visit", ["at", "seen", "d"], ["at", "seen", "i"]),
             ("visit", ["call", "visit", "f", "parent", "placed"], ["call", "visit", "f", "parent", 0]),
             ("visit", ["at", "wave", "parent"], ["at", "wave", "i"]),
@@ -3107,14 +3148,21 @@ def check(source, graph, effects):
             ("bindFlow", ["slice", "varSlot", "i", 1], ["slice", "varSlot", 0, 1]),
             ("bindFlow", ["slice", "varHi", "i", 1], ["slice", "varLo", "i", 1]),
             ("bindFlow", ["!=", "invalid", ["text", ""]], 0),
-            ("bindFlow", ["call", "transition", "f", "i", "n", "l", "at", "k"],
-                         ["call", "transition", "f", "i", "n", "value", "at", "k"]),
-            ("bindFlow", ["!", "width"], 1),
-            ("bindFlow", ["!=", "width", 0], 0),
-            ("transition", ["at", "declSlot", "j"], ["at", "declSlot", 0]),
-            ("transition", ["==", "k", ["text", "seal"]], 1),
+            ("bindFlow", ["?:", "transfer", "value", ["at", "lhs", "i"]], "value"),
+            ("bindFlow", ["slice", "target", "l", 1], ["slice", "target", "value", 1]),
+            ("bindFlow", ["&&", "transfer", ["at", "target", "l"]], "transfer"),
+            ("bindFlow", ["call", "bindingFault", "fault"], ["call", "bindingFault", 1]),
+            ("bindFlow", ["?:", "n", ["text", "zero-initializer"], ["text", "duplicate"]],
+                         ["?:", "n", ["text", "duplicate"], ["text", "zero-initializer"]]),
+            ("bindFlow", ["==", "k", ["text", "seal"]], 1),
+            ("bindFlow", ["call", "writeGate", "writeRoot", "i", "k", "width", ["==", ["at", "op", "l"], ["text", "id"]]],
+                         ["call", "writeGate", "writeRoot", "i", "k", "width", 1]),
+            ("bindFlow", ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
+                          ["slice", "cellsUsed", "f", 1], "n", "width", "i", "used"],
+                         ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
+                          ["slice", "cellsUsed", "f", 1], "n", 0, "i", "used"]),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),
-            ("transition", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
+            ("bindFlow", ["at", "nameSlots", ["/", "subject", 2]], ["at", "nameSlots", 1]),
             ("checkProcExpr", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "nameSlots", ["/", "key", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "arity", "f"], "n"),
@@ -3170,6 +3218,8 @@ def check(source, graph, effects):
             ("havocBlock", ["-", "p", ["*", "s", 8]], ["at", "slot", "idx"]),
             ("bindWriteCall", ["at", "writeSite", "e"], ["at", "writeSite", "i"]),
             ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
+            ("bindFlow", ["?:", ["at", "extent", "d"], "d", 0], "d"),
+            ("bindFlow", ["?:", ["at", "extent", "d"], ["at", "loc", "l"], "at"], "at"),
             ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
             ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
                              ["call", "loopPlan", "prior", "prior", "left"]),
@@ -4115,11 +4165,13 @@ def module_ast(path, name, spec):
     header = subprocess.check_output([sys.argv[1], "emit-header", path, name, "--strict"], text=True)
     require(module.startswith(header), f"{name}: public header differs from module")
     positions = output_positions(spec)
-    widths = [translation.view_extent(p) or 0 for p in spec["inputs"]]
+    widths = ["t" if p[1] == ["string"] else translation.view_extent(p) or 0 for p in spec["inputs"]]
     prefix = ["v3", len(positions)] if len(positions) > 1 else ["v2" if positions else "v1"]
     # String results have their own link tag before the argument count.
     result_tag = ["t"] if spec["output"] == ["string"] else []
     layout = "_".join(map(str, [*prefix, *positions, *result_tag, len(widths), *widths, name]))
+    if "t" in widths or result_tag:
+        require(header.startswith(TEXT_HEADER), f"{name}: missing public text representation")
     if header.startswith(TEXT_HEADER):
         # Integer entries in the compiler project also receive the shared
         # definitions. Validate them before inspecting just the entry ABI.
@@ -4155,6 +4207,11 @@ def compare_api(unit, spec):
     slots = {}
     for i, param in enumerate(spec["inputs"]):
         slots[param[0]] = f"v{i}"
+        if param[1] == ["string"]:
+            parameters.append(f"struct cl_string input{i}")
+            checks.append(f"const char *v{i}=input{i}.data;")
+            checks.append(f"if(cl_text_length(v{i})<0) return r;")
+            continue
         width = translation.view_extent(param)
         lo, hi = map(literal, param[1][:2])
         if width:
@@ -4187,7 +4244,8 @@ def compare_api(unit, spec):
         index = len(checks) + 2
         body = actual[-1].body.block_items or []
         require(len(body) > index and isinstance(body[index], c.If), f"{name}: missing precondition")
-        translation.match(body[index].cond, ("!", translation.pure(spec["requires"], slots, translation.width(spec))))
+        strings = {p[0] for p in spec["inputs"] if p[1] == ["string"]}
+        translation.match(body[index].cond, ("!", translation.pure(spec["requires"], slots, translation.width(spec), strings)))
         expected[-1].body.block_items[index].cond = body[index].cond
     require(list(map(structure, actual)) == list(map(structure, expected)), f"{name}: wrong public ABI or result")
 
@@ -4195,7 +4253,25 @@ def compare_api(unit, spec):
 def compare_output(path, spec):
     name = spec["fn"]
     text = subprocess.check_output([sys.argv[1], "emit-c", path, name, "--strict"], text=True)
-    main = c_parser.CParser().parse(text[text.index("int main("):]).ext[0].body.block_items
+    main_text = text[text.index("int main("):]
+    # Verify both text argument branches before parsing the portable one.
+    # A preceding array consumes its full width on the command line.
+    offset = 1
+    for i, param in enumerate(spec["inputs"]):
+        if param[1] == ["string"]:
+            portable = f"    const char *v{i}=argv[{offset}];"
+            check = f"    if (!v{i} || strlen(v{i})>4096) return 2;"
+            branches = f"""#ifdef _WIN32
+    char utf8{i}[4097];
+    const char *v{i}=cl_text_arg(argc,{offset},utf8{i});
+#else
+{portable}
+#endif
+{check}"""
+            require(main_text.count(branches) == 1, f"{name}: wrong text argument {i}")
+            main_text = main_text.replace(branches, portable + "\n" + check)
+        offset += translation.view_extent(param) or 1
+    main = c_parser.CParser().parse(main_text).ext[0].body.block_items
     args = ",".join(f"v{i}" for i in range(len(spec["inputs"])))
     copies = "".join(
         f'for(int j=0;j<{spec["inputs"][i][2][0]};++j) if(printf(" %lld",v{i}[j])<0) return 2;'
@@ -4349,8 +4425,9 @@ require(move["requires"] == ["||", ["<=", ["+", "to", 2], "from"], ["<=", ["+", 
 require(move["body"][-1][-1] == ["call", "copyPair", ["slice", "data", "to", 2], ["slice", "data", "from", 2]],
         "movePair: wrong window projection")
 
-# The seed exercises these through a raw boundary. Check their by-value
-# public interface independently whenever the core adds another writer.
+# Check the by-value API for every multi-output writer and for writers
+# with both text and mutable array inputs, including a single output.
 for contract in graph["functions"]:
-    if len(translation.update_parameters(contract)) > 1:
+    writes = translation.update_parameters(contract)
+    if len(writes) > 1 or (writes and any(p[1] == ["string"] for p in contract["inputs"])):
         check_module(ROOT / "compiler/core.cl", contract["fn"])

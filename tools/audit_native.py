@@ -246,7 +246,7 @@ TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit", "resolve", "link",
                    "bind", "bindName", "checkProcs", "checkBlock", "bindFlow",
-                   "transition", "checkProcExpr", "readProcs", "graphProcs",
+                   "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showC", "bindBranches",
                    "stepFlow", "nextRoot", "showBlock", "emitFlow")
@@ -383,10 +383,10 @@ def check_definition_storage(buffers):
         frames * 64: "env edge edgeMode edgeIndex seen",
         frames * 1024: "flowMemory",
         1024: "entryMemory readOwner readHead readIndex readValue",
-        1: "scheduled stTop traceSite",
+        1: "scheduled stTop traceSite flowScope writeRoot",
         3: "readCount",
         96: "termOp termA termB termValue termBase termOffset termTrial termChain",
-        64: "traceSlots readHint",
+        64: "traceSlots readHint declSlot",
         64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
@@ -3049,7 +3049,7 @@ def check_unit_storage(procedures, buffers):
     reject = do("issue", "at", text("index-unit"), "name")
     require(guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], reject)
             in next((op[2] for op in bodies["bindName"] if op[:2] == ["if", "expected"]), []), "incorrect index unit")
-    require(bodies["bindFlow"][1][2][6:9] == extent_binding(), "bindFlow: incorrect length or unit")
+    require(bodies["bindFlow"][1][2][5:8] == extent_binding(), "bindFlow: incorrect length or unit")
     require(buffers.get("entryState") == 48 * 64 and buffers.get("accessState") == 64,
             "incorrect access state dimensions")
 
@@ -3274,6 +3274,7 @@ def extent_binding():
 
 
 BINDING_FUNCTIONS = ("setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
+                     "transition", "bindingFault", "beginBinding", "writeGate", "publishLocal", "requireWrite",
                      "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
                      "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
@@ -3331,9 +3332,63 @@ def check_binding_rules(functions):
          both(["==", "result", offset], ["==", ["/", "result", 64], "depth"],
               ["==", ["%", "result", 64], "position"]), full_post=True)
     released, release = ["==", at("prior"), 3], ["==", "sealing", 0]
-    rule("changeAccess", [["prior", [1, 3, "Access"], [1]], ["sealing", bit]], state,
-         cases([(released, 0), (release, 3), (["==", at("prior"), 1], 2)], 0),
-         writes=["prior", 0, ["?:", either(released, release), 3, 2]])
+    scalar = ["==", at("prior"), 0]
+    rule("changeAccess", [["prior", state, [1]], ["sealing", bit]], state,
+         cases([(either(scalar, released), 0), (release, 3), (["==", at("prior"), 1], 2)], 0),
+         writes=["prior", 0, cases([(scalar, 0), (either(released, release), 3)], 2)])
+
+    # A parameter cannot inherit a prior local's access. Only an eligible
+    # transfer retains a destination for the dependency check on failure.
+    descriptors, pos = [0, DECLARATION_ROWS - 1], [-1, 63]
+    access, missing = at("access", "j"), ["<", "j", 0]
+    parameter = (["==", descriptor, 0], [">=", descriptor, STATEMENT_ROWS])
+    plain, array = ["==", access, 0], ["!=", access, 0]
+    setting, closed = ["==", "transfer", 0], ["==", access, 3]
+    invalid = either(missing, *parameter, ["?:", ["==", "transfer", 1], plain, array])
+    unchanged = either(*parameter, setting, plain)
+    rule("transition", [["position", pos, [1]], ["dest", descriptors, [1]], ["access", state, [64]],
+                        ["descriptors", descriptors, [64]], ["j", pos], ["transfer", bit], ["sealing", bit]],
+         [0, 5], cases([(missing, 1), (setting, ["?:", either(*parameter, array), 2, 0]),
+                        (either(*parameter, plain), 3), (closed, 4),
+                        (both(["==", "sealing", 1], ["==", access, 2]), 5)], 0),
+         writes=[["position", 0, "j"], ["dest", 0, ["?:", invalid, 0, descriptor]],
+                 ["access", ["?:", missing, 0, "j"],
+                  cases([(missing, at("access")), (unchanged, access), (either(closed, release), 3)], 2)]],
+         uses=["ChangeAccess"])
+    faults = ("unknown-value", "immutable", "resource", "released")
+    rule("bindingFault", [["code", [1, 5]]], ["string"],
+         cases([(["==", "code", i], ["text", msg]) for i, msg in enumerate(faults, 1)], ["text", "read-only"]))
+    borrowed, tally = [">=", "descriptor", STATEMENT_ROWS], at("tally")
+    rule("requireWrite", [["tally", [0, 65535], [1]], ["descriptor", descriptors],
+                          ["declared", [0, 16]], ["stateCode", [0, 3]]], bit,
+         cases([(["==", "descriptor", 0], 0),
+                (["<", "descriptor", STATEMENT_ROWS], ["?:", ["==", "stateCode", 1], 1, 0]),
+                (["==", "declared", 0], 0)], 1), pre=["<", tally, 65535],
+         writes=["tally", 0, ["?:", both(borrowed, ["!=", "declared", 0]), ["+", tally, 1], tally]])
+
+    def named(spelling):
+        return ["==", "k", ["text", spelling]]
+
+    scope, site = [0, 64], [1, LAST_STATEMENT]
+    rule("beginBinding", [["ordered", bit, [1]], ["scope", scope, [1]], ["n", scope],
+                          ["k", ["string"]], ["saved", scope, [1]]], bit,
+         ["?:", either(named("seal"), named("release")), 1, 0],
+         writes=[["ordered", 0, ["?:", either(named("set"), named("while")), 1, at("ordered")]],
+                 ["scope", 0, "n"], ["saved", 0, ["?:", named("while"), "n", at("saved")]]])
+    zero = ["==", "width", 0]
+    writable = either(named("return"), both(named("var"), zero), both(named("set"), ["==", "direct", 1]))
+    rule("writeGate", [["root", [0, LAST_STATEMENT], [1]], ["site", site], ["k", ["string"]],
+                       ["width", [0, 1024]], ["direct", bit]], bit, ["?:", either(named("if"), named("while")), 1, 0],
+         writes=["root", 0, ["?:", writable, "site", 0]])
+    cells, index = [0, 1024, "Cells"], ["-", "sizeInSlots", 1]
+    end, peak = ["+", "used", "width"], at("cellPeak")
+    grows = both([">", "width", 0], ["<=", end, 1024], [">", end, peak])
+    rule("publishLocal", [["declared", descriptors, [64]], ["access", state, [64]], ["offsetCell", cells, [1]],
+                          ["cellPeak", cells, [1]], ["sizeInSlots", [1, 64]], ["width", cells],
+                          ["i", site], ["used", cells]], [-1, 1024, "Cells"], ["?:", [">", end, 1024], -1, end],
+         writes=[["declared", index, "i"], ["access", index, ["?:", zero, 0, 1]],
+                 ["offsetCell", 0, ["?:", zero, at("offsetCell"), "used"]],
+                 ["cellPeak", 0, ["?:", grows, end, peak]]], width="i64", uses=["ReserveCells"])
     rule("saveAccess", [["saved", state, [1]], ["active", state, [1]], ["restore", bit]], [0, 0], 0,
          writes=[["saved", 0, at("active")], ["active", 0, ["?:", ["==", "restore", 1], at("saved"), at("active")]]])
     exits = ["==", "exitsB", 1]
@@ -3357,9 +3412,6 @@ def check_binding_rules(functions):
     rule("operatorClass", chars, [0, 7], cases([(pair("?", ":"), 1),
          (either(pair("&", "&"), pair("|", "|")), 2), (either(less, equal), 3),
          (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6), (pair("#"), 7)], 0), uses=["Precedence"])
-
-    def named(spelling):
-        return ["==", "k", ["text", spelling]]
 
     # Group the exact graph spellings according to the byte table above.
     spellings = (("?:",), ("&&", "||"), ("<", ">", "<=", ">=", "!=", "=="),
@@ -4688,6 +4740,9 @@ def check_write_history(procedures):
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
+        ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
+        ("beginBinding", {"bindFlow"}), ("writeGate", {"bindFlow"}),
+        ("publishLocal", {"bindFlow"}), ("changeAccess", set()),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
         ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", {"storedCell"}),
@@ -4836,21 +4891,8 @@ def check_loop_writes(bodies):
     def leave(condition, value):
         return when(condition, ["return", value])
 
-    def permission(expr):
-        borrowed = [">=", "d", STATEMENT_ROWS]
-        count = ["?:", borrowed, at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
-        status = ["?:", borrowed, 0, at("accessState", at("slot", expr))]
-        return [["var", "d", at("target", expr)],
-                ["var", "allowed", call("requireWrite", "loanCount", "d", count, status)],
-                when(["!", "allowed"], ["do", call("issue", at("loc", expr), ["text", "read-only"], at("val", expr))])]
-
     bind = bodies["bindFlow"][1][2]
-    scalar = ["==", at("op", "l"), ["text", "id"]]
-    writes = [["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], permission("l")[0],
-              when(["!", at("extent", "d")], ["do", call("issue", "at", ["text", "immutable"], at("val", "l"))]),
-              *permission("l")[1:]]
-    require(bind[9:14] == target_binding() + [when("l",
-        ["if", scalar, [["do", call("transition", "f", "i", "n", "l", "at", "k")]], writes])],
+    require(bind[4] == begin_binding() and bind[8:11] == target_binding(),
         "bindFlow: wrong direct write permission")
     # The caller publishes its site after checking all write permissions.
     # Both proof consumers read the same bound argument via child and target.
@@ -4866,7 +4908,7 @@ def check_loop_writes(bodies):
     require(forward[:2] == ["while", ["<", "j", at("inputs", "s")]] and
             forward[2][0] == ["var", "p", ["+", ["*", "s", 8], "j"]] and
             forward[2][1][:2] == ["if", at("updateCount", "p")] and
-            forward[2][1][2][:4] == [["var", "argNode", at("child", arg)], *permission("argNode")] and
+            forward[2][1][2][:4] == [["var", "argNode", at("child", arg)], *write_permission("argNode")] and
             forward[2][2:] == [["set", "j", ["+", "j", 1]]],
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
@@ -5516,7 +5558,7 @@ def check_exclusions(bodies):
                 *[["!=", "k", ["text", op]] for op in eligible]), mark)
             and operations(bodies["bindName"])[-2][3][1] == guard(
                 conjunction(kind("at"), ["||", ["!=", subscript, ["text", "num"]], at("lengthName", "d")]), mark)
-            and operations(bodies["bindFlow"])[1][2][3] == guard(["||", kind("set"), kind("while")], mark),
+            and operations(bodies["bindFlow"])[1][2][4] == begin_binding(),
             "incorrect sign eligibility")
 
     pairs = ["disjointCount", "disjointLeft", "disjointRight"]
@@ -5586,7 +5628,7 @@ def check_exclusions(bodies):
     for name, body in bodies.items():
         writes = [s[2] for s in graph_statements(body) if s[1] == "set" and isinstance(s[2], list)
                   and s[2][1] in (*pairs, "orderedUse")]
-        require(writes == ([mark[1]] if name in ("bind", "bindFlow", "bindName") else []),
+        require(writes == ([mark[1]] if name in ("bind", "bindName") else []),
                 name + ": unexpected exclusion write")
         calls = [s for s in graph_statements(body) if "recordDistinct" in s[0]]
         require(len(calls) == int(name in ("compareValues", "compareReads")),
@@ -8377,7 +8419,7 @@ def check_edge_index(procedures):
                for p in procedures if "has" in p["uses"]}
     require(callers.pop("context", []) == [["var", "direct", direct]] and
             callers.keys() == {"bindBuffers", "checkProcExpr", "checkBlock", "checkProcs", "visit",
-                               "resolve", "bindFlow", "transition", "bindName"},
+                               "resolve", "bindFlow", "bindName"},
             "has: incorrect dependency clients")
     marker = call("referenceMark", "ctx", ["!=", "g", 0], at("slot", "e"))
     for caller, sites in callers.items():
@@ -8410,12 +8452,40 @@ def check_edge_index(procedures):
     check_flow_links(bodies)
 
 
+def begin_binding():
+    return ["var", "transfer", call("beginBinding", cell("orderedUse", "f"), "flowScope", "n", "k", cell("scopeAt", "i"))]
+
+
+def write_permission(expr, *, indexed=False):
+    borrowed = [">=", "d", STATEMENT_ROWS]
+    count = ["?:", borrowed, at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
+    status = ["?:", borrowed, 0, at("accessState", at("slot", expr))]
+    descriptor, line, code = "d", at("loc", expr), ["text", "read-only"]
+    if indexed:
+        width = at("extent", "d")
+        descriptor = ["?:", width, "d", 0]
+        line, code = ["?:", width, line, "at"], ["?:", width, code, ["text", "immutable"]]
+    return [["var", "d", at("target", expr)],
+            ["var", "allowed", call("requireWrite", "loanCount", descriptor, count, status)],
+            ["if", ["!", "allowed"], [["do", call("issue", line, code, at("val", expr))]], []]]
+
+
 def target_binding():
+    # Invalid resource names fail before has. Valid local arrays always
+    # require the edge, including a repeated seal or a released binding.
+    slot = call("localIndex", ["slice", "local", ["*", "f", 64], 64],
+                "n", "subject", at("nameSlots", ["/", "subject", 2]))
+    transition = call("transition", cell("slot", "l"), cell("target", "l"), "accessState", "declSlot",
+                      slot, "transfer", ["==", "k", ["text", "seal"]])
+    named = [["var", "subject", at("val", "l")], ["var", "fault", transition],
+             ["if", ["&&", "transfer", at("target", "l")],
+              [["do", call("has", at("deps", "i"), "subject", "at", 1, 0)]], []],
+             ["if", "fault", [["do", call("issue", "at", call("bindingFault", "fault"), "subject")]], []]]
     resource = ["do", call("issue", "at", ["text", "resource"], ["text", "array name required"])]
-    return [["var", "value", at("rhs", "i")], ["var", "l", at("lhs", "i")],
-            ["var", "transfer", ["||", ["==", "k", ["text", "seal"]], ["==", "k", ["text", "release"]]]],
-            ["if", "transfer", [["set", "l", "value"],
-             ["if", ["!=", at("op", "l"), ["text", "id"]], [resource], []]], []]]
+    indexed = [["if", "transfer", [resource], []],
+               ["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], *write_permission("l", indexed=True)]
+    return [["var", "value", at("rhs", "i")], ["var", "l", ["?:", "transfer", "value", at("lhs", "i")]],
+            ["if", "l", [["if", ["==", at("op", "l"), ["text", "id"]], named, indexed]], []]]
 
 
 def check_flow_links(bodies):
@@ -8439,11 +8509,16 @@ def check_flow_links(bodies):
     after, yes, no = at("after", "i"), at("yes", "i"), at("no", "i")
     bind = bodies["bindFlow"][1][2]
     kind = ["var", "k", at("action", "i")]
-    require(bind[2] == kind and bind[-4:] == [
+    require(bodies["bindFlow"] == [["var", "exits", 0], ["while", "i", bind], ["return", "exits"]]
+            and len(bind) == 19 and bind[:5] == [
+        ["var", "at", at("stLine", "i")],
+        ["if", "exits", [["do", call("issue", "at", ["text", "dead-node"], at("fnName", "f"))]], []],
+        kind,
+        ["if", tag("do"), [["do", call("issue", "at", ["text", "unused-result"], ["text", "call"])]], []],
+        begin_binding()] and bind[-3:] == [
         ["var", "resume", call("planFlow", cell("statementAfter", "i"), "i", live(after), "tail", tag("while"))],
-        ["if", "branch", [
-            ["set", "exits", call("bindBranches", "f", "i", "n", "depth", "used", "resume")]], []],
-        ["if", tag("return"), [["set", "exits", 1]], []], ["set", "i", after]],
+        ["set", "exits", ["?:", "branch", call("bindBranches", "f", "i", "n", "depth", "used", "resume"), tag("return")]],
+        ["set", "i", after]],
         "bindFlow: wrong flow continuation")
     # The checked exchange reuses the entry row only after the left arm.
     # A deeper recursive call must never overwrite that row.
@@ -8467,30 +8542,25 @@ def check_flow_links(bodies):
         reset, walk(["var", "out", call("mergeAccess", at("entryState", pos), active, "left", "right")],
                     ["if", ["<", "out", 0], [failure], []]),
         ["return", ["&&", "left", "right"]]], "bindBranches: incorrect state transfer")
-    message = ["?:", ["==", at("accessState", "j"), 3], ["text", "released"], ["text", "read-only"]]
-    immutable = call("issue", "at", ["text", "immutable"], "name")
-    resource = ["do", call("issue", "at", ["text", "resource"], "name")]
-    require(bind[9:13] == target_binding()
-            and bind[13][:2] == ["if", "l"] and bind[13][2][0][:3] == [
-                "if", ["==", at("op", "l"), ["text", "id"]],
-                [["do", call("transition", "f", "i", "n", "l", "at", "k")]]],
-            "bindFlow: incorrect target selection")
-    require(bodies["transition"][3:] == [
-        ["set", at("slot", "e"), "j"], ["var", "d", at("declSlot", "j")], ["set", at("target", "e"), "d"],
-        ["if", tag("set"), [["return", ["?:", ["||", ["!", "d"], at("extent", "d")], immutable, 0]]], []],
-        ["if", ["||", [">=", "d", STATEMENT_ROWS], ["!", at("extent", "d")]], [resource], []],
-        ["do", call("has", at("deps", "i"), "name", "at", 1, 0)],
-        ["var", "next", call("changeAccess", active, tag("seal"))],
-        ["return", ["?:", "next", 0, call("issue", "at", message, "name")]]], "transition: incorrect state change")
-    writable = ["||", ["||", tag("return"), ["&&", tag("var"), ["!", "width"]]],
-                ["&&", "l", ["==", at("op", "l"), ["text", "id"]]]]
+    require(bind[8:11] == target_binding(), "bindFlow: incorrect target selection")
+    direct = ["==", at("op", "l"), ["text", "id"]]
     predicate = ["||", "branch", tag("assert")]
     check_value = ["!=", call("bind", "value", "f", ["-", -1, at("deps", "i")]), predicate]
-    require(bind[14:16] == [["var", "branch", ["||", tag("if"), tag("while")]],
+    require(bind[11:14] == [["var", "branch", call("writeGate", "writeRoot", "i", "k", "width", direct)],
         ["if", ["!", "transfer"], [
-            ["if", writable, [["set", at("writeRoot"), "i"]], []],
             ["if", check_value, [["do", call("issue", "at", ["text", "type"], "k")]], []],
-            ["set", at("writeRoot"), 0]], []]], "bindFlow: wrong call update context")
+            ["set", at("writeRoot"), 0]], []],
+        ["do", call("has", at("deps", "i"), 0, "at", 0, 0)]], "bindFlow: wrong call update context")
+    # Loop expressions are bound only after WriteGate has closed the
+    # right-hand side, in the scope saved by BeginBinding.
+    clauses = []
+    for prefix, detail in (("inv", "invariant"), ("rank", "decreases")):
+        deps = at(prefix + "Deps", "i")
+        predicate = call("bind", at(prefix + "Expr", "i"), "f", ["-", -1, deps])
+        clauses.extend([["if", ["!", predicate] if prefix == "inv" else predicate,
+                         [["do", call("issue", "at", ["text", "type"], ["text", detail])]], []],
+                        ["do", call("has", deps, 0, "at", 0, 0)]])
+    require(bind[15] == ["if", tag("while"), clauses, []], "bindFlow: wrong loop binding")
 
     body, step = at("body", "f"), at("stepId", "f")
     roots = [["var", "head", live(body)],
@@ -8653,22 +8723,21 @@ def check_scope_index(bodies):
                      ["set", "n", declare(key)], guard(["!", "n"], issue(at("varLine", "i"), "duplicate", key))),
             "checkBlock: wrong declaration slot")
     bind = bodies["bindFlow"][1][2]
-    require(bind[6:9] == extent_binding(), "bindFlow: wrong length lookup")
-    slot_id = ["-", "n", 1]
+    require(bind[5:8] == extent_binding(), "bindFlow: wrong length lookup")
     reserved = ["||", ["==", "name", ["text", "result"]], at("fnIndex", "name")]
     prepare = call("prepareLocal", cell("typed", "i"), cell("varLo", "i"), cell("varHi", "i"),
                    at("wide", at("spec", "f")), reserved, cell("varSlot", "i"), "n")
     bad_range = ["==", "invalid", ["text", "range"]]
     reject = ["do", call("issue", ["?:", bad_range, "at", at("varLine", "i")],
                          "invalid", ["?:", bad_range, ["text", "i32"], "name"])]
-    require(bind[17][:2] == ["if", ["==", "k", ["text", "var"]]] and bind[17][2][:7] == [
+    initializer = ["||", ["!=", at("op", "value"), ["text", "num"]], at("val", "value")]
+    invalid = ["||", ["!", "n"], ["&&", "width", initializer]]
+    fault = ["do", call("issue", ["?:", "n", "at", at("varLine", "i")],
+                        ["?:", "n", ["text", "zero-initializer"], ["text", "duplicate"]], "name")]
+    require(bind[14][:2] == ["if", ["==", "k", ["text", "var"]]] and bind[14][3] == [] and bind[14][2][:5] == [
         ["var", "name", key], ["var", "invalid", prepare], guard(["!=", "invalid", ["text", ""]], reject),
-        ["set", "n", declare("name")], guard(["!", "n"], issue(at("varLine", "i"), "duplicate", "name")),
-        ["set", at("declSlot", slot_id), "i"], ["set", at("accessState", slot_id), ["!=", "width", 0]]],
+        ["set", "n", declare("name")], guard(invalid, fault)],
         "bindFlow: incorrect declaration or slot")
-    require(bodies["transition"][:3] == [
-        ["var", "name", at("val", "e")], ["var", "j", lookup("name")], miss("j", "name")],
-        "transition: wrong visible slot")
     for owner, dest, key, line in (
             ("checkBlock", at("slot", "l"), at("val", "l"), at("loc", "l")),
             ("checkProcExpr", slot, "name", at("loc", "e"))):
@@ -8852,12 +8921,11 @@ def check_call_peaks(bodies, sequence, guard, issue):
         ["set", "f", 1], ["while", ["<=", "f", at("nf")],
                          [["do", call("sortFn", "f")], ["set", "f", ["+", "f", 1]]]],
         ["return", 0]], "resolve: incomplete call schedule")
-    initializer = ["||", ["!=", at("op", "value"), ["text", "num"]], ["!=", at("val", "value"), 0]]
-    require(bodies["bindFlow"][1][2][17][2][7:] == [["if", "width", [
-        guard(initializer, issue("at", "zero-initializer", "name")),
-        ["set", at("memOffset", "i"), "used"], ["set", "used", call("reserveCells", "used", "width")],
-        guard(["<", "used", 0], issue("at", "array-size", "name")),
-        ["set", local, call("max", local, "used")]], []]], "bindFlow: incorrect local frame peak")
+    publish = call("publishLocal", "declSlot", "accessState", cell("memOffset", "i"), cell("cellsUsed", "f"),
+                   "n", "width", "i", "used")
+    require(bodies["bindFlow"][1][2][14][2][5:] == [
+        ["set", "used", publish], guard(["<", "used", 0], issue("at", "array-size", "name"))],
+        "bindFlow: incorrect local frame peak")
     require(sequence("effectRecord",
                      ["do", call("put", ["text", ',"localCells":'])], ["do", call("num", local)],
                      ["do", call("put", ["text", ',"peakCells":'])], ["do", call("num", peak)]),

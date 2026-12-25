@@ -192,19 +192,104 @@ fn accessRow implements AccessRow {
     return [depth,position] = depth * 64 + position;
 }
 
-// Access states are mutable (1), sealed (2) or released (3). On failure
-// leave the prior state visible to the diagnostic and return zero.
-intent ChangeAccess(prior[1]: 1..3 @Access, sealing: 0..1) -> 0..3 @Access {
+// Access zero denotes a scalar. Only a mutable (1) or sealed (2)
+// resource can change. Released (3) remains terminal.
+intent ChangeAccess(prior[1]: 0..3 @Access, sealing: 0..1) -> 0..3 @Access {
     uses [];
-    updates prior[0] = prior[0] == 3 || sealing == 0 ? 3 : 2;
-    ensures result == (prior[0] == 3 ? 0 : sealing == 0 ? 3 : prior[0] == 1 ? 2 : 0);
+    updates prior[0] = prior[0] == 0 ? 0 : prior[0] == 3 || sealing == 0 ? 3 : 2;
+    ensures result == (prior[0] == 0 || prior[0] == 3 ? 0 : sealing == 0 ? 3 : prior[0] == 1 ? 2 : 0);
 }
 proc changeAccess implements ChangeAccess {
-    [prior] var old: 1..3 @Access = prior[0];
+    [prior] var old: 0..3 @Access = prior[0];
+    [old] if (old == 0) { [prior] prior[0] = 0; [] return 0; }
     [prior,old,sealing] prior[0] = old == 3 || sealing == 0 ? 3 : 2;
     [old] if (old == 3) { [] return 0; }
     [sealing,old] if (sealing == 1 && old != 1) { [] return 0; }
     [prior] return prior[0];
+}
+
+// A local scalar has access zero. A parameter has descriptor zero or
+// a view descriptor >= 16384, so its previous access cell is irrelevant.
+// A valid local array keeps its destination even on a late access error.
+// This lets the binder check its required dependency before that error.
+intent Transition(position[1]: -1..63, dest[1]: 0..24583, access[64]: 0..3 @Access,
+    descriptors[64]: 0..24583, j: -1..63, transfer: 0..1, sealing: 0..1) -> 0..5 {
+    uses [ChangeAccess];
+    updates position[0] = j;
+    updates dest[0] = j < 0 || descriptors[j] == 0 || descriptors[j] >= 16384 ||
+        (transfer == 1 ? access[j] == 0 : access[j] != 0) ? 0 : descriptors[j];
+    updates access[j < 0 ? 0 : j] = j < 0 ? access[0] :
+        descriptors[j] == 0 || descriptors[j] >= 16384 || transfer == 0 || access[j] == 0 ? access[j] :
+        access[j] == 3 || sealing == 0 ? 3 : 2;
+    ensures result == (j < 0 ? 1 : transfer == 0 ?
+        (descriptors[j] == 0 || descriptors[j] >= 16384 || access[j] != 0 ? 2 : 0) :
+        descriptors[j] == 0 || descriptors[j] >= 16384 || access[j] == 0 ? 3 :
+        access[j] == 3 ? 4 : sealing == 1 && access[j] == 2 ? 5 : 0);
+}
+proc transition implements Transition {
+    [position,j] position[0] = j;
+    [j] if (j < 0) {
+        [dest] dest[0] = 0;
+        [access] access[0] = access[0];
+        [] return 1;
+    }
+    [descriptors,j] var d = descriptors[j];
+    [access,j] var prior: 0..3 @Access = access[j];
+    [d,prior,transfer] if (d == 0 || d >= 16384 || (transfer == 1 ? prior == 0 : prior != 0)) {
+        [dest] dest[0] = 0;
+        [access,j,prior] access[j] = prior;
+        [transfer] return transfer == 1 ? 3 : 2;
+    }
+    [dest,d] dest[0] = d;
+    [transfer] if (transfer == 0) {
+        [access,j,prior] access[j] = prior;
+        [] return 0;
+    }
+    [changeAccess,access,j,sealing] var next: 0..3 @Access = changeAccess(access[j,1],sealing);
+    [prior,next] return next != 0 ? 0 : prior == 3 ? 4 : 5;
+}
+
+// Convert only the selected error to a string after checking dependencies.
+// An unused diagnostic could consume the last available string slot.
+intent BindingFault(code: 1..5) -> string {
+    uses [];
+    ensures result == (code == 1 ? "unknown-value" : code == 2 ? "immutable" :
+        code == 3 ? "resource" : code == 4 ? "released" : "read-only");
+}
+proc bindingFault implements BindingFault {
+    [code] if (code <= 2) { [code] return code == 1 ? "unknown-value" : "immutable"; }
+    [code] return code == 3 ? "resource" : code == 4 ? "released" : "read-only";
+}
+
+// Save the visible prefix at a loop header. Assignments, loops and
+// any earlier ordered use all require evaluation in program order.
+intent BeginBinding(ordered[1]: 0..1, scope[1]: 0..64, n: 0..64,
+                    k: string, saved[1]: 0..64) -> 0..1 {
+    uses [];
+    updates ordered[0] = k == "set" || k == "while" ? 1 : ordered[0];
+    updates scope[0] = n;
+    updates saved[0] = k == "while" ? n : saved[0];
+    ensures result == (k == "seal" || k == "release" ? 1 : 0);
+}
+proc beginBinding implements BeginBinding {
+    [scope,n] scope[0] = n;
+    [saved,k,n] saved[0] = k == "while" ? n : saved[0];
+    [ordered,k] ordered[0] = k == "set" || k == "while" ? 1 : ordered[0];
+    [k] return k == "seal" || k == "release" ? 1 : 0;
+}
+
+// Only an entire scalar right-hand side can pass a writable loan.
+// The expression binder still checks that the call is the root.
+intent WriteGate(root[1]: 0..16383, site: 1..16383, k: string,
+                 width: 0..1024, direct: 0..1) -> 0..1 {
+    uses [];
+    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
+    ensures result == (k == "if" || k == "while" ? 1 : 0);
+}
+proc writeGate implements WriteGate {
+    [root,site,k,width,direct] root[0] =
+        k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
+    [k] return k == "if" || k == "while" ? 1 : 0;
 }
 
 // A depth row holds the entry state until the left arm finishes. Reuse
@@ -244,6 +329,33 @@ intent ReserveCells<i64>(prior: 0..1024 @Cells, needCells: 0..922337203685477580
 }
 fn reserveCells implements ReserveCells {
     return [prior,needCells] = needCells > 0 && needCells <= 1024 - prior ? prior + needCells : -1;
+}
+
+// Every published local resets its access cell, including a scalar
+// reusing the slot of a sealed or released array. Sibling branches
+// share their incoming offset and contribute to the same peak.
+intent PublishLocal<i64>(declared[64]: 0..24583, access[64]: 0..3 @Access,
+    offsetCell[1]: 0..1024 @Cells, cellPeak[1]: 0..1024 @Cells, sizeInSlots: 1..64,
+    width: 0..1024 @Cells, i: 1..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
+    uses [ReserveCells];
+    updates declared[sizeInSlots - 1] = i;
+    updates access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    updates offsetCell[0] = width == 0 ? offsetCell[0] : used;
+    updates cellPeak[0] = width > 0 && used + width <= 1024 && used + width > cellPeak[0] ? used + width : cellPeak[0];
+    ensures result == (used + width > 1024 ? -1 : used + width);
+}
+proc publishLocal implements PublishLocal {
+    [declared,sizeInSlots,i] declared[sizeInSlots - 1] = i;
+    [access,sizeInSlots,width] access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    [width] if (width == 0) {
+        [offsetCell] offsetCell[0] = offsetCell[0];
+        [cellPeak] cellPeak[0] = cellPeak[0];
+        [used] return used;
+    }
+    [offsetCell,used] offsetCell[0] = used;
+    [reserveCells,used,width] var next: -1..1024 @Cells = reserveCells(used,width);
+    [cellPeak,next] cellPeak[0] = next > cellPeak[0] ? next : cellPeak[0];
+    [next] return next;
 }
 
 // Graph locals encode a scalar as width zero. Explicit array widths are
@@ -387,18 +499,19 @@ proc advance implements Advance {
 // Only a declared output may be written through a borrowed view.
 // Each site increments the tally once, even inside an inner branch.
 // A local write needs live mutable access and never affects this tally.
-intent WriteAccess(tally[1]: 0..65535, descriptor: 1..24583,
+// Descriptor zero marks a scalar target and always rejects a write.
+intent WriteAccess(tally[1]: 0..65535, descriptor: 0..24583,
                    declared: 0..16, stateCode: 0..3) -> 0..1 {
     uses [];
     requires tally[0] < 65535;
     updates tally[0] = descriptor >= 16384 && declared != 0 ? tally[0] + 1 : tally[0];
-    ensures result == (descriptor < 16384 ? (stateCode == 1 ? 1 : 0) :
+    ensures result == (descriptor == 0 ? 0 : descriptor < 16384 ? (stateCode == 1 ? 1 : 0) :
                        declared == 0 ? 0 : 1);
 }
 proc requireWrite implements WriteAccess {
     [descriptor,declared] var borrowed = descriptor >= 16384 && declared > 0 ? 1 : 0;
     [tally,borrowed] tally[0] = tally[0] + borrowed;
-    [descriptor,stateCode,borrowed] return descriptor < 16384 && stateCode == 1 ? 1 : borrowed;
+    [descriptor,stateCode,borrowed] return descriptor == 0 ? 0 : descriptor < 16384 && stateCode == 1 ? 1 : borrowed;
 }
 
 // A difference interval proves equality only at [0,0]. A possible

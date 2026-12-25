@@ -56,7 +56,8 @@ reject("${broken}" "(proof-required|postcondition) GlobalName")
 string(REPLACE [=[width[0] = status == "" ? maximum[j] : width[0];]=]
                [=[width[0] = status != "" ? maximum[j] : width[0];]=] broken "${original}")
 reject("${broken}" "update-value width")
-string(REPLACE "[position,j] position[0] = j;" "[position,j] position[0] = j == 7 ? 0 : j;" broken "${original}")
+string(REPLACE "proc setExtent implements SetExtent {\n    [position,j] position[0] = j;"
+               "proc setExtent implements SetExtent {\n    [position,j] position[0] = j == 7 ? 0 : j;" broken "${original}")
 reject("${broken}" "update-value position")
 string(REPLACE "[home,n] home[0] = n < 64" "[home,n] home[0] = n < 63" broken "${original}")
 reject("${broken}" "update-value home")
@@ -74,6 +75,61 @@ reject("${broken}" "update-value b")
 string(REPLACE "prior[0] = old == 3 || sealing == 0 ? 3 : 2;"
                "prior[0] = old == 3 || sealing == 1 ? 3 : 2;" broken "${original}")
 reject("${broken}" "update-value prior")
+# Access zero is a scalar. A failed lookup preserves cell zero, and
+# successful transfers change only the selected slot, even at slot 63.
+string(REPLACE "if (old == 0) { [prior] prior[0] = 0;"
+               "if (old == 0) { [prior] prior[0] = 3;" broken "${original}")
+reject("${broken}" "update-value prior")
+string(REPLACE "proc transition implements Transition {\n    [position,j] position[0] = j;"
+               "proc transition implements Transition {\n    [position,j] position[0] = j == 63 ? 0 : j;" broken "${original}")
+reject("${broken}" "update-value position")
+string(REPLACE "[access] access[0] = access[0];" "[access] access[0] = access[1];" broken "${original}")
+reject("${broken}" "update-value access")
+string(REPLACE "var d = descriptors[j];" "var d = descriptors[j * 0];" broken "${original}")
+reject("${broken}" "update-value dest")
+string(REPLACE "if (d == 0 || d >= 16384 ||" "if (d == 0 || d > 16384 ||" broken "${original}")
+reject("${broken}" "update-value dest")
+string(REPLACE "[dest,d] dest[0] = d;" "[dest,d] dest[0] = d == 1 ? 0 : d;" broken "${original}")
+reject("${broken}" "update-value dest")
+string(REPLACE "changeAccess(access[j,1],sealing)" "changeAccess(access[j * 0,1],sealing)" broken "${original}")
+reject("${broken}" "update-index access")
+string(REPLACE "next != 0 ? 0 : prior == 3 ? 4 : 5;"
+               "next != 0 ? 0 : prior == 3 ? 5 : 4;" broken "${original}")
+reject("${broken}" "proof-required Transition")
+string(REPLACE [=[[code] return code == 3 ? "resource" : code == 4 ? "released" : "read-only";]=]
+               [=[[code] return code == 3 ? "resource" : code == 4 ? "read-only" : "released";]=] broken "${original}")
+reject("${broken}" "proof-required BindingFault")
+# Preserve prior ordered use, save the loop's incoming scope and
+# restrict writable loans to complete scalar right-hand sides.
+string(REPLACE [=[[ordered,k] ordered[0] = k == "set" || k == "while" ? 1 : ordered[0];]=]
+               [=[[ordered,k] ordered[0] = k == "set" || k == "while" ? 1 : 0;]=] broken "${original}")
+reject("${broken}" "update-value ordered")
+string(REPLACE [=[[saved,k,n] saved[0] = k == "while"]=] [=[[saved,k,n] saved[0] = k == "if"]=] broken "${original}")
+reject("${broken}" "update-value saved")
+string(REPLACE [=[[k] return k == "seal" || k == "release"]=] [=[[k] return k == "seal" || k == "set"]=] broken "${original}")
+reject("${broken}" "proof-required BeginBinding")
+string(REPLACE [=[root[0] =
+        k == "return" || k == "var" && width == 0 || k == "set" && direct == 1]=]
+               [=[root[0] =
+        k == "return" || k == "var" && width == 0 || k == "set" && direct == 0]=] broken "${original}")
+reject("${broken}" "update-value root")
+string(REPLACE [=[[k] return k == "if" || k == "while" ? 1 : 0;]=]
+               [=[[k] return k == "if" || k == "set" ? 1 : 0;]=] broken "${original}")
+reject("${broken}" "proof-required WriteGate")
+# Publication must overwrite a previously occupied slot, use the current
+# frame offset and preserve the larger peak from either branch.
+string(REPLACE "[declared,sizeInSlots,i] declared[sizeInSlots - 1] = i;"
+               "[declared,sizeInSlots,i] declared[sizeInSlots - 1] = i + 1;" broken "${original}")
+reject("${broken}" "update-value declared")
+string(REPLACE "[access,sizeInSlots,width] access[sizeInSlots - 1] = width == 0 ? 0 : 1;"
+               "[access,sizeInSlots,width] access[sizeInSlots - 1] = width == 0 ? access[sizeInSlots - 1] : 1;" broken "${original}")
+reject("${broken}" "update-value access")
+string(REPLACE "[offsetCell,used] offsetCell[0] = used;"
+               "[offsetCell,used] offsetCell[0] = 1024 - used;" broken "${original}")
+reject("${broken}" "update-value offsetCell")
+string(REPLACE "[cellPeak,next] cellPeak[0] = next > cellPeak[0] ? next : cellPeak[0];"
+               "[cellPeak,next] cellPeak[0] = next > cellPeak[0] ? next : 0;" broken "${original}")
+reject("${broken}" "update-value cellPeak")
 string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
                "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
 reject("${broken}" "proof-required ReportPaths")
@@ -1075,6 +1131,9 @@ string(REPLACE "[tally,borrowed] tally[0] = tally[0] + borrowed;"
 reject("${broken}" "update-value tally")
 string(REPLACE "descriptor < 16384 && stateCode == 1 ? 1 : borrowed"
                "descriptor < 16384 && stateCode != 1 ? 1 : borrowed" broken "${original}")
+reject("${broken}" "proof-required WriteAccess")
+string(REPLACE "return descriptor == 0 ? 0 : descriptor < 16384 && stateCode == 1"
+               "return descriptor == 0 ? 1 : descriptor < 16384 && stateCode == 1" broken "${original}")
 reject("${broken}" "proof-required WriteAccess")
 string(REPLACE "return afterBody > before ? 2 : 0;"
                "return afterBody >= before ? 2 : 0;" broken "${original}")

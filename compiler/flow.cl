@@ -105,15 +105,14 @@ unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showU
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bind,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bind,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
         [exits] if (exits) { [issue,at,fnName,f] issue(at,"dead-node",fnName[f]); }
         [action,i] var k = action[i];
-        [k] if (k=="set" || k=="while") { [orderedUse,f] orderedUse[f] = 1; }
         [k] if (k=="do") { [issue,at] issue(at,"unused-result","call"); }
-        [flowScope,n] flowScope[0] = n;
+        [beginBinding,orderedUse,f,flowScope,n,k,scopeAt,i] var transfer = beginBinding(orderedUse[f,1],flowScope,n,k,scopeAt[i,1]);
         // A named extent is bound only in the immutable parameter prefix.
         // Resolve it before deciding whether an initializer is scalar.
         [lengthName,i] var key = lengthName[i];
@@ -129,29 +128,29 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         }
         [extent,i] var width = extent[i];
         [rhs,i] var value = rhs[i];
-        [lhs,i] var l = lhs[i];
-        [k] var transfer = k=="seal" || k=="release";
-        [transfer] if (transfer) {
-            [value] l = value;
-            [op,l] if (op[l]!="id") { [issue,at] issue(at,"resource","array name required"); }
-        }
+        [lhs,i,transfer,value] var l = transfer ? value : lhs[i];
         [l] if (l) {
             [op,l] if (op[l]=="id") {
-                [transition,f,i,n,l,at,k] transition(f,i,n,l,at,k);
+                [val,l] var subject = val[l];
+                [transition,slot,l,target,accessState,declSlot,localIndex,local,f,n,subject,nameSlots,transfer,k] var fault =
+                    transition(slot[l,1],target[l,1],accessState,declSlot,
+                        localIndex(local[f*64,64],n,subject,nameSlots[subject/2]),transfer,k=="seal");
+                // Missing dependencies precede released and read-only errors.
+                [transfer,target,l] if (transfer && target[l]) { [has,deps,i,subject,at] has(deps[i],subject,at,1,0); }
+                [fault] if (fault) { [issue,at,bindingFault,fault,subject] issue(at,bindingFault(fault),subject); }
             } else {
+                [transfer] if (transfer) { [issue,at] issue(at,"resource","array name required"); }
                 [bind,l,f,deps,i] bind(l,f,-1-deps[i]);
                 [target,l] var d = target[l];
-                [extent,d] if (!extent[d]) { [issue,at,val,l] issue(at,"immutable",val[l]); }
-                [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
-                    loanCount,d,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[l]]);
+                [requireWrite,loanCount,d,updateCount,accessState,slot,l,extent] var allowed = requireWrite(
+                    loanCount,extent[d] ? d : 0,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[l]]);
                 [allowed] if (!allowed) {
-                    [issue,loc,l,val] issue(loc[l],"read-only",val[l]);
+                    [issue,loc,l,val,d,extent,at] issue(extent[d] ? loc[l] : at,extent[d] ? "read-only" : "immutable",val[l]);
                 }
             }
         }
-        [k] var branch = k=="if" || k=="while";
+        [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id");
         [transfer] if (!transfer) {
-            [k,width,l,op] if (k=="return" || k=="var" && !width || l && op[l]=="id") { [writeRoot,i] writeRoot[0] = i; }
             [bind,value,i,f,deps,branch,k] if (bind(value,f,-1-deps[i])!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
@@ -164,19 +163,14 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
                 [issue,invalid,at,varLine,i,name] issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name);
             }
             [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
-            [n] if (!n) { [issue,varLine,i,name] issue(varLine[i],"duplicate",name); }
-            [declSlot,n,i] declSlot[n-1] = i;
-            [accessState,n,width] accessState[n-1] = width!=0;
-            [width] if (width) {
-                [op,value,val] if (op[value]!="num" || val[value]!=0) { [issue,at,name] issue(at,"zero-initializer",name); }
-                [memOffset,i,used] memOffset[i] = used;
-                [reserveCells,used,width] used = reserveCells(used,width);
-                [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
-                [cellsUsed,f,max,used] cellsUsed[f] = max(cellsUsed[f],used);
+            [n,width,op,value,val] if (!n || width && (op[value]!="num" || val[value])) {
+                [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
             }
+            [publishLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,used] used = publishLocal(
+                declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,width,i,used);
+            [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
         }
         [k] if (k=="while") {
-            [scopeAt,i,n] scopeAt[i] = n;
             [bind,invExpr,i,f,invDeps] if (!bind(invExpr[i],f,-1-invDeps[i])) { [issue,at] issue(at,"type","invariant"); }
             [has,invDeps,i,at] has(invDeps[i],0,at,0,0);
             [bind,rankExpr,i,f,rankDeps] if (bind(rankExpr[i],f,-1-rankDeps[i])) { [issue,at] issue(at,"type","decreases"); }
@@ -184,10 +178,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");
-        [branch] if (branch) {
-            [bindBranches,f,i,n,depth,used,resume] exits = bindBranches(f,i,n,depth,used,resume);
-        }
-        [k] if (k=="return") { [] exits = 1; }
+        [branch,bindBranches,f,i,n,depth,used,resume,k] exits = branch ? bindBranches(f,i,n,depth,used,resume) : k=="return";
         [after,i] i = after[i];
     }
     [exits] return exits;
@@ -589,22 +580,6 @@ unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,p
 buffer accessState[64];
 // A branch at depth d owns one row across both recursive calls.
 buffer entryState[3072];
-// Transfer and assignment targets share the same lookup and descriptor.
-unverified proc transition(f,i,n,e,at,k) uses [local,nameSlots,changeAccess,issue,val,slot,localIndex,target,declSlot,extent,has,deps,accessState] {
-    [val,e] var name = val[e];
-    [localIndex,local,f,n,name,nameSlots] var j = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
-    [j] if (j<0) { [issue,at,name] issue(at,"unknown-value",name); }
-    [slot,e,j] slot[e] = j;
-    [declSlot,j] var d = declSlot[j];
-    [target,e,d] target[e] = d;
-    [k] if (k=="set") {
-        [d,extent,issue,at,name] return !d || extent[d] ? issue(at,"immutable",name) : 0;
-    }
-    [d,extent] if (d>=16384 || !extent[d]) { [issue,at,name] issue(at,"resource",name); }
-    [has,deps,i,name,at] has(deps[i],name,at,1,0);
-    [changeAccess,accessState,j,k] var next = changeAccess(accessState[j,1],k=="seal");
-    [next,issue,at,accessState,j,name] return next ? 0 : issue(at,accessState[j]==3 ? "released" : "read-only",name);
-}
 unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,saveAccess,accessRow,no,issue,stLine,local] {
     [arity,f] var j = arity[f];
     [j,n] while (j<n) {
