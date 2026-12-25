@@ -86,16 +86,14 @@ intent EmitBefore<i64>(digits: string, allocated: 1..64, left: 0..63,
     requires digits == "0123456789" && left < allocated && right < allocated;
     ensures result ==
         "t[" + (left/10 == 0 ? "" : digits[left/10:left/10+1]) + digits[left%10:left%10+1] + "]" + "+" +
-        ((width < 1000 ? "" : digits[width/1000:width/1000+1]) +
-         (width < 100 ? "" : digits[width/100%10:width/100%10+1]) +
+        ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
          (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "<=" +
         ("t[" + (right/10 == 0 ? "" : digits[right/10:right/10+1]) + digits[right%10:right%10+1] + "]") &&
         #result >= 12 && #result <= 17;
 }
 proc emitBefore implements EmitBefore {
-    [widthText,digits,width] var decimal: string = widthText(digits,width);
-    [tmp,digits,left,allocated,decimal,right] return tmp(digits,left,allocated) + "+" +
-        decimal + "<=" + tmp(digits,right,allocated);
+    [tmp,digits,left,allocated,widthText,width,right] return tmp(digits,left,allocated) + "+" +
+        widthText(digits,width) + "<=" + tmp(digits,right,allocated);
 }
 
 // A whole buffer (window zero) has one legal start only for an exact

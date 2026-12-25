@@ -1768,12 +1768,18 @@ def check_format_contracts(functions):
          ["&&", ["==", "result", slot("position")], ["==", size, length]],
          ["&&", alphabet, ["<", "position", "allocated"]], uses=["TempSlot"], width="i64")
 
-    decimal = ["?:", ["<", "width", 1000], ["text", ""], digit(["/", "width", 1000])]
-    for divisor in (100, 10):
-        place = digit(["%", ["/", "width", divisor], 10])
-        decimal = ["+", decimal, ["?:", ["<", "width", divisor], ["text", ""], place]]
-    decimal = ["+", decimal, digit(["%", "width", 10])]
-    rule("widthText", [digits, ["width", [1, 1024]]], ["string"],
+    # The hundreds and thousands together are floor(n / 100).
+    # Values through 1024 have at most the prefix "10". Buffer counts
+    # stop at 512 and never reach that case.
+    def count_text(key):
+        high = ["?:", ["<", key, 100], ["text", ""], digit(["/", key, 100])]
+        if key != "buffers":
+            high = ["?:", [">=", key, 1000], ["text", "10"], high]
+        tens = ["?:", ["<", key, 10], ["text", ""], digit(["%", ["/", key, 10], 10])]
+        return ["+", ["+", high, tens], digit(["%", key, 10])]
+
+    decimal = count_text("width")
+    rule("widthText", [digits, ["width", [0, 1024]]], ["string"],
          ["&&", ["&&", ["==", "result", decimal], [">=", size, 1]], ["<=", size, 4]], alphabet, width="i64")
 
     def join(*parts):
@@ -1833,13 +1839,6 @@ def check_format_contracts(functions):
     rule("splitHead", [["name", ["string"]], ["json", bit]], ["string"],
          ["==", "result", ["?:", graph, join(["text", ',"split":["'], "name", ["text", '",']),
                            join(["text", "    proof { split "], "name", ["text", " at "])]], name_limit)
-
-    def count_text(key):
-        def replace(node):
-            if isinstance(node, list):
-                return [replace(part) for part in node]
-            return key if node == "width" else node
-        return replace(decimal)
 
     def action(word):
         return ["==", "kind", ["text", word]]

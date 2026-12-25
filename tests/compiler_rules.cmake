@@ -71,9 +71,8 @@ reject("${broken}" "update-value prior")
 string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
                "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
 reject("${broken}" "proof-required ReportPaths")
-string(REPLACE "buffers == 0 ? \"0\" : widthText(digits,buffers);"
-               "buffers == 0 ? \"1\" : widthText(digits,buffers);" broken "${original}")
-reject("${broken}" "proof-required RawSummary")
+string(REPLACE "widthText(digits,buffers) +" "widthText(digits,buffers == 0 ? 1 : buffers) +" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) RawSummary")
 string(REPLACE "[index,name] return (index > 1 ?"
                "[index,name] return (index > 2 ?" broken "${original}")
 reject("${broken}" "proof-required BufferLabel")
@@ -1612,8 +1611,11 @@ reject("${broken}" "proof-required Tmp")
 # width and the inclusive comparison for adjacent half-open slices.
 string(REPLACE "index/10 == 0 ? \"\"" "index/10 == 1 ? \"\"" broken "${original}")
 reject("${broken}" "proof-required Tmp")
-string(REPLACE "[digits,width] return (width < 1000"
-               "[digits,width] return (width <= 1000" broken "${original}")
+string(REPLACE "[digits,width] return (width >= 1000"
+               "[digits,width] return (width > 1000" broken "${original}")
+reject("${broken}" "slice-range digits")
+string(REPLACE [=[[digits,width] return (width >= 1000 ? "10"]=]
+               [=[[digits,width] return (width >= 1000 ? "11"]=] broken "${original}")
 reject("${broken}" "proof-required WidthText")
 string(REPLACE "[mode] return mode == 0 ? \"[1]\" : \",[1]\";"
                "[mode] return mode == 0 ? \"[1]\" : \"[1]\";" broken "${original}")
@@ -1627,7 +1629,7 @@ reject("${broken}" "proof-required ShowView")
 string(REPLACE "[width] if (width == 0) { [] return \"\"; }"
                "[width] if (width == 0) { [] return \"[]\"; }" broken "${original}")
 reject("${broken}" "proof-required ShowView")
-string(REPLACE "decimal + \"<=\" + tmp" "decimal + \"<\" + tmp" broken "${original}")
+string(REPLACE "widthText(digits,width) + \"<=\" + tmp" "widthText(digits,width) + \"<\" + tmp" broken "${original}")
 reject("${broken}" "proof-required EmitBefore")
 string(REPLACE "window != expected"
                "window < expected" broken "${original}")

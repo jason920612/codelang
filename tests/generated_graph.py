@@ -3841,11 +3841,13 @@ def check(source, graph, effects):
         ordering = definitions["f_joinText"]
         ordering.body.block_items[0].expr.args.exprs.reverse()
         rejects(lambda: translation.contracted(ordering, specs["joinText"], specs), "reversed string inputs")
-        before = definitions["f_emitBefore"]
-        storage, view, comparison = before.body.block_items
-        view.init.name.name = "s4"
-        rejects(lambda: translation.contracted(before, specs["emitBefore"], specs), "wrong string storage")
+        display = definitions["f_showView"]
+        storage, view = display.body.block_items[2:4]
+        view.init.name.name = "s3"
+        rejects(lambda: translation.contracted(display, specs["showView"], specs), "wrong string storage")
         view.init.name.name = storage.name
+        before = definitions["f_emitBefore"]
+        comparison, = before.body.block_items
         right = comparison.expr.args.exprs[1]
         right.name.args.exprs[1].name = "v2"
         rejects(lambda: translation.contracted(before, specs["emitBefore"], specs), "wrong temporary in comparison")

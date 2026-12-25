@@ -4774,17 +4774,15 @@ if(v2<1LL||v2>64LL) cl_stop("argument-range");
 if(!(((cl_text_different(v0,"0123456789")==0) && (v1 < v2)))) cl_stop("precondition");
 struct cl_string out=f_tmp(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_widthText(const char *v0, long long v1) {
-return cl_text_join(cl_text_join(cl_text_join(((v1 < (1000LL)) ? "" : cl_text_span(v0,(v1 / (1000LL)),((v1 / (1000LL)) + (1LL))).data),((v1 < (100LL)) ? "" : cl_text_span(v0,((v1 / (100LL)) % (10LL)),(((v1 / (100LL)) % (10LL)) + (1LL))).data)).data,((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
+return cl_text_join(cl_text_join(((v1 >= (1000LL)) ? "10" : ((v1 < (100LL)) ? "" : cl_text_span(v0,(v1 / (100LL)),((v1 / (100LL)) + (1LL))).data)),((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
 }
 static V z_widthText(V t0,V v1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
-if(v1<1LL||v1>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
 if(!((cl_text_different(v0,"0123456789")==0))) cl_stop("precondition");
 return cl_s(f_widthText(v0,v1).data);}
 static struct cl_string f_emitBefore(const char *v0, long long v1, long long v2, long long v3, long long v4) {
-struct cl_string s5=f_widthText(v0, v3);
-const char *v5=s5.data;
-return cl_text_join(cl_text_join(cl_text_join(cl_text_join(f_tmp(v0, v2, v1).data,"+").data,v5).data,"<=").data,f_tmp(v0, v4, v1).data);
+return cl_text_join(cl_text_join(cl_text_join(cl_text_join(f_tmp(v0, v2, v1).data,"+").data,f_widthText(v0, v3).data).data,"<=").data,f_tmp(v0, v4, v1).data);
 }
 static V z_emitBefore(V t0,V v1,V v2,V v3,V v4){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
@@ -6156,11 +6154,7 @@ if(v2<0LL||v2>65535LL) cl_stop("argument-range");
 if(!((cl_text_different(v0,"0123456789")==0))) cl_stop("precondition");
 struct cl_string out=f_reportPaths(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_rawSummary(const char *v0, long long v1, long long v2) {
-struct cl_string s3=f_widthText(v0, v1);
-const char *v3=s3.data;
-struct cl_string s4=cl_text_join(((v2 == (0LL)) ? "0" : f_widthText(v0, v2).data),"");
-const char *v4=s4.data;
-return cl_text_join(cl_text_join(cl_text_join(cl_text_join("EXEMPT ",v3).data," procedures, ").data,v4).data," buffers; dependencies checked\012");
+return cl_text_join(cl_text_join(cl_text_join(cl_text_join("EXEMPT ",f_widthText(v0, v1).data).data," procedures, ").data,f_widthText(v0, v2).data).data," buffers; dependencies checked\012");
 }
 static V z_rawSummary(V t0,V v1,V v2){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
