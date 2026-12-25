@@ -3574,6 +3574,35 @@ if(v1<1LL||v1>1024LL) cl_stop("argument-range");
 if(v2<0LL||v2>1024LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 return f_isExempt(v0,v1,v2,v3);}
+static long long f_strictViolation(long long v0, long long v1, long long v2, long long v3) {
+if((f_isExempt((1LL), v0, v1, v2) == (1LL))){
+return (1LL);
+}
+return ((v3 == (0LL)) ? (0LL) : (2LL));
+}
+static V z_strictViolation(V v0,V v1,V v2,V v3){
+if(v0<1LL||v0>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+return f_strictViolation(v0,v1,v2,v3);}
+static long long f_baselinePath(long long v0, long long v1, const long long v2[2], long long v3, long long v4) {
+long long v5=(((v0 == (0LL)) || (v0 == (2LL))) ? v3 : v4);
+if((v0 >= (2LL))){
+return v5;
+}
+if(((v1 == (1LL)) || (v2[v0] == v5))){
+return (0LL);
+}
+return v2[v0];
+}
+static V z_baselinePath(V v0,V v1,const V v2[2],V v3,V v4){
+if(v0<0LL||v0>3LL) cl_stop("argument-range");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+for(int j=0;j<2;++j) if(v2[j]<0LL||v2[j]>65535LL) cl_stop("argument-range");
+if(v3<0LL||v3>65535LL) cl_stop("argument-range");
+if(v4<0LL||v4>65535LL) cl_stop("argument-range");
+return f_baselinePath(v0,v1,v2,v3,v4);}
 static long long f_chargeSteps(long long v0[1], long long v1) {
 long long v2=f_withinBudget(v0[(0LL)], v1);
 v0[(0LL)]=((v2 == (1LL)) ? (v0[(0LL)] + v1) : v0[(0LL)]);
@@ -6071,7 +6100,6 @@ static V z_emitUnit(V v_f);
 static V z_complete(V v_status);
 static V z_contracts(void);
 static V z_enforce(V v_strict,V v_lock,V v_accessLock,V v_preview);
-static V z_compareLock(V v_lock,V v_access);
 static V z_diagnosticError(V v_at,V v_code,V v_detail);
 static V z_diagnosticOK(void);
 static V z_main(void);
@@ -15026,49 +15054,33 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[3],"]}"),z_put(t[0])));
 }
 }
-static V z_enforce(V v_strict,V v_lock,V v_accessLock,V v_preview){V t[4];static V l[2];cl_enter();
+static V z_enforce(V v_strict,V v_lock,V v_accessLock,V v_preview){V t[5];static V l[4];cl_enter();
 {
-if((v_strict||AT(b_projectPolicy,(0LL)))){
 V v_f=(1LL);
-while((t[0]=v_f,t[1]=AT(b_nf,(0LL)),t[0]<=t[1])){
-if((t[0]=(1LL),t[1]=v_f,t[2]=AT(b_pureCount,(0LL)),t[3]=AT(b_exempt,v_f),z_isExempt(t[0],t[1],t[2],t[3]))){
-(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[0],"unverified-forbidden"),t[2]=AT(b_fnName,v_f),z_issue(t[0],t[1],t[2]));
-}
+while(((v_strict||AT(b_projectPolicy,(0LL)))&&(t[0]=v_f,t[1]=AT(b_nf,(0LL)),t[0]<=t[1]))){
 V v_s=AT(b_spec,v_f);
-if(AT(b_multiResult,v_s)){
-(t[0]=AT(b_intentLine,v_s),t[1]=cl_literal(&l[1],"unique-intent-required"),t[2]=AT(b_intentName,v_s),z_issue(t[0],t[1],t[2]));
+V v_fault=(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[2]=AT(b_exempt,v_f),t[3]=AT(b_multiResult,v_s),z_strictViolation(t[0],t[1],t[2],t[3]));
+if(v_fault){
+(t[0]=((t[0]=v_fault,t[1]=(1LL),t[0]==t[1])?AT(b_fnLine,v_f):AT(b_intentLine,v_s)),t[1]=((t[1]=v_fault,t[2]=(1LL),t[1]==t[2])?cl_literal(&l[0],"unverified-forbidden"):cl_literal(&l[1],"unique-intent-required")),t[2]=((t[2]=v_fault,t[3]=(1LL),t[2]==t[3])?AT(b_fnName,v_f):AT(b_intentName,v_s)),z_issue(t[0],t[1],t[2]));
 }
 v_f=(t[0]=v_f,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-}
-if((!v_preview)){
-if((AT(b_projectPolicy,(1LL))&&(t[0]=AT(b_projectPolicy,(1LL)),t[1]=v_lock,t[0]!=t[1]))){
-(t[0]=AT(b_projectPolicy,(1LL)),t[1]=(0LL),z_compareLock(t[0],t[1]));
-}
-if((AT(b_projectPolicy,(2LL))&&(t[0]=AT(b_projectPolicy,(2LL)),t[1]=v_accessLock,t[0]!=t[1]))){
-(t[0]=AT(b_projectPolicy,(2LL)),t[1]=(1LL),z_compareLock(t[0],t[1]));
-}
-}
-if(v_lock){
-(t[0]=v_lock,t[1]=(0LL),z_compareLock(t[0],t[1]));
-}
-if(v_accessLock){
-(t[0]=v_accessLock,t[1]=(1LL),z_compareLock(t[0],t[1]));
-}
-return cl_leave((0LL));
-}
-}
-static V z_compareLock(V v_lock,V v_access){V t[3];static V l[2];cl_enter();
-{
+V v_pos=(0LL);
+while((t[0]=v_pos,t[1]=(4LL),t[0]<t[1])){
+V v_path=(t[0]=v_pos,t[1]=v_preview,t[2]=cl_index((1LL),sizeof(b_projectPolicy)/sizeof(b_projectPolicy[0])-2+1),t[3]=v_lock,t[4]=v_accessLock,z_baselinePath(t[0],t[1],b_projectPolicy+t[2],t[3],t[4]));
+if(v_path){
 (z_capture());
-if(v_access){
+if((t[0]=v_pos,t[1]=(2LL),cl_mod(t[0],t[1]))){
 (z_effects());
 }
 else {
 (z_contracts());
 }
-if((!(t[0]=v_lock,z_matchFile(t[0])))){
-(t[0]=(1LL),t[1]=(v_access?cl_literal(&l[0],"effect-mismatch"):cl_literal(&l[1],"contract-mismatch")),t[2]=v_lock,z_issue(t[0],t[1],t[2]));
+if((!(t[0]=v_path,z_matchFile(t[0])))){
+(t[0]=(1LL),t[1]=((t[1]=v_pos,t[2]=(2LL),cl_mod(t[1],t[2]))?cl_literal(&l[2],"effect-mismatch"):cl_literal(&l[3],"contract-mismatch")),t[2]=v_path,z_issue(t[0],t[1],t[2]));
+}
+}
+v_pos=(t[0]=v_pos,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 return cl_leave((0LL));
 }

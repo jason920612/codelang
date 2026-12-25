@@ -801,7 +801,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_trace_storage, "wrong reachable dependency traversal"),
         ("summarize", "callMask(((key - 1) % 32))", "callMask((key % 32))",
          check_trace_storage, "wrong reachable dependency traversal"),
-        ("enforce", "isExempt(1, f,", "isExempt(0, f,", check_trace_storage, "wrong strict exemption gate"),
+        ("enforce", "exempt[f]", "exempt[f * 0]", check_trace_storage, "wrong strict exemption gate"),
+        ("enforce", "projectPolicy[1, 2]", "projectPolicy[0, 2]", check_trace_storage, "wrong baseline comparison"),
         ("emitModule", "isExempt(reached[i], i,", "isExempt(reached[i * 0], i,",
          check_trace_storage, "wrong module exemption gate"),
         ("showEffects", "traceCalls[j]", "traceCalls[0 * j]",
@@ -1842,6 +1843,43 @@ def verify_manifest_policy(work):
             assert not output and expected in log and "verify identity" in log, log
         assert cache.read_bytes() == before
         assert [path.read_bytes() for path in policy.values()] == stored
+
+    # The explicit pair must still be checked in preview mode and after
+    # a complete cache hit with both project baselines matching.
+    src.write_text(original)
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for kind, preview, mismatch in (("contracts", "effects", "contract-mismatch"),
+                                    ("effects", "contracts", "effect-mismatch")):
+        bad = work / ("other-" + kind + ".json")
+        bad.write_bytes(b"{}")
+        for cmd in (invoke, [CLC, "preview-" + preview, project]):
+            output, log = execute(*cmd, "--require-" + kind, bad, ok=False)
+            assert not output and mismatch in log and bad.name in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+
+    # When the same path is explicitly required the project check is
+    # deferred to the command-line pair, preserving the first diagnostic.
+    for path in policy.values():
+        path.write_bytes(b"{}")
+    for flags, mismatch in (([], "contract-mismatch"),
+                            (["--require-contracts", policy["contracts"]], "effect-mismatch"),
+                            (["--require-effects", policy["effects"]], "contract-mismatch"),
+                            (["--require-contracts", policy["contracts"],
+                              "--require-effects", policy["effects"]], "contract-mismatch")):
+        output, log = execute(*invoke, *flags, ok=False)
+        assert not output and mismatch in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+
+    # Preview does not bypass strict mode. Diagnostics refer to the
+    # implementation for an exemption and the intent for a non-unique post.
+    multiple = original.replace("ensures", "allows")
+    for text, expected in ((multiple.replace("fn identity", "unverified fn identity"),
+                            ":2: unverified-forbidden identity"),
+                           (multiple + "\nunverified proc tail() uses [] { [] return 0; }",
+                            ":1: unique-intent-required Identity")):
+        src.write_text(text)
+        output, log = execute(CLC, "preview-effects", project, ok=False)
+        assert not output and expected in log, log
 
 
 def verify_large_output(work):

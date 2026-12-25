@@ -47,32 +47,29 @@ unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnNa
     }
     [put] return put("]}");
 }
-unverified proc enforce(strict,lock,accessLock,preview) uses [isExempt,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,compareLock] {
-    [strict,projectPolicy] if (strict || projectPolicy[0]) {
-        [] var f = 1;
-        [f,nf] while (f<=nf[0]) {
-            [isExempt,f,pureCount,exempt] if (isExempt(1,f,pureCount[0],exempt[f])) {
-                [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]);
-            }
-            [spec,f] var s = spec[f];
-            [multiResult,s] if (multiResult[s]) { [issue,intentLine,s,intentName] issue(intentLine[s],"unique-intent-required",intentName[s]); }
-            [f] f = f+1;
+unverified proc enforce(strict,lock,accessLock,preview) uses [strictViolation,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,baselinePath,capture,effects,contracts,matchFile] {
+    [] var f = 1;
+    [strict,projectPolicy,f,nf] while ((strict || projectPolicy[0]) && f<=nf[0]) {
+        [spec,f] var s = spec[f];
+        [strictViolation,f,pureCount,exempt,multiResult,s] var fault = strictViolation(f,pureCount[0],exempt[f],multiResult[s]);
+        [fault] if (fault) {
+            [issue,fault,fnLine,f,intentLine,s,fnName,intentName] issue(fault==1 ? fnLine[f] : intentLine[s],
+                fault==1 ? "unverified-forbidden" : "unique-intent-required",fault==1 ? fnName[f] : intentName[s]);
         }
+        [f] f = f+1;
     }
-    // Explicit command-line requirements can add to a project policy, never replace it.
-    [preview] if (!preview) {
-        [projectPolicy,lock] if (projectPolicy[1] && projectPolicy[1]!=lock) { [compareLock,projectPolicy] compareLock(projectPolicy[1],0); }
-        [projectPolicy,accessLock] if (projectPolicy[2] && projectPolicy[2]!=accessLock) { [compareLock,projectPolicy] compareLock(projectPolicy[2],1); }
-    }
-    [lock] if (lock) { [compareLock,lock] compareLock(lock,0); }
-    [accessLock] if (accessLock) { [compareLock,accessLock] compareLock(accessLock,1); }
-    [] return 0;
-}
-unverified proc compareLock(lock,access) uses [capture,contracts,effects,matchFile,issue] {
-    [capture] capture();
-    [access] if (access) { [effects] effects(); } else { [contracts] contracts(); }
-    [matchFile,lock] if (!matchFile(lock)) {
-        [issue,lock,access] issue(1,access ? "effect-mismatch" : "contract-mismatch",lock);
+    // Each pair checks contracts first, then effects.
+    [] var pos = 0;
+    [pos] while (pos<4) {
+        [baselinePath,pos,preview,projectPolicy,lock,accessLock] var path = baselinePath(pos,preview,projectPolicy[1,2],lock,accessLock);
+        [path] if (path) {
+            [capture] capture();
+            [pos] if (pos%2) { [effects] effects(); } else { [contracts] contracts(); }
+            [matchFile,path] if (!matchFile(path)) {
+                [issue,pos,path] issue(1,pos%2 ? "effect-mismatch" : "contract-mismatch",path);
+            }
+        }
+        [pos] pos = pos+1;
     }
     [] return 0;
 }

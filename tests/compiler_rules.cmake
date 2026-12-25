@@ -39,6 +39,22 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Strict decisions and the four ordered baseline selections.
+string(REPLACE "isExempt(1,definition,contractsEnd,optedOut) == 1"
+               "isExempt(1,definition,contractsEnd,optedOut) == 0" broken "${original}")
+reject("${broken}" "proof-required StrictViolation")
+string(REPLACE "multiple == 0 ? 0 : 2"
+               "multiple == 0 ? 0 : 1" broken "${original}")
+reject("${broken}" "proof-required StrictViolation")
+string(REPLACE "if (position >= 2) { [extra] return extra; }"
+               "if (position >= 1) { [extra] return extra; }" broken "${original}")
+reject("${broken}" "proof-required BaselinePath")
+string(REPLACE "previewing == 1 || declared[position] == extra"
+               "previewing == 1 && declared[position] == extra" broken "${original}")
+reject("${broken}" "proof-required BaselinePath")
+string(REPLACE "position == 0 || position == 2 ? requested"
+               "position == 0 || position == 3 ? requested" broken "${original}")
+reject("${broken}" "proof-required BaselinePath")
 # Nonempty body, skipped dataflow function and final definition.
 string(REPLACE "if (following > 0)" "if (following > 1)" broken "${original}")
 reject("${broken}" "proof-required BodyStop")

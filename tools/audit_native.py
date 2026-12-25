@@ -242,7 +242,8 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
 TRACE_RECORDS = ("bodyStop", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
-TRACE_REFERENCES = ("traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
+POLICY_RULES = ("strictViolation", "baselinePath")
+TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
                     "main", "context", "effects", "effectRecord", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
@@ -5397,6 +5398,62 @@ def check_trace_membership(functions):
             [0, 1], present, valid, writes)
 
 
+def check_policy(procedures, functions, block):
+    """Check the policy decisions and the order in which the CLI applies them."""
+    from prove_runtime import require
+    rule = contract_rule(functions, POLICY_RULES, "project policy")
+    bit, path = [0, 1], [0, 65535]
+    exempt = ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]
+    rule("strictViolation", [["definition", [1, 1024]], ["contractsEnd", [0, 1024]],
+                             ["optedOut", bit], ["multiple", bit]], [0, 2],
+         ["?:", exempt, 1, ["?:", ["==", "multiple", 1], 2, 0]], uses=["IsExempt"])
+
+    def project(index, explicit):
+        declared = at("declared", index)
+        return ["?:", ["==", declared, explicit], 0, declared]
+
+    policy = ["?:", ["==", "position", 0], project(0, "requested"), project(1, "requestedEffects")]
+    rule("baselinePath", [["position", [0, 3]], ["previewing", bit], ["declared", path, [2]],
+                          ["requested", path], ["requestedEffects", path]], path,
+         ["?:", ["==", "position", 2], "requested", ["?:", ["==", "position", 3], "requestedEffects",
+          ["?:", ["==", "previewing", 1], 0, policy]]])
+
+    def do(name, *args):
+        return ["do", call(name, *args)]
+
+    def by_fault(body, intent):
+        return ["?:", ["==", "fault", 1], body, intent]
+
+    failure = do("issue", by_fault(at("fnLine", "f"), at("intentLine", "s")),
+                 by_fault(["text", "unverified-forbidden"], ["text", "unique-intent-required"]),
+                 by_fault(at("fnName", "f"), at("intentName", "s")))
+    active = ["||", "strict", at("projectPolicy")]
+    fault = call("strictViolation", "f", at("pureCount"), at("exempt", "f"), at("multiResult", "s"))
+    require(block("enforce")[:2] == [["var", "f", 1], ["while", ["&&", active, ["<=", "f", at("nf")]], [
+        ["var", "s", at("spec", "f")], ["var", "fault", fault], ["if", "fault", [failure], []],
+        ["set", "f", ["+", "f", 1]]]]], "enforce: wrong strict exemption gate")
+    effects = ["%", "pos", 2]
+    selection = call("baselinePath", "pos", "preview", ["slice", "projectPolicy", 1, 2], "lock", "accessLock")
+    mismatch = ["?:", effects, ["text", "effect-mismatch"], ["text", "contract-mismatch"]]
+    compare = [do("capture"), ["if", effects, [do("effects")], [do("contracts")]],
+               ["if", ["!", call("matchFile", "path")], [do("issue", 1, mismatch, "path")], []]]
+    require(block("enforce")[2:] == [
+        ["var", "pos", 0], ["while", ["<", "pos", 4], [
+            ["var", "path", selection], ["if", "path", compare, []], ["set", "pos", ["+", "pos", 1]]]],
+        ["return", 0]], "enforce: wrong baseline comparison")
+
+    args = ["strict", "lock", "accessLock", "preview"]
+    main = block("main")
+    preview = ["||", ["==", "command", ["text", "preview-contracts"]], ["==", "command", ["text", "preview-effects"]]]
+    require([p["args"] for p in procedures if p["proc"] == "enforce"] == [args] and
+            main[5:7] == [["var", "command", call("arg", 1)], ["var", "preview", preview]] and
+            main[20:22] == [["var", "seq", call("loadProgram", call("arg", 2))], do("enforce", *args)],
+            "main: wrong policy arguments or order")
+    entry = next(p["body"] for p in procedures if p["proc"] == "main")
+    require(not any({"complete", "cacheCommit", "enforce", "loadProgram"} & set(s[0])
+                    for s in graph_statements(entry[:20])), "main: premature policy or cache commit")
+
+
 def check_reachability(procedures, functions, block, record):
     """Bind first-visit, first-use and exemption rules to the same traversal."""
     from prove_runtime import require
@@ -5479,12 +5536,7 @@ def check_reachability(procedures, functions, block, record):
             and block("traceDictionary")[9] == ["do", call("put", ["?:", exempt("f"),
                                                                       ["text", "true"], ["text", "false"]])],
             "wrong global or local exemption selection")
-    require(block("enforce")[0] == ["if", ["||", "strict", at("projectPolicy")], [
-        ["var", "f", 1], ["while", ["<=", "f", at("nf")], [
-            reject(exempt("f"), "f"), ["var", "s", at("spec", "f")],
-            ["if", at("multiResult", "s"), [["do", call("issue", at("intentLine", "s"),
-                ["text", "unique-intent-required"], at("intentName", "s"))]], []], advance("f")]]], []],
-        "enforce: wrong strict exemption gate")
+    check_policy(procedures, functions, block)
     require(block("emitModule")[:5] == [
         reject([">", "f", at("pureCount")], "f"), start, ["var", "i", 1],
         ["while", ["<=", "i", at("pureCount")], [reject(exempt("i", at("reached", "i")), "i"), advance("i")]],
@@ -5502,6 +5554,8 @@ def check_reachability(procedures, functions, block, record):
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
               "traceDeclare": {"traceBindings"},
               "bodyStop": {"checkProcs", "traceBindings"},
+              "strictViolation": {"enforce"}, "baselinePath": {"enforce"},
+              "enforce": {"main"}, "matchFile": {"enforce"},
               "traceRows": {"traceBindings", "traceDictionary", "localGraph", "traceExpr",
                             "traceEmit", "traceBlock", "traceNodes"},
               "traceRef": {"traceExpr", "traceBlock", "traceNodes"},

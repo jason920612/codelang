@@ -123,6 +123,34 @@ fn isExempt implements IsExempt {
     return [selected,definition,contractsEnd,optedOut] = definition <= contractsEnd && optedOut == 0 ? 0 : selected;
 }
 
+// The first error for a definition wins. A raw or opted-out body
+// takes priority over a non-unique contract on the same definition.
+intent StrictViolation(definition: 1..1024, contractsEnd: 0..1024, optedOut: 0..1, multiple: 0..1) -> 0..2 {
+    uses [IsExempt];
+    ensures result == (definition > contractsEnd || optedOut == 1 ? 1 : multiple == 1 ? 2 : 0);
+}
+proc strictViolation implements StrictViolation {
+    [isExempt,definition,contractsEnd,optedOut] if (isExempt(1,definition,contractsEnd,optedOut) == 1) { [] return 1; }
+    [multiple] return multiple == 0 ? 0 : 2;
+}
+
+// Check project contracts and effects before explicit requirements.
+// Preview only skips the project's pair. Identical paths of the same
+// kind are checked once, at the explicit requirement's position.
+intent BaselinePath(position: 0..3, previewing: 0..1, declared[2]: 0..65535,
+                    requested: 0..65535, requestedEffects: 0..65535) -> 0..65535 {
+    uses [];
+    ensures result == (position == 2 ? requested : position == 3 ? requestedEffects : previewing == 1 ? 0 :
+        position == 0 ? (declared[0] == requested ? 0 : declared[0]) :
+        (declared[1] == requestedEffects ? 0 : declared[1]));
+}
+proc baselinePath implements BaselinePath {
+    [position,requested,requestedEffects] var extra = position == 0 || position == 2 ? requested : requestedEffects;
+    [position] if (position >= 2) { [extra] return extra; }
+    [previewing,declared,position,extra] if (previewing == 1 || declared[position] == extra) { [] return 0; }
+    [declared,position] return declared[position];
+}
+
 // A rejected charge leaves the counter at its last valid value. Fresh
 // proof work, interpreter steps and restored proofs use the same bound.
 intent ChargeSteps(meter[1]: 0..1000000, cost: 0..1000000) -> 0..1 {

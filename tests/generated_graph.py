@@ -3255,6 +3255,13 @@ def check(source, graph, effects):
             ("diagnosticOK", ["call", "isExempt", 1, "f", ["at", "pureCount", 0], ["at", "exempt", "f"]],
              ["at", "exempt", "f"]),
             ("enforce", ["at", "exempt", "f"], ["at", "exempt", 0]),
+            ("enforce", ["at", "multiResult", "s"], ["at", "multiResult", "f"]),
+            ("enforce", ["<", "pos", 4], ["<", "pos", 3]),
+            ("enforce", ["slice", "projectPolicy", 1, 2], ["slice", "projectPolicy", 0, 2]),
+            ("enforce", ["call", "matchFile", "path"], ["call", "matchFile", "lock"]),
+            ("enforce", ["call", "capture"], ["call", "finish"]),
+            ("main", ["call", "enforce", "strict", "lock", "accessLock", "preview"],
+             ["call", "enforce", "strict", "accessLock", "lock", "preview"]),
             ("traceDictionary", ["at", "exempt", "f"], ["at", "exempt", 0]),
             ("main", ["call", "complete", ["call", "context", ["call", "arg", 3]]],
              ["call", "context", ["call", "arg", 3]]),
@@ -3295,6 +3302,8 @@ def check(source, graph, effects):
                             ("accessPrefix", "ensures"), ("accessPrefix", "requires"),
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
                             ("bodyStop", "requires"), ("bodyStop", "ensures"),
+                            ("strictViolation", "uses"), ("strictViolation", "ensures"),
+                            ("baselinePath", "inputs"), ("baselinePath", "ensures"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
