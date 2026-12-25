@@ -355,6 +355,36 @@ def prove_name_scan():
 
 
 @lru_cache(maxsize=1)
+def prove_member_scan():
+    """Induction over the two path cursors, independent of actual path lengths."""
+    from prove_runtime import ONE, LEN, N, POS, START, LAST, entails
+    zero = ONE.times(0)
+    # A bad suffix selects n=0. Otherwise n is the entire decoded length.
+    # Invalid bytes leave first=-1 and no subsequent iteration is possible.
+    # LAST is the bound returned by memberLength, N is the scan cursor.
+    limit = (zero - LEN, LEN - ONE.times(LIMIT), zero - LAST, LAST - LEN)
+    head = limit + (zero - N, N - LAST)
+    more = head + (N + ONE - LAST,)
+    entails(more, (zero - N, N + ONE - LEN, N + ONE - ONE.times(LIMIT), N + ONE - LAST,
+                   LAST - (N + ONE) + ONE - (LAST - N)), "member read and progress")
+    # On a valid suffix LAST=LEN. A normal loop exit reaches exactly LEN.
+    done = head + (LEN - LAST, LAST - N)
+    entails(done, (LEN - N, N - LEN), "consumed whole member")
+    entails(head + (LAST,), (N,), "bad extension leaves the cursor at zero")
+    # POS walks back from the command-line path length, without applying
+    # the language's string limit. Both slash tests read the same byte.
+    prefix = (zero - START, zero - POS, POS - START)
+    prev = POS - ONE
+    entails(prefix + (ONE - POS,), (zero - prev, prev + ONE - START, prev - START,
+            prev + ONE - POS), "directory read and progress")
+    # A successful separator probe at LAST returns precisely LAST+1
+    # bytes, keeping the separator and dropping all bytes after it.
+    entails(prefix + (ONE - POS, LAST - prev, prev - LAST),
+            (zero - LAST, LAST + ONE - START, POS - LAST - ONE, LAST + ONE - POS),
+            "directory prefix includes the final separator")
+
+
+@lru_cache(maxsize=1)
 def prove_adjacent():
     """Two spans of one byte sequence meeting at POS form the outer span."""
     from prove_runtime import ONE, LEN, START, LAST, POS, N, entails

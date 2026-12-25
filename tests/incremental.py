@@ -693,6 +693,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("showNumber", "num(x);", "num(0 * x);", check_graph_expression, "incorrect graph integer serialization"),
         ("showNumber", "(-9223372036854775807LL - 1LL)", "(-9223372036854775807LL - 0LL)",
          check_graph_expression, "incorrect graph integer serialization"),
+        ("memberPath", "memberStep(first, byte(name, i))", "memberStep(first, byte(name, i + 1))",
+         check_token_storage, "incorrect member scan"),
+        ("manifest", "memberPath(directory, readWord(0), 1)", "memberPath(directory, readWord(0), 0)",
+         check_token_storage, "incorrect project member binding"),
         ("lex", "symbolWidth(c, byte(src, i), mode)", "symbolWidth(c, byte(src, i + 1), mode)",
          check_token_storage, "incorrect token scan"),
         ("take", "tokens[next], s)", "tokens[next], 0 * s)",
@@ -1434,6 +1438,11 @@ unverified proc main() uses [top,num,data] {
             (contract, public.replace("ensures", "requires x < 10; ensures"), "main.cl:2: precondition"),
             (entry, caller.replace("[top,num,data]", "[top,num]"), "missing-dependency"),
             (manifest, 'project ["../other.cl"];', "source-path"),
+            (manifest, 'project ["lib//leaf.cl"];', "source-path"),
+            (manifest, 'project ["lib/.leaf.cl"];', "source-path"),
+            (manifest, 'project ["lib/leaf.json"];', "source-path"),
+            (manifest, listing + ' contracts "lib/leaf.cl";', "source-path"),
+            (manifest, listing + ' effects "lib/.json";', "source-path"),
             (manifest, 'project ["main.cl","main.cl"];', "duplicate-source"),
             (manifest, 'project ["main.cl","api.cl"];', "missing-implementation")]:
         old = file.read_bytes()

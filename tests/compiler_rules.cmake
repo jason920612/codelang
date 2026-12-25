@@ -211,6 +211,16 @@ reject("${broken}" "(proof-required|postcondition) LiteralWidth")
 string(REPLACE "afterByte == 92 || afterByte == 34 ? 2 : 0"
                "afterByte == 92 || afterByte == 34 ? 1 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) LiteralWidth")
+# The suffix length must be checked before the first byte of the slice.
+string(REPLACE "if (#name <= 3)" "if (#name <= 2)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MemberLength")
+string(REPLACE [=[name[#name-5:#name] != ".json"]=]
+               [=[name[#name-5:#name] != ".JSON"]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MemberLength")
+string(REPLACE "return first == 0 ? 1 : -1;" "return first == 0 ? 0 : -1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MemberStep")
+string(REPLACE "first == 1 && c == 46 ? -1 : 0;" "first == 1 && c == 46 ? 0 : -1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MemberStep")
 # The spelling is part of the compiled value. Check JSON precision, source
 # mode, C signed suffixes and the one magnitude that cannot be negated.
 string(REPLACE "x < -9007199254740991 || x > 9007199254740991 ? 1 : 0"

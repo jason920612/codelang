@@ -2089,7 +2089,8 @@ def check(source, graph, effects):
                             ("loanShift", "updates"), ("loanShift", "ensures"), ("loanGuard", "ensures"),
                             ("relativeGuard", "ensures"), ("appendGuard", "ensures"), ("knownAlias", "inputs"),
                             ("publishGuards", "updates"), ("publishGuards", "requires"), ("viewStarts", "uses"),
-                            ("literalOffset", "inputs")):
+                            ("literalOffset", "inputs"), ("memberLength", "ensures"), ("memberLength", "inputs"),
+                            ("memberStep", "ensures"), ("memberStep", "output")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("guardKind", "ensures"), ("guardKind", "uses"),
@@ -2475,6 +2476,15 @@ def check(source, graph, effects):
             ("lex", ["+", "i", "step"], ["+", "i", 1]),
             ("lex", ["+", "decoded", 1], "decoded"),
             ("lex", ["+", "a", "width"], ["+", "a", 1]),
+            ("memberPath", ["call", "memberLength", "name", "baseline"], ["call", "memberLength", "name", 0]),
+            ("memberPath", ["call", "byte", "name", "i"], ["call", "byte", "directory", "i"]),
+            ("memberPath", ["call", "memberStep", "first", ["call", "byte", "name", "i"]],
+                           ["call", "memberStep", 0, ["call", "byte", "name", "i"]]),
+            ("memberPath", [">=", "first", 0], [">", "first", 0]),
+            ("memberPath", ["call", "put", "directory"], ["call", "put", "name"]),
+            ("manifest", ["call", "part", "root", 0, "prefix"], ["call", "part", "root", 0, 0]),
+            ("manifest", ["call", "memberPath", "directory", ["call", "readWord", 0], 1],
+                         ["call", "memberPath", "directory", ["call", "readWord", 0], 0]),
             ("loadProgram", ["at", "tokens", 0], ["at", "tokens", 1]),
             ("loadProgram", ["at", "tokens", "next"], ["at", "tokens", "end"]),
             ("loadProgram", ["at", "tokens", ["at", "tails", "j"]], ["at", "tokens", "j"]),

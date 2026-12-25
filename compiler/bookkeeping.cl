@@ -337,6 +337,35 @@ proc pop implements Pop {
     [expected,prior] return expected == 0 ? prior : 1;
 }
 
+// Only scan a quoted member after checking its full extension. Zero
+// denotes failure. A valid relative name is longer than the suffix.
+intent MemberLength(name: string, baseline: 0..1) -> 0..4096 {
+    uses [];
+    ensures result == (baseline == 1 ?
+        (#name > 5 && name[#name-5:#name] == ".json" ? #name : 0) :
+        (#name > 3 && name[#name-3:#name] == ".cl" ? #name : 0));
+}
+proc memberLength implements MemberLength {
+    [baseline] if (baseline == 0) {
+        [name] if (#name <= 3) { [] return 0; }
+        [name] return name[#name-3:#name] != ".cl" ? 0 : #name;
+    }
+    [name] if (#name <= 5) { [] return 0; }
+    [name] return name[#name-5:#name] != ".json" ? 0 : #name;
+}
+
+// 1 starts a component, 0 continues it, -1 rejects the whole name.
+intent MemberStep(first: 0..1, c: 0..255) -> -1..1 {
+    uses [];
+    ensures result == (c < 32 || c == 58 || c == 92 ||
+        first == 1 && (c == 46 || c == 47) ? -1 : c == 47 ? 1 : 0);
+}
+proc memberStep implements MemberStep {
+    [c] if (c == 47) { [first] return first == 0 ? 1 : -1; }
+    [c] if (c <= 31 || c == 92 || c == 58) { [] return -1; }
+    [first,c] return first == 1 && c == 46 ? -1 : 0;
+}
+
 // Select only an input slot of this implementation. A missing request
 // returns -1, an unresolved or out-of-scope parameter returns -2.
 intent BeginProof(initial[1]: 0..1000000, active[1]: 0..1, found[1]: -1..1,

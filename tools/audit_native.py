@@ -1552,7 +1552,7 @@ TOKEN_QUERIES = {
     "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
     "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
-    "memberPath": (2, 0), "manifest": (1, 1), "loadProgram": (0, 4),
+    "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
 TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
@@ -2242,7 +2242,7 @@ def check_declarations(procedures):
 
 
 LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind", "documentMode",
-                 "symbolWidth", "literalWidth")
+                 "symbolWidth", "literalWidth", "memberLength", "memberStep")
 
 
 BINDING_FUNCTIONS = ("operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
@@ -2369,6 +2369,18 @@ def check_lex_rules(functions):
     escape = ["?:", one_of("afterByte", '"\\nrt'), 2, 0]
     rule("literalWidth", [*char, ["afterByte", byte], ["decoded", [0, 4096]]], [0, 2],
          ["?:", invalid, 0, ["?:", ["!=", "c", ord("\\")], 1, escape]])
+
+    def extension(suffix):
+        n = ["#", "name"]
+        end = ["span", "name", ["-", n, len(suffix)], n]
+        return ["?:", ["&&", [">", n, len(suffix)], ["==", end, ["text", suffix]]], n, 0]
+
+    rule("memberLength", [["name", ["string"]], ["baseline", bit]], [0, 4096],
+         ["?:", ["==", "baseline", 1], extension(".json"), extension(".cl")])
+    invalid = either(["<", "c", 32], one_of("c", ":"), one_of("c", "\\"),
+                     ["&&", ["==", "first", 1], one_of("c", "./")])
+    rule("memberStep", [["first", bit], *char], [-1, 1],
+         ["?:", invalid, -1, ["?:", one_of("c", "/"), 1, 0]])
 
 
 def check_cursor_contracts(functions):
@@ -2546,6 +2558,65 @@ def check_token_requests(procedures):
     require(not reads, "missing unconditional token reader")
 
 
+def check_members(procedures, bodies, buffers):
+    """Check each member before storing it, including both baseline paths."""
+    from prove_runtime import require
+    from prove_strings import prove_member_scan
+    prove_member_scan()
+    require(buffers.get("files") == 65 and buffers.get("projectPolicy") == 3 and buffers.get("fileCount") == 1,
+            "incorrect project storage")
+    for name, caller in (("memberLength", "memberPath"), ("memberStep", "memberPath"),
+                         ("memberPath", "manifest"), ("manifest", "loadProgram")):
+        require([p["proc"] for p in procedures if name in p["uses"]] == [caller], name + ": incorrect project caller")
+    args = {p["proc"]: p["args"] for p in procedures if p["proc"] in ("memberPath", "manifest")}
+    require(args == {"memberPath": ["directory", "name", "baseline"], "manifest": ["root"]},
+            "incorrect project inputs")
+
+    def do(name, *args):
+        return ["do", call(name, *args)]
+
+    def fail(test, code, value=None):
+        error = do("error", ["text", code]) if value is None else do(
+            "issue", call("row", "currentToken"), ["text", code], value)
+        return ["if", test, [error], []]
+
+    def take(text):
+        return call("take", ["text", text])
+
+    def path(kind):
+        return call("memberPath", "directory", call("readWord", 0), kind)
+
+    require(bodies["memberPath"] == [
+        ["var", "n", call("memberLength", "name", "baseline")], ["var", "i", 0], ["var", "first", 1],
+        ["while", ["&&", ["<", "i", "n"], [">=", "first", 0]], [
+            ["set", "first", call("memberStep", "first", call("byte", "name", "i"))],
+            ["set", "i", ["+", "i", 1]]]],
+        fail("first", "source-path", "name"), do("capture"), do("put", "directory"), do("put", "name"),
+        ["return", call("finish")]], "memberPath: incorrect member scan")
+
+    prev = ["-", "prefix", 1]
+    last = call("byte", "root", prev)
+    more = ["&&", ["&&", "prefix", ["!=", last, ord("/")]], ["!=", last, ord("\\")]]
+    policy = at("projectPolicy", "fieldIndex")
+    require(bodies["manifest"] == [
+        do("need", ["text", "["]), ["var", "prefix", call("len", "root")],
+        ["while", more, [["set", "prefix", prev]]], ["var", "directory", call("part", "root", 0, "prefix")],
+        ["var", "more", 1], ["while", "more", [
+            ["var", "i", ["+", at("fileCount"), 1]], fail([">", "i", 64], "limit"),
+            ["var", "path", path(0)], ["var", "j", 1],
+            ["while", ["<", "j", "i"], [fail(["==", at("files", "j"), "path"], "duplicate-source", "path"),
+                                        ["set", "j", ["+", "j", 1]]]],
+            ["set", at("files", "i"), "path"], ["set", at("fileCount"), "i"], ["set", "more", take(",")]]],
+        do("need", ["text", "]"]), do("need", ["text", ";"]),
+        ["while", call("peek", "currentToken", ["text", "$string"]), [
+            ["var", "fieldIndex", 0],
+            ["if", ["!", take("strict")], [
+                ["if", take("contracts"), [["set", "fieldIndex", 1]],
+                 [fail(["!", take("effects")], "trailing-data"), ["set", "fieldIndex", 2]]]], []],
+            fail(policy, "duplicate-policy"), ["set", policy, ["?:", "fieldIndex", path(1), 1]],
+            do("need", ["text", ";"])]], ["return", 0]], "manifest: incorrect project member binding")
+
+
 def check_token_storage(procedures, buffers):
     """Bind the one-word cursor to the packed table at every transfer."""
     from prove_runtime import require
@@ -2556,6 +2627,7 @@ def check_token_storage(procedures, buffers):
     require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
     check_lexer(bodies)
     check_token_requests(procedures)
+    check_members(procedures, bodies, buffers)
     from prove_strings import prove_name_scan
     prove_name_scan()
     for rule, clients in (("nameStep", {"lex", "readWord", "parseFactors"}), ("factorSign", {"parseFactors"})):
@@ -2592,7 +2664,7 @@ def check_token_storage(procedures, buffers):
     require(load[2:4] == [["do", call("lex", "input", 0, 0)], ["do", select(0)]]
             and load[5][:2] == ["if", call("take", ["text", "project"])], "missing first token")
     members = load[5][2]
-    require(members[1:4] == [["var", "next", 0], ["var", "total", 0], ["var", "i", 1]]
+    require(members[0] == ["do", call("manifest", "root")] and members[1:4] == [["var", "next", 0], ["var", "total", 0], ["var", "i", 1]]
             and members[4][:2] == ["while", ["<=", "i", at("fileCount")]], "incorrect member loop")
     scan = members[4][2]
     require(scan[3:6] == [["var", "end", call("lex", "src", "next", "i")],

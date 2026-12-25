@@ -3452,6 +3452,35 @@ for(int j=0;j<1;++j) if(v1[j]<524288LL||v1[j]>67658620665855LL) cl_stop("argumen
 if(v2<524288LL||v2>67658620665855LL) cl_stop("argument-range");
 if(v3<0LL||v3>65535LL) cl_stop("argument-range");
 return f_pop(v0,v1,v2,v3);}
+static long long f_memberLength(const char *v0, long long v1) {
+if((v1 == (0LL))){
+if((((long long)cl_text_length(v0)) <= (3LL))){
+return (0LL);
+}
+return ((cl_text_different(cl_text_span(v0,(((long long)cl_text_length(v0)) - (3LL)),((long long)cl_text_length(v0))).data,".cl")!=0) ? (0LL) : ((long long)cl_text_length(v0)));
+}
+if((((long long)cl_text_length(v0)) <= (5LL))){
+return (0LL);
+}
+return ((cl_text_different(cl_text_span(v0,(((long long)cl_text_length(v0)) - (5LL)),((long long)cl_text_length(v0))).data,".json")!=0) ? (0LL) : ((long long)cl_text_length(v0)));
+}
+static V z_memberLength(V t0,V v1){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+return f_memberLength(v0,v1);}
+static long long f_memberStep(long long v0, long long v1) {
+if((v1 == (47LL))){
+return ((v0 == (0LL)) ? (1LL) : (-1LL));
+}
+if((((v1 <= (31LL)) || (v1 == (92LL))) || (v1 == (58LL)))){
+return (-1LL);
+}
+return (((v0 == (1LL)) && (v1 == (46LL))) ? (-1LL) : (0LL));
+}
+static V z_memberStep(V v0,V v1){
+if(v0<0LL||v0>1LL) cl_stop("argument-range");
+if(v1<0LL||v1>255LL) cl_stop("argument-range");
+return f_memberStep(v0,v1);}
 static long long f_beginProof(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5, long long v6, long long v7) {
 v0[(0LL)]=v3;
 v1[(0LL)]=v4;
@@ -5474,7 +5503,7 @@ static V z_traceContract(V v_s);
 static V z_traceNodes(V v_f);
 static V z_localGraph(V v_f,V v_name,V v_links);
 static V z_variableContext(V v_owner,V v_name,V v_batch,V v_links);
-static V z_memberPath(V v_root,V v_name,V v_baseline);
+static V z_memberPath(V v_directory,V v_name,V v_baseline);
 static V z_manifest(V v_root);
 static V z_loadProgram(V v_root);
 static V z_reuseProof(V v_f,V v_s);
@@ -14358,32 +14387,20 @@ if((!v_f)){
 return cl_leave((t[0]=cl_literal(&l[6],"\012"),z_put(t[0])));
 }
 }
-static V z_memberPath(V v_root,V v_name,V v_baseline){V t[3];static V l[4];cl_enter();
+static V z_memberPath(V v_directory,V v_name,V v_baseline){V t[3];static V l[1];cl_enter();
 {
-V v_n=(t[0]=v_name,z_len(t[0]));
-V v_suffix=(v_baseline?cl_literal(&l[0],".json"):cl_literal(&l[1],".cl"));
-V v_width=(t[0]=v_suffix,z_len(t[0]));
-if(((t[0]=v_n,t[1]=v_width,t[0]<=t[1])||(t[0]=(t[0]=v_name,t[1]=(t[1]=v_n,t[2]=v_width,cl_sub(t[1],t[2])),t[2]=v_width,z_part(t[0],t[1],t[2])),t[1]=v_suffix,t[0]!=t[1]))){
-(t[0]=(z_row(b_currentToken)),t[1]=cl_literal(&l[2],"source-path"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
-}
+V v_n=(t[0]=v_name,t[1]=v_baseline,z_memberLength(t[0],t[1]));
 V v_i=(0LL);
-V v_start=(0LL);
-while((t[0]=v_i,t[1]=v_n,t[0]<t[1])){
-V v_c=(t[0]=v_name,t[1]=v_i,z_byte(t[0],t[1]));
-if(((((t[0]=v_c,t[1]=(32LL),t[0]<t[1])||(t[0]=v_c,t[1]=(58LL),t[0]==t[1]))||(t[0]=v_c,t[1]=(92LL),t[0]==t[1]))||((t[0]=v_i,t[1]=v_start,t[0]==t[1])&&((t[0]=v_c,t[1]=(47LL),t[0]==t[1])||(t[0]=v_c,t[1]=(46LL),t[0]==t[1]))))){
-(t[0]=(z_row(b_currentToken)),t[1]=cl_literal(&l[3],"source-path"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
-}
-if((t[0]=v_c,t[1]=(47LL),t[0]==t[1])){
-v_start=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
-}
+V v_first=(1LL);
+while(((t[0]=v_i,t[1]=v_n,t[0]<t[1])&&(t[0]=v_first,t[1]=(0LL),t[0]>=t[1]))){
+v_first=(t[0]=v_first,t[1]=(t[1]=v_name,t[2]=v_i,z_byte(t[1],t[2])),z_memberStep(t[0],t[1]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-V v_prefix=(t[0]=v_root,z_len(t[0]));
-while(((v_prefix&&(t[0]=(t[0]=v_root,t[1]=(t[1]=v_prefix,t[2]=(1LL),cl_sub(t[1],t[2])),z_byte(t[0],t[1])),t[1]=(47LL),t[0]!=t[1]))&&(t[0]=(t[0]=v_root,t[1]=(t[1]=v_prefix,t[2]=(1LL),cl_sub(t[1],t[2])),z_byte(t[0],t[1])),t[1]=(92LL),t[0]!=t[1]))){
-v_prefix=(t[0]=v_prefix,t[1]=(1LL),cl_sub(t[0],t[1]));
+if(v_first){
+(t[0]=(z_row(b_currentToken)),t[1]=cl_literal(&l[0],"source-path"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
 (z_capture());
-(t[0]=(t[0]=v_root,t[1]=(0LL),t[2]=v_prefix,z_part(t[0],t[1],t[2])),z_put(t[0]));
+(t[0]=v_directory,z_put(t[0]));
 (t[0]=v_name,z_put(t[0]));
 return cl_leave((z_finish()));
 }
@@ -14391,13 +14408,18 @@ return cl_leave((z_finish()));
 static V z_manifest(V v_root){V t[4];static V l[13];cl_enter();
 {
 (t[0]=cl_literal(&l[0],"["),z_need(t[0]));
+V v_prefix=(t[0]=v_root,z_len(t[0]));
+while(((v_prefix&&(t[0]=(t[0]=v_root,t[1]=(t[1]=v_prefix,t[2]=(1LL),cl_sub(t[1],t[2])),z_byte(t[0],t[1])),t[1]=(47LL),t[0]!=t[1]))&&(t[0]=(t[0]=v_root,t[1]=(t[1]=v_prefix,t[2]=(1LL),cl_sub(t[1],t[2])),z_byte(t[0],t[1])),t[1]=(92LL),t[0]!=t[1]))){
+v_prefix=(t[0]=v_prefix,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+V v_directory=(t[0]=v_root,t[1]=(0LL),t[2]=v_prefix,z_part(t[0],t[1],t[2]));
 V v_more=(1LL);
 while(v_more){
 V v_i=(t[0]=AT(b_fileCount,(0LL)),t[1]=(1LL),cl_add(t[0],t[1]));
 if((t[0]=v_i,t[1]=(64LL),t[0]>t[1])){
 (t[0]=cl_literal(&l[1],"limit"),z_error(t[0]));
 }
-V v_path=(t[0]=v_root,t[1]=(t[1]=(0LL),z_readWord(t[1])),t[2]=(0LL),z_memberPath(t[0],t[1],t[2]));
+V v_path=(t[0]=v_directory,t[1]=(t[1]=(0LL),z_readWord(t[1])),t[2]=(0LL),z_memberPath(t[0],t[1],t[2]));
 V v_j=(1LL);
 while((t[0]=v_j,t[1]=v_i,t[0]<t[1])){
 if((t[0]=AT(b_files,v_j),t[1]=v_path,t[0]==t[1])){
@@ -14430,7 +14452,7 @@ if(AT(b_projectPolicy,v_fieldIndex)){
 (t[0]=cl_literal(&l[11],"duplicate-policy"),z_error(t[0]));
 }
 t[0]=CL_INDEX(b_projectPolicy,v_fieldIndex);
-b_projectPolicy[t[0]]=(v_fieldIndex?(t[1]=v_root,t[2]=(t[2]=(0LL),z_readWord(t[2])),t[3]=(1LL),z_memberPath(t[1],t[2],t[3])):(1LL));
+b_projectPolicy[t[0]]=(v_fieldIndex?(t[1]=v_directory,t[2]=(t[2]=(0LL),z_readWord(t[2])),t[3]=(1LL),z_memberPath(t[1],t[2],t[3])):(1LL));
 (t[0]=cl_literal(&l[12],";"),z_need(t[0]));
 }
 return cl_leave((0LL));

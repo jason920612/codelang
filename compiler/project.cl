@@ -3,33 +3,31 @@
 // Extra project requirements apply even to a direct invocation of clc.
 // Slots: strict mode, reviewed contract file, reviewed effects file.
 buffer projectPolicy[3];
-unverified proc memberPath(root,name,baseline) uses [len,part,issue,row,byte,capture,put,finish,currentToken] {
-    [len,name] var n = len(name);
-    [baseline] var suffix = baseline ? ".json" : ".cl";
-    [len,suffix] var width = len(suffix);
-    [n,width,part,name,suffix] if (n<=width || part(name,n-width,width)!=suffix) { [issue,row,name,currentToken] issue(row(currentToken),"source-path",name); }
+unverified proc memberPath(directory,name,baseline) uses [memberLength,memberStep,issue,row,byte,capture,put,finish,currentToken] {
+    [memberLength,name,baseline] var n = memberLength(name,baseline);
     [] var i = 0;
-    [] var start = 0;
-    [i,n] while (i<n) {
-        [byte,name,i] var c = byte(name,i);
-        [c,i,start] if (c<32 || c==58 || c==92 || (i==start && (c==47 || c==46))) {
-            [issue,row,name,currentToken] issue(row(currentToken),"source-path",name);
-        }
-        [c] if (c==47) { [i] start = i+1; }
+    [] var first = 1;
+    [i,n,first] while (i<n && first>=0) {
+        [memberStep,first,byte,name,i] first = memberStep(first,byte(name,i));
         [i] i = i+1;
     }
-    [len,root] var prefix = len(root);
-    [prefix,byte,root] while (prefix && byte(root,prefix-1)!=47 && byte(root,prefix-1)!=92) { [prefix] prefix = prefix-1; }
-    [capture] capture(); [put,part,root,prefix] put(part(root,0,prefix)); [put,name] put(name);
+    // An invalid extension leaves first at 1. A bad component sets -1.
+    [first] if (first) { [issue,row,name,currentToken] issue(row(currentToken),"source-path",name); }
+    [capture] capture(); [put,directory] put(directory); [put,name] put(name);
     [finish] return finish();
 }
-unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPath,readWord,files,issue,row,take,peek,currentToken] {
+unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,take,peek,currentToken] {
     [need] need("[");
+    // The caller's directory can be longer than a source string.
+    // Compute it once and preserve the native path capacity.
+    [len,root] var prefix = len(root);
+    [prefix,byte,root] while (prefix && byte(root,prefix-1)!=47 && byte(root,prefix-1)!=92) { [prefix] prefix = prefix-1; }
+    [part,root,prefix] var directory = part(root,0,prefix);
     [] var more = 1;
     [more] while (more) {
         [fileCount] var i = fileCount[0]+1;
         [i] if (i>64) { [error] error("limit"); }
-        [memberPath,root,readWord] var path = memberPath(root,readWord(0),0);
+        [memberPath,directory,readWord] var path = memberPath(directory,readWord(0),0);
         [] var j = 1;
         [j,i] while (j<i) {
             [files,j,path] if (files[j]==path) { [issue,row,path,currentToken] issue(row(currentToken),"duplicate-source",path); }
@@ -50,7 +48,7 @@ unverified proc manifest(root) uses [projectPolicy,need,fileCount,error,memberPa
             }
         }
         [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-        [projectPolicy,fieldIndex,memberPath,root,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(root,readWord(0),1) : 1;
+        [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(0),1) : 1;
         [need] need(";");
     }
     [] return 0;
