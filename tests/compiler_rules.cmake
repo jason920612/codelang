@@ -46,17 +46,20 @@ reject("${broken}" "output-range updatePosition")
 string(REPLACE "current > 32768 ? current - 32768 : current"
                "current > 32768 ? current - 32767 : current" broken "${original}")
 reject("${broken}" "output-range storeIndex")
-string(REPLACE "if (verdict == 1) { [rowId] return -rowId; }"
-               "if (verdict != 0) { [rowId] return -rowId; }" broken "${original}")
+string(REPLACE "if (verdict == 1) { [historySecond,entry] return -historySecond(entry); }"
+               "if (verdict != 0) { [historySecond,entry] return -historySecond(entry); }" broken "${original}")
 reject("${broken}" "proof-required StoreStep")
-string(REPLACE "if (first == 0) { [prior] return prior; }"
-               "if (first == 1) { [prior] return prior; }" broken "${original}")
+string(REPLACE "[current] if (current < 32768) { [prior] return prior; }"
+               "[current] if (current > 32768) { [prior] return prior; }" broken "${original}")
 reject("${broken}" "proof-required StoreStep")
-string(REPLACE "return prior == 0 ? saved : 32768 + prior;"
-               "return prior == 0 ? saved : prior;" broken "${original}")
+string(REPLACE "return prior == 0 ? saved - 32768 : 32768 + prior;"
+               "return prior == 0 ? saved - 32768 : prior;" broken "${original}")
 reject("${broken}" "proof-required StoreStep")
-string(REPLACE "return prior == 0 ? saved : 32768 + prior;"
-               "return prior == 0 ? saved - 1 : 32768 + prior;" broken "${original}")
+string(REPLACE "return prior == 0 ? saved - 32768 : 32768 + prior;"
+               "return prior == 0 ? saved - 32769 : 32768 + prior;" broken "${original}")
+reject("${broken}" "proof-required StoreStep")
+string(REPLACE "return -historySecond(entry);"
+               "return 0 - (historySecond(entry) - 1);" broken "${original}")
 reject("${broken}" "proof-required StoreStep")
 # Strict decisions and the four ordered baseline selections.
 string(REPLACE "isExempt(1,definition,contractsEnd,optedOut) == 1"
@@ -1927,8 +1930,14 @@ reject("${broken}" "proof-required FinishWrites")
 string(REPLACE "writeDebt(declared[j],remaining[j],head[j])"
                "writeDebt(declared[j],remaining[0],head[j])" broken "${original}")
 reject("${broken}" "proof-required FinishWrites")
-string(REPLACE "[saved,j,head] saved[j] = head[j];"
-               "[saved,j,head] saved[j] = head[7-j];" broken "${original}")
+string(REPLACE "[missing,start] return missing == 8 ? 0 : start + missing;"
+               "[missing,start] return missing == 8 ? start : start + missing;" broken "${original}")
+reject("${broken}" "proof-required FinishWrites")
+string(REPLACE "[saved,j,head] saved[j] = 32768 + head[j];"
+               "[saved,j,head] saved[j] = 32768 + head[7-j];" broken "${original}")
+reject("${broken}" "update-value saved")
+string(REPLACE "[saved,j,head] saved[j] = 32768 + head[j];"
+               "[saved,j,head] saved[j] = head[j];" broken "${original}")
 reject("${broken}" "update-value saved")
 string(REPLACE "[head,j] head[j] = 0;"
                "[head,j] head[j] = 1;" broken "${original}")

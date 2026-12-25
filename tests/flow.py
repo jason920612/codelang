@@ -4729,7 +4729,17 @@ proc fill implements Fill {
     assert b"(2 symbolic paths)" in invoke(clc, "check", src, "--strict")
     for k in ("0", "1"):
         assert invoke(clc, "run", src, "fill", "0", "2", k, "--strict").strip() == b"0 1 1"
+    # Distinct values make it observable which of the two records won.
+    varied = dynamic.replace("a[0] = 1;", "a[0] = k;").replace("a[1] = 1;", "a[1] = 1-k;")
+    varied = varied.replace("a[k] = 1;", "a[k] = 0;")
+    src.write_text(varied)
+    assert b"(2 symbolic paths)" in invoke(clc, "check", src, "--strict")
+    for k in (0, 1):
+        result = invoke(clc, "run", src, "fill", "2", "2", str(k), "--strict")
+        assert list(map(int, result.split())) == [0, k, 1-k]
     for text, error in [
+        (varied.replace("a[1-k] = 1;", "a[1-k] = 0;"), ":3: update-value a"),
+        (varied.replace("a[k] = 0;", "a[k] = 1;"), ":4: update-value a"),
         (dynamic.replace("a[1-k] = 1;", "a[1-k] = 2;"), ":3: update-value a"),
         (dynamic.replace("a[1-k] = 1;", "a[k] = 1;"), ":4: update-index a"),
         (dynamic.replace("a[0] = 1;", "a[0] = 2;").replace("a[1] = 1;", "a[0] = 1;"),

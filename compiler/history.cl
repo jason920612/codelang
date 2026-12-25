@@ -133,7 +133,7 @@ proc updatePosition implements UpdatePosition {
 }
 
 // The upper half searches for a known equality before the lower half
-// may split paths. Negative results identify a match. Zero is exhaustion.
+// may split paths. The gap at 32768 never denotes a live row.
 intent StoreIndex(current: 1..65535) -> 1..32767 {
     uses [];
     requires current != 32768;
@@ -143,17 +143,26 @@ fn storeIndex implements StoreIndex {
     return [current] = current > 32768 ? current - 32768 : current;
 }
 
-intent StoreStep(first: 0..1, rowId: 1..32767, saved: 1..32767, prior: 0..32767, verdict: -1..1) -> -32767..65535 {
-    uses [];
-    requires prior < rowId && rowId <= saved;
-    ensures result == (verdict == 1 ? -rowId : first == 0 ? prior : prior == 0 ? saved : 32768 + prior)
-        && result < first * 32768 + rowId && result != 32768
-        && (result > 32768 ? result - 32768 : result) <= saved && -result <= saved;
+// A successful comparison yields the recorded symbolic value directly.
+// Only live values have IDs above 32. Zero means no match in either pass.
+intent StoreStep<i64>(current: 1..65535, saved: 32769..65535,
+        entry: 17592186044416..52776558133247, verdict: -1..1) -> -32767..65535 {
+    uses [HistoryPrevious,HistorySecond];
+    requires current != 32768 && entry % 32768 >= 33 &&
+        (current < 32768 ? current : current - 32768) <= saved - 32768 &&
+        entry / 32768 / 32768 - 16384 < (current < 32768 ? current : current - 32768);
+    ensures result == (verdict == 1 ? -(entry % 32768) :
+        current < 32768 ? entry / 32768 / 32768 - 16384 :
+        entry / 32768 / 32768 - 16384 == 0 ? saved - 32768 : 32768 + (entry / 32768 / 32768 - 16384))
+        && result < current && result != 32768
+        && (result > 32768 ? result - 32768 : result) <= saved - 32768 &&
+        (result >= 0 || -result >= 33);
 }
 proc storeStep implements StoreStep {
-    [verdict] if (verdict == 1) { [rowId] return -rowId; }
-    [first] if (first == 0) { [prior] return prior; }
-    [prior,saved] return prior == 0 ? saved : 32768 + prior;
+    [historyPrevious,entry] var prior = historyPrevious(entry);
+    [verdict] if (verdict == 1) { [historySecond,entry] return -historySecond(entry); }
+    [current] if (current < 32768) { [prior] return prior; }
+    [prior,saved] return prior == 0 ? saved - 32768 : 32768 + prior;
 }
 
 // A declared write must spend its full quota and leave a nonempty
@@ -171,20 +180,21 @@ proc writeDebt implements WriteDebt {
     [declared,remaining] return declared * remaining;
 }
 
-// Save the eight parameter histories and restore their input views.
-// Report the first incomplete parameter in signature order, or eight.
-// The ninth counter, reserved for local arrays, is outside this slice.
-intent FinishWrites(head[8]: 0..32767, saved[8]: 0..32767,
-        remaining[8]: 0..16, declared[8]: 0..16) -> 0..8 {
+// Tag each chain head for the first search and restore the input views.
+// Return the first missing parameter's table index, or zero on success.
+// A zero head encodes as 32768 and cannot start a search. The ninth
+// counter, reserved for local arrays, is outside this slice.
+intent FinishWrites(head[8]: 0..32767, saved[8]: 0..65535,
+        remaining[8]: 0..16, declared[8]: 0..16, start: 8..8192) -> 0..8199 {
     uses [WriteDebt];
-    updates saved[0] = head[0];
-    updates saved[1] = head[1];
-    updates saved[2] = head[2];
-    updates saved[3] = head[3];
-    updates saved[4] = head[4];
-    updates saved[5] = head[5];
-    updates saved[6] = head[6];
-    updates saved[7] = head[7];
+    updates saved[0] = 32768 + head[0];
+    updates saved[1] = 32768 + head[1];
+    updates saved[2] = 32768 + head[2];
+    updates saved[3] = 32768 + head[3];
+    updates saved[4] = 32768 + head[4];
+    updates saved[5] = 32768 + head[5];
+    updates saved[6] = 32768 + head[6];
+    updates saved[7] = 32768 + head[7];
     updates head[0] = 0;
     updates head[1] = 0;
     updates head[2] = 0;
@@ -194,14 +204,14 @@ intent FinishWrites(head[8]: 0..32767, saved[8]: 0..32767,
     updates head[6] = 0;
     updates head[7] = 0;
     ensures result == (
-        declared[0] * (remaining[0] + (32767 - head[0]) / 32767) > 0 ? 0 :
-        declared[1] * (remaining[1] + (32767 - head[1]) / 32767) > 0 ? 1 :
-        declared[2] * (remaining[2] + (32767 - head[2]) / 32767) > 0 ? 2 :
-        declared[3] * (remaining[3] + (32767 - head[3]) / 32767) > 0 ? 3 :
-        declared[4] * (remaining[4] + (32767 - head[4]) / 32767) > 0 ? 4 :
-        declared[5] * (remaining[5] + (32767 - head[5]) / 32767) > 0 ? 5 :
-        declared[6] * (remaining[6] + (32767 - head[6]) / 32767) > 0 ? 6 :
-        declared[7] * (remaining[7] + (32767 - head[7]) / 32767) > 0 ? 7 : 8);
+        declared[0] * (remaining[0] + (32767 - head[0]) / 32767) > 0 ? start :
+        declared[1] * (remaining[1] + (32767 - head[1]) / 32767) > 0 ? start + 1 :
+        declared[2] * (remaining[2] + (32767 - head[2]) / 32767) > 0 ? start + 2 :
+        declared[3] * (remaining[3] + (32767 - head[3]) / 32767) > 0 ? start + 3 :
+        declared[4] * (remaining[4] + (32767 - head[4]) / 32767) > 0 ? start + 4 :
+        declared[5] * (remaining[5] + (32767 - head[5]) / 32767) > 0 ? start + 5 :
+        declared[6] * (remaining[6] + (32767 - head[6]) / 32767) > 0 ? start + 6 :
+        declared[7] * (remaining[7] + (32767 - head[7]) / 32767) > 0 ? start + 7 : 0);
 }
 proc finishWrites implements FinishWrites {
     [] var missing: 0..8 = 8;
@@ -213,9 +223,9 @@ proc finishWrites implements FinishWrites {
         [missing,writeDebt,declared,j,remaining,head] if (missing == 8 && writeDebt(declared[j],remaining[j],head[j]) > 0) {
             [j] missing = j;
         }
-        [saved,j,head] saved[j] = head[j];
+        [saved,j,head] saved[j] = 32768 + head[j];
         [head,j] head[j] = 0;
         [j] j = j+1;
     }
-    [missing] return missing;
+    [missing,start] return missing == 8 ? 0 : start + missing;
 }
