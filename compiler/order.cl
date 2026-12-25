@@ -537,39 +537,23 @@ proc sharedOperand implements SharedOperand {
     [crossed,oppositePair] return crossed == 1 ? 3 : oppositePair != 0 ? 4 : 0;
 }
 
-// One of the original rows, with no expression expansion. Selectors 0,
-// 1, 2 and 3 request the left shared row, remaining left and right,
-// and the right shared row. Both shared bounds constrain the same value.
-intent OperandRow(pair: 1..4, selector: 0..3, a: 33..32767, b: 33..32767,
-                  c: 33..32767, d: 33..32767) -> 33..32767 {
+// Select the shared operands (0 and 2) or the remaining operands
+// (+1 and -1). The exclusive limit for an unrestricted lookup is 32768.
+// When substituting an operand, pass its parent so every step descends.
+intent OperandRow(pair: 1..4, selector: -1..2, limit: 33..32768,
+                  a: 33..32767, b: 33..32767, c: 33..32767, d: 33..32767) -> 0..32767 {
     uses [];
-    ensures result == (selector == 3 ? (pair == 1 || pair == 4 ? c : d) :
-        pair == 1 ? (selector == 0 ? a : selector == 1 ? b : d) :
-        pair == 2 ? (selector == 0 ? b : selector == 1 ? a : c) :
-        pair == 3 ? (selector == 0 ? a : selector == 1 ? b : c) :
-                    (selector == 0 ? b : selector == 1 ? a : d));
+    ensures result < limit && result == (selector == 2 ?
+        (pair == 1 || pair == 4 ? (c < limit ? c : 0) : (d < limit ? d : 0)) : selector == -1 ?
+        (pair == 1 || pair == 4 ? (d < limit ? d : 0) : (c < limit ? c : 0)) : selector == 0 ?
+        (pair == 1 || pair == 3 ? (a < limit ? a : 0) : (b < limit ? b : 0)) :
+        (pair == 1 || pair == 3 ? (b < limit ? b : 0) : (a < limit ? a : 0)));
 }
 proc operandRow implements OperandRow {
-    [selector] if (selector == 3) { [pair,c,d] return pair == 2 || pair == 3 ? d : c; }
-    [selector] if (selector == 2) { [pair,c,d] return pair == 1 || pair == 4 ? d : c; }
-    [pair] var fromFirst = pair == 1 || pair == 3 ? 1 : 0;
-    [fromFirst,selector,a,b] return fromFirst != selector ? a : b;
-}
-
-// In a substitution proof each new row must precede its own parent.
-// Zero terminates the lookup if a common operand or progress is absent.
-intent EarlierOperand(pair: 0..4, selector: 1..2, parent: 33..32767,
-                      a: 33..32767, b: 33..32767, c: 33..32767, d: 33..32767) -> 0..32767 {
-    uses [OperandRow];
-    ensures result < parent &&
-        result == (pair == 0 ? 0 :
-            selector == 1 ? (pair == 1 || pair == 3 ? (b < parent ? b : 0) : (a < parent ? a : 0)) :
-            pair == 1 || pair == 4 ? (d < parent ? d : 0) : (c < parent ? c : 0));
-}
-proc earlierOperand implements EarlierOperand {
-    [pair] if (pair == 0) { [] return 0; }
-    [operandRow,pair,selector,a,b,c,d] var picked = operandRow(pair,selector,a,b,c,d);
-    [picked,parent] return picked < parent ? picked : 0;
+    [pair,selector,a,b,c,d] var picked = selector == 2 ? (pair == 2 || pair == 3 ? d : c) :
+        selector == -1 ? (pair == 1 || pair == 4 ? d : c) :
+        selector == 0 ? (pair == 1 || pair == 3 ? a : b) : (pair == 1 || pair == 3 ? b : a);
+    [picked,limit] return picked < limit ? picked : 0;
 }
 
 // A signed row represents +v or -v in a difference of two expressions.

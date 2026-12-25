@@ -1720,7 +1720,7 @@ def check_order_projection(procedures, specs, buffers):
     candidate = descent[-1][3]
     names = ["p", "q", "u", "v"]
     shared = [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")]
-    same = [value_comparison(a, b) for a, b in shared]
+    same = [call("sameTermOperand", a, b, -1) for a, b in shared]
     ordered = [["==", call("knownOrder", a, b, 0), 0] for a, b in shared]
     reads = [["var", x, ["at", table, root]] for x, table, root in zip(
         names, ["formA", "formB"] * 2, ["leftForm"] * 2 + ["rightForm"] * 2)]
@@ -1732,9 +1732,9 @@ def check_order_projection(procedures, specs, buffers):
             [["set", "match", call("sharedOperand", "headCode", *ordered)]]
             and candidate[-1][1:3] == ["if", "match"], "shared operands must be equal")
     projection = candidate[-1][3]
-    select = lambda index: call("operandRow", "match", index, *names)
+    select = lambda index: call("operandRow", "match", index, 32768, *names)
     endpoint = lambda op, table: call(op, ["at", table, "common"], ["at", table, "otherCopy"])
-    require(strip(projection[:-2]) == [["var", "common", select(0)], ["var", "otherCopy", select(3)],
+    require(strip(projection[:-2]) == [["var", "common", select(0)], ["var", "otherCopy", select(2)],
             ["var", "slope", call("orderSlope", "headCode", "match", endpoint("max", "lo"),
                                   endpoint("min", "hi"))]], "wrong multiplier bounds")
     guard = projection[-2]
@@ -1743,11 +1743,10 @@ def check_order_projection(procedures, specs, buffers):
             and guard[3][1][1:3] == ["if", ["||", ["==", "certified", 1], ["==", "certified", -1]]]
             and strip(guard[3][1][3]) == [["set", "slope", "certified"]],
             "unproved multiplier sign")
-    pos = [">", "slope", 0]
     updates = [s[1:] for s in graph_statements(body) if s[1] == "set" and s[2] in ("a", "b")]
     require(projection[-1][1:3] == ["if", "slope"] and updates == strip(projection[-1][3][1:3])
-            and updates == [["set", "a", select(["?:", pos, 1, 2])],
-                            ["set", "b", select(["?:", pos, 2, 1])]], "wrong orientation")
+            and updates == [["set", "a", select("slope")],
+                            ["set", "b", select(["-", "slope"])]], "wrong orientation")
     publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
     # The nonzero binary arm has no direction. It must return before
     # publication, leaving only its equality arm at this point.
@@ -1771,9 +1770,9 @@ def check_order_projection(procedures, specs, buffers):
 def check_projection_mutations(procedures, specs, buffers):
     target = next(p for p in procedures if p["proc"] == "compareValues")
     for key, replacement in (("p", ["at", "formA", "rightForm"]),
-                             ("otherCopy", ["call", "operandRow", "match", 0, "p", "q", "u", "v"]),
+                             ("otherCopy", ["call", "operandRow", "match", 0, 32768, "p", "q", "u", "v"]),
                              ("certified", ["call", "knownOrder", "p", "q", 0]),
-                             ("a", ["call", "operandRow", "match", 1, "p", "q", "u", "v"]),
+                             ("a", ["call", "operandRow", "match", 1, 32768, "p", "q", "u", "v"]),
                              ("addOrder", ["at", "direction", 1])):
         copy = json.loads(json.dumps(target))
         stmt = next(s for s in graph_statements(copy["body"])
@@ -2524,6 +2523,7 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_window_rules(changed), name + ": altered window rule")
         for name, field in [("initialOrder", "uses"), ("orderEndpoint", "updates"), ("nextWalk", "ensures"),
+                            ("operandRow", "inputs"), ("operandRow", "ensures"), ("initialOrder", "ensures"),
                             ("sameTerms", "inputs"), ("sameTerms", "ensures"),
                             ("matchBases", "inputs"), ("matchBases", "ensures"), ("orderRoute", "output"),
                             ("fixedEnd", "inputs"), ("fixedEnd", "ensures"),
@@ -3237,6 +3237,8 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("add", value_comparison("a", "b"), value_comparison("b", "b")),
             ("offsetEvidence", value_comparison("u", "a"), value_comparison("w", "a")),
+            ("compareValues", ["call", "sameTermOperand", "q", "u", -1], ["call", "sameTermOperand", "q", "u", 0]),
+            ("symbolic", ["call", "sameTermOperand", "prefixX", "y", -1], ["call", "sameTermOperand", "x", "y", -1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
@@ -3314,10 +3316,10 @@ def check(source, graph, effects):
              [["termOffset", "i"], "set", ["at", "termOffset", "i"], 0]),
             ("arithmeticTerm", ["call", "nextIndex", "i", 97], ["call", "nextIndex", "i", 96]),
             ("arithmeticTerm", ["!=", ["at", "lo", "v"], ["at", "hi", "v"]], 1),
-            ("arithmeticTerm", value_comparison(["at", "termA", "i"], "a"),
-                               value_comparison(["at", "termA", "i"], "b")),
-            ("arithmeticTerm", value_comparison(["at", "termB", "i"], "a"),
-                               value_comparison(["at", "termA", "i"], "a")),
+            ("arithmeticTerm", ["call", "sameTermOperand", ["at", "termA", "i"], "a", ["-", "direct"]],
+                               ["call", "sameTermOperand", ["at", "termA", "i"], "b", ["-", "direct"]]),
+            ("arithmeticTerm", ["call", "sameTermOperand", ["at", "termB", "i"], "a", ["-", "direct"]],
+                               ["call", "sameTermOperand", ["at", "termB", "i"], "a", "direct"]),
             ("arithmeticTerm", ["&&", ["!", "i"], "direct"], ["&&", ["!", "i"], ["!", "direct"]]),
             ("divide", ["call", "remainderRange", ["at", "lo", "x"], ["at", "lo", "y"], ["at", "hi", "y"], 0], 0),
             ("arithmeticTerm", ["at", "joinSize", ["at", "formRow", "a"]], ["at", "joinSize", "a"]),
@@ -3341,7 +3343,9 @@ def check(source, graph, effects):
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("sameTermOperand", ["==", "kind", ["at", "formKind", "y"]], 1),
             ("sameTermOperand", ["-", "b"], "b"),
-            ("sameTermOperand", ["!", "request"], 1),
+            ("sameTermOperand", ["<=", "request", 0], ["==", "request", 0]),
+            ("sameTermOperand", ["<", "request", 0], 0),
+            ("sameTermOperand", ["!=", "direct", 3], ["!=", "direct", 0]),
             ("sameTermOperand", ["==", "request", 2], 1),
             ("sameTermOperand", [["candidate"], "set", "proof", "candidate"], [[], "set", "proof", 2]),
             ("sameTermOperand", [[], "set", "request", 0], [[], "set", "request", 2]),
@@ -3349,8 +3353,8 @@ def check(source, graph, effects):
             ("sameTermOperand", ["call", "abs", "first"], ["call", "abs", "signedRow"]),
             ("sameTermOperand", ["call", "subtractShift", "signedRow", ["!=", "tag", ["text", "+"]], "fixed"], 0),
             ("sameTermOperand", ["call", "subtractionFits", ["at", "lo", "a"], ["at", "hi", "b"]], 1),
-            ("sameTermOperand", ["call", "earlierOperand", "pair", 2, "b", "p", "q", "u", "v"],
-                                ["call", "earlierOperand", "pair", 1, "a", "p", "q", "u", "v"]),
+            ("sameTermOperand", ["call", "operandRow", "pair", -1, "b", "p", "q", "u", "v"],
+                                ["call", "operandRow", "pair", -1, "a", "p", "q", "u", "v"]),
             ("sameTermOperand", ["call", "probeLimit", ["at", "termCount", 1], 1], 1),
             ("sameTermOperand", ["call", "chargeProbe", ["slice", "termCount", 1, 1], 0, 0], 0),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),

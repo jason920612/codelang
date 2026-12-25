@@ -782,7 +782,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -922,7 +922,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [checked,arithmeticTerm,resultRow,x,y,at] return checked(arithmeticTerm(resultRow,"join",x,y),at);
     }
     [k] if (k=="+" || k=="-") {
-        [k,equalValue,identity,lo,hi,x,y] if (k=="+" || (!equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]) && (lo[y]!=0 || hi[y]!=0))) {
+        [k,sameTermOperand,lo,hi,x,y] if (k=="+" || (!sameTermOperand(x,y,-1) && (lo[y]!=0 || hi[y]!=0))) {
             [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at,0);
             [joined] if (joined) { [checked,joined,at] return checked(joined,at); }
         }
@@ -972,13 +972,13 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [formRow,y] var sourceY = formRow[y];
         [formKind,sourceX] if (formKind[sourceX]=="join") {
             [formA,sourceX] var prefixX = formA[sourceX];
-            [equalValue,identity,lo,hi,prefixX,y] if (equalValue(identity[prefixX],identity[y],lo[prefixX],hi[prefixX],lo[y],hi[y])) {
+            [sameTermOperand,prefixX,y] if (sameTermOperand(prefixX,y,-1)) {
                 [formB,sourceX] extension = formB[sourceX];
             }
         }
         [extension,formKind,sourceY] if (!extension && formKind[sourceY]=="join") {
             [formA,sourceY] var prefixY = formA[sourceY];
-            [equalValue,identity,lo,hi,prefixY,x] if (equalValue(identity[prefixY],identity[x],lo[prefixY],hi[prefixY],lo[x],hi[x])) {
+            [sameTermOperand,prefixY,x] if (sameTermOperand(prefixY,x,-1)) {
                 [formB,sourceY] extension = -formB[sourceY];
             }
         }

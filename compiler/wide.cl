@@ -200,7 +200,7 @@ unverified proc refineOrder(v) uses [formRow,formKind,formA,textPresence,disjoin
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -224,19 +224,17 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSid
             [formA,rightForm] var u = formA[rightForm];
             [formB,rightForm] var v = formB[rightForm];
             [byte,operation] var headCode = byte(operation,0);
-            [sharedOperand,headCode,equalValue,identity,lo,hi,p,q,u,v] var match =
+            [sharedOperand,headCode,sameTermOperand,p,q,u,v] var match =
                 sharedOperand(headCode,
-                    equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
-                    equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
-                    equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
-                    equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
+                    sameTermOperand(p,u,-1),sameTermOperand(q,v,-1),
+                    sameTermOperand(p,v,-1),sameTermOperand(q,u,-1));
             [match,orderCount] if (!match && orderCount[0]) {
                 [sharedOperand,headCode,knownOrder,p,q,u,v] match =
                     sharedOperand(headCode,knownOrder(p,u,0)==0,knownOrder(q,v,0)==0,knownOrder(p,v,0)==0,knownOrder(q,u,0)==0);
             }
             [match] if (match) {
-                [operandRow,match,p,q,u,v] var common = operandRow(match,0,p,q,u,v);
-                [operandRow,match,p,q,u,v] var otherCopy = operandRow(match,3,p,q,u,v);
+                [operandRow,match,p,q,u,v] var common = operandRow(match,0,32768,p,q,u,v);
+                [operandRow,match,p,q,u,v] var otherCopy = operandRow(match,2,32768,p,q,u,v);
                 [orderSlope,headCode,match,max,min,lo,hi,common,otherCopy] var slope =
                     orderSlope(headCode,match,max(lo[common],lo[otherCopy]),min(hi[common],hi[otherCopy]));
                 // A guard may have narrowed a factor after both products.
@@ -246,8 +244,8 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSid
                 }
                 [slope] if (slope) {
                     [a,b] var previousRows = a+b;
-                    [operandRow,match,slope,p,q,u,v] a = operandRow(match,slope>0 ? 1 : 2,p,q,u,v);
-                    [operandRow,match,slope,p,q,u,v] b = operandRow(match,slope>0 ? 2 : 1,p,q,u,v);
+                    [operandRow,match,slope,p,q,u,v] a = operandRow(match,slope,32768,p,q,u,v);
+                    [operandRow,match,slope,p,q,u,v] b = operandRow(match,-slope,32768,p,q,u,v);
                     [a,b,previousRows] if (a+b>=previousRows) { [issue,at] issue(at,"proof-required","nondecreasing operand rows"); }
                     [] looking = 1;
                 }
@@ -392,16 +390,17 @@ buffer termOffset[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
+// Request -1 stops at direct identity or matching singleton bounds.
 // Request 0 asks for equality. Request 1 requires a negative shift.
 // Request 2 saves its direction (1/2/3 for less/equal/greater).
 // All later reductions prove only equality of the remaining bases.
-unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
+unverified proc sameTermOperand(a,b,request) uses [initialOrder,equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,operandRow,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
     [] var proof = 1;
     [a,b] while (a && b) {
         [] var pair = 0;
-        [request] if (!request) {
-            [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [proof] return proof; }
-            [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
+        [request] if (request<=0) {
+            [initialOrder,identity,lo,hi,a,b] var direct = initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],0);
+            [direct,request] if (direct!=3 || request<0) { [direct,proof] return direct ? 0 : proof; }
             [opaque,a,b] var linear = !opaque[a] && !opaque[b];
             [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b,proof] return origin[a]==origin[b] ? proof : 0; }
             [probeLimit,termCount,orderCount,linear] if (!probeLimit(termCount[1],orderCount[2] || !linear)) { [] return 0; }
@@ -436,8 +435,8 @@ unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opa
                         equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
                         equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
                 [pair] if (pair) {
-                    [earlierOperand,pair,a,p,q,u,v] a = earlierOperand(pair,1,a,p,q,u,v);
-                    [earlierOperand,pair,b,p,q,u,v] b = earlierOperand(pair,2,b,p,q,u,v);
+                    [operandRow,pair,a,p,q,u,v] a = operandRow(pair,1,a,p,q,u,v);
+                    [operandRow,pair,b,p,q,u,v] b = operandRow(pair,-1,b,p,q,u,v);
                 }
             }
         }
@@ -485,7 +484,7 @@ unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opa
 // Only rows tagged "join" or "span" read this field. Their width
 // is computed once, before the row is published. Copies retain formRow.
 buffer joinSize[32768];
-unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
+unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount] {
     [k,formKind,formRow,a] if (k=="#" && (formKind[formRow[a]]=="join" || formKind[formRow[a]]=="span")) {
         [copyVal,joinSize,formRow,a] var width = copyVal(joinSize[formRow[a]],0);
         [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
@@ -535,15 +534,10 @@ unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase
         [i] i = i-1;
         [termOp,i,k,base,differentShifts,termBase,offset,termOffset] if (termOp[i]==k &&
             (!base || !differentShifts(base,termBase[i],offset,termOffset[i]))) {
-            [direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,a,termB,b] var aligned = direct ?
-                equalValue(identity[termA[i]],identity[a],lo[termA[i]],hi[termA[i]],lo[a],hi[a]) &&
-                equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b]) :
-                sameTermOperand(termA[i],a,0) && sameTermOperand(termB[i],b,0);
-            [aligned,commute,direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,b,termB,a] var crossed =
-                !aligned && commute && (direct ?
-                equalValue(identity[termA[i]],identity[b],lo[termA[i]],hi[termA[i]],lo[b],hi[b]) &&
-                equalValue(identity[termB[i]],identity[a],lo[termB[i]],hi[termB[i]],lo[a],hi[a]) :
-                sameTermOperand(termA[i],b,0) && sameTermOperand(termB[i],a,0));
+            [direct,sameTermOperand,termA,i,a,termB,b] var aligned =
+                sameTermOperand(termA[i],a,-direct) && sameTermOperand(termB[i],b,-direct);
+            [aligned,commute,direct,sameTermOperand,termA,i,b,termB,a] var crossed =
+                !aligned && commute && (sameTermOperand(termA[i],b,-direct) && sameTermOperand(termB[i],a,-direct));
             [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
                 shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
             [found] if (found) {

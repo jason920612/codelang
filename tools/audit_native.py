@@ -718,7 +718,7 @@ def check_step_meter(procedures):
 VALUE_PAIRS = {
     "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
-    "sameTermOperand": [("a", "b"), ("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
+    "sameTermOperand": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
                        (at("termA", "i"), "b"), (at("termB", "i"), "a")],
     "add": [("a", "b")],
@@ -1306,7 +1306,7 @@ def check_windows(procedures):
 
 
 LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
-                    "orderRoute", "equalValue", "rootMatch", "initialOrder", "orderEndpoint", "nextWalk",
+                    "orderRoute", "equalValue", "rootMatch", "initialOrder", "operandRow", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
                     "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
@@ -1323,6 +1323,21 @@ def check_lookup_rules(functions):
     same = ["||", ["==", "idA", "idB"], fixed]
     disjoint = ["||", ["<", "hiA", "loB"], ["<", "hiB", "loA"]]
     rule("equalValue", values, bit, ["?:", same, 1, 0], width="i64")
+
+    # Rows 33..32767 carry symbolic results. The two signed selectors
+    # pick the non-shared rows in the requested comparison direction.
+    def selected(position, first, second):
+        def earlier(key):
+            return ["?:", ["<", key, "limit"], key, 0]
+        pair = ["||", ["==", "pair", 1], ["==", "pair", position]]
+        return ["?:", pair, earlier(first), earlier(second)]
+
+    pick = ["?:", ["==", "selector", 2], selected(4, "c", "d"),
+            ["?:", ["==", "selector", -1], selected(4, "d", "c"),
+             ["?:", ["==", "selector", 0], selected(3, "a", "b"), selected(3, "b", "a")]]]
+    rule("operandRow", [["pair", [1, 4]], ["selector", [-1, 2]], ["limit", [33, 32768]],
+                        *[[k, [33, 32767]] for k in "abcd"]], [0, 32767],
+         ["&&", ["<", "result", "limit"], ["==", "result", pick]], full_post=True)
     rule("rootMatch", values, [-1, 1], ["?:", disjoint, 0, ["?:", same, 1, -1]], uses=["SameValue"], width="i64")
     exact = ["&&", ["&&", ["==", "unknownA", 0], ["==", "unknownB", 0]], ["==", "baseA", "baseB"]]
     rule("matchBases", [["unknownA", bit], ["unknownB", bit], ["baseA", full], ["baseB", full]], bit,
@@ -1652,21 +1667,31 @@ def check_order_search(procedures):
 
 
 def check_value_arguments(procedures):
-    """Bind both identities and all four bounds to the intended rows at each use."""
+    """Check all direct comparisons, including the first pass of the term cache."""
     from prove_runtime import require
 
     def comparisons(node):
         if isinstance(node, list):
-            if node[:2] == ["call", "equalValue"]:
+            if node[:2] == ["call", "equalValue"] or (
+                    node[:2] == ["call", "sameTermOperand"] and node[-1] not in (0, 1, 2)):
                 yield node
             for child in node:
                 yield from comparisons(child)
 
-    callers = {p["proc"]: p["body"] for p in procedures if "equalValue" in p["uses"]}
+    callers = {}
+    for proc in procedures:
+        if "equalValue" in proc["uses"] or "sameTermOperand" in proc["uses"]:
+            found = list(comparisons(proc["body"]))
+            if found:
+                callers[proc["proc"]] = found
     require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
     for name, pairs in VALUE_PAIRS.items():
-        require(list(comparisons(callers[name])) == [value_comparison(a, b) for a, b in pairs],
-                f"{name}: incorrect symbolic value arguments")
+        if name in ("compareValues", "symbolic", "arithmeticTerm"):
+            request = ["-", "direct"] if name == "arithmeticTerm" else -1
+            expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
+        else:
+            expected = [value_comparison(a, b) for a, b in pairs]
+        require(callers[name] == expected, f"{name}: incorrect symbolic value arguments")
 
 
 TOKEN_READERS = {
@@ -7267,7 +7292,7 @@ def prefix_comparison():
         if reverse:
             test = ["&&", ["!", "extension"], test]
             tail = ["-", tail]
-        same = value_comparison(name, peer)
+        same = call("sameTermOperand", name, peer, -1)
         return guard(test, ["var", name, at("formA", row)], guard(same, ["set", "extension", tail]))
 
     text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
@@ -7543,6 +7568,8 @@ def check_term_evidence(procedures):
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
                                                "symbolic", "readCell", "distinctIndices", "matchCell"}),
+                          ("operandRow", {"sameTermOperand", "compareValues"}),
+                          ("initialOrder", {"sameTermOperand", "knownOrder"}),
                           ("multipleRange", {"rejoinParts"}), ("reversePlan", {"rejoinParts"}),
                           ("reverseSum", {"rejoinParts"}), ("quotientPair", {"symbolic"}),
                           ("rejoinParts", {"readCell", "symbolic"}),
@@ -7643,11 +7670,11 @@ def check_term_evidence(procedures):
         ["var", "u", at("formA", "y")], ["var", "v", at("formB", "y")],
         ["set", "pair", shared],
         ["if", "pair", [
-            ["set", "a", call("earlierOperand", "pair", 1, "a", "p", "q", "u", "v")],
-            ["set", "b", call("earlierOperand", "pair", 2, "b", "p", "q", "u", "v")]], []]]
+            ["set", "a", call("operandRow", "pair", 1, "a", "p", "q", "u", "v")],
+            ["set", "b", call("operandRow", "pair", -1, "b", "p", "q", "u", "v")]], []]]
     probe = [
-        stop(value_comparison("a", "b"), "proof"),
-        stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
+        ["var", "direct", call("initialOrder", *value_comparison("a", "b")[2:], 0)],
+        stop(["||", ["!=", "direct", 3], ["<", "request", 0]], ["?:", "direct", 0, "proof"]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameTerms", terms("a"), terms("b"))],
              ["?:", ["==", at("origin", "a"), at("origin", "b")], "proof", 0]),
@@ -7661,7 +7688,7 @@ def check_term_evidence(procedures):
             ["set", at("top"), "saved"], stop("equal", "proof")], []],
         ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
         ["var", "kind", at("formKind", "x")], ["if", eligible, match, []]]
-    probe = [["var", "pair", 0], ["if", ["!", "request"], probe, []], ["if", ["!", "pair"], shift, []]]
+    probe = [["var", "pair", 0], ["if", ["<=", "request", 0], probe, []], ["if", ["!", "pair"], shift, []]]
     require(bodies["sameTermOperand"] == [["var", "proof", 1], ["while", ["&&", "a", "b"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
@@ -7712,8 +7739,8 @@ def check_term_evidence(procedures):
 
     def paired(x, y):
         left, right = at("termA", "i"), at("termB", "i")
-        return ["?:", "direct", ["&&", value_comparison(left, x), value_comparison(right, y)],
-                ["&&", call("sameTermOperand", left, x, 0), call("sameTermOperand", right, y, 0)]]
+        return ["&&", call("sameTermOperand", left, x, ["-", "direct"]),
+                call("sameTermOperand", right, y, ["-", "direct"])]
 
     both = paired("a", "b")
     crossed = ["&&", ["&&", ["!", "aligned"], "commute"], paired("b", "a")]
@@ -7909,7 +7936,7 @@ def check_term_evidence(procedures):
         stop(["||", ["<=", "value", "x"], ["<=", "value", "y"]], checked("value")),
         ["return", checked(call("arithmeticTerm", "value", "k", "original", "y"))]]
     nonzero = ["||", ["!=", y0, 0], ["!=", at("hi", "y"), 0]]
-    combine = ["||", plus, ["&&", ["!", value_comparison("x", "y")], nonzero]]
+    combine = ["||", plus, ["&&", ["!", call("sameTermOperand", "x", "y", -1)], nonzero]]
     addition = [["if", combine, [["var", "joined", call("rejoinParts", "k", "x", "y", "at", 0)],
                                 stop("joined", checked("joined"))], []], stop("grouped", "grouped"),
                 ["return", checked(call("arithmeticTerm", call("add", "x", "y", ["?:", plus, 1, -1], "at"),
