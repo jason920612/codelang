@@ -59,7 +59,7 @@ PARSER = {
     "spec": [*READ_STATE, "source mode just after the intent keyword, 0 <= nintent <= 64"],
     "function": [*READ_STATE, "source mode, 0 <= nfunc <= 64"],
     "graph_function": [*READ_STATE, "graph mode, 0 <= nfunc == nintent <= 64"],
-    "expression": [*READ_STATE, "source mode, minimum precedence 1..8, depth 0..65"],
+    "expression": [*READ_STATE, "source mode, minimum precedence 1..8, depth 0..129"],
     "graph_expr": [*READ_STATE, "graph mode, depth 1..65"],
     "next": NEXT,
     "ident": NAME_INPUT,
@@ -175,6 +175,22 @@ def expression_layout(ast, *, facts=False):
                 and isinstance(n.type, c.Enum)) == 1, "reference expression codes")
 
     declarations(ast, rules("_Noreturn void fail(int line, const char *code, const char *fmt, ...);"))
+
+
+def program_layout(ast):
+    """One layout for the parser, resolver, evaluator and writers sharing cl.h."""
+    expression_layout(ast)
+    check_limits(ast, {"MAX_FN": 64})
+    check_fields(ast, pattern("""
+        struct Id { const char *name; int line; };
+        struct Ref { Id id; struct Ref *next; bool used; };
+        struct Range { int32_t lo, hi; };
+        struct Param { Id id; Range domain; };
+        struct Intent { Id id; Param params[MAX_ARGS]; Range output; Ref *uses; struct Expr *pre; struct Fn *impl; };
+        struct Expr { Id id; struct Fn *callee; };
+        struct Node { Id id; Ref *deps; int state; };
+        struct Fn { Id id, contract; bool unverified; int order[MAX_VARS], ordered, state; Id split; int32_t cut; int paths; };
+    """), {"Id", "Param", "Node", "Range"})
 
 
 def layout(ast):
@@ -894,17 +910,8 @@ def link_rules(body):
 def prove_run(ast):
     """Concrete execution on resolved trees. Does not prove the resolver or a postcondition."""
     functions, nodes, budget = 64, 32, 1000000
-    expression_layout(ast)
+    program_layout(ast)
     check_limits(ast, {"MAX_FN": functions, "MAX_STEPS": budget})
-    check_fields(ast, rules("""
-        typedef int int32_t; typedef int Id; typedef int Range; typedef int Param;
-        struct Id { const char *name; };
-        struct Range { int32_t lo, hi; };
-        struct Param { Id id; Range domain; };
-        struct Intent { Param params[MAX_ARGS]; struct Expr *pre; };
-        struct Fn { Id id, contract; int order[MAX_VARS], ordered; };
-        struct Expr { struct Fn *callee; };
-    """)[4:], {"Id", "Param", "Range"})
     declarations(ast, pattern("""
         static size_t steps;
         static int32_t eval(Expr *e, int32_t *slots);
@@ -1066,7 +1073,7 @@ def prove_run(ast):
 
 def prove_resolver(ast):
     """Check identity, exact dependency sets and dependency-first permutations."""
-    expression_layout(ast)
+    program_layout(ast)
     prove_same(ast)
     limits = {"MAX_FN": 64, "MAX_ARGS": ARGS, "MAX_VARS": 32}
     check_limits(ast, limits)
@@ -1080,19 +1087,6 @@ def prove_resolver(ast):
     check_owners(ast, {"scheduled": {"order_fn"}, "schedule": {"order_fn"},
                        "saw_result": {"bind_expr", "resolve"}})
     declarations(ast, pattern("extern Fn *schedule[MAX_FN]; Fn *schedule[MAX_FN];"))
-    fields = rules("""
-        typedef int bool; typedef int Id; typedef int Param; typedef int Node; typedef int Intent;
-        typedef int Ref;
-        struct Id { const char *name; int line; };
-        struct Ref { Id id; struct Ref *next; bool used; };
-        struct Param { Id id; };
-        struct Intent { Id id; Param params[MAX_ARGS]; Ref *uses; struct Expr *pre; struct Fn *impl; };
-        struct Expr { Id id; struct Fn *callee; };
-        struct Node { Id id; Ref *deps; int state; };
-        struct Fn { Id id, contract; int order[MAX_VARS], ordered, state; };
-    """)[6:]
-    check_fields(ast, fields, {"Id", "Param", "Node"})
-
     refs = "finite acyclic list of initialized Ref cells with stable links and readable NUL-terminated names"
     body, checked = proof_bodies(ast, {
         "resolve": [*PARSED, "first resolution, null spec/impl links, zero states, order counts and used flags"],
@@ -1555,13 +1549,14 @@ def expression_rules(ast, body):
     require(len(source) == 7 and len(graph) == 15, "reference expression structure")
     # All recursive calls below pass depth+1. The first excess frame
     # terminates before allocation. Parentheses spend depth, not nodes.
-    for guard, at in (source[:2], graph[:2]):
+    for (guard, at), bound, limit in ((source[:2], "2*MAX_DEPTH", 2*HEIGHT),
+                                      (graph[:2], "MAX_DEPTH", HEIGHT)):
         require(isinstance(guard, c.If) and guard.iffalse is None, "expression depth guard")
         block([guard.iftrue, at], 'fail(line,"limit","expression nesting"); int at=line;', "expression entry")
         for order in (-1, 0, 1):
-            require(predicate(guard.cond, {"depth": order, "MAX_DEPTH": 0}) == (order > 0),
+            require(predicate(guard.cond, {"depth": order, bound: 0}) == (order > 0),
                     "expression nesting")
-    entails(interval(X, 0, HEIGHT), interval(X+ONE, 1, HEIGHT+1), "expression descent")
+        entails(interval(X, 0, limit), interval(X+ONE, 1, limit+1), "expression descent")
     # make starts with no children. Each successful append claims one
     # fresh child, leaves count <= 8 and raises the parent's height to
     # max(previous, child+1). The ninth child may be parsed but not stored.
@@ -1817,8 +1812,7 @@ def declaration_rules(ast, body):
 
 def parser_layout(ast):
     """Check the parser-to-resolver handoff, including both declarations of shared tables."""
-    expression_layout(ast)
-    check_limits(ast, {"MAX_FN": 64})
+    program_layout(ast)
     declarations(ast, pattern("""
         void parse(FILE *file);
         void parse_text(const char *data,size_t n);
@@ -1829,13 +1823,6 @@ def parser_layout(ast):
         Fn funcs[MAX_FN]; Intent intents[MAX_FN];
         int nfunc, nintent;
     """))
-    check_fields(ast, pattern("""
-        struct Param { Id id; Range domain; };
-        struct Intent { Id id; Param params[MAX_ARGS]; Range output; Ref *uses; struct Expr *pre; struct Fn *impl; };
-        struct Expr { Id id; struct Fn *callee; };
-        struct Node { Id id; Ref *deps; int state; };
-        struct Fn { Id id, contract; bool unverified; int order[MAX_VARS], ordered, state; Id split; int32_t cut; };
-    """), {"Param", "Node"})
     # The allocation proofs start with the static zero state. No other
     # top-level declaration or code may repurpose a counter or a table.
     check_owners(ast, {
@@ -1961,6 +1948,475 @@ def prove_parser(ast):
     expression_rules(ast, body)
     declaration_rules(ast, body)
     require(verified.keys() == PARSER.keys(), "missing reference parser proof")
+    return verified
+
+
+def output_sequence(stmt):
+    return stmt.block_items or [] if isinstance(stmt, c.Compound) else [stmt]
+
+
+def output_branch(stmt, cond, both=False):
+    require(isinstance(stmt, c.If) and shape(stmt.cond) == operand(cond)
+            and (stmt.iffalse is not None) == both, "writer guard " + cond)
+    return output_sequence(stmt.iftrue)
+
+
+def output_rule(items, expected, label, fields, calls):
+    """Compare a straight-line output stream. @key@ is a typed value or a checked subwriter."""
+    import json
+    import re
+
+    helpers = [(operand(expr), key) for key, expr in calls.items()]
+    stream = []
+    for stmt in items if isinstance(items, (list, tuple)) else (items,):
+        call = shape(stmt)
+        sub = next((key for target, key in helpers if target == call), None)
+        if sub is not None:
+            stream.append("@" + sub + "@")
+            continue
+        require(isinstance(stmt, c.FuncCall) and isinstance(stmt.name, c.ID)
+                and isinstance(stmt.args, c.ExprList) and stmt.args.exprs, label + " output call")
+        name = stmt.name.name
+        literal, *args = stmt.args.exprs
+        # A literal cannot forge a substitution. Permit only the shared
+        # C/JSON escapes used here. In particular reject NUL, hex, octal,
+        # non-ASCII bytes and prefixed literals before decoding.
+        require(isinstance(literal, c.Constant) and "@" not in literal.value, label + " literal")
+        if name == "putchar":
+            require(not args and literal.type == "char" and re.fullmatch(r"'[ -~]'", literal.value),
+                    label + " punctuation")
+            stream.append(literal.value[1])
+            continue
+        require(name in ("printf", "puts") and literal.type == "string"
+                and literal.value.isascii() and literal.value.isprintable()
+                and re.fullmatch(r'"(?:[^"\\]|\\["\\n])*"', literal.value), label + " string")
+        text = json.loads(literal.value)
+        if name == "puts":
+            require(not args, label + " puts arity")
+            stream.append(text + "\n")
+            continue
+        # A conversion must consume the next operand with the matching
+        # promoted type. %% is literal and consumes no operand.
+        while "%" in text:
+            before, _, text = text.partition("%")
+            stream.append(before)
+            if text.startswith("%"):
+                stream.append("%")
+                text = text[1:]
+                continue
+            conv = re.match(r"ld|td|d|s", text)
+            require(conv and args, label + " conversion")
+            arg = shape(args.pop(0))
+            key = next((key for key, expr in fields.get(conv[0], {}).items() if operand(expr) == arg), None)
+            require(key is not None, label + " argument")
+            stream.append("@" + key + "@")
+            text = text[conv.end():]
+        require(not args, label + " extra argument")
+        stream.append(text)
+    require("".join(stream) == expected, label + " stream")
+
+
+WRITE_ENV = [
+    "resolved stable records, 1..64 functions in funcs, schedule a callee-first permutation",
+    "0..8 parameters, 1..32 nodes, ordered == count, order a dependency-first permutation ending in result",
+    "initialized fields, ASCII identifiers, valid optional split, finite lists and well-typed expressions",
+    "trees of height 1..64, valid arities, operator_name spelling, resolved slots and call targets, sufficient stack",
+    "successful C11 output in the C locale, long covers i32, ptrdiff_t covers function indices",
+]
+WRITERS = {
+    "graph": WRITE_ENV,
+    "print_source": WRITE_ENV,
+    "emit_c": [*WRITE_ENV, "entry belongs to the active funcs prefix",
+               "generated execution assumes valid hosted argv, standard strtoll and successful output",
+               "body calls satisfy contracts and reachable integer operations are defined and fit i32"],
+}
+
+
+def writer_rules(ast, body):
+    """Prove the logical output of one scheduled row, then lift over its checked loops."""
+    check_limits(ast, {"MAX_FN": 64, "MAX_ARGS": ARGS, "MAX_VARS": 32})
+    fields = {
+        "s": {"fn": "f->id.name", "intent": "s->id.name", "param": "a.id.name", "node": "n->id.name",
+              "split": "f->split.name", "flag": 'f->unverified?"true":"false"',
+              "skip": 'f->unverified?"unverified ":""', "note": 'f->unverified?" (unverified)":""',
+              "between": 'i+1<nfunc?",":""', "comma": 'j?",":""',
+              "sep": 'j?", ":""', "argsep": 'i?", ":""'},
+        "ld": {"lo": "(long)a.domain.lo", "hi": "(long)a.domain.hi", "cut": "(long)f->cut",
+               "min": "(long)s->output.lo", "max": "(long)s->output.hi",
+               "floor": "(long)r.lo", "ceiling": "(long)r.hi"},
+        "td": {"index": "f-funcs", "entry": "entry-funcs"},
+        "d": {"var": "j", "local": "s->argc+idx", "result": "s->argc+f->count-1",
+              "argc": "s->argc+1", "arg": "i", "argv": "i+1"},
+    }
+    calls = {
+        "uses": "names(s->uses,true)", "deps": "names(n->deps,true)",
+        "pre": "tree(s->pre)", "post": "tree(s->post)", "expr": "tree(n->expr)",
+        "usesSrc": "names(s->uses,false)", "depsSrc": "names(n->deps,false)",
+        "preSrc": "source_expr(s->pre,false)", "postSrc": "source_expr(s->post,false)",
+        "exprSrc": "source_expr(n->expr,false)", "preC": "source_expr(s->pre,true)",
+        "exprC": "source_expr(f->nodes[idx].expr,true)",
+    }
+
+    def emit(rows, expected, label):
+        output_rule(rows, expected, "reference " + label, fields, calls)
+
+    def choice(stmt, cond, yes, label, no=None):
+        emit(output_branch(stmt, cond, no is not None), yes, label)
+        if no is not None:
+            emit(output_sequence(stmt.iffalse), no, label)
+
+    def scheduled(stmt, index, size):
+        rows = output_sequence(loop(stmt, index, "nfunc"))
+        require(len(rows) == size, "reference scheduled record")
+        block(rows[:2], f"Fn *f=schedule[{index}]; Intent *s=f->spec;", "scheduled function")
+        return rows
+
+    # Each loop visits [0,count) in order. Its successor fits int even
+    # on the last iteration. Thus a prefix separator is absent just for
+    # index zero and a suffix separator is absent just for the last row.
+    for cap in (64, ARGS, 32):
+        active = (*interval(X, 0, cap), ZERO-Y, Y+ONE-X)
+        entails(active, (*interval(Y, 0, cap-1), *interval(Y+ONE, 1, cap)), "writer loop bounds")
+        entails((*active, X-(Y+ONE)), (Y-(X-ONE), X-ONE-Y), "writer final row")
+
+    graph = body("graph", "void", "void", external=True)
+    source = body("print_source", "void", "void", external=True)
+    require(len(graph) == 3 and len(source) == 1, "reference writer envelopes")
+    emit(graph[0], '{"version":1,"functions":[\n', "graph header")
+    emit(graph[2], "]}\n", "graph trailer")
+    for wire, step in ((True, graph[1]), (False, source[0])):
+        rows = scheduled(step, "i", 15)
+        param = output_sequence(loop(rows[5 if wire else 3], "j", "s->argc"))
+        node = output_sequence(loop(rows[11 if wire else 12], "j", "f->ordered"))
+        block(param[:1], "Param a=s->params[j];", "writer parameter")
+        block(node[:1], "Node *n=&f->nodes[f->order[j]];", "writer node")
+        if wire:
+            emit(rows[2:5], '{"fn":"@fn@","intent":"@intent@","unverified":@flag@,"uses":@uses@,"inputs":[',
+                 "graph identity")
+            emit(param[1:], '@comma@["@param@",[@lo@,@hi@]]', "graph input")
+            emit(rows[6:11], '],"output":[@min@,@max@],"requires":@pre@,"ensures":@post@,"nodes":[',
+                 "graph contract")
+            emit(node[1:], '@comma@{"id":"@node@","depends":@deps@,"expr":@expr@}', "graph node")
+            emit(rows[12], "]", "graph nodes")
+            choice(rows[13], "f->split.name", ',"split":["@split@",@cut@]', "graph split")
+            emit(rows[14], "}@between@\n", "graph record")
+        else:
+            emit(rows[2], "intent @intent@(", "source identity")
+            emit(param[1:], "@sep@@param@: @lo@..@hi@", "source input")
+            emit(rows[4:7], ") -> @min@..@max@ {\n    uses @usesSrc@;\n", "source output")
+            choice(rows[7], "s->pre", "    requires @preSrc@;\n", "source precondition")
+            emit(rows[8:12], "    ensures @postSrc@;\n}\n@skip@fn @fn@ implements @intent@ {\n",
+                 "source implementation")
+            require(len(node) >= 2, "reference source node")
+            choice(node[1], "j+1==f->ordered", "    return ", "source result", "    let @node@ ")
+            emit(node[2:], "@depsSrc@ = @exprSrc@;\n", "source node")
+            choice(rows[13], "f->split.name", "    proof { split @split@ at @cut@; }\n", "source split")
+            emit(rows[14], "}\n\n", "source record")
+
+    # The pointer difference names the declaration, not its schedule
+    # position. Similarly the initialized local is argc + order[j], so
+    # the dependency permutation never changes the identity of a slot.
+    frame = interval(X, 0, ARGS) + interval(Y, 1, 32)
+    entails((*frame, ZERO-N, N+ONE-Y), (*interval(X+N, 0, ARGS+31), X-(X+N)), "C writer local")
+    entails(frame, (*interval(X+Y-ONE, 0, ARGS+31), X-(X+Y-ONE)), "C writer result")
+    entails((*frame, ZERO-N, N+ONE-X), (N+ONE-(X+Y-ONE),), "C result disjoint from formals")
+    code = body("emit_c", "void", "Fn *entry", external=True)
+    require(len(code) == 11, "reference C envelope")
+    emit(code[0], "/* Generated by clc 0.2. Only main checks external inputs. */\n"
+         "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n\n", "C prelude")
+    rows = scheduled(code[1], "k", 8)
+    emit(rows[2], "/* @fn@ implements @intent@@note@ */\nstatic long long f@index@(", "C identity")
+    choice(rows[3], "!s->argc", "void", "C empty signature")
+    emit(loop(rows[4], "j", "s->argc"), "@sep@long long v@var@", "C parameter")
+    emit(rows[5], ") {\n", "C body")
+    node = output_sequence(loop(rows[6], "j", "f->ordered"))
+    block(node[:1], "int idx=f->order[j];", "C local index")
+    emit(node[1:], "    long long v@local@ = @exprC@;\n", "C definition")
+    emit(rows[7], "    return v@result@;\n}\n\n", "C result")
+
+    # After the arity check argc=X+1. Each i consumes exactly argv[i+1].
+    # End, trailing bytes and conversion errors must be checked before
+    # testing the precondition, even when the interval includes zero.
+    args = interval(X, 0, ARGS)
+    entails(args, interval(X+ONE, 1, ARGS+1), "C writer argc")
+    entails((*args, ZERO-N, N+ONE-X), (*interval(N+ONE, 1, ARGS), N+ONE-X), "C writer argv")
+    # X and Y are the printed signed endpoints. The emitted conversion
+    # compares the long long value N before entering the user's function.
+    i32 = (-(1 << 31), (1 << 31)-1)
+    entails((*interval(X, *i32), *interval(Y, *i32), X-N, N-Y), interval(N, *i32), "C admitted input")
+    block(code[2:3], "Intent *s=entry->spec;", "C entry intent")
+    emit(code[3:5], "int main(int argc, char **argv) {\n    if (argc != @argc@) return 2;\n", "C main")
+    choice(code[5], "s->argc", "    char *end;\n", "C input state", "    (void)argv;\n")
+    arg = output_sequence(loop(code[6], "i", "s->argc"))
+    block(arg[:1], "Range r=s->params[i].domain;", "C input domain")
+    emit(arg[1:], "    errno = 0;\n    long long v@arg@ = strtoll(argv[@argv@], &end, 10);\n"
+         "    if (errno || end == argv[@argv@] || *end || v@arg@ < @floor@LL || v@arg@ > @ceiling@LL) return 2;\n",
+         "C input validation")
+    choice(code[7], "s->pre", "    if (!@preC@) return 2;\n", "C precondition")
+    emit(code[8], '    printf("%lld\\n", f@entry@(', "C entry")
+    emit(loop(code[9], "i", "s->argc"), "@argsep@v@arg@", "C entry argument")
+    emit(code[10], "));\n    return 0;\n}\n", "C completion")
+
+
+def expression_writers(body):
+    # Each step consumes exactly one name and emits the comma only
+    # before a nonempty suffix. Identifiers need no JSON escaping.
+    names = body("names", "void", "Ref *r, bool json")
+    block(names, r"""putchar('[');
+        for (;r;r=r->next) printf(json?"\"%s\"%s":"%s%s",r->id.name,r->next?",":"");
+        putchar(']');""", "ordered name list")
+
+    fields = {
+        "s": {"name": "e->id.name", "op": "operator_name(e->op)",
+              "infix": 'e->op==SELECT?"?":operator_name(e->op)'},
+        "ld": {"value": "(long)e->value"}, "td": {"fn": "e->callee-funcs"}, "d": {"slot": "e->slot"},
+    }
+    calls = {i: f"source_expr(e->child[{i}],as_c)" for i in ("0", "1", "2", "i")}
+    calls["edge"] = "tree(e->child[i])"
+
+    def emit(items, stream):
+        output_rule(items, stream, "expression", fields, calls)
+
+    def leaf(stmt, cond):
+        rows = output_branch(stmt, cond)
+        require(len(rows) == 2, "writer leaf")
+        block(rows[1:], "return;", "writer leaf exit")
+        return rows[0]
+
+    def modes(stmt, native, source):
+        emit(output_branch(stmt, "as_c", True), native)
+        emit(output_sequence(stmt.iffalse), source)
+
+    def formats(stmt, native, source):
+        # Inspect both argument lists without editing the original AST.
+        require(isinstance(stmt, c.FuncCall) and shape(stmt.name) == operand("printf")
+                and isinstance(stmt.args, c.ExprList) and len(stmt.args.exprs) == 2, "writer format pair")
+        fmt, arg = stmt.args.exprs
+        require(isinstance(fmt, c.TernaryOp) and shape(fmt.cond) == operand("as_c"), "writer format mode")
+        for literal, expected in ((fmt.iftrue, native), (fmt.iffalse, source)):
+            emit(c.FuncCall(stmt.name, c.ExprList([literal, arg])), expected)
+
+    tree = body("tree", "void", "Expr *e")
+    require(len(tree) == 6, "graph expression")
+    emit(leaf(tree[0], "!e"), "null")
+    emit(leaf(tree[1], "e->op==NUM"), "@value@")
+    emit(leaf(tree[2], "e->op==VAR"), '"@name@"')
+    emit(output_branch(tree[3], "e->op==CALL", True), '["call","@name@"')
+    emit(output_sequence(tree[3].iffalse), '["@op@"')
+    emit(output_sequence(loop(tree[4], "i", "e->count")), ",@edge@")
+    emit(tree[5], "]")
+
+    items = body("source_expr", "void", "Expr *e, bool as_c")
+    require(len(items) == 8, "source expression")
+    formats(leaf(items[0], "e->op==NUM"), "(@value@LL)", "@value@")
+    modes(leaf(items[1], "e->op==VAR"), "v@slot@", "@name@")
+    call = output_branch(items[2], "e->op==CALL")
+    require(len(call) == 4, "writer call")
+    modes(call[0], "f@fn@(", "@name@(")
+    arg = output_sequence(loop(call[1], "i", "e->count"))
+    require(len(arg) == 2, "writer argument")
+    emit(output_branch(arg[0], "i"), ", ")
+    emit(arg[1], "@i@")
+    emit(call[2], ")")
+    block(call[3:], "return;", "writer call exit")
+
+    # Both loops recurse on [0,count). Non-call operators have exactly
+    # 1, 2 or 3 children. Source -(1) must stay distinct from literal -1.
+    entails((*interval(X, 0, ARGS), ZERO-Y, Y+ONE-X),
+            (*interval(Y, 0, ARGS-1), *interval(Y+ONE, 1, ARGS)), "expression writer child")
+    unary = output_branch(items[3], "e->count==1", True)
+    require(len(unary) == 1, "unary prefix")
+    formats(unary[0], "(@op@ ", "@op@(")
+    emit(output_sequence(items[3].iffalse), "(")
+    emit(items[4], "@0@")
+    for guard, width, expected in ((items[5], 2, " @infix@ @1@"), (items[6], 3, " : @2@")):
+        require(isinstance(guard, c.If) and guard.iffalse is None, "operator width guard")
+        for count in (1, 2, 3):
+            require(predicate(guard.cond, {"e->count": count, "1": 1, "2": 2, "3": 3})
+                    == (count >= width), "operator child coverage")
+        emit(output_sequence(guard.iftrue), expected)
+    emit(items[7], ")")
+    # One descent reduces tree height. Source adds at most two parser
+    # calls per edge (operator and parentheses), starting at depth zero.
+    entails(interval(X, 1, HEIGHT), interval((X-ONE).times(2), 0, 2*HEIGHT), "printed nesting")
+
+
+def prove_emit(ast):
+    program_layout(ast)
+    declarations(ast, pattern("""
+        extern Fn funcs[MAX_FN], *schedule[MAX_FN]; extern int nfunc;
+        const char *operator_name(int op);
+        void graph(void); void print_source(void); void emit_c(Fn *entry);
+    """))
+    assumptions = {
+        "names": ["finite stable Ref list, terminated ASCII identifiers, successful standard output"],
+        "tree": [*WRITE_ENV, "optional expression root"],
+        "source_expr": [*WRITE_ENV, "non-null root, resolved slots and callees within funcs"],
+        **WRITERS,
+    }
+    body, checked = proof_bodies(ast, assumptions)
+    expression_writers(body)
+    writer_rules(ast, body)
+    require(checked.keys() == assumptions.keys(), "missing writer proof")
+    return checked
+
+
+CLI = {
+    "usage": ["standard fputs on writable byte-oriented stderr, status independent of write success"],
+    "main": [
+        "hosted first invocation, argc nonnegative, stable terminated argv strings, 32-bit int, long covers i32",
+        "standard NULL, INT32 limits, C locale strcmp and strtoll, errno, byte-oriented stdio and normal process cleanup",
+        "parse consumes but does not close input, resolve and verify leave a stable linked program on success",
+        "0..64 distinct named functions, complete schedule, initialized names, split, path counts and 0..8 parameters",
+        "graph, print_source, emit_c and lookup honor their interfaces, callees return or terminate", FAIL,
+    ],
+}
+DIAGNOSTIC = {
+    "fail": [
+        "readable terminated path and code, valid vfprintf format and matching promoted arguments",
+        "standard stdarg, byte-oriented stderr, formatted counts fit int, exit may be called on this path",
+        "diagnostic writes may fail, standard exit terminates the process",
+    ],
+}
+
+
+def prove_diagnostic(ast):
+    declarations(ast, pattern("""
+        extern const char *path; const char *path;
+        _Noreturn void fail(int line, const char *code, const char *fmt, ...);
+    """))
+    body, verified = proof_bodies(ast, DIAGNOSTIC)
+    items = body("fail", "_Noreturn void", "int line, const char *code, const char *fmt, ...", external=True)
+    require(len(items) == 7, "reference diagnostic sequence")
+    block(items[:1], 'fprintf(stderr,"%s:%d: %s: ",path,line,code);', "diagnostic prefix")
+    # fmt is the last fixed argument. Its pointer type is unchanged by
+    # default promotions. Only va_end follows the consuming vfprintf.
+    decl = rules("typedef int va_list; va_list args;")[1]
+    require(shape(items[1]) == shape(decl), "reference diagnostic list")
+    block(items[2:5], "va_start(args,fmt); vfprintf(stderr,fmt,args); va_end(args);", "diagnostic arguments")
+    block(items[5:], r"fputc('\n',stderr); exit(1);", "diagnostic termination")
+    return verified
+
+
+def cli_condition(node, flags, values):
+    """Pure Boolean combinations of fixed probes and order comparisons."""
+    if isinstance(node, c.UnaryOp) and node.op == "!":
+        return not cli_condition(node.expr, flags, values)
+    if isinstance(node, c.BinaryOp) and node.op in ("&&", "||"):
+        a = cli_condition(node.left, flags, values)
+        b = cli_condition(node.right, flags, values)
+        return a and b if node.op == "&&" else a or b
+    for expr, truth in flags.items():
+        if shape(node) == operand(expr):
+            return truth
+    return predicate(node, values)
+
+
+def cli_arguments(items):
+    require(len(items) == 4, "reference run arguments")
+    block(items[:2], """if(argc-4!=entry->spec->argc) return usage();
+        int32_t args[MAX_ARGS]={0};""", "run arity before conversion")
+    # X is argc and Y the matched arity. Each i in [0,Y) writes
+    # precisely the next argument and reads a non-sentinel argv entry.
+    size = X-ONE.times(4)
+    path = (*interval(X, 4, (1 << 31)-1), *interval(Y, 0, ARGS), size-Y, Y-size, ZERO-N, N+ONE-size)
+    index = ONE.times(4)+N
+    entails(path, (*interval(N, 0, ARGS-1), N+ONE-Y, ONE.times(4)-index, index+ONE-X),
+            "reference argv and i32 argument prefix")
+    step = loop(items[2], "i", "argc-4")
+    require(isinstance(step, c.Compound) and len(step.block_items or []) == 5, "reference input conversion")
+    actions = step.block_items
+    block(actions[:3], """char *end; errno=0; long long n=strtoll(argv[4+i],&end,10);""", "run decimal input")
+    test = actions[3]
+    require(isinstance(test, c.If) and test.iffalse is None, "reference i32 guard")
+    # strtoll leaves end inside this terminated argument even when no
+    # digits were converted. No conversion, errno and a remaining suffix
+    # each reject. Five order classes exhaust n relative to both limits.
+    lo, hi = -(1 << 31), (1 << 31)-1
+    for bits in product((False, True), repeat=3):
+        flags = dict(zip(("errno", "end==argv[4+i]", "*end"), bits))
+        for n in (lo-1, lo, 0, hi, hi+1):
+            bad = cli_condition(test.cond, flags, {"n": n, "INT32_MIN": lo, "INT32_MAX": hi})
+            require(bad == (any(bits) or not lo <= n <= hi), "reference complete i32 conversion")
+    block([test.iftrue, actions[4], items[3]], r"""
+        fail(1,"input","expected i32, got '%s'",argv[4+i]);
+        args[i]=(int32_t)n;
+        printf("%ld\n",(long)lookup(entry,args,entry->id.line));
+    """, "run argument order, cast and result")
+
+
+def prove_main(ast):
+    prove_same(ast)
+    program_layout(ast)
+    declarations(ast, pattern("""
+        extern Fn funcs[MAX_FN], *schedule[MAX_FN]; extern int nfunc; extern const char *path;
+        void parse(FILE *file); void resolve(void); void verify(void);
+        void graph(void); void print_source(void); void emit_c(Fn *entry);
+        int32_t lookup(Fn *fn, int32_t *args, int line);
+    """))
+    body, verified = proof_bodies(ast, CLI)
+    block(body("usage", "int", "void"), r"""
+        fputs("Pure function reference checker. Checks relations without proving result uniqueness.\n"
+              "clc-reference check|graph|source FILE\nclc-reference run FILE FUNCTION [INTEGER ...]\n"
+              "clc-reference emit-c FILE FUNCTION > program.c\n",stderr); return 2;
+    """, "usage and proof scope")
+    items = body("main", "int", "int argc, char **argv", external=True)
+    require(len(items) == 16, "reference main length")
+    first, gate = items[0], items[6]
+    for guard in (first, gate):
+        require(isinstance(guard, c.If) and guard.iffalse is None, "reference command guard")
+        block([guard.iftrue], "return usage();", "usage exit")
+    commands = {"check": "check", "json": "graph", "run": "run", "emit": "emit-c", "source": "source"}
+    for item, (flag, name) in zip(items[1:6], commands.items()):
+        block([item], f'bool {flag}=same(argv[1],"{name}");', "command")
+    # Only argc, 3 and 4 occur in comparisons. The four order classes
+    # and each distinct command plus "other" partition all invocations.
+    for count in (0, 3, 4, 5):
+        values = {"argc": count, "3": 3, "4": 4}
+        require(predicate(first.cond, values) == (count < 3), "reference first argv guard")
+        if count < 3:
+            continue
+        for mode in (*commands, None):
+            valid = (mode in ("check", "json", "source") and count == 3 or
+                     mode == "run" and count >= 4 or mode == "emit" and count == 4)
+            flags = {key: key == mode for key in commands}
+            require(cli_condition(gate.cond, flags, values) == (not valid), "reference command arity")
+    # argv[2] is present. No read or close after a failed open. On
+    # return from parse the stream is closed once. A failed close cannot reach resolution.
+    block(items[7:14], """path=argv[2]; FILE *input=fopen(path,"rb");
+        if (!input) { perror(path); return 2; }
+        parse(input); if (fclose(input)!=0) { perror(path); return 2; }
+        resolve(); verify();""", "input lifetime")
+    branch = items[14]
+    for flag in ("check", "json", "source"):
+        require(isinstance(branch, c.If) and shape(branch.cond) == operand(flag), "reference dispatch")
+        if flag == "check":
+            report = branch.iftrue
+        else:
+            block([branch.iftrue], "graph();" if flag == "json" else "print_source();", "output")
+        branch = branch.iffalse
+    require(isinstance(report, c.Compound) and len(report.block_items or []) == 1 and
+            isinstance(branch, c.Compound) and len(branch.block_items or []) == 4, "reference action layout")
+    # Both scans use [0,nfunc). The entry scan keeps NULL exactly
+    # until the unique matching row. Only run and emit can reach argv[3].
+    entails((*interval(X, 0, 64), ZERO-N, N+ONE-X), (*interval(N, 0, 63), N+ONE-X), "reference function scan")
+    block([loop(report.block_items[0], "i", "nfunc")], r"""{
+        Fn *f=schedule[i];
+        printf("%s %s implements %s (%d symbolic path%s%s)\n",
+               f->unverified?"EXEMPT":"REFERENCE-RELATION",f->id.name,f->spec->id.name,
+               f->paths,f->paths==1?"":"s",f->split.name?", checked split":"");
+    }""", "relation disclosure")
+    entry, scan, missing, emit = branch.block_items
+    block([entry, loop(scan, "i", "nfunc"), missing], """
+        Fn *entry=NULL;
+        if (same(argv[3],funcs[i].id.name)) entry=&funcs[i];
+        if (!entry) fail(1,"entry","unknown function %s",argv[3]);
+    """, "entry lookup")
+    require(isinstance(emit, c.If) and shape(emit.cond) == operand("emit") and
+            isinstance(emit.iffalse, c.Compound), "reference emit or run")
+    block([emit.iftrue], "emit_c(entry);", "C emission")
+    cli_arguments(emit.iffalse.block_items or [])
+    block(items[15:], "return (fflush(stdout) || ferror(stdout)) ? 2 : 0;", "output status")
     return verified
 
 

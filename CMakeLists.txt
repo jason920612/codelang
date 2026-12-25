@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.202.0 LANGUAGES C)
+project(codelang VERSION 1.203.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -151,7 +151,7 @@ endif()
 
 enable_testing()
 add_custom_target(check-reference
-  COMMAND "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>"
+  COMMAND "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>" "-DCC=${CMAKE_C_COMPILER}"
     "-DCLC=$<TARGET_FILE:clc>" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference.cmake"
   DEPENDS clc-reference clc

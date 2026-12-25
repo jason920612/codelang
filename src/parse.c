@@ -130,7 +130,9 @@ static void append(Expr *e, Expr *arg) {
     e->child[e->count++]=arg;
 }
 static Expr *expression(int min, int depth) {
-    if (depth>MAX_DEPTH) fail(line,"limit","expression nesting");
+    // Printed source may spend one recursive call on an operator and
+    // one on its parentheses. append still bounds the actual tree.
+    if (depth>2*MAX_DEPTH) fail(line,"limit","expression nesting");
     int at=line;
     Expr *lhs;
     if (take("(")) {

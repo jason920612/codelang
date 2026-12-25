@@ -17,14 +17,12 @@ from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
-assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 15
+assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 5
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
 cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
 for name, row in cache.items():
     if not row.get("storage"):
         assert row.get("proof") == name and row["assumes"] and "unverified" not in row
-reference = audit_native.inspect(cc, "src/main.c", {})["declarations"]
-assert reference["main"].get("proof_required") is True and "unverified" not in reference["main"]
 assert {name for name, row in unknown.items() if not row.get("storage")} == PROVEN | audit_native.CACHE_STUBS
 assert unknown["cl_add"]["proof"] == "cl_add"
 for name in audit_native.CACHE_STUBS:
@@ -314,6 +312,7 @@ def check_parser():
     # consumes an operator and recurses above its own precedence.
     for name in ("expression", "graph_expr"):
         change(name, lambda b: setattr(b[0].cond, "op", ">="))
+    change("expression", lambda b: setattr(b[0].cond.right.left, "value", "1"))
     change("expression", lambda b: b[4].stmt.block_items.pop(4))
     change("expression", lambda b: setattr(b[4].stmt.block_items[2].cond, "op", "<="))
     change("expression", lambda b: setattr(b[4].stmt.block_items[6].args.exprs[1].args.exprs[0].right, "value", "0"))
@@ -472,7 +471,66 @@ def check_run():
     assert prove_run(ast) == checked
 
 
+def check_reference_io():
+    from prove_reference import prove_diagnostic, prove_emit, prove_main
+
+    def reader(file, check, names):
+        source = audit_native.syntax(cc, file)
+        verified = check(source)
+        meta = audit_native.inspect(cc, file, {})["declarations"]
+        assert set(verified) == set(names.split()) == {k for k in meta if not meta[k].get("storage")}
+        for name, assumptions in verified.items():
+            assert meta[name]["proof"] == name and assumptions == meta[name]["assumes"]
+            assert "unverified" not in meta[name]
+
+        def change(name, edit):
+            reject_decl(name, lambda fn: edit(fn.body.block_items), source=source, checker=check)
+        return source, change
+
+    ast, change = reader("src/emit.c", prove_emit, "names tree graph source_expr print_source emit_c")
+    change("names", lambda b: setattr(b[1].next, "op", "+="))
+    change("tree", lambda b: setattr(b[4].cond, "op", "<="))
+    change("tree", lambda b: setattr(b[1].iftrue.block_items[0].args.exprs[0], "value", '"%d"'))
+    change("graph", lambda b: setattr(b[1].stmt.block_items[7].args.exprs[0].field, "name", "post"))
+    change("graph", lambda b: setattr(b[0].args.exprs[0], "value", '"@fn@"'))
+    change("print_source", lambda b: setattr(b[0].stmt.block_items[12].stmt.block_items[1].cond, "op", "!="))
+    change("source_expr", lambda b: setattr(b[3].iftrue.args.exprs[0].iffalse, "value", '"(%s "'))
+    change("source_expr", lambda b: setattr(b[5].cond, "op", ">="))
+    change("source_expr", lambda b: setattr(b[6].iftrue.block_items[1].args.exprs[0].subscript, "value", "1"))
+    change("emit_c", lambda b: setattr(b[6].stmt.block_items[1].args.exprs[2], "op", "-"))
+    change("emit_c", lambda b: setattr(b[6].stmt.block_items[2].args.exprs[0], "value", '"%d"'))
+    change("emit_c", lambda b: b.pop(7))
+    # >1 and >=2 agree for every operator arity.
+    guard = declaration(ast, "source_expr").body.block_items[5].cond
+    guard.op, guard.right.value = ">=", "2"
+    prove_emit(ast)
+
+    ast, change = reader("src/main.c", prove_main, "main usage")
+    change("usage", lambda b: setattr(b[1].expr, "value", "0"))
+    change("main", lambda b: setattr(b[6].cond.expr.left.right.right, "op", ">"))
+    change("main", lambda b: b.insert(10, b.pop(11)))
+    change("main", lambda b: setattr(b[11].cond, "op", "=="))
+    change("main", lambda b: setattr(b[14].iftrue.block_items[0].cond, "op", "<="))
+    change("main", lambda b: setattr(b[15].expr.cond, "op", "&&"))
+
+    def conversion(b):
+        run = b[14].iffalse.iffalse.iffalse.block_items[3].iffalse
+        return run.block_items[2].stmt.block_items
+
+    change("main", lambda b: setattr(conversion(b)[2].init.args.exprs[0].subscript.left, "value", "3"))
+    change("main", lambda b: setattr(conversion(b)[3].cond.right, "op", ">="))
+    guard = declaration(ast, "main").body.block_items[0].cond
+    guard.left, guard.right, guard.op = guard.right, guard.left, ">"
+    prove_main(ast)
+
+    _, change = reader("src/diagnostic.c", prove_diagnostic, "fail")
+    change("fail", lambda b: setattr(b[2].args.exprs[1], "name", "code"))
+    change("fail", lambda b: b.insert(3, b.pop(4)))
+    change("fail", lambda b: setattr(b[6].args.exprs[0], "value", "0"))
+
+
 check_reference()
+check_reference_io()
 check_parser()
 check_resolution()
 check_run()

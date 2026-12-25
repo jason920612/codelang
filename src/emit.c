@@ -49,26 +49,34 @@ void graph(void) {
     puts("]}");
 }
 
-static void source_expr(Expr *e) {
-    if (e->op==NUM) { printf("%ld",(long)e->value); return; }
-    if (e->op==VAR) { printf("%s",e->id.name); return; }
+// C and source share operand order and branch structure. For unary
+// operators, source needs -(1) distinct from the signed literal -1.
+// C encloses the whole operation and separates adjacent minus signs.
+static void source_expr(Expr *e, bool as_c) {
+    if (e->op==NUM) { printf(as_c?"(%ldLL)":"%ld",(long)e->value); return; }
+    if (e->op==VAR) {
+        if (as_c) printf("v%d",e->slot);
+        else printf("%s",e->id.name);
+        return;
+    }
     if (e->op==CALL) {
-        printf("%s(",e->id.name);
+        if (as_c) printf("f%td(",e->callee-funcs);
+        else printf("%s(",e->id.name);
         for (int i=0;i<e->count;i++) {
             if (i) printf(", ");
-            source_expr(e->child[i]);
+            source_expr(e->child[i],as_c);
         }
         putchar(')');
         return;
     }
-    if (e->count==1) printf("%s",operator_name(e->op));
-    putchar('(');
-    source_expr(e->child[0]);
+    if (e->count==1) printf(as_c?"(%s ":"%s(",operator_name(e->op));
+    else putchar('(');
+    source_expr(e->child[0],as_c);
     if (e->count>1) {
         printf(" %s ",e->op==SELECT?"?":operator_name(e->op));
-        source_expr(e->child[1]);
+        source_expr(e->child[1],as_c);
     }
-    if (e->count==3) { printf(" : "); source_expr(e->child[2]); }
+    if (e->count==3) { printf(" : "); source_expr(e->child[2],as_c); }
     putchar(')');
 }
 void print_source(void) {
@@ -82,41 +90,18 @@ void print_source(void) {
         }
         printf(") -> %ld..%ld {\n    uses ",(long)s->output.lo,(long)s->output.hi);
         names(s->uses,false); puts(";");
-        if (s->pre) { printf("    requires "); source_expr(s->pre); puts(";"); }
-        printf("    ensures "); source_expr(s->post); puts(";\n}");
+        if (s->pre) { printf("    requires "); source_expr(s->pre,false); puts(";"); }
+        printf("    ensures "); source_expr(s->post,false); puts(";\n}");
         printf("%sfn %s implements %s {\n",f->unverified?"unverified ":"",f->id.name,s->id.name);
         for (int j=0;j<f->ordered;j++) {
             Node *n=&f->nodes[f->order[j]];
             if (j+1==f->ordered) printf("    return ");
             else printf("    let %s ",n->id.name);
-            names(n->deps,false); printf(" = "); source_expr(n->expr); puts(";");
+            names(n->deps,false); printf(" = "); source_expr(n->expr,false); puts(";");
         }
         if (f->split.name) printf("    proof { split %s at %ld; }\n",f->split.name,(long)f->cut);
         puts("}\n");
     }
-}
-
-static void cexpr(Expr *e) {
-    if (e->op==VAR) { printf("v%d",e->slot); return; }
-    if (e->op==NUM) { printf("(%ldLL)",(long)e->value); return; }
-    if (e->op==CALL) {
-        printf("f%td(",e->callee-funcs);
-        for (int i=0;i<e->count;i++) {
-            if (i) printf(", ");
-            cexpr(e->child[i]);
-        }
-        putchar(')');
-        return;
-    }
-    putchar('(');
-    if (e->count==1) printf("%s ",operator_name(e->op));
-    cexpr(e->child[0]);
-    if (e->count>=2) {
-        printf(" %s ",e->op==SELECT?"?":operator_name(e->op));
-        cexpr(e->child[1]);
-    }
-    if (e->count==3) { printf(" : "); cexpr(e->child[2]); }
-    putchar(')');
 }
 
 // Each arithmetic operand has already been proved to fit i32 on every
@@ -135,7 +120,7 @@ void emit_c(Fn *entry) {
         for (int j=0;j<f->ordered;j++) {
             int idx=f->order[j];
             printf("    long long v%d = ",s->argc+idx);
-            cexpr(f->nodes[idx].expr);
+            source_expr(f->nodes[idx].expr,true);
             puts(";");
         }
         printf("    return v%d;\n}\n\n",s->argc+f->count-1);
@@ -151,7 +136,7 @@ void emit_c(Fn *entry) {
         printf("    if (errno || end == argv[%d] || *end || v%d < %ldLL || v%d > %ldLL) return 2;\n",
                i+1,i,(long)r.lo,i,(long)r.hi);
     }
-    if (s->pre) { printf("    if (!"); cexpr(s->pre); puts(") return 2;"); }
+    if (s->pre) { printf("    if (!"); source_expr(s->pre,true); puts(") return 2;"); }
     printf("    printf(\"%%lld\\n\", f%td(",entry-funcs);
     for (int i=0;i<s->argc;i++) printf("%sv%d",i?", ":"",i);
     puts("));\n    return 0;\n}");

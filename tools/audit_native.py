@@ -20,7 +20,7 @@ RECORD = ROOT / "bootstrap/native.json"
 EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "035ace07b4fabdce9c6e29a36f1a2507de0c2938331ca2423750df08decd4523"
+AUDITED_GRAPH = "46ae626697243d4990543c0797fab664e8065c11cd2591e10aaea41ef750c6e1"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -10383,21 +10383,16 @@ def inspect(cc, name, approved):
     declarations = {}
     ast = syntax(cc, name)
     reference_proofs = {}
-    if name == "src/cl.h":
-        from prove_reference import prove_same
-        reference_proofs = prove_same(ast)
-    elif name == "src/resolve.c":
-        from prove_reference import prove_resolver
-        reference_proofs = prove_resolver(ast)
-    elif name == "src/run.c":
-        from prove_reference import prove_run
-        reference_proofs = prove_run(ast)
-    elif name == "src/proof.c":
-        from prove_reference import prove as prove_reference
-        reference_proofs = prove_reference(ast)
-    elif name == "src/parse.c":
-        from prove_reference import prove_parser
-        reference_proofs = prove_parser(ast)
+    if name.startswith("src/"):
+        import prove_reference as reference
+        rule = {
+            "src/cl.h": reference.prove_same, "src/parse.c": reference.prove_parser,
+            "src/resolve.c": reference.prove_resolver, "src/proof.c": reference.prove,
+            "src/run.c": reference.prove_run, "src/emit.c": reference.prove_emit,
+            "src/diagnostic.c": reference.prove_diagnostic, "src/main.c": reference.prove_main,
+        }.get(name)
+        if rule:
+            reference_proofs = rule(ast)
     elif name == RUNTIME[0]:
         check_macros(source(name))
         prove(ast)

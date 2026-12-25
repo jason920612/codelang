@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     FILE *input=fopen(path,"rb");
     if (!input) { perror(path); return 2; }
     parse(input);
-    fclose(input);
+    if (fclose(input)!=0) { perror(path); return 2; }
     resolve();
     verify();
     if (check) {
