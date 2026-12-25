@@ -1946,7 +1946,7 @@ def check_symbol_writes(procedures, specs, buffers):
     exclusions_by_site = {("checkPath", "resetPath"): {"disjointCount"},
                           ("compareReads", "recordDistinct"): pair, ("compareValues", "recordDistinct"): pair,
                           ("bindFlow", "beginBinding"): {"orderedUse"},
-                          **{(p, None): {"orderedUse"} for p in ("bind", "bindName")}}
+                          ("bind", "beginExpression"): {"orderedUse"}, ("bindName", None): {"orderedUse"}}
     # Only publication may replace a local descriptor. Count all writers,
     # including both save/restore calls and both raw write-root updates.
     flow_tables = {"scopeAt": 16384, "flowScope": 1, "accessState": 64, "declSlot": 64,
@@ -2367,6 +2367,8 @@ def check(source, graph, effects):
                             ("changeAccess", "ensures"), ("transition", "uses"), ("transition", "inputs"),
                             ("transition", "output"), ("transition", "updates"), ("transition", "ensures"),
                             ("bindingFault", "inputs"), ("bindingFault", "ensures"),
+                            ("beginExpression", "inputs"), ("beginExpression", "requires"),
+                            ("beginExpression", "updates"), ("beginExpression", "ensures"),
                             ("beginBinding", "inputs"), ("beginBinding", "updates"), ("beginBinding", "ensures"),
                             ("writeGate", "inputs"), ("writeGate", "updates"), ("writeGate", "ensures"),
                             ("publishLocal", "uses"), ("publishLocal", "inputs"), ("publishLocal", "updates"),
@@ -3196,6 +3198,9 @@ def check(source, graph, effects):
             ("link", ["slice", "varHi", "d", 1], ["slice", "varHi", "p", 1]),
             ("link", ["slice", "local", ["*", "f", 64], 64], ["slice", "local", 0, 64]),
             ("bind", ["call", "operatorType", "family", "j", "bits"], ["call", "operatorType", "family", "bits", "j"]),
+            ("bind", ["slice", "orderedUse", "f", 1], ["slice", "orderedUse", 0, 1]),
+            ("bind", ["slice", "strings", 1, 1], ["slice", "strings", 2, 1]),
+            ("bind", ["==", "form", -1], ["==", "form", -2]),
             ("bind", ["*", "bits", 2], ["*", "bits", 1]),
             ("bind", ["<", "category", 0], [">", "category", 0]),
             ("bind", ["call", "bindName", "e", "f", "ctx", 0], ["call", "bindName", "e", "f", 0, 0]),

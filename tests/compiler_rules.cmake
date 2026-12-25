@@ -120,6 +120,21 @@ string(REPLACE [=[[saved,k,n] saved[0] = k == "while"]=] [=[[saved,k,n] saved[0]
 reject("${broken}" "update-value saved")
 string(REPLACE [=[[k] return k == "seal" || k == "release"]=] [=[[k] return k == "seal" || k == "set"]=] broken "${original}")
 reject("${broken}" "proof-required BeginBinding")
+string(REPLACE [=[[k,ordered] ordered[0] = k == "num"]=]
+               [=[[k,ordered] ordered[0] = k == "+"]=] broken "${original}")
+reject("${broken}" "update-value ordered")
+string(REPLACE [=[[k,enabled] enabled[0] = k == "text"]=]
+               [=[[k,enabled] enabled[0] = k == "id"]=] broken "${original}")
+reject("${broken}" "update-value enabled")
+string(REPLACE [=[[k,known,payload] known[0] = k == "text" && payload > known[0]]=]
+               [=[[k,known,payload] known[0] = k == "text" && payload < known[0]]=] broken "${original}")
+reject("${broken}" "update-value known")
+string(REPLACE [=[wideMode == 1 || payload >= -2147483648]=]
+               [=[wideMode == 1 || payload > -2147483648]=] broken "${original}")
+reject("${broken}" "proof-required BeginExpression")
+string(REPLACE [=[[k] if (k == "slice") { [] return -2; }]=]
+               [=[[k] if (k == "slice") { [] return 1; }]=] broken "${original}")
+reject("${broken}" "proof-required BeginExpression")
 string(REPLACE [=[root[0] =
         k == "return" || k == "var" && width == 0 || k == "set" && direct == 1]=]
                [=[root[0] =

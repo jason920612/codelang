@@ -4,7 +4,7 @@
     "applyUpdate": {"statements": 19, "expressions": 116, "dependencySlots": 111},
     "applyValue": {"statements": 59, "expressions": 315, "dependencySlots": 243},
     "arithmeticTerm": {"statements": 53, "expressions": 350, "dependencySlots": 261},
-    "bind": {"statements": 27, "expressions": 148, "dependencySlots": 97},
+    "bind": {"statements": 22, "expressions": 94, "dependencySlots": 89},
     "bindBranches": {"statements": 17, "expressions": 101, "dependencySlots": 102},
     "bindBuffers": {"statements": 30, "expressions": 199, "dependencySlots": 151},
     "bindFlow": {"statements": 62, "expressions": 412, "dependencySlots": 362},

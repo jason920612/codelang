@@ -289,24 +289,16 @@ unverified proc link() uses [parameterRow,nameSlots,extent,varLo,varHi,lower,upp
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
 buffer orderedUse[1025];
-unverified proc bind(e,f,ctx) uses [max,strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
+unverified proc bind(e,f,ctx) uses [beginExpression,strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
-    [k] if (k=="num") {
-        [wide,spec,f,v] if (!wide[spec[f]] && (v < -2147483648 || v>2147483647)) { [issue,at] issue(at,"range","i32"); }
-        [] return 0;
-    }
-    [k] if (k!="id" && k!="at" && k!="==" && k!="!=" && k!="?:" && k!="!" && k!="&&" && k!="||") {
-        [orderedUse,f] orderedUse[f] = 1;
-    }
-    [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
-    [k] if (k=="id" || k=="at" || k=="span" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
-    [k] if (k=="text") {
-        [strings] strings[0] = 1;
-        [strings,max,v] strings[1] = max(strings[1],v);
-        [] return 0;
-    }
+    [beginExpression,k,v,wide,spec,f,orderedUse,strings] var form =
+        beginExpression(k,v,wide[spec[f]],orderedUse[f,1],strings[0,1],strings[1,1]);
+    [form] if (!form) { [] return 0; }
+    [form] if (form==1) { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
+    [form] if (form==-1) { [issue,at] issue(at,"range","i32"); }
+    [form] if (form==-2) { [issue,at,v] issue(at,"slice-context",v); }
     [] var j = 0;
     [] var bits = 0;
     [j,count,e] while (j<count[e]) {

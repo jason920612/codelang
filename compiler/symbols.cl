@@ -55,6 +55,36 @@ proc operandShape implements OperandShape {
     [width,family] return width == 3 && family == 1 ? 1 : 0;
 }
 
+// An equality-only expression can compare unequal values without
+// distinguishing which side is greater. Once order matters, it remains
+// observable for this function. bindName also handles dynamic indices.
+// Return -2 for a misplaced slice, -1 for a wide literal in i32 code,
+// 0 for a literal, 1 for a reference and 2 for an operator.
+intent BeginExpression<i64>(k: string, payload: -9223372036854775808..9223372036854775807,
+    wideMode: 0..1, ordered[1]: 0..1, enabled[1]: 0..1, known[1]: 0..65535) -> -2..2 {
+    uses [];
+    requires k != "text" || payload >= 0 && payload <= 65535;
+    updates ordered[0] = k == "num" || k == "id" || k == "at" || k == "==" || k == "!=" ||
+        k == "?:" || k == "!" || k == "&&" || k == "||" ? ordered[0] : 1;
+    updates enabled[0] = k == "text" ? 1 : enabled[0];
+    updates known[0] = k == "text" && payload > known[0] ? payload : known[0];
+    ensures result == (k == "num" ? (wideMode == 0 && (payload < -2147483648 || payload > 2147483647) ? -1 : 0) :
+        k == "text" ? 0 : k == "slice" ? -2 :
+        k == "id" || k == "at" || k == "span" || k == "call" ? 1 : 2);
+}
+proc beginExpression implements BeginExpression {
+    [k,ordered] ordered[0] = k == "num" || k == "id" || k == "at" || k == "==" || k == "!=" ||
+        k == "?:" || k == "!" || k == "&&" || k == "||" ? ordered[0] : 1;
+    [k,enabled] enabled[0] = k == "text" ? 1 : enabled[0];
+    [k,known,payload] known[0] = k == "text" && payload > known[0] ? payload : known[0];
+    [k] if (k == "num") {
+        [wideMode,payload] return wideMode == 1 || payload >= -2147483648 && payload <= 2147483647 ? 0 : -1;
+    }
+    [k] if (k == "text") { [] return 0; }
+    [k] if (k == "slice") { [] return -2; }
+    [k] return k == "id" || k == "at" || k == "span" || k == "call" ? 1 : 2;
+}
+
 // Read the operand types from left to right, integer 0 and boolean 1.
 // The condition is the high bit. Branches must have the same type.
 // The type checker also validates width on nodes built by the source parser.

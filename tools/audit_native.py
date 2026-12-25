@@ -3433,7 +3433,7 @@ def extent_binding():
 
 
 BINDING_FUNCTIONS = ("setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
-                     "transition", "bindingFault", "beginBinding", "writeGate", "publishLocal", "requireWrite",
+                     "transition", "bindingFault", "beginBinding", "beginExpression", "writeGate", "publishLocal", "requireWrite",
                      "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
                      "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
@@ -3528,6 +3528,21 @@ def check_binding_rules(functions):
     def named(spelling):
         return ["==", "k", ["text", spelling]]
 
+    # Only equality and logic can preserve the current eligibility for
+    # merging signs. A text token also raises the known literal ceiling.
+    unordered = either(*(named(op) for op in ("num", "id", "at", "==", "!=", "?:", "!", "&&", "||")))
+    reference = either(*(named(op) for op in ("id", "at", "span", "call")))
+    overflow = both(["==", "wideMode", 0],
+                    either(["<", "payload", -(1 << 31)], [">", "payload", (1 << 31)-1]))
+    rule("beginExpression", [["k", ["string"]], ["payload", full], ["wideMode", bit], ["ordered", bit, [1]],
+                             ["enabled", bit, [1]], ["known", [0, 65535], [1]]], [-2, 2],
+         cases([(named("num"), ["?:", overflow, -1, 0]), (named("text"), 0),
+                (named("slice"), -2), (reference, 1)], 2),
+         pre=either(["!=", "k", ["text", "text"]], both([">=", "payload", 0], ["<=", "payload", 65535])),
+         writes=[["ordered", 0, ["?:", unordered, at("ordered"), 1]],
+                 ["enabled", 0, ["?:", named("text"), 1, at("enabled")]],
+                 ["known", 0, ["?:", both(named("text"), [">", "payload", at("known")]), "payload", at("known")]]],
+         width="i64")
     scope, site = [0, 64], [1, LAST_STATEMENT]
     rule("beginBinding", [["ordered", bit, [1]], ["scope", scope, [1]], ["n", scope],
                           ["k", ["string"]], ["saved", scope, [1]]], bit,
@@ -5703,6 +5718,11 @@ def check_exclusion_contracts(functions):
           [["bottom", 0, ["?:", lower, ["+", lo, 1], lo]], ["ceiling", 0, ["?:", upper, ["-", hi, 1], hi]]])
 
 
+def begin_expression():
+    return ["var", "form", call("beginExpression", "k", "v", at("wide", at("spec", "f")),
+                                cell("orderedUse", "f"), cell("strings"), cell("strings", 1))]
+
+
 def check_exclusions(bodies):
     """Check the lifetime and orientation of exclusions used in equality proofs."""
     from prove_runtime import require
@@ -5719,11 +5739,9 @@ def check_exclusions(bodies):
         return at("identity", row)
 
     mark = ["set", at("orderedUse", "f"), 1]
-    eligible = ("id", "at", "==", "!=", "?:", "!", "&&", "||")
     kind = lambda k: ["==", "k", ["text", k]]
     subscript = at("op", at("child", ["*", "e", 8]))
-    require(operations(bodies["bind"])[4] == guard(conjunction(
-                *[["!=", "k", ["text", op]] for op in eligible]), mark)
+    require(operations(bodies["bind"])[3] == begin_expression()
             and operations(bodies["bindName"])[-2][3][1] == guard(
                 conjunction(kind("at"), ["||", ["!=", subscript, ["text", "num"]], at("lengthName", "d")]), mark)
             and operations(bodies["bindFlow"])[1][2][4] == begin_binding(),
@@ -5796,7 +5814,8 @@ def check_exclusions(bodies):
     for name, body in bodies.items():
         writes = [s[2] for s in graph_statements(body) if s[1] == "set" and isinstance(s[2], list)
                   and s[2][1] in (*pairs, "orderedUse")]
-        require(writes == ([mark[1]] if name in ("bind", "bindName") else []),
+        require(writes == ([mark[1]] if name == "bindName" else []) and
+                sum("beginExpression" in s[0] for s in graph_statements(body)) == int(name == "bind"),
                 name + ": unexpected exclusion write")
         calls = [s for s in graph_statements(body) if "recordDistinct" in s[0]]
         require(len(calls) == int(name in ("compareValues", "compareReads")),
@@ -8992,19 +9011,13 @@ def check_scope_index(bodies):
     name = ["var", "name", at("val", "e")]
     family = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
     binder = bodies["bind"]
-    names = ["||", ["||", ["||", tagged("id"), tagged("at")], tagged("span")], tagged("call")]
-    literal = ["||", ["<", "v", -(1 << 31)], [">", "v", (1 << 31) - 1]]
     header = ["var", "k", at("op", "e")]
     line = ["var", "at", at("loc", "e")]
-    # The remaining position (orderedUse) is pinned by check_exclusions.
-    require(binder[:4] == [header, ["var", "v", at("val", "e")], line,
-        ["if", tagged("num"), [
-            guard(["&&", ["!", at("wide", at("spec", "f"))], literal], issue("at", "range", ["text", "i32"])),
-            ["return", 0]], []]] and binder[5:] == [
-        guard(tagged("slice"), issue("at", "slice-context", "v")),
-        guard(names, ["return", call("bindName", "e", "f", "ctx", 0)]),
-        ["if", tagged("text"), [["set", at("strings"), 1],
-         ["set", at("strings", 1), call("max", at("strings", 1), "v")], ["return", 0]], []],
+    require(binder == [header, ["var", "v", at("val", "e")], line, begin_expression(),
+        guard(["!", "form"], ["return", 0]),
+        guard(["==", "form", 1], ["return", call("bindName", "e", "f", "ctx", 0)]),
+        guard(["==", "form", -1], issue("at", "range", ["text", "i32"])),
+        guard(["==", "form", -2], issue("at", "slice-context", "v")),
         ["var", "j", 0], ["var", "bits", 0],
         ["while", ["<", "j", at("count", "e")], [
             ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance("j")]],
