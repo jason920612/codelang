@@ -247,7 +247,7 @@ EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit",
                    "bind", "bindName", "checkProcs", "checkBlock", "bindFlow",
                    "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
-                   "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
+                   "traceNodes", "verifyOne", "emitWaves", "showC", "bindBranches",
                    "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
                     "confirmEntry", "checkPath")
@@ -2051,7 +2051,10 @@ def check_streams(procedures, bodies):
         unit = ["text", ""] if mode == 2 else at("indexUnit", row)
         return ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", row), unit, mode))]
 
-    check_sites(procedures, "showView", {"showContract": [view(0), view(1)], "bodyKey": [view(2)]})
+    check_sites(procedures, "showView", {"showContract": [view(0), view(1)], "bodyKey": [view(2)],
+        "showC": [["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]]})
+    check_sites(procedures, "emitWaves", {"showC": [["do", call("emitWaves", "f", 1)]],
+                                         "context": [["do", call("emitWaves", "f", 0)]]})
     # Parameter type and mutability are independent of the result. Only
     # an empty view can be omitted from a key, because ShowView(0) is "".
     parameter = at("local", ["+", ["*", "f", 64], "j"])
@@ -8545,11 +8548,71 @@ def check_node_order(bodies, sequence, guard, issue):
             ["var", "n", ["+", first, "i"]],
             guard(["!", at("wave", "n")], issue(at("nodeLine", "n"), "dead-node", at("nodeName", "n"))),
             ["set", "i", ["+", "i", 1]]]]), "resolve: wrong root or incomplete schedule")
-    for owner in ("emitWaves", "showWaves"):
-        loops = [s for s in bodies[owner] if s[:2] == ["while", ["<=", "level", at("wave", ["-", "limit", 1])]]]
-        require(len(loops) == 1 and sequence(owner, ["var", "level", 1], loops[0])
-                and loops[0][2][-1:] == [["set", "level", ["+", "level", 1]]],
-                owner + ": incorrect wave bounds")
+    require(bodies["context"][7] == guard(["&&", "ruleId", ["!", body]], ["do", call("emitWaves", "f", 0)]),
+            "context: incorrect wave selection")
+
+    def put(value, op="do"):
+        return [op, call("put", ["text", value] if isinstance(value, str) else value)]
+
+    def choose(test, yes, no):
+        return ["?:", test, ["text", yes], ["text", no]]
+
+    def num(value):
+        return ["do", call("num", value)]
+
+    def expr(index, owned):
+        return ["do", call("showExpr", at("nodeExpr", index), ["?:", owned, 3, 2])]
+
+    def text(index):
+        return ["==", at("nodeUnit", index), ["text", "$string"]]
+
+    # Parallel declarations use source slots. Serial initializers follow
+    # the verified permutation. Only intermediate strings need an alias.
+    output = bodies["showC"]
+    alias = [put("    const char *v"), num("idx"), put(" = s"), num("idx"), put(".data;\n")]
+    require(output[1] == ["var", "asText", ["==", at("outUnit", at("spec", "f")), ["text", "$string"]]]
+            and output[4:7] == [["var", "args", at("arity", "f")], ["var", "j", 0], put(choose("args", "(", "(void"))]
+            and output[7][:2] == ["while", ["<", "j", "args"]]
+            and output[7][2][-2] == guard("width", ["stream", call("put",
+                call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))])
+            and output[8:] == [
+                ["if", body, [put(") "), ["return", call("emitFlow", body, "asText")]], []],
+                put(") {\n"), ["var", "nodes", count], ["set", "j", 0],
+                ["while", ["<", "j", "nodes"], [
+                    ["var", "rowId", ["+", first, "j"]],
+                    ["var", "n", ["?:", "concurrent", "rowId", at("order", "rowId")]],
+                    ["var", "text", text("n")], ["var", "idx", ["+", "args", ["%", "n", 32]]],
+                    put(choose("text", "    struct cl_string s", "    long long v")), num("idx"),
+                    ["if", ["!", "concurrent"], [put(" = "), expr("n", "text")], []], put(";\n"),
+                    ["if", ["&&", "text", ["<", ["+", "j", 1], "nodes"]], alias, []],
+                    ["set", "j", ["+", "j", 1]]]],
+                guard("concurrent", ["do", call("emitWaves", "f", 1)]),
+                put(choose("asText", "    return s", "    return v")),
+                num(call("retSlot", "args", "nodes")), put(";\n}\n", "return")],
+            "showC: incorrect declaration order, string alias or result")
+
+    # Use the same range and predicate for the C width and both views.
+    def scan(action):
+        return ["while", ["<", "i", "limit"], [guard(["==", at("wave", "i"), "level"], action),
+                                               ["set", "i", ["+", "i", 1]]]]
+
+    multiple = [">", "width", 1]
+    section = [guard(multiple, put("#ifdef _OPENMP\n#pragma omp section\n#endif\n")),
+               ["var", "owned", text("i")], put(choose("owned", "    { s", "    { v")),
+               num(["-", ["+", at("arity", "f"), "i"], "first"]), put(" = "), expr("i", "owned"), put("; }\n")]
+    label = [guard("found", put(",")), ["do", call("quote", at("nodeName", "i"))], ["set", "found", 1]]
+    header = [put("#ifdef _OPENMP\n#pragma omp parallel sections num_threads("), num("width"), put(")\n#endif\n    {\n")]
+    start = [scan(["set", "width", ["+", "width", 1]]), ["if", multiple, header, []], ["set", "i", "first"]]
+    require(bodies["emitWaves"] == [
+        ["var", "first", first], ["var", "limit", ["+", "first", count]],
+        guard(["!", "cOutput"], put(',"waves":[')), ["var", "level", 1],
+        ["while", ["<=", "level", at("wave", ["-", "limit", 1])], [
+            ["var", "width", 0], ["var", "i", "first"],
+            ["if", "cOutput", start, [put(choose([">", "level", 1], "],[", "["))]],
+            ["var", "found", 0], scan(["if", "cOutput", section, label]),
+            guard(multiple, put("    }\n")), ["set", "level", ["+", "level", 1]]]],
+        ["return", ["?:", "cOutput", 0, call("put", ["text", "]]"])]]],
+        "emitWaves: incorrect wave bounds, width or node selection")
 
 
 def minor(a, b, c, d):

@@ -6388,8 +6388,7 @@ static V z_emitInput(V v_i,V v_p,V v_offset);
 static V z_moduleSignature(V v_f);
 static V z_moduleHeader(V v_f);
 static V z_emitModule(V v_f,V v_mode);
-static V z_emitWaves(V v_f,V v_asText);
-static V z_showWaves(V v_f);
+static V z_emitWaves(V v_f,V v_cOutput);
 static V z_applyValue(V v_e,V v_frame);
 static V z_runPure(V v_f,V v_argc);
 static V z_stepFlow(V v_i,V v_frame);
@@ -12903,7 +12902,7 @@ if(AT(b_split,v_f)){
 return cl_leave((t[0]=(v_json?cl_literal(&l[22],"}"):(v_s?cl_literal(&l[23],"}\012\012"):cl_literal(&l[24],"}\012"))),z_put(t[0])));
 }
 }
-static V z_showC(V v_f,V v_concurrent){V t[3];static V l[26];cl_enter();
+static V z_showC(V v_f,V v_concurrent){V t[4];static V l[25];cl_enter();
 {
 if(AT(b_exempt,v_f)){
 (t[0]=cl_literal(&l[0],"/* unverified */\012"),z_put(t[0]));
@@ -12911,12 +12910,10 @@ if(AT(b_exempt,v_f)){
 V v_asText=(t[0]=AT(b_outUnit,AT(b_spec,v_f)),t[1]=cl_literal(&l[1],"$string"),t[0]==t[1]);
 (t[0]=(v_asText?cl_literal(&l[2],"static struct cl_string f_"):cl_literal(&l[3],"static long long f_")),z_put(t[0]));
 (t[0]=AT(b_fnName,v_f),z_put(t[0]));
-(t[0]=cl_literal(&l[4],"("),z_put(t[0]));
+V v_args=AT(b_arity,v_f);
 V v_j=(0LL);
-if((!AT(b_arity,v_f))){
-(t[0]=cl_literal(&l[5],"void"),z_put(t[0]));
-}
-while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
+(t[0]=(v_args?cl_literal(&l[4],"("):cl_literal(&l[5],"(void")),z_put(t[0]));
+while((t[0]=v_j,t[1]=v_args,t[0]<t[1])){
 if(v_j){
 (t[0]=cl_literal(&l[6],", "),z_put(t[0]));
 }
@@ -12928,42 +12925,44 @@ if((v_width&&(!AT(b_updateCount,v_p)))){
 (t[0]=((t[0]=AT(b_paramUnit,v_p),t[1]=cl_literal(&l[8],"$string"),t[0]==t[1])?cl_literal(&l[9],"const char *v"):cl_literal(&l[10],"long long v")),z_put(t[0]));
 (t[0]=v_j,z_num(t[0]));
 if(v_width){
-(t[0]=cl_literal(&l[11],"["),z_put(t[0]));
-(t[0]=v_width,z_num(t[0]));
-(t[0]=cl_literal(&l[12],"]"),z_put(t[0]));
+(t[0]=cl_literal(&l[11],"0123456789"),t[1]=v_width,t[2]=(0LL),t[3]=(0LL),w_showView(t[0],t[1],t[2],t[3]));
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 if(AT(b_body,v_f)){
-(t[0]=cl_literal(&l[13],") "),z_put(t[0]));
+(t[0]=cl_literal(&l[12],") "),z_put(t[0]));
 return cl_leave((t[0]=AT(b_body,v_f),t[1]=v_asText,z_emitFlow(t[0],t[1])));
 }
-(t[0]=cl_literal(&l[14],") {\012"),z_put(t[0]));
-if(v_concurrent){
-return cl_leave((t[0]=v_f,t[1]=v_asText,z_emitWaves(t[0],t[1])));
-}
+(t[0]=cl_literal(&l[13],") {\012"),z_put(t[0]));
+V v_nodes=AT(b_nodeCount,v_f);
 v_j=(0LL);
-while((t[0]=v_j,t[1]=AT(b_nodeCount,v_f),t[0]<t[1])){
-V v_n=AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-V v_text=(t[0]=AT(b_nodeUnit,v_n),t[1]=cl_literal(&l[15],"$string"),t[0]==t[1]);
-V v_idx=(t[0]=(t[0]=AT(b_arity,v_f),t[1]=v_n,cl_add(t[0],t[1])),t[1]=(t[1]=v_f,t[2]=(32LL),cl_mul(t[1],t[2])),cl_sub(t[0],t[1]));
-(t[0]=(v_text?cl_literal(&l[16],"    struct cl_string s"):cl_literal(&l[17],"    long long v")),z_put(t[0]));
+while((t[0]=v_j,t[1]=v_nodes,t[0]<t[1])){
+V v_rowId=(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
+V v_n=(v_concurrent?v_rowId:AT(b_order,v_rowId));
+V v_text=(t[0]=AT(b_nodeUnit,v_n),t[1]=cl_literal(&l[14],"$string"),t[0]==t[1]);
+V v_idx=(t[0]=v_args,t[1]=(t[1]=v_n,t[2]=(32LL),cl_mod(t[1],t[2])),cl_add(t[0],t[1]));
+(t[0]=(v_text?cl_literal(&l[15],"    struct cl_string s"):cl_literal(&l[16],"    long long v")),z_put(t[0]));
 (t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[18]," = "),z_put(t[0]));
+if((!v_concurrent)){
+(t[0]=cl_literal(&l[17]," = "),z_put(t[0]));
 (t[0]=AT(b_nodeExpr,v_n),t[1]=(v_text?(3LL):(2LL)),z_showExpr(t[0],t[1]));
-(t[0]=cl_literal(&l[19],";\012"),z_put(t[0]));
-if((v_text&&(t[0]=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1])),t[1]=AT(b_nodeCount,v_f),t[0]<t[1]))){
-(t[0]=cl_literal(&l[20],"    const char *v"),z_put(t[0]));
+}
+(t[0]=cl_literal(&l[18],";\012"),z_put(t[0]));
+if((v_text&&(t[0]=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1])),t[1]=v_nodes,t[0]<t[1]))){
+(t[0]=cl_literal(&l[19],"    const char *v"),z_put(t[0]));
 (t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[21]," = s"),z_put(t[0]));
+(t[0]=cl_literal(&l[20]," = s"),z_put(t[0]));
 (t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[22],".data;\012"),z_put(t[0]));
+(t[0]=cl_literal(&l[21],".data;\012"),z_put(t[0]));
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-(t[0]=(v_asText?cl_literal(&l[23],"    return s"):cl_literal(&l[24],"    return v")),z_put(t[0]));
-(t[0]=(t[0]=AT(b_arity,v_f),t[1]=AT(b_nodeCount,v_f),z_retSlot(t[0],t[1])),z_num(t[0]));
-return cl_leave((t[0]=cl_literal(&l[25],";\012}\012"),z_put(t[0])));
+if(v_concurrent){
+(t[0]=v_f,t[1]=(1LL),z_emitWaves(t[0],t[1]));
+}
+(t[0]=(v_asText?cl_literal(&l[22],"    return s"):cl_literal(&l[23],"    return v")),z_put(t[0]));
+(t[0]=(t[0]=v_args,t[1]=v_nodes,z_retSlot(t[0],t[1])),z_num(t[0]));
+return cl_leave((t[0]=cl_literal(&l[24],";\012}\012"),z_put(t[0])));
 }
 }
 static V z_emitPure(V v_f){V t[6];static V l[28];cl_enter();
@@ -13409,30 +13408,18 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[38],"    r.status = 0;\012    return r;\012}\012"),z_put(t[0])));
 }
 }
-static V z_emitWaves(V v_f,V v_asText){V t[3];static V l[19];cl_enter();
+static V z_emitWaves(V v_f,V v_cOutput){V t[3];static V l[14];cl_enter();
 {
 V v_first=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1]));
 V v_limit=(t[0]=v_first,t[1]=AT(b_nodeCount,v_f),cl_add(t[0],t[1]));
-V v_i=v_first;
-while((t[0]=v_i,t[1]=v_limit,t[0]<t[1])){
-V v_text=(t[0]=AT(b_nodeUnit,v_i),t[1]=cl_literal(&l[0],"$string"),t[0]==t[1]);
-V v_idx=(t[0]=(t[0]=AT(b_arity,v_f),t[1]=v_i,cl_add(t[0],t[1])),t[1]=v_first,cl_sub(t[0],t[1]));
-(t[0]=(v_text?cl_literal(&l[1],"    struct cl_string s"):cl_literal(&l[2],"    long long v")),z_put(t[0]));
-(t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[3],";\012"),z_put(t[0]));
-if((v_text&&(t[0]=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1])),t[1]=v_limit,t[0]<t[1]))){
-(t[0]=cl_literal(&l[4],"    const char *v"),z_put(t[0]));
-(t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[5]," = s"),z_put(t[0]));
-(t[0]=v_idx,z_num(t[0]));
-(t[0]=cl_literal(&l[6],".data;\012"),z_put(t[0]));
-}
-v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
+if((!v_cOutput)){
+(t[0]=cl_literal(&l[0],",\042waves\042:["),z_put(t[0]));
 }
 V v_level=(1LL);
 while((t[0]=v_level,t[1]=AT(b_wave,(t[1]=v_limit,t[2]=(1LL),cl_sub(t[1],t[2]))),t[0]<=t[1])){
 V v_width=(0LL);
-v_i=v_first;
+V v_i=v_first;
+if(v_cOutput){
 while((t[0]=v_i,t[1]=v_limit,t[0]<t[1])){
 if((t[0]=AT(b_wave,v_i),t[1]=v_level,t[0]==t[1])){
 v_width=(t[0]=v_width,t[1]=(1LL),cl_add(t[0],t[1]));
@@ -13440,62 +13427,45 @@ v_width=(t[0]=v_width,t[1]=(1LL),cl_add(t[0],t[1]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 if((t[0]=v_width,t[1]=(1LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[7],"#ifdef _OPENMP\012#pragma omp parallel sections num_threads("),z_put(t[0]));
+(t[0]=cl_literal(&l[1],"#ifdef _OPENMP\012#pragma omp parallel sections num_threads("),z_put(t[0]));
 (t[0]=v_width,z_num(t[0]));
-(t[0]=cl_literal(&l[8],")\012#endif\012    {\012"),z_put(t[0]));
+(t[0]=cl_literal(&l[2],")\012#endif\012    {\012"),z_put(t[0]));
 }
 v_i=v_first;
-while((t[0]=v_i,t[1]=v_limit,t[0]<t[1])){
-if((t[0]=AT(b_wave,v_i),t[1]=v_level,t[0]==t[1])){
-if((t[0]=v_width,t[1]=(1LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[9],"#ifdef _OPENMP\012#pragma omp section\012#endif\012"),z_put(t[0]));
 }
-V v_owned=(t[0]=AT(b_nodeUnit,v_i),t[1]=cl_literal(&l[10],"$string"),t[0]==t[1]);
-(t[0]=(v_owned?cl_literal(&l[11],"    { s"):cl_literal(&l[12],"    { v")),z_put(t[0]));
-(t[0]=(t[0]=(t[0]=AT(b_arity,v_f),t[1]=v_i,cl_add(t[0],t[1])),t[1]=v_first,cl_sub(t[0],t[1])),z_num(t[0]));
-(t[0]=cl_literal(&l[13]," = "),z_put(t[0]));
-(t[0]=AT(b_nodeExpr,v_i),t[1]=(v_owned?(3LL):(2LL)),z_showExpr(t[0],t[1]));
-(t[0]=cl_literal(&l[14],"; }\012"),z_put(t[0]));
+else {
+(t[0]=((t[0]=v_level,t[1]=(1LL),t[0]>t[1])?cl_literal(&l[3],"],["):cl_literal(&l[4],"[")),z_put(t[0]));
 }
-v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-if((t[0]=v_width,t[1]=(1LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[15],"    }\012"),z_put(t[0]));
-}
-v_level=(t[0]=v_level,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-(t[0]=(v_asText?cl_literal(&l[16],"    return s"):cl_literal(&l[17],"    return v")),z_put(t[0]));
-(t[0]=(t[0]=AT(b_arity,v_f),t[1]=AT(b_nodeCount,v_f),z_retSlot(t[0],t[1])),z_num(t[0]));
-return cl_leave((t[0]=cl_literal(&l[18],";\012}\012"),z_put(t[0])));
-}
-}
-static V z_showWaves(V v_f){V t[3];static V l[6];cl_enter();
-{
-V v_first=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1]));
-V v_limit=(t[0]=v_first,t[1]=AT(b_nodeCount,v_f),cl_add(t[0],t[1]));
-(t[0]=cl_literal(&l[0],",\042waves\042:["),z_put(t[0]));
-V v_level=(1LL);
-while((t[0]=v_level,t[1]=AT(b_wave,(t[1]=v_limit,t[2]=(1LL),cl_sub(t[1],t[2]))),t[0]<=t[1])){
-if((t[0]=v_level,t[1]=(1LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[1],","),z_put(t[0]));
-}
-(t[0]=cl_literal(&l[2],"["),z_put(t[0]));
 V v_found=(0LL);
-V v_i=v_first;
 while((t[0]=v_i,t[1]=v_limit,t[0]<t[1])){
 if((t[0]=AT(b_wave,v_i),t[1]=v_level,t[0]==t[1])){
+if(v_cOutput){
+if((t[0]=v_width,t[1]=(1LL),t[0]>t[1])){
+(t[0]=cl_literal(&l[5],"#ifdef _OPENMP\012#pragma omp section\012#endif\012"),z_put(t[0]));
+}
+V v_owned=(t[0]=AT(b_nodeUnit,v_i),t[1]=cl_literal(&l[6],"$string"),t[0]==t[1]);
+(t[0]=(v_owned?cl_literal(&l[7],"    { s"):cl_literal(&l[8],"    { v")),z_put(t[0]));
+(t[0]=(t[0]=(t[0]=AT(b_arity,v_f),t[1]=v_i,cl_add(t[0],t[1])),t[1]=v_first,cl_sub(t[0],t[1])),z_num(t[0]));
+(t[0]=cl_literal(&l[9]," = "),z_put(t[0]));
+(t[0]=AT(b_nodeExpr,v_i),t[1]=(v_owned?(3LL):(2LL)),z_showExpr(t[0],t[1]));
+(t[0]=cl_literal(&l[10],"; }\012"),z_put(t[0]));
+}
+else {
 if(v_found){
-(t[0]=cl_literal(&l[3],","),z_put(t[0]));
+(t[0]=cl_literal(&l[11],","),z_put(t[0]));
 }
 (t[0]=AT(b_nodeName,v_i),z_quote(t[0]));
 v_found=(1LL);
 }
+}
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-(t[0]=cl_literal(&l[4],"]"),z_put(t[0]));
+if((t[0]=v_width,t[1]=(1LL),t[0]>t[1])){
+(t[0]=cl_literal(&l[12],"    }\012"),z_put(t[0]));
+}
 v_level=(t[0]=v_level,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-return cl_leave((t[0]=cl_literal(&l[5],"]"),z_put(t[0])));
+return cl_leave((v_cOutput?(0LL):(t[0]=cl_literal(&l[13],"]]"),z_put(t[0]))));
 }
 }
 static V z_applyValue(V v_e,V v_frame){V t[5];static V l[30];cl_enter();
@@ -14155,7 +14125,7 @@ static V z_context(V v_name){V t[5];static V l[9];cl_enter();
 {
 V v_f=AT(b_fnIndex,v_name);
 V v_b=AT(b_bufIndex,v_name);
-if(((!v_f)&&(!v_b))){
+if((!(v_f||v_b))){
 (t[0]=(1LL),t[1]=cl_literal(&l[0],"unknown-symbol"),t[2]=v_name,z_issue(t[0],t[1],t[2]));
 }
 (t[0]=cl_literal(&l[1],"{\042symbol\042:"),z_put(t[0]));
@@ -14165,7 +14135,7 @@ if(v_f){
 }
 V v_ruleId=AT(b_spec,v_f);
 if((v_ruleId&&(!AT(b_body,v_f)))){
-(t[0]=v_f,z_showWaves(t[0]));
+(t[0]=v_f,t[1]=(0LL),z_emitWaves(t[0],t[1]));
 }
 (t[0]=cl_literal(&l[2],",\042definition\042:"),z_put(t[0]));
 if(v_f){

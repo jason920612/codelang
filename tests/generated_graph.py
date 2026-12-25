@@ -3073,8 +3073,15 @@ def check(source, graph, effects):
             ("bindFlow", ["at", "arity", "f"], "n"),
             ("bindFlow", ["call", "has", ["at", "deps", "i"], "key", "at", 1, 0],
                          ["call", "has", ["at", "deps", "i"], "key", "at", 0, 0]),
-            ("showWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
+            ("context", ["call", "emitWaves", "f", 0], ["call", "emitWaves", "f", 1]),
+            ("showC", ["call", "emitWaves", "f", 1], ["call", "emitWaves", "f", 0]),
+            ("showC", ["?:", "concurrent", "rowId", ["at", "order", "rowId"]], "rowId"),
+            ("showC", ["%", "n", 32], ["%", "n", 31]),
+            ("showC", ["<", ["+", "j", 1], "nodes"], ["<=", ["+", "j", 1], "nodes"]),
             ("emitWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
+            ("emitWaves", ["+", "width", 1], ["+", "width", 2]),
+            ("emitWaves", ["at", "nodeName", "i"], ["at", "nodeName", "first"]),
+            ("emitWaves", ["at", "nodeExpr", "i"], ["at", "nodeExpr", "first"]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_edge_index(changed), name + ": incorrect dependency list")

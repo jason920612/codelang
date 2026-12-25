@@ -202,14 +202,14 @@ unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,f
     }
     [put] return put("}");
 }
-unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,uses,edge,impl,seen,fnName,nf,has,contract] {
+unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,uses,edge,impl,seen,fnName,nf,has,contract] {
     [fnIndex,name] var f = fnIndex[name];
     [bufIndex,name] var b = bufIndex[name];
-    [f,b] if (!f && !b) { [issue,name] issue(1,"unknown-symbol",name); }
+    [f,b] if (!(f || b)) { [issue,name] issue(1,"unknown-symbol",name); }
     [put] put("{\"symbol\":"); [describe,name,f,b] describe(name,f,b);
     [f] if (f) { [effectRecord,f] effectRecord(f,1); }
     [f,spec] var ruleId = spec[f];
-    [ruleId,body,f] if (ruleId && !body[f]) { [showWaves,f] showWaves(f); }
+    [ruleId,body,f] if (ruleId && !body[f]) { [emitWaves,f] emitWaves(f,0); }
     [put] put(",\"definition\":");
     [f] if (f) { [showSource,f] showSource(f,1); } else { [put] put("null"); }
     [put] put(",\"dependencies\":[");

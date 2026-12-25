@@ -221,37 +221,43 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pr
     }
     [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");
 }
-unverified proc showC(f,concurrent) uses [parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
+unverified proc showC(f,concurrent) uses [showView,parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
     [exempt,f] if (exempt[f]) { [put] put("/* unverified */\n"); }
     [outUnit,spec,f] var asText = outUnit[spec[f]]=="$string";
-    [put,asText] put(asText ? "static struct cl_string f_" : "static long long f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [put,asText] put(asText ? "static struct cl_string f_" : "static long long f_"); [put,fnName,f] put(fnName[f]);
+    [arity,f] var args = arity[f];
     [] var j = 0;
-    [arity,f] if (!arity[f]) { [put] put("void"); }
-    [j,arity,f] while (j<arity[f]) {
+    [put,args] put(args ? "(" : "(void");
+    [j,args] while (j<args) {
         [j] if (j) { [put] put(", "); }
         [spec,f,j] var p = spec[f]*8+j;
         [parameterRow,extent,p] var width = extent[parameterRow(p)];
         [width,updateCount,p] if (width && !updateCount[p]) { [put] put("const "); }
         [put,paramUnit,p] put(paramUnit[p]=="$string" ? "const char *v" : "long long v"); [num,j] num(j);
-        [width] if (width) { [put] put("["); [num,width] num(width); [put] put("]"); }
+        [width] if (width) { [put,showView,width] stream put(showView("0123456789",width,"",0)); }
         [j] j = j+1;
     }
     [body,f] if (body[f]) { [put] put(") "); [emitFlow,body,f,asText] return emitFlow(body[f],asText); }
     [put] put(") {\n");
-    [concurrent] if (concurrent) { [emitWaves,f,asText] return emitWaves(f,asText); }
+    // Serial definitions follow dependency order. Parallel declarations
+    // keep source order so every slot exists before its wave executes.
+    [nodeCount,f] var nodes = nodeCount[f];
     [] j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var n = order[f*32+j];
+    [j,nodes] while (j<nodes) {
+        [f,j] var rowId = f*32+j;
+        [order,concurrent,rowId] var n = concurrent ? rowId : order[rowId];
         [nodeUnit,n] var text = nodeUnit[n]=="$string";
-        [arity,f,n] var idx = arity[f]+n-f*32;
-        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx); [put] put(" = ");
-        [showExpr,nodeExpr,n,text] showExpr(nodeExpr[n],text ? 3 : 2); [put] put(";\n");
-        [text,j,nodeCount,f] if (text && j+1<nodeCount[f]) {
+        [args,n] var idx = args+n%32;
+        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx);
+        [concurrent] if (!concurrent) { [put] put(" = "); [showExpr,nodeExpr,n,text] showExpr(nodeExpr[n],text ? 3 : 2); }
+        [put] put(";\n");
+        [text,j,nodes] if (text && j+1<nodes) {
             [put] put("    const char *v"); [num,idx] num(idx); [put] put(" = s"); [num,idx] num(idx); [put] put(".data;\n");
         }
         [j] j = j+1;
     }
-    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
+    [concurrent] if (concurrent) { [emitWaves,f] emitWaves(f,1); }
+    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,args,nodes] num(retSlot(args,nodes)); [put] return put(";\n}\n");
 }
 unverified proc emitPure(f) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");

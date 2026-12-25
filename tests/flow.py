@@ -6254,6 +6254,16 @@ def check_diagnostics():
 
 
 def check_parallel():
+    def run_module(code, driver, parallel):
+        (work / "scheduled.c").write_bytes(code + driver)
+        if msvc in ("1", "TRUE", "ON"):
+            invoke(cc, "/nologo", "/std:c11", "scheduled.c", "/Fescheduled.exe")
+        else:
+            invoke(cc, "-O2", "-std=c11", "scheduled.c", "-o", "scheduled.exe")
+        invoke(work / "scheduled.exe")
+        if parallel and len(sys.argv) > 4 and sys.argv[4] == "openmp":
+            invoke(cc, "-O2", "-fopenmp", "-std=c11", "scheduled.c", "-o", "parallel.exe")
+            invoke(work / "parallel.exe")
     src = root / "examples/parallel.cl"
     ctx = json.loads(invoke(clc, "context", src, "combined", "--strict"))
     assert ctx["waves"] == [["partX", "partY"], ["a", "b"], ["result"]]
@@ -6269,15 +6279,42 @@ int main(void) {
     return cl_api_combined(101, 0).status != 1;
 }
 """
-    (work / "scheduled.c").write_bytes(code + driver)
-    if msvc in ("1", "TRUE", "ON"):
-        invoke(cc, "/nologo", "/std:c11", "scheduled.c", "/Fescheduled.exe")
-    else:
-        invoke(cc, "-O2", "-std=c11", "scheduled.c", "-o", "scheduled.exe")
-    invoke(work / "scheduled.exe")
-    if len(sys.argv) > 4 and sys.argv[4] == "openmp":
-        invoke(cc, "-O2", "-fopenmp", "-std=c11", "scheduled.c", "-o", "parallel.exe")
-        invoke(work / "parallel.exe")
+    run_module(code, driver, True)
+
+    # Eight inputs and 32 nodes reach slot 39. The first declaration
+    # depends on two later strings. Only intermediate strings need aliases.
+    source = work / "wave-strings.cl"
+    tail = ["choice"] + [f"copy{i}" for i in range(28)]
+    copies = "\n".join(f"    let {b} [{a}] = {a};" for a, b in zip(tail, tail[1:]))
+    source.write_text(f"""intent Pick(a: string, b: string, c:0..1, d:0..1, e:0..1, f:0..1, g:0..1, h:0..1) -> string {{
+    uses []; ensures result == (a == "" ? b : a);
+}}
+fn pick implements Pick {{
+    let choice [first,other] = first == "" ? other : first;
+    let other [b] = b;
+    let first [a] = a;
+{copies}
+    return [copy27] = copy27;
+}}""", encoding="utf-8")
+    waves = json.loads(invoke(clc, "context", source, "pick", "--strict"))["waves"]
+    assert waves == [["other", "first"], *([name] for name in tail), ["result"]]
+    for mode in ("emit-module", "emit-parallel"):
+        code = invoke(clc, mode, source, "pick", "--strict")
+        aliases = re.findall(rb"const char \*v(\d+) = s(\d+)\.data;", code)
+        assert sorted((int(x), int(y)) for x, y in aliases) == [(i, i) for i in range(8, 39)]
+        assert b"return s39;" in code and b"v39 = s39.data" not in code
+        assert code.count(b"#pragma omp section") == (2 if mode == "emit-parallel" else 0)
+        run_module(code, b"""
+#include <string.h>
+int main(void) {
+    struct cl_string left = {{0}}, right = {{"fallback"}};
+    struct cl_result_pick r = cl_api_pick(left, right, 0, 0, 0, 0, 0, 0);
+    if (r.status || strcmp(r.value.data, "fallback")) return 1;
+    memset(left.data, 'x', 4096);
+    r = cl_api_pick(left, right, 0, 0, 0, 0, 0, 0);
+    return r.status || memcmp(r.value.data, left.data, 4097);
+}
+""", mode == "emit-parallel")
 
 
 def check_lifetimes():

@@ -153,68 +153,45 @@ unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpa
     [put] return put("    r.status = 0;\n    return r;\n}\n");
 }
 
-// Each wave is an antichain of the checked dataflow graph. Only the selected
-// entry uses parallel sections. All child calls remain serial and local.
-unverified proc emitWaves(f,asText) uses [nodeUnit,nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
+// The context graph and C sections visit the same nodes in source order.
+// The dependency checker places the final result in the last wave.
+unverified proc emitWaves(f,cOutput) uses [nodeUnit,nodeCount,put,num,arity,wave,showExpr,nodeExpr,nodeName,quote] {
     [f] var first = f*32;
     [first,nodeCount,f] var limit = first+nodeCount[f];
-    [first] var i = first;
-    [i,limit] while (i<limit) {
-        [nodeUnit,i] var text = nodeUnit[i]=="$string";
-        [arity,f,i,first] var idx = arity[f]+i-first;
-        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx); [put] put(";\n");
-        [text,i,limit] if (text && i+1<limit) {
-            [put] put("    const char *v"); [num,idx] num(idx); [put] put(" = s"); [num,idx] num(idx); [put] put(".data;\n");
-        }
-        [i] i = i+1;
-    }
+    [cOutput] if (!cOutput) { [put] put(",\"waves\":["); }
     [] var level = 1;
     [level,wave,limit] while (level<=wave[limit-1]) {
         [] var width = 0;
-        [first] i = first;
-        [i,limit] while (i<limit) {
-            [wave,i,level] if (wave[i]==level) { [width] width = width+1; }
-            [i] i = i+1;
-        }
-        [width] if (width>1) {
-            [put] put("#ifdef _OPENMP\n#pragma omp parallel sections num_threads("); [num,width] num(width);
-            [put] put(")\n#endif\n    {\n");
-        }
-        [first] i = first;
+        [first] var i = first;
+        [cOutput] if (cOutput) {
+            [i,limit] while (i<limit) {
+                [wave,i,level] if (wave[i]==level) { [width] width = width+1; }
+                [i] i = i+1;
+            }
+            [width] if (width>1) {
+                [put] put("#ifdef _OPENMP\n#pragma omp parallel sections num_threads("); [num,width] num(width);
+                [put] put(")\n#endif\n    {\n");
+            }
+            [first] i = first;
+        } else { [put,level] put(level>1 ? "],[" : "["); }
+        [] var found = 0;
         [i,limit] while (i<limit) {
             [wave,i,level] if (wave[i]==level) {
-                [width] if (width>1) { [put] put("#ifdef _OPENMP\n#pragma omp section\n#endif\n"); }
-                [nodeUnit,i] var owned = nodeUnit[i]=="$string";
-                [put,owned] put(owned ? "    { s" : "    { v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(" = ");
-                [showExpr,nodeExpr,i,owned] showExpr(nodeExpr[i],owned ? 3 : 2); [put] put("; }\n");
+                [cOutput] if (cOutput) {
+                    [width] if (width>1) { [put] put("#ifdef _OPENMP\n#pragma omp section\n#endif\n"); }
+                    [nodeUnit,i] var owned = nodeUnit[i]=="$string";
+                    [put,owned] put(owned ? "    { s" : "    { v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(" = ");
+                    [showExpr,nodeExpr,i,owned] showExpr(nodeExpr[i],owned ? 3 : 2); [put] put("; }\n");
+                } else {
+                    [found] if (found) { [put] put(","); }
+                    [quote,nodeName,i] quote(nodeName[i]);
+                    [] found = 1;
+                }
             }
             [i] i = i+1;
         }
         [width] if (width>1) { [put] put("    }\n"); }
         [level] level = level+1;
     }
-    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
-}
-unverified proc showWaves(f) uses [nodeCount,wave,put,quote,nodeName] {
-    [f] var first = f*32;
-    [first,nodeCount,f] var limit = first+nodeCount[f];
-    [put] put(",\"waves\":[");
-    [] var level = 1;
-    [level,wave,limit] while (level<=wave[limit-1]) {
-        [level] if (level>1) { [put] put(","); }
-        [put] put("[");
-        [] var found = 0;
-        [first] var i = first;
-        [i,limit] while (i<limit) {
-            [wave,i,level] if (wave[i]==level) {
-                [found] if (found) { [put] put(","); }
-                [quote,nodeName,i] quote(nodeName[i]);
-                [] found = 1;
-            }
-            [i] i = i+1;
-        }
-        [put] put("]");
-        [level] level = level+1;
-    }
-    [put] return put("]");
+    [cOutput,put] return cOutput ? 0 : put("]]");
 }
