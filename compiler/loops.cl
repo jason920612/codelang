@@ -24,6 +24,26 @@ proc loopTurn implements LoopTurn {
     [completed] return completed < 16 ? 2 : -1;
 }
 
+// For any successful call the index satisfies both the argument range
+// and the parameter declaration. Compare before clipping to the domain
+// of offsets, even when one endpoint is the minimum signed integer.
+intent WriteBound<i64>(actual: -9223372036854775808..9223372036854775807,
+    formal: -9223372036854775808..9223372036854775807, known: 0..1,
+    declared: 0..1, upperSide: 0..1) -> -1..1048575 {
+    uses [LiteralOffset];
+    ensures result == (known == 1 && (declared == 0 ||
+        (upperSide == 0 ? actual >= formal : actual <= formal)) ?
+        (actual >= 0 && actual < 1048576 ? actual : -1) :
+        (declared == 1 && formal >= 0 && formal < 1048576 ? formal : -1));
+}
+proc writeBound implements WriteBound {
+    [declared,known,upperSide,formal,actual] if (declared == 1 &&
+        (known == 0 || (upperSide == 0 ? formal > actual : formal < actual))) {
+        [literalOffset,formal] return literalOffset(1,formal);
+    }
+    [literalOffset,known,actual] return literalOffset(known,actual);
+}
+
 // A nonzero region packs its first and past-the-end indices. A
 // relative region that is unknown or too wide covers the entire view.
 // If the base itself is unknown, zero hides the whole owner instead.

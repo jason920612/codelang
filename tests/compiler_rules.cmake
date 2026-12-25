@@ -1572,6 +1572,21 @@ string(REPLACE "fromFirst != selector ? a : b" "fromFirst == selector ? a : b" b
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "right < 0 ? -1 : left > 0 ? 1 : 0" "right < 0 ? -1 : left >= 0 ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
+string(REPLACE "(known == 0 || (upperSide == 0 ? formal > actual : formal < actual))"
+  "(known == 1 || (upperSide == 0 ? formal > actual : formal < actual))" broken "${original}")
+reject("${broken}" "proof-required WriteBound")
+string(REPLACE "upperSide == 0 ? formal > actual : formal < actual"
+  "upperSide == 0 ? formal < actual : formal < actual" broken "${original}")
+reject("${broken}" "proof-required WriteBound")
+string(REPLACE "upperSide == 0 ? formal > actual : formal < actual"
+  "upperSide == 0 ? formal > actual : formal > actual" broken "${original}")
+reject("${broken}" "proof-required WriteBound")
+string(REPLACE "[declared,known,upperSide,formal,actual] if (declared == 1 &&"
+  "[declared,known,upperSide,formal,actual] if (declared == 0 &&" broken "${original}")
+reject("${broken}" "proof-required WriteBound")
+string(REPLACE "[literalOffset,known,actual] return literalOffset(known,actual);"
+  "[literalOffset,actual] return literalOffset(1,actual);" broken "${original}")
+reject("${broken}" "proof-required WriteBound")
 string(REPLACE "firstIndex >= pastIndex || firstIndex >= width || pastIndex > width"
   "firstIndex >= pastIndex || firstIndex >= width || pastIndex >= width" broken "${original}")
 reject("${broken}" "proof-required ProjectWrite")

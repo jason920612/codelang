@@ -2371,6 +2371,7 @@ def check(source, graph, effects):
             rejects(lambda: check_choice_rules(changed), name + ": altered choice rule")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
                             ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
+                            ("writeBound", "ensures"), ("writeBound", "inputs"), ("writeBound", "uses"),
                             ("projectWrite", "ensures"), ("projectWrite", "inputs"),
                             ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
                             ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
@@ -2810,6 +2811,12 @@ def check(source, graph, effects):
                           ["call", "compareValues", "before", "next", 1, "at", 0, 0]),
             ("proveLoop", ["call", "proveBlock", ["at", "yes", "i"]], ["call", "proveBlock", ["at", "no", "i"]]),
             ("havocBlock", ["at", "updateIndex", "u"], ["at", "updateIndex", "k"]),
+            ("havocBlock", ["at", "lower", "formal"], ["at", "lower", "p"]),
+            ("havocBlock", ["at", "upper", "formal"], ["at", "upper", "argIndex"]),
+            ("havocBlock", ["&&", "offset", ["==", ["at", "op", "idx"], ["text", "id"]]], "offset"),
+            ("havocBlock", [">=", "argIndex", 0], [">", "argIndex", 0]),
+            ("havocBlock", ["+", ["*", "s", 8], "argIndex"], "argIndex"),
+            ("havocBlock", ["!=", "u", 0], 1),
             ("havocBlock", ["at", "varHi", "src"], ["at", "varLo", "src"]),
             ("havocBlock", ["at", "high", ["at", "slot", "key"]], ["at", "low", ["at", "slot", "key"]]),
             ("havocBlock", ["slice", "regionHistory", ["at", "regionCount", 0], 1], ["slice", "regionHistory", 0, 1]),

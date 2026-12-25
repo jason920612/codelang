@@ -701,7 +701,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_write_history, "incorrect direct store"),
         ("matchCell", "rootMatch(identity[x], identity[y]", "rootMatch(identity[x], identity[x]",
          check_equation_projection, "incorrect refined index identity"),
-        ("havocBlock", "slot[idx], count[e]", "slot[idx] * 0, count[e]", check_write_history, "incorrect loop range"),
+        ("havocBlock", "argIndex, count[e]", "argIndex * 0, count[e]", check_write_history, "incorrect loop range"),
         ("havocBlock", "regionHistory[regionCount[0], 1]", "regionHistory[0 * regionCount[0], 1]",
          check_write_history, "incorrect loop range"),
         ("storedCell", "historyFirst(entry)", "historyFirst(entry + 1)",

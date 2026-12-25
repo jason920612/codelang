@@ -552,7 +552,7 @@ def check_expression_storage(procedures, buffers):
     roots = {}
     internal = {"make", "append", "primary", "parseExpr", "readOperands"}
     views = {"traceExpr": [trace_operand()], "isolate": [trace_operand("basis", 0)],
-             "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", at("slot", "idx"))],
+             "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", "argIndex")],
              "guardedFactor": [trace_operand("subject", 0), trace_operand("multiplier", 0),
                                trace_operand("multiplier", 1), *(guard_child(i) for i in range(3))]}
 
@@ -3627,7 +3627,7 @@ def check_argument_layout(procedures, functions):
 
 
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
-                     "projectWrite", "maskWrite", "outsideRegion")
+                     "writeBound", "projectWrite", "maskWrite", "outsideRegion")
 
 
 def check_write_rules(functions):
@@ -3683,6 +3683,16 @@ def check_write_rules(functions):
     subset = pack(["+", "startLow", "firstIndex"], "startHigh", "pastIndex")
     bounds = ["?:", invalid, 0, ["?:", inside, subset, window]]
     offset, span = [-1, 1048575], [0, 33522688]
+    # Intersect the two bounds in signed arithmetic before encoding any
+    # offset. Neither an unknown actual nor an absent formal is evidence.
+    wide = [str(-(1 << 63)), str((1 << 63) - 1)]
+    choose_actual = ["&&", ["==", "known", 1], ["||", ["==", "declared", 0],
+        ["?:", ["==", "upperSide", 0], [">=", "actual", "formal"], ["<=", "actual", "formal"]]]]
+    valid_actual = ["&&", [">=", "actual", 0], ["<", "actual", 1048576]]
+    valid_formal = ["&&", ["&&", ["==", "declared", 1], [">=", "formal", 0]], ["<", "formal", 1048576]]
+    rule("writeBound", [["actual", wide], ["formal", wide], ["known", [0, 1]], ["declared", [0, 1]],
+                        ["upperSide", [0, 1]]], offset, ["?:", choose_actual,
+         ["?:", valid_actual, "actual", -1], ["?:", valid_formal, "formal", -1]], uses=["LiteralOffset"], width="i64")
     rule("projectWrite", [["startLow", offset], ["startHigh", offset], ["width", [1, 1024]],
                           ["firstIndex", [0, 1023]], ["pastIndex", [0, 1024]]], span,
          ["&&", ["==", "result", bounds], span_ok("result")], full_post=True)
@@ -3719,7 +3729,7 @@ def check_write_history(procedures):
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
-        ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
+        ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
         ("historyFirst", {"storedCell", "findStore"}), ("historyPrevious", {"storedCell", "findStore"}),
         ("historySecond", {"storedCell", "proveUpdate"}),
         ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
@@ -3934,9 +3944,10 @@ def check_region_history(bodies):
     def when(test, *branch):
         return ["if", test, list(branch), []]
 
-    def bound(local, parameter):
+    def bound(local, parameter, declared, side):
         value = ["?:", "src", at(local, "src"), at(parameter, at("slot", "key"))]
-        return call("literalOffset", 1, ["?:", ["<", "src", 0], "value", value])
+        actual = ["?:", ["<", "src", 0], "value", value]
+        return call("writeBound", actual, at(declared, "formal"), "known", ["!=", "formal", 0], side)
 
     def visit(branch):
         child = at(branch, "i")
@@ -3945,23 +3956,23 @@ def check_region_history(bodies):
     # The first iteration covers the assignment itself. Every subsequent
     # iteration projects a declared callee write onto its caller's view.
     slot = at("varSlot", "d")
-    forwarded = when([">=", "k", 0],
-        ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")],
-        ["set", "ref", trace_operand("e", ["-", "p", ["*", "s", 8]])],
-        ["set", "width", at("extent", parameter_row("p"))],
-        ["set", "idx", at("updateIndex", "u")],
-        ["set", "idx", ["?:", ["==", at("op", "idx"), ["text", "id"]], trace_operand("e", at("slot", "idx")), "idx"]])
-    # A direct assignment has just a base. A call first projects its
-    # relative index as a one-cell write, then translates that interval.
-    key = ["?:", "offset", "idx", ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, at("child", ["*", "ref", 8])]]
+    forwarded = trace_operand("e", ["-", "p", ["*", "s", 8]])
+    # Only the relative projection uses a callee parameter. The outer
+    # projection is always in the caller, even when the two slots match.
+    argument = ["?:", ["&&", "offset", ["==", at("op", "idx"), ["text", "id"]]], at("slot", "idx"), -1]
+    formal = ["?:", [">=", "argIndex", 0], ["+", ["*", "s", 8], "argIndex"], 0]
+    start = ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, at("child", ["*", "ref", 8])]
+    key = ["?:", "formal", trace_operand("e", "argIndex"), ["?:", "offset", "idx", start]]
     source = ["?:", ["==", at("op", "key"), ["text", "id"]], at("target", "key"), -1]
-    value = ["?:", ["!", "key"], 0, ["?:", ["==", at("op", "key"), ["text", "num"]], at("val", "key"), -1]]
-    project = call("projectWrite", bound("varLo", "low"), bound("varHi", "high"),
+    known = ["||", ["||", [">=", "src", 0], ["!", "key"]], ["==", at("op", "key"), ["text", "num"]]]
+    value = ["?:", ["!", "key"], 0, at("val", "key")]
+    project = call("projectWrite", bound("varLo", "low", "lower", 0), bound("varHi", "high", "upper", 1),
                    ["?:", "offset", 1, "width"], ["/", "span", 32768], ["%", "span", 32768])
     array = [
-        ["var", "offset", [">=", "k", 0]], ["var", "span", 0],
+        ["var", "offset", ["!=", "u", 0]], ["var", "span", 0],
         ["while", [">=", "offset", 0], [
-            ["var", "key", key], ["var", "src", source], ["var", "value", value],
+            ["var", "argIndex", argument], ["var", "formal", formal],
+            ["var", "key", key], ["var", "src", source], ["var", "known", known], ["var", "value", value],
             ["set", "span", project], ["set", "offset", ["-", "offset", 1]]]],
         ["do", call("maskWrite", cell("lastStore", "d"), cell("regionHistory", at("regionCount")),
                     cell("regionCount", 0), "site", "span")]]
@@ -3973,7 +3984,11 @@ def check_region_history(bodies):
         ["var", "e", at("rhs", "i")],
         ["var", "s", ["?:", ["==", at("op", "e"), ["text", "call"]], at("spec", at("target", "e")), 0]],
         ["var", "k", -1], ["while", ["<", "k", at("updateSize", "s")], [
-            ["var", "ref", at("lhs", "i")], ["var", "width", 1], ["var", "idx", 0], forwarded,
+            ["var", "u", ["?:", ["<", "k", 0], 0, ["+", ["*", "s", 16], "k"]]],
+            ["var", "p", at("updateParam", "u")],
+            ["var", "ref", ["?:", "u", forwarded, at("lhs", "i")]],
+            ["var", "width", ["?:", "u", at("extent", parameter_row("p")), 1]],
+            ["var", "idx", at("updateIndex", "u")],
             ["var", "d", ["?:", "ref", at("target", "ref"), 0]],
             when(outer, ["if", at("extent", "d"), array, [scalar]]), ["set", "k", ["+", "k", 1]]]],
         visit("yes"), visit("no"), ["set", "i", at("after", "i")]]], ["return", 0]],

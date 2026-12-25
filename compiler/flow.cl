@@ -470,7 +470,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,literalOffset,val,maskWrite,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskWrite,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -478,33 +478,35 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
         // callee's declared writes, in their own parameter coordinates.
         [] var k = -1;
         [k,updateSize,s] while (k<updateSize[s]) {
-            [lhs,i] var ref = lhs[i];
-            [] var width = 1;
-            [] var idx = 0;
-            [k] if (k>=0) {
-                [s,k] var u = s*16+k;
-                [updateParam,u] var p = updateParam[u];
-                [traceOperand,child,e,p,s,count] ref = traceOperand(child[e*8,8],e,p-s*8,count[e]);
-                [parameterRow,extent,p] width = extent[parameterRow(p)];
-                [updateIndex,u] idx = updateIndex[u];
-                [op,idx,traceOperand,child,e,slot,count] idx = op[idx]=="id" ?
-                    traceOperand(child[e*8,8],e,slot[idx],count[e]) : idx;
-            }
+            // Update rows start at 16. Row zero denotes a direct write.
+            [s,k] var u = k<0 ? 0 : s*16+k;
+            [updateParam,u] var p = updateParam[u];
+            [u,traceOperand,child,e,p,s,count,lhs,i] var ref = u ?
+                traceOperand(child[e*8,8],e,p-s*8,count[e]) : lhs[i];
+            [u,extent,parameterRow,p] var width = u ? extent[parameterRow(p)] : 1;
+            [updateIndex,u] var idx = updateIndex[u];
             [ref,target] var d = ref ? target[ref] : 0;
             [d,varSlot,n] if (d && d<16384 && varSlot[d]<n) {
                 [extent,d] if (extent[d]) {
                     // First project a forwarded index as a single cell,
                     // then translate that region by every possible base.
                     // Only a scalar parameter may use the current split.
-                    [k] var offset = k>=0;
+                    [u] var offset = u!=0;
                     [] var span = 0;
                     [offset] while (offset>=0) {
-                        [offset,idx,op,ref,child] var key = offset ? idx : op[ref]=="id" ? 0 : child[ref*8];
+                        // Only a plain index parameter has a declaration to intersect.
+                        // Save its callee slot before looking up the caller expression.
+                        [offset,op,idx,slot] var argIndex = offset && op[idx]=="id" ? slot[idx] : -1;
+                        [argIndex,s] var formal = argIndex>=0 ? s*8+argIndex : 0;
+                        [formal,traceOperand,child,e,argIndex,count,offset,idx,op,ref] var key = formal ?
+                            traceOperand(child[e*8,8],e,argIndex,count[e]) : offset ? idx : op[ref]=="id" ? 0 : child[ref*8];
+                        // A whole view starts at zero. Compound expressions have no direct range.
                         [op,key,target] var src = op[key]=="id" ? target[key] : -1;
-                        [key,op,val] var value = !key ? 0 : op[key]=="num" ? val[key] : -1;
-                        [projectWrite,literalOffset,src,value,varLo,low,slot,key,varHi,high,offset,width,span] span = projectWrite(
-                            literalOffset(1,src<0 ? value : src ? varLo[src] : low[slot[key]]),
-                            literalOffset(1,src<0 ? value : src ? varHi[src] : high[slot[key]]),
+                        [src,key,op] var known = src>=0 || !key || op[key]=="num";
+                        [key,val] var value = !key ? 0 : val[key];
+                        [projectWrite,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectWrite(
+                            writeBound(src<0 ? value : src ? varLo[src] : low[slot[key]],lower[formal],known,formal!=0,0),
+                            writeBound(src<0 ? value : src ? varHi[src] : high[slot[key]],upper[formal],known,formal!=0,1),
                             offset ? 1 : width,span/32768,span%32768);
                         [offset] offset = offset-1;
                     }

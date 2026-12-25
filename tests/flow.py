@@ -4394,6 +4394,42 @@ proc keep implements Keep {
     rejected(local.replace("j:1..2", "j:0..2").replace("j = 2", "j = 0"), "proof-required Keep")
     rejected(local.replace("j:1..2", "j:1..3").replace("j = 2", "j = 3"), "assertion")
 
+    # The relative index is the first formal, but its actual argument is
+    # a compound expression using the second input of the caller.
+    bounded = ranged.replace("v[4]:0..9, i:0..3", "i:1..2, v[4]:0..9").replace(
+        "r:1..2", "r:0..1").replace("a[start,4],r)", "r+1,a[start,4])")
+    data = accepted(bounded)
+    for start in ("1", "2"):
+        for index in ("0", "1"):
+            assert int(invoke(clc, "run", graph, "keep", start, index, "--strict")) == 7
+    data["functions"][1]["inputs"][1][1] = [0, 2]
+    rejected(bounded.replace("r:0..1", "r:0..2"), "argument-range stamp", data)
+    rejected(bounded.replace("r+1", "r"), "argument-range stamp")
+    rejected(bounded.replace("uses []; updates", "uses []; requires i == 1; updates"), "precondition Stamp")
+    rejected(bounded.replace("a[1]", "a[2]"), "proof-required Keep")
+    rejected(bounded.replace("a[5]", "a[4]"), "assertion")
+    # An expression in the update itself or in the base cannot inherit
+    # the index parameter's range. All other declared writes still count.
+    rejected(bounded.replace("v[i]", "v[i+1]"), "assertion")
+    rejected(bounded.replace("a[start,4]", "a[start+0,4]"), "assertion")
+    rejected(bounded.replace("updates v[i] = 9;", "updates v[i] = 9; updates v[3] = 1;").replace(
+        "v[i] = 9; [] return", "v[i] = 9; [v] v[3] = 1; [] return"), "assertion")
+    repeats = bounded.replace("[] var n:", "[r] var j:0..1 = r; [] var n:").replace(
+        "stamp,r]", "stamp,j]").replace("stamp(r+1,a[start,4]);", "stamp(j+1,a[start,4]); [] j = 1;")
+    accepted(repeats)
+    rejected(repeats.replace("j:0..1", "j:0..2").replace("j = 1;", "j = 2;"), "argument-range stamp")
+
+    # Neither range alone excludes both neighbors. The local supplies
+    # the upper bound; every successful call must meet the formal lower bound.
+    crossed = ranged.replace("i:0..3", "i:1..3").replace("[] var n:", "[r] var j:0..2 = r; [] var n:").replace(
+        "invariant [n] n >= 0;", "invariant [j] j >= 1;").replace("stamp,r]", "stamp,j]").replace(
+        "start,4],r);", "start,4],j); [] j = 2;")
+    accepted(crossed)
+    rejected(crossed.replace("j:0..2", "j:0..3").replace("j = 2;", "j = 3;"), "assertion")
+    loose = crossed.replace("j >= 1", "j >= 0").replace("j = 2;", "j = 0;")
+    rejected(loose, "argument-range stamp")
+    rejected(loose.replace("i:1..3", "i:0..3"), "proof-required Keep")
+
     apart = """intent Apart(a[3]:0..1, i:0..2, j:0..2, k:0..2) -> 0..1 {
     uses []; requires a[i]!=a[j] && i==k;
     updates a[j] = 1; ensures result == a[k];
