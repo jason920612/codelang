@@ -366,6 +366,79 @@ int main(void) {
         src.write_text(join.replace(old, new), encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # A span is a value. Keep the two endpoint dependencies separate
+    # and do not allow an empty or full range to bypass their checks.
+    excerpt = (root / "examples/excerpt.cl").read_text(encoding="utf-8")
+    src.write_text(excerpt, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert b'["span","text","begin","end"]' in graph.read_bytes()
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for path in (src, graph):
+        refs = json.loads(invoke(clc, "context", path, "excerpt", "end", "--links", "--strict"))
+        body = next(site for site in refs["sites"] if site["kind"] == "return")
+        x, y, span = body["links"]["nodes"]
+        assert body["depends"] == ["text", "begin", "end"] and body["reads"] == [1, 2, 3]
+        assert (span["op"], span["access"], span["binding"]) == ("span", "read", 1)
+        assert span["inputs"] == [x["id"], y["id"]] and (x["binding"], y["binding"]) == (2, 3)
+    for entry in ("excerpt", "firstIn"):
+        exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
+        for word, i, j in (("", 0, 0), ("abc", 3, 3), ("abc", 0, 3), ("A訪客B", 1, 7), ("🙂", 1, 3),
+                           (limit, 4095, 4096), (limit, 4096, 4096), (limit, 0, 4096),
+                           ("abc", 2, 1), ("abc", 3, 4)):
+            args = (word, str(i), str(j))
+            content = word.encode("utf-8")
+            if i > j or j > len(content) or (i == j and entry == "firstIn"):
+                invoke(clc, "run", src, entry, *args, "--strict", error="precondition")
+                failure = subprocess.run([exe, *args], cwd=work, capture_output=True, timeout=10)
+                assert failure.returncode == 2 and not failure.stdout
+                continue
+            expected = (content[i:j] if entry == "excerpt" else str(content[i]).encode()) + b"\n"
+            assert invoke(clc, "run", src, entry, *args, "--strict").replace(b"\r\n", b"\n") == expected
+            assert invoke(exe, *args).replace(b"\r\n", b"\n") == expected
+    for command in ("emit-module", "emit-parallel"):
+        code = invoke(clc, command, src, "excerpt", "--strict")
+        assert b"#include" not in code
+        exe = build(code + br"""
+#include <string.h>
+int main(void) {
+    struct cl_string src = {{"abcdef"}};
+    struct cl_result_excerpt a = cl_api_excerpt(src, 1, 4);
+    struct cl_result_excerpt b = cl_api_excerpt(src, 0, 2);
+    src.data[1] = 'X';
+    if (a.status || b.status || strcmp(a.value.data, "bcd") || strcmp(b.value.data, "ab")) return 1;
+    if (!cl_api_excerpt(src, 2, 1).status || !cl_api_excerpt(src, 0, 7).status) return 2;
+    return cl_api_excerpt(src, 6, 6).status;
+}
+""")
+        assert not invoke(exe)
+    for old, new, error in [
+        ("begin <= end && ", "", "slice-range"),
+        (" && end <= #text", "", "slice-range"),
+        ("= text[begin:end];", "= text[end:begin];", "slice-range"),
+        ("= text[begin:end];", "= text[begin:end+1];", "slice-range"),
+        ("begin < end &&", "begin <= end &&", "index-range"),
+        ("[text,begin,end]", "[text,begin]", "missing-dependency"),
+        ("[text,begin,end]", "[text,end]", "missing-dependency"),
+        ("[text,begin,end]", "[begin,end]", "missing-dependency"),
+        ("text[begin:end]", "text[begin:end,1]", "arity"),
+        ("text[begin:end]", "text[begin:end>begin]", "type"),
+    ]:
+        src.write_text(excerpt.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "excerpt", "--strict", error=error)
+    for expr, result, error in [
+        ("t[0:#t]", "t", None),
+        ("t[#t:#t]", '""', None),
+        ("t[#t+1:#t+1]", '""', "slice-range"),
+        ("t[-1:0]", '""', "slice-range"),
+        ("t[1:#t]", "t[0:#t-1]", "proof-required"),
+        ("t[0:#t-1]", "t[0:#t-1]", None),
+        ('t[1:#t] + "!"', 't[1:#t] + "!"', None),
+    ]:
+        src.write_text(f"intent Part(t:string)->string {{uses []; requires #t>=1; ensures result=={result};}}\n"
+                       f"fn piece implements Part {{return [t]={expr};}}", encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
     # Repeating a nonconstant length expression must leave enough proof
     # budget for the strict bound, without accepting the adjacent false one.
     expr = "#a" + "+1" * 60
@@ -5626,7 +5699,7 @@ unverified proc raw(i) uses [pick,copy,a,put] {
                     dict(binding=k, name=p, access="readwrite" if p == "dst" else "read")
                     for k, p in enumerate(params, 1)]
                 actual.append((op, name, *args))
-            elif op in ("id", "at", "slice"):
+            elif op in ("id", "at", "slice", "span"):
                 actual.append((op, node["binding"], node["access"], *args))
             elif op in ("num", "text"):
                 actual.append((op, node["value"], *args))

@@ -49,7 +49,7 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
         [need] need("]");
         [make,value,at] return make("text",value,at);
     }
-    [k] if (k=="call" || k=="at" || k=="slice") {
+    [k] if (k=="call" || k=="at" || k=="slice" || k=="span") {
         [need] need(",");
         [readWord] name = readWord(1);
     } else {
@@ -317,7 +317,7 @@ unverified proc bind(e,f,ctx) uses [max,strings,orderedUse,wide,spec,bindName,op
         [orderedUse,f] orderedUse[f] = 1;
     }
     [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
-    [k] if (k=="id" || k=="at" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
+    [k] if (k=="id" || k=="at" || k=="span" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
     [k] if (k=="text") {
         [strings] strings[0] = 1;
         [strings,max,v] strings[1] = max(strings[1],v);

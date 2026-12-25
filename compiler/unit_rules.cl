@@ -170,6 +170,41 @@ proc emitJoin implements EmitJoin {
         + "    out.data[n] = 0;\n    return out;\n}\n#endif\n";
 }
 
+// A concrete guard trial may still carry arbitrary signed i64 endpoints.
+// Compare before subtracting or reading, including on rejected trials.
+intent SpanFits<i64>(begin: -9223372036854775808..9223372036854775807,
+    end: -9223372036854775808..9223372036854775807, width: 0..4096) -> 0..1 {
+    uses [];
+    ensures result == (begin >= 0 && begin <= end && end <= width ? 1 : 0);
+}
+proc spanFits implements SpanFits {
+    [begin,end] if (begin < 0 || end < begin) { [] return 0; }
+    [width,end] return width < end ? 0 : 1;
+}
+
+// The same operation is used by the interpreter, the verifier's
+// constant evaluator, and construction of concrete entry witnesses.
+intent SpanText(text: string, begin: 0..4096, end: 0..4096) -> string {
+    uses [];
+    requires begin <= end && end <= #text;
+    ensures result == text[begin:end] && #result == end - begin;
+}
+proc spanText implements SpanText {
+    [text,begin,end] return text[begin:end];
+}
+
+// The endpoints are exclusive at the right, so empty ranges at
+// either boundary never read a byte. The native loop has a separate
+// induction proof over its source cursor and destination prefix.
+intent EmitSpan(needed: 0..1) -> string {
+    uses [];
+    ensures result == (needed == 1 ? "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" : "");
+}
+proc emitSpan implements EmitSpan {
+    [needed] if (needed == 0) { [] return ""; }
+    [] return "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n";
+}
+
 // A known strict order points into the left part. Equality with
 // its length designates the first byte of the right part.
 intent JoinedSide(side: -2..3) -> -1..1 {

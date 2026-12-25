@@ -861,7 +861,7 @@ unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinS
             }
         }
     }
-    [k] if (k=="at") { [readCell,e,frame] return readCell(e,frame); }
+    [k] if (k=="at" || k=="span") { [readCell,e,frame] return readCell(e,frame); }
     // Only a terminal rejection of the entry guard can discard a sign.
     // Evaluate both sides of arithmetic and the test of ?: without a demand.
     [symbolic,child,e,frame,demand,demandLeft,guardKind,byte,k,count] var x = symbolic(child[e*8],frame,

@@ -482,11 +482,11 @@ unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opa
     }
     [] return 0;
 }
-// Only rows explicitly tagged "join" read this field. Their width
+// Only rows tagged "join" or "span" read this field. Their width
 // is computed once, before the row is published. Copies retain formRow.
 buffer joinSize[32768];
 unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
-    [k,formKind,formRow,a] if (k=="#" && formKind[formRow[a]]=="join") {
+    [k,formKind,formRow,a] if (k=="#" && (formKind[formRow[a]]=="join" || formKind[formRow[a]]=="span")) {
         [copyVal,joinSize,formRow,a] var width = copyVal(joinSize[formRow[a]],0);
         [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
         [refineOrder,width] return refineOrder(width);

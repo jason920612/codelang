@@ -244,7 +244,7 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
 unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" ? 9 : k=="#" ? 5 : operatorClass(byte(k,0),byte(k,1));
+    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" || k=="span" ? 9 : k=="#" ? 5 : operatorClass(byte(k,0),byte(k,1));
     [family] if (!family) { [error] error("operator"); }
     [family] var indexed = family>=8;
     [json,indexed] var close = json || indexed ? "]" : ")";
@@ -255,7 +255,13 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byt
         [json,graphExpr,depth,parseExpr,level] var a = json ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1);
         [pendingSlot,level,n] var p = pendingSlot(level,n);
         [saveOperand,pendingArgs,p,n,a,eTop] n = saveOperand(pendingArgs[p,1],n,a,eTop[0]);
-        [take] more = take(",");
+        // Source-only colon separates the two endpoints. A graph tag
+        // already determines whether the pair means a view or a string.
+        [json,k,n,take] if (!json && k=="at" && n==1 && take(":")) {
+            [] k = "span";
+            [] family = 9;
+            [] more = 1;
+        } else { [take] more = take(","); }
     }
     [need,close] need(close);
     [operandShape,family,n,json] var shape = operandShape(family,n,json);

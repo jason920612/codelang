@@ -269,7 +269,8 @@ def inspect(definition, view, signatures, source, intents, totals):
             else:
                 op, args = "num", [expr]
             extra, params = {}, []
-            if op in ("id", "at", "slice"):
+            if op in ("id", "at", "slice", "span"):
+                require(op != "span" or access == "read", f"{label} non-read access for {op}")
                 require(not (access == "write" and op == "slice" or access == "readwrite" and op == "at"),
                         f"{label} unexpected {access} for {op}")
                 key, *args = args

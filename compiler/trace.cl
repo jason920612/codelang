@@ -121,7 +121,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
-    [k] if (k=="id" || k=="at" || k=="slice") {
+    [k] if (k=="id" || k=="at" || k=="slice" || k=="span") {
         [raw,g,traceGlobal,traceSlots,slot,e] binding = raw && g ? traceGlobal[g] : traceSlots[slot[e]];
         [pass] if (!pass) {
             [mode] if (mode!=2) { [traceRef,binding] traceRef(binding,1); }

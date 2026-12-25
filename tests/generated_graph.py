@@ -18,7 +18,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
-                          choice_record, refs, value_comparison, operations, lex_exclusion, join_source, TEXT_HEADER, TEXT_HELPERS)
+                          choice_record, refs, value_comparison, operations, lex_exclusion, join_source, span_source, TEXT_HEADER, TEXT_HELPERS)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -247,7 +247,7 @@ def compare_flow(items, statements, slots, calls, limits):
             if symbol.startswith("f_"):
                 calls.add(symbol[2:])
                 actual.add(symbol[2:])
-            elif symbol not in ("cl_text_different", "cl_text_join", "cl_text_length"):
+            elif symbol not in ("cl_text_different", "cl_text_join", "cl_text_length", "cl_text_span"):
                 # The exact C helper and all operands are checked by translation.contracted.
                 actual.add(slots[symbol])
         require(actual == set(expected), f"{item.coord}: expected {expected}, got {actual}")
@@ -381,7 +381,7 @@ static inline const char *cl_text_arg(int n, int i, char *out) {
 }
 #endif
 """
-    header += join_source(specs["emitJoin"], False)
+    header += join_source(specs["emitJoin"], False) + span_source(specs["emitSpan"])
     require(source.startswith(header), "unexpected strict C preamble")
     unit = c_parser.CParser().parse(source[len(header):], filename="core.c")
     compare_core(graph, effects, unit, specs, access, definitions)
@@ -1963,6 +1963,7 @@ def check(source, graph, effects):
     require(header.startswith("/*") and header.index("*/") == len(header.strip())-2, "unexpected seed preamble")
     text_macros = "#define cl_text_different strcmp\n#define cl_text_length strlen\n"
     text_macros += join_source(next(f for f in graph["functions"] if f["fn"] == "emitJoin"), False)
+    text_macros += span_source(next(f for f in graph["functions"] if f["fn"] == "emitSpan"))
     require(text.startswith(text_macros), "unexpected string comparison, length or join helper")
     ast = c_parser.CParser().parse("typedef long long V;\n" + text[len(text_macros):], filename="seed.c")
     buffers = declarations(ast.ext[1:], graph["procedures"])
@@ -2117,7 +2118,14 @@ def check(source, graph, effects):
             ("readCell", ["call", "proveWindow", "e", "frame"], ["call", "proveWindow", "e", 0]),
             ("symbolic", ["call", "readCell", "e", "frame"], ["call", "readCell", "e", 0]),
             ("readCell", ["call", "viewOffset", "binding"], 0),
-            ("readCell", ["call", "inRange", "pos", 0, 4096], ["call", "inRange", "pos", -1, 4096]),
+            ("readCell", [["inRange", "pos"], "var", "safe", ["call", "inRange", "pos", 0, 4096]],
+                         [["inRange", "pos"], "var", "safe", ["call", "inRange", "pos", -1, 4096]]),
+            ("readCell", ["!", ["call", "inRange", "pos", 0, 4096]], 0),
+            ("readCell", ["call", "inRange", "end", 0, 4096], 1),
+            ("readCell", ["call", "add", "end", "width", -1, "at"], ["call", "add", "width", "end", -1, "at"]),
+            ("readCell", ["call", "add", "start", "pos", 1, "at"], ["call", "add", "start", "pos", -1, "at"]),
+            ("readCell", ["at", "formA", ["at", "formB", ["at", "formRow", "text"]]], 0),
+            ("readCell", ["call", "arithmeticTerm", "resultRow", ["text", "span"], "text", "ends"], "text"),
             ("readCell", ["call", "knownOrder", "pos", "splitAt", 0], ["call", "knownOrder", "splitAt", "pos", 0]),
             ("readCell", ["call", "add", "pos", "splitAt", -1, "at"], ["call", "add", "pos", "splitAt", 1, "at"]),
             ("readCell", ["call", "sameTermOperand", "pos", "width", 1],
@@ -2261,6 +2269,7 @@ def check(source, graph, effects):
                             ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
                             ("joinText", "requires"), ("joinText", "ensures"), ("assembleText", "requires"),
                             ("assembleText", "ensures"), ("emitJoin", "ensures"),
+                            ("spanText", "requires"), ("spanText", "ensures"), ("spanFits", "ensures"), ("emitSpan", "ensures"),
                             ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
@@ -2282,9 +2291,11 @@ def check(source, graph, effects):
             ("applyValue", ["call", "precedes", "x", "y"], ["call", "precedes", "y", "x"]),
             ("measure", ["==", "textOp", 2], ["==", "textOp", 1]),
             ("applyValue", ["call", "joinText", "x", "y"], ["call", "joinText", "y", "x"]),
-            ("showExpr", ["?:", "own", ["text", ")"], ["text", ").data"]], ["text", ")"]),
+            ("showExpr", ["text", "cl_text_span(v"], ["text", "cl_text_join(v"]),
             ("emitModule", ["call", "emitJoin", ["at", "ownedText", 0], 1],
                            ["call", "emitJoin", ["at", "ownedText", 0], 0]),
+            ("emitProcs", ["call", "emitSpan", ["at", "strings", 2]], ["call", "emitSpan", 0]),
+            ("applyValue", ["call", "spanText", ["at", "env", ["call", "frameSlot", "frame", ["at", "slot", "e"]]], "begin", "end"], 0),
             ("emitProcs", ["call", "emitJoin", ["at", "ownedText", 0], 0],
                           ["call", "emitJoin", ["at", "ownedText", 0], 1]),
             ("showExpr", ["text", "(cl_text_different("], ["text", "(strcmp("]),
@@ -2310,6 +2321,16 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_unit_storage(changed, buffers), name + ": incorrect unit processing")
+        # Both operations have to select an owned struct or a borrowed
+        # .data pointer according to the enclosing expression.
+        body = next(p["body"] for p in graph["procedures"] if p["proc"] == "showExpr")
+        selector = json.dumps(["?:", "own", ["text", ")"], ["text", ").data"]])
+        branches = [step for step in body if selector in json.dumps(step)]
+        require(len(branches) == 2, "missing owned string expressions")
+        for branch in branches:
+            wrong = json.loads(json.dumps(branch).replace(selector, json.dumps(["text", ")"])))
+            changed = mutate_body("showExpr", branch, wrong)
+            rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "edgeMode",
                      "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
@@ -3119,6 +3140,15 @@ def check(source, graph, effects):
                 require(old in original, "stale join mutation")
                 rejects(lambda: prove_join(original.replace(old, wrong, 1), module), "invalid join " + wrong)
             rejects(lambda: prove_join(original, not module), "incorrect target overflow policy")
+        from prove_strings import prove_span
+        original = span_source(specs["emitSpan"])
+        for old, wrong in (("start < end", "start <= end"), ("s[start++]", "s[++start]"),
+                           ("out.data[n++]", "out.data[++n]"), ("out.data[n] = 0", "out.data[n+1] = 0")):
+            require(old in original, "stale span mutation")
+            rejects(lambda: prove_span(original.replace(old, wrong)), "invalid span " + wrong)
+        sliced = definitions["f_spanText"]
+        sliced.body.block_items[0].expr.args.exprs[1:] = sliced.body.block_items[0].expr.args.exprs[1:][::-1]
+        rejects(lambda: translation.contracted(sliced, specs["spanText"], specs), "reversed span endpoints")
         ordering = definitions["f_joinText"]
         ordering.body.block_items[0].expr.args.exprs.reverse()
         rejects(lambda: translation.contracted(ordering, specs["joinText"], specs), "reversed string inputs")
@@ -3195,6 +3225,7 @@ def module_ast(path, name, spec):
         helpers = "".join(TEXT_HELPERS)
         if path == ROOT / "compiler/core.cl":
             helpers += join_source(next(f for f in graph["functions"] if f["fn"] == "emitJoin"), True)
+            helpers += span_source(next(f for f in graph["functions"] if f["fn"] == "emitSpan"))
         require(module.startswith(header + helpers), "incorrect module text helpers")
         header = header[len(TEXT_HEADER):]
     directives = [line for line in header.splitlines() if line.startswith("#")]

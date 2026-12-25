@@ -111,6 +111,8 @@ def operation(expr, raw=False):
         valid = 1 <= len(args) <= 9 and identifier(args[0])
     elif op == "at":
         valid = len(args) == 2 and identifier(args[0])
+    elif not raw and op == "span":
+        valid = len(args) == 3 and identifier(args[0])
     elif op == "text":
         valid = (len(args) == 1 and isinstance(args[0], str) and "\0" not in args[0]
                  and (raw or len(args[0].encode("utf-8")) <= 4096))
@@ -148,6 +150,10 @@ def pure(expr, slots, bits=64, strings=(), *, owned=False):
             if not kinds[0]:
                 raise ValueError("expected string length operand")
             return ("length-cast", ("call", "cl_text_length", values[0])), False
+        if op == "span":
+            if kinds != [True, False, False]:
+                raise ValueError("expected string and two span indices")
+            return ("data", ("call", "cl_text_span", *values)), True
         if any(kinds):
             if op == "?:" and kinds == [False, True, True]:
                 return ("?:", *values), True

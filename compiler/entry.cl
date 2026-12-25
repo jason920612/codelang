@@ -40,7 +40,7 @@ unverified proc sampleCell(e) uses [byte,argumentSlot,claimCell,target,slot,env,
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+unverified proc evaluateGuard(e) uses [spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
@@ -57,6 +57,8 @@ unverified proc evaluateGuard(e) uses [slot,joinedSize,len,chargeSteps,steps,err
             [pos] resumeAt = pos+1;
         }
     }
+    [k,spanFits,evalValue,child,e,len,env,argumentSlot,slot] if (k=="span" &&
+        !spanFits(evalValue[child[e*8]],evalValue[child[e*8+1]],len(env[argumentSlot(64,slot[e])]))) { [] return 0; }
     [k] if (k=="at") { [sampleCell,e] return sampleCell(e); }
     [k,subtractionFits,evalValue,child,e] if (k=="neg" && !subtractionFits(0,evalValue[child[e*8]])) { [] return 0; }
     [k] if (k=="+" || k=="-" || k=="*" || k=="/" || k=="%") {
@@ -74,7 +76,7 @@ unverified proc evaluateGuard(e) uses [slot,joinedSize,len,chargeSteps,steps,err
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -155,7 +157,7 @@ unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,term
                     }
                     [copied,width] while (copied<width) {
                         [min,width,copied] var chunk = min(copied,width-copied);
-                        [joinText,sample,part,chunk] sample = joinText(sample,part(sample,0,chunk));
+                        [joinText,sample,spanText,chunk] sample = joinText(sample,spanText(sample,0,chunk));
                         [copied,chunk] copied = copied+chunk;
                     }
                 }
@@ -170,9 +172,9 @@ unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,term
                             [lo,indexRow] var index = lo[indexRow];
                             [printableOffset,index,width,lo,hi,cell] var offset = printableOffset(index,width,lo[cell],hi[cell]);
                             [offset,byte,sample,index,lo,cell,hi] if (offset>=0 && (byte(sample,index)<lo[cell] || byte(sample,index)>hi[cell])) {
-                                [assembleText,part,sample,index,offset,width] sample = assembleText(
-                                    part(sample,0,index),part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1),
-                                    part(sample,index+1,width-index-1));
+                                [assembleText,spanText,part,sample,index,offset,width] sample = assembleText(
+                                    spanText(sample,0,index),part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1),
+                                    spanText(sample,index+1,width));
                             }
                         }
                     }

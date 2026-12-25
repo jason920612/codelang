@@ -60,6 +60,10 @@ string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ?
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
 string(REPLACE "operandRow(pair,selector,a,b,c,d)" "operandRow(pair,selector,b,a,c,d)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
+string(REPLACE "return width < end ? 0 : 1;" "return width <= end ? 0 : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SpanFits")
+string(REPLACE "[text,begin,end] return text[begin:end];" "[text,begin] return text[begin:begin];" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SpanText")
 # Text positions carry only zero and nonzero into a length. Treating
 # weak order as strict or reversing a prefix comparison changes the rule.
 string(REPLACE "side == 1) { [] return 1; }\n    [peerPositive,side]" "side >= 1) { [] return 1; }\n    [peerPositive,side]" broken "${original}")

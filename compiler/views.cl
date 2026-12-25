@@ -43,7 +43,7 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
         [fnIndex,name] g = fnIndex[name];
         [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
     } else {
-        [referenceScope,ctx,arity,f,nodeCount,flowScope,k,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],(k=="id" || k=="at") && !expected);
+        [referenceScope,ctx,arity,f,nodeCount,flowScope,k,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],(k=="id" || k=="at" || k=="span") && !expected);
         [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
     }
     [ctx] if (ctx && ctx!=-1) {
@@ -76,7 +76,8 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
     } else {
         [k,extent,d] if (k!="at" && extent[d]) { [issue,at,name] issue(at,"type",name); }
         [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
-        [k,bind,child,e,f,ctx] if (k=="at" && bind(child[e*8],f,ctx)) { [issue,at,name] issue(at,"type",name); }
+        [k,bind,child,e,f,ctx] if ((k=="at" || k=="span") && bind(child[e*8],f,ctx)) { [issue,at,name] issue(at,"type",name); }
+        [k,bind,child,e,f,ctx] if (k=="span" && bind(child[e*8+1],f,ctx)) { [issue,at,name] issue(at,"type",name); }
     }
     [] return 0;
 }

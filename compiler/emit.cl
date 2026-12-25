@@ -30,7 +30,7 @@ unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,v
     // All other string expressions are borrowed for this expression only.
     [mode] var own = mode==3;
     [own] if (own) {
-        [k,slot,e] if (k!="call" && !(k=="+" && slot[e]==3)) {
+        [k,slot,e] if (k!="call" && k!="span" && !(k=="+" && slot[e]==3)) {
             [put] put("cl_text_join("); [showExpr,e] showExpr(e,2);
             [put] return put(",\"\")");
         }
@@ -47,7 +47,7 @@ unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,v
     }
     [mode] if (mode==1) {
         [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);
-        [k] if (k=="call" || k=="at" || k=="slice" || k=="text") { [put] put(","); [quote,v] quote(v); }
+        [k] if (k=="call" || k=="at" || k=="slice" || k=="span" || k=="text") { [put] put(","); [quote,v] quote(v); }
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [put] put(","); [showExpr,child,e,j] showExpr(child[e*8+j],1);
@@ -73,6 +73,16 @@ unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,v
         [put] put("cl_text_join("); [showExpr,child,e] showExpr(child[e*8],2);
         [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
         [put,own] return put(own ? ")" : ").data");
+    }
+    [k] if (k=="span") {
+        [mode] if (mode==2) {
+            [put] put("cl_text_span(v"); [num,slot,e] num(slot[e]); [put] put(",");
+            [showExpr,child,e] showExpr(child[e*8],2);
+            [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
+            [put,own] return put(own ? ")" : ").data");
+        }
+        [put,v] put(v); [put] put("["); [showExpr,child,e] showExpr(child[e*8],0);
+        [put] put(":"); [showExpr,child,e] showExpr(child[e*8+1],0); [put] return put("]");
     }
     [k] if (k=="slice") {
         [mode] if (mode==2) {
@@ -231,7 +241,7 @@ unverified proc showC(f,concurrent) uses [outUnit,paramUnit,nodeUnit,updateCount
     }
     [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
 }
-unverified proc emitPure(f) uses [ownedText,emitJoin,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
+unverified proc emitPure(f) uses [ownedText,emitJoin,emitSpan,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
     [strings] if (strings[0]) {
         [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
@@ -239,6 +249,7 @@ unverified proc emitPure(f) uses [ownedText,emitJoin,strings,outUnit,writeCount,
         [put] put("    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
     }
     [put,emitJoin,ownedText] put(emitJoin(ownedText[0],0));
+    [put,emitSpan,strings] put(emitSpan(strings[2]));
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [emitUnit,schedule,i] emitUnit(schedule[i]);

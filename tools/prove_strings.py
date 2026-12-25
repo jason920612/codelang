@@ -313,6 +313,46 @@ def prove_join(source, module):
     join_induction()
 
 
+@lru_cache(maxsize=1)
+def prove_span(source):
+    """Pin every C token before proving the copy loop for arbitrary allowed offsets."""
+    from prove_runtime import ONE, LEN, START, LAST, POS, N, entails, require
+
+    # Exact comparison also rules out alternative preprocessing directives.
+    require(source == """#ifndef CL_SPAN_DEFINED
+#define CL_SPAN_DEFINED
+static inline struct cl_string cl_text_span(const char *s, long long start, long long end) {
+    struct cl_string out = {{0}};
+    int n = 0;
+    while (start < end) out.data[n++] = s[start++];
+    out.data[n] = 0;
+    return out;
+}
+#endif
+""", "unexpected byte span implementation")
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    # START and LAST are the original endpoints. POS denotes the current
+    # value of start. n counts the initialized output excluding the zero.
+    domain = (zero - START, START - LAST, LAST - LEN, LEN - cap)
+
+    def prefix(pos, n):
+        return (START - pos, pos - LAST, zero - n, n - cap,
+                pos - START - n, START + n - pos)
+
+    entails(domain, prefix(START, zero), "initial span prefix")
+    head = domain + prefix(POS, N)
+    step = head + (POS + ONE - LAST,)
+    # out and the input do not alias. Both indices are postincrements:
+    # output[N] receives s[START + N] and earlier bytes are unchanged.
+    entails(step, (zero - POS, POS + ONE - LEN, zero - N, N + ONE - cap,
+                   N + ONE - ONE.times(32767), POS + ONE - cap),
+            "span source, destination and C increment ranges")
+    entails(step, (*prefix(POS + ONE, N + ONE), LAST - (POS + ONE) + ONE - (LAST - POS)),
+            "append exactly the next byte and decrease remaining length")
+    entails(head + (LAST - POS,), (LAST - START - N, N - (LAST - START),
+            zero - N, N + ONE - ONE.times(4097)), "exact span and terminator")
+
+
 def prove_strings(functions, capacity):
     from prove_runtime import require, text_signature
     require(isinstance(capacity, int) and 2 <= capacity < 1 << 31, "string pool extent")

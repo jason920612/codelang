@@ -498,22 +498,24 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     original = {}
     normalized = result.replace(b"\r\n", b"\n")
     partition(normalized, original)
-    spec = next(row for row in json.loads((ROOT / "compiler/contracts.json").read_bytes())["contracts"]
-                if row["fn"] == "emitJoin")
-    check_join_preamble(normalized, spec)
+    specs = {row["fn"]: row for row in json.loads((ROOT / "compiler/contracts.json").read_bytes())["contracts"]}
+    check_join_preamble(normalized, specs["emitJoin"], specs["emitSpan"])
     # The preamble sits outside all function bodies. A changed byte
     # must still invalidate the native audit before units can be reused.
-    broken = normalized.replace(b"n < 4096 && *b", b"n <= 4096 && *b", 1)
-    damaged = {}
-    partition(broken, damaged)
-    assert [k for k in original if damaged[k] != original[k]] == ["header"]
-    try:
-        check_join_preamble(broken, spec)
-    except ValueError as exc:
-        assert "preamble" in str(exc)
-    else:
-        raise AssertionError("damaged string preamble accepted")
+    for old, new in ((b"n < 4096 && *b", b"n <= 4096 && *b"), (b"start < end", b"start <= end")):
+        broken = normalized.replace(old, new, 1)
+        damaged = {}
+        partition(broken, damaged)
+        assert [k for k in original if damaged[k] != original[k]] == ["header"]
+        try:
+            check_join_preamble(broken, specs["emitJoin"], specs["emitSpan"])
+        except ValueError as exc:
+            assert "preamble" in str(exc)
+        else:
+            raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("readCell", "spanText(sourceId, lo[pos], lo[end])", "spanText(sourceId, lo[end], lo[pos])",
+         check_windows, "incorrect window binding"),
         ("emitBytes", "literalDigit(c, 2)", "literalDigit(c, 1)",
          check_format_output, "incorrect C literal output"),
         ("showBlock", "part(lead, 0, indent(d))", "part(lead, 1, indent(d))",

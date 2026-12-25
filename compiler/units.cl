@@ -3,7 +3,8 @@
 // This marker cannot be spelled as a nominal unit. Only checked code
 // using strings needs the corresponding C declarations and cache keys.
 // Field 1 bounds literal handles for concrete byte reads and guard trials.
-buffer strings[2];
+// Field 2 requests the copying helper for checked text ranges.
+buffer strings[3];
 // Slot zero requests the value helper for the generated translation
 // unit. A positive slot marks only bodies that need the new layout.
 buffer ownedText[1025];
@@ -39,7 +40,7 @@ unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,atomCount,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -63,12 +64,18 @@ unverified proc measure(e,f) uses [ownedText,extent,stringRule,issue,op,loc,val,
         [outUnit,s] return outUnit[s];
     }
     [measure,child,e,f] var a = measure(child[e*8],f);
-    [k,extent,target,e] if (k=="at" && !extent[target[e]]) {
+    [k,extent,target,e] if (k=="span" || k=="at" && !extent[target[e]]) {
         [slot,e] var idx = slot[e];
         [idx,arity,f,paramUnit,spec,target,e,varUnit,nodeUnit] var source = idx<arity[f] ?
             paramUnit[spec[f]*8+idx] : target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
         [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
         [unitPair,a,at] unitPair(0,a,0,at);
+        [k] if (k=="span") {
+            [unitPair,measure,child,e,f,at] unitPair(0,measure(child[e*8+1],f),0,at);
+            [strings] strings[2] = 1;
+            [ownedText,f] ownedText[f] = 1;
+            [] return "$string";
+        }
         [] return 0;
     }
     [k] if (k=="at" || k=="slice") {

@@ -1,9 +1,14 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
 buffer evalValue[65536];
-unverified proc applyValue(e,frame) uses [joinText,joinedSize,precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
+unverified proc applyValue(e,frame) uses [spanText,joinText,joinedSize,precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
+    [k] if (k=="span") {
+        [evalValue,child,e] var begin = evalValue[child[e*8]];
+        [evalValue,child,e] var end = evalValue[child[e*8+1]];
+        [spanText,env,frameSlot,frame,slot,e,begin,end] return spanText(env[frameSlot(frame,slot[e])],begin,end);
+    }
     [k] if (k=="id" || k=="slice" || k=="at") {
         [target,e] var owner = target[e];
         [k,extent,owner] if (k=="at" && !extent[owner]) {
