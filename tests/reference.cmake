@@ -30,6 +30,66 @@ reject("params + (nodes - 1)" "params + nodes" "output-range")
 reject("live > prior ? live : prior" "live > prior ? prior : live" "proof-required|postcondition")
 reject("cost <= 1000000 - used" "cost < 1000000 - used" "proof-required|postcondition")
 
+# Comments are source-only. A quoted 63-byte identifier needs both
+# delimiters in the scanner. Preserve list order and both minus arities.
+string(REPEAT "n" 61 stem)
+set(name "_${stem}9")
+set(expr "x!=y ? -x : y-x")
+set(text "// leading comment
+intent I(x:0..1,y:0..1) -> -1..1 { uses []; ensures result==(${expr}); }
+fn ${name} implements I { return [y,x] = ${expr}; } // trailing comment")
+file(WRITE "${sample}" "${text}")
+execute_process(COMMAND "${CLC}" graph "${sample}" --strict RESULT_VARIABLE rc OUTPUT_VARIABLE expected)
+if(NOT rc STREQUAL "0")
+  message(FATAL_ERROR "Could not encode reference token fixture")
+endif()
+foreach(input text expected)
+  file(WRITE "${sample}" "${${input}}")
+  execute_process(COMMAND "${REFERENCE}" graph "${sample}" RESULT_VARIABLE rc OUTPUT_VARIABLE actual TIMEOUT 10)
+  if(NOT rc STREQUAL "0" OR NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Reference token or operator mismatch in ${input}")
+  endif()
+endforeach()
+function(reader_error content pattern)
+  file(WRITE "${sample}" "${content}")
+  execute_process(COMMAND "${REFERENCE}" check "${sample}" RESULT_VARIABLE rc
+    OUTPUT_QUIET ERROR_VARIABLE err TIMEOUT 10)
+  if(NOT rc STREQUAL "1" OR NOT err MATCHES "${pattern}")
+    message(FATAL_ERROR "Reference reader expected ${pattern}, got ${rc}: ${err}")
+  endif()
+endfunction()
+foreach(input text expected)
+  string(REPLACE "${name}" "${name}x" invalid "${${input}}")
+  reader_error("${invalid}" "limit.*63 bytes")
+endforeach()
+string(REPLACE "[y,x]" "[y,x,\n y]" invalid "${text}")
+reader_error("${invalid}" ":4: duplicate.*y")
+string(REPLACE "${name}" "a-b" invalid "${expected}")
+reader_error("${invalid}" "graph.*identifier")
+string(SUBSTRING "${expected}" 1 -1 body)
+reader_error("{// comment\n${body}" "syntax")
+
+# A complete comment can end immediately before the final NUL.
+string(REPEAT "/" 262144 full)
+reader_error("${full}" "missing intent")
+reader_error("${full}/" "input.*256 KiB")
+
+# A full dependency pool reaches resolution. A further entry must
+# stop while parsing, before any unused edge can be diagnosed.
+set(edges "n0")
+foreach(i RANGE 1 127)
+  string(APPEND edges ",n${i}")
+endforeach()
+set(prefix "")
+foreach(i RANGE 1 63)
+  string(APPEND prefix "intent I${i}() -> 0..0 { uses [${edges}]; ensures result==0; }
+    fn f${i} implements I${i} { return [] = 0; }\n")
+endforeach()
+set(last "intent I64() -> 0..0 { uses [${edges}")
+set(tail "]; ensures result==0; } fn f64 implements I64 { return [] = 0; }")
+reader_error("${prefix}${last}${tail}" "unused-dependency")
+reader_error("${prefix}${last},spill${tail}" "limit.*dependencies")
+
 function(reference_case guard post expr status pattern)
   file(WRITE "${sample}" "intent I(x: 0..10, y: 0..10) -> 0..10 {
       uses []; requires ${guard}; ensures ${post};

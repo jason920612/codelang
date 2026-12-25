@@ -17,6 +17,7 @@ from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
+assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 27
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
 cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
 for name, row in cache.items():
@@ -44,6 +45,9 @@ check_strings(original, prove)
 
 def declaration(ast, name):
     for item in ast.ext:
+        # cl.h declares operator_name and both input readers before their bodies.
+        if isinstance(item, c.Decl) and isinstance(item.type, c.FuncDecl):
+            continue
         if getattr(getattr(item, "decl", item), "name", None) == name:
             return item
         if isinstance(item, c.Decl) and isinstance(item.type, c.Enum) and item.type.values:
@@ -210,10 +214,12 @@ def check_parser():
     checked = prove_parser(ast)
     entries = audit_native.inspect(cc, "src/parse.c", {})["declarations"]
     assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {
-        "take", "need", "field", "number", "bounds", "graph_range", "make", "append"}
+        "parse", "next", "take", "need", "ident", "list", "operator_name", "field",
+        "number", "bounds", "graph_range", "make", "append"}
     for name in checked:
-        assert entries[name]["proof"] == name and entries[name]["assumes"] == checked[name]
-    assert entries["expression"].get("proof_required")
+        assert entries[name]["proof"] == name and entries[name].get("assumes", []) == checked[name]
+        assert "unverified" not in entries[name]
+    assert entries["expression"].get("proof_required") and entries["parse_text"].get("proof_required")
 
     def reject_parser(name, edit):
         reject_decl(name, edit, source=ast, checker=prove_parser)
@@ -222,6 +228,39 @@ def check_parser():
         reject_parser(name, lambda f: edit(f.body.block_items))
 
     reject_parser("token", lambda d: setattr(d.type.dim, "value", "65"))
+    reject_parser("source", lambda d: setattr(d.type.dim, "value", "262144"))
+    reject_parser("p", lambda d: setattr(d.init, "name", "words"))
+    change("parse", lambda b: setattr(b[1].cond.left.right, "op", ">"))
+    change("parse", lambda b: setattr(b[1].cond, "right", c.Constant("int", "0")))
+    change("parse_text", lambda b: setattr(b[0].cond, "op", ">"))
+    change("parse_text", lambda b: setattr(b[2].rvalue, "value", "1"))
+    change("parse_text", lambda b: setattr(b[3].cond.left, "op", ">"))
+    change("next", lambda b: setattr(b[0].stmt.block_items[1].cond.right.left.subscript, "value", "2"))
+    change("next", lambda b: b[2].iftrue.block_items.pop(2))
+    change("next", lambda b: setattr(b[2].iffalse.cond.left.args.exprs[0].to_type.type.type, "names", ["char"]))
+    change("next", lambda b: setattr(b[4].cond, "op", ">="))
+    change("next", lambda b: setattr(b[6].rvalue, "value", "1"))
+    # The unquote overlaps its input and the persistent copy includes NUL.
+    change("ident", lambda b: setattr(b[0].iftrue.block_items[2].name, "name", "memcpy"))
+    change("ident", lambda b: setattr(b[0].iftrue.block_items[4].cond, "op", "<="))
+    change("ident", lambda b: setattr(b[1].cond, "op", "||"))
+    change("ident", lambda b: setattr(b[2].init.right, "value", "0"))
+    change("ident", lambda b: setattr(b[3].cond, "op", ">="))
+    change("ident", lambda b: b.insert(5, b.pop(7)))
+    change("spec", lambda b: b.append(c.UnaryOp("p++", c.ID("nr"))))
+    reject_parser("refs", lambda d: setattr(d.type.dim, "name", "MAX_ARGS"))
+    # Only the prior list prefix is inspected before linking the fresh cell.
+    def change_step(edit):
+        change("list", lambda b: edit(b[4].stmt.block_items))
+
+    change_step(lambda b: setattr(b[0].cond, "op", ">"))
+    change_step(lambda b: setattr(b[1].init.expr.subscript, "op", "++"))
+    change_step(lambda b: b.insert(3, b.pop(4)))
+    change_step(lambda b: setattr(b[3].next.rvalue.name, "name", "r"))
+    change_step(lambda b: setattr(b[5].rvalue, "expr", c.ID("head")))
+    reject_parser("ops", lambda d: setattr(d.init.exprs[-2].exprs[0], "value", '"?"'))
+    change("operator_name", lambda b: setattr(b[0].stmt.cond, "op", "!="))
+    change("operator_name", lambda b: setattr(b[1].expr, "value", '""'))
     change("take", lambda b: setattr(b[0].cond, "op", "+"))
     change("take", lambda b: b.insert(0, b.pop(1)))
     change("need", lambda b: setattr(b[0].cond.expr.name, "name", "same"))
@@ -245,6 +284,10 @@ def check_parser():
     for name in ("bounds", "graph_range"):
         test = declaration(ast, name).body.block_items[-2].cond
         test.left, test.right, test.op = test.right, test.left, "<"
+    for name, index in (("next", 4), ("ident", 3)):
+        test = declaration(ast, name).body.block_items[index].cond
+        test.left, test.right, test.op = test.right, test.left, "<"
+    declaration(ast, "list").body.block_items[4].stmt.block_items[0].cond.op = ">="
     reject_parser("MAX_EXPR", lambda d: setattr(d.value, "value", "8191"))
     reject_parser("MAX_DEPTH", lambda d: setattr(d.value, "value", "63"))
     reject_parser("pool", lambda d: setattr(d.type.dim, "name", "MAX_ARGS"))

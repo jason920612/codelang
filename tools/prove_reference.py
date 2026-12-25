@@ -32,9 +32,26 @@ TREES = [
     "readable initialized expression trees of height <= 64, 0..8 children, NUM and VAR leaves, EQ binary",
     "resolved variable slots in one scope and stack space for the bounded descent",
 ]
-TOKEN = ["initialized line and NUL-terminated token, next preserves these and advances or terminates", FAIL]
+TOKEN = ["initialized line and NUL-terminated token, next returns one token or empty EOF, or terminates", FAIL]
 DECIMAL = [*TOKEN, "tokens beginning with a digit are decimal magnitudes, C locale isdigit and strtoll"]
+NEXT = [
+    "first parse only, valid input stream or readable disjoint parse_text data (or source itself)",
+    "between calls source unchanged, p and line preserved, no writes through aliases",
+    "8-bit ASCII-compatible C locale, standard ctype, string and file operations",
+    "int, size_t and ptrdiff_t represent 0..262145", FAIL,
+]
+NAME_INPUT = [
+    *TOKEN, "tokens from next in the current mode, C locale ctype on unsigned bytes",
+    "int and size_t at least 32 bits, standard strlen, memmove and memcpy",
+    "sequential calls, no alias writes into the name pool or its saved strings",
+]
 PARSER = {
+    "parse": ["valid input stream, standard fread, ferror and memchr, size_t represents 262145",
+              "proof ends at the handoff to parse_text", FAIL],
+    "next": NEXT,
+    "ident": NAME_INPUT,
+    "list": [*NAME_INPUT, "standard strcmp, no alias writes into Ref storage during parsing"],
+    "operator_name": ["8-bit bytes, NULL is the standard null pointer constant"],
     "take": [*TOKEN, "readable NUL-terminated s, standard strcmp"],
     "need": [*TOKEN, "readable NUL-terminated s, standard strcmp"],
     "field": [*TOKEN, "readable NUL-terminated key, standard strcmp"],
@@ -68,7 +85,7 @@ def pattern(code):
     # Typedefs only guide the parser. Check the concrete layouts below.
     return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
                  "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;"
-                 "typedef int int32_t; typedef int Range;" + code)[10:]
+                 "typedef int int32_t; typedef int Range; typedef int FILE;" + code)[11:]
 
 
 def block(items, code, label):
@@ -532,6 +549,14 @@ def expressions(body):
             "definition opposite side")
 
 
+def definition(fn, name, result, args, *, external=False):
+    linkage = "" if external else "static "
+    signature = pattern(f"{linkage}{result} {name}({args});")[0]
+    require(fn and not fn.param_decls and shape(fn.decl) == shape(signature)
+            and isinstance(fn.body, c.Compound) and fn.body.block_items, "reference signature " + name)
+    return fn.body.block_items
+
+
 def proof_bodies(ast, assumptions):
     functions = {}
     for node in ast.ext:
@@ -540,13 +565,10 @@ def proof_bodies(ast, assumptions):
             functions[node.decl.name] = node
     verified = {}
 
-    def body(name, result, args):
-        fn = functions.get(name)
-        signature = pattern(f"static {result} {name}({args});")[0]
-        require(fn and not fn.param_decls and shape(fn.decl) == shape(signature)
-                and isinstance(fn.body, c.Compound) and fn.body.block_items, "reference signature " + name)
+    def body(name, result, args, *, external=False):
+        items = definition(functions.get(name), name, result, args, external=external)
         verified[name] = assumptions[name]
-        return fn.body.block_items
+        return items
 
     return body, verified
 
@@ -728,6 +750,236 @@ def token_rules(ast, body):
         block(items[-1:], "return r;", "checked range")
 
 
+def next_rules(ast, body):
+    """A successful scan returns one terminated token, empty only at EOF."""
+    from prove_runtime import LEN, START, POS, LAST
+
+    capacity = 1 << 18
+    declarations(ast, pattern(f"""
+        static char source[{capacity + 1}];
+        static char *p=source;
+        static bool graph_mode;
+    """))
+    # The file path rejects embedded NUL. A direct parse_text call need
+    # only supply a first NUL at or before n. A BOM skips three nonzeros.
+    readers = [f for f in ast.ext if isinstance(f, c.FuncDef) and f.decl.name == "parse_text"]
+    require(len(readers) == 1, "reference source reader")
+    prefix = definition(readers[0], "parse_text", "void", "const char *data,size_t n", external=True)
+    block(body("parse", "void", "FILE *file", external=True), """
+        size_t n=fread(source,1,sizeof source,file);
+        if (ferror(file) || n==sizeof source || memchr(source,0,n))
+            fail(1,"input","expected text up to 256 KiB without NUL");
+        parse_text(source,n);
+    """, "file read bound")
+    block(prefix[:5], r"""
+        if (n>=sizeof source) fail(1,"limit","source");
+        if (data!=source) memcpy(source,data,n);
+        source[n]=0;
+        if (n>=3 && memcmp(source,"\xef\xbb\xbf",3)==0) p+=3;
+        next();
+    """, "first token initialization")
+    # fread initializes exactly N bytes. On the nonfull path memchr
+    # examines only the initialized prefix. parse_text also checks the
+    # bound for direct input before writing the terminator.
+    read = interval(N, 0, capacity + 1)
+    data = read + (N + ONE - ONE.times(capacity + 1),)
+    entails(data, (*interval(N, 0, capacity), N + ONE - ONE.times(capacity + 1)), "source terminator")
+    entails(data + (ONE.times(3) - N,), (ONE.times(2) + ONE - N, ONE.times(3) - ONE.times(capacity)),
+            "BOM span and cursor")
+
+    items = body("next", "void", "void")
+    require(len(items) == 7, "reference next structure")
+    skip, begin, branch, length, limit, copy, terminate = items
+    require(isinstance(skip, c.For) and skip.init is skip.cond is skip.next is None
+            and isinstance(skip.stmt, c.Compound), "reference trivia loop")
+    block(skip.stmt.block_items or [], r"""
+        while (isspace((unsigned char)*p)) if (*p++=='\n') line++;
+        if (graph_mode || *p!='/' || p[1]!='/') break;
+        while (*p && *p!='\n') p++;
+    """, "line counting and guarded lookahead")
+    block([begin], "char *start=p;", "token start after trivia")
+    # POS is the offset before any probe, LAST is the line counter. A
+    # slash before p[1], a space and a comment byte must all be nonzero.
+    # A comment advances at least through its first slash. Only whitespace
+    # consumes LF, exactly once. The same step applies to each token byte.
+    head = (*interval(LEN, 0, capacity), ZERO - POS, POS - LEN, ONE - LAST, LAST - POS - ONE)
+    entails(head, (*interval(POS, 0, capacity), *interval(LAST, 1, capacity + 1)), "next probe")
+    step = head + (POS + ONE - LEN,)
+    entails(step, (*interval(POS + ONE, 0, capacity), POS + ONE - LEN,
+                   LAST + ONE - (POS + ONE) - ONE, LAST + ONE - ONE.times(capacity + 1),
+                   LEN - (POS + ONE) + ONE - (LEN - POS)), "next lookahead and progress")
+
+    # Each entry test establishes that its first increment consumes a
+    # nonzero byte. The remaining tests use short circuiting or ctype
+    # predicates false at zero. Neither quote delimiter is part of the payload.
+    def arm(test, code):
+        nonlocal branch
+        require(isinstance(branch, c.If) and shape(branch.cond) == operand(test)
+                and isinstance(branch.iftrue, c.Compound), "reference token class")
+        block(branch.iftrue.block_items or [], code, "token step " + test)
+        branch = branch.iffalse
+
+    arm("""graph_mode && *p=='"'""", r"""
+        p++;
+        while (*p && *p!='"') {
+            if (*p=='\\' || (unsigned char)*p<32) fail(line,"graph","expected unescaped ASCII");
+            p++;
+        }
+        if (!*p) fail(line,"graph","unterminated string");
+        p++;
+    """)
+    arm("isalpha((unsigned char)*p) || *p=='_'",
+        "do { p++; } while (isalnum((unsigned char)*p) || *p=='_');")
+    arm("isdigit((unsigned char)*p)", "do { p++; } while (isdigit((unsigned char)*p));")
+    arm("*p", """
+        char c=*p++;
+        if ((strchr("=!<>",c) && *p=='=') || (c=='-' && *p=='>')
+            || (strchr(".&|",c) && *p==c)) p++;
+        if (!strchr("(){}[],:;.+-*/%!?=<>&|",c)) fail(line,"syntax","invalid character");
+    """)
+    require(branch is None, "reference EOF does not advance")
+    block([length], "size_t n=(size_t)(p-start);", "token pointer difference")
+    require(isinstance(limit, c.If) and limit.iffalse is None, "reference token limit")
+    block([limit.iftrue], 'fail(line,"limit","token exceeds 63 bytes");', "token length failure")
+    # Both operands are size_t. Check all order classes, allowing a
+    # reversed comparison. The only successful leading quote is a pair.
+    threshold = """63+2*(size_t)(*start=='"')"""
+    for order in (-1, 0, 1):
+        require(predicate(limit.cond, {"n": order, threshold: 0}) == (order > 0), "next token limit")
+    block([copy, terminate], "memcpy(token,start,n); token[n]=0;", "token copy and terminator")
+    n = POS - START
+    span = head + (ZERO - START, START - POS)
+    entails(span, (*interval(n, 0, capacity), START + n - LEN), "next pointer difference and copy span")
+    for quotes in (0, 2):
+        accepted = span + (ONE.times(quotes) - n, n - ONE.times(63 + quotes))
+        entails(accepted, (*interval(n - ONE.times(quotes), 0, 63), *interval(n, 0, 65)),
+                "next payload and termination index")
+
+
+def name_rules(ast, body, full):
+    """Prove append-only names and ordered, duplicate-free dependency lists."""
+    declarations(ast, rules("""
+        typedef int bool;
+        typedef struct { const char *name; int line; } Id;
+        typedef struct Ref { Id id; struct Ref *next; bool used; } Ref;
+        static char words[262145];
+        static int used, nr;
+        static Ref refs[MAX_EXPR];
+    """)[1:])
+    items = body("ident", "Id", "void")
+    require(len(items) == 9 and isinstance(items[0], c.If) and items[0].iffalse is None
+            and shape(items[0].cond) == operand("graph_mode")
+            and isinstance(items[0].iftrue, c.Compound) and items[0].iftrue.block_items,
+            "reference identifier mode")
+    quoted = items[0].iftrue.block_items
+    block(quoted, """
+        if (*token!='"') fail(line,"graph","expected quoted name");
+        size_t len=strlen(token)-2;
+        memmove(token,token+1,len);
+        token[len]=0;
+        for (size_t i=0;i<len;i++) if (!isalnum((unsigned char)token[i]) && token[i]!='_')
+            fail(line,"graph","invalid identifier");
+    """, "quoted identifier and byte validation")
+    # next supplies both quotes. For N bytes excluding NUL, the moved
+    # source [1,N-1) omits both, even for "". Its destination ends at
+    # len, where the new NUL is written. Overlap requires memmove.
+    length = N - ONE.times(2)
+    pair = interval(N, 2, 65)
+    entails(pair, (*interval(length, 0, 63), *interval(ONE + length, 1, 65)), "identifier unquote")
+    walk = pair + (ZERO - X, X + ONE - length)
+    entails(walk, (*interval(X, 0, 62), X + ONE - length, X + ONE - N), "identifier byte and successor")
+    block(items[1:3], """
+        if (!isalpha((unsigned char)*token) && *token!='_')
+            fail(line,"syntax","expected identifier, got '%s'",token);
+        int n=(int)strlen(token)+1;
+    """, "identifier initial and NUL size")
+    # Both paths now have 1..63 bytes. The guard sum itself must fit
+    # before applying its upper bound. Equality consumes the final byte.
+    cap = 262145
+    size, end = N + ONE, X + N + ONE
+    pool = interval(X, 0, cap) + interval(N, 1, 63)
+    entails(pool, (*interval(size, 2, 64), *interval(end, 2, (1 << 31) - 1)), "identifier sum")
+    guard = items[3]
+    require(isinstance(guard, c.If) and guard.iffalse is None, "reference identifier capacity")
+    block([guard.iftrue], 'fail(line,"limit","identifier pool exhausted");', "identifier capacity error")
+    for order in (-1, 0, 1):
+        require(predicate(guard.cond, {"used+n": order, "(int)sizeof words": 0}) == (order > 0),
+                "reference identifier capacity guard")
+    copied = pool + (end - ONE.times(cap),)
+    entails(copied, (*interval(X, 0, cap - 1), *interval(end - ONE, 0, cap - 1),
+                     X + ONE - end), "identifier destination and progress")
+    block(items[4:], """
+        Id id={words+used,line};
+        memcpy(words+used,token,n);
+        used+=n;
+        next();
+        return id;
+    """, "identifier full copy and publication")
+
+    items = body("list", "Ref *", "void")
+    require(len(items) == 7 and isinstance(items[4], c.DoWhile) and isinstance(items[4].stmt, c.Compound)
+            and shape(items[4].cond) == operand('take(",")'), "reference dependency repetition")
+    block(items[:4], """
+        Ref *head=NULL, **tail=&head;
+        need("[");
+        if (take("]")) return NULL;
+    """, "dependency empty prefix")
+    step = items[4].stmt.block_items
+    require(step and len(step) == 6, "reference dependency step")
+    full(step[0], "nr", "MAX_EXPR", "line", "too many dependencies")
+    block(step[1:], """
+        Ref *r=&refs[nr++];
+        r->id=ident();
+        for (Ref *q=head;q;q=q->next)
+            if (same(q->id.name,r->id.name)) fail(r->id.line,"duplicate","%s",r->id.name);
+        *tail=r;
+        tail=&r->next;
+    """, "duplicate scan and ordered tail append")
+    block(items[5:], 'need("]"); return head;', "dependency termination")
+    # At entry X=nr and [Y,X) is this list in input order. Its terminal
+    # null slot is head if empty, else refs[X-1].next. Only list uses nr,
+    # so ident cannot allocate a Ref. Static initialization gives the
+    # fresh row a null successor and a false used flag.
+    live = interval(X, 0, POOL - 1) + (ZERO - Y, Y - X)
+    entails(live, interval(X + ONE, 1, POOL), "dependency allocation")
+    entails(live + (Y + ONE - X,), interval(X - ONE, 0, POOL - 1), "dependency previous tail")
+    # The q scan visits [Y,X) before linking r. Every continuation has
+    # excluded one more equal name by prove_same. The remaining suffix
+    # loses one row, and appending X preserves order without a back edge.
+    cursor = live + (Y - N, N + ONE - X)
+    entails(cursor, (*interval(N, 0, POOL - 2), N + ONE - X,
+                     *interval(X - N - ONE, 0, POOL - 1)), "dependency prefix and successor")
+
+
+def operator_rules(ast, body):
+    """The first matching row supplies the spelling. Only the sentinel falls through."""
+    # expression_layout fixes the distinct codes starting at 256. Subtraction
+    # and negation share text, never the key that drives this lookup.
+    table = rules("""
+        typedef struct { const char *text; int op, prec; } Operator;
+        static const Operator ops[]={
+            {"||",OR,2},{"&&",AND,3},{"==",EQ,4},{"!=",NE,4},
+            {"<",'<',5},{">",'>',5},{"<=",LE,5},{">=",GE,5},
+            {"+",'+',6},{"-",'-',6},{"*",'*',7},{"/",'/',7},{"%",'%',7},
+            {"!",'!',0},{"-",NEG,0},{"?:",SELECT,0},{NULL,0,0}
+        };
+    """)
+    declarations(ast, table)
+    items = body("operator_name", "const char *", "int op", external=True)
+    require(len(items) == 2 and isinstance(items[0], c.For), "reference operator lookup")
+    loop = items[0]
+    header = rules("typedef int Operator; void lookup(void) {"
+                   "for (const Operator *o=ops;o->text;o++) ; }")[1].body.block_items[0]
+    require(all(shape(getattr(loop, key)) == shape(getattr(header, key)) for key in ("init", "cond", "next"))
+            and isinstance(loop.stmt, c.If) and loop.stmt.iffalse is None, "reference operator scan")
+    block([loop.stmt.iftrue, items[1]], 'return o->text; return "?";', "operator spelling")
+    # Only comparisons of the two signed keys are admitted. A miss advances
+    # by one row, so the first null text stops the loop inside the table.
+    for sign in (-1, 0, 1):
+        require(predicate(loop.stmt.cond, {"o->op": sign, "op": 0}) == (sign == 0),
+                "reference operator match")
+
+
 def prove_parser(ast):
     expression_layout(ast)
     declarations(ast, pattern("""
@@ -736,17 +988,22 @@ def prove_parser(ast):
     """))
     body, verified = proof_bodies(ast, PARSER)
     token_rules(ast, body)
-    # Static zero initialization starts the cursor at zero. Only make
-    # names either object. The remaining premise excludes writes through
-    # aliases into the unused suffix of the array.
+    next_rules(ast, body)
+    operator_rules(ast, body)
+    # Static zero initialization and exclusive ownership of each
+    # allocation cursor give fresh suffixes in all three pools.
+    owners = {"ne": "make", "pool": "make", "used": "ident", "words": "ident",
+              "nr": "list", "refs": "list"}
+
     class PrivatePool(c.NodeVisitor):
         def visit_ID(self, node):
-            require(node.name not in ("ne", "pool"), "reference private pool")
+            if node.name in owners:
+                require(self.owner == owners[node.name], "reference private " + node.name)
 
     private = PrivatePool()
     for node in ast.ext:
-        if not (isinstance(node, c.FuncDef) and node.decl.name == "make"):
-            private.visit(node)
+        private.owner = node.decl.name if isinstance(node, c.FuncDef) else None
+        private.visit(node)
 
     def full(test, field, limit, line, message):
         require(isinstance(test, c.If) and test.iffalse is None, "reference limit guard")
@@ -756,6 +1013,7 @@ def prove_parser(ast):
         for order in (-1, 0):
             require(predicate(test.cond, {field: order, limit: 0}) == (order == 0), message)
 
+    name_rules(ast, body, full)
     make = body("make", "Expr *", "int op, int at")
     require(len(make) == 6, "make structure")
     full(make[0], "ne", "MAX_EXPR", "at", "too many expressions")
