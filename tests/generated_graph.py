@@ -2457,6 +2457,7 @@ def check(source, graph, effects):
                             ("writeBound", "ensures"), ("writeBound", "inputs"), ("writeBound", "uses"),
                             ("projectWrite", "ensures"), ("projectWrite", "inputs"),
                             ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
+                            ("loopPredicate", "inputs"), ("loopPredicate", "output"), ("loopPredicate", "ensures"),
                             ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
@@ -2952,6 +2953,9 @@ def check(source, graph, effects):
             ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
             ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
                              ["call", "loopPlan", "prior", "prior", "left"]),
+            ("emptyLoop", ["==", ["at", "slot", "e"], 2], ["==", ["at", "slot", "e"], 1]),
+            ("emptyLoop", ["<", "code", 0], [">", "code", 0]),
+            ("emptyLoop", ["call", "symbolic", "e", 0, 0], ["call", "symbolic", "left", 0, 0]),
             ("proveLoop", ["slice", "regionCount", 2, 1], ["slice", "regionCount", 1, 1]),
             ("proveLoop", ["at", "loopKind", "i"], ["at", "loopKind", 0]),
             ("proveLoop", ["<=", "completed", 16], ["<", "completed", 16]),

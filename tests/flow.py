@@ -247,6 +247,38 @@ fn tail implements Tail { return [t] = t[INDEX]; }
             assert int(invoke(clc, "run", src, "tail", "字🙂", "--strict")) == "🙂".encode()[-1]
 
 
+def check_string_loop_entry():
+    # The longer literal sorts first. Its encoded rank sorts last.
+    src, graph = work / "guard.cl", work / "guard.json"
+    for op, left, right, final in (("<", "aa", "z", "zz"), ("<=", "aa", "z", "zz"),
+                                   (">", "z", "aa", "A"), (">=", "z", "aa", "A")):
+        program = f"""intent Count() -> 0..1 {{ uses []; ensures result == 1; }}
+proc countSteps implements Count {{
+    [] var a: string = "{left}";
+    [] var b: string = "{right}";
+    [] var n: 0..1 = 0;
+    [a,b] while (a {op} b)
+        invariant [n,a] (n == 0 && a == "{left}") || (n == 1 && a == "{final}");
+        decreases [n] 1 - n;
+    {{
+        [] a = "{final}";
+        [] n = 1;
+    }}
+    [n] return n;
+}}
+"""
+        src.write_text(program, encoding="ascii")
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        for path in (src, graph):
+            assert int(invoke(clc, "run", path, "countSteps", "--strict")) == 1
+        src.write_text(program.replace("result == 1", "result == 0"), encoding="ascii")
+        invoke(clc, "emit-c", src, "countSteps", "--strict", error="proof-required Count")
+        # On a genuinely empty loop the entry values must be preserved.
+        empty = program.replace(f"a {op} b", f"b {op} a").replace("result == 1", "result == 0")
+        src.write_text(empty, encoding="ascii")
+        assert int(invoke(clc, "run", src, "countSteps", "--strict")) == 0
+
+
 def check_strings():
     src, graph = work / "strings.cl", work / "strings.json"
     source = (root / "examples/strings.cl").read_text(encoding="utf-8")
@@ -6836,6 +6868,7 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     test()
     check_strings()
+    check_string_loop_entry()
     check_bytes()
     check_projected_indices()
     check_units()

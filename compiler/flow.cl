@@ -545,22 +545,19 @@ unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,ta
     }
     [] return 0;
 }
-// A simple scalar comparison can rule out the first iteration without
-// splitting the path. More complex guards use the ordinary induction
-// proof. A body which always returns has no induction obligation.
-unverified proc emptyLoop(e) uses [op,child,symbolic,comparisonCode,byte,orderSign,lo,hi,decideRelation,knownOrder,orderAnswer] {
-    [op,e] var k = op[e];
-    [k] if (k!=">" && k!="<" && k!="==" && k!="!=" && k!="<=" && k!=">=") { [] return 0; }
+// Only numeric comparisons and equality admit interval tests on
+// these rows. Ordered strings use the same expression as the loop step.
+unverified proc emptyLoop(e) uses [op,slot,child,symbolic,loopPredicate,orderSign,lo,hi,decideRelation,knownOrder,orderAnswer] {
+    [loopPredicate,op,e,slot] var code = loopPredicate(op[e],slot[e]==2);
+    [code] if (code<=0) { [code,lo,symbolic,e] return code<0 && !lo[symbolic(e,0,0)]; }
     [child,e] var left = child[e*8];
     [child,e] var right = child[e*8+1];
     [op,left,right] if ((op[left]!="num" && op[left]!="id") || (op[right]!="num" && op[right]!="id")) { [] return 0; }
     [symbolic,left] var a = symbolic(left,0,0);
     [symbolic,right] var b = symbolic(right,0,0);
-    [comparisonCode,byte,k] var code = comparisonCode(byte(k,0),byte(k,1));
     [decideRelation,code,orderSign,lo,a,hi,b] var truth = decideRelation(code,orderSign(lo[a],hi[b]),orderSign(hi[a],lo[b]));
     [truth] if (truth!=2) { [truth] return !truth; }
-    [knownOrder,a,b] var side = knownOrder(a,b,0);
-    [side,orderAnswer,code] return orderAnswer(code,side)==0;
+    [orderAnswer,code,knownOrder,a,b] return orderAnswer(code,knownOrder(a,b,0))==0;
 }
 // A positive row is a function return. Zero falls through, -1 closes an
 // induction obligation, with no path from that step directly to the tail.

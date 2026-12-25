@@ -3361,6 +3361,25 @@ return ((v0 > (0LL)) ? v2 : -(v2));
 static V z_productSense(V v0,V v1,V v2){
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
 return f_productSense(v0,v1,v2);}
+static long long f_loopPredicate(const char *v0, long long v1) {
+if((cl_text_different(v0,"==")==0)){
+return (2LL);
+}
+if((cl_text_different(v0,"!=")==0)){
+return (5LL);
+}
+if(((((cl_text_different(v0,"<")!=0) && (cl_text_different(v0,"<=")!=0)) && (cl_text_different(v0,">")!=0)) && (cl_text_different(v0,">=")!=0))){
+return (0LL);
+}
+if((v1 == (1LL))){
+return (-1LL);
+}
+return ((cl_text_different(v0,"<")==0) ? (1LL) : ((cl_text_different(v0,"<=")==0) ? (3LL) : ((cl_text_different(v0,">")==0) ? (4LL) : (6LL))));
+}
+static V z_loopPredicate(V t0,V v1){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+return f_loopPredicate(v0,v1);}
 static long long f_loopPlan(long long v0, long long v1, long long v2) {
 if((v2 == (1LL))){
 return (1LL);
@@ -11609,26 +11628,24 @@ if((!v_ok)){
 return cl_leave((0LL));
 }
 }
-static V z_emptyLoop(V v_e){V t[4];static V l[10];cl_enter();
+static V z_emptyLoop(V v_e){V t[4];static V l[4];cl_enter();
 {
-V v_k=AT(b_op,v_e);
-if(((((((t[0]=v_k,t[1]=cl_literal(&l[0],">"),t[0]!=t[1])&&(t[0]=v_k,t[1]=cl_literal(&l[1],"<"),t[0]!=t[1]))&&(t[0]=v_k,t[1]=cl_literal(&l[2],"=="),t[0]!=t[1]))&&(t[0]=v_k,t[1]=cl_literal(&l[3],"!="),t[0]!=t[1]))&&(t[0]=v_k,t[1]=cl_literal(&l[4],"<="),t[0]!=t[1]))&&(t[0]=v_k,t[1]=cl_literal(&l[5],">="),t[0]!=t[1]))){
-return cl_leave((0LL));
+V v_code=(t[0]=AT(b_op,v_e),t[1]=(t[1]=AT(b_slot,v_e),t[2]=(2LL),t[1]==t[2]),z_loopPredicate(t[0],t[1]));
+if((t[0]=v_code,t[1]=(0LL),t[0]<=t[1])){
+return cl_leave(((t[0]=v_code,t[1]=(0LL),t[0]<t[1])&&(!AT(b_lo,(t[0]=v_e,t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))));
 }
 V v_left=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])));
 V v_right=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1])));
-if((((t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[6],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[7],"id"),t[0]!=t[1]))||((t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[8],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[9],"id"),t[0]!=t[1])))){
+if((((t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[0],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_left),t[1]=cl_literal(&l[1],"id"),t[0]!=t[1]))||((t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[2],"num"),t[0]!=t[1])&&(t[0]=AT(b_op,v_right),t[1]=cl_literal(&l[3],"id"),t[0]!=t[1])))){
 return cl_leave((0LL));
 }
 V v_a=(t[0]=v_left,t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
 V v_b=(t[0]=v_right,t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
-V v_code=(t[0]=(t[0]=v_k,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(t[1]=v_k,t[2]=(1LL),z_byte(t[1],t[2])),z_comparisonCode(t[0],t[1]));
 V v_truth=(t[0]=v_code,t[1]=(t[1]=AT(b_lo,v_a),t[2]=AT(b_hi,v_b),z_orderSign(t[1],t[2])),t[2]=(t[2]=AT(b_hi,v_a),t[3]=AT(b_lo,v_b),z_orderSign(t[2],t[3])),z_decideRelation(t[0],t[1],t[2]));
 if((t[0]=v_truth,t[1]=(2LL),t[0]!=t[1])){
 return cl_leave((!v_truth));
 }
-V v_side=(t[0]=v_a,t[1]=v_b,t[2]=(0LL),z_knownOrder(t[0],t[1],t[2]));
-return cl_leave((t[0]=(t[0]=v_code,t[1]=v_side,z_orderAnswer(t[0],t[1])),t[1]=(0LL),t[0]==t[1]));
+return cl_leave((t[0]=(t[0]=v_code,t[1]=(t[1]=v_a,t[2]=v_b,t[3]=(0LL),z_knownOrder(t[1],t[2],t[3])),z_orderAnswer(t[0],t[1])),t[1]=(0LL),t[0]==t[1]));
 }
 }
 static V z_proveLoop(V v_i){V t[6];static V l[12];cl_enter();

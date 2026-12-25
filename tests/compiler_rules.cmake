@@ -109,6 +109,12 @@ reject("${broken}" "proof-required ArgumentLabel")
 string(REPLACE [=[[hasType,prefix,name] return prefix + (hasType == 1 ?]=]
                [=[[hasType,prefix,name] return prefix + (hasType == 0 ?]=] broken "${original}")
 reject("${broken}" "proof-required ArgumentLabel")
+string(REPLACE [=[[orderedText] if (orderedText == 1) { [] return -1; }]=]
+               [=[[orderedText] if (orderedText == 0) { [] return -1; }]=] broken "${original}")
+reject("${broken}" "proof-required LoopPredicate")
+string(REPLACE [=[[kind] return kind == "<" ? 1 : kind == "<=" ? 3]=]
+               [=[[kind] return kind == "<" ? 1 : kind == "<=" ? 1]=] broken "${original}")
+reject("${broken}" "proof-required LoopPredicate")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

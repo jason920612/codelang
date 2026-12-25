@@ -1,3 +1,20 @@
+// A string rank carries length and identity, never byte order.
+// Return -1 to evaluate an ordered string guard through the ordinary
+// symbolic expression. Zero means the comparison shortcut is inapplicable.
+intent LoopPredicate(kind: string, orderedText: 0..1) -> -1..6 @Predicate {
+    uses [];
+    ensures result == (kind == "==" ? 2 : kind == "!=" ? 5 :
+        kind == "<" ? (orderedText == 1 ? -1 : 1) : kind == "<=" ? (orderedText == 1 ? -1 : 3) :
+        kind == ">" ? (orderedText == 1 ? -1 : 4) : kind == ">=" ? (orderedText == 1 ? -1 : 6) : 0);
+}
+proc loopPredicate implements LoopPredicate {
+    [kind] if (kind == "==") { [] return 2; }
+    [kind] if (kind == "!=") { [] return 5; }
+    [kind] if (kind != "<" && kind != "<=" && kind != ">" && kind != ">=") { [] return 0; }
+    [orderedText] if (orderedText == 1) { [] return -1; }
+    [kind] return kind == "<" ? 1 : kind == "<=" ? 3 : kind == ">" ? 4 : 6;
+}
+
 // A normal loop uses induction. A returning body cannot reach a
 // back edge. If a borrowed output can change on a back edge we
 // must enumerate the steps and check each declared write instead.

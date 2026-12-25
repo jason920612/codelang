@@ -3990,12 +3990,17 @@ def check_argument_layout(procedures, functions):
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
-                     "writeBound", "projectWrite", "maskWrite", "outsideRegion")
+                     "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate")
 
 
 def check_write_rules(functions):
     """Both write paths must reserve and publish exactly the same row."""
     rule = contract_rule(functions, HISTORY_FUNCTIONS, "write history")
+    predicate = 0
+    for token, code in reversed((("==", 2), ("!=", 5), ("<", 1), ("<=", 3), (">", 4), (">=", 6))):
+        value = code if code in (2, 5) else ["?:", ["==", "orderedText", 1], -1, code]
+        predicate = ["?:", ["==", "kind", ["text", token]], value, predicate]
+    rule("loopPredicate", [["kind", ["string"]], ["orderedText", [0, 1]]], [-1, 6, "Predicate"], predicate)
     candidate = ["+", "used", 1]
     rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
          [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
@@ -4132,7 +4137,7 @@ def check_write_rules(functions):
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
                       "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
-                      "bindFlow", "bindWriteCall", "bindBranches", "proveLoop")
+                      "bindFlow", "bindWriteCall", "bindBranches", "emptyLoop", "proveLoop")
 
 
 def check_write_history(procedures):
@@ -4145,6 +4150,7 @@ def check_write_history(procedures):
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
+        ("loopPredicate", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -4331,6 +4337,25 @@ def check_loop_writes(bodies):
 
     def fail(test, code, detail):
         return when(test, ["do", call("issue", "at", ["text", code], ["text", detail])])
+
+    # Rank intervals have no ordering semantics for strings. A negative
+    # dispatch code must evaluate the entire original guard, with no demand.
+    def complex_side(side):
+        tag = at("op", side)
+        return ["&&", ["!=", tag, ["text", "num"]], ["!=", tag, ["text", "id"]]]
+
+    condition = at("lo", call("symbolic", "e", 0, 0))
+    decide = call("decideRelation", "code", call("orderSign", at("lo", "a"), at("hi", "b")),
+                  call("orderSign", at("hi", "a"), at("lo", "b")))
+    known = call("orderAnswer", "code", call("knownOrder", "a", "b", 0))
+    require(bodies["emptyLoop"] == [
+        ["var", "code", call("loopPredicate", at("op", "e"), ["==", at("slot", "e"), 2])],
+        leave(["<=", "code", 0], ["&&", ["<", "code", 0], ["!", condition]]),
+        ["var", "left", at("child", ["*", "e", 8])], ["var", "right", at("child", ["+", ["*", "e", 8], 1])],
+        leave(["||", complex_side("left"), complex_side("right")], 0),
+        ["var", "a", call("symbolic", "left", 0, 0)], ["var", "b", call("symbolic", "right", 0, 0)],
+        ["var", "truth", decide], leave(["!=", "truth", 2], ["!", "truth"]), ["return", ["==", known, 0]]],
+        "emptyLoop: incorrect initial guard comparison")
 
     invalid = ["!", at("lo", evaluate("invExpr"))]
     budget = call("error", ["text", "proof-budget"])
@@ -4947,7 +4972,7 @@ def symbolic_left():
 # Each value is the number of ordinary (unrestricted) evaluations.
 # A new caller needs review before it can assume any comparison result.
 DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 2, "proveUnique": 1, "checkPath": 2,
-                  "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
+                  "emptyLoop": 3, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
                   "proveLoans": 3, "applyUpdate": 2, "proveUpdate": 3}
 
 

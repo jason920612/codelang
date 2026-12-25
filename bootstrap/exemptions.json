@@ -53,7 +53,7 @@
     "emitPure": {"statements": 56, "expressions": 179, "dependencySlots": 175},
     "emitUnit": {"statements": 14, "expressions": 46, "dependencySlots": 50},
     "emitWaves": {"statements": 46, "expressions": 152, "dependencySlots": 136},
-    "emptyLoop": {"statements": 15, "expressions": 97, "dependencySlots": 59},
+    "emptyLoop": {"statements": 13, "expressions": 83, "dependencySlots": 59},
     "enforce": {"statements": 19, "expressions": 84, "dependencySlots": 77},
     "entryWitness": {"statements": 168, "expressions": 894, "dependencySlots": 685},
     "error": {"statements": 1, "expressions": 7, "dependencySlots": 11},

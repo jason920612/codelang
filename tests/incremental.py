@@ -709,6 +709,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_term_evidence, "unproved operand equality"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
          check_contract_import, "wrong comparison choice"),
+        ("emptyLoop", "loopPredicate(op[e], (slot[e] == 2))", "loopPredicate(op[e], (slot[e] == 1))",
+         check_write_history, "incorrect initial guard comparison"),
         ("proveLoop", "loopTurn(mode, completed,", "loopTurn(mode, completed * 0,",
          check_write_history, "incorrect loop proof"),
         ("bindBranches", "loopPlan(prior, loanCount[0],", "loopPlan(prior, loanCount[0] * 0,",
