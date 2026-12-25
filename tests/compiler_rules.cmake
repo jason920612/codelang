@@ -1074,8 +1074,8 @@ reject("${broken}" "postcondition LoopTurn")
 string(REPLACE "[mode] if (mode < 2) { [] return 1; }"
                "[mode] if (mode <= 2) { [] return 1; }" broken "${original}")
 reject("${broken}" "proof-required LoopTurn")
-string(REPLACE "return completed < 16 ? 2 : -1;"
-               "return completed <= 16 ? 2 : -1;" broken "${original}")
+string(REPLACE "return remaining > 1 ? 2 : -1;"
+               "return remaining >= 1 ? 2 : -1;" broken "${original}")
 reject("${broken}" "proof-required LoopTurn")
 string(REPLACE "viewBase % 1024 + width > 1024" "viewBase % 1024 + width >= 1024" broken "${original}")
 reject("${broken}" "postcondition|proof-required")

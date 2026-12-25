@@ -39,16 +39,16 @@ proc loopPlan implements LoopPlan {
 }
 
 // 0 exits, 1 proves a single induction or return step, 2 repeats.
-// Test the guard at the limit. A seventeenth iteration is never
-// assumed impossible just because the proof has no budget left.
-intent LoopTurn(mode: 0..2, completed: 0..16, condition: 0..1) -> -1..2 {
+// Remaining counts guard checks, including the final one at the limit.
+// That last check can prove an exit but cannot authorize another body.
+intent LoopTurn(mode: 0..2, remaining: 1..17, condition: 0..1) -> -1..2 {
     uses [];
-    ensures result == (condition == 0 ? 0 : mode != 2 ? 1 : completed == 16 ? -1 : 2);
+    ensures result == (condition == 0 ? 0 : mode != 2 ? 1 : remaining == 1 ? -1 : 2);
 }
 proc loopTurn implements LoopTurn {
     [condition] if (condition == 0) { [] return 0; }
     [mode] if (mode < 2) { [] return 1; }
-    [completed] return completed < 16 ? 2 : -1;
+    [remaining] return remaining > 1 ? 2 : -1;
 }
 
 // For any successful call the index satisfies both the argument range

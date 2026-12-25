@@ -2357,6 +2357,7 @@ def check(source, graph, effects):
                             ("guardTruth", "ensures"), ("zeroPredicate", "ensures"),
                             ("guardExcludesZero", "ensures"), ("excludesZero", "ensures"),
                             ("relation", "ensures"), ("orderSign", "ensures"), ("comparisonCode", "requires"),
+                            ("decideRelation", "requires"), ("decideRelation", "ensures"), ("orderAnswer", "ensures"),
                             ("cancellation", "ensures"), ("exchangeable", "ensures"),
                             ("mergeSigns", "ensures"), ("recordDistinct", "updates"),
                             ("nextPairProbe", "inputs"), ("nextPairProbe", "ensures"),
@@ -2552,6 +2553,7 @@ def check(source, graph, effects):
                             ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
                             ("loopPredicate", "inputs"), ("loopPredicate", "output"), ("loopPredicate", "ensures"),
                             ("loopOperands", "inputs"), ("loopOperands", "ensures"),
+                            ("loopTurn", "inputs"), ("loopTurn", "ensures"),
                             ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
@@ -3163,15 +3165,20 @@ def check(source, graph, effects):
             ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
             ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
                              ["call", "loopPlan", "prior", "prior", "left"]),
-            ("emptyLoop", ["==", ["at", "slot", "e"], 2], ["==", ["at", "slot", "e"], 1]),
-            ("emptyLoop", ["<", "code", 0], [">", "code", 0]),
-            ("emptyLoop", ["call", "symbolic", "e", 0, 0], ["call", "symbolic", "left", 0, 0]),
-            ("emptyLoop", ["call", "loopOperands", ["at", "op", "left"], ["at", "op", "right"]],
-                          ["call", "loopOperands", ["at", "op", "left"], ["at", "op", "left"]]),
-            ("emptyLoop", ["==", "truth", 2], ["!=", "truth", 2]),
+            ("symbolic", ["==", ["at", "slot", "e"], 2], ["==", ["at", "slot", "e"], 1]),
+            ("symbolic", ["==", "demand", 2], ["==", "demand", 1]),
+            ("symbolic", ["==", "k", ["text", "call"]], ["==", "k", ["text", "=="]]),
+            ("symbolic", ["<", "probe", 0], [">", "probe", 0]),
+            ("symbolic", ["call", "symbolic", "e", 0, 0], ["call", "symbolic", "e", 0, 2]),
+            ("symbolic", ["at", "op", ["at", "child", ["+", ["*", "e", 8], 1]]],
+                         ["at", "op", ["at", "child", ["*", "e", 8]]]),
+            ("symbolic", ["&&", "demand", ["!", "probe"]], "demand"),
+            ("symbolic", ["==", "truth", 2], ["!=", "truth", 2]),
+            ("symbolic", ["call", "knownOrder", "x", "y", 0], ["call", "knownOrder", "y", "x", 0]),
+            ("proveLoop", ["call", "symbolic", ["at", "rhs", "i"], 0, 2], 1),
             ("proveLoop", ["slice", "regionCount", 2, 1], ["slice", "regionCount", 1, 1]),
             ("proveLoop", ["at", "loopKind", "i"], ["at", "loopKind", 0]),
-            ("proveLoop", ["<=", "completed", 16], ["<", "completed", 16]),
+            ("proveLoop", ["-", "remaining", 1], ["+", "remaining", 1]),
             ("proveLoop", ["==", "turn", 1], ["==", "turn", 2]),
             ("proveLoop", ["<", "turn", 0], ["<", "turn", -1]),
             ("proveLoop", ["call", "compareValues", "next", "before", 1, "at", 0, 0],
@@ -3336,7 +3343,7 @@ def check(source, graph, effects):
             ("add", value_comparison("a", "b"), value_comparison("b", "b")),
             ("offsetEvidence", value_comparison("u", "a"), value_comparison("w", "a")),
             ("compareValues", ["call", "sameTermOperand", "q", "u", -1], ["call", "sameTermOperand", "q", "u", 0]),
-            ("symbolic", ["call", "sameTermOperand", "prefixX", "y", -1], ["call", "sameTermOperand", "x", "y", -1]),
+            ("symbolic", ["call", "sameTermOperand", ["at", "formA", "a"], "y", -1], ["call", "sameTermOperand", "x", "y", -1]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_value_arguments(changed), name + ": incorrect symbolic value arguments")
@@ -3391,8 +3398,8 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_reconstruction_rules(changed), name + ": missing recovery rule")
         for name, needle, replacement in [
-            ("symbolic", ["call", "interval", ["at", "val", "e"], 0, 2],
-             ["call", "interval", ["at", "val", "e"], 0, 0]),
+            ("symbolic", ["call", "textRank", ["call", "len", ["at", "val", "e"]], ["at", "val", "e"]],
+                         ["at", "val", "e"]),
             ("proveLoans", ["call", "interval", "w", 0, 2], ["call", "interval", "n", 0, 2]),
             ("storedCell", ["call", "interval", 0, 0, 2], ["call", "interval", 1, 0, 2]),
             ("proveUnique", ["call", "interval", ["at", "outLo", "s"], ["at", "outHi", "s"], 1],
@@ -3818,6 +3825,8 @@ def check(source, graph, effects):
             ("checkPath", ["call", "symbolic", ["at", "post", "s"], 0, 0],
                           ["call", "symbolic", ["at", "post", "s"], 0, 1]),
             ("symbolic", ["at", "op", "e"], ["at", "op", 0]),
+            ("checkPath", ["call", "symbolic", ["at", "post", "s"], 0, 0],
+                          ["call", "symbolic", ["at", "post", "s"], 0, 2]),
             ("symbolic", ["call", "symbolic", ["at", "child", ["+", ["*", "e", 8], 1]], "frame", "demand"], 0),
             ("compareValues", ["call", "sameTermOperand", "a", "b", 2],
                               ["call", "sameTermOperand", "b", "a", 2]),

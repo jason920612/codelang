@@ -781,14 +781,24 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
-    [chargeSteps,steps] var charged = chargeSteps(steps,1);
-    [charged] if (!charged) { [error] error("proof-budget"); }
-    [loc,e] var at = loc[e];
+// Only proveLoop requests the entry probe (2). Its result is a bit,
+// never a symbolic row. A positive predicate admits only two leaf
+// operands, both evaluated with no assumption about the outcome.
+unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [op,e] var k = op[e];
+    [slot,e] var ordered = slot[e]==2;
+    [] var probe = 0;
+    [demand] if (demand==2) {
+        [loopPredicate,k,ordered] probe = loopPredicate(k,ordered);
+        [probe] if (probe<=0) { [probe,lo,symbolic,e] return probe<0 && !lo[symbolic(e,0,0)]; }
+        [loopOperands,op,child,e] if (!loopOperands(op[child[e*8]],op[child[e*8+1]])) { [] return 0; }
+    } else {
+        [chargeSteps,steps] var charged = chargeSteps(steps,1);
+        [charged] if (!charged) { [error] error("proof-budget"); }
+    }
+    [loc,e] var at = loc[e];
     [k] if (k=="num" || k=="text") {
-        [k] if (k=="text") { [interval,textRank,len,val,e] return interval(textRank(len(val[e]),val[e]),0,2); }
-        [interval,val,e] return interval(val[e],0,2);
+        [interval,k,textRank,len,val,e] return interval(k=="text" ? textRank(len(val[e]),val[e]) : val[e],0,2);
     }
     [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
@@ -821,8 +831,8 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
     [k] if (k=="at" || k=="span") { [readCell,e,frame] return readCell(e,frame,0,0); }
     // Only a terminal rejection of the entry guard can discard a sign.
     // Evaluate both sides of arithmetic and the test of ?: without a demand.
-    [symbolic,child,e,frame,demand,demandLeft,guardKind,byte,k,count] var x = symbolic(child[e*8],frame,
-        demand ? demandLeft(guardKind(byte(k,0),byte(k,1),count[e]),demand) : 0);
+    [symbolic,child,e,frame,demand,probe,demandLeft,guardKind,byte,k,count] var x = symbolic(child[e*8],frame,
+        demand && !probe ? demandLeft(guardKind(byte(k,0),byte(k,1),count[e]),demand) : 0);
     [k] if (k=="?:") { [symbolic,child,e,lo,x,frame,demand] return symbolic(child[e*8+(lo[x] ? 1 : 2)],frame,demand); }
     [k] if (k=="&&" || k=="||") {
         [k,lo,x] if ((k=="&&")!=lo[x]) { [x] return x; }
@@ -843,6 +853,10 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame,0);
+    [probe] if (probe) {
+        [decideRelation,probe,orderSign,lo,x,hi,y] var truth = decideRelation(probe,orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]));
+        [truth,orderAnswer,probe,knownOrder,x,y] return (truth==2 ? orderAnswer(probe,knownOrder(x,y,0)) : truth)==0;
+    }
     // Preserve the original operands for contents, error order and slices.
     [x] var leftWidth = x;
     [y] var rightWidth = y;
@@ -959,47 +973,31 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
     }
-    // Appending bytes cannot move a prefix backwards. Check the
-    // actual left operand of the join, never its length or its suffix.
-    [slot,e,formKind,formRow,x,y] if ((slot[e]==1 || slot[e]==2) &&
-        (formKind[formRow[x]]=="join" || formKind[formRow[y]]=="join")) {
-        [] var extension = 0;
-        [formRow,x] var sourceX = formRow[x];
-        [formRow,y] var sourceY = formRow[y];
-        [formKind,sourceX] if (formKind[sourceX]=="join") {
-            [formA,sourceX] var prefixX = formA[sourceX];
-            [sameTermOperand,prefixX,y] if (sameTermOperand(prefixX,y,-1)) {
-                [formB,sourceX] extension = formB[sourceX];
-            }
-        }
-        [extension,formKind,sourceY] if (!extension && formKind[sourceY]=="join") {
-            [formA,sourceY] var prefixY = formA[sourceY];
-            [sameTermOperand,prefixY,x] if (sameTermOperand(prefixY,x,-1)) {
-                [formB,sourceY] extension = -formB[sourceY];
-            }
-        }
+    [slot,e,ordered] if (slot[e]==1 || ordered) {
+        [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
+        [formRow,x] var a = formRow[x];
+        [formRow,y] var b = formRow[y];
+        [formB,a] var endsA = formB[a];
+        [formB,b] var endsB = formB[b];
+        // Appending bytes cannot move a prefix backwards.
+        [formKind,a,b,sameTermOperand,formA,y,x,endsA,endsB] var extension =
+            formKind[a]=="join" && sameTermOperand(formA[a],y,-1) ? endsA :
+            formKind[b]=="join" && sameTermOperand(formA[b],x,-1) ? -endsB : 0;
         [extension] if (extension) {
             [abs,extension] var suffix = abs(extension);
             [checked,arithmeticTerm,suffix,at] var suffixSize = checked(arithmeticTerm(0,"#",suffix,suffix),at);
             [prefixOrder,extension,lo,suffixSize,hi] var prefixSide = prefixOrder(extension<0,lo[suffixSize],hi[suffixSize]);
-            [orderAnswer,comparisonCode,byte,k,prefixSide] var verdict = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),prefixSide);
+            [orderAnswer,predicate,prefixSide] var verdict = orderAnswer(predicate,prefixSide);
             [verdict] if (verdict!=2) { [interval,verdict] return interval(verdict,0,2); }
         }
-    }
-    // A common source and start make the shorter slice a prefix.
-    // Against the owner itself, this argument needs a zero start.
-    [slot,e,formKind,formRow,x,y] if ((slot[e]==1 || slot[e]==2) &&
-        (formKind[formRow[x]]=="span" || formKind[formRow[y]]=="span")) {
-        [formRow,x] var a = formRow[x];
-        [formRow,y] var b = formRow[y];
+        // Slices sharing an owner and start are ordered by their ends.
         [formKind,a] var sliceA = formKind[a]=="span";
         [formKind,b] var sliceB = formKind[b]=="span";
-        [formB,a] var endsA = formB[a];
-        [formB,b] var endsB = formB[b];
-        [] var side = 3;
+        // Without a shared prefix, orderAnswer leaves the result unknown.
+        [] var sliceSide = 3;
         [sliceA,sliceB,sameTermOperand,formA,a,b,endsA,endsB] if (sliceA && sliceB &&
             sameTermOperand(formA[a],formA[b],0) && sameTermOperand(formA[endsA],formA[endsB],0)) {
-            [knownOrder,formB,endsA,endsB] side = knownOrder(formB[endsA],formB[endsB],0);
+            [knownOrder,formB,endsA,endsB] sliceSide = knownOrder(formB[endsA],formB[endsB],0);
         } else {
             [sliceA,hi,formA,endsA,sameTermOperand,a,y] var leftPrefix =
                 sliceA && !hi[formA[endsA]] && sameTermOperand(formA[a],y,0);
@@ -1008,54 +1006,53 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
                 [leftPrefix,y,x] var whole = leftPrefix ? y : x;
                 [leftPrefix,formB,endsA,endsB] var stop = leftPrefix ? formB[endsA] : formB[endsB];
                 [checked,arithmeticTerm,whole,at] var limit = checked(arithmeticTerm(0,"#",whole,whole),at);
-                [mergeRange,leftPrefix,knownOrder,stop,limit] side =
+                [mergeRange,leftPrefix,knownOrder,stop,limit] sliceSide =
                     mergeRange(leftPrefix ? -2 : 2,knownOrder(stop,limit,0),!leftPrefix);
             }
         }
-        [orderAnswer,comparisonCode,byte,k,side] var answer = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),side);
-        [answer] if (answer!=2) { [interval,answer] return interval(answer,0,2); }
-    }
-    // Byte length encodings have no lexicographic meaning. Give each
-    // string a separate position in the finite order of this proof path.
-    // Zero belongs only to the empty string. Equal strings share a row.
-    // A length or byte term alone cannot provide ordering evidence.
-    [slot,e,orderCount,termCount] var prior = slot[e]==1 && orderCount[0] ? termCount[0] : 0;
-    [prior,termOp] while (prior && termOp[prior-1]!="lex") { [prior] prior = prior-1; }
-    [slot,e,prior] if (slot[e]==2 || prior) {
-        [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
-        [slot,e] if (slot[e]==2) {
-            [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
-                [interval,relation,predicate] return interval(relation(predicate,0),0,2);
+        [orderAnswer,predicate,sliceSide] var sliceAnswer = orderAnswer(predicate,sliceSide);
+        [sliceAnswer] if (sliceAnswer!=2) { [interval,sliceAnswer] return interval(sliceAnswer,0,2); }
+        // Byte length encodings have no lexicographic meaning. Give each
+        // string a separate position in the finite order of this proof path.
+        // Zero belongs only to the empty string. Equal strings share a row.
+        // A length or byte term alone cannot provide ordering evidence.
+        [ordered,orderCount,termCount] var prior = !ordered && orderCount[0] ? termCount[0] : 0;
+        [prior,termOp] while (prior && termOp[prior-1]!="lex") { [prior] prior = prior-1; }
+        [ordered,prior] if (ordered || prior) {
+            [ordered] if (ordered) {
+                [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
+                    [interval,relation,predicate] return interval(relation(predicate,0),0,2);
+                }
+                [literalId,lo,x,hi,strings] var leftId = literalId(lo[x],hi[x],strings[1]);
+                [literalId,lo,y,hi,strings] var rightId = literalId(lo[y],hi[y],strings[1]);
+                [leftId,rightId,len,textBytes,lo,x,y] if (leftId && rightId &&
+                    len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
+                    [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
+                }
             }
-            [literalId,lo,x,hi,strings] var leftId = literalId(lo[x],hi[x],strings[1]);
-            [literalId,lo,y,hi,strings] var rightId = literalId(lo[y],hi[y],strings[1]);
-            [leftId,rightId,len,textBytes,lo,x,y] if (leftId && rightId &&
-                len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
-                [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
+            [checked,arithmeticTerm,interval,lo,x,hi,at] var lx =
+                checked(arithmeticTerm(interval(lo[x]>0,hi[x]>0 ? 2147483647 : 0,0),"lex",x,x),at);
+            [checked,arithmeticTerm,interval,lo,y,hi,at] var ly =
+                checked(arithmeticTerm(interval(lo[y]>0,hi[y]>0 ? 2147483647 : 0,0),"lex",y,y),at);
+            [ordered] if (ordered) {
+                [lx] x = lx;
+                [ly] y = ly;
+            } else {
+                [knownOrder,lx,ly] var side = knownOrder(lx,ly,0);
+                [side] if (side>=-1 && side<=1) {
+                    [interval,relation,predicate,side] return interval(relation(predicate,side),0,2);
+                }
+                // A rank equality must also connect both cached positions.
+                // A disequality can strengthen an existing weak order.
+                // Neither consequence creates a new path choice.
+                [compareReads,x,y,k,at,e,demand] var answer = compareReads(x,y,k,at,e,demand);
+                [textConsequence,side,answer,k] var derived = textConsequence(side,answer==(k=="=="));
+                [derived,orderCount] if (derived!=3 && orderCount[1]<32) {
+                    [addOrder,orderCount,orderLeft,orderRight,orderDir,lx,ly,derived]
+                        addOrder(orderCount,orderLeft,orderRight,orderDir,lx,ly,derived,1);
+                }
+                [interval,answer] return interval(answer,0,2);
             }
-        }
-        [checked,arithmeticTerm,interval,lo,x,hi,at] var lx =
-            checked(arithmeticTerm(interval(lo[x]>0,hi[x]>0 ? 2147483647 : 0,0),"lex",x,x),at);
-        [checked,arithmeticTerm,interval,lo,y,hi,at] var ly =
-            checked(arithmeticTerm(interval(lo[y]>0,hi[y]>0 ? 2147483647 : 0,0),"lex",y,y),at);
-        [slot,e] if (slot[e]==2) {
-            [lx] x = lx;
-            [ly] y = ly;
-        } else {
-            [knownOrder,lx,ly] var side = knownOrder(lx,ly,0);
-            [side] if (side>=-1 && side<=1) {
-                [interval,relation,predicate,side] return interval(relation(predicate,side),0,2);
-            }
-            // A rank equality must also connect both cached positions.
-            // A disequality can strengthen an existing weak order.
-            // Neither consequence creates a new path choice.
-            [compareReads,x,y,k,at,e,demand] var answer = compareReads(x,y,k,at,e,demand);
-            [textConsequence,side,answer,k] var derived = textConsequence(side,answer==(k=="=="));
-            [derived,orderCount] if (derived!=3 && orderCount[1]<32) {
-                [addOrder,orderCount,orderLeft,orderRight,orderDir,lx,ly,derived]
-                    addOrder(orderCount,orderLeft,orderRight,orderDir,lx,ly,derived,1);
-            }
-            [interval,answer] return interval(answer,0,2);
         }
     }
     [interval,compareReads,x,y,k,at,e,demand] return interval(compareReads(x,y,k,at,e,demand),0,2);

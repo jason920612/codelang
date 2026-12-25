@@ -726,7 +726,7 @@ VALUE_PAIRS = {
     "add": [("a", "b")],
     "offsetEvidence": [("w", "b"), ("w", "a"), ("u", "b"), ("u", "a"), ("n", "wanted")],
     "multiply": [("d", "b"), ("d", "a"), ("a", "b")],
-    "symbolic": [("x", "y"), ("prefixX", "y"), ("prefixY", "x")],
+    "symbolic": [("x", "y"), (at("formA", "a"), "y"), (at("formA", "b"), "x")],
 }
 
 
@@ -1256,7 +1256,7 @@ def check_windows(procedures):
               ["return", constant_row(call("byte", "handle", pos))]),
         symbolic_byte)
     shift = call("add", call("viewOffset", "binding"), "x", 0, line)
-    require(bodies["symbolic"][8:10] == [
+    require(bodies["symbolic"][9:11] == [
         guard(["||", ["==", "k", ["text", "at"]], ["==", "k", ["text", "span"]]], ["return", call("readCell", "e", "frame", 0, 0)]),
         ["var", "x", symbolic_left()]] and
         bodies["readCell"][:7] == [byte_read, ["var", "x", call("proveWindow", "e", "frame")],
@@ -1559,7 +1559,7 @@ def check_snapshot_lookup(procedures):
     value = call("checked", call("refine", call("copyVal", binding, 0), "at"), "at")
     unique = operations(reads["proveUnique"]["body"])[6][2]
     require(operations(reads["readCell"]["body"])[-1] == ["return", call("resolveRead", "v", at("loc", "e"), 1)]
-            and operations(reads["symbolic"]["body"])[5] == ["if", ["==", "k", ["text", "id"]],
+            and operations(reads["symbolic"]["body"])[6] == ["if", ["==", "k", ["text", "id"]],
                     [["return", call("resolveRead", value, "at", 1)]], []]
             and unique[1] == ["set", "actual", call("resolveRead", "actual", "at", 0)],
             "incorrect read replay mode")
@@ -4499,7 +4499,7 @@ def check_argument_layout(procedures, functions):
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
-                     "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate", "loopOperands")
+                     "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate", "loopOperands", "loopTurn")
 
 
 def check_write_rules(functions):
@@ -4516,6 +4516,8 @@ def check_write_rules(functions):
 
     rule("loopOperands", [["left", ["string"]], ["right", ["string"]]], [0, 1],
          ["?:", ["&&", simple("left"), simple("right")], 1, 0])
+    rule("loopTurn", [["mode", [0, 2]], ["remaining", [1, 17]], ["condition", [0, 1]]], [-1, 2],
+         ["?:", ["==", "condition", 0], 0, ["?:", ["!=", "mode", 2], 1, ["?:", ["==", "remaining", 1], -1, 2]]])
     candidate = ["+", "used", 1]
     rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
          [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
@@ -4652,7 +4654,7 @@ def check_write_rules(functions):
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
                       "proveUpdate", "storedCell", "havocBlock", "sameTermOperand",
-                      "bindFlow", "bindWriteCall", "bindBranches", "emptyLoop", "proveLoop")
+                      "bindFlow", "bindWriteCall", "bindBranches", "symbolic", "proveLoop")
 
 
 def check_write_history(procedures):
@@ -4665,7 +4667,7 @@ def check_write_history(procedures):
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
-        ("loopPredicate", {"emptyLoop"}), ("loopOperands", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
+        ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -4797,6 +4799,14 @@ def check_write_history(procedures):
     check_loop_writes(bodies)
 
 
+def loop_probe_answer():
+    first = call("orderSign", at("lo", "x"), at("hi", "y"))
+    last = call("orderSign", at("hi", "x"), at("lo", "y"))
+    known = call("orderAnswer", "probe", call("knownOrder", "x", "y", 0))
+    return ["if", "probe", [["var", "truth", call("decideRelation", "probe", first, last)],
+            ["return", ["==", ["?:", ["==", "truth", 2], known, "truth"], 0]]], []]
+
+
 def check_loop_writes(bodies):
     """Trace direct and forwarded writes from binding through every loop turn."""
     from prove_runtime import require
@@ -4853,30 +4863,37 @@ def check_loop_writes(bodies):
     def fail(test, code, detail):
         return when(test, ["do", call("issue", "at", ["text", code], ["text", detail])])
 
-    # Rank intervals have no ordering semantics for strings. A negative
-    # dispatch code must evaluate the entire original guard, with no demand.
+    # Ordered strings must evaluate the original guard. The positive
+    # predicate cases are comparisons, so the leaf, call, conditional,
+    # unary and short-circuit branches cannot consume this request.
+    ops = bodies["symbolic"]
+    base = ["*", "e", 8]
+    lhs, rhs = at("child", base), at("child", ["+", base, 1])
+    leaves = call("loopOperands", at("op", lhs), at("op", rhs))
     condition = at("lo", call("symbolic", "e", 0, 0))
-    decide = call("decideRelation", "code", call("orderSign", at("lo", "a"), at("hi", "b")),
-                  call("orderSign", at("hi", "a"), at("lo", "b")))
-    known = call("orderAnswer", "code", call("knownOrder", "a", "b", 0))
-    require(bodies["emptyLoop"] == [
-        ["var", "code", call("loopPredicate", at("op", "e"), ["==", at("slot", "e"), 2])],
-        leave(["<=", "code", 0], ["&&", ["<", "code", 0], ["!", condition]]),
-        ["var", "left", at("child", ["*", "e", 8])], ["var", "right", at("child", ["+", ["*", "e", 8], 1])],
-        leave(["!", call("loopOperands", at("op", "left"), at("op", "right"))], 0),
-        ["var", "a", call("symbolic", "left", 0, 0)], ["var", "b", call("symbolic", "right", 0, 0)],
-        ["var", "truth", decide], ["return", ["==", ["?:", ["==", "truth", 2], known, "truth"], 0]]],
-        "emptyLoop: incorrect initial guard comparison")
+    probe = [["set", "probe", call("loopPredicate", "k", "ordered")],
+             leave(["<=", "probe", 0], ["&&", ["<", "probe", 0], ["!", condition]]),
+             leave(["!", leaves], 0)]
+    charge = [["var", "charged", call("chargeSteps", "steps", 1)],
+              when(["!", "charged"], ["do", call("error", ["text", "proof-budget"])])]
+    literal = ["||", ["==", "k", ["text", "num"]], ["==", "k", ["text", "text"]]]
+    require(ops[:6] == [["var", "k", at("op", "e")], ["var", "ordered", ["==", at("slot", "e"), 2]],
+                        ["var", "probe", 0], ["if", ["==", "demand", 2], probe, charge],
+                        ["var", "at", at("loc", "e")], leave(literal, constant_row(symbolic_literal()))] and
+            ops[7] == leave(["==", "k", ["text", "call"]], call("symbolicCall", "e", "frame")) and
+            ops[10] == ["var", "x", symbolic_left()] and
+            ops[16:18] == [["var", "y", call("symbolic", rhs, "frame", 0)], loop_probe_answer()],
+            "symbolic: incorrect initial guard comparison")
 
     invalid = ["!", at("lo", evaluate("invExpr"))]
     budget = call("error", ["text", "proof-budget"])
-    induction = when(["!", "mode"], leave(call("emptyLoop", at("rhs", "i")), 0),
+    induction = when(["!", "mode"], leave(call("symbolic", at("rhs", "i"), 0, 2), 0),
                      ["var", "stamp", call("storeRow", cell("regionCount", 2), 8191)],
                      when(["!", "stamp"], ["do", budget]),
                      ["set", at("epoch"), ["+", at("epoch"), 1]],
                      ["do", call("havocBlock", body, at("scopeAt", "i"), "stamp")],
                      ["set", at("corner"), 0], leave(invalid, -1))
-    step = [["var", "turn", call("loopTurn", "mode", "completed", at("lo", evaluate("rhs")))],
+    step = [["var", "turn", call("loopTurn", "mode", "remaining", at("lo", evaluate("rhs")))],
             leave(["!", "turn"], 0),
             fail(["<", "turn", 0], "update-loop", "more than 16 iterations"),
             ["var", "before", evaluate("rankExpr")],
@@ -4885,10 +4902,10 @@ def check_loop_writes(bodies):
             fail(invalid, "loop-invariant", "step"),
             ["var", "next", evaluate("rankExpr")],
             fail(["!", call("compareValues", "next", "before", 1, "at", 0, 0)], "loop-decreases", "step"),
-            leave(["==", "turn", 1], -1), ["set", "completed", ["+", "completed", 1]]]
+            leave(["==", "turn", 1], -1), ["set", "remaining", ["-", "remaining", 1]]]
     require(bodies["proveLoop"] == [["var", "at", at("stLine", "i")],
             fail(invalid, "loop-invariant", "entry"), ["var", "mode", at("loopKind", "i")], induction,
-            ["var", "completed", 0], ["while", ["<=", "completed", 16], step], ["return", budget]],
+            ["var", "remaining", 17], ["while", "remaining", step], ["return", budget]],
             "proveLoop: incorrect loop proof or write budget")
 
 
@@ -5266,7 +5283,8 @@ def check_identity(bodies):
 FACTOR_FUNCTIONS = ("demandLeft", "demandEnd",
                     "guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
                     "guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
-                    "comparisonCode", "relation", "orderSign", "cancellation", "exchangeable")
+                    "comparisonCode", "relation", "orderSign", "decideRelation", "orderAnswer",
+                    "cancellation", "exchangeable")
 
 
 def check_factor_rules(functions):
@@ -5353,10 +5371,27 @@ def check_factor_rules(functions):
          choose(["==", "paired", 1], choose(equal, 1, -1),
                 choose(["==", "matched", 0], 0, choose(["==", "rulesOut", 1], -1, 1))), uses=["Relation"])
     ops = ("<", "==", "<=", ">", "!=", ">=")
-    rel = choose([ops[-1], "cmp", 0])
-    for i in range(5, 0, -1):
-        rel = choose(is_code(i), choose([ops[i-1], "cmp", 0]), rel)
-    rule("relation", [pred, ["cmp", truth]], bit, rel)
+
+    def relation(side):
+        result = choose([ops[-1], side, 0])
+        for i in range(5, 0, -1):
+            result = choose(is_code(i), choose([ops[i-1], side, 0]), result)
+        return result
+
+    rule("relation", [pred, ["cmp", truth]], bit, relation("cmp"))
+    # Only <= and > are constant over {-1, 0}, and only >= and <
+    # over {0, 1}. Code 2 means that both outcomes remain possible.
+    nonpositive = choose(is_code(3), 1, choose(is_code(4), 0, 2))
+    nonnegative = choose(is_code(6), 1, choose(is_code(1), 0, 2))
+    rule("decideRelation", [pred, ["first", truth], ["last", truth]], [0, 2],
+         choose(["==", "first", "last"], relation("first"), choose(["==", "first", 0], nonnegative,
+                choose(["==", "last", 0], nonpositive, 2))), ["<=", "first", "last"], uses=["Relation"])
+    negative = either(*(is_code(n) for n in range(1, 7) if n & 1))
+    strict = choose(["<", "known", 0], choose(negative), choose([">=", "predicate", 4]))
+    rule("orderAnswer", [pred, ["known", [-2, 3]]], [0, 2],
+         choose(["==", "known", 3], 2, choose(["==", "known", -2], nonpositive,
+                choose(["==", "known", 2], nonnegative, choose(["==", "known", 0], choose(equal), strict)))),
+         uses=["Relation"])
     bare, suffix = ["==", "tail", 0], ["==", "tail", ord("=")]
     rule("comparisonCode", [["head", byte], ["tail", byte]], code,
          choose(head("<"), choose(bare, 1, 3), choose(head(">"), choose(bare, 4, 6), choose(head("="), 2, 5))),
@@ -5536,14 +5571,14 @@ def check_exclusions(bodies):
 
 def symbolic_left():
     family = call("guardKind", call("byte", "k", 0), call("byte", "k", 1), at("count", "e"))
-    target = ["?:", "demand", call("demandLeft", family, "demand"), 0]
+    target = ["?:", ["&&", "demand", ["!", "probe"]], call("demandLeft", family, "demand"), 0]
     return call("symbolic", at("child", ["*", "e", 8]), "frame", target)
 
 
 # Each value is the number of ordinary (unrestricted) evaluations.
 # A new caller needs review before it can assume any comparison result.
-DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 2, "proveUnique": 1, "checkPath": 2,
-                  "emptyLoop": 3, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
+DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 3, "proveUnique": 1, "checkPath": 2,
+                  "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
                   "proveLoans": 3, "applyUpdate": 2, "proveUpdate": 3}
 
 
@@ -5555,6 +5590,7 @@ def check_demands(procedures):
     branch = call("symbolic", at("child", ["+", base, ["?:", at("lo", "x"), 1, 2]]), "frame", "demand")
     permitted = {
         "checkPath": [call("symbolic", at("pre", "s"), 0, 1)],
+        "proveLoop": [call("symbolic", at("rhs", "i"), 0, 2)],
         "symbolic": [symbolic_left(), branch, right, *([call("compareReads", "x", "y", "k", "at", "e", "demand")] * 2)],
         "compareReads": [call("compareValues", "a", "b", "predicate", "at", "e", "demand")],
     }
@@ -5586,7 +5622,7 @@ def check_demands(procedures):
     require(not pending, "missing guard demand caller")
     ops = operations(next(p["body"] for p in procedures if p["proc"] == "symbolic"))
     tag = lambda op: ["==", "k", ["text", op]]
-    require(ops[3] == ["var", "k", at("op", "e")] and ops[9:13] == [
+    require(ops[0] == ["var", "k", at("op", "e")] and ops[10:14] == [
         ["var", "x", symbolic_left()],
         ["if", tag("?:"), [["return", branch]], []],
         ["if", ["||", tag("&&"), tag("||")], [
@@ -6006,7 +6042,7 @@ def check_contract_import(procedures):
     check = [["var", "targetRow", target], stop(contains("targetRow"), one), covers(contains("candidate"), one)]
     offset = ["*", "e", 8]
     query = call("collectChoices", at("child", offset), at("child", ["+", offset, 1]), "frame", -1)
-    require(operations(bodies["symbolic"])[7] == ["if", disjunction, [["var", "amount", query],
+    require(operations(bodies["symbolic"])[8] == ["if", disjunction, [["var", "amount", query],
             ["if", ["&&", "amount", [">=", target, 33]], check, []]], []], "incomplete membership proof")
     unique = operations(bodies["proveUnique"])
     opposed = call("opposingBound", "prior", call("knownOrder", "other", "candidate", 0))
@@ -7568,34 +7604,32 @@ def lex_interval(row):
                 ["?:", [">", at("hi", row), 0], 2147483647, 0], 0)
 
 
-def prefix_comparison():
-    """Only an exact left operand can be peeled from either side of a comparison."""
+def text_comparison():
+    """Share one operator and two operands across prefix, slice and byte ordering."""
     def guard(test, *body):
         return ["if", test, list(body), []]
 
-    def joined(index):
-        return ["==", at("formKind", index), ["text", "join"]]
+    def match(row, peer):
+        joined = ["==", at("formKind", row), ["text", "join"]]
+        return ["&&", joined, call("sameTermOperand", at("formA", row), peer, -1)]
 
-    def match(row, name, peer, reverse):
-        test = joined(row)
-        tail = at("formB", row)
-        if reverse:
-            test = ["&&", ["!", "extension"], test]
-            tail = ["-", tail]
-        same = call("sameTermOperand", name, peer, -1)
-        return guard(test, ["var", name, at("formA", row)], guard(same, ["set", "extension", tail]))
-
-    text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
-    x, y = at("formRow", "x"), at("formRow", "y")
+    text = ["||", ["==", at("slot", "e"), 1], "ordered"]
     order = call("prefixOrder", ["<", "extension", 0], at("lo", "suffixSize"), at("hi", "suffixSize"))
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
-    return guard(["&&", text, ["||", joined(x), joined(y)]],
-        ["var", "extension", 0], ["var", "sourceX", x], ["var", "sourceY", y],
-        match("sourceX", "prefixX", "y", False), match("sourceY", "prefixY", "x", True),
+    return guard(text,
+        ["var", "predicate", predicate],
+        ["var", "a", at("formRow", "x")], ["var", "b", at("formRow", "y")],
+        ["var", "endsA", at("formB", "a")], ["var", "endsB", at("formB", "b")],
+        ["var", "extension", ["?:", match("a", "y"), "endsA", ["?:", match("b", "x"), ["-", "endsB"], 0]]],
         guard("extension", ["var", "suffix", call("abs", "extension")],
             ["var", "suffixSize", length_term("suffix")], ["var", "prefixSide", order],
-            ["var", "verdict", call("orderAnswer", predicate, "prefixSide")],
-            guard(["!=", "verdict", 2], ["return", constant_row("verdict")])))
+            ["var", "verdict", call("orderAnswer", "predicate", "prefixSide")],
+            guard(["!=", "verdict", 2], ["return", constant_row("verdict")])),
+        *span_comparison(),
+        ["var", "prior", ["?:", ["&&", ["!", "ordered"], at("orderCount")], at("termCount"), 0]],
+        ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
+         [["set", "prior", ["-", "prior", 1]]]],
+        lex_comparison())
 
 
 def span_comparison():
@@ -7611,23 +7645,19 @@ def span_comparison():
         return ["&&", ["&&", "slice" + which, ["!", at("hi", start)]],
                 call("sameTermOperand", at("formA", which.lower()), peer, 0)]
 
-    text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
-    x, y = at("formRow", "x"), at("formRow", "y")
     same = ["&&", ["&&", ["&&", "sliceA", "sliceB"], equal_source("a", "b")], equal_source("endsA", "endsB")]
     left, right = at("formB", "endsA"), at("formB", "endsB")
     relation = call("mergeRange", ["?:", "leftPrefix", -2, 2], call("knownOrder", "stop", "limit", 0), ["!", "leftPrefix"])
-    predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
-    return ["if", ["&&", text, ["||", span(x), span(y)]], [
-        ["var", "a", x], ["var", "b", y], ["var", "sliceA", span("a")], ["var", "sliceB", span("b")],
-        ["var", "endsA", at("formB", "a")], ["var", "endsB", at("formB", "b")], ["var", "side", 3],
-        ["if", same, [["set", "side", call("knownOrder", left, right, 0)]], [
+    return [
+        ["var", "sliceA", span("a")], ["var", "sliceB", span("b")], ["var", "sliceSide", 3],
+        ["if", same, [["set", "sliceSide", call("knownOrder", left, right, 0)]], [
             ["var", "leftPrefix", prefix("A", "y")],
             ["if", ["||", "leftPrefix", prefix("B", "x")], [
                 ["var", "whole", ["?:", "leftPrefix", "y", "x"]],
                 ["var", "stop", ["?:", "leftPrefix", left, right]],
-                ["var", "limit", length_term("whole")], ["set", "side", relation]], []]]],
-        ["var", "answer", call("orderAnswer", predicate, "side")],
-        ["if", ["!=", "answer", 2], [["return", constant_row("answer")]], []]], []]
+                ["var", "limit", length_term("whole")], ["set", "sliceSide", relation]], []]]],
+        ["var", "sliceAnswer", call("orderAnswer", "predicate", "sliceSide")],
+        ["if", ["!=", "sliceAnswer", 2], [["return", constant_row("sliceAnswer")]], []]]
 
 
 def lex_position(row):
@@ -7646,9 +7676,8 @@ def lex_comparison():
         return ["return", constant_row(call("relation", "predicate", side))]
 
     valid = literal_pair("leftId", "rightId")
-    ordered = ["==", at("slot", "e"), 2]
+    ordered = "ordered"
     return condition(["||", ordered, "prior"],
-        ["var", "predicate", call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))],
         condition(ordered, condition(["==", call("knownOrder", "x", "y", 1), 0], answer(0)),
                   ["var", "leftId", literal_id("x")], ["var", "rightId", literal_id("y")],
                   condition(valid, answer(lex_sign("leftId", "rightId")))),
@@ -7674,6 +7703,11 @@ def lex_exclusion():
         ["var", "leftText", at("formA", left)], ["var", "rightText", at("formA", right)],
         ["var", "ranks", call("knownOrder", "leftText", "rightText", 0)],
         ["if", distinct, [["set", "evidence", call("strictSide", "k")]], []]], []]
+
+
+def symbolic_literal():
+    value = at("val", "e")
+    return ["?:", ["==", "k", ["text", "text"]], call("textRank", call("len", value), value), value]
 
 
 def interval_sources():
@@ -7705,12 +7739,11 @@ def interval_sources():
                                  call("interval", 0, 16785408, 0), call("interval", 1, 255, 0),
                                  point(call("byte", "handle", at("lo", "pos"))),
                                  call("interval", 1, 255, 0)]),
-        "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
-                                 point(at("val", "e")), point(1), point(1), point(["!", x]), zero, point(4096),
+        "symbolic": ("e frame demand", [point(symbolic_literal()), point(1), point(1), point(["!", x]), zero, point(4096),
                                  point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", call("textEndpoint", at("lo", "total"), 0),
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
-                                 point("verdict"), point("answer"),
+                                 point("verdict"), point("sliceAnswer"),
                                  point(call("relation", "predicate", 0)),
                                  point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
@@ -8249,18 +8282,14 @@ def check_term_evidence(procedures):
                 ["var", "zero", zero],
                 ["return", checked(call("arithmeticTerm", call("add", "zero", "x", -1, "at"), "k", "zero", "x"))]]
     base = ["*", "e", 8]
-    require(bodies["symbolic"][9] == ["var", "x", symbolic_left()] and
-            bodies["symbolic"][13:] == [
+    require(bodies["symbolic"][10] == ["var", "x", symbolic_left()] and
+            bodies["symbolic"][14:] == [
         ["if", ["==", "k", ["text", "#"]], [["return", length_term("x", "k")]], []],
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
-        *join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
+        loop_probe_answer(), *join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
-        prefix_comparison(), span_comparison(),
-        ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],
-        ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
-         [["set", "prior", ["-", "prior", 1]]]],
-        lex_comparison(),
+        text_comparison(),
         ["return", constant_row(call("compareReads", "x", "y", "k", "at", "e", "demand"))]],
         "symbolic: inconsistent arithmetic evidence")
 
