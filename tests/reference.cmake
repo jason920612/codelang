@@ -37,6 +37,35 @@ function(reference_case guard post expr status pattern)
     message(FATAL_ERROR "Reference case ${guard}, ${post}, ${expr} got ${rc}: ${out}${err}")
   endif()
 endfunction()
+# A left fold grows the tree without approaching the parser's recursion limit.
+string(REPEAT " + 0" 63 tail)
+reference_case("x >= 0" "result == x" "x${tail}" 0 "^REFERENCE-RELATION ")
+reference_case("x >= 0" "result == x" "x${tail} + 0" 1 "expression too deep")
+# The eighth argument reaches name resolution, the ninth stops in append.
+reference_case("x >= 0" "result == x" "g(x,x,x,x,x,x,x,x)" 1 "unknown-function")
+reference_case("x >= 0" "result == x" "g(x,x,x,x,x,x,x,x,x)" 1 "too many arguments")
+
+# 64 functions times (3 postcondition nodes + 125 body nodes) fill pool.
+# One unary operator on the final tree still fits the height limit.
+string(REPEAT " + 0" 62 tail)
+foreach(extra "" "-")
+  file(WRITE "${sample}" "")
+  foreach(i RANGE 1 64)
+    set(expr "x${tail}")
+    if(i EQUAL 64)
+      set(expr "${extra}(${expr})")
+    endif()
+    file(APPEND "${sample}" "intent I${i}(x: 0..0) -> 0..0 { uses []; ensures result == x; }
+      fn f${i} implements I${i} { return [x] = ${expr}; }\n")
+  endforeach()
+  execute_process(COMMAND "${REFERENCE}" check "${sample}" RESULT_VARIABLE rc
+    OUTPUT_QUIET ERROR_VARIABLE err TIMEOUT 10)
+  if((extra STREQUAL "" AND NOT rc STREQUAL "0") OR
+      (extra STREQUAL "-" AND NOT (rc STREQUAL "1" AND err MATCHES "too many expressions")))
+    message(FATAL_ERROR "Reference expression pool boundary (${extra}) got ${rc}: ${err}")
+  endif()
+endforeach()
+
 # A definition may put the result on either side. Reordering children,
 # changing a literal or naming another slot must not bypass the postcondition.
 reference_case("x >= 0" "10 - x == result" "10 - x" 0 "^REFERENCE-RELATION ")

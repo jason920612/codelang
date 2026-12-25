@@ -14,6 +14,7 @@ from prove_capture_cache import rules, shape
 from prove_runtime import ID as X, LEN as Y, MIN, MAX, ONE, call_args, entails, require, split, decimal
 
 ARGS, FACTS, LIMIT = 8, 32, 1 << 54
+HEIGHT, POOL = 64, 8192
 ZERO = ONE.times(0)
 FAIL = "fail terminates with the requested diagnostic"
 ROOT_NAME = "root points to a valid Fn with a readable NUL-terminated id.name"
@@ -31,6 +32,10 @@ TREES = [
     "readable initialized expression trees of height <= 64, 0..8 children, NUM and VAR leaves, EQ binary",
     "resolved variable slots in one scope and stack space for the bounded descent",
 ]
+PARSER = {
+    "make": ["sequential allocations, no writes through aliases into unallocated pool slots", FAIL],
+    "append": ["distinct initialized nodes, writable parent with 0..8 children, both depths in 1..64", FAIL],
+}
 ASSUMPTIONS = {
     "min64": [], "max64": [], "sign64": [], "constant": [], "interval": [],
     "narrow": ["a points to one writable initialized Value"],
@@ -62,23 +67,29 @@ def block(items, code, label):
     require(list(map(shape, items)) == list(map(shape, wanted)), "reference " + label)
 
 
-def layout(ast):
-    # Elaboration of unlisted members in (Value){...} depends on this
-    # precise, nonoverlapping set of fields and their declared types.
+def declarations(ast, expected):
+    for decl in expected:
+        found = [item for item in ast.ext if getattr(item, "name", None) == decl.name]
+        require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
+
+
+def expression_layout(ast, *, facts=False):
+    limits = {"MAX_ARGS": ARGS, "MAX_VARS": 32, "MAX_DEPTH": HEIGHT, "MAX_EXPR": POOL}
+    if facts:
+        limits["MAX_FACTS"] = FACTS
     values = {}
     for n in ast.ext:
         if isinstance(n, c.Decl) and isinstance(n.type, c.Enum) and n.type.values:
             for v in n.type.values.enumerators:
-                if v.name in ("MAX_ARGS", "MAX_FACTS", "MAX_VARS", "MAX_DEPTH"):
+                if v.name in limits:
                     require(v.name not in values, "duplicate reference limit")
                     values[v.name] = decimal(v.value)
-    require(values == {"MAX_ARGS": ARGS, "MAX_FACTS": FACTS, "MAX_VARS": 32, "MAX_DEPTH": 64},
-            "reference table sizes")
+    require(values == limits, "reference table sizes")
     # The expression rules access only these fields. Check their signed
     # types, pointer targets and array sizes, independent of field order.
     fields = rules("""
         typedef int int32_t; typedef int Expr; typedef int Intent; typedef int Node;
-        struct Expr { int op, slot, count; int32_t value; struct Expr *child[MAX_ARGS]; };
+        struct Expr { int op, line, depth, slot, count; int32_t value; struct Expr *child[MAX_ARGS]; };
         struct Node { Expr *expr; };
         struct Intent { int argc; struct Expr *post; };
         struct Fn { Intent *spec; int count; Node nodes[MAX_VARS]; };
@@ -97,6 +108,13 @@ def layout(ast):
     require(sum(shape(n) == shape(codes) for n in ast.ext if isinstance(n, c.Decl)
                 and isinstance(n.type, c.Enum)) == 1, "reference expression codes")
 
+    declarations(ast, rules("_Noreturn void fail(int line, const char *code, const char *fmt, ...);"))
+
+
+def layout(ast):
+    expression_layout(ast, facts=True)
+    # Elaboration of unlisted members in (Value){...} depends on this
+    # precise, nonoverlapping set of fields and their declared types.
     expected = rules("""
         typedef long long int64_t;
         typedef int bool;
@@ -106,12 +124,9 @@ def layout(ast):
         static int depth, replay;
         static bool origin;
         static const int64_t limit = INT64_C(1) << 54;
-        _Noreturn void fail(int line, const char *code, const char *fmt, ...);
     """)
     expected.extend(rules("typedef int Fn; static Fn *root;")[1:])
-    for decl in expected:
-        found = [item for item in ast.ext if getattr(item, "name", None) == decl.name]
-        require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
+    declarations(ast, expected)
     require(0 < LIMIT == (1 << 54) <= MAX, "reference coefficient limit")
 
 
@@ -500,11 +515,10 @@ def expressions(body):
             "definition opposite side")
 
 
-def prove(ast):
-    layout(ast)
+def proof_bodies(ast, assumptions):
     functions = {}
     for node in ast.ext:
-        if isinstance(node, c.FuncDef) and node.decl.name in ASSUMPTIONS:
+        if isinstance(node, c.FuncDef) and node.decl.name in assumptions:
             require(node.decl.name not in functions, "duplicate reference definition")
             functions[node.decl.name] = node
     verified = {}
@@ -514,9 +528,76 @@ def prove(ast):
         signature = pattern(f"static {result} {name}({args});")[0]
         require(fn and not fn.param_decls and shape(fn.decl) == shape(signature)
                 and isinstance(fn.body, c.Compound) and fn.body.block_items, "reference signature " + name)
-        verified[name] = ASSUMPTIONS[name]
+        verified[name] = assumptions[name]
         return fn.body.block_items
 
+    return body, verified
+
+
+def prove_parser(ast):
+    expression_layout(ast)
+    declarations(ast, pattern("""
+        static int ne;
+        static Expr pool[MAX_EXPR];
+    """))
+    body, verified = proof_bodies(ast, PARSER)
+    # Static zero initialization starts the cursor at zero. Only make
+    # names either object. The remaining premise excludes writes through
+    # aliases into the unused suffix of the array.
+    class PrivatePool(c.NodeVisitor):
+        def visit_ID(self, node):
+            require(node.name not in ("ne", "pool"), "reference private pool")
+
+    private = PrivatePool()
+    for node in ast.ext:
+        if not (isinstance(node, c.FuncDef) and node.decl.name == "make"):
+            private.visit(node)
+
+    def full(test, field, limit, line, message):
+        require(isinstance(test, c.If) and test.iffalse is None, "reference limit guard")
+        block([test.iftrue], f'fail({line},"limit","{message}");', message)
+        # predicate permits only order tests on these two signed values
+        # and boolean combinations. Below and equal cover the domain.
+        for order in (-1, 0):
+            require(predicate(test.cond, {field: order, limit: 0}) == (order == 0), message)
+
+    make = body("make", "Expr *", "int op, int at")
+    require(len(make) == 6, "make structure")
+    full(make[0], "ne", "MAX_EXPR", "at", "too many expressions")
+    # The old cursor is the index. Each success claims one fresh slot,
+    # leaving count zero, and the next cursor never exceeds MAX_EXPR.
+    block(make[1:], """
+        Expr *e=&pool[ne++];
+        e->op=op;
+        e->line=at;
+        e->depth=1;
+        return e;
+    """, "make allocation")
+
+    append = body("append", "void", "Expr *e, Expr *arg")
+    require(len(append) == 4, "append structure")
+    full(append[0], "e->count", "MAX_ARGS", "e->line", "too many arguments")
+    full(append[1], "arg->depth", "MAX_DEPTH", "e->line", "expression too deep")
+    update = append[2]
+    require(isinstance(update, c.If) and update.iffalse is None, "append height")
+    block([update.iftrue, append[3]], """
+        e->depth=arg->depth+1;
+        e->child[e->count++]=arg;
+    """, "append write")
+    # The three orders partition all possible pairs of depths. A child's
+    # successor fits because the full-height path already terminated.
+    for order, relation in ((-1, (X - Y + ONE,)), (0, (X - Y, Y - X)), (1, (Y - X + ONE,))):
+        path = interval(X, 1, HEIGHT - 1) + interval(Y, 1, HEIGHT) + relation
+        grow = predicate(update.cond, {"arg->depth": order, "e->depth": 0})
+        height = X + ONE if grow else Y
+        entails(path, (*interval(height, 1, HEIGHT), X + ONE - height, Y - height), "append maximum")
+    require(verified.keys() == PARSER.keys(), "missing reference parser proof")
+    return verified
+
+
+def prove(ast):
+    layout(ast)
+    body, verified = proof_bodies(ast, ASSUMPTIONS)
     order_rules(body)
     # C11 initializes each omitted member to zero. Thus all slopes vanish,
     # a constant is exact and only a nonsingleton interval is opaque.

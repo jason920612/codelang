@@ -204,7 +204,49 @@ def check_reference():
     assert prove_reference(ast) == checked
 
 
+def check_parser():
+    from prove_reference import prove_parser
+    ast = audit_native.syntax(cc, "src/parse.c")
+    checked = prove_parser(ast)
+    entries = audit_native.inspect(cc, "src/parse.c", {})["declarations"]
+    assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {"make", "append"}
+    for name in checked:
+        assert entries[name]["proof"] == name and entries[name]["assumes"] == checked[name]
+    assert entries["expression"].get("proof_required")
+
+    def reject_parser(name, edit):
+        reject_decl(name, edit, source=ast, checker=prove_parser)
+
+    def change(name, edit):
+        reject_parser(name, lambda f: edit(f.body.block_items))
+
+    reject_parser("MAX_EXPR", lambda d: setattr(d.value, "value", "8191"))
+    reject_parser("MAX_DEPTH", lambda d: setattr(d.value, "value", "63"))
+    reject_parser("pool", lambda d: setattr(d.type.dim, "name", "MAX_ARGS"))
+    reject_parser("ne", lambda d: setattr(d, "init", c.Constant("int", "1")))
+    change("next", lambda b: b.append(c.UnaryOp("p++", c.ID("ne"))))
+    change("make", lambda b: setattr(b[0].cond, "op", ">"))
+    change("make", lambda b: setattr(b[1].init.expr.subscript, "op", "++"))
+    change("make", lambda b: setattr(b[4].rvalue, "value", "0"))
+    change("make", lambda b: b.insert(0, b.pop(1)))
+    change("append", lambda b: setattr(b[0].cond, "op", ">"))
+    change("append", lambda b: setattr(b[1].cond, "op", ">"))
+    change("append", lambda b: setattr(b[2].cond, "op", ">"))
+    change("append", lambda b: setattr(b[2].iftrue.rvalue.right, "value", "2"))
+    change("append", lambda b: setattr(b[3].lvalue.subscript, "op", "++"))
+    change("append", lambda b: setattr(b[3].rvalue, "name", "e"))
+    change("append", lambda b: b.insert(1, b.pop(2)))
+    # The cursor cannot exceed capacity. Reversing an order comparison
+    # with both operands exchanged is equivalent for all depth pairs.
+    declaration(ast, "make").body.block_items[0].cond.op = ">="
+    for item in declaration(ast, "append").body.block_items[:3]:
+        item.cond.left, item.cond.right = item.cond.right, item.cond.left
+        item.cond.op = "<="
+    assert prove_parser(ast) == checked
+
+
 check_reference()
+check_parser()
 
 
 def reject(name, mutate, reason=None):
