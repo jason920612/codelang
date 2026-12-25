@@ -51,38 +51,41 @@ unverified proc traceBindings(f,s,i) uses [arity,traceRows,traceSlots,traceParam
     }
     [] return 0;
 }
-unverified proc traceDictionary(f,name) uses [isExempt,traceFilter,traceRows,traceMatch,issue,fnLine,put,quote,fnName,pureCount,exempt,num,traceKind,showLocation,tokenPosition,tokenKind,tokenText] {
-    [traceFilter,name] traceFilter[0] = name;
-    [] var j = 1;
-    [j,traceRows,traceMatch,name] while (j<=traceRows[0] && !traceMatch(name,"--locals",traceRows[j])) { [j] j = j+1; }
-    [name,j,traceRows] if (name!="--locals" && j>traceRows[0]) { [issue,fnLine,f,name] issue(fnLine[f],"unknown-variable",name); }
-    [put] put("{\"function\":"); [quote,fnName,f] quote(fnName[f]);
-    [put] put(",\"variable\":");
-    [name] if (name=="--locals") { [put] put("null"); } else { [quote,name] quote(name); }
-    [put] put(",\"unverified\":"); [put,isExempt,f,pureCount,exempt] put(isExempt(1,f,pureCount[0],exempt[f]) ? "true" : "false");
-    [put] put(",\"bindings\":[");
-    [] j = 1;
-    [j,traceRows] while (j<=traceRows[0]) {
-        [j] if (j>1) { [put] put(","); }
-        [put] put("{\"id\":"); [num,j] num(j);
-        [put] put(",\"name\":"); [quote,tokenText,traceRows,j] quote(tokenText(traceRows[j]));
-        [put] put(",\"kind\":"); [quote,traceKind,tokenKind,traceRows,j] quote(traceKind(tokenKind(traceRows[j])));
-        [put] put(",\"location\":"); [showLocation,tokenPosition,traceRows,j] showLocation(tokenPosition(traceRows[j]));
-        [put] put("}");
-        [j] j = j+1;
+// A positive function ID starts its dictionary and selects matching bindings.
+// With f == 0 the selector is 0 for reads or 1 for writes.
+// takeAccess clears each referenced mode only during the write pass.
+unverified proc traceDictionary(f,selector) uses [isExempt,traceHeader,traceFilter,traceRows,traceMatch,issue,fnLine,put,traceFields,fnName,pureCount,exempt,num,traceKind,showLocation,tokenPosition,tokenKind,tokenText,traceRefs,traceMode,takeAccess] {
+    [] var pos = 1;
+    [f] if (f) {
+        [traceFilter,selector] traceFilter[0] = selector;
+        [pos,traceRows,traceMatch,selector] while (pos<=traceRows[0] && !traceMatch(selector,"--locals",traceRows[pos])) { [pos] pos = pos+1; }
+        [selector,pos,traceRows] if (selector!="--locals" && pos>traceRows[0]) { [issue,fnLine,f,selector] issue(fnLine[f],"unknown-variable",selector); }
+        [put,traceHeader,fnName,f,selector,isExempt,pureCount,exempt] stream put(traceHeader(fnName[f],selector,isExempt(1,f,pureCount[0],exempt[f])));
+        [] var j = 1;
+        [j,traceRows] while (j<=traceRows[0]) {
+            [j] if (j>1) { [put] put(","); }
+            [put] put("{\"id\":"); [num,j] num(j);
+            [put,traceFields,tokenText,traceRows,j,traceKind,tokenKind] stream put(traceFields(tokenText(traceRows[j]),traceKind(tokenKind(traceRows[j]))));
+            [showLocation,tokenPosition,traceRows,j] showLocation(tokenPosition(traceRows[j]));
+            [put] put("}");
+            [j] j = j+1;
+        }
+        [put] put("],\"matches\":[");
     }
-    [put] put("],\"matches\":[");
-    [] j = 1;
     [] var printed = 0;
-    [j,traceRows] while (j<=traceRows[0]) {
-        [traceMatch,j,name,traceRows] if (traceMatch(name,"--locals",traceRows[j])) {
+    [pos,f,traceRows,traceRefs] while (pos<=(f ? traceRows[0] : traceRefs[0])) {
+        [f,pos,traceRefs] var id = f ? pos : traceRefs[pos];
+        [] var selected = 0;
+        [f] if (f) { [traceMatch,id,selector,traceRows] selected = traceMatch(selector,"--locals",traceRows[id]); }
+        else { [takeAccess,traceMode,id,selector] selected = takeAccess(traceMode[id,1],selector); }
+        [selected] if (selected) {
             [printed] if (printed) { [put] put(","); }
-            [num,j] num(j);
+            [num,id] num(id);
             [] printed = 1;
         }
-        [j] j = j+1;
+        [pos] pos = pos+1;
     }
-    [put] return put("],\"sites\":[");
+    [f,put] return f ? put("],\"sites\":[") : 0;
 }
 
 // Count, 576 distinct binding IDs and one spare row. A repeat at
@@ -167,39 +170,26 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
     }
     [put] return put("}");
 }
-unverified proc traceAccess(mode) uses [traceRefs,traceMode,put,num] {
-    [] var j = 1;
-    [] var printed = 0;
-    [j,traceRefs] while (j<=traceRefs[0]) {
-        [traceRefs,j] var id = traceRefs[j];
-        [traceMode,id,mode] if (traceMode[id]==mode || traceMode[id]==3) {
-            [printed] if (printed) { [put] put(","); }
-            [num,id] num(id);
-            [] printed = 1;
-        }
-        [j] j = j+1;
-    }
-    [] return 0;
-}
-unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceAccess,traceCalls,traceMode,traceBits] {
+unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceDictionary,traceCalls,traceMode,traceBits] {
     [traceSiteId,traceSite,parent] var current = traceSiteId(traceSite,parent);
-    [traceFilter,subject,traceMatch,traceRows] var hit = traceFilter[0]=="--locals" || (subject && traceMatch(traceFilter[0],"--locals",traceRows[subject]));
+    [traceFilter] var selector = traceFilter[0];
+    [subject,traceMatch,traceRows,selector] var hit = subject ? traceMatch(selector,"--locals",traceRows[subject]) : selector=="--locals";
     [traceRefs] var j = traceRefs[0];
     [j,hit] while (j && !hit) {
-        [traceMatch,traceFilter,traceRows,traceRefs,j] hit = traceMatch(traceFilter[0],"--locals",traceRows[traceRefs[j]]);
+        [traceMatch,selector,traceRows,traceRefs,j] hit = traceMatch(selector,"--locals",traceRows[traceRefs[j]]);
         [j] j = j-1;
     }
     [hit] if (hit) {
-        [tracePrinted] if (tracePrinted[0]) { [put] put(","); }
+        [tracePrinted,put] put(tracePrinted[0] ? ",{\"id\":" : "{\"id\":");
         [tracePrinted] tracePrinted[0] = 1;
-        [put] put("{\"id\":"); [num,current] num(current);
+        [num,current] num(current);
         [put] put(",\"kind\":"); [quote,k] quote(k);
         [put] put(",\"location\":"); [showLocation,at] showLocation(at);
         [put] put(",\"parent\":"); [num,parent] num(parent);
         [put] put(",\"arm\":"); [quote,arm] quote(arm);
         [put] put(",\"depends\":"); [showEdges,list] showEdges(list,1);
-        [put] put(",\"reads\":["); [traceAccess] traceAccess(1);
-        [put] put("],\"writes\":["); [traceAccess] traceAccess(2);
+        [put] put(",\"reads\":["); [traceDictionary] traceDictionary(0,0);
+        [put] put("],\"writes\":["); [traceDictionary] traceDictionary(0,1);
         [put] put("],\"targets\":["); [subject] if (subject) { [num,subject] num(subject); }
         [put] put("],\"calls\":[");
         [] j = 1;
@@ -228,11 +218,13 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
             [put] put("]}");
         }
         [put] put("}");
-    }
-    [traceRefs] j = traceRefs[0];
-    [j] while (j) {
-        [traceMode,traceRefs,j] traceMode[traceRefs[j]] = 0;
-        [j] j = j-1;
+    } else {
+        // A filtered site skipped the write pass, so clear its own IDs here.
+        [traceRefs] j = traceRefs[0];
+        [j] while (j) {
+            [traceMode,traceRefs,j] traceMode[traceRefs[j]] = 0;
+            [j] j = j-1;
+        }
     }
     [traceRefs] traceRefs[0] = 0;
     [traceCalls] j = traceCalls[0];

@@ -493,6 +493,35 @@ proc other implements Other { [temp] return temp; }
                     f"{path}: stale binding")
 
 
+def check_filtered_access(invoke):
+    # The first two sites are hidden by a query for b. Both touch x. A
+    # stale mode would prevent x from acquiring an ID in the visible site.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source, wire = root / "access.cl", root / "access.json"
+        source.write_text("""unverified proc empty() uses [] { [] return 0; }
+unverified proc tracked(a,b) uses [] {
+    [a] var x = a;
+    [x] x = x+1;
+    [x,b] x = x+b;
+    [b,x] return b+x;
+}
+""")
+        wire.write_text(json.dumps(invoke("graph", source=source)))
+        for path in (source, wire):
+            for flag in ("--locals", "--links"):
+                empty = invoke("context", "empty", flag, source=path)
+                require(empty["variable"] is None and empty["unverified"] is True
+                        and empty["bindings"] == empty["matches"] == [], f"{path}: empty dictionary")
+                suffix = ("--links",) if flag == "--links" else ()
+                invoke("context", "empty", "missing", *suffix, source=path, error="unknown-variable missing")
+                named = invoke("context", "tracked", "b", *suffix, source=path)
+                actual = [[s["id"], s["reads"], s["writes"]] for s in named["sites"]]
+                require(named["variable"] == "b" and same_json(named["matches"], [2])
+                        and same_json(actual, [[3, [3, 2], [3]], [4, [2, 3], []]]),
+                        f"{path}: leaked access mode or wrong read/write order")
+
+
 def check_body_boundaries(invoke):
     # The graph reader and source reader must agree across definitions
     # with no statement rows, including both ends of the raw section.
@@ -584,6 +613,7 @@ def main():
     audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
           individual if cli.compare_individual else None, context=lambda name: invoke("context", name))
     check_binding_locations(invoke)
+    check_filtered_access(invoke)
     check_body_boundaries(invoke)
     check_reference_capacity(invoke)
 

@@ -64,6 +64,12 @@ reject("${broken}" "proof-required RawSummary")
 string(REPLACE "[index,name] return (index > 1 ?"
                "[index,name] return (index > 2 ?" broken "${original}")
 reject("${broken}" "proof-required BufferLabel")
+string(REPLACE [=[[name,selector,skipped] return "{\"function\":\"" + name + "\",\"variable\":" +]=]
+               [=[[name,selector,skipped] return "{\"function\":\"" + name + selector + "\",\"variable\":" +]=] broken "${original}")
+reject("${broken}" "proof-required TraceHeader")
+string(REPLACE [=[[name,kind] return ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";]=]
+               [=[[name,kind] return ",\"name\":\"" + kind + "\",\"kind\":\"" + name + "\",\"location\":";]=] broken "${original}")
+reject("${broken}" "proof-required TraceFields")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

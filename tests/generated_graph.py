@@ -1912,7 +1912,7 @@ def check_symbol_writes(procedures, specs, buffers):
         ("traceBlock", "traceSlot", {"traceSlots"}),
         *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 2]
     reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
-    reference_clears = {"traceMode", "traceRefs"}
+    reference_clears = {("traceEmit", "traceMode"), ("traceEmit", "traceRefs"), ("traceDictionary", "traceMode")}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {"bindBuffers": ("mergeUse", "edgeMode", "idx"),
                       "checkProcExpr": ("mergeUse", "edgeMode", "idx"),
@@ -1939,9 +1939,10 @@ def check_symbol_writes(procedures, specs, buffers):
             require(site in binding_writers, f"{caller}: unexpected declaration writer")
             binding_writers.remove(site)
         if writes & {"traceMode", "traceRefs"}:
-            if caller == "traceEmit" and callee is None:
-                require(len(writes) == 1 and writes <= reference_clears, "extra binding reset")
-                reference_clears -= writes
+            if (caller, callee) in (("traceEmit", None), ("traceDictionary", "takeAccess")):
+                resets = {(caller, name) for name in writes}
+                require(len(writes) == 1 and resets <= reference_clears, "extra binding reset")
+                reference_clears -= resets
             else:
                 require(callee == "traceRef" and writes == {"traceMode", "traceRefs"}
                         and reference_writers.get(caller, 0) > 0, "unexpected binding writer")
@@ -2491,6 +2492,8 @@ def check(source, graph, effects):
                             ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
                             ("listing", "ensures"), ("reportHead", "requires"), ("reportHead", "ensures"),
                             ("reportPaths", "ensures"), ("rawSummary", "ensures"), ("bufferLabel", "ensures"),
+                            ("traceHeader", "requires"), ("traceHeader", "ensures"),
+                            ("traceFields", "requires"), ("traceFields", "ensures"),
                             ("showView", "inputs"), ("showView", "requires"), ("showView", "ensures"),
                             ("showView", "uses"), ("emitBefore", "uses"), ("emitBefore", "requires"),
                             ("emitBefore", "ensures")):
@@ -3328,10 +3331,14 @@ def check(source, graph, effects):
             ("traceExpr", ["slice", "traceMode", "binding", 1], ["slice", "traceMode", 1, 1]),
             ("traceExpr", ["slice", "traceRefs", ["+", ["at", "traceRefs", 0], 1], 1],
              ["slice", "traceRefs", ["at", "traceRefs", 0], 1]),
-            ("traceAccess", ["==", ["at", "traceMode", "id"], 3], ["==", ["at", "traceMode", "id"], 1]),
+            ("traceDictionary", ["slice", "traceMode", "id", 1], ["slice", "traceMode", "pos", 1]),
+            ("traceDictionary", ["call", "takeAccess", ["slice", "traceMode", "id", 1], "selector"],
+             ["call", "takeAccess", ["slice", "traceMode", "id", 1], 0]),
+            ("traceDictionary", [">", "pos", ["at", "traceRows", 0]], [">=", "pos", ["at", "traceRows", 0]]),
             ("traceBlock", ["slice", "traceMode", ["+", ["at", "arity", "f"], 1], 1],
              ["slice", "traceMode", ["at", "arity", "f"], 1]),
-            ("traceEmit", ["call", "traceAccess", 2], ["call", "traceAccess", 1]),
+            ("traceEmit", ["call", "traceDictionary", 0, 1], ["call", "traceDictionary", 0, 0]),
+            ("traceEmit", ["call", "traceDictionary", 0, 0], ["call", "traceDictionary", 0, 1]),
             ("traceExpr", ["at", "traceGlobal", "g"], ["at", "traceGlobal", "e"]),
             ("traceExpr", ["==", "inputMode", 3], ["==", "inputMode", 1]),
             ("traceExpr", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
@@ -3372,6 +3379,11 @@ def check(source, graph, effects):
              ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 32]]),
             ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
              ["call", "traceExpr", "dest", "raw", 1, 1]),
+            ("traceEmit", ["call", "num", "subject"], ["call", "num", "current"]),
+            ("traceBlock", ["at", "traceSlots", ["at", "slot", ["at", "rhs", "i"]]], 0),
+            ("traceContract", ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
+             ["at", "traceSlots", ["%", ["-", "p", "s"], 8]]),
+            ("traceContract", ["at", "updateParam", "u"], ["at", "updateParam", "k"]),
             ("traceBlock", ["?:", "subject", 0, ["at", "rhs", "i"]], ["at", "rhs", "i"]),
             ("traceContract", ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
                                ["text", "contract"], ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
@@ -3420,7 +3432,9 @@ def check(source, graph, effects):
             if name == "localGraph":
                 body[0][2][2][2] = 1  # Reset the first name instead of the count.
             else:
-                body[-6][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
+                reset = next(s for s in graph_statements(body)
+                             if s[1] == "set" and s[2][:2] == ["at", "traceMode"])
+                reset[2][2] = "j"  # Clear ordinal instead of binding ID on filtered sites.
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")
         for name, needle, replacement in [
             ("checkPath", ["call", "storeRow", ["slice", "paths", "f", 1], 1024],
