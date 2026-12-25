@@ -20,6 +20,113 @@ def invoke(*args, error=None):
     return p.stdout
 
 
+def check_strings():
+    src, graph = work / "strings.cl", work / "strings.json"
+    source = (root / "examples/strings.cl").read_text(encoding="utf-8")
+    sample = source + """
+intent Greeting(name: string) -> string {
+    uses [Welcome];
+    ensures result == (name == "" ? "訪客" : name);
+}
+
+fn greeting implements Greeting {
+    let label [welcome, name] = welcome(name);
+    let guest [] = "訪客";
+    return [label, guest] = label == guest ? guest : label;
+}
+"""
+    src.write_text(sample, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    welcome = next(f for f in json.loads(graph.read_bytes())["functions"] if f["fn"] == "welcome")
+    assert welcome["inputs"] == [["name", ["string"]]] and welcome["output"] == ["string"]
+    assert welcome["ensures"][2][2] == ["text", "訪客"]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+
+    def build(code):
+        (work / "strings.c").write_bytes(code)
+        if msvc:
+            invoke(cc, "/nologo", "/std:c11", "/I" + str(root / "bootstrap"), "strings.c", "/Festrings.exe")
+        else:
+            invoke(cc, "-std=c11", "-O1", "-I", root / "bootstrap", "strings.c", "-o", "strings.exe")
+        return work / "strings.exe"
+
+    limit = "名" * 1365 + "a"
+    for name, cases in [
+        ("greeting", [(("",), "訪客"), (("中文🙂",), "中文🙂"), (("42",), "42"),
+                      (("--strict",), "--strict"), ((limit,), limit)]),
+        ("matches", [(("訪客", "訪客"), "1"), (("42", "042"), "0"), (("", ""), "1"),
+                     (("é", "e\u0301"), "0")]),
+        ("display", [(("", "備用"), "備用"), (("a b", "z"), "a b")])
+    ]:
+        exe = build(invoke(clc, "emit-c", src, name, "--strict"))
+        for args, result in cases:
+            expected = (result + "\n").encode()
+            assert invoke(clc, "run", src, name, *args, "--", "--strict").replace(b"\r\n", b"\n") == expected
+            assert invoke(exe, *args).replace(b"\r\n", b"\n") == expected
+        if name != "matches":
+            bad, reason = ((limit + "b",), "string-length") if name == "greeting" else (("", ""), "precondition")
+            invoke(clc, "run", src, name, *bad, "--strict", error=reason)
+            rejected = subprocess.run([exe, *bad], cwd=work, capture_output=True, timeout=10)
+            assert rejected.returncode == 2 and not rejected.stdout
+
+    # A header and its implementation must agree on passing and returning
+    # bounded values. The unterminated input must fail before any comparison.
+    header = invoke(clc, "emit-header", src, "greeting", "--strict")
+    for command in ("emit-module", "emit-parallel"):
+        code = invoke(clc, command, src, "greeting", "--strict")
+        assert code.startswith(header) and b"#include" not in code
+        if not msvc:
+            (work / "bare.c").write_bytes(code)
+            invoke(cc, "-std=c11", "-ffreestanding", "-fno-builtin", "-nostdinc", "-fsyntax-only", "bare.c")
+        exe = build(header + code + br"""
+#include <string.h>
+int main(void) {
+    struct cl_string input = {{"Alice"}};
+    struct cl_result_greeting r = cl_api_greeting(input);
+    if (r.status || strcmp(r.value.data, "Alice")) return 1;
+    memset(input.data, 'x', sizeof input.data);
+    if (cl_api_greeting(input).status != 1) return 2;
+    input.data[4096] = 0;
+    r = cl_api_greeting(input);
+    return r.status || memcmp(r.value.data, input.data, sizeof input.data);
+}
+""")
+        assert not invoke(exe)
+
+    for old, new, error in [
+        ('return [name]', 'return []', 'missing-dependency'),
+        ('name: string', 'name[2]: string', 'string-array'),
+        ('var label: string', 'var label: 0..1', 'type'),
+        ('name == ""', 'name == 0', 'type'),
+        ('name == ""', 'name < ""', 'type'),
+        ('name == ""', 'name', 'type'),
+        ('? "訪客" : name', '? 0 : name', 'type'),
+        ('? "訪客" : name', '? "訪客" : name + "!"', 'type'),
+        ('fallback != ""', 'fallback == "x" && fallback != "x"', 'empty-domain'),
+        ('ensures result == (name == "" ? "訪客" : name);', 'ensures result == result;', 'intent-uniqueness-unproved'),
+    ]:
+        assert old in source
+        src.write_text(source.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "welcome", "--strict", error=error)
+    src.write_text(source.replace('return [name] = name == "" ? "訪客" : name;', 'return [name] = name;'),
+                   encoding="utf-8")
+    bad = subprocess.run([clc, "diagnose", src, "--strict"], cwd=work, capture_output=True, timeout=10)
+    assert bad.returncode == 1 and json.loads(bad.stdout)["counterexample"] == {"name": ""}
+
+    # Escaped literal bytes round-trip even when they resemble C trigraphs.
+    src.write_text(source.replace("訪客", r'??/\"\\\t'), encoding="utf-8")
+    exe = build(invoke(clc, "emit-c", src, "welcome", "--strict"))
+    assert invoke(exe, "").replace(b"\r\n", b"\n") == b'??/"\\\t\n'
+    src.write_text(source + """
+unverified proc main() uses [put,welcome] {
+    [put,welcome] put(welcome(""));
+    [] return 0;
+}
+""", encoding="utf-8")
+    assert invoke(build(invoke(clc, "emit-c", src, "main"))) == "訪客".encode()
+
+
 def check_intent():
     src, graph = work / "intent.cl", work / "intent.json"
     template = """intent Identity(x: 0..1000000) -> 0..1000000 {
@@ -5307,6 +5414,7 @@ def test():
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     test()
+    check_strings()
     check_units()
     check_local_context()
     check_expression_links()

@@ -20,7 +20,7 @@ buffer rankExpr[8192];
 buffer scopeAt[8192];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [strings,tokenText,pop,dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0];
     [json,take] if (json || take("[")) {
         [json] if (json) { [need] need("["); }
@@ -34,6 +34,17 @@ unverified proc readRange(i) uses [dimension,tokenKind,lengthName,readUnit,index
     }
     [json,take] if (json || take(":")) {
         [typed,i] typed[i] = 1;
+        [json,tokenKind,currentToken,tokenText,take] var textType = json ?
+            tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
+        [textType] if (textType) {
+            [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
+            [json] if (json) { [pop] pop(); [need] need("]"); [need] need(","); }
+            [strings] strings[0] = 1;
+            [varUnit,i] varUnit[i] = "$string";
+            [varLo,i] varLo[i] = 0;
+            [varHi,i] varHi[i] = 2147483647;
+            [] return 0;
+        }
         [varLo,i,integer] varLo[i] = integer(2);
         [need,json] need(json ? "," : "..");
         [varHi,i,integer] varHi[i] = integer(2);
@@ -70,6 +81,7 @@ unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,take,error,inv
 }
 unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showUnit,typed,extent,put,num,showNumber,varLo,varHi] {
     [typed,i] if (!typed[i]) { [] return 0; }
+    [varUnit,i] if (varUnit[i]=="$string") { [put,json] return put(json ? "[0,\"string\"]," : ": string"); }
     [json,extent,i] if (json || extent[i]) {
         [put] put("[");
         [lengthName,i] if (lengthName[i]) {

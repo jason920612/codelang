@@ -48,14 +48,27 @@ unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,int
 // local slot numbers as well as topological order. Each writable parameter
 // changes the signature once, independent of its number of updated cells.
 // Boundary wrappers and entry checks are always fresh.
-unverified proc bodyKey(f) uses [showView,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
+unverified proc bodyKey(f) uses [strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
     [capture] capture();
     [f,pureCount] if (f<=pureCount[0]) {
+        // Input types and direct call results determine every inferred
+        // string binding and content comparison. Never render C on a hit.
+        [strings] if (strings[0]) {
+            [outUnit,spec,f] if (outUnit[spec[f]]=="$string") { [put] put("t"); }
+            [uses,spec,f] var d = uses[spec[f]];
+            [d] while (d) {
+                [outUnit,seen,d] if (outUnit[seen[d]]=="$string") {
+                    [put] put("+"); [quote,fnName,impl,seen,d] quote(fnName[impl[seen[d]]]);
+                }
+                [edge,d] d = edge[d];
+            }
+        }
         [num,exempt,f] num(exempt[f]);
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
             [quote,local,f,j] quote(local[f*64+j]);
             [spec,f,j] var p = spec[f]*8+j;
+            [paramUnit,p] if (paramUnit[p]=="$string") { [put] put("t"); }
             [updateCount,p] if (updateCount[p]) { [put] put("!"); }
             // Only the width affects the C layout. Index units remain
             // in the contract and proof keys. Keep names in slot order.

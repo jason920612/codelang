@@ -1207,7 +1207,8 @@ def verify_cc_identity(work):
                  "tools/prove_capture_cache.py",
                  "tools/prove_cache_file.py", "tools/prove_cache_rows.py", "tools/prove_cache_commit.py",
                  "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json",
-                 "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "examples/checkout.cl"):
+                 "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "bootstrap/utf8.rc",
+                 "bootstrap/utf8.manifest", "examples/checkout.cl"):
         (work / name).parent.mkdir(exist_ok=True)
         shutil.copy2(ROOT / name, work / name)
     translator = shutil.copy2(CLC, work / "translator.exe")
@@ -1251,6 +1252,8 @@ def verify_cc_identity(work):
     for item, suffix in [(source, ""), (contracts, ".clcache"), (effects, ".clpack"),
                          (work / "bootstrap/cl_runtime.h", ""), (driver, ".clpack"),
                          (work / "bootstrap/native.json", ".clcache"),
+                         (work / "bootstrap/utf8.rc", ".clpack"),
+                         (work / "bootstrap/utf8.manifest", ".clcache"),
                          (work / "tools/prove_runtime.py", ".clcache"),
                          (work / "tools/prove_products.py", ".clpack"),
                          (work / "tools/prove_stream.py", ".clpack"),
@@ -1283,6 +1286,7 @@ def verify_checker_update(work, translator):
     original = checker.read_bytes()
     audited = b"Checked compiler dispatch"
     assert audited in execute(*command)[0]
+    assert execute(exe, "run", ROOT / "examples/strings.cl", "welcome", "中文🙂", "--strict")[0].strip() == "中文🙂".encode()
 
     def snapshot():
         return [(f.read_bytes(), f.stat().st_mtime_ns) for f in (exe, cache, pack)]
@@ -2095,6 +2099,39 @@ def verify_capacity_bounds(work):
     assert set(work.iterdir()) == {source, cache}
 
 
+def verify_strings(work):
+    src, cache = work / "types.cl", work / "types.clcache"
+    # Same graph shape. Only the return type of the direct callee changes.
+    # This changes the inferred let storage and selects content comparison.
+    pattern = """intent Value() -> TYPE { uses []; ensures result == LITERAL; }
+fn value implements Value { return [] = LITERAL; }
+intent Same() -> 0..1 { uses [Value]; ensures result == 1; }
+fn same implements Same {
+    let x [value] = value();
+    return [x] = x == x ? 1 : 0;
+}
+"""
+    args = (CLC, "emit-c", src, "same", "--strict")
+    for kind, literal in (("0..1", "1"), ("string", '"字"'), ("string", '"值"'), ("0..1", "0")):
+        src.write_text(pattern.replace("TYPE", kind).replace("LITERAL", literal), encoding="utf-8")
+        cold = execute(*args)[0]
+        assert (b"cl_text_different(" in cold) == (kind == "string")
+        assert execute(*args, "--incremental", cache)[0] == cold
+        code, log = execute(*args, "--incremental", cache)
+        assert code == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+    # The native driver must split, link and reuse pointer-valued functions.
+    exe = work / "greet.exe"
+    build = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, "--strict",
+             ROOT / "examples/strings.cl", "welcome", "-o", exe]
+    execute(*build)
+    before = set(work.iterdir())
+    assert "linked=0" in execute(*build)[1] and set(work.iterdir()) == before
+    for arg in ("", "中文🙂", "42"):
+        assert execute(exe, arg)[0].strip() == (arg or "訪客").encode()
+
+
 def verify_effects(work):
     src, exe, lock = work / "main.cl", work / "main.exe", work / "effects.json"
     program = """buffer data[1];
@@ -2120,7 +2157,7 @@ for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_m
               verify_affine_orders,
               verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
-              verify_raw_boundary, verify_i64, verify_native, verify_cc_identity, verify_project,
+              verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:

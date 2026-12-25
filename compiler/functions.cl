@@ -36,14 +36,14 @@ unverified proc field(key) uses [readWord,issue,row,need,currentToken] {
     [] return 0;
 }
 unverified proc comma(key) uses [need,field] { [need] need(","); [field,key] return field(key); }
-unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,make,readWord,take,wire,integer,tokenText,alpha,need,len,byte,currentToken] {
+unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,make,readWord,take,integer,tokenText,alpha,need,len,byte,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
     [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(1),at); }
     [take] if (!take("[")) { [make,integer,at] return make("num",integer(2),at); }
     [readWord] var k = readWord(0);
     [] var name = 0;
-    [wire,k] if (wire[0]==2 && k=="text") {
+    [k] if (k=="text") {
         [need] need(",");
         [readWord] var value = readWord(0);
         [need] need("]");
@@ -58,8 +58,26 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
     [readOperands,k,name,at,depth] return readOperands(k,name,at,depth,depth-1,1);
 }
 buffer intentIndex[65536];
-unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
+unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,pop,wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
+    // The graph spells the scalar type ["string"]. A quoted number
+    // still follows the ordinary integer path, including i64 bounds.
     [wire] if (wire[0]) { [need] need("["); }
+    [wire,tokenKind,currentToken,tokenText,take] var textType = wire[0] ?
+        tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
+    [textType] if (textType) {
+        [wire] if (wire[0]) { [pop] pop(); [need] need("]"); }
+        [strings] strings[0] = 1;
+        [p] if (p) {
+            [paramUnit,p] paramUnit[p] = "$string";
+            [lower,p] lower[p] = 0;
+            [upper,p] upper[p] = 2147483647;
+        } else {
+            [outUnit,s] outUnit[s] = "$string";
+            [outLo,s] outLo[s] = 0;
+            [outHi,s] outHi[s] = 2147483647;
+        }
+        [] return 0;
+    }
     [integer] var lowBound = integer(2);
     [need,wire] need(wire[0] ? "," : "..");
     [integer] var highBound = integer(2);
@@ -76,7 +94,7 @@ unverified proc bounds(s,p) uses [wide,paramUnit,outUnit,readUnit,wire,need,inte
     }
     [] return 0;
 }
-unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
+unverified proc readParams(s) uses [paramUnit,extent,argLine,row,readView,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
     [wire] var json = wire[0];
     [json] var end = json ? "]" : ")";
     [need,json] need(json ? "[" : "(");
@@ -93,6 +111,7 @@ unverified proc readParams(s) uses [argLine,row,readView,wire,need,take,inputs,e
             [need,json] need(json ? "," : ":");
             [bounds,s,p] bounds(s,p);
             [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
+            [paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[8192+p]) { [error] error("string-array"); }
             [take] more = take(",");
         }
         [need,end] need(end);
@@ -286,7 +305,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
 buffer orderedUse[1025];
-unverified proc bind(e,f,ctx) uses [orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
+unverified proc bind(e,f,ctx) uses [strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
@@ -299,7 +318,7 @@ unverified proc bind(e,f,ctx) uses [orderedUse,wide,spec,bindName,op,val,loc,iss
     }
     [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
     [k] if (k=="id" || k=="at" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
-    [k] if (k=="text") { [issue,at] issue(at,"type","pure integer expression required"); }
+    [k] if (k=="text") { [strings] strings[0] = 1; [] return 0; }
     [] var j = 0;
     [] var bits = 0;
     [j,count,e] while (j<count[e]) {

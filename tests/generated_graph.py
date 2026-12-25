@@ -2181,7 +2181,8 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for name, field in [("concreteUnit", "ensures"), ("unitRule", "ensures"), ("addPower", "updates"),
+        for name, field in [("stringRule", "ensures"), ("concreteUnit", "ensures"),
+                            ("unitRule", "ensures"), ("addPower", "updates"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
@@ -2195,6 +2196,8 @@ def check(source, graph, effects):
             ("unitPair", ["==", "tag", -1], ["==", "tag", -2]),
             ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
             ("measure", [[], "return", 65536], [[], "return", 0]),
+            ("measure", ["==", "b", ["text", "$string"]], ["==", "a", ["text", "$string"]]),
+            ("measure", ["<", "textOp", 0], ["<", "textOp", -1]),
             ("measure", ["?:", ["==", "k", ["text", "*"]], 1, -1], ["?:", ["==", "k", ["text", "*"]], -1, 1]),
             ("measureBlock", ["at", "lhs", "i"], ["at", "rhs", "i"]),
             ("checkUnits", ["call", "concreteUnit", "u"], "u"),
@@ -2391,6 +2394,8 @@ def check(source, graph, effects):
             rejects(lambda: check_edge_index(changed), name + ": incorrect dependency list")
         for name, needle, replacement in [
             ("runPure", ["+", "offset", "idx"], "offset"),
+            ("runPure", [">", ["call", "len", "inputText"], 4096], 0),
+            ("boundary", ["text", "return cl_s(f_"], ["text", "return f_"]),
             ("runPure", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
             ("emitPure", ["at", "writeCount", "s"], ["at", "writeCount", "f"]),
             ("emitInput", ["at", "lower", "p"], ["at", "upper", "p"]),

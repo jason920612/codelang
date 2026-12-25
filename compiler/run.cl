@@ -36,7 +36,7 @@ unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,le
     [k] if (k=="&&" || k=="||") { [y] return y!=0; }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
-unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {
+unverified proc runPure(f,argc) uses [paramUnit,outUnit,len,entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {
     [spec,f] var s = spec[f];
     [argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[8192+s*8,8])) { [] return 2; }
     [] var j = 0;
@@ -58,12 +58,18 @@ unverified proc runPure(f,argc) uses [entryCell,entryEnd,argumentSlot,spec,entry
             }
             [entryEnd,base,width] base = entryEnd(base,width);
         } else {
-            [env,argumentSlot,j,number,arg,offset] env[argumentSlot(0,j)] = number(arg(offset));
+            [paramUnit,p] if (paramUnit[p]=="$string") {
+                [arg,offset] var inputText = arg(offset);
+                [len,inputText] if (len(inputText)>4096) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"string-length",parameter[p]); }
+                [env,argumentSlot,j,inputText] env[argumentSlot(0,j)] = inputText;
+            } else { [env,argumentSlot,j,number,arg,offset] env[argumentSlot(0,j)] = number(arg(offset)); }
         }
         [j] j = j+1;
     }
     [steps] steps[0] = 0;
-    [num,invoke,f] num(invoke(f));
+    [invoke,f] var answer = invoke(f);
+    [outUnit,s] if (outUnit[s]=="$string") { [put,answer] put(answer); }
+    else { [num,answer] num(answer); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;

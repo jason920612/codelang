@@ -21,8 +21,8 @@ SOURCE_LIMIT = 1024 * 1024
 FLAGS = ["-std=c11", "-pipe", "-O1", "-Werror=implicit-function-declaration"]
 # clc emits top-level declarations at column zero. Strings contain no raw
 # newlines. Split only at those declarations, never at a brace in a string.
-TOP = re.compile(rb"\n(?:static (?:V |long long )|int main\()")
-FUNCTION = re.compile(rb"static (?:V |long long )([fz]_[a-zA-Z_0-9]+)\([^)\n]*\)")
+TOP = re.compile(rb"\n(?:static (?:V |long long |const char \*)|int main\()")
+FUNCTION = re.compile(rb"static (?:V |long long |const char \*)([fz]_[a-zA-Z_0-9]+)\([^)\n]*\)")
 STORAGE = re.compile(rb"static V (b_[a-zA-Z_0-9]+)\[")
 # Skip C strings before looking up names. Match the two-byte prefix first
 # so the regex can skip other bytes, then check the boundary before it.
@@ -243,6 +243,7 @@ def run(args):
               TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
               TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py"}
     inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
+    inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest"))
     if effects:
         inputs.add(effects.resolve())
     if contract:
@@ -273,6 +274,7 @@ def run(args):
              digest(Path(__file__).read_bytes()), digest(clc.read_bytes()),
              digest((RUNTIME / "cl_runtime.h").read_bytes()),
              digest((RUNTIME / "local_cache.h").read_bytes()) if compiler else None,
+             [digest((RUNTIME / name).read_bytes()) for name in ("utf8.rc", "utf8.manifest")] if compiler else None,
              [os.environ.get(k) for k in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "GCC_EXEC_PREFIX")]]
     old, objects = ({}, {}) if args.clean else unpack(pack)
     dispatch = {} if compiler_source else None
@@ -335,7 +337,7 @@ def run(args):
                 save_pack(Path(directory), pack, dict(old, dispatch=dispatch), units, objects)
         print(f"native compiled=0 reused={len(units)} linked=0", file=sys.stderr)
         return
-    # GCC reads C from stdin. At most nine object files exist during a link.
+    # GCC reads C from stdin. There are at most nine C objects and one Windows resource.
     # They are deleted together on success or error. No persistent .c or .o.
     with staging_directory(out.parent) as directory:
         tmp = Path(directory)
@@ -351,6 +353,12 @@ def run(args):
                 objects[name] = obj.read_bytes()
             else:
                 obj.write_bytes(objects[name])
+        if compiler:
+            resource = tmp / "utf8.o"
+            windres = cc_file.with_name("windres.exe")
+            subprocess.run([windres if windres.exists() else "windres", "-I", RUNTIME,
+                            RUNTIME / "utf8.rc", "-o", resource], check=True)
+            members.append(resource)
         program = tmp / "out.exe"
         subprocess.run([cc, *members, *link_flags, *libraries, "-o", program], check=True)
         state = {"stamp": stamp, "exe": digest(program.read_bytes()),

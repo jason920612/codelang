@@ -40,7 +40,7 @@ unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,co
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
-    [k] if (k=="call" || k=="text") { [error] error("contract"); }
+    [k] if (k=="call") { [error] error("contract"); }
     [] var resumeAt = 0;
     [] var more = 1;
     [more] while (more) {

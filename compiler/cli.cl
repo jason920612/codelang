@@ -92,7 +92,7 @@ buffer builtinNames[21];
 // human diagnostic on stderr. Only attach a concrete, established witness.
 buffer diagnostics[1];
 buffer currentFn[1];
-unverified proc diagnosticError(at,code,detail) uses [put,showLocation,quote,currentFn,fnName,pureCount,spec,intentName,arity,parameter,showNumber,low] {
+unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation,quote,currentFn,fnName,pureCount,spec,intentName,arity,parameter,showNumber,low] {
     [put] put("{\"ok\":false,\"location\":"); [showLocation,at] showLocation(at);
     [put] put(",\"code\":"); [quote,code] quote(code);
     [put] put(",\"detail\":"); [quote,detail] quote(detail);
@@ -107,7 +107,9 @@ unverified proc diagnosticError(at,code,detail) uses [put,showLocation,quote,cur
                 [] var j = 0;
                 [j,arity,f] while (j<arity[f]) {
                     [j] if (j) { [put] put(","); }
-                    [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":"); [showNumber,low,j] showNumber(low[j],1);
+                    [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":");
+                    [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [quote] quote(""); }
+                    else { [showNumber,low,j] showNumber(low[j],1); }
                     [j] j = j+1;
                 }
                 [put] put("}");
@@ -164,7 +166,10 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
     [options,argc] while (options && argc>3) {
         [arg,argc] var last = arg(argc-1);
         [arg,argc] var flag = arg(argc-2);
-        [last] if (last=="--strict") {
+        [command,last] if (command=="run" && last=="--") {
+            [] options = 0;
+            [argc] argc = argc-1;
+        } else { [last] if (last=="--strict") {
             [] strict = 1;
             [argc] argc = argc-1;
         } else {
@@ -184,7 +189,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
                 }
                 [argc] argc = argc-2;
             } else { [] options = 0; }
-        }
+        } }
     }
     [cache] if (cache) {
         [incremental,cacheOpen,cache] incremental[0] = cacheOpen(cache);

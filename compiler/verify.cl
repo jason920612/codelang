@@ -819,7 +819,7 @@ unverified proc symbolic(e,frame,demand) uses [demandLeft,guardKind,byte,count,p
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
     [op,e] var k = op[e];
-    [k] if (k=="num") { [interval,val,e] return interval(val[e],0,2); }
+    [k] if (k=="num" || k=="text") { [interval,val,e] return interval(val[e],0,2); }
     [k] if (k=="id") { [savedValue,checked,refine,copyVal,env,frame,slot,e,at] return savedValue(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
@@ -1032,7 +1032,7 @@ unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,del
     [] return 1;
 }
 
-unverified proc checkPath(f,s,byDefinition) uses [storeRow,equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,interval,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,low,high,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+unverified proc checkPath(f,s,byDefinition) uses [paramUnit,storeRow,equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,interval,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,low,high,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [storeRow,paths,f] var pathId = storeRow(paths[f,1],1024);
     [pathId] if (!pathId) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [resetPath,top,termCount,orderCount,choiceGroups,readCount,regionCount,disjointCount,axes]
@@ -1105,7 +1105,10 @@ unverified proc checkPath(f,s,byDefinition) uses [storeRow,equationFact,projectE
             [] j = 0;
             [j,arity,f] while (j<arity[f]) {
                 [j] if (j) { [warn] warn(", "); }
-                [warn,parameter,s,j] warn(parameter[s*8+j]); [warn] warn("="); [warnNum,low,j] warnNum(low[j]);
+                [warn,parameter,s,j] warn(parameter[s*8+j]); [warn] warn("=");
+                // Strings cannot be split. Their lower corner is the empty string.
+                [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [warn] warn("\"\""); }
+                else { [warnNum,low,j] warnNum(low[j]); }
                 [j] j = j+1;
             }
             [warn] warn(")\n");

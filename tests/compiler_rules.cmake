@@ -39,6 +39,10 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# A text comparison accepts two strings, never an integer operand or arithmetic.
+string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
+               "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StringRule")
 # Unary/binary minus, explicit slice tags, operand types and direct edges.
 string(REPLACE "priority <= 3 ? 2 : priority <= 5 ? 3"
                "priority <= 4 ? 2 : priority <= 5 ? 3" broken "${original}")

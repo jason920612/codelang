@@ -1,6 +1,6 @@
 // A freestanding C11 entry point. No user pointer, I/O, string parser,
 // mutable globals or runtime header crosses the application boundary.
-unverified proc moduleSignature(f) uses [extent,spec,argType,put,fnName,arity,num] {
+unverified proc moduleSignature(f) uses [paramUnit,extent,spec,argType,put,fnName,arity,num] {
     [put] put("struct cl_result_"); [put,fnName,f] put(fnName[f]);
     [put] put(" cl_api_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [arity,f] if (!arity[f]) { [put] put("void"); }
@@ -8,13 +8,13 @@ unverified proc moduleSignature(f) uses [extent,spec,argType,put,fnName,arity,nu
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(", "); }
         [extent,spec,f,j] if (extent[8192+spec[f]*8+j]) { [argType,f,j] argType(f,j); [put] put(" input"); }
-        else { [put] put("long long v"); }
+        else { [put,paramUnit,spec,f,j] put(paramUnit[spec[f]*8+j]=="$string" ? "struct cl_string input" : "long long v"); }
         [num,j] num(j);
         [j] j = j+1;
     }
     [put] return put(")");
 }
-unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
     // Check same-unit includes and separate linking against the same layout.
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
@@ -29,14 +29,20 @@ unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,
             [j] j = j+1;
         }
     } else { [put] put("v1_"); }
+    [outUnit,s] if (outUnit[s]=="$string") { [put] put("t_"); }
     [num,arity,f] num(arity[f]);
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [put] put("_"); [num,extent,s,j] num(extent[8192+s*8+j]);
+        [put] put("_");
+        [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [put] put("t"); }
+        else { [num,extent,s,j] num(extent[8192+s*8+j]); }
         [j] j = j+1;
     }
     [put] put("_"); [put,fnName,f] put(fnName[f]);
     [finish] var layoutName = finish();
+    [strings] if (strings[0]) {
+        [put] put("#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n");
+    }
     [put] put("#ifdef CL_API_DEFINED_"); [put,fnName,f] put(fnName[f]);
     [put] put("\n#ifndef CL_LAYOUT_"); [put,layoutName] put(layoutName);
     [put] put("\n#error incompatible Codelang parameter layout\n#endif\n#else\n#define CL_API_DEFINED_"); [put,fnName,f] put(fnName[f]);
@@ -51,7 +57,7 @@ unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,
         [j] j = j+1;
     }
     [put] put("\nstruct cl_result_"); [put,fnName,f] put(fnName[f]);
-    [put] put(" { int status; long long value;");
+    [put,outUnit,s] put(outUnit[s]=="$string" ? " { int status; struct cl_string value;" : " { int status; long long value;");
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [updateCount,s,j] if (updateCount[s*8+j]) {
@@ -65,7 +71,7 @@ unverified proc moduleHeader(f) uses [writeCount,updateCount,capture,finish,num,
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
@@ -75,6 +81,12 @@ unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,
     }
     [moduleHeader,f] moduleHeader(f);
     [mode] if (mode==1) { [] return 0; }
+    // Keep exported modules freestanding, including their byte comparisons.
+    [strings] if (strings[0]) {
+        [put] put("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\n");
+        [put] put("static inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return 1;\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\n");
+        [put] put("static inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
+    }
     [] i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [schedule,i] var g = schedule[i];
@@ -88,29 +100,35 @@ unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,
     [put] put(" {\n    struct cl_result_"); [put,fnName,f] put(fnName[f]);
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
-    [put] put(" r = {1, 0");
+    [outUnit,s] var asText = outUnit[s]=="$string";
+    [put,asText] put(asText ? " r = {1, {{0}}" : " r = {1, 0");
     [] i = 0;
     [i,writes] while (i<writes) { [put] put(", {{0}}"); [i] i = i+1; }
     [put] put("};\n");
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [s,i] var p = s*8+i;
-        [extent,p] var width = extent[8192+p];
-        [width] if (width) {
-            [put,p,updateCount] put(updateCount[p] ? "    long long *v" : "    const long long *v");
-            [num,i] num(i); [put] put(" = input"); [num,i] num(i);
-            [put] put(".data;\n    for (int j=0; j<"); [num,width] num(width); [put] put("; ++j)\n");
+        [paramUnit,p] if (paramUnit[p]=="$string") {
+            [put] put("    const char *v"); [num,i] num(i); [put] put(" = input"); [num,i] num(i);
+            [put] put(".data;\n    if (cl_text_length(v"); [num,i] num(i); [put] put(")<0) return r;\n");
+        } else {
+            [extent,p] var width = extent[8192+p];
+            [width] if (width) {
+                [put,p,updateCount] put(updateCount[p] ? "    long long *v" : "    const long long *v");
+                [num,i] num(i); [put] put(" = input"); [num,i] num(i);
+                [put] put(".data;\n    for (int j=0; j<"); [num,width] num(width); [put] put("; ++j)\n");
+            }
+            [put] put("    if (v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
+            [put] put(" < "); [showNumber,lower,p] showNumber(lower[p],2);
+            [put] put(" || v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
+            [put] put(" > "); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") return r;\n");
         }
-        [put] put("    if (v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
-        [put] put(" < "); [showNumber,lower,p] showNumber(lower[p],2);
-        [put] put(" || v"); [num,i] num(i); [width] if (width) { [put] put("[j]"); }
-        [put] put(" > "); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") return r;\n");
         [i] i = i+1;
     }
     [pre,s] if (pre[s]) {
         [put] put("    r.status = 2;\n    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return r;\n");
     }
-    [put] put("    r.value = f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
+    [put,asText] put(asText ? "    const char *value = f_" : "    r.value = f_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [i] if (i) { [put] put(", "); }
@@ -118,6 +136,9 @@ unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,
         [i] i = i+1;
     }
     [put] put(");\n");
+    [asText] if (asText) {
+        [put] put("    int n = cl_text_length(value);\n    if (n<0) return r;\n    for (int j=0; j<=n; ++j) r.value.data[j] = value[j];\n");
+    }
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [updateCount,s,i] if (updateCount[s*8+i]) {
@@ -131,12 +152,12 @@ unverified proc emitModule(f,mode) uses [isExempt,writeCount,updateCount,extent,
 
 // Each wave is an antichain of the checked dataflow graph. Only the selected
 // entry uses parallel sections. All child calls remain serial and local.
-unverified proc emitWaves(f) uses [nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
+unverified proc emitWaves(f) uses [nodeUnit,nodeCount,put,num,arity,wave,showExpr,nodeExpr,retSlot] {
     [f] var first = f*32;
     [first,nodeCount,f] var limit = first+nodeCount[f];
     [first] var i = first;
     [i,limit] while (i<limit) {
-        [put] put("    long long v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(";\n");
+        [put,nodeUnit,i] put(nodeUnit[i]=="$string" ? "    const char *v" : "    long long v"); [num,arity,f,i,first] num(arity[f]+i-first); [put] put(";\n");
         [i] i = i+1;
     }
     [] var level = 1;

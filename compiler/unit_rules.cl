@@ -1,3 +1,17 @@
+// Strings have one semantic type, independent of numeric units.
+// Only matching string operands may be compared or selected.
+// Operation 0 is a binding, 1 is equality, 2 is integer arithmetic.
+intent StringRule(leftText: 0..1, rightText: 0..1, operation: 0..2) -> -1..1 {
+    uses [];
+    ensures result == (leftText == 0 && rightText == 0 ? 0 :
+        leftText == 1 && rightText == 1 && operation != 2 ? 1 : -1);
+}
+proc stringRule implements StringRule {
+    [leftText,rightText] if (leftText != rightText) { [] return -1; }
+    [leftText] if (leftText == 0) { [] return 0; }
+    [operation] return operation < 2 ? 1 : -1;
+}
+
 // Interned unit names are in 1..65535. Zero denotes an ordinary
 // integer. The literal marker is outside both domains and can never
 // appear in a declared type or a normalized product.

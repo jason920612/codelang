@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.90.0 LANGUAGES C)
+project(codelang VERSION 1.91.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -52,7 +52,17 @@ set(CL_HOST_COMPILER "" CACHE FILEPATH "Existing clc executable to use instead o
 option(CL_INCREMENTAL "Reuse the host's verification and C output on Windows" ON)
 # The C seed is an exact reproducible snapshot of the checked compiler.
 # It uses the same dependency, contract, sequencing and bounds checks.
-add_executable(clc-seed EXCLUDE_FROM_ALL bootstrap/seed.c)
+# Keep source literals and command-line string arguments in the same encoding.
+if(WIN32)
+  if(MSVC)
+    set(CL_UTF8 bootstrap/utf8.manifest)
+  else()
+    enable_language(RC)
+    set(CL_UTF8 bootstrap/utf8.rc)
+    set_property(SOURCE bootstrap/utf8.rc PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/utf8.manifest")
+  endif()
+endif()
+add_executable(clc-seed EXCLUDE_FROM_ALL bootstrap/seed.c ${CL_UTF8})
 target_include_directories(clc-seed PRIVATE bootstrap)
 # Independent pure-function implementation. Never used to translate procedures.
 add_executable(clc-reference EXCLUDE_FROM_ALL src/main.c src/run.c ${CORE})
@@ -79,7 +89,7 @@ function(compiler_generation target previous source)
              "-DOUTPUT=${output}" "-DCONTRACTS=${COMPILER_CONTRACTS}" "-DEFFECTS=${COMPILER_EFFECTS}" "-DSNAPSHOT=${snapshot}" -P "${TRANSLATE}"
      DEPENDS ${previous} "${COMPILER_SOURCE}" ${COMPILER_MEMBERS} "${COMPILER_CONTRACTS}" "${COMPILER_EFFECTS}" "${TRANSLATE}" bootstrap/sources.cmake ${dispatch_inputs}
      COMMENT "Compiling compiler.cl with ${previous}" VERBATIM)
-  add_executable(${target} "${output}")
+  add_executable(${target} "${output}" ${CL_UTF8})
   target_include_directories(${target} PRIVATE bootstrap)
   if(WIN32)
     target_compile_definitions(${target} PRIVATE CLC_LOCAL_CACHE)
@@ -94,9 +104,9 @@ function(compiler_generation target previous source)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     # The last two generations must use the same flags.
     if(target STREQUAL "clc-first")
-      target_compile_options(${target} PRIVATE -O0 -ftrapv)
+      target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O0;-ftrapv>")
     else()
-      target_compile_options(${target} PRIVATE "$<$<CONFIG:Release>:-O1>")
+      target_compile_options(${target} PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Release>>:-O1>")
     endif()
   endif()
 endfunction()
