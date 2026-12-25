@@ -23,7 +23,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,built
     [nb,nextIndex] var b = nextIndex(nb[0],513);
     [b] if (!b) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
-    [readWord] var name = readWord(1);
+    [readWord] var name = readWord(-2);
     [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
     [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
     [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
@@ -32,14 +32,14 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,built
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,graphExpr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,readWord,stTop,after,stLine,row,deps,edges,peek,action,rhs,graphExpr,yes,procBlock,no,variable,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
     [] var tail = 0;
     // At the outer checked block the reader owns the optional proof
     // and closing brace. Every ordinary statement starts with its edges.
-    [safe,depth,peek,currentToken,take] while (safe && !depth ? peek(currentToken,"$string")=="[" : !take("}")) {
+    [safe,depth,peek,currentToken,readWord] while (safe && !depth ? peek(currentToken,"$string")=="[" : !readWord("}")) {
         [storeRow,stTop] var i = storeRow(stTop,16383);
         [i] if (!i) { [error] error("limit"); }
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] start = i; }
@@ -48,18 +48,18 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
         [deps,i,edges] deps[i] = edges();
         [peek,currentToken] var k = peek(currentToken,"$string");
         [k] if (k=="if" || k=="while") {
-            [action,i,take] action[i] = take(0);
+            [action,i,readWord] action[i] = readWord(0);
             [need] need("(");
             [rhs,i,graphExpr] rhs[i] = graphExpr(0);
             [need] need(")");
             [safe,k] if (safe && k=="while") { [readProof,i] readProof(i); }
             [yes,i,procBlock,depth,safe] yes[i] = procBlock(depth+1,safe);
-            [k,take] if (k=="if" && take("else")) { [no,i,procBlock,depth,safe] no[i] = procBlock(depth+1,safe); }
+            [k,readWord] if (k=="if" && readWord("else")) { [no,i,procBlock,depth,safe] no[i] = procBlock(depth+1,safe); }
         } else {
-            [take] if (take("var")) {
+            [readWord] if (readWord("var")) {
                 [action,i] action[i] = "var";
                 [varLine,i,row,currentToken] varLine[i] = row(currentToken);
-                [variable,i,readWord] variable[i] = readWord(1);
+                [variable,i,readWord] variable[i] = readWord(-2);
                 [safe] if (safe) { [readRange,i] readRange(i); }
                 [need] need("=");
                 [rhs,i,graphExpr] rhs[i] = graphExpr(0);
@@ -68,11 +68,11 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
                 [k,safe,tokenKind,ahead] var transfer = (safe ? k=="seal" || k=="release" : k=="stream") && tokenKind(ahead)==1;
                 [transfer,k,safe,tokenText,ahead] if (transfer || k=="return" ||
                     safe && k=="assert" && tokenText(ahead)!="=" && tokenText(ahead)!="[") {
-                    [action,i,take] action[i] = take(0);
+                    [action,i,readWord] action[i] = readWord(0);
                     [rhs,i,graphExpr] rhs[i] = graphExpr(0);
                 } else {
                     [graphExpr] var v = graphExpr(0);
-                    [take] if (take("=")) {
+                    [readWord] if (readWord("=")) {
                         [op,v] if (op[v]!="id" && op[v]!="at") { [error] error("assignment"); }
                         [action,i] action[i] = "set";
                         [lhs,i,v] lhs[i] = v;
@@ -89,9 +89,9 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     }
     [start] return start;
 }
-unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,readWord,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
+unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,readWord,builtin,len,builtinNames,error,row,need,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,procBlock,currentToken] {
     [peek,currentToken] while (peek(currentToken,"$string")) {
-        [take] if (take("buffer")) {
+        [readWord] if (readWord("buffer")) {
             [readBuffer] readBuffer();
             [need] need(";");
         } else {
@@ -100,17 +100,17 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,rea
             [readDeclaration] var f = readDeclaration(0);
             [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
             [need] need("(");
-            [take] if (!take(")")) {
+            [readWord] if (!readWord(")")) {
                 [] var more = 1;
                 [more] while (more) {
                     [arity,f] if (arity[f]>=8) { [error] error("arity"); }
                     [row,currentToken] var at = row(currentToken);
                     [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                    [readWord] var key = readWord(1);
+                    [readWord] var key = readWord(-2);
                     [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
                     [arity,f,added] arity[f] = added;
                     [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
-                    [take] more = take(",");
+                    [readWord] more = readWord(",");
                 }
                 [need] need(")");
             }

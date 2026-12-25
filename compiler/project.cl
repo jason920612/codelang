@@ -16,7 +16,7 @@ unverified proc memberPath(directory,name,baseline) uses [memberLength,memberSte
     [capture] capture(); [put,directory] put(directory); [put,name] put(name);
     [finish] return finish();
 }
-unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,take,peek,currentToken] {
+unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken] {
     [need] need("[");
     // The caller's directory can be longer than a source string.
     // Compute it once and preserve the native path capacity.
@@ -27,7 +27,7 @@ unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,
     [more] while (more) {
         [fileCount] var i = fileCount[0]+1;
         [i] if (i>64) { [error] error("limit"); }
-        [memberPath,directory,readWord] var path = memberPath(directory,readWord(0),0);
+        [memberPath,directory,readWord] var path = memberPath(directory,readWord(-1),0);
         [] var j = 1;
         [j,i] while (j<i) {
             [files,j,path] if (files[j]==path) { [issue,row,path,currentToken] issue(row(currentToken),"duplicate-source",path); }
@@ -35,20 +35,20 @@ unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,
         }
         [files,i,path] files[i] = path;
         [fileCount,i] fileCount[0] = i;
-        [take] more = take(",");
+        [readWord] more = readWord(",");
     }
     [need] need("]"); [need] need(";");
     [peek,currentToken] while (peek(currentToken,"$string")) {
         [] var fieldIndex = 0;
-        [take] if (!take("strict")) {
-            [take] if (take("contracts")) { [] fieldIndex = 1; }
+        [readWord] if (!readWord("strict")) {
+            [readWord] if (readWord("contracts")) { [] fieldIndex = 1; }
             else {
-                [take] if (!take("effects")) { [error] error("trailing-data"); }
+                [readWord] if (!readWord("effects")) { [error] error("trailing-data"); }
                 [] fieldIndex = 2;
             }
         }
         [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-        [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(0),1) : 1;
+        [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
         [need] need(";");
     }
     [] return 0;
@@ -56,13 +56,13 @@ unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,len,issue,sourcePosition,cursor,setToken,tokens,peek,error,readPure,tails,field,wire,integer,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs,currentToken] {
+unverified proc loadProgram(root) uses [files,lex,read,readWord,manifest,fileCount,len,issue,sourcePosition,cursor,setToken,tokens,peek,error,readPure,tails,field,wire,integer,need,ns,nf,pureCount,resolve,verify,graphProcs,readProcs,checkProcs,currentToken] {
     [files,root] files[0] = root;
     [read,root] var input = read(root);
     [lex,input] lex(input,0,0);
     [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
     [] var seq = 0;
-    [take] if (take("project")) {
+    [readWord] if (readWord("project")) {
         [manifest,root] manifest(root);
         [] var next = 0;
         [] var total = 0;
@@ -81,7 +81,7 @@ unverified proc loadProgram(root) uses [files,lex,read,take,manifest,fileCount,l
             [i] i = i+1;
         }
     } else {
-        [take] if (take("{")) {
+        [readWord] if (readWord("{")) {
             [field] field("version",0);
             [wire,integer] wire[0] = integer(3);
             [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }

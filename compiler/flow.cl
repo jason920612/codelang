@@ -23,12 +23,12 @@ buffer flowScope[1];
 // A graph local carries its width and type in one bracketed record.
 // Formal views carry a separate width, after the type in a graph and
 // before it in source. Only a local can name a length parameter.
-unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0]!=0;
     [cellOwner,i] var owner = cellOwner(i);
-    [owner,json,take] if (json ? !owner || take(",") : take("[")) {
+    [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
         [json] if (json) { [need] need("["); }
-        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) { [lengthName,i,readWord] lengthName[i] = readWord(1); }
+        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) { [lengthName,i,readWord] lengthName[i] = readWord(-2); }
         else {
             [declareWidth,extent,i,viewCells,owner,integer,json] var valid =
                 declareWidth(extent[i,1],viewCells[owner,1],integer(0),owner,json);
@@ -37,11 +37,11 @@ unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,type
         [json,owner] if (json && !owner) { [need] need(","); }
         else { [indexUnit,i,dimension] indexUnit[i] = dimension(1); [need] need("]"); }
     }
-    [owner,json,take] if (!owner && (json || take(":"))) {
+    [owner,json,readWord] if (!owner && (json || readWord(":"))) {
         [typed,i] typed[i] = 1;
         [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
             [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
-            [take] take(0);
+            [readWord] readWord(0);
             [strings] strings[0] = 1;
             [storeBounds,varLo,i,varHi,varUnit] storeBounds(varLo[i,1],varHi[i,1],varUnit[i,1],0,536870912,"$string",1);
         } else {
@@ -50,8 +50,8 @@ unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,type
             [varHi,i,integer] varHi[i] = integer(2);
             [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
             [json] if (json) {
-                [take] if (take(",")) {
-                    [varUnit,i,take,dimension] varUnit[i] = take("null") ? 0 : dimension(0);
+                [readWord] if (readWord(",")) {
+                    [varUnit,i,readWord,dimension] varUnit[i] = readWord("null") ? 0 : dimension(0);
                     [indexUnit,i,dimension] indexUnit[i] = dimension(1);
                     [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
                 }
@@ -63,17 +63,17 @@ unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,type
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,take,error,invDeps,edges,invExpr,graphExpr,rankDeps,rankExpr,currentToken] {
+unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,readWord,error,invDeps,edges,invExpr,graphExpr,rankDeps,rankExpr,currentToken] {
     [wire] var json = wire[0];
     [invLine,i,row,currentToken] invLine[i] = row(currentToken);
     [json] if (json) { [need] need("["); }
-    else { [take] if (!take("invariant")) { [error] error("loop-invariant"); } }
+    else { [readWord] if (!readWord("invariant")) { [error] error("loop-invariant"); } }
     [invDeps,i,edges] invDeps[i] = edges();
     [json] if (json) { [need] need(","); }
     [invExpr,i,json,graphExpr] invExpr[i] = graphExpr(json!=0);
     [need,json] need(json ? "," : ";");
     [rankLine,i,row,currentToken] rankLine[i] = row(currentToken);
-    [json,take] if (!json && !take("decreases")) { [error] error("loop-decreases"); }
+    [json,readWord] if (!json && !readWord("decreases")) { [error] error("loop-decreases"); }
     [rankDeps,i,edges] rankDeps[i] = edges();
     [json] if (json) { [need] need(","); }
     [rankExpr,i,json,graphExpr] rankExpr[i] = graphExpr(json!=0);

@@ -11,7 +11,7 @@ buffer updateLine[16400];
 
 unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
     [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
-    [readWord] var name = readWord(1);
+    [readWord] var name = readWord(-2);
     [] var j = 0;
     [j,inputs,s,parameter,name] while (j<inputs[s] && parameter[s*8+j]!=name) { [j] j = j+1; }
     [s,j] var p = s*8+j;
@@ -27,7 +27,7 @@ unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intent
     [updateValue,u,json,graphExpr] updateValue[u] = graphExpr(json!=0);
     [need,json] return need(json ? "]" : ";");
 }
-unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,take,currentToken] {
+unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,readWord,currentToken] {
     [wire] if (!wire[0]) {
         [peek,currentToken] while (peek(currentToken,"$string")=="updates") {
             [row,currentToken] var at = row(currentToken);
@@ -38,12 +38,12 @@ unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,take,cur
     }
     [field] field("updates",0);
     [need] need("[");
-    [take] if (!take("[")) { [readClause,s,row,currentToken] return readClause(s,row(currentToken),1); }
+    [readWord] if (!readWord("[")) { [readClause,s,row,currentToken] return readClause(s,row(currentToken),1); }
     [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
     [need] need(",");
     [need] need("[");
     [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
-    [take] while (take(",")) {
+    [readWord] while (readWord(",")) {
         [need] need("[");
         [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
     }

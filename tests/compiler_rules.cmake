@@ -440,9 +440,18 @@ reject("${broken}" "(proof-required|postcondition) ReferenceView")
 string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
                "[c,alpha,digit] = alpha(c) == 1 ? 0 : digit(c)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WordByte")
-string(REPLACE "kind == 3 ? asName : -1"
-               "kind == 3 ? 0 : -1" broken "${original}")
+string(REPLACE [=[kind == 3 ? (request == -1 ? -1 : 0) : -5]=]
+               [=[kind == 3 ? (request == -1 ? 0 : -1) : -5]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WordMode")
+string(REPLACE [=[json != 0 || request == -1]=]
+               [=[json == 1 || request == -1]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WordMode")
+string(REPLACE [=[kind != 1 ? -4 : -1]=]
+               [=[kind != 1 ? -5 : -1]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WordMode")
+string(REPLACE [=[return [code] = code == -1 ? "unexpected-eof" : code == -4 ? "expected-name" :]=]
+               [=[return [code] = code == -1 ? "unexpected-eof" : code == -5 ? "expected-name" :]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WordError")
 string(REPLACE "used == 0 ? alpha(c) : wordByte(c)" "used == 0 ? wordByte(c) : alpha(c)" broken "${original}")
 reject("${broken}" "proof-required NameStep")
 string(REPLACE "used < 63 ? used + 1 : -3" "used < 62 ? used + 1 : -3" broken "${original}")
@@ -863,7 +872,20 @@ string(REPLACE "moved == 1 ? next : position[0]" "moved == 1 ? position[0] : nex
 reject("${broken}" "update-value position")
 string(REPLACE "moved == 1 ? following : current[0]" "moved == 1 ? current[0] : following" broken "${original}")
 reject("${broken}" "update-value current")
-string(REPLACE "expected == 0 ? prior : 1" "expected == 0 ? prior : 0" broken "${original}")
+string(REPLACE [=[[scan] if (scan < -1)]=]
+               [=[[scan] if (scan < -2)]=] broken "${original}")
+reject("${broken}" "proof-required Pop")
+string(REPLACE [=[[scan] return scan;]=]
+               [=[[scan] return scan+1;]=] broken "${original}")
+reject("${broken}" "proof-required Pop")
+string(REPLACE [=[expected <= 0 || tokenKind(current[0]) != 3]=]
+               [=[expected == 0 || tokenKind(current[0]) != 3]=] broken "${original}")
+reject("${broken}" "proof-required Pop")
+string(REPLACE [=[expected <= 0 ? prior : 1]=]
+               [=[expected <= 0 ? prior : 0]=] broken "${original}")
+reject("${broken}" "proof-required Pop")
+string(REPLACE [=[expected <= 0 ? prior : 1]=]
+               [=[expected == 0 ? prior : 1]=] broken "${original}")
 reject("${broken}" "proof-required Pop")
 string(REPLACE "if (moved == 0) { [] return -1; }" "if (moved == 0) { [] return 0; }" broken "${original}")
 reject("${broken}" "proof-required Pop")

@@ -6229,15 +6229,23 @@ def check_token_cursor():
     # Only the second case advances, even immediately before a member EOF.
     eof, following = 524288, 589888
     quoted, syntax = 720896 + 16, 589824 + 16
-    assert read("pop", 25, eof, following, 0) == [-1, 25, eof]
-    assert read("pop", 25, eof, following, 16) == [0, 25, eof]
-    assert read("pop", 25, 720896, eof, 0) == [0, 26, eof]
-    assert read("pop", 25, quoted, following, 16) == [0, 25, quoted]
-    assert read("pop", 25, quoted, following, 0) == [16, 26, following]
-    assert read("pop", 25, syntax, following, 16) == [1, 26, following]
-    assert read("pop", 25, syntax, following, 17) == [0, 25, syntax]
-    assert read("pop", 1048574, syntax, eof, 0) == [16, 1048575, eof]
-    assert read("pop", 1048575, syntax, following, 16) == [-1, 1048575, syntax]
+    assert read("pop", 25, eof, following, 0, -1) == [-1, 25, eof]
+    assert read("pop", 25, eof, following, 16, -1) == [0, 25, eof]
+    assert read("pop", 25, 720896, eof, 0, -1) == [0, 26, eof]
+    assert read("pop", 25, quoted, following, 16, -1) == [0, 25, quoted]
+    assert read("pop", 25, quoted, following, 0, -1) == [16, 26, following]
+    assert read("pop", 25, syntax, following, 16, -1) == [1, 26, following]
+    assert read("pop", 25, syntax, following, 17, -1) == [0, 25, syntax]
+    assert read("pop", 1048574, syntax, eof, 0, -1) == [16, 1048575, eof]
+    assert read("pop", 1048575, syntax, following, 16, -1) == [-1, 1048575, syntax]
+    # Quoted text, source identifiers and graph identifiers are explicit
+    # requests. Failed validation preserves both cells even at EOF.
+    assert read("pop", 25, 720896, eof, -1, -1) == [0, 26, eof]
+    assert read("pop", 25, syntax, following, -2, -1) == [16, 26, following]
+    assert read("pop", 25, quoted, following, -2, -1) == [16, 26, following]
+    for reason in (-5, -4, -3, -2):
+        assert read("pop", 25, quoted, following, -2, reason) == [reason, 25, quoted]
+    assert read("pop", 25, eof, following, -1, -5) == [-5, 25, eof]
     assert read("peek", 720896, 77) == [77]  # quoted empty string
     assert read("peek", 524288, 77) == [0]
     assert read("row", 67658620665855) == [129048577]

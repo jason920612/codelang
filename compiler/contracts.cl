@@ -40,16 +40,19 @@ fn nameStep implements NameStep {
         used == 0 ? -2 : quoted == 0 || c == 0 ? -1 : -2;
 }
 
-// Source names already passed the lexer. Graph names require checking
-// the quoted contents before the cursor leaves the offending token.
-intent WordMode(asName: 0..1, json: 0..1, kind: 0..7) -> -2..1 {
+// -1 admits the token, 0 starts a scan of a quoted identifier.
+// NameStep uses -2 and -3 for invalid bytes and excess length.
+// Wrong token kinds have distinct diagnostics before any cursor change.
+intent WordMode(request: -2..65535, json: 0..2, kind: 0..7) -> -5..0 {
     uses [];
-    ensures result == (asName == 1 && json == 0 ? (kind == 1 ? 0 : -2) :
-        kind != 3 ? -1 : asName);
+    ensures result == (request >= 0 ? -1 :
+        request == -2 && json == 0 ? (kind == 1 ? -1 : -4) :
+        kind != 3 ? -5 : request == -2 ? 0 : -1);
 }
 fn wordMode implements WordMode {
-    return [json,asName,kind] = json == 1 || asName == 0 ? (kind == 3 ? asName : -1) :
-        kind != 1 ? -2 : 0;
+    return [request,json,kind] = request >= 0 ? -1 :
+        json != 0 || request == -1 ? (kind == 3 ? (request == -1 ? -1 : 0) : -5) :
+        kind != 1 ? -4 : -1;
 }
 
 // Positive values are the packed token kinds. LF advances the line,

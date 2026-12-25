@@ -172,6 +172,16 @@ proc recordDependency implements RecordDependency {
     [binding,reference] return binding[0] == reference ? 1 : 0;
 }
 
+intent WordError(code: -5..-1) -> string {
+    uses [];
+    ensures result == (code == -1 ? "unexpected-eof" : code == -4 ? "expected-name" :
+        code == -5 ? "graph-string" : "identifier");
+}
+fn wordError implements WordError {
+    return [code] = code == -1 ? "unexpected-eof" : code == -4 ? "expected-name" :
+        code == -5 ? "graph-string" : "identifier";
+}
+
 intent EdgeFault(requested: 0..65535, declared: 0..65535) -> string {
     uses [];
     ensures result == (requested == 0 ? "unused-dependency" :

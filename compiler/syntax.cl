@@ -82,38 +82,27 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
     [n] return n;
 }
 unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
-// A zero request reads the current spelling. The checked cursor rule
-// decides matches and updates both cells, including on a failed probe.
-unverified proc take(s) uses [pop,cursor,currentToken,nextToken,error,tokens] {
-    [nextToken,cursor,currentToken] var next = nextToken(cursor,currentToken);
-    [pop,cursor,currentToken,tokens,next,s] var value = pop(cursor,currentToken,tokens[next],s);
-    [value] if (value<0) { [error] error("unexpected-eof"); }
-    [value] return value;
-}
-unverified proc need(s) uses [take,issue,row,currentToken] {
-    [take,s] if (!take(s)) { [issue,row,s,currentToken] issue(row(currentToken),"expected",s); }
+unverified proc need(s) uses [readWord,issue,row,currentToken] {
+    [readWord,s] if (!readWord(s)) { [issue,row,s,currentToken] issue(row(currentToken),"expected",s); }
     [] return 0;
 }
 buffer wire[1];
-// asName distinguishes identifiers from quoted text such as operators,
-// project paths and field names. Only consume a fully checked word.
-unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,nameStep,byte,take] {
-    [wordMode,asName,wire,tokenKind,currentToken] var mode = wordMode(asName,wire[0]!=0,tokenKind(currentToken[0]));
-    [mode] if (mode<0) { [error,mode] error(mode==-2 ? "expected-name" : "graph-string"); }
-    [mode] if (mode) {
-        [tokenText,currentToken] var id = tokenText(currentToken[0]);
-        [] var used = 0;
-        [used] while (used>=0) {
-            [nameStep,used,byte,id] used = nameStep(used,byte(id,used),1);
-        }
-        [used] if (used< -1) { [error] error("identifier"); }
+// A positive spelling probes a delimiter. Zero consumes any token,
+// -1 reads quoted text, -2 reads a source or graph identifier.
+// Only a quoted identifier requires scanning before advancing.
+unverified proc readWord(request) uses [wordMode,wire,tokenKind,currentToken,nameStep,byte,tokenText,pop,cursor,tokens,nextToken,error,wordError] {
+    [wordMode,request,wire,tokenKind,currentToken] var used = wordMode(request,wire[0],tokenKind(currentToken[0]));
+    [used] while (used>=0) {
+        [nameStep,used,byte,tokenText,currentToken] used = nameStep(used,byte(tokenText(currentToken[0]),used),1);
     }
-    [take] return take(0);
+    [pop,cursor,currentToken,tokens,nextToken,request,used] var value =
+        pop(cursor,currentToken,tokens[nextToken(cursor,currentToken)],request,used);
+    [value,error,wordError] return value<0 ? error(wordError(value)) : value;
 }
 // Mode 3 applies graph spelling rules even before the version is known.
 // Leave the cursor at the offending token until all digits are accepted.
-unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue] {
-    [mode,take] var minus = mode==2 && take("-");
+unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue] {
+    [mode,readWord] var minus = mode==2 && readWord("-");
     [mode,wire] var json = mode==3 || wire[0]!=0;
     [tokenText,currentToken] var raw = tokenText(currentToken[0]);
     [integerToken,mode,json,minus,tokenKind,currentToken,byte,raw] var form =
@@ -130,7 +119,7 @@ unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToke
         [i] i = i+1;
     }
     [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
-    [take] take(0);
+    [readWord] readWord(0);
     [decimalValue,neg,x] return decimalValue(x,neg);
 }
 
@@ -163,22 +152,22 @@ unverified proc has(list,name,at,reference,owner) uses [edgeWindow,edge,seen,sca
     }
     [k] return k;
 }
-unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken,finishEdges,seen] {
+unverified proc edges() uses [nextIndex,error,need,edgeTop,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken,finishEdges,seen] {
     [need] need("[");
     [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
     [base] if (!base) { [error] error("limit"); }
     [base] var i = base;
-    [take] if (!take("]")) {
+    [readWord] if (!readWord("]")) {
         // Parsing can resume after the contracted functions were bound.
         // Only the statement half of each name is reused by the parser.
         [edgeWindow] edgeWindow[0] = 0;
         [] var more = 1;
         [more] while (more) {
-            [readWord] var name = readWord(1);
+            [readWord] var name = readWord(-2);
             [declareEdge,edgeIndex,name,edge,i,base] i = declareEdge(edgeIndex[name,1],edge[i,1],base,i,name);
             [i] if (i<0) { [issue,row,name,currentToken] issue(row(currentToken),"duplicate",name); }
             [i] if (!i) { [error] error("limit"); }
-            [take] more = take(",");
+            [readWord] more = readWord(",");
         }
         [need] need("]");
     }
@@ -221,7 +210,7 @@ buffer pendingArgs[512];
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
-unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,currentToken,readyTag,saveDirect,childEdge,attachOperand,count,height,child] {
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,currentToken,readyTag,saveDirect,childEdge,attachOperand,count,height,child] {
     [] var n = 0;
     [nameOrFirst] if (nameOrFirst<0) {
         [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
@@ -229,17 +218,17 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,take
         [] nameOrFirst = 0;
     } else {
         [form,error] var close = form ? (form==-8 ? ")" : "]") : error("operator");
-        [form,take,peek,close,currentToken] var more = form>0 ? take(",") : peek(currentToken,"$string")!=close;
+        [form,readWord,peek,close,currentToken] var more = form>0 ? readWord(",") : peek(currentToken,"$string")!=close;
         [more] while (more) {
             [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
             [saveOperand,pendingArgs,pendingSlot,level,n,form,graphExpr,depth,parseExpr,eTop] n =
                 saveOperand(pendingArgs[pendingSlot(level,n),1],n,
                     form>0 ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1),eTop[0]);
-            [form,n,take] if (form==-9 && n==1 && take(":")) {
+            [form,n,readWord] if (form==-9 && n==1 && readWord(":")) {
                 [] k = "span";
                 [] form = -10;
                 [] more = 1;
-            } else { [take] more = take(","); }
+            } else { [readWord] more = readWord(","); }
         }
         [need,close] need(close);
         [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
@@ -260,9 +249,9 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,take
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,make,tokenKind,integer,readWord,currentToken,peek,operatorClass,byte] {
+unverified proc primary(depth,level) uses [readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
-    [take] if (take("(")) {
+    [readWord] if (readWord("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
         [need] need(")");
         [sub] return sub;
@@ -270,7 +259,7 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
     [peek,currentToken] var prefix = peek(currentToken,"$string");
     [operatorClass,byte,prefix] var family = operatorClass(byte(prefix,0),byte(prefix,1));
     [family] if (family>=5) {
-        [take] take(0);
+        [readWord] readWord(0);
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
             [make,integer,at] return make("num",integer(1),at);
         }
@@ -279,13 +268,13 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
     }
     [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
     [category] if (category==2) { [make,integer,at] return make("num",integer(0),at); }
-    [category] if (category==3) { [make,take,at] return make("text",take(0),at); }
-    [readWord] var name = readWord(1);
-    [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
-    [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
+    [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at); }
+    [readWord] var name = readWord(-2);
+    [readWord] if (readWord("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
+    [readWord] if (readWord("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
     [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,take,parseExpr,readOperands,need,currentToken] {
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,readWord,parseExpr,readOperands,need,currentToken] {
     [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
     [primary,depth,level] var x = primary(depth,level);
@@ -295,7 +284,7 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
         [operandFloor,prec,byte,look,p] right = operandFloor(prec(byte(look,0),byte(look,1)),p,look=="?");
         [right] if (right) {
             [row,currentToken] var at = row(currentToken);
-            [take] var k = take(0);
+            [readWord] var k = readWord(0);
             [parseExpr,right,depth,level] var y = parseExpr(right,depth+1,level+1);
             [right] if (right==1) {
                 [need] need(":");
@@ -324,7 +313,7 @@ unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,curren
     [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
-    [readWord] var name = readWord(1);
+    [readWord] var name = readWord(-2);
     [] var inserted = 0;
     [isIntent] if (isIntent) {
         [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] inserted =

@@ -1,11 +1,11 @@
 // Graph v2 represents an ordered block as an array of statements. The
 // 'unverified' tag is mandatory on each exported procedure.
-unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,readWord,action,variable,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
+unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRange,error,need,readWord,stTop,after,stLine,row,deps,edges,action,variable,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("[");
     [] var first = 0;
     [] var tail = 0;
-    [take] if (take("]")) { [] return 0; }
+    [readWord] if (readWord("]")) { [] return 0; }
     [] var more = 1;
     [more] while (more) {
         [need] need("[");
@@ -16,10 +16,10 @@ unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRang
         [stLine,i,row,currentToken] stLine[i] = row(currentToken);
         [deps,i,edges] deps[i] = edges();
         [need] need(",");
-        [readWord] var k = readWord(0);
+        [readWord] var k = readWord(-1);
         [action,i,k] action[i] = k;
         [need] need(",");
-        [k] if (k=="var") { [varLine,i,row,currentToken] varLine[i] = row(currentToken); [variable,i,readWord] variable[i] = readWord(1); [need] need(","); [safe] if (safe) { [readRange,i] readRange(i); } }
+        [k] if (k=="var") { [varLine,i,row,currentToken] varLine[i] = row(currentToken); [variable,i,readWord] variable[i] = readWord(-2); [need] need(","); [safe] if (safe) { [readRange,i] readRange(i); } }
         [k] if (k=="set") {
             [graphExpr] var l = graphExpr(1);
             [op,l] if (op[l]!="id" && op[l]!="at") { [error] error("assignment"); }
@@ -40,19 +40,19 @@ unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRang
             }
         }
         [need] need("]");
-        [take] more = take(",");
+        [readWord] more = readWord(",");
     }
     [need] need("]");
     [first] return first;
 }
-unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,take,readWord,builtin,len,builtinNames,error,row,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
+unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,readWord,builtin,len,builtinNames,error,row,readDeclaration,fnName,arity,argLine,addLocal,uses,edges,body,graphBlock,peek,currentToken] {
     [field] field("buffers",0); [need] need("[");
-    [take] if (!take("]")) {
+    [readWord] if (!readWord("]")) {
         [] var more = 1;
         [more] while (more) {
             [need] need("[");
             [readBuffer] readBuffer();
-            [take] more = take(",");
+            [readWord] more = readWord(",");
         }
         [need] need("]");
     }
@@ -63,24 +63,24 @@ unverified proc graphProcs() uses [issue,local,nameSlots,readBuffer,field,need,t
         [readDeclaration] var f = readDeclaration(0);
         [builtin,len,builtinNames,fnName,f] if (builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [error] error("reserved"); }
         [field] field("args",","); [need] need("[");
-        [take] if (!take("]")) {
+        [readWord] if (!readWord("]")) {
             [] var argsLeft = 1;
             [argsLeft] while (argsLeft) {
                 [arity,f] if (arity[f]>=8) { [error] error("arity"); }
                 [row,currentToken] var at = row(currentToken);
                 [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
-                [readWord] var key = readWord(1);
+                [readWord] var key = readWord(-2);
                 [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
                 [arity,f,added] arity[f] = added;
                 [arity,f] if (!arity[f]) { [issue,at,key] issue(at,"duplicate",key); }
-                [take] argsLeft = take(",");
+                [readWord] argsLeft = readWord(",");
             }
             [need] need("]");
         }
         [field] field("uses",","); [uses,f,edges] uses[f] = edges();
         [field] field("body",","); [body,f,graphBlock] body[f] = graphBlock(0,0);
         [need] need("}");
-        [take] again = take(",");
+        [readWord] again = readWord(",");
     }
     [need] need("]"); [need] need("}");
     [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }

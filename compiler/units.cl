@@ -209,20 +209,20 @@ unverified proc canonicalUnit(at) uses [atomCount,countFactors,exponent,issue,ca
 }
 // A required graph string starts directly at the name. Optional units
 // have a separator. Missing units must not clear a pending factor list.
-unverified proc dimension(optional) uses [row,atomCount,wire,parseFactors,readWord,take,need,factor,issue,canonicalUnit,currentToken] {
-    [optional,take,wire] if (optional && !take(wire[0] ? "," : "@")) { [] return 0; }
+unverified proc dimension(optional) uses [row,atomCount,wire,parseFactors,readWord,need,factor,issue,canonicalUnit,currentToken] {
+    [optional,readWord,wire] if (optional && !readWord(wire[0] ? "," : "@")) { [] return 0; }
     [row,currentToken] var at = row(currentToken);
     [atomCount] atomCount[0] = 0;
-    [wire] if (wire[0]) { [parseFactors,readWord,at] parseFactors(readWord(0),1,at); }
+    [wire] if (wire[0]) { [parseFactors,readWord,at] parseFactors(readWord(-1),1,at); }
     else {
-        [take] var k = take("1") ? -1 : 1;
+        [readWord] var k = readWord("1") ? -1 : 1;
         [k] if (k<0) { [need] need("/"); }
         [] var n = 0;
         [k] while (k) {
             [n] n = n+1;
             [n] if (n>16) { [issue,at] issue(at,"unit-limit","unit"); }
-            [factor,readWord,k,at] factor(readWord(1),k,at);
-            [take] k = take("*") ? 1 : take("/") ? -1 : 0;
+            [factor,readWord,k,at] factor(readWord(-2),k,at);
+            [readWord] k = readWord("*") ? 1 : readWord("/") ? -1 : 0;
         }
     }
     [canonicalUnit,at] var u = canonicalUnit(at);
