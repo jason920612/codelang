@@ -158,65 +158,71 @@ proc showView implements ShowView {
 // Read suffixes from right to left. A run separator (-1) consumes
 // one word and stops. Invalid options (-2) never reach the cache.
 intent OptionMode(argc: 4..2147483647, flag: string, endRun: 0..1, strictFlag: 0..1,
-                  empty: 0..1, noCache: 0..1, locked: 0..1, access: 0..1) -> -2..4 {
+                  value: 0..65535, preview: 0..1, flags[4]: 0..65535) -> -2..4 {
     uses [];
     ensures result == (endRun == 1 ? -1 : strictFlag == 1 ? 1 : argc < 5 ? 0 :
-        flag == "--incremental" ? (empty == 1 || noCache == 1 ? -2 : 2) :
-        flag == "--require-contracts" ? (empty == 1 || locked == 1 ? -2 : 3) :
-        flag == "--require-effects" ? (empty == 1 || access == 1 ? -2 : 4) : 0);
+        flag == "--incremental" ? (value == 0 || flags[1] != 0 || preview == 1 ? -2 : 2) :
+        flag == "--require-contracts" ? (value == 0 || flags[2] != 0 ? -2 : 3) :
+        flag == "--require-effects" ? (value == 0 || flags[3] != 0 ? -2 : 4) : 0);
 }
 proc optionMode implements OptionMode {
     [endRun] if (endRun == 1) { [] return -1; }
     [strictFlag] if (strictFlag == 1) { [] return 1; }
     [argc] if (argc < 5) { [] return 0; }
-    [flag] if (flag == "--incremental") { [empty,noCache] return empty == 0 && noCache == 0 ? 2 : -2; }
-    [flag] if (flag == "--require-contracts") { [empty,locked] return empty == 0 && locked == 0 ? 3 : -2; }
-    [flag] if (flag == "--require-effects") { [empty,access] return empty == 0 && access == 0 ? 4 : -2; }
+    [flag] if (flag == "--incremental") { [value,flags,preview] return value != 0 && flags[1] == 0 && preview == 0 ? 2 : -2; }
+    [flag] if (flag == "--require-contracts") { [value,flags] return value != 0 && flags[2] == 0 ? 3 : -2; }
+    [flag] if (flag == "--require-effects") { [value,flags] return value != 0 && flags[3] == 0 ? 4 : -2; }
     [] return 0;
 }
 
-// After option processing, select a report (0), run (1), C (2),
-// module, header or parallel output (3..5), or a context query (6).
-// A negative result rejects the invocation before loading the project.
-intent CommandMode(command: string, argc: 3..2147483647, links: 0..1) -> -1..6 {
+// Layouts 0 through 3 go directly to reportProcs, followed by contracts
+// and diagnostics. Context is 6, run is 7, C and module outputs are 8..11.
+intent CommandMode(command: string, argc: 3..2147483647, links: 0..1) -> -1..11 {
     uses [];
     ensures result == (command == "context" ?
         (argc == 4 || argc == 5 || (argc == 3 && links == 1) ? 6 : -1) :
-        command == "run" ? (argc >= 4 ? 1 : -1) :
-        argc == 4 ? (command == "emit-c" ? 2 : command == "emit-module" ? 3 :
-            command == "emit-header" ? 4 : command == "emit-parallel" ? 5 : -1) :
-        argc == 3 && (command == "check" || command == "diagnose" || command == "contracts" ||
-            command == "effects" || command == "source" || command == "graph") ? 0 : -1);
+        command == "run" ? (argc >= 4 ? 7 : -1) :
+        argc == 4 ? (command == "emit-c" ? 8 : command == "emit-module" ? 9 :
+            command == "emit-header" ? 10 : command == "emit-parallel" ? 11 : -1) :
+        argc != 3 ? -1 : command == "source" ? 0 : command == "graph" ? 1 :
+        command == "check" ? 2 : command == "effects" || command == "preview-effects" ? 3 :
+        command == "contracts" || command == "preview-contracts" ? 4 : command == "diagnose" ? 5 : -1);
 }
 proc commandMode implements CommandMode {
     [command] if (command == "context") {
         [argc,links] return argc == 4 || argc == 5 || (links == 1 && argc == 3) ? 6 : -1;
     }
-    [command] if (command == "run") { [argc] return argc < 4 ? -1 : 1; }
+    [command] if (command == "run") { [argc] return argc < 4 ? -1 : 7; }
     [argc] if (argc == 4) {
-        [command] return command == "emit-c" ? 2 : command == "emit-module" ? 3 :
-            command == "emit-header" ? 4 : command == "emit-parallel" ? 5 : -1;
+        [command] return command == "emit-c" ? 8 : command == "emit-module" ? 9 :
+            command == "emit-header" ? 10 : command == "emit-parallel" ? 11 : -1;
     }
     [argc] if (argc != 3) { [] return -1; }
-    [command] return command == "check" || command == "diagnose" || command == "contracts" ||
-        command == "effects" || command == "source" || command == "graph" ? 0 : -1;
+    [command] if (command == "check") { [] return 2; }
+    [command] if (command == "graph") { [] return 1; }
+    [command] if (command == "source") { [] return 0; }
+    [command] if (command == "diagnose") { [] return 5; }
+    [command] if (command == "effects" || command == "preview-effects") { [] return 3; }
+    [command] if (command == "contracts" || command == "preview-contracts") { [] return 4; }
+    [] return -1;
 }
 
-// 0 selects a symbol, 1 selects one function, 2 selects all functions.
-// The final --links has already been removed from the argument count.
-intent ContextMode(argc: 3..5, links: 0..1, locals: 0..1, repeated: 0..1, reserved: 0..1) -> -1..2 {
+// The last --links was removed from argc. Keep handles rather than
+// copying positional words through the checked 4096-byte string boundary.
+intent ContextMode(argc: 3..5, links: 0..1, owner: 0..65535, selectorId: 0..65535,
+                   allNames: 1..65535, withLinks: 1..65535) -> -1..2 {
     uses [];
     ensures result == (links == 1 ? (argc == 3 ? 2 :
-        locals == 1 || repeated == 1 || (argc == 5 && reserved == 1) ? -1 : 1) :
-        argc == 5 ? 1 : argc == 4 ? (locals == 1 ? 2 : 0) : -1);
+        owner == allNames || owner == withLinks || (argc == 5 && (selectorId == allNames || selectorId == withLinks)) ? -1 : 1) :
+        argc == 5 ? 1 : argc == 4 ? (owner == allNames ? 2 : 0) : -1);
 }
 proc contextMode implements ContextMode {
     [links] if (links == 1) {
         [argc] if (argc == 3) { [] return 2; }
-        [locals,repeated] if (locals == 1 || repeated == 1) { [] return -1; }
-        [argc,reserved] return argc == 5 && reserved == 1 ? -1 : 1;
+        [owner,allNames,withLinks] if (owner == allNames || owner == withLinks) { [] return -1; }
+        [argc,selectorId,allNames,withLinks] return argc == 5 && (selectorId == allNames || selectorId == withLinks) ? -1 : 1;
     }
-    [argc] if (argc == 4) { [locals] return locals == 1 ? 2 : 0; }
+    [argc] if (argc == 4) { [owner,allNames] return owner == allNames ? 2 : 0; }
     [argc] return argc == 5 ? 1 : -1;
 }
 
@@ -556,14 +562,6 @@ proc reportSeparator implements ReportSeparator {
     [i,prefixCount] if (i == prefixCount) { [] return "],\"procedures\":[\n"; }
     [i] if (i == 0) { [] return ""; }
     [raw,i,prefixCount] return raw > 0 && i < prefixCount ? "," : ",\n";
-}
-
-intent ReportLayout(command: string) -> 0..3 {
-    uses [];
-    ensures result == (command == "check" ? 2 : command == "graph" ? 1 : command == "effects" ? 3 : 0);
-}
-proc reportLayout implements ReportLayout {
-    [command] return command == "check" ? 2 : command == "graph" ? 1 : command == "effects" ? 3 : 0;
 }
 
 intent ReportOpening(mode: 0..3, raw: 0..1024) -> string {

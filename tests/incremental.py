@@ -613,6 +613,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_edge_index, "incorrect branch traversal"),
         ("checkProcs", "builtin(key, len(key), builtinNames)", "builtin(key, len(0 * key), builtinNames)",
          check_edge_index, "wrong name order, reservation or dependency closure"),
+        ("main", "!(status) && incremental[0]", "status && incremental[0]",
+         check_format_output, "incorrect cache publication"),
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
         ("emitProcs", "boundary(g, 1);", "boundary(g, 0);", check_format_output, "incorrect writer selection"),
         ("emitProcs", "boundaryUse[g] % 2", "boundaryUse[g] / 2", check_format_output, "incorrect writer selection"),
@@ -1921,6 +1923,13 @@ def verify_manifest_policy(work):
     invoke = [CLC, "emit-c", project, "identity", "--incremental", cache]
     assert execute(*invoke)[0] == execute(CLC, "emit-c", src, "identity")[0]
     assert "proof_hits=1" in execute(*invoke)[1]
+    # The command may fail after verification and both baseline checks.
+    before = cache.read_bytes()
+    src.write_text(original.replace("= x;", "= x + 0;"))
+    out, log = execute(CLC, "run", project, "identity", "--incremental", cache, ok=False)
+    assert not out and "verify identity" in log and "cache=" not in log and cache.read_bytes() == before, log
+    src.write_text(original)
+    assert "cache=unchanged" in execute(*invoke)[1]
     stored = [path.read_bytes() for path in policy.values()]
     for text, expected in [
         (original.replace("= x;", "= 10 - x;"), "contract-mismatch"),

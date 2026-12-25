@@ -160,8 +160,9 @@ reject("${broken}" "update-value cellPeak")
 string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
                "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
 reject("${broken}" "proof-required ReportPaths")
-string(REPLACE "[command] return command == \"check\" ? 2 :" "[command] return command == \"check\" ? 1 :" broken "${original}")
-reject("${broken}" "proof-required ReportLayout")
+string(REPLACE [=[[command] if (command == "check") { [] return 2; }]=]
+               [=[[command] if (command == "check") { [] return 1; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) CommandMode")
 string(REPLACE "[raw] return raw > 0 ?" "[raw] return raw > 1 ?" broken "${original}")
 reject("${broken}" "proof-required ReportOpening")
 string(REPLACE "return i < prefixCount ? definitionId : i+1;" "return i < prefixCount ? definitionId : 1;" broken "${original}")
@@ -245,17 +246,17 @@ reject("${broken}" "proof-required ImplementationHead")
 string(REPLACE [=[[endRun] if (endRun == 1)]=]
                [=[[endRun] if (endRun == 0)]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) OptionMode")
-string(REPLACE [=[[empty,noCache] return empty == 0 && noCache == 0]=]
-               [=[[empty,noCache] return empty == 0 || noCache == 0]=] broken "${original}")
+string(REPLACE [=[[value,flags,preview] return value != 0 && flags[1] == 0]=]
+               [=[[value,flags,preview] return value != 0 && flags[2] == 0]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) OptionMode")
-string(REPLACE [=[[argc] return argc < 4 ? -1 : 1]=]
-               [=[[argc] return argc < 5 ? -1 : 1]=] broken "${original}")
+string(REPLACE [=[[argc] return argc < 4 ? -1 : 7]=]
+               [=[[argc] return argc < 5 ? -1 : 7]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) CommandMode")
-string(REPLACE [=[[command] return command == "emit-c" ? 2]=]
-               [=[[command] return command == "emit-c" ? 3]=] broken "${original}")
+string(REPLACE [=[[command] return command == "emit-c" ? 8]=]
+               [=[[command] return command == "emit-c" ? 9]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) CommandMode")
-string(REPLACE [=[[locals,repeated] if (locals == 1 || repeated == 1)]=]
-               [=[[locals,repeated] if (locals == 1 && repeated == 1)]=] broken "${original}")
+string(REPLACE [=[[owner,allNames,withLinks] if (owner == allNames || owner == withLinks)]=]
+               [=[[owner,allNames,withLinks] if (owner == allNames && owner == withLinks)]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ContextMode")
 string(REPLACE [=[[argc] if (argc == 3) { [] return 2; }]=]
                [=[[argc] if (argc == 3) { [] return 1; }]=] broken "${original}")

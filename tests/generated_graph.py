@@ -2656,7 +2656,7 @@ def check(source, graph, effects):
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
                             ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
                             ("commandMode", "ensures"), ("contextMode", "ensures"), ("optionMode", "ensures"),
-                            ("reportLayout", "ensures"), ("reportOpening", "ensures"), ("reportSeparator", "ensures"),
+                            ("optionMode", "inputs"), ("reportOpening", "ensures"), ("reportSeparator", "ensures"),
                             ("reportIndex", "requires"), ("reportIndex", "ensures"),
                             ("reportHead", "requires"), ("reportHead", "ensures"),
                             ("reportPaths", "ensures"), ("rawSummary", "ensures"), ("bufferLabel", "ensures"),
@@ -2688,16 +2688,20 @@ def check(source, graph, effects):
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
             ("main", ["<", "argc", 3], ["<", "argc", 2]),
-            ("main", ["||", "cache", "preview"], "cache"),
+            ("main", ["call", "cacheOpen", ["at", "cliFlags", 1]], ["call", "cacheOpen", ["at", "cliFlags", 2]]),
+            ("main", ["at", "cliFlags", ["-", "option", 1]], ["at", "cliFlags", "option"]),
             ("main", ["-", "argc", "links"], "argc"),
             ("main", ["<", "mode", 0], ["<=", "mode", 0]),
-            ("main", ["-", "mode", 3], ["-", "mode", 2]),
-            ("main", ["&&", ["==", "mode", 2], [">", "f", ["at", "pureCount", 0]]], ["==", "mode", 2]),
-            ("main", ["==", "option", 4], ["==", "option", 3]),
+            ("main", ["-", "mode", 9], ["-", "mode", 8]),
+            ("main", ["&&", ["==", "mode", 8], [">", "f", ["at", "pureCount", 0]]], ["==", "mode", 8]),
+            ("main", ["==", "option", -2], ["==", "option", -1]),
             ("main", ["-", ["-", "argc", [">", "option", 1]], ["!=", "option", 0]], ["-", "argc", 1]),
             ("main", ["call", "showEffects", -1], ["call", "showEffects", 0]),
-            ("main", ["call", "reportProcs", 3], ["call", "reportProcs", 1]),
-            ("main", ["call", "reportLayout", "command"], 1),
+            ("main", ["call", "reportProcs", "mode"], ["call", "reportProcs", 1]),
+            ("main", [">=", "mode", 3], [">", "mode", 3]),
+            ("main", ["&&", ["!", "status"], ["at", "incremental", 0]], ["at", "incremental", 0]),
+            ("main", ["call", "cacheCommit"], 2),
+            ("main", ["-", ["at", "emitted", 0], ["at", "codeHits", 0]], ["at", "emitted", 0]),
             ("reportProcs", ["at", "split", "f"], 0),
             ("reportProcs", ["-", ["at", "nf", 0], "n"], ["at", "nf", 0]),
             ("reportProcs", ["?:", ["==", "mode", 2], "n", ["at", "nf", 0]], ["at", "nf", 0]),
@@ -2968,7 +2972,7 @@ def check(source, graph, effects):
             changed = mutate_body("showExpr", branch, wrong)
             rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
-        for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
+        for name in ("cliFlags", "fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
                      "env", "flowMemory", "entryMemory", "listedMode", "termValue", "termBase", "termOffset", "termTrial", "termChain"):
             changed = dict(buffers, **{name: buffers[name] - 1})
@@ -3901,11 +3905,11 @@ def check(source, graph, effects):
             ("enforce", ["slice", "projectPolicy", 1, 2], ["slice", "projectPolicy", 0, 2]),
             ("enforce", ["call", "matchFile", "path"], ["call", "matchFile", "lock"]),
             ("enforce", ["call", "capture"], ["call", "finish"]),
-            ("main", ["call", "enforce", "strict", "lock", "accessLock", "preview"],
-             ["call", "enforce", "strict", "accessLock", "lock", "preview"]),
+            ("main", ["call", "enforce", ["!=", ["at", "cliFlags", 0], 0], ["at", "cliFlags", 2], ["at", "cliFlags", 3], "preview"],
+                     ["call", "enforce", ["!=", ["at", "cliFlags", 0], 0], ["at", "cliFlags", 3], ["at", "cliFlags", 2], "preview"]),
             ("traceDictionary", ["at", "exempt", "f"], ["at", "exempt", 0]),
-            ("main", ["call", "complete", ["call", "context", ["call", "arg", 3]]],
-             ["call", "context", ["call", "arg", 3]]),
+            ("main", [["context", "ownerId"], "set", "status", ["call", "context", "ownerId"]],
+                     [["context", "ownerId"], "return", ["call", "context", "ownerId"]]),
             ("traceEmit", ["at", "traceBits", ["/", ["-", ["at", "traceCalls", "j"], 1], 32]],
              ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 32]]),
             ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
@@ -3929,7 +3933,7 @@ def check(source, graph, effects):
                      ["call", "localGraph", "i", ["text", "--locals"], 0]),
             ("main", ["?:", ["==", "argc", 5], ["call", "arg", 4], ["text", "--locals"]], ["text", "--locals"]),
             ("main", ["==", "query", 2], ["==", "query", 1]),
-            ("main", ["==", ["call", "arg", 4], ["text", "--links"]], 0),
+            ("main", ["?:", ["==", "argc", 5], ["call", "arg", 4], 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect expression links")

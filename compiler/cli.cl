@@ -105,7 +105,10 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
     [put] return put("}\n");
 }
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,reportLayout,fnIndex,issue,emitProcs,runPure] {
+// Requested flags in OptionMode order. Strict uses the nonzero spelling
+// of --strict. The three paired options keep the original path handles.
+buffer cliFlags[4];
+unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,cliFlags,cacheCommit,proofHits,emitted,codeHits,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,fnIndex,issue,emitProcs,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -116,28 +119,21 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,e
     }
     [arg] var command = arg(1);
     [command] var preview = command=="preview-contracts" || command=="preview-effects";
-    [preview,command] command = preview ? (command=="preview-contracts" ? "contracts" : "effects") : command;
-    [] var strict = 0;
-    [] var lock = 0;
-    [] var accessLock = 0;
-    [] var cache = 0;
     [] var option = 1;
     [option,argc] while (option>0 && argc>3) {
         [arg,argc] var last = arg(argc-1);
         // A path or run argument can exceed the string bound. Such a word
         // cannot be a flag. Keep its original value for positional use.
-        [optionMode,argc,len,arg,command,last,cache,preview,lock,accessLock] option =
-            optionMode(argc,len(arg(argc-2))>4096 ? "" : arg(argc-2),command=="run" && last=="--",last=="--strict",
-                !last,cache || preview,lock!=0,accessLock!=0);
+        [arg,argc] var flag = arg(argc-2);
+        [optionMode,argc,len,flag,command,last,cliFlags,preview] option =
+            optionMode(argc,len(flag)>4096 ? "" : flag,command=="run" && last=="--",last=="--strict",
+                last,preview,cliFlags);
         [option] if (option==-2) { [] return 2; }
-        [option] if (option==1) { [] strict = 1; }
-        [option] if (option==2) { [last] cache = last; }
-        [option] if (option==3) { [last] lock = last; }
-        [option] if (option==4) { [last] accessLock = last; }
+        [option] if (option>0) { [cliFlags,option,last] cliFlags[option-1] = last; }
         [argc,option] argc = argc-(option>1)-(option!=0);
     }
-    [cache] if (cache) {
-        [incremental,cacheOpen,cache] incremental[0] = cacheOpen(cache);
+    [cliFlags] if (cliFlags[1]) {
+        [incremental,cacheOpen,cliFlags] incremental[0] = cacheOpen(cliFlags[1]);
         [incremental] if (!incremental[0]) { [warn] warn("cache unavailable, full compilation\n"); }
     }
     [command,arg,argc] var links = command=="context" && argc>3 && arg(argc-1)=="--links";
@@ -145,44 +141,61 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,e
     // Keep the original length check for a three-word report request.
     [commandMode,argc,len,command,links] var mode = commandMode(argc!=3 && len(command)>4096 ? "" : command,argc,links);
     [mode] if (mode<0) { [] return 2; }
-    [diagnostics,command] diagnostics[0] = command=="diagnose";
+    [diagnostics,mode] diagnostics[0] = mode==5;
     [loadProgram,arg] var seq = loadProgram(arg(2));
-    [enforce,strict,lock,accessLock,preview] enforce(strict,lock,accessLock,preview);
+    [enforce,cliFlags,preview] enforce(cliFlags[0]!=0,cliFlags[2],cliFlags[3],preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
-    [diagnostics] if (diagnostics[0]) { [complete,showEffects] return complete(showEffects(-1)); }
-    [seq,command] if (seq && command!="check") {
-        [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
-    }
-    [command] if (command=="effects") { [reportProcs] reportProcs(3); [complete,put] return complete(put("\n")); }
-    [command] if (command=="contracts") { [contracts] contracts(); [complete,put] return complete(put("\n")); }
-    [mode] if (mode==6) {
-        // Argument 3 exists even for a batch --links query. Only the
-        // effective count has changed, the argument vector is intact.
-        [contextMode,argc,links,arg] var query = contextMode(argc,links,arg(3)=="--locals",arg(3)=="--links",
-            argc==5 && (arg(4)=="--locals" || arg(4)=="--links"));
-        [query] if (query<0) { [] return 2; }
-        [query] if (!query) { [complete,context,arg] return complete(context(arg(3))); }
-        [query] if (query==2) {
-            [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
-            [] var i = 1;
-            [i,nf] while (i<=nf[0]) {
-                [i] if (i>1) { [put] put(","); }
-                [localGraph,i,links] localGraph(i,"--locals",links);
-                [i] i = i+1;
+    [] var status = 0;
+    [diagnostics] if (diagnostics[0]) { [showEffects] status = showEffects(-1); }
+    else {
+        [seq,mode] if (seq && mode!=2) {
+            [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
+        }
+        [mode] if (mode<5) {
+            [mode] if (mode==4) { [contracts] contracts(); }
+            else { [reportProcs,mode] reportProcs(mode); }
+            [mode] if (mode>=3) { [put] status = put("\n"); }
+        } else {
+            [arg] var ownerId = arg(3);
+            // The original argv[3] also exists for a batch --links query.
+            // Mode 3 here means an executable entry, outside the context cases.
+            [mode,contextMode,argc,links,arg,ownerId] var query = mode==6 ?
+                contextMode(argc,links,ownerId,argc==5 ? arg(4) : 0,"--locals","--links") : 3;
+            [query] if (query<0) { [] return 2; }
+            [query] if (!query) { [context,ownerId] status = context(ownerId); }
+            else {
+                [query] if (query==2) {
+                    [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
+                    [] var i = 1;
+                    [i,nf] while (i<=nf[0]) {
+                        [i] if (i>1) { [put] put(","); }
+                        [localGraph,i,links] localGraph(i,"--locals",links);
+                        [i] i = i+1;
+                    }
+                    [put] status = put("]}\n");
+                } else {
+                    [fnIndex,ownerId] var f = fnIndex[ownerId];
+                    [f] if (!f) { [issue,mode,ownerId] issue(1,mode==6 ? "unknown-symbol" : "unknown-entry",ownerId); }
+                    [mode] if (mode==6) {
+                        [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
+                        [put] status = put("\n");
+                    } else {
+                        [mode,emitModule,f,pureCount,emitProcs,issue,runPure,argc] status = mode>=8 ?
+                            (mode==8 && f>pureCount[0] ? emitProcs(f) : emitModule(f,mode-9)) :
+                            f>pureCount[0] ? issue(1,"emit-c","compile procedures with the runtime") : runPure(f,argc);
+                    }
+                }
             }
-            [complete,put] return complete(put("]}\n"));
         }
     }
-    [mode] if (!mode) { [complete,reportProcs,reportLayout,command] return complete(reportProcs(reportLayout(command))); }
-    [fnIndex,arg] var f = fnIndex[arg(3)];
-    [f] if (!f) { [issue,mode,arg] issue(1,mode==6 ? "unknown-symbol" : "unknown-entry",arg(3)); }
-    [mode] if (mode==6) {
-        [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
-        [complete,put] return complete(put("\n"));
+    // Only a successful command may publish the pending proof and code records.
+    [status,incremental] if (!status && incremental[0]) {
+        [cacheCommit] var saved = cacheCommit();
+        [warn] warn("incremental verified="); [warnNum,pureCount,proofHits] warnNum(pureCount[0]-proofHits[0]);
+        [warn] warn(" proof_hits="); [warnNum,proofHits] warnNum(proofHits[0]);
+        [warn] warn(" emitted="); [warnNum,emitted,codeHits] warnNum(emitted[0]-codeHits[0]);
+        [warn] warn(" code_hits="); [warnNum,codeHits] warnNum(codeHits[0]);
+        [warn,saved] warn(saved==2 ? " cache=unchanged\n" : saved ? " cache=updated\n" : " cache=not-saved\n");
     }
-    [mode] if (mode>=2) {
-        [complete,mode,f,pureCount,emitProcs,emitModule] return complete(mode==2 && f>pureCount[0] ? emitProcs(f) : emitModule(f,mode-3));
-    }
-    [f,pureCount] if (f>pureCount[0]) { [issue] return issue(1,"emit-c","compile procedures with the runtime"); }
-    [complete,runPure,f,argc] return complete(runPure(f,argc));
+    [status] return status;
 }

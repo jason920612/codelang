@@ -382,6 +382,7 @@ def check_definition_storage(buffers):
         1024: "entryMemory readOwner readHead readIndex readValue",
         1: "scheduled stTop traceSite flowScope writeRoot",
         3: "readCount",
+        4: "cliFlags",
         96: "termOp termA termB termValue termBase termOffset termTrial termChain",
         64: "traceSlots readHint declSlot",
         64 + 512 + 2: "traceRefs",
@@ -1770,7 +1771,7 @@ def count_text(key):
 
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
-                    "reportLayout", "reportOpening", "reportIndex", "reportSeparator",
+                    "reportOpening", "reportIndex", "reportSeparator",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument", "textInput", "numberInput", "entryCall",
                     "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
@@ -2047,37 +2048,43 @@ def check_format_contracts(functions):
         rule(name, [[k, v] for k, v in inputs], bounds, ["==", "result", result])
 
     paired = 0
-    for word, state, code in (("--require-effects", "access", 4), ("--require-contracts", "locked", 3),
-                              ("--incremental", "noCache", 2)):
-        invalid = ["||", equal("empty", 1), equal(state, 1)]
+    for word, code in (("--require-effects", 4), ("--require-contracts", 3), ("--incremental", 2)):
+        invalid = ["||", equal("value", 0), ["!=", at("flags", code - 1), 0]]
+        if code == 2:
+            invalid = ["||", invalid, equal("preview", 1)]
         paired = select(equal("flag", word), select(invalid, -2, code), paired)
     suffix = select(equal("endRun", 1), -1, select(equal("strictFlag", 1), 1, select(["<", "argc", 5], 0, paired)))
-    modes("optionMode", [("argc", [4, 2147483647]), ("flag", ["string"]),
-                         *((k, bit) for k in ("endRun", "strictFlag", "empty", "noCache", "locked", "access"))],
-          [-2, 4], suffix)
+    handle = [0, 65535]
+    rule("optionMode", [["argc", [4, 2147483647]], ["flag", ["string"]], ["endRun", bit], ["strictFlag", bit],
+                        ["value", handle], ["preview", bit], ["flags", handle, [4]]],
+         [-2, 4], ["==", "result", suffix])
 
-    listing = equal("command", "check")
-    for cmd in ("diagnose", "contracts", "effects", "source", "graph"):
-        listing = ["||", listing, equal("command", cmd)]
+    # The first four command codes are exactly the four report layouts.
+    listing = -1
+    for code, cmd in reversed(list(enumerate(("source", "graph", "check", "effects", "contracts", "diagnose")))):
+        match = equal("command", cmd)
+        if cmd in ("effects", "contracts"):
+            match = ["||", match, equal("command", "preview-" + cmd)]
+        listing = select(match, code, listing)
     entry = -1
-    for code, cmd in ((5, "emit-parallel"), (4, "emit-header"), (3, "emit-module"), (2, "emit-c")):
+    for code, cmd in ((11, "emit-parallel"), (10, "emit-header"), (9, "emit-module"), (8, "emit-c")):
         entry = select(equal("command", cmd), code, entry)
     three, four, five = (equal("argc", n) for n in (3, 4, 5))
     context = ["||", ["||", four, five], ["&&", three, equal("links", 1)]]
-    regular = select(four, entry, select(["&&", three, listing], 0, -1))
+    regular = select(four, entry, select(["!=", "argc", 3], -1, listing))
     command = select(equal("command", "context"), select(context, 6, -1),
-                     select(equal("command", "run"), select([">=", "argc", 4], 1, -1), regular))
-    modes("commandMode", [("command", ["string"]), ("argc", [3, 2147483647]), ("links", bit)], [-1, 6], command)
+                     select(equal("command", "run"), select([">=", "argc", 4], 7, -1), regular))
+    modes("commandMode", [("command", ["string"]), ("argc", [3, 2147483647]), ("links", bit)], [-1, 11], command)
 
-    duplicate = ["||", ["||", equal("locals", 1), equal("repeated", 1)], ["&&", five, equal("reserved", 1)]]
+    def reserved(key):
+        return ["||", ["==", key, "allNames"], ["==", key, "withLinks"]]
+
+    duplicate = ["||", reserved("owner"), ["&&", five, reserved("selectorId")]]
     query = select(equal("links", 1), select(three, 2, select(duplicate, -1, 1)),
-                   select(five, 1, select(four, select(equal("locals", 1), 2, 0), -1)))
-    modes("contextMode", [("argc", [3, 5]), *((k, bit) for k in ("links", "locals", "repeated", "reserved"))],
-          [-1, 2], query)
+                   select(five, 1, select(four, select(["==", "owner", "allNames"], 2, 0), -1)))
+    modes("contextMode", [("argc", [3, 5]), ("links", bit), ("owner", handle), ("selectorId", handle),
+                          ("allNames", [1, 65535]), ("withLinks", [1, 65535])], [-1, 2], query)
     layout, count, index = [0, 3], [0, 1024], [0, 1023]
-    modes("reportLayout", [("command", ["string"])], layout,
-          select(equal("command", "check"), 2,
-                 select(equal("command", "graph"), 1, select(equal("command", "effects"), 3, 0))))
     version = select([">", "raw", 0], ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[\n'])
     modes("reportOpening", [("mode", layout), ("raw", count)], ["string"],
           select(equal("mode", 3), ["text", '{"version":1,"buffers":['], select(["!=", "mode", 1], ["text", ""], version)))
@@ -2318,8 +2325,10 @@ def check_streams(procedures, bodies):
 
 
 def entry_route():
-    raw_program = ["&&", ["==", "mode", 2], [">", "f", at("pureCount")]]
-    return ["?:", raw_program, call("emitProcs", "f"), call("emitModule", "f", ["-", "mode", 3])]
+    raw = [">", "f", at("pureCount")]
+    emit = ["?:", ["&&", ["==", "mode", 8], raw], call("emitProcs", "f"), call("emitModule", "f", ["-", "mode", 9])]
+    invalid = call("issue", 1, ["text", "emit-c"], ["text", "compile procedures with the runtime"])
+    return ["?:", [">=", "mode", 8], emit, ["?:", raw, invalid, call("runPure", "f", "argc")]]
 
 
 def check_command_routes(main):
@@ -2333,7 +2342,7 @@ def check_command_routes(main):
         return ["if", test, list(body), []]
 
     def done(name, *args):
-        return ["return", call("complete", call(name, *args))]
+        return ["set", "status", call(name, *args)]
 
     def warn(text):
         return ["do", call("warn", ["text", text])]
@@ -2341,15 +2350,14 @@ def check_command_routes(main):
     flag = call("arg", ["-", "argc", 2])
     last = call("arg", ["-", "argc", 1])
     end_run = ["&&", eq("command", "run"), eq("last", "--")]
-    suffix = call("optionMode", "argc", ["?:", [">", call("len", flag), 4096], ["text", ""], flag],
-                  end_run, eq("last", "--strict"), ["!", "last"], ["||", "cache", "preview"],
-                  ["!=", "lock", 0], ["!=", "accessLock", 0])
+    suffix = call("optionMode", "argc", ["?:", [">", call("len", "flag"), 4096], ["text", ""], "flag"],
+                  end_run, eq("last", "--strict"), "last", "preview", "cliFlags")
     loop = ["while", ["&&", [">", "option", 0], [">", "argc", 3]], [
-        ["var", "last", last], ["set", "option", suffix], when(eq("option", -2), ["return", 2]),
-        when(eq("option", 1), ["set", "strict", 1]),
-        *(when(eq("option", i), ["set", k, "last"]) for i, k in enumerate(("cache", "lock", "accessLock"), 2)),
+        ["var", "last", last], ["var", "flag", flag], ["set", "option", suffix],
+        when(eq("option", -2), ["return", 2]),
+        when([">", "option", 0], ["set", at("cliFlags", ["-", "option", 1]), "last"]),
         ["set", "argc", ["-", ["-", "argc", [">", "option", 1]], ["!=", "option", 0]]]]]
-    name = ["?:", eq("command", "preview-contracts"), ["text", "contracts"], ["text", "effects"]]
+    cache = at("cliFlags", 1)
     linked = ["&&", ["&&", eq("command", "context"), [">", "argc", 3]], eq(last, "--links")]
     long_name = ["&&", ["!=", "argc", 3], [">", call("len", "command"), 4096]]
     command = call("commandMode", ["?:", long_name, ["text", ""], "command"], "argc", "links")
@@ -2359,45 +2367,53 @@ def check_command_routes(main):
             and main[4] == when(["<", "argc", 3], usage[0], ["return", 2])
             and usage[0][0] == "do" and usage[0][1][:2] == ["call", "warn"]
             and len(usage[0][1]) == 3 and usage[0][1][2][:1] == ["text"], "main: incorrect usage exit")
-    require(main[7:20] == [
-                ["set", "command", ["?:", "preview", name, "command"]],
-                *(["var", k, 0] for k in ("strict", "lock", "accessLock", "cache")),
+    require(main[7:15] == [
                 ["var", "option", 1], loop,
-                when("cache", ["set", at("incremental"), call("cacheOpen", "cache")],
+                when(cache, ["set", at("incremental"), call("cacheOpen", cache)],
                      when(["!", at("incremental")], warn("cache unavailable, full compilation\n"))),
                 ["var", "links", linked], ["set", "argc", ["-", "argc", "links"]],
                 ["var", "mode", command], when(["<", "mode", 0], ["return", 2]),
-                ["set", at("diagnostics"), eq("command", "diagnose")]], "main: incorrect command or suffix selection")
+                ["set", at("diagnostics"), eq("mode", 5)]], "main: incorrect command or suffix selection")
 
-    owner, target = call("arg", 3), call("arg", 4)
-    reserved = ["&&", eq("argc", 5), ["||", eq(target, "--locals"), eq(target, "--links")]]
-    query = call("contextMode", "argc", "links", eq(owner, "--locals"), eq(owner, "--links"), reserved)
-    header = ["?:", "links", ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[']]
-    whole = ["text", "--locals"]
-    batch = when(eq("query", 2), ["do", call("put", header)], ["var", "i", 1],
-                 ["while", ["<=", "i", at("nf")], [
-                     when([">", "i", 1], ["do", call("put", ["text", ","])]),
-                     ["do", call("localGraph", "i", whole, "links")], ["set", "i", ["+", "i", 1]]]],
-                 done("put", ["text", "]}\n"]))
     context = eq("mode", 6)
-    unknown = ["?:", context, ["text", "unknown-symbol"], ["text", "unknown-entry"]]
+    whole, target = ["text", "--locals"], call("arg", 4)
+    query = call("contextMode", "argc", "links", "ownerId", ["?:", eq("argc", 5), target, 0],
+                 whole, ["text", "--links"])
+    header = ["?:", "links", ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[']]
+    batch = [["do", call("put", header)], ["var", "i", 1],
+             ["while", ["<=", "i", at("nf")], [
+                 when([">", "i", 1], ["do", call("put", ["text", ","])]),
+                 ["do", call("localGraph", "i", whole, "links")], ["set", "i", ["+", "i", 1]]]],
+             done("put", ["text", "]}\n"])]
     newline = done("put", ["text", "\n"])
-    raw = [">", "f", at("pureCount")]
-    require(main[22:] == [
-        when("preview", warn("candidate only: project baselines not compared\n")),
-        when(at("diagnostics"), done("showEffects", -1)),
-        when(["&&", "seq", ["!=", "command", ["text", "check"]]], warn("unverified procedures: "),
-             ["do", call("warnNum", ["-", at("nf"), at("pureCount")])], warn("\n")),
-        when(eq("command", "effects"), ["do", call("reportProcs", 3)], newline),
-        when(eq("command", "contracts"), ["do", call("contracts")], newline),
-        when(context, ["var", "query", query], when(["<", "query", 0], ["return", 2]),
-             when(["!", "query"], done("context", owner)), batch),
-        when(["!", "mode"], done("reportProcs", call("reportLayout", "command"))),
-        ["var", "f", at("fnIndex", owner)], when(["!", "f"], ["do", call("issue", 1, unknown, owner)]),
-        when(context, ["do", call("localGraph", "f", ["?:", eq("argc", 5), target, whole], "links")], newline),
-        when([">=", "mode", 2], ["return", call("complete", entry_route())]),
-        when(raw, ["return", call("issue", 1, ["text", "emit-c"], ["text", "compile procedures with the runtime"])]),
-        done("runPure", "f", "argc")], "main: incorrect report, context or executable route")
+    unknown = ["?:", context, ["text", "unknown-symbol"], ["text", "unknown-entry"]]
+    single = [["do", call("localGraph", "f", ["?:", eq("argc", 5), target, whole], "links")], newline]
+    named = [["var", "f", at("fnIndex", "ownerId")], when(["!", "f"], ["do", call("issue", 1, unknown, "ownerId")]),
+             ["if", context, single, [["set", "status", entry_route()]]]]
+    entries = [["var", "ownerId", call("arg", 3)], ["var", "query", ["?:", context, query, 3]],
+               when(["<", "query", 0], ["return", 2]),
+               ["if", ["!", "query"], [done("context", "ownerId")], [["if", eq("query", 2), batch, named]]]]
+    reports = [["if", eq("mode", 4), [["do", call("contracts")]], [["do", call("reportProcs", "mode")]]],
+               when([">=", "mode", 3], newline)]
+    notice = when(["&&", "seq", ["!=", "mode", 2]], warn("unverified procedures: "),
+                  ["do", call("warnNum", ["-", at("nf"), at("pureCount")])], warn("\n"))
+    require(main[17:20] == [
+        when("preview", warn("candidate only: project baselines not compared\n")), ["var", "status", 0],
+        ["if", at("diagnostics"), [done("showEffects", -1)], [notice, ["if", ["<", "mode", 5], reports, entries]]]],
+        "main: incorrect report, context or executable route")
+
+    # Status is written by exactly one command. A failed run (including a
+    # wrong argument count) never commits the just-checked proof records.
+    saved = ["?:", eq("saved", 2), ["text", " cache=unchanged\n"],
+             ["?:", "saved", ["text", " cache=updated\n"], ["text", " cache=not-saved\n"]]]
+    stats = []
+    for label, value in (("incremental verified=", ["-", at("pureCount"), at("proofHits")]),
+                         (" proof_hits=", at("proofHits")), (" emitted=", ["-", at("emitted"), at("codeHits")]),
+                         (" code_hits=", at("codeHits"))):
+        stats.extend([warn(label), ["do", call("warnNum", value)]])
+    require(main[20:] == [
+        when(["&&", ["!", "status"], at("incremental")], ["var", "saved", call("cacheCommit")],
+             *stats, ["do", call("warn", saved)]), ["return", "status"]], "main: incorrect cache publication")
 
 
 def check_reports(procedures, bodies):
@@ -2549,7 +2565,7 @@ def check_format_output(procedures):
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
                          ("argumentLabel", {"showContract", "showEdges", "effectRecord"}),
-                         ("reportLayout", {"main"}), ("rawHead", {"showContract"}),
+                         ("rawHead", {"showContract"}),
                          *((name, {"reportProcs"}) for name in ("reportOpening", "reportIndex", "bufferLabel",
                                                                "reportHead", "reportPaths", "reportSeparator", "rawSummary")),
                          ("showRange", {"showBlock", "showContract"}), ("showUnit", {"showRange", "showContract"}),
@@ -6966,11 +6982,12 @@ def check_policy(procedures, functions, block):
     preview = ["||", ["==", "command", ["text", "preview-contracts"]], ["==", "command", ["text", "preview-effects"]]]
     require([p["args"] for p in procedures if p["proc"] == "enforce"] == [args] and
             main[5:7] == [["var", "command", call("arg", 1)], ["var", "preview", preview]] and
-            main[20:22] == [["var", "seq", call("loadProgram", call("arg", 2))], do("enforce", *args)],
+            main[15:17] == [["var", "seq", call("loadProgram", call("arg", 2))],
+                            do("enforce", ["!=", at("cliFlags"), 0], at("cliFlags", 2), at("cliFlags", 3), "preview")],
             "main: wrong policy arguments or order")
     entry = next(p["body"] for p in procedures if p["proc"] == "main")
-    require(not any({"complete", "cacheCommit", "enforce", "loadProgram"} & set(s[0])
-                    for s in graph_statements(entry[:20])), "main: premature policy or cache commit")
+    require(not any({"cacheCommit", "enforce", "loadProgram"} & set(s[0])
+                    for s in graph_statements(entry[:15])), "main: premature policy or cache commit")
 
 
 def check_reachability(procedures, functions, block, record):
@@ -7062,8 +7079,8 @@ def check_reachability(procedures, functions, block, record):
         ["while", ["<=", "i", at("pureCount")], [reject(exempt("i", at("reached", "i")), "i"), advance("i")]],
         ["do", call("moduleHeader", "f")]], "emitModule: wrong module exemption gate")
 
-    # A single command owns the initially empty name set. Each route out
-    # of main returns immediately. No other caller can cross the two walks.
+    # A single command owns the initially empty name set. The route check
+    # requires disjoint branches with no additional traversal before commit.
     routes = {"context", "emitModule"}
     owners = {"main": set(), **{n: {"main"} for n in routes},
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord", "main"},
@@ -7076,7 +7093,8 @@ def check_reachability(procedures, functions, block, record):
               "traceDeclare": {"traceBindings"},
               "bodyStop": {"checkProcs", "traceBindings"},
               "strictViolation": {"enforce"}, "baselinePath": {"enforce"},
-              "enforce": {"main"}, "matchFile": {"enforce"},
+              "enforce": {"main"}, "matchFile": {"enforce"}, "cliFlags": {"main"},
+              "cacheCommit": {"main"}, "cacheOpen": {"main"},
               "traceRows": {"traceBindings", "traceDictionary", "localGraph", "traceExpr",
                             "traceEmit", "traceBlock", "traceNodes"},
               "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
@@ -7095,8 +7113,8 @@ def check_reachability(procedures, functions, block, record):
     main = next(p for p in procedures if p["proc"] == "main")
     for stmt in graph_statements(main["body"]):
         for name in routes.intersection(stmt[0]):
-            route = entry_route() if name == "emitModule" else call("context", call("arg", 3))
-            require(stmt[1:] == ["return", call("complete", route)], name + ": graph traversal may fall through")
+            route = entry_route() if name == "emitModule" else call("context", "ownerId")
+            require(stmt[1:] == ["set", "status", route], name + ": graph traversal may fall through")
 
 
 def trace_reference(binding, mode):

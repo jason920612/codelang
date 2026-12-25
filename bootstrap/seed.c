@@ -288,6 +288,7 @@ static V b_mergedNames[1025];
 static V b_builtinNames[21];
 static V b_diagnostics[1];
 static V b_currentFn[1];
+static V b_cliFlags[4];
 static long long f_digit(long long v0) {
     long long v1 = (((v0 >= (48LL)) && (v0 <= (57LL))) ? (1LL) : (0LL));
     return v1;
@@ -6349,7 +6350,7 @@ const char *v2=cl_ptr(t2);if(strlen(v2)>4096) cl_stop("string-length");
 if(v3<0LL||v3>2LL) cl_stop("argument-range");
 if(!(((cl_text_different(v0,"0123456789")==0) && (((long long)cl_text_length(v2)) <= (1025LL))))) cl_stop("precondition");
 struct cl_string out=f_showView(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
-static long long f_optionMode(long long v0, const char *v1, long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
+static long long f_optionMode(long long v0, const char *v1, long long v2, long long v3, long long v4, long long v5, const long long v6[4]) {
 if((v2 == (1LL))){
 return (-1LL);
 }
@@ -6360,68 +6361,86 @@ if((v0 < (5LL))){
 return (0LL);
 }
 if((cl_text_different(v1,"--incremental")==0)){
-return (((v4 == (0LL)) && (v5 == (0LL))) ? (2LL) : (-2LL));
+return ((((v4 != (0LL)) && (v6[(1LL)] == (0LL))) && (v5 == (0LL))) ? (2LL) : (-2LL));
 }
 if((cl_text_different(v1,"--require-contracts")==0)){
-return (((v4 == (0LL)) && (v6 == (0LL))) ? (3LL) : (-2LL));
+return (((v4 != (0LL)) && (v6[(2LL)] == (0LL))) ? (3LL) : (-2LL));
 }
 if((cl_text_different(v1,"--require-effects")==0)){
-return (((v4 == (0LL)) && (v7 == (0LL))) ? (4LL) : (-2LL));
+return (((v4 != (0LL)) && (v6[(3LL)] == (0LL))) ? (4LL) : (-2LL));
 }
 return (0LL);
 }
-static V z_optionMode(V v0,V t1,V v2,V v3,V v4,V v5,V v6,V v7){
+static V z_optionMode(V v0,V t1,V v2,V v3,V v4,V v5,const V v6[4]){
 if(v0<4LL||v0>2147483647LL) cl_stop("argument-range");
 const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
-if(v4<0LL||v4>1LL) cl_stop("argument-range");
+if(v4<0LL||v4>65535LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
-if(v6<0LL||v6>1LL) cl_stop("argument-range");
-if(v7<0LL||v7>1LL) cl_stop("argument-range");
-return f_optionMode(v0,v1,v2,v3,v4,v5,v6,v7);}
+for(int j=0;j<4;++j) if(v6[j]<0LL||v6[j]>65535LL) cl_stop("argument-range");
+return f_optionMode(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_commandMode(const char *v0, long long v1, long long v2) {
 if((cl_text_different(v0,"context")==0)){
 return ((((v1 == (4LL)) || (v1 == (5LL))) || ((v2 == (1LL)) && (v1 == (3LL)))) ? (6LL) : (-1LL));
 }
 if((cl_text_different(v0,"run")==0)){
-return ((v1 < (4LL)) ? (-1LL) : (1LL));
+return ((v1 < (4LL)) ? (-1LL) : (7LL));
 }
 if((v1 == (4LL))){
-return ((cl_text_different(v0,"emit-c")==0) ? (2LL) : ((cl_text_different(v0,"emit-module")==0) ? (3LL) : ((cl_text_different(v0,"emit-header")==0) ? (4LL) : ((cl_text_different(v0,"emit-parallel")==0) ? (5LL) : (-1LL)))));
+return ((cl_text_different(v0,"emit-c")==0) ? (8LL) : ((cl_text_different(v0,"emit-module")==0) ? (9LL) : ((cl_text_different(v0,"emit-header")==0) ? (10LL) : ((cl_text_different(v0,"emit-parallel")==0) ? (11LL) : (-1LL)))));
 }
 if((v1 != (3LL))){
 return (-1LL);
 }
-return (((((((cl_text_different(v0,"check")==0) || (cl_text_different(v0,"diagnose")==0)) || (cl_text_different(v0,"contracts")==0)) || (cl_text_different(v0,"effects")==0)) || (cl_text_different(v0,"source")==0)) || (cl_text_different(v0,"graph")==0)) ? (0LL) : (-1LL));
+if((cl_text_different(v0,"check")==0)){
+return (2LL);
+}
+if((cl_text_different(v0,"graph")==0)){
+return (1LL);
+}
+if((cl_text_different(v0,"source")==0)){
+return (0LL);
+}
+if((cl_text_different(v0,"diagnose")==0)){
+return (5LL);
+}
+if(((cl_text_different(v0,"effects")==0) || (cl_text_different(v0,"preview-effects")==0))){
+return (3LL);
+}
+if(((cl_text_different(v0,"contracts")==0) || (cl_text_different(v0,"preview-contracts")==0))){
+return (4LL);
+}
+return (-1LL);
 }
 static V z_commandMode(V t0,V v1,V v2){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 if(v1<3LL||v1>2147483647LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_commandMode(v0,v1,v2);}
-static long long f_contextMode(long long v0, long long v1, long long v2, long long v3, long long v4) {
+static long long f_contextMode(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 if((v1 == (1LL))){
 if((v0 == (3LL))){
 return (2LL);
 }
-if(((v2 == (1LL)) || (v3 == (1LL)))){
+if(((v2 == v4) || (v2 == v5))){
 return (-1LL);
 }
-return (((v0 == (5LL)) && (v4 == (1LL))) ? (-1LL) : (1LL));
+return (((v0 == (5LL)) && ((v3 == v4) || (v3 == v5))) ? (-1LL) : (1LL));
 }
 if((v0 == (4LL))){
-return ((v2 == (1LL)) ? (2LL) : (0LL));
+return ((v2 == v4) ? (2LL) : (0LL));
 }
 return ((v0 == (5LL)) ? (1LL) : (-1LL));
 }
-static V z_contextMode(V v0,V v1,V v2,V v3,V v4){
+static V z_contextMode(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v0<3LL||v0>5LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
-if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>1LL) cl_stop("argument-range");
-if(v4<0LL||v4>1LL) cl_stop("argument-range");
-return f_contextMode(v0,v1,v2,v3,v4);}
+if(v2<0LL||v2>65535LL) cl_stop("argument-range");
+if(v3<0LL||v3>65535LL) cl_stop("argument-range");
+if(v4<1LL||v4>65535LL) cl_stop("argument-range");
+if(v5<1LL||v5>65535LL) cl_stop("argument-range");
+return f_contextMode(v0,v1,v2,v3,v4,v5);}
 static struct cl_string f_reportHead(const char *v0, const char *v1, long long v2, long long v3) {
 return cl_text_join(cl_text_join(cl_text_join(cl_text_join(((v2 == (1LL)) ? "EXEMPT " : ((v3 == (1LL)) ? "RELATION " : "VERIFIED ")),v0).data," implements ").data,v1).data," (");
 }
@@ -6698,12 +6717,6 @@ if(v1<0LL||v1>1023LL) cl_stop("argument-range");
 if(v2<0LL||v2>1024LL) cl_stop("argument-range");
 if(v3<0LL||v3>1024LL) cl_stop("argument-range");
 struct cl_string out=f_reportSeparator(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
-static long long f_reportLayout(const char *v0) {
-return ((cl_text_different(v0,"check")==0) ? (2LL) : ((cl_text_different(v0,"graph")==0) ? (1LL) : ((cl_text_different(v0,"effects")==0) ? (3LL) : (0LL))));
-}
-static V z_reportLayout(V t0){
-const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
-return f_reportLayout(v0);}
 static struct cl_string f_reportOpening(long long v0, long long v1) {
 if((v0 == (3LL))){
 return cl_text_join("{\042version\042:1,\042buffers\042:[","");
@@ -6993,7 +7006,6 @@ static V z_loadProgram(V v_root);
 static V z_reuseProof(V v_f,V v_s);
 static V z_bodyKey(V v_f);
 static V z_emitUnit(V v_f);
-static V z_complete(V v_status);
 static V z_contracts(void);
 static V z_enforce(V v_strict,V v_lock,V v_accessLock,V v_preview);
 static V z_diagnosticError(V v_at,V v_code,V v_detail);
@@ -14776,23 +14788,6 @@ return cl_leave((t[0]=v_group,t[1]=v_name,t[2]=(0LL),t[3]=(0LL),z_cachePut(t[0],
 return cl_leave((t[0]=v_f,t[1]=(0LL),z_showC(t[0],t[1])));
 }
 }
-static V z_complete(V v_status){V t[2];static V l[7];cl_enter();
-{
-if(((t[0]=v_status,t[1]=(0LL),t[0]==t[1])&&AT(b_incremental,(0LL)))){
-V v_saved=(z_cacheCommit());
-(t[0]=cl_literal(&l[0],"incremental verified="),z_warn(t[0]));
-(t[0]=(t[0]=AT(b_pureCount,(0LL)),t[1]=AT(b_proofHits,(0LL)),cl_sub(t[0],t[1])),z_warnNum(t[0]));
-(t[0]=cl_literal(&l[1]," proof_hits="),z_warn(t[0]));
-(t[0]=AT(b_proofHits,(0LL)),z_warnNum(t[0]));
-(t[0]=cl_literal(&l[2]," emitted="),z_warn(t[0]));
-(t[0]=(t[0]=AT(b_emitted,(0LL)),t[1]=AT(b_codeHits,(0LL)),cl_sub(t[0],t[1])),z_warnNum(t[0]));
-(t[0]=cl_literal(&l[3]," code_hits="),z_warn(t[0]));
-(t[0]=AT(b_codeHits,(0LL)),z_warnNum(t[0]));
-(t[0]=((t[0]=v_saved,t[1]=(2LL),t[0]==t[1])?cl_literal(&l[4]," cache=unchanged\012"):(v_saved?cl_literal(&l[5]," cache=updated\012"):cl_literal(&l[6]," cache=not-saved\012"))),z_warn(t[0]));
-}
-return cl_leave(v_status);
-}
-}
 static V z_contracts(void){V t[3];static V l[3];cl_enter();
 {
 V v_i=(1LL);
@@ -14915,7 +14910,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[11],"}\012"),z_put(t[0])));
 }
 }
-static V z_main(void){V t[9];static V l[57];cl_enter();
+static V z_main(void){V t[8];static V l[54];cl_enter();
 {
 (t[0]=cl_index((0LL),sizeof(b_builtinNames)/sizeof(b_builtinNames[0])-7+1),t[1]=cl_literal(&l[0],"arg"),t[2]=cl_literal(&l[1],"len"),t[3]=cl_literal(&l[2],"put"),t[4]=cl_literal(&l[3],"num"),t[5]=cl_literal(&l[4],"read"),t[6]=cl_literal(&l[5],"warn"),t[7]=cl_literal(&l[6],"byte"),z_installNames(b_builtinNames+t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
 (t[0]=cl_index((7LL),sizeof(b_builtinNames)/sizeof(b_builtinNames[0])-7+1),t[1]=cl_literal(&l[7],"part"),t[2]=cl_literal(&l[8],"nargs"),t[3]=cl_literal(&l[9],"quote"),t[4]=cl_literal(&l[10],"finish"),t[5]=cl_literal(&l[11],"number"),t[6]=cl_literal(&l[12],"decode"),t[7]=cl_literal(&l[13],"failAt"),z_installNames(b_builtinNames+t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
@@ -14927,107 +14922,112 @@ return cl_leave((2LL));
 }
 V v_command=(t[0]=(1LL),z_arg(t[0]));
 V v_preview=((t[0]=v_command,t[1]=cl_literal(&l[22],"preview-contracts"),t[0]==t[1])||(t[0]=v_command,t[1]=cl_literal(&l[23],"preview-effects"),t[0]==t[1]));
-v_command=(v_preview?((t[0]=v_command,t[1]=cl_literal(&l[24],"preview-contracts"),t[0]==t[1])?cl_literal(&l[25],"contracts"):cl_literal(&l[26],"effects")):v_command);
-V v_strict=(0LL);
-V v_lock=(0LL);
-V v_accessLock=(0LL);
-V v_cache=(0LL);
 V v_option=(1LL);
 while(((t[0]=v_option,t[1]=(0LL),t[0]>t[1])&&(t[0]=v_argc,t[1]=(3LL),t[0]>t[1]))){
 V v_last=(t[0]=(t[0]=v_argc,t[1]=(1LL),cl_sub(t[0],t[1])),z_arg(t[0]));
-v_option=(t[0]=v_argc,t[1]=((t[1]=(t[1]=(t[1]=(t[1]=v_argc,t[2]=(2LL),cl_sub(t[1],t[2])),z_arg(t[1])),z_len(t[1])),t[2]=(4096LL),t[1]>t[2])?(0LL):(t[1]=(t[1]=v_argc,t[2]=(2LL),cl_sub(t[1],t[2])),z_arg(t[1]))),t[2]=((t[2]=v_command,t[3]=cl_literal(&l[27],"run"),t[2]==t[3])&&(t[2]=v_last,t[3]=cl_literal(&l[28],"--"),t[2]==t[3])),t[3]=(t[3]=v_last,t[4]=cl_literal(&l[29],"--strict"),t[3]==t[4]),t[4]=(!v_last),t[5]=(v_cache||v_preview),t[6]=(t[6]=v_lock,t[7]=(0LL),t[6]!=t[7]),t[7]=(t[7]=v_accessLock,t[8]=(0LL),t[7]!=t[8]),z_optionMode(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
+V v_flag=(t[0]=(t[0]=v_argc,t[1]=(2LL),cl_sub(t[0],t[1])),z_arg(t[0]));
+v_option=(t[0]=v_argc,t[1]=((t[1]=(t[1]=v_flag,z_len(t[1])),t[2]=(4096LL),t[1]>t[2])?(0LL):v_flag),t[2]=((t[2]=v_command,t[3]=cl_literal(&l[24],"run"),t[2]==t[3])&&(t[2]=v_last,t[3]=cl_literal(&l[25],"--"),t[2]==t[3])),t[3]=(t[3]=v_last,t[4]=cl_literal(&l[26],"--strict"),t[3]==t[4]),t[4]=v_last,t[5]=v_preview,z_optionMode(t[0],t[1],t[2],t[3],t[4],t[5],b_cliFlags));
 if((t[0]=v_option,t[1]=(-2LL),t[0]==t[1])){
 return cl_leave((2LL));
 }
-if((t[0]=v_option,t[1]=(1LL),t[0]==t[1])){
-v_strict=(1LL);
-}
-if((t[0]=v_option,t[1]=(2LL),t[0]==t[1])){
-v_cache=v_last;
-}
-if((t[0]=v_option,t[1]=(3LL),t[0]==t[1])){
-v_lock=v_last;
-}
-if((t[0]=v_option,t[1]=(4LL),t[0]==t[1])){
-v_accessLock=v_last;
+if((t[0]=v_option,t[1]=(0LL),t[0]>t[1])){
+t[0]=CL_INDEX(b_cliFlags,(t[0]=v_option,t[1]=(1LL),cl_sub(t[0],t[1])));
+b_cliFlags[t[0]]=v_last;
 }
 v_argc=(t[0]=(t[0]=v_argc,t[1]=(t[1]=v_option,t[2]=(1LL),t[1]>t[2]),cl_sub(t[0],t[1])),t[1]=(t[1]=v_option,t[2]=(0LL),t[1]!=t[2]),cl_sub(t[0],t[1]));
 }
-if(v_cache){
+if(AT(b_cliFlags,(1LL))){
 t[0]=CL_INDEX(b_incremental,(0LL));
-b_incremental[t[0]]=(t[1]=v_cache,z_cacheOpen(t[1]));
+b_incremental[t[0]]=(t[1]=AT(b_cliFlags,(1LL)),z_cacheOpen(t[1]));
 if((!AT(b_incremental,(0LL)))){
-(t[0]=cl_literal(&l[30],"cache unavailable, full compilation\012"),z_warn(t[0]));
+(t[0]=cl_literal(&l[27],"cache unavailable, full compilation\012"),z_warn(t[0]));
 }
 }
-V v_links=(((t[0]=v_command,t[1]=cl_literal(&l[31],"context"),t[0]==t[1])&&(t[0]=v_argc,t[1]=(3LL),t[0]>t[1]))&&(t[0]=(t[0]=(t[0]=v_argc,t[1]=(1LL),cl_sub(t[0],t[1])),z_arg(t[0])),t[1]=cl_literal(&l[32],"--links"),t[0]==t[1]));
+V v_links=(((t[0]=v_command,t[1]=cl_literal(&l[28],"context"),t[0]==t[1])&&(t[0]=v_argc,t[1]=(3LL),t[0]>t[1]))&&(t[0]=(t[0]=(t[0]=v_argc,t[1]=(1LL),cl_sub(t[0],t[1])),z_arg(t[0])),t[1]=cl_literal(&l[29],"--links"),t[0]==t[1]));
 v_argc=(t[0]=v_argc,t[1]=v_links,cl_sub(t[0],t[1]));
 V v_mode=(t[0]=(((t[0]=v_argc,t[1]=(3LL),t[0]!=t[1])&&(t[0]=(t[0]=v_command,z_len(t[0])),t[1]=(4096LL),t[0]>t[1]))?(0LL):v_command),t[1]=v_argc,t[2]=v_links,z_commandMode(t[0],t[1],t[2]));
 if((t[0]=v_mode,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((2LL));
 }
 t[0]=CL_INDEX(b_diagnostics,(0LL));
-b_diagnostics[t[0]]=(t[1]=v_command,t[2]=cl_literal(&l[33],"diagnose"),t[1]==t[2]);
+b_diagnostics[t[0]]=(t[1]=v_mode,t[2]=(5LL),t[1]==t[2]);
 V v_seq=(t[0]=(t[0]=(2LL),z_arg(t[0])),z_loadProgram(t[0]));
-(t[0]=v_strict,t[1]=v_lock,t[2]=v_accessLock,t[3]=v_preview,z_enforce(t[0],t[1],t[2],t[3]));
+(t[0]=(t[0]=AT(b_cliFlags,(0LL)),t[1]=(0LL),t[0]!=t[1]),t[1]=AT(b_cliFlags,(2LL)),t[2]=AT(b_cliFlags,(3LL)),t[3]=v_preview,z_enforce(t[0],t[1],t[2],t[3]));
 if(v_preview){
-(t[0]=cl_literal(&l[34],"candidate only: project baselines not compared\012"),z_warn(t[0]));
+(t[0]=cl_literal(&l[30],"candidate only: project baselines not compared\012"),z_warn(t[0]));
 }
+V v_status=(0LL);
 if(AT(b_diagnostics,(0LL))){
-return cl_leave((t[0]=(t[0]=(-1LL),z_showEffects(t[0])),z_complete(t[0])));
+v_status=(t[0]=(-1LL),z_showEffects(t[0]));
 }
-if((v_seq&&(t[0]=v_command,t[1]=cl_literal(&l[35],"check"),t[0]!=t[1]))){
-(t[0]=cl_literal(&l[36],"unverified procedures: "),z_warn(t[0]));
+else {
+if((v_seq&&(t[0]=v_mode,t[1]=(2LL),t[0]!=t[1]))){
+(t[0]=cl_literal(&l[31],"unverified procedures: "),z_warn(t[0]));
 (t[0]=(t[0]=AT(b_nf,(0LL)),t[1]=AT(b_pureCount,(0LL)),cl_sub(t[0],t[1])),z_warnNum(t[0]));
-(t[0]=cl_literal(&l[37],"\012"),z_warn(t[0]));
+(t[0]=cl_literal(&l[32],"\012"),z_warn(t[0]));
 }
-if((t[0]=v_command,t[1]=cl_literal(&l[38],"effects"),t[0]==t[1])){
-(t[0]=(3LL),z_reportProcs(t[0]));
-return cl_leave((t[0]=(t[0]=cl_literal(&l[39],"\012"),z_put(t[0])),z_complete(t[0])));
-}
-if((t[0]=v_command,t[1]=cl_literal(&l[40],"contracts"),t[0]==t[1])){
+if((t[0]=v_mode,t[1]=(5LL),t[0]<t[1])){
+if((t[0]=v_mode,t[1]=(4LL),t[0]==t[1])){
 (z_contracts());
-return cl_leave((t[0]=(t[0]=cl_literal(&l[41],"\012"),z_put(t[0])),z_complete(t[0])));
 }
-if((t[0]=v_mode,t[1]=(6LL),t[0]==t[1])){
-V v_query=(t[0]=v_argc,t[1]=v_links,t[2]=(t[2]=(t[2]=(3LL),z_arg(t[2])),t[3]=cl_literal(&l[42],"--locals"),t[2]==t[3]),t[3]=(t[3]=(t[3]=(3LL),z_arg(t[3])),t[4]=cl_literal(&l[43],"--links"),t[3]==t[4]),t[4]=((t[4]=v_argc,t[5]=(5LL),t[4]==t[5])&&((t[4]=(t[4]=(4LL),z_arg(t[4])),t[5]=cl_literal(&l[44],"--locals"),t[4]==t[5])||(t[4]=(t[4]=(4LL),z_arg(t[4])),t[5]=cl_literal(&l[45],"--links"),t[4]==t[5]))),z_contextMode(t[0],t[1],t[2],t[3],t[4]));
+else {
+(t[0]=v_mode,z_reportProcs(t[0]));
+}
+if((t[0]=v_mode,t[1]=(3LL),t[0]>=t[1])){
+v_status=(t[0]=cl_literal(&l[33],"\012"),z_put(t[0]));
+}
+}
+else {
+V v_ownerId=(t[0]=(3LL),z_arg(t[0]));
+V v_query=((t[0]=v_mode,t[1]=(6LL),t[0]==t[1])?(t[0]=v_argc,t[1]=v_links,t[2]=v_ownerId,t[3]=((t[3]=v_argc,t[4]=(5LL),t[3]==t[4])?(t[3]=(4LL),z_arg(t[3])):(0LL)),t[4]=cl_literal(&l[34],"--locals"),t[5]=cl_literal(&l[35],"--links"),z_contextMode(t[0],t[1],t[2],t[3],t[4],t[5])):(3LL));
 if((t[0]=v_query,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((2LL));
 }
 if((!v_query)){
-return cl_leave((t[0]=(t[0]=(t[0]=(3LL),z_arg(t[0])),z_context(t[0])),z_complete(t[0])));
+v_status=(t[0]=v_ownerId,z_context(t[0]));
 }
+else {
 if((t[0]=v_query,t[1]=(2LL),t[0]==t[1])){
-(t[0]=(v_links?cl_literal(&l[46],"{\042version\042:2,\042functions\042:["):cl_literal(&l[47],"{\042version\042:1,\042functions\042:[")),z_put(t[0]));
+(t[0]=(v_links?cl_literal(&l[36],"{\042version\042:2,\042functions\042:["):cl_literal(&l[37],"{\042version\042:1,\042functions\042:[")),z_put(t[0]));
 V v_i=(1LL);
 while((t[0]=v_i,t[1]=AT(b_nf,(0LL)),t[0]<=t[1])){
 if((t[0]=v_i,t[1]=(1LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[48],","),z_put(t[0]));
+(t[0]=cl_literal(&l[38],","),z_put(t[0]));
 }
-(t[0]=v_i,t[1]=cl_literal(&l[49],"--locals"),t[2]=v_links,z_localGraph(t[0],t[1],t[2]));
+(t[0]=v_i,t[1]=cl_literal(&l[39],"--locals"),t[2]=v_links,z_localGraph(t[0],t[1],t[2]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-return cl_leave((t[0]=(t[0]=cl_literal(&l[50],"]}\012"),z_put(t[0])),z_complete(t[0])));
+v_status=(t[0]=cl_literal(&l[40],"]}\012"),z_put(t[0]));
 }
-}
-if((!v_mode)){
-return cl_leave((t[0]=(t[0]=(t[0]=v_command,z_reportLayout(t[0])),z_reportProcs(t[0])),z_complete(t[0])));
-}
-V v_f=AT(b_fnIndex,(t[0]=(3LL),z_arg(t[0])));
+else {
+V v_f=AT(b_fnIndex,v_ownerId);
 if((!v_f)){
-(t[0]=(1LL),t[1]=((t[1]=v_mode,t[2]=(6LL),t[1]==t[2])?cl_literal(&l[51],"unknown-symbol"):cl_literal(&l[52],"unknown-entry")),t[2]=(t[2]=(3LL),z_arg(t[2])),z_issue(t[0],t[1],t[2]));
+(t[0]=(1LL),t[1]=((t[1]=v_mode,t[2]=(6LL),t[1]==t[2])?cl_literal(&l[41],"unknown-symbol"):cl_literal(&l[42],"unknown-entry")),t[2]=v_ownerId,z_issue(t[0],t[1],t[2]));
 }
 if((t[0]=v_mode,t[1]=(6LL),t[0]==t[1])){
-(t[0]=v_f,t[1]=((t[1]=v_argc,t[2]=(5LL),t[1]==t[2])?(t[1]=(4LL),z_arg(t[1])):cl_literal(&l[53],"--locals")),t[2]=v_links,z_localGraph(t[0],t[1],t[2]));
-return cl_leave((t[0]=(t[0]=cl_literal(&l[54],"\012"),z_put(t[0])),z_complete(t[0])));
+(t[0]=v_f,t[1]=((t[1]=v_argc,t[2]=(5LL),t[1]==t[2])?(t[1]=(4LL),z_arg(t[1])):cl_literal(&l[43],"--locals")),t[2]=v_links,z_localGraph(t[0],t[1],t[2]));
+v_status=(t[0]=cl_literal(&l[44],"\012"),z_put(t[0]));
 }
-if((t[0]=v_mode,t[1]=(2LL),t[0]>=t[1])){
-return cl_leave((t[0]=(((t[0]=v_mode,t[1]=(2LL),t[0]==t[1])&&(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]>t[1]))?(t[0]=v_f,z_emitProcs(t[0])):(t[0]=v_f,t[1]=(t[1]=v_mode,t[2]=(3LL),cl_sub(t[1],t[2])),z_emitModule(t[0],t[1]))),z_complete(t[0])));
+else {
+v_status=((t[0]=v_mode,t[1]=(8LL),t[0]>=t[1])?(((t[0]=v_mode,t[1]=(8LL),t[0]==t[1])&&(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]>t[1]))?(t[0]=v_f,z_emitProcs(t[0])):(t[0]=v_f,t[1]=(t[1]=v_mode,t[2]=(9LL),cl_sub(t[1],t[2])),z_emitModule(t[0],t[1]))):((t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]>t[1])?(t[0]=(1LL),t[1]=cl_literal(&l[45],"emit-c"),t[2]=cl_literal(&l[46],"compile procedures with the runtime"),z_issue(t[0],t[1],t[2])):(t[0]=v_f,t[1]=v_argc,z_runPure(t[0],t[1]))));
 }
-if((t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]>t[1])){
-return cl_leave((t[0]=(1LL),t[1]=cl_literal(&l[55],"emit-c"),t[2]=cl_literal(&l[56],"compile procedures with the runtime"),z_issue(t[0],t[1],t[2])));
 }
-return cl_leave((t[0]=(t[0]=v_f,t[1]=v_argc,z_runPure(t[0],t[1])),z_complete(t[0])));
+}
+}
+}
+if(((!v_status)&&AT(b_incremental,(0LL)))){
+V v_saved=(z_cacheCommit());
+(t[0]=cl_literal(&l[47],"incremental verified="),z_warn(t[0]));
+(t[0]=(t[0]=AT(b_pureCount,(0LL)),t[1]=AT(b_proofHits,(0LL)),cl_sub(t[0],t[1])),z_warnNum(t[0]));
+(t[0]=cl_literal(&l[48]," proof_hits="),z_warn(t[0]));
+(t[0]=AT(b_proofHits,(0LL)),z_warnNum(t[0]));
+(t[0]=cl_literal(&l[49]," emitted="),z_warn(t[0]));
+(t[0]=(t[0]=AT(b_emitted,(0LL)),t[1]=AT(b_codeHits,(0LL)),cl_sub(t[0],t[1])),z_warnNum(t[0]));
+(t[0]=cl_literal(&l[50]," code_hits="),z_warn(t[0]));
+(t[0]=AT(b_codeHits,(0LL)),z_warnNum(t[0]));
+(t[0]=((t[0]=v_saved,t[1]=(2LL),t[0]==t[1])?cl_literal(&l[51]," cache=unchanged\012"):(v_saved?cl_literal(&l[52]," cache=updated\012"):cl_literal(&l[53]," cache=not-saved\012"))),z_warn(t[0]));
+}
+return cl_leave(v_status);
 }
 }
 int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_main();return fflush(stdout)||ferror(stdout)?2:(int)r;}

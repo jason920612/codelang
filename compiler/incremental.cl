@@ -125,14 +125,3 @@ unverified proc emitUnit(f) uses [incremental,showC,pureCount,fnName,bodyKey,cac
     }
     [showC,f] return showC(f,0);
 }
-unverified proc complete(status) uses [incremental,cacheCommit,warn,warnNum,pureCount,proofHits,emitted,codeHits] {
-    [status,incremental] if (status==0 && incremental[0]) {
-        [cacheCommit] var saved = cacheCommit();
-        [warn] warn("incremental verified="); [warnNum,pureCount,proofHits] warnNum(pureCount[0]-proofHits[0]);
-        [warn] warn(" proof_hits="); [warnNum,proofHits] warnNum(proofHits[0]);
-        [warn] warn(" emitted="); [warnNum,emitted,codeHits] warnNum(emitted[0]-codeHits[0]);
-        [warn] warn(" code_hits="); [warnNum,codeHits] warnNum(codeHits[0]);
-        [warn,saved] warn(saved==2 ? " cache=unchanged\n" : saved ? " cache=updated\n" : " cache=not-saved\n");
-    }
-    [status] return status;
-}
