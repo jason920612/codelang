@@ -137,7 +137,7 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,loanCount,accessState,slot
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,shiftIndex,interval] {
+unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -157,16 +157,19 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
                 [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
                 // Two directed premises may supply a separating bound
                 // through an intermediate value absent from either slice.
-                [apart,inRange,gap,n,w] if (apart<0 && (inRange(gap,n,1023) || inRange(gap,-1023,-w))) { [] apart = 1; }
                 [apart] if (apart<0) {
-                    // Preserve either orientation, including disjunctions.
-                    // A pair of single cells can use a known disequality.
-                    [n,w] if (n==1 && w==1) {
-                        [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
+                    [inRange,gap,n,w] if (inRange(gap,n,1023) || inRange(gap,-1023,-w)) {
+                        [] apart = 1;
                     } else {
-                        [compareReads,shiftIndex,x,interval,n,at,y,e,w] apart =
-                            compareReads(shiftIndex(x,interval(n,0,2),at),y,"<=",at,e,0) ||
-                            compareReads(shiftIndex(y,interval(w,0,2),at),x,"<=",at,e,0);
+                        // Preserve either orientation, including disjunctions.
+                        // A pair of single cells can use a known disequality.
+                        [n,w] if (n==1 && w==1) {
+                            [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
+                        } else {
+                            [compareReads,add,x,interval,n,at,y,e,w] apart =
+                                compareReads(add(x,interval(n,0,2),0,at),y,"<=",at,e,0) ||
+                                compareReads(add(y,interval(w,0,2),0,at),x,"<=",at,e,0);
+                        }
                     }
                 }
                 [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
@@ -182,7 +185,8 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
 buffer plannedValue[16];
-unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,parameterRow,shiftIndex,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
+unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,parameterRow,add,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
+    // readClause stores s*8+j with 0 <= j < 8. Both passes use j.
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
@@ -191,15 +195,15 @@ unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,pa
         [parameterRow,inRange,x,extent,p] if (!inRange(x,0,extent[parameterRow(p)]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
         [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
         [parameterRow,inRange,v,varLo,p,varHi] if (!inRange(v,varLo[parameterRow(p)],varHi[parameterRow(p)])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
-        [plannedKey,k,base,shiftIndex,viewOffset,env,p,s,x,updateLine,u] plannedKey[k] =
-            base ? shiftIndex(viewOffset(env[base+p-s*8]),x,updateLine[u]) : x;
+        [plannedKey,k,base,add,viewOffset,env,p,x,updateLine,u] plannedKey[k] =
+            base ? add(viewOffset(env[base+p%8]),x,0,updateLine[u]) : x;
         [plannedValue,k,v] plannedValue[k] = v;
         [k] k = k+1;
     }
     // With base zero the caller only needs the staged entry expressions.
     [] k = 0;
     [base,k,updateSize,s] while (base && k<updateSize[s]) {
-        [updateParam,s,k] var j = updateParam[s*16+k]-s*8;
+        [updateParam,s,k] var j = updateParam[s*16+k]%8;
         [checkStore,writeSite,e,plannedValue,k,target,child,j,plannedKey,env,base] checkStore(
             writeSite[e],plannedValue[k],e,target[child[e*8+j]],plannedKey[k],env[base+j]);
         [k] k = k+1;

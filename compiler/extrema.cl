@@ -37,6 +37,26 @@ proc productPeak implements ProductPeak {
     [m] return ((m + 1) / 2) * (m / 2);
 }
 
+// 0 keeps just the interval, 1 also tries the affine coefficients,
+// 2 reuses the left row and 3 the right. Mode 0 records an offset.
+// A missing offset (row 0) is the identity only for that mode.
+intent SumShape<i64>(mode: -1..1, first: 0..32767, leftOpaque: 0..1, rightOpaque: 0..1,
+    al: -9223372036854775808..9223372036854775807, ah: -9223372036854775808..9223372036854775807,
+    bl: -9223372036854775808..9223372036854775807, bh: -9223372036854775808..9223372036854775807) -> 0..3 {
+    uses [];
+    ensures result == (mode == 0 && first == 0 ? 3 :
+        leftOpaque == 1 && bl == 0 && bh == 0 ? 2 :
+        mode >= 0 && rightOpaque == 1 && al == 0 && ah == 0 ? 3 :
+        leftOpaque == 0 && rightOpaque == 0 ? 1 : 0);
+}
+fn sumShape implements SumShape {
+    return [mode,first,leftOpaque,bl,bh,rightOpaque,al,ah] =
+        mode == 0 && first == 0 ? 3 :
+        leftOpaque == 1 && bl == 0 && bh == 0 ? 2 :
+        mode >= 0 && rightOpaque == 1 && al == 0 && ah == 0 ? 3 :
+        leftOpaque == 0 && rightOpaque == 0 ? 1 : 0;
+}
+
 // For x + k*y, the sign of an overflowing result is the sign of k*y.
 // A lower-limit certificate cannot justify positive overflow, or vice
 // versa. Never execute the overflowing operation on an independent corner.

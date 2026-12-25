@@ -205,7 +205,7 @@ unverified proc bindLength(f,i) uses [setExtent,parameterRow,local,nameSlots,len
     }
     [] return 0;
 }
-unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     // A pair of adjacent span forms supplies the already checked outer
     // endpoints. Reuse the ordinary span checks and its canonical result.
     [first,extent,target,e] if (first || !extent[target[e]]) {
@@ -234,8 +234,8 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
                     checked(arithmeticTerm(interval(textBytes(lo[front]),textBytes(hi[front]),0),"#",front,front),at);
                 [joinCut] if (!joinCut) { [cutRow] joinCut = cutRow; }
                 [baseRow] if (baseRow) {
-                    [checked,arithmeticTerm,add,baseRow,cutRow,at] cutRow =
-                        checked(arithmeticTerm(add(baseRow,cutRow,1,at),"+",baseRow,cutRow),at);
+                    [checked,add,baseRow,cutRow,at] cutRow =
+                        checked(add(baseRow,cutRow,0,at),at);
                 }
                 [joinedPart,baseRow,sameTermOperand,pos,lo,hi,end,cutRow,limitRow,joinedSide,knownOrder] var route =
                     joinedPart(baseRow ? sameTermOperand(pos,baseRow,0) : !lo[pos] && !hi[pos],sameTermOperand(end,cutRow,0),
@@ -348,8 +348,8 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
             [charged] if (!charged) { [error] error("proof-budget"); }
             [formKind,formRow,text] if (formKind[formRow[text]]=="span") {
                 [formA,formB,formRow,text] var start = formA[formB[formRow[text]]];
-                [checked,arithmeticTerm,add,start,pos,at] pos =
-                    checked(arithmeticTerm(add(start,pos,1,at),"+",start,pos),at);
+                [checked,add,start,pos,at] pos =
+                    checked(add(start,pos,0,at),at);
                 [formA,formRow,text] text = formA[formRow[text]];
             } else {
                 [formA,formRow,text] var left = formA[formRow[text]];
@@ -379,7 +379,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
     [frame] if (frame) {
         [env,frame,slot,e] var binding = env[frame+slot[e]];
         [viewOwner,binding] d = viewOwner(binding);
-        [shiftIndex,viewOffset,binding,x,loc,e] x = shiftIndex(viewOffset(binding),x,loc[e]);
+        [add,viewOffset,binding,x,loc,e] x = add(viewOffset(binding),x,0,loc[e]);
     }
     [axes] var axis = axes[0];
     [readCount] var prior = readCount[0];

@@ -134,29 +134,31 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacent
     }
     [best] return best;
 }
-unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
+// Mode -1 subtracts, 1 adds, and 0 adds a view or string offset
+// and records its operands. A missing view offset leaves b unchanged.
+unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
+    [mode] var k = mode ? mode : 1;
     [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [interval] return interval(0,0,2); }
-    [opaque,a,lo,b,hi] if (opaque[a] && lo[b]==0 && hi[b]==0) { [a] return a; }
-    [k,opaque,b,lo,a,hi] if (k>0 && opaque[b] && lo[a]==0 && hi[a]==0) { [b] return b; }
+    [sumShape,mode,a,opaque,b,lo,hi] var shape =
+        sumShape(mode,a,opaque[a],opaque[b],lo[a],hi[a],lo[b],hi[b]);
+    [shape] if (shape>1) { [shape,a,b] return shape==2 ? a : b; }
     [offsetEvidence,a,b,k] offsetEvidence(a,b,k,0);
     [sumEnd,sumLimits,lo,a,k,b,hi] var left = sumEnd(sumLimits[2,1],lo[a],k>0 ? lo[b] : hi[b],k,-1,sumLimits[3]);
     [sumEnd,sumLimits,hi,a,k,b,lo] var right = sumEnd(sumLimits[2,1],hi[a],k>0 ? hi[b] : lo[b],k,1,sumLimits[4]);
     [sumLimits] if (!sumLimits[2]) { [issue,at] issue(at,"overflow","i64 addition or subtraction"); }
     [interval,left,right] var v = interval(left,right,0);
     [narrow,lo,v,hi,sumLimits] narrow(lo[v,1],hi[v,1],sumLimits[0],sumLimits[1]);
-    [opaque,a,b] if (opaque[a] || opaque[b]) { [v] return v; }
-    // Coefficients can outgrow the affine budget even when every value
-    // is representable. Keep the safe interval without a linear identity.
-    [origin,v,residualTerm,a,k,b] origin[v] = residualTerm(origin[a],origin[b],0,-k,0);
-    [fitsCoefficient,origin,v] if (!fitsCoefficient(origin[v])) {
-        [opaque,v] opaque[v] = 1;
-        [v] return v;
+    // Coefficients may grow too large even when the interval fits.
+    [shape] if (shape) {
+        [origin,v,residualTerm,a,k,b] origin[v] = residualTerm(origin[a],origin[b],0,-k,0);
+        [fitsCoefficient,origin,v] if (fitsCoefficient(origin[v])) {
+            [differenceTerms,delta,v,a,b,k] var dropped =
+                differenceTerms(delta[v*16,16],delta[a*16,16],delta[b*16,16],-k);
+            [opaque,v,dropped] opaque[v] = dropped;
+            [dropped] if (!dropped) { [refine,v,at] v = refine(v,at); }
+        } else { [opaque,v] opaque[v] = 1; }
     }
-    [differenceTerms,delta,v,a,b,k] var dropped =
-        differenceTerms(delta[v*16,16],delta[a*16,16],delta[b*16,16],-k);
-    [opaque,v,dropped] opaque[v] = dropped;
-    [dropped] if (dropped) { [v] return v; }
-    [refine,v,at] return refine(v,at);
+    [mode,v,arithmeticTerm,a,b] return mode ? v : arithmeticTerm(v,"+",a,b);
 }
 // Products, quotients and reconstructed division results share these two cells.
 // Publish both bounds after any nested product and consume them before reuse.
@@ -882,13 +884,13 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
             [keep] if (keep) {
                 [keep,p,q] var unit = keep==1 ? p : q;
                 [group,front,rightWidth,leftWidth] var peer = group==front ? rightWidth : leftWidth;
-                [checked,arithmeticTerm,add,leftWidth,rightWidth,at] var priorSum =
-                    checked(arithmeticTerm(add(leftWidth,rightWidth,1,at),"+",leftWidth,rightWidth),at);
-                [checked,arithmeticTerm,add,unit,peer,at] var lengths =
-                    checked(arithmeticTerm(add(unit,peer,1,at),"+",unit,peer),at);
+                [checked,add,leftWidth,rightWidth,at] var priorSum =
+                    checked(add(leftWidth,rightWidth,0,at),at);
+                [checked,add,unit,peer,at] var lengths =
+                    checked(add(unit,peer,0,at),at);
                 [keep,p,q] var extra = keep==1 ? q : p;
-                [checked,arithmeticTerm,add,lengths,extra,at] grouped =
-                    checked(arithmeticTerm(add(lengths,extra,1,at),"+",lengths,extra),at);
+                [checked,add,lengths,extra,at] grouped =
+                    checked(add(lengths,extra,0,at),at);
                 // A remaining-capacity guard can mention the original pair.
                 [narrow,lo,hi,grouped,priorSum] narrow(lo[grouped,1],hi[grouped,1],lo[priorSum],hi[priorSum]);
                 [checked,grouped,at] checked(grouped,at);
@@ -896,8 +898,8 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         }
     }
     [concat] if (concat) {
-        [grouped,checked,arithmeticTerm,add,leftWidth,rightWidth,at] var total = grouped ? grouped :
-            checked(arithmeticTerm(add(leftWidth,rightWidth,1,at),"+",leftWidth,rightWidth),at);
+        [grouped,checked,add,leftWidth,rightWidth,at] var total = grouped ? grouped :
+            checked(add(leftWidth,rightWidth,0,at),at);
         [hi,total,compareValues,interval,at,e] if (hi[total]>4096 && !compareValues(total,interval(4096,0,2),3,at,e,0)) {
             [issue,at] issue(at,"string-length","cannot prove concatenation fits");
         }

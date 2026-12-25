@@ -1195,6 +1195,18 @@ string(REPLACE "[mode] if (mode < 0) {
                "[mode] if (mode == 0) {
         [totalLo,totalHi" broken "${original}")
 reject("${broken}" "proof-required.*InverseEnd")
+# Restrict the change to the implementation, leaving the predicate intact.
+string(FIND "${original}" "fn sumShape implements SumShape" shape_at)
+string(SUBSTRING "${original}" 0 ${shape_at} shape_prefix)
+string(SUBSTRING "${original}" ${shape_at} -1 shape_tail)
+function(reject_shape from to)
+  string(REPLACE "${from}" "${to}" altered "${shape_tail}")
+  reject("${shape_prefix}${altered}" "proof-required SumShape")
+endfunction()
+reject_shape("mode == 0 && first == 0 ? 3" "mode == 0 && first == 0 ? 2")
+reject_shape("bl == 0 && bh == 0 ? 2" "bl == 0 && bh >= 0 ? 2")
+reject_shape("mode >= 0 && rightOpaque" "mode > 0 && rightOpaque")
+reject_shape("leftOpaque == 0 && rightOpaque == 0 ? 1" "leftOpaque == 0 || rightOpaque == 0 ? 1")
 string(REPLACE "highEnd == 1 ? peerHi : peerLo,1,1,0);"
                "highEnd == 1 ? peerLo : peerHi,1,1,0);" broken "${original}")
 reject("${broken}" "proof-required.*InverseEnd")

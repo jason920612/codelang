@@ -1008,7 +1008,7 @@ def check_peak_rules(functions):
 
 WINDOW_FUNCTIONS = ("sliceLimit", "windowSource", "windowPrefix", "windowNeed", "windowRoom",
                     "symbolicView", "viewOwner", "viewOffset", "fullWindow", "sliceGap")
-WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore", "shiftIndex", "proveLoans")
+WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore", "proveLoans")
 
 
 def check_window_rules(functions):
@@ -1070,13 +1070,12 @@ def check_windows(procedures):
     require(bodies.keys() == set(WINDOW_PROCEDURES) and
             params["proveWindow"] == ["e", "frame"] and
             params["readCell"] == ["e", "frame", "first", "last"] and
-            params["shiftIndex"] == ["start", "x", "at"] and params["proveLoans"] == ["e", "s", "base"],
+            params["proveLoans"] == ["e", "s", "base"],
             "incorrect window parameters")
     for resource, owners in (
         ("proveWindow", {"readCell", "symbolicCall", "checkStore"}), ("readCell", {"symbolic"}),
         ("symbolicView", {"symbolicCall"}), ("fullWindow", {"proveWindow"}),
         ("proveLoans", {"symbolicCall"}), ("sliceGap", {"proveLoans"}),
-        ("shiftIndex", {"readCell", "applyUpdate", "proveLoans"}),
         ("viewOffset", {"readCell", "applyUpdate", "proveLoans"}),
         ("viewOwner", {"readCell", "proveLoans"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
@@ -1150,9 +1149,10 @@ def check_windows(procedures):
     literal = ["&&", ["&&", "handle", fixed], literal_length("handle", "text")]
     # Check both endpoint expressions in this frame before permitting
     # either a simplification or a concrete call into the copying helper.
-    def shifted(a, b, sign):
-        return call("checked", call("arithmeticTerm", call("add", a, b, sign, "at"),
-                    ["text", "+" if sign > 0 else "-"], a, b), "at")
+    def shifted(a, b):
+        return call("checked", call("add", a, b, 0, "at"), "at")
+
+    difference = call("arithmeticTerm", call("add", "end", "pos", -1, "at"), ["text", "-"], "end", "pos")
 
     bad_span = ["do", call("issue", "at", ["text", "slice-range"], at("val", "e"))]
     reversed_ = ["&&", [">", "sequence", 0], ["<", at("lo", "sizeInBytes"), 0]]
@@ -1174,7 +1174,7 @@ def check_windows(procedures):
     descend = ["while", ["&&", "source", ["==", at("formKind", "source"), ["text", "join"]]], [
         *debit(1), ["var", "front", at("formA", "source")], ["var", "cutRow", split_size],
         guard(["!", "joinCut"], ["set", "joinCut", "cutRow"]),
-        guard("baseRow", ["set", "cutRow", shifted("baseRow", "cutRow", 1)]),
+        guard("baseRow", ["set", "cutRow", shifted("baseRow", "cutRow")]),
         ["var", "route", route],
         ["var", "partRow", ["?:", ["<", "route", 0], "front", at("formB", "source")]],
         guard(["||", ["==", "route", -1], ["==", "route", 1]],
@@ -1213,7 +1213,7 @@ def check_windows(procedures):
         guard(["||", ["!", call("inRange", "pos", 0, 4096)], ["!", call("inRange", "end", 0, 4096)]], bad_span),
         ["var", "sequence", call("knownOrder", "pos", "end", 0)],
         guard(["&&", ["&&", ["==", "sequence", 3], "joinCut"], ["==", "text", "whole"]], ["set", "sequence", cross]),
-        ["var", "sizeInBytes", shifted("end", "pos", -1)],
+        ["var", "sizeInBytes", call("checked", difference, "at")],
         guard(["||", reversed_, exceeds], bad_span),
         ["do", call("narrow", cell("lo", "sizeInBytes"), cell("hi", "sizeInBytes"),
                     ["==", "sequence", -1], at("hi", "width"))],
@@ -1248,7 +1248,7 @@ def check_windows(procedures):
         ["while", ["||", ["==", at("formKind", row), ["text", "join"]], from_span], [
             *debit(1), ["if", from_span, [
                 ["var", "start", at("formA", at("formB", row))],
-                ["set", "pos", shifted("start", "pos", 1)], ["set", "text", at("formA", row)]], [
+                ["set", "pos", shifted("start", "pos")], ["set", "text", at("formA", row)]], [
                 ["var", "left", at("formA", row)], ["var", "splitAt", boundary],
                 ["var", "way", call("joinedSide", call("knownOrder", "pos", "splitAt", 0))],
                 guard(["!", "way"], symbolic_byte),
@@ -1258,7 +1258,7 @@ def check_windows(procedures):
         guard(["&&", ["&&", literal, [">=", pos, 0]], ["<", pos, call("len", "handle")]],
               ["return", constant_row(call("byte", "handle", pos))]),
         symbolic_byte)
-    shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
+    shift = call("add", call("viewOffset", "binding"), "x", 0, line)
     require(bodies["symbolic"][8:10] == [
         guard(["||", ["==", "k", ["text", "at"]], ["==", "k", ["text", "span"]]], ["return", call("readCell", "e", "frame", 0, 0)]),
         ["var", "x", symbolic_left()]] and
@@ -1269,9 +1269,6 @@ def check_windows(procedures):
             ["var", "axis", at("axes")], ["var", "prior", at("readCount")],
             ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), line, 0)]],
         "readCell: incorrect window binding")
-    translated = call("arithmeticTerm", call("add", "start", "x", 1, "at"), ["text", "+"], "start", "x")
-    require(bodies["shiftIndex"] == [["return", ["?:", "start", translated, "x"]]],
-            "shiftIndex: incorrect relative index")
 
     # Check every pair with a writer, including two different bindings of
     # one array. A comparison of the encoded words would miss overlaps.
@@ -1285,7 +1282,7 @@ def check_windows(procedures):
         return call("compareReads", x, y, ["text", op], "at", "e", 0)
 
     def end(start, width):
-        return call("shiftIndex", start, constant_row(width), "at")
+        return call("add", start, constant_row(width), 0, "at")
 
     writer = ["||", at("updateCount", "p"), at("updateCount", "q")]
     shared = ["==", part("viewOwner", "i"), part("viewOwner", "j")]
@@ -1299,8 +1296,8 @@ def check_windows(procedures):
         guard(["||", ["!", "x"], ["!", "y"]], reject),
         ["var", "gap", call("checked", call("add", "y", "x", -1, "at"), "at")],
         ["var", "apart", call("sliceGap", *ends("gap"), "n", "w")],
-        guard(["&&", unknown, bounded], ["set", "apart", 1]),
-        guard(unknown, ["if", single, [["set", "apart", compare("x", "y", "!=")]], [["set", "apart", separate]]]),
+        guard(unknown, ["if", bounded, [["set", "apart", 1]],
+            [["if", single, [["set", "apart", compare("x", "y", "!=")]], [["set", "apart", separate]]]]]),
         guard(["!=", "apart", 1], reject))
     first = ["*", "s", 8]
     require(bodies["proveLoans"] == [
@@ -4305,13 +4302,13 @@ def check_write_history(procedures):
         fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
         ["var", "v", call("symbolic", at("updateValue", "u"), "base", 0)],
         fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
-        ["set", key, ["?:", "base", call("shiftIndex", call("viewOffset", at("env", ["-", ["+", "base", "p"], start])),
-                                          "x", line), "x"]],
+        ["set", key, ["?:", "base", call("add", call("viewOffset", at("env", ["+", "base", ["%", "p", 8]])),
+                                          "x", 0, line), "x"]],
         ["set", value, "v"])], "applyUpdate: incorrect entry expression or offset")
     target = at("target", at("child", ["+", ["*", "e", 8], "j"]))
     require(bodies["applyUpdate"][2:] == [["set", "k", 0],
         ["while", ["&&", "base", ["<", "k", total]], [
-            ["var", "j", ["-", at("updateParam", clause), start]],
+            ["var", "j", ["%", at("updateParam", clause), 8]],
             action("checkStore", at("writeSite", "e"), value, "e", target, key, at("env", ["+", "base", "j"])),
             advance("k")]], done], "applyUpdate: incorrect forwarded write")
 
@@ -6510,6 +6507,14 @@ def check_product_evidence(procedures, functions):
         return ["?:", [">", "k", 0], sum_outcome(1, status), sum_outcome(-1, status)]
 
     bit = [0, 1]
+    absent = ["&&", ["==", "mode", 0], ["==", "first", 0]]
+    left = ["&&", ["&&", ["==", "leftOpaque", 1], ["==", "bl", 0]], ["==", "bh", 0]]
+    right = ["&&", ["&&", ["&&", [">=", "mode", 0], ["==", "rightOpaque", 1]],
+                    ["==", "al", 0]], ["==", "ah", 0]]
+    affine = ["&&", ["==", "leftOpaque", 0], ["==", "rightOpaque", 0]]
+    contract("sumShape", [["mode", [-1, 1]], ["first", [0, 32767]], ["leftOpaque", bit], ["rightOpaque", bit],
+                          ["al", full], ["ah", full], ["bl", full], ["bh", full]], [0, 3],
+             ["?:", absent, 3, ["?:", left, 2, ["?:", right, 3, ["?:", affine, 1, 0]]]])
     contract("sumEnd", [["safe", bit, [1]], ["x", full], ["y", full], ["k", [-1, 1]], direction,
                         ["certified", bit]], full, by_sign(False),
              ["&&", ["!=", "k", 0], ["!=", "side", 0]], updates=["safe", 0, by_sign(True)])
@@ -6703,13 +6708,9 @@ def check_product_evidence(procedures, functions):
             "unexpected sum scratch access")
     add = [">", "k", 0]
     sub = ["<", "k", 0]
-    any_opaque = ["||", at("opaque", "a"), at("opaque", "b")]
     terms, orders = at("termCount"), at("orderCount")
     active = ["||", ["||", "wanted", at("opaque", "a")], at("opaque", "b")]
     size = ["?:", ["&&", active, orders], ["+", terms, ["*", 2, orders]], 0]
-
-    def zero_operand(row, guard):
-        return ["&&", ["&&", guard, ["==", at("lo", row), 0]], ["==", at("hi", row), 0]]
 
     def sum_corner(name, side, left, right):
         y = ["?:", add, at(left, "b"), at(right, "b")]
@@ -6749,22 +6750,27 @@ def check_product_evidence(procedures, functions):
         ["var", "i", size], ["var", "best", 3],
         ["if", ["!", "wanted"], [["do", call("beginSum", "sumLimits", initial)]], adjacent],
         ["while", "i", scan], ["return", "best"]], "offsetEvidence: incorrect offset evidence")
+    shape = call("sumShape", "mode", "a", at("opaque", "a"), at("opaque", "b"),
+                 at("lo", "a"), at("hi", "a"), at("lo", "b"), at("hi", "b"))
+    coefficients = [
+        ["var", "dropped", call("differenceTerms", vector("v"), vector("a"), vector("b"), ["-", "k"])],
+        ["set", at("opaque", "v"), "dropped"],
+        ["if", ["!", "dropped"], [["set", "v", call("refine", "v", "at")]], []]]
+    linear = [
+        ["set", at("origin", "v"), call("residualTerm", at("origin", "a"), at("origin", "b"), 0, ["-", "k"], 0)],
+        ["if", call("fitsCoefficient", at("origin", "v")), coefficients, [["set", at("opaque", "v"), 1]]]]
     require(bodies["add"] == [
+        ["var", "k", ["?:", "mode", "mode", 1]],
         stop(["&&", sub, value_comparison("a", "b")], constant_row(0)),
-        stop(zero_operand("b", at("opaque", "a")), "a"),
-        stop(zero_operand("a", ["&&", add, at("opaque", "b")]), "b"),
+        ["var", "shape", shape], stop([">", "shape", 1], ["?:", ["==", "shape", 2], "a", "b"]),
         ["do", call("offsetEvidence", "a", "b", "k", 0)], sum_corner("left", -1, "lo", "hi"), sum_corner("right", 1, "hi", "lo"),
         ["if", ["!", at("sumLimits", 2)], [
             ["do", call("issue", "at", ["text", "overflow"], ["text", "i64 addition or subtraction"])]], []],
         ["var", "v", call("interval", "left", "right", 0)],
         ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), at("sumLimits"), at("sumLimits", 1))],
-        stop(any_opaque, "v"),
-        ["set", at("origin", "v"), call("residualTerm", at("origin", "a"), at("origin", "b"), 0, ["-", "k"], 0)],
-        ["if", ["!", call("fitsCoefficient", at("origin", "v"))], [
-            ["set", at("opaque", "v"), 1], ["return", "v"]], []],
-        ["var", "dropped", call("differenceTerms", vector("v"), vector("a"), vector("b"), ["-", "k"])],
-        ["set", at("opaque", "v"), "dropped"], stop("dropped", "v"),
-        ["return", call("refine", "v", "at")]], "add: incorrect sum evidence")
+        ["if", "shape", linear, []],
+        ["return", ["?:", "mode", "v", call("arithmeticTerm", "v", ["text", "+"], "a", "b")]]],
+        "add: incorrect sum evidence")
 
     require({p["proc"] for p in procedures if "productLimits" in p["uses"]} == {"multiply"},
             "unexpected product scratch access")
@@ -6948,7 +6954,7 @@ def join_expression():
     limits = [call("textEndpoint", at(t, "total"), i) for i, t in enumerate(("lo", "hi"))]
 
     def checked_sum(a, b):
-        return term(call("add", a, b, 1, "at"), "+", a, b)
+        return call("checked", call("add", a, b, 0, "at"), "at")
 
     def kind(row, tag):
         return ["==", at("formKind", row), ["text", tag]]
@@ -7128,7 +7134,7 @@ def interval_sources():
     return {
         "interval": ("a b mode", []),
         "compareValues": ("a b k at e demand", [zero]),
-        "add": ("a b k at", [zero, computed]),
+        "add": ("a b mode at", [zero, computed]),
         "multiply": ("a b at partial", [corners]),
         "importBounds": ("e frame resultSlot", [lex_interval("a"), lex_interval("b"), point("side")]),
         "symbolicCall": ("e frame", [output]),

@@ -139,9 +139,6 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     [issue,loc,e,code,val] issue(loc[e],code,val[e]);
     [] return 0;
 }
-unverified proc shiftIndex(start,x,at) uses [arithmeticTerm,add] {
-    [start,arithmeticTerm,add,x,at] return start ? arithmeticTerm(add(start,x,1,at),"+",start,x) : x;
-}
 // A pair excludes equality on this path. It can come directly from a
 // comparison or from unequal values in one version of the same array.
 buffer disjointCount[1];
