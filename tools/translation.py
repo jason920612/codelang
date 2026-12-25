@@ -40,6 +40,15 @@ def tree(n):
         token = re.fullmatch(r"(0|[1-9][0-9]{0,18})(LL)?", n.value)
         expect(token and int(token[1]) <= I64_MAX, n, "unexpected C literal")
         return ("number", n.value)
+    if isinstance(n, c.StructRef):
+        expect(n.type == "." and isinstance(n.field, c.ID) and n.field.name == "data",
+               n, "expected owned string payload")
+        return ("data", tree(n.name))
+    if isinstance(n, c.Cast):
+        expect(isinstance(n.to_type, c.Typename) and not n.to_type.quals and not n.to_type.align,
+               n, "unexpected cast")
+        integer_type(n.to_type.type, "long long")
+        return ("length-cast", tree(n.expr))
     if isinstance(n, c.FuncCall):
         return ("call", tree(n.name), *map(tree, args(n)))
     if isinstance(n, c.ArrayRef):
@@ -102,8 +111,11 @@ def operation(expr, raw=False):
         valid = 1 <= len(args) <= 9 and identifier(args[0])
     elif op == "at":
         valid = len(args) == 2 and identifier(args[0])
-    elif raw and op == "text":
-        valid = len(args) == 1 and isinstance(args[0], str) and "\0" not in args[0]
+    elif op == "text":
+        valid = (len(args) == 1 and isinstance(args[0], str) and "\0" not in args[0]
+                 and (raw or len(args[0].encode("utf-8")) <= 4096))
+    elif not raw and op == "#":
+        valid = len(args) == 1
     else:
         valid = ((op in ("!", "-") and len(args) == 1) or
                  (op in BINARY and len(args) == 2) or (op == "?:" and len(args) == 3))
@@ -112,23 +124,48 @@ def operation(expr, raw=False):
     return op, args
 
 
-def pure(expr, slots, bits=64, strings=()):
-    if not isinstance(expr, list):
-        return slots[expr] if identifier(expr) else number(expr, bits)
-    op, children = operation(expr)
-    if strings and any(isinstance(arg, str) and arg in strings for arg in children):
-        if op not in ("==", "!=", "<", "<=", ">", ">=") or not all(
-                isinstance(arg, str) and arg in strings for arg in children):
+def pure(expr, slots, bits=64, strings=(), *, owned=False):
+    """Reconstruct the strict core's C expression and validate its result kind."""
+    def lower(node):
+        if not isinstance(node, list):
+            if identifier(node):
+                return slots[node], node in strings
+            return number(node, bits), False
+        op, args = operation(node)
+        if op == "text":
+            return ("bytes", args[0].encode("utf-8")), True
+        if op == "call":
+            def argument(arg):
+                if isinstance(arg, list) and arg[:1] == ["slice"]:
+                    name, offset = array_argument(arg)
+                    return ("+", slots[name], pure(offset, slots, bits, strings))
+                return pure(arg, slots, bits, strings)
+            return ("call", "f_" + args[0], *map(argument, args[1:])), False
+        parts = [lower(x) for x in args]
+        values = [value for value, _ in parts]
+        kinds = [text for _, text in parts]
+        if op == "#":
+            if not kinds[0]:
+                raise ValueError("expected string length operand")
+            return ("length-cast", ("call", "cl_text_length", values[0])), False
+        if any(kinds):
+            if op == "?:" and kinds == [False, True, True]:
+                return ("?:", *values), True
+            if op == "+" and all(kinds):
+                return ("data", ("call", "cl_text_join", *values)), True
+            if op in ("==", "!=", "<", "<=", ">", ">=") and all(kinds):
+                return (op, ("call", "cl_text_different", *values), ("number", "0")), False
             raise ValueError("unsupported string operands in strict compiler core")
-        return (op, ("call", "cl_text_different", *(slots[arg] for arg in children)), ("number", "0"))
-    if op == "call":
-        def argument(arg):
-            if isinstance(arg, list) and arg[:1] == ["slice"]:
-                name, offset = array_argument(arg)
-                return ("+", slots[name], pure(offset, slots, bits, strings))
-            return pure(arg, slots, bits, strings)
-        return ("call", "f_" + children[0], *map(argument, children[1:]))
-    return (op, *(pure(arg, slots, bits, strings) for arg in children))
+        return (op, *values), False
+
+    value, text = lower(expr)
+    if text != owned:
+        raise ValueError("unexpected string result in strict compiler core")
+    if owned:
+        # Only a fresh structure may escape. Borrowed strings must be
+        # copied before the end of this full expression.
+        return value[1] if value[0] == "data" else ("call", "cl_text_join", value, ("bytes", b""))
+    return value
 
 
 def view_extent(param):
@@ -523,6 +560,8 @@ class ContractGraph:
             self.check(expr in scope and not isinstance(scope[expr], View), f"expected visible scalar {expr}")
             return {expr}
         op, args = operation(expr)
+        if op == "text":
+            return set()
         if op == "at":
             self.array(scope, args[0])
             return {args[0]} | self.expr(args[1], scope, proof)
@@ -641,7 +680,7 @@ def text_pointer(decl, *, initialized=False):
     integer_type(decl.type.type, "char", readonly=True)
 
 
-def signature(function, names, spelling, inputs=None, updates=()):
+def signature(function, names, spelling, inputs=None, updates=(), *, owned=False):
     expect(len(names) <= 8, function, "too many parameters")
     if isinstance(function, c.FuncDef):
         expect(not function.param_decls, function, "unexpected parameter declarations")
@@ -650,7 +689,13 @@ def signature(function, names, spelling, inputs=None, updates=()):
         decl = function
     declaration(decl, static=True)
     expect(isinstance(decl.type, c.FuncDecl) and decl.type.args is not None, decl, "function signature")
-    integer_type(decl.type.type, spelling)
+    if owned:
+        result = decl.type.type
+        expect(isinstance(result, c.TypeDecl) and not result.quals and not result.align
+               and isinstance(result.type, c.Struct) and result.type.name == "cl_string"
+               and result.type.decls is None, result, "expected string returned by value")
+    else:
+        integer_type(decl.type.type, spelling)
     params = decl.type.args.params
     if not names:
         expect(len(params) == 1 and isinstance(params[0], c.Typename), decl, "void signature")
@@ -726,10 +771,13 @@ def boundary(function, contract):
         match(item.cond, guard)
         match(item.iftrue, ("call", "cl_stop", ("bytes", code.encode())))
     expect(isinstance(items[-1], c.Return), items[-1], "boundary return")
-    match(items[-1].expr, ("call", "f_" + contract["fn"], *slots.values()))
+    result = ("call", "f_" + contract["fn"], *slots.values())
+    if contract.get("output") == ["string"]:
+        result = ("call", "cl_s", ("data", result))
+    match(items[-1].expr, result)
 
 
-def block(body, statements, slots, limits, bits, updates, strings=()):
+def block(body, statements, slots, limits, bits, updates, strings=(), owned=False):
     statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
     expect(body is None or isinstance(body, c.Compound), body, "expected block")
     items = (body.block_items or []) if body else []
@@ -759,16 +807,16 @@ def block(body, statements, slots, limits, bits, updates, strings=()):
             match(item, ("=", pure(dest, slots, bits, strings), pure(value, slots, bits, strings)))
         elif kind == "return":
             expect(isinstance(item, c.Return), item, "return")
-            match(item.expr, pure(operands[0], slots, bits, strings))
+            match(item.expr, pure(operands[0], slots, bits, strings, owned=owned))
         elif kind == "if":
             expect(isinstance(item, c.If), item, "branch")
             match(item.cond, pure(operands[0], slots, bits, strings))
-            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates, strings)
-            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates, strings)
+            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates, strings, owned)
+            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates, strings, owned)
         elif kind == "while":
             expect(isinstance(item, c.While), item, "loop")
             match(item.cond, pure(operands[0], slots, bits, strings))
-            block(item.stmt, operands[2], slots.copy(), limits, bits, updates, strings)
+            block(item.stmt, operands[2], slots.copy(), limits, bits, updates, strings, owned)
         else:
             raise ValueError(f"invalid checked statement {kind}")
 
@@ -779,11 +827,12 @@ def contracted(function, contract, contracts=None, reserved=()):
     updates = update_parameters(contract)
     slots = {v[0]: f"v{i}" for i, v in enumerate(contract["inputs"])}
     expect(len(slots) == len(contract["inputs"]), function, "duplicate input")
-    signature(function, list(slots.values()), "long long", contract["inputs"], updates)
+    owned = contract.get("output") == ["string"]
+    signature(function, list(slots.values()), "long long", contract["inputs"], updates, owned=owned)
     if "body" in contract:
         limits = {v[0]: v[1][1] for v in contract["inputs"] if v[1] != ["string"]}
         strings = set(slots) - limits.keys()
-        block(function.body, contract["body"], slots, limits, bits, updates, strings)
+        block(function.body, contract["body"], slots, limits, bits, updates, strings, owned)
         return audit
     items = function.body.block_items
     expect(len(items) == len(contract["nodes"]) + 1, function, "node count")

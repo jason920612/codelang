@@ -2,6 +2,22 @@
 #include "cl_runtime.h"
 #define cl_text_different strcmp
 #define cl_text_length strlen
+#ifndef CL_STRING_DEFINED
+#define CL_STRING_DEFINED
+struct cl_string { char data[4097]; };
+#endif
+#ifndef CL_JOIN_DEFINED
+#define CL_JOIN_DEFINED
+static inline struct cl_string cl_text_join(const char *a, const char *b) {
+    struct cl_string out = {{0}};
+    int n = 0;
+    while (n < 4096 && *a) out.data[n++] = *a++;
+    while (n < 4096 && *b) out.data[n++] = *b++;
+    if (*a || *b) abort();
+    out.data[n] = 0;
+    return out;
+}
+#endif
 static V b_tokens[1048576];
 static V b_cursor[1];
 static V b_currentToken[1];
@@ -4914,6 +4930,33 @@ static V z_joinedSize(V v0,V v1){
 if(v0<0LL||v0>4096LL) cl_stop("argument-range");
 if(v1<0LL||v1>4096LL) cl_stop("argument-range");
 return f_joinedSize(v0,v1);}
+static struct cl_string f_joinText(const char *v0, const char *v1) {
+return cl_text_join(v0,v1);
+}
+static V z_joinText(V t0,V t1){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
+if(!(((((long long)cl_text_length(v0)) + ((long long)cl_text_length(v1))) <= (4096LL)))) cl_stop("precondition");
+return cl_s(f_joinText(v0,v1).data);}
+static struct cl_string f_assembleText(const char *v0, const char *v1, const char *v2) {
+return cl_text_join(cl_text_join(v0,v1).data,v2);
+}
+static V z_assembleText(V t0,V t1,V t2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
+const char *v2=cl_ptr(t2);if(strlen(v2)>4096) cl_stop("string-length");
+if(!((((((long long)cl_text_length(v0)) + ((long long)cl_text_length(v1))) <= (4096LL)) && (((((long long)cl_text_length(v0)) + ((long long)cl_text_length(v1))) + ((long long)cl_text_length(v2))) <= (4096LL))))) cl_stop("precondition");
+return cl_s(f_assembleText(v0,v1,v2).data);}
+static struct cl_string f_emitJoin(long long v0, long long v1) {
+if((v0 == (0LL))){
+return cl_text_join("","");
+}
+return cl_text_join(cl_text_join("#ifndef CL_STRING_DEFINED\012#define CL_STRING_DEFINED\012struct cl_string { char data[4097]; };\012#endif\012#ifndef CL_JOIN_DEFINED\012#define CL_JOIN_DEFINED\012static inline struct cl_string cl_text_join(const char *a, const char *b) {\012    struct cl_string out = {{0}};\012    int n = 0;\012    while (n < 4096 && *a) out.data[n++] = *a++;\012    while (n < 4096 && *b) out.data[n++] = *b++;\012",((v1 == (0LL)) ? "    if (*a || *b) abort();\012" : "")).data,"    out.data[n] = 0;\012    return out;\012}\012#endif\012");
+}
+static V z_emitJoin(V v0,V v1){
+if(v0<0LL||v0>1LL) cl_stop("argument-range");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+return cl_s(f_emitJoin(v0,v1).data);}
 static long long f_joinedSide(long long v0) {
 if(((v0 >= (0LL)) && (v0 < (3LL)))){
 return (1LL);
@@ -5149,7 +5192,6 @@ static V z_summarize(V v_entry);
 static V z_showEffects(V v_f);
 static V z_emitDefinition(V v_i);
 static V z_showNumber(V v_x,V v_mode);
-static V z_emitJoin(V v_module);
 static V z_showExpr(V v_e,V v_mode);
 static V z_showContract(V v_f,V v_s,V v_includeUses);
 static V z_showGraph(V v_f,V v_s);
@@ -6390,7 +6432,7 @@ if(AT(b_arity,v_entry)){
 if(AT(b_strings,(0LL))){
 (t[0]=cl_literal(&l[2],"#define cl_text_different strcmp\012#define cl_text_length strlen\012"),z_put(t[0]));
 }
-(t[0]=(0LL),z_emitJoin(t[0]));
+(t[0]=(t[0]=AT(b_ownedText,(0LL)),t[1]=(0LL),z_emitJoin(t[0],t[1])),z_put(t[0]));
 V v_i=(1LL);
 while((t[0]=v_i,t[1]=AT(b_nb,(0LL)),t[0]<=t[1])){
 (t[0]=cl_literal(&l[3],"static V b_"),t[1]=AT(b_bufName,v_i),z_cname(t[0],t[1]));
@@ -8665,10 +8707,7 @@ if(((((t[0]=AT(b_lo,v_x),t[1]=(0LL),t[0]>t[1])&&(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,
 V v_firstId=(t[0]=(t[0]=(t[0]=AT(b_lo,v_x),t[1]=(1LL),cl_sub(t[0],t[1])),t[1]=(131072LL),cl_mod(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1]));
 V v_lastId=(t[0]=(t[0]=(t[0]=AT(b_lo,v_y),t[1]=(1LL),cl_sub(t[0],t[1])),t[1]=(131072LL),cl_mod(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1]));
 if(((((t[0]=v_firstId,t[1]=AT(b_strings,(1LL)),t[0]<=t[1])&&(t[0]=v_lastId,t[1]=AT(b_strings,(1LL)),t[0]<=t[1]))&&(t[0]=(t[0]=v_firstId,z_len(t[0])),t[1]=(t[1]=AT(b_lo,v_x),z_textBytes(t[1])),t[0]==t[1]))&&(t[0]=(t[0]=v_lastId,z_len(t[0])),t[1]=(t[1]=AT(b_lo,v_y),z_textBytes(t[1])),t[0]==t[1]))){
-(z_capture());
-(t[0]=v_firstId,z_put(t[0]));
-(t[0]=v_lastId,z_put(t[0]));
-V v_literal=(z_finish());
+V v_literal=(t[0]=v_firstId,t[1]=v_lastId,z_joinText(t[0],t[1]));
 t[0]=CL_INDEX(b_strings,(1LL));
 b_strings[t[0]]=(t[1]=AT(b_strings,(1LL)),t[2]=v_literal,z_max(t[1],t[2]));
 return cl_leave((t[0]=(t[0]=(t[0]=(t[0]=v_firstId,z_len(t[0])),t[1]=(t[1]=v_lastId,z_len(t[1])),z_joinedSize(t[0],t[1])),t[1]=v_literal,z_textRank(t[0],t[1])),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
@@ -9282,20 +9321,14 @@ v_strict=(t[0]=v_pick,t[1]=(2LL),t[0]==t[1]);
 if((v_best&&(t[0]=(t[0]=(t[0]=v_best,z_len(t[0])),t[1]=v_strict,cl_add(t[0],t[1])),t[1]=(t[1]=AT(b_hi,AT(b_axisRow,v_j)),z_textBytes(t[1])),t[0]<=t[1]))){
 v_sample=v_best;
 if(v_strict){
-(z_capture());
-(t[0]=v_best,z_put(t[0]));
-(t[0]=cl_literal(&l[6],"\011"),z_put(t[0]));
-v_sample=(z_finish());
+v_sample=(t[0]=v_best,t[1]=cl_literal(&l[6],"\011"),z_joinText(t[0],t[1]));
 }
 v_copied=(t[0]=v_sample,z_len(t[0]));
 v_width=(t[0]=v_width,t[1]=v_copied,z_max(t[0],t[1]));
 }
 while((t[0]=v_copied,t[1]=v_width,t[0]<t[1])){
 V v_chunk=(t[0]=v_copied,t[1]=(t[1]=v_width,t[2]=v_copied,cl_sub(t[1],t[2])),z_min(t[0],t[1]));
-(z_capture());
-(t[0]=v_sample,z_put(t[0]));
-(t[0]=(t[0]=v_sample,t[1]=(0LL),t[2]=v_chunk,z_part(t[0],t[1],t[2])),z_put(t[0]));
-v_sample=(z_finish());
+v_sample=(t[0]=v_sample,t[1]=(t[1]=v_sample,t[2]=(0LL),t[3]=v_chunk,z_part(t[1],t[2],t[3])),z_joinText(t[0],t[1]));
 v_copied=(t[0]=v_copied,t[1]=v_chunk,cl_add(t[0],t[1]));
 }
 }
@@ -9308,11 +9341,7 @@ V v_cell=AT(b_termValue,v_t);
 V v_index=AT(b_lo,v_indexRow);
 V v_offset=(t[0]=v_index,t[1]=v_width,t[2]=AT(b_lo,v_cell),t[3]=AT(b_hi,v_cell),z_printableOffset(t[0],t[1],t[2],t[3]));
 if(((t[0]=v_offset,t[1]=(0LL),t[0]>=t[1])&&((t[0]=(t[0]=v_sample,t[1]=v_index,z_byte(t[0],t[1])),t[1]=AT(b_lo,v_cell),t[0]<t[1])||(t[0]=(t[0]=v_sample,t[1]=v_index,z_byte(t[0],t[1])),t[1]=AT(b_hi,v_cell),t[0]>t[1])))){
-(z_capture());
-(t[0]=(t[0]=v_sample,t[1]=(0LL),t[2]=v_index,z_part(t[0],t[1],t[2])),z_put(t[0]));
-(t[0]=(t[0]=cl_literal(&l[8]," !\042#$%&'()*+,-./0123456789:;<=>\077@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\134]^_`abcdefghijklmnopqrstuvwxyz{|}~"),t[1]=v_offset,t[2]=(1LL),z_part(t[0],t[1],t[2])),z_put(t[0]));
-(t[0]=(t[0]=v_sample,t[1]=(t[1]=v_index,t[2]=(1LL),cl_add(t[1],t[2])),t[2]=(t[2]=(t[2]=v_width,t[3]=v_index,cl_sub(t[2],t[3])),t[3]=(1LL),cl_sub(t[2],t[3])),z_part(t[0],t[1],t[2])),z_put(t[0]));
-v_sample=(z_finish());
+v_sample=(t[0]=(t[0]=v_sample,t[1]=(0LL),t[2]=v_index,z_part(t[0],t[1],t[2])),t[1]=(t[1]=cl_literal(&l[8]," !\042#$%&'()*+,-./0123456789:;<=>\077@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\134]^_`abcdefghijklmnopqrstuvwxyz{|}~"),t[2]=v_offset,t[3]=(1LL),z_part(t[1],t[2],t[3])),t[2]=(t[2]=v_sample,t[3]=(t[3]=v_index,t[4]=(1LL),cl_add(t[3],t[4])),t[4]=(t[4]=(t[4]=v_width,t[5]=v_index,cl_sub(t[4],t[5])),t[5]=(1LL),cl_sub(t[4],t[5])),z_part(t[2],t[3],t[4])),z_assembleText(t[0],t[1],t[2]));
 }
 }
 }
@@ -11589,20 +11618,6 @@ if(v_style){
 return cl_leave((0LL));
 }
 }
-static V z_emitJoin(V v_module){V t[1];static V l[5];cl_enter();
-{
-if((!AT(b_ownedText,(0LL)))){
-return cl_leave((0LL));
-}
-(t[0]=cl_literal(&l[0],"#ifndef CL_STRING_DEFINED\012#define CL_STRING_DEFINED\012struct cl_string { char data[4097]; };\012#endif\012"),z_put(t[0]));
-(t[0]=cl_literal(&l[1],"#ifndef CL_JOIN_DEFINED\012#define CL_JOIN_DEFINED\012static inline struct cl_string cl_text_join(const char *a, const char *b) {\012    struct cl_string out = {{0}};\012    int n = 0;\012"),z_put(t[0]));
-(t[0]=cl_literal(&l[2],"    while (n < 4096 && *a) out.data[n++] = *a++;\012    while (n < 4096 && *b) out.data[n++] = *b++;\012"),z_put(t[0]));
-if((!v_module)){
-(t[0]=cl_literal(&l[3],"    if (*a || *b) abort();\012"),z_put(t[0]));
-}
-return cl_leave((t[0]=cl_literal(&l[4],"    out.data[n] = 0;\012    return out;\012}\012#endif\012"),z_put(t[0])));
-}
-}
 static V z_showExpr(V v_e,V v_mode){V t[2];static V l[72];cl_enter();
 {
 V v_k=AT(b_op,v_e);
@@ -12016,7 +12031,7 @@ if(AT(b_strings,(0LL))){
 (t[0]=cl_literal(&l[2],"static inline const char *cl_text_arg(int n, int i, char *out) {\012    int count = 0;\012    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\012    if (!args) return NULL;\012"),z_put(t[0]));
 (t[0]=cl_literal(&l[3],"    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\012    LocalFree(args);\012    return ok \077 out : NULL;\012}\012#endif\012"),z_put(t[0]));
 }
-(t[0]=(0LL),z_emitJoin(t[0]));
+(t[0]=(t[0]=AT(b_ownedText,(0LL)),t[1]=(0LL),z_emitJoin(t[0],t[1])),z_put(t[0]));
 V v_i=(0LL);
 while((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<t[1])){
 (t[0]=AT(b_schedule,v_i),z_emitUnit(t[0]));
@@ -12391,7 +12406,7 @@ if(AT(b_strings,(0LL))){
 (t[0]=cl_literal(&l[3],"static inline int cl_text_different(const char *a, const char *b) {\012    for (int i=0; i<=4096; ++i) {\012        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\012        if (!a[i]) return 0;\012    }\012    return 1;\012}\012"),z_put(t[0]));
 (t[0]=cl_literal(&l[4],"static inline int cl_text_length(const char *s) {\012    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\012    return -1;\012}\012#endif\012"),z_put(t[0]));
 }
-(t[0]=(1LL),z_emitJoin(t[0]));
+(t[0]=(t[0]=AT(b_ownedText,(0LL)),t[1]=(1LL),z_emitJoin(t[0],t[1])),z_put(t[0]));
 v_i=(0LL);
 while((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<t[1])){
 V v_g=AT(b_schedule,v_i);
@@ -12646,10 +12661,7 @@ if(((t[0]=v_k,t[1]=cl_literal(&l[20],"+"),t[0]==t[1])&&(t[0]=AT(b_slot,v_e),t[1]
 if((t[0]=(t[0]=(t[0]=v_x,z_len(t[0])),t[1]=(t[1]=v_y,z_len(t[1])),z_joinedSize(t[0],t[1])),t[1]=(0LL),t[0]<t[1])){
 (t[0]=cl_literal(&l[21],"string-length"),z_error(t[0]));
 }
-(z_capture());
-(t[0]=v_x,z_put(t[0]));
-(t[0]=v_y,z_put(t[0]));
-return cl_leave((z_finish()));
+return cl_leave((t[0]=v_x,t[1]=v_y,z_joinText(t[0],t[1])));
 }
 if((t[0]=v_k,t[1]=cl_literal(&l[22],"+"),t[0]==t[1])){
 return cl_leave((t[0]=v_x,t[1]=v_y,cl_add(t[0],t[1])));

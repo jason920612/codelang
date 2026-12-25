@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.97.0 LANGUAGES C)
+project(codelang VERSION 1.98.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -77,7 +77,8 @@ function(compiler_generation target previous source)
   if(AUDIT_NATIVE AND target STREQUAL "clc-first")
     # Check dispatch and frame accesses once per compiler before GCC.
     set(dispatch_check COMMAND ${AUDIT_NATIVE} --compiler "${producer}")
-    set(dispatch_inputs tools/audit_native.py tools/prove_runtime.py tools/prove_products.py)
+    set(dispatch_inputs tools/audit_native.py tools/prove_runtime.py tools/prove_products.py
+        tools/prove_strings.py tools/prove_intern.py)
   endif()
   if(WIN32 AND CL_INCREMENTAL AND previous STREQUAL "clc-host")
     set(snapshot "${CMAKE_CURRENT_BINARY_DIR}/compiler.clcache")

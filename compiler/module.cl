@@ -71,7 +71,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [emitJoin,strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc emitModule(f,mode) uses [ownedText,emitJoin,strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
@@ -87,7 +87,7 @@ unverified proc emitModule(f,mode) uses [emitJoin,strings,paramUnit,outUnit,isEx
         [put] put("static inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\n");
         [put] put("static inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
     }
-    [emitJoin] emitJoin(1);
+    [put,emitJoin,ownedText] put(emitJoin(ownedText[0],1));
     [] i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [schedule,i] var g = schedule[i];

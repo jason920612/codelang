@@ -118,6 +118,44 @@ proc joinedSize implements JoinedSize {
     [a,b] return a + b;
 }
 
+// These routines return a value. They never capture the output stream
+// or intern a partially assembled string.
+intent JoinText(a: string, b: string) -> string {
+    uses [];
+    requires #a + #b <= 4096;
+    ensures result == a + b && #result == #a + #b;
+}
+proc joinText implements JoinText {
+    [a,b] return a + b;
+}
+
+// The byte for an entry trial is already encoded. Keep the prefix and
+// suffix in order without allocating a second permanent string handle.
+intent AssembleText(a: string, b: string, c: string) -> string {
+    uses [];
+    requires #a + #b <= 4096 && #a + #b + #c <= 4096;
+    ensures result == (a + b) + c && #result == #a + #b + #c;
+}
+proc assembleText implements AssembleText {
+    [a,b,c] return (a + b) + c;
+}
+
+// Specify complete output for both C targets. The implementation
+// assembles the shared prefix and suffix around the native-only guard.
+// The C checker independently verifies the two loops and terminator.
+intent EmitJoin(needed: 0..1, module: 0..1) -> string {
+    uses [];
+    ensures result == (needed == 0 ? "" : module == 1 ?
+        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" :
+        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    if (*a || *b) abort();\n    out.data[n] = 0;\n    return out;\n}\n#endif\n");
+}
+proc emitJoin implements EmitJoin {
+    [needed] if (needed == 0) { [] return ""; }
+    [module] return "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n"
+        + (module == 0 ? "    if (*a || *b) abort();\n" : "")
+        + "    out.data[n] = 0;\n    return out;\n}\n#endif\n";
+}
+
 // A known strict order points into the left part. Equality with
 // its length designates the first byte of the right part.
 intent JoinedSide(side: -2..3) -> -1..1 {

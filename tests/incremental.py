@@ -490,13 +490,29 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     # Its generated body must invalidate the independent check.
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
-    from audit_native import (check_argument_layout, check_contract_import, check_declarations, check_edge_index,
+    from audit_native import (check_join_preamble, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
                               check_frame_access, check_graph_expression, check_literal_layout, check_token_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_interval_calls, check_term_evidence)
     original = {}
-    partition(result.replace(b"\r\n", b"\n"), original)
+    normalized = result.replace(b"\r\n", b"\n")
+    partition(normalized, original)
+    spec = next(row for row in json.loads((ROOT / "compiler/contracts.json").read_bytes())["contracts"]
+                if row["fn"] == "emitJoin")
+    check_join_preamble(normalized, spec)
+    # The preamble sits outside all function bodies. A changed byte
+    # must still invalidate the native audit before units can be reused.
+    broken = normalized.replace(b"n < 4096 && *b", b"n <= 4096 && *b", 1)
+    damaged = {}
+    partition(broken, damaged)
+    assert [k for k in original if damaged[k] != original[k]] == ["header"]
+    try:
+        check_join_preamble(broken, spec)
+    except ValueError as exc:
+        assert "preamble" in str(exc)
+    else:
+        raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
         ("invoke", "env[argumentSlot(frame, j)] = evalValue",
          "env[argumentSlot(0 * frame, j)] = evalValue", check_frame_access, "incorrect frame or slot"),

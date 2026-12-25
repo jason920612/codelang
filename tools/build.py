@@ -72,6 +72,7 @@ def partition(code, dispatch=None):
     if main is None:
         raise ValueError("missing generated entry")
     if dispatch is not None:
+        dispatch["header"] = digest(header)
         audited = (*audit_native.DISPATCH_PROCEDURES, *audit_native.DISPATCH_FUNCTIONS,
                    *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
                    *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS, *audit_native.FRAME_PROCEDURES,
@@ -290,8 +291,10 @@ def run(args):
             dispatch["products"] = digest((TOOLS / "prove_products.py").read_bytes())
             dispatch["checker"] = digest((TOOLS / "audit_native.py").read_bytes())
             dispatch["rules"] = digest((TOOLS / "prove_runtime.py").read_bytes())
+            dispatch["strings"] = digest((TOOLS / "prove_strings.py").read_bytes())
+            dispatch["intern"] = digest((TOOLS / "prove_intern.py").read_bytes())
             if old.get("dispatch") != dispatch or old.get("stamp") != stamp:
-                audit_native.audit_compiler(clc)
+                audit_native.audit_compiler(clc, code.replace(b"\r\n", b"\n"))
         return result
 
     if args.clean or (compiler_source and not cache.exists()):

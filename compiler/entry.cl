@@ -74,7 +74,7 @@ unverified proc evaluateGuard(e) uses [slot,joinedSize,len,chargeSteps,steps,err
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,capture,put,finish,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -148,20 +148,14 @@ unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,term
                     [best,len,strict,textBytes,hi,axisRow,j] if (best && len(best)+strict<=textBytes(hi[axisRow[j]])) {
                         [best] sample = best;
                         [strict] if (strict) {
-                            [capture] capture();
-                            [put,best] put(best);
-                            [put] put("\t");
-                            [finish] sample = finish();
+                            [joinText,best] sample = joinText(best,"\t");
                         }
                         [len,sample] copied = len(sample);
                         [max,width,copied] width = max(width,copied);
                     }
                     [copied,width] while (copied<width) {
                         [min,width,copied] var chunk = min(copied,width-copied);
-                        [capture] capture();
-                        [put,sample] put(sample);
-                        [put,part,sample,chunk] put(part(sample,0,chunk));
-                        [finish] sample = finish();
+                        [joinText,sample,part,chunk] sample = joinText(sample,part(sample,0,chunk));
                         [copied,chunk] copied = copied+chunk;
                     }
                 }
@@ -176,11 +170,9 @@ unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,term
                             [lo,indexRow] var index = lo[indexRow];
                             [printableOffset,index,width,lo,hi,cell] var offset = printableOffset(index,width,lo[cell],hi[cell]);
                             [offset,byte,sample,index,lo,cell,hi] if (offset>=0 && (byte(sample,index)<lo[cell] || byte(sample,index)>hi[cell])) {
-                                [capture] capture();
-                                [put,part,sample,index] put(part(sample,0,index));
-                                [put,part,offset] put(part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1));
-                                [put,part,sample,index,width] put(part(sample,index+1,width-index-1));
-                                [finish] sample = finish();
+                                [assembleText,part,sample,index,offset,width] sample = assembleText(
+                                    part(sample,0,index),part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1),
+                                    part(sample,index+1,width-index-1));
                             }
                         }
                     }

@@ -12,6 +12,8 @@ import subprocess
 import sys
 sys.dont_write_bytecode = True
 
+from prove_strings import TEXT_HEADER
+
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
@@ -1459,9 +1461,30 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("joinedSize", "joinedSide", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
-UNIT_PROCEDURES = ("emitJoin", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
+UNIT_FUNCTIONS = ("emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
+
+
+def join_source(spec, module):
+    """Decode the exact output choice and check both C copy loops independently."""
+    from prove_runtime import require
+    from prove_strings import prove_join
+
+    post = spec.get("ensures")
+    require(isinstance(post, list) and len(post) == 3 and post[:2] == ["==", "result"],
+            "emitJoin: missing exact output")
+    select = post[2]
+    require(isinstance(select, list) and len(select) == 4 and
+            select[:3] == ["?:", ["==", "needed", 0], ["text", ""]], "emitJoin: disabled output")
+    variants = select[3]
+    require(isinstance(variants, list) and len(variants) == 4
+            and variants[:2] == ["?:", ["==", "module", 1]], "emitJoin: wrong output selection")
+    value = variants[2 if module else 3]
+    require(isinstance(value, list) and len(value) == 2 and value[0] == "text"
+            and isinstance(value[1], str), "emitJoin: missing helper text")
+    prove_join(value[1], module)
+    return value[1]
 
 
 def check_unit_contracts(functions):
@@ -1532,6 +1555,19 @@ def check_unit_contracts(functions):
     require(offset == ["==", "result", ["?:", invalid, -1, ["?:", ["<=", "first", 32], 0,
                                                     ["-", "first", 32]]]], "incorrect witness byte selection")
 
+    for name, parts in (("joinText", "ab"), ("assembleText", "abc")):
+        contents, length, condition = "a", ["#", "a"], None
+        for param in parts[1:]:
+            contents = ["+", contents, param]
+            length = ["+", length, ["#", param]]
+            fits = ["<=", length, 4096]
+            condition = ["&&", condition, fits] if condition else fits
+        rule = contract(name, [[x, ["string"]] for x in parts], ["string"], pre=condition)
+        require(rule == ["&&", ["==", "result", contents], ["==", ["#", "result"], length]],
+                name + ": incorrect ordered contents or length")
+    contract("emitJoin", [[x, [0, 1]] for x in ("needed", "module")], ["string"])
+    for module in (False, True):
+        join_source(specs["emitJoin"], module)
     size = contract("joinedSize", [[x, [0, 4096]] for x in ("a", "b")], [-1, 4096])
     total = ["+", "a", "b"]
     require(size == ["==", "result", ["?:", ["<=", total, 4096], total, -1]], "incorrect combined length")
@@ -1600,11 +1636,6 @@ def check_unit_contracts(functions):
 # For two validated inputs, every preceding byte must be equal and
 # nonzero before advancing. At the shorter length, at least one is zero.
 # The first unsigned difference fits int and determines the order.
-TEXT_HEADER = """#ifndef CL_STRING_DEFINED
-#define CL_STRING_DEFINED
-struct cl_string { char data[4097]; };
-#endif
-"""
 TEXT_HELPERS = ("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\n", """static inline int cl_text_different(const char *a, const char *b) {
     for (int i=0; i<=4096; ++i) {
         if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];
@@ -1678,7 +1709,7 @@ def check_unit_storage(procedures, buffers):
     require(bodies["applyValue"][11:13] == [
         guard(join, guard(["<", call("joinedSize", call("len", "x"), call("len", "y")), 0],
                           do("error", text("string-length"))),
-              do("capture"), do("put", "x"), do("put", "y"), ["return", call("finish")]),
+              ["return", call("joinText", "x", "y")]),
         guard(kind("+"), ["return", ["+", "x", "y"]])], "incorrect concrete concatenation")
     require(bodies["applyValue"][-2:] == [
         guard(["==", at("slot", "e"), 2], ["return", call("relation", predicate, comparison)]),
@@ -1693,20 +1724,8 @@ def check_unit_storage(procedures, buffers):
             ["return", call("put", text("0)"))]), "wrong C string comparison")
     require(bodies["emitModule"][6] == guard(at("strings"), *(do("put", text(s)) for s in TEXT_HELPERS)),
             "incorrect freestanding byte comparison")
-    # The C operands each remain live through the enclosing expression.
-    # Both loops advance the source once for every output byte. The
-    # invariant 0 <= n <= 4096 keeps the terminator inside the object.
-    require(bodies["emitJoin"] == [
-        guard(["!", at("ownedText")], ["return", 0]), do("put", text(TEXT_HEADER)),
-        do("put", text("#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\n"
-                       "static inline struct cl_string cl_text_join(const char *a, const char *b) {\n"
-                       "    struct cl_string out = {{0}};\n    int n = 0;\n")),
-        do("put", text("    while (n < 4096 && *a) out.data[n++] = *a++;\n"
-                       "    while (n < 4096 && *b) out.data[n++] = *b++;\n")),
-        guard(["!", "module"], do("put", text("    if (*a || *b) abort();\n"))),
-        ["return", call("put", text("    out.data[n] = 0;\n    return out;\n}\n#endif\n"))]],
-        "incorrect C concatenation loop or terminator")
-    require(bodies["emitModule"][7] == do("emitJoin", 1) and
+    require(bodies["emitProcs"][3] == do("put", call("emitJoin", at("ownedText"), 0)) and
+            bodies["emitModule"][7] == do("put", call("emitJoin", at("ownedText"), 1)) and
             bodies["emitModule"][-9] == do("put", text("    r.value = f_")), "unowned module result")
     require(bodies["showExpr"][10] == guard(["&&", ["&&", ["==", "mode", 2], kind("+")],
             ["==", at("slot", "e"), 3]], do("put", text("cl_text_join(")),
@@ -2646,7 +2665,7 @@ def check_argument_layout(procedures, functions):
         put('    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, '
             'args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n')
     ]), "incorrect Windows string conversion")
-    require(bodies["emitPure"][2] == action("emitJoin", 0) and bodies["emitPure"][5:] == [
+    require(bodies["emitPure"][2] == action("put", call("emitJoin", at("ownedText"), 0)) and bodies["emitPure"][5:] == [
         declaration, put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
         put(") return 2;\n"), branch(arity, [put("    char *end;\n")]),
         branch(at("strings"), [put("    (void)argv;\n"), branch(arity, [put("    (void)sizeof end;\n")])]), reset,
@@ -5053,8 +5072,7 @@ def join_expression():
               do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
         do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
         guard(fixed, ["var", "firstId", handle("x")], ["var", "lastId", handle("y")],
-            guard(known, do("capture"), do("put", "firstId"), do("put", "lastId"),
-                  ["var", "literal", call("finish")], ["set", rank, call("max", rank, "literal")],
+            guard(known, ["var", "literal", call("joinText", "firstId", "lastId")], ["set", rank, call("max", rank, "literal")],
                   ["return", constant_row(call("textRank", count, "literal"))])),
         ["var", "resultRow", call("interval", *limits, 0)],
         ["set", at("joinSize", "resultRow"), "total"], ["return", term("resultRow", "join", "x", "y")])
@@ -6104,12 +6122,11 @@ def check_entry_witness(procedures):
 
     pre = at("pre", "s")
     sample = at("axisSample", "j")
-    def put(expr):
-        return ["do", call("put", expr)]
 
     # The trial must always be replayed with an actual interned string.
-    start = ["do", call("capture")]
-    finish = ["set", "sample", call("finish")]
+    def extend(left, right):
+        return ["set", "sample", call("joinText", left, right)]
+
     def trial(test, *items):
         return ["if", test, list(items), []]
 
@@ -6124,7 +6141,7 @@ def check_entry_witness(procedures):
             trial("pick", ["set", "best", "id"], ["set", "strict", ["==", "pick", 2]]))))
     limit = call("textBytes", at("hi", at("axisRow", "j")))
     grow = trial(["&&", "best", ["<=", ["+", call("len", "best"), "strict"], limit]],
-        ["set", "sample", "best"], trial("strict", start, put("best"), put(["text", "\t"]), finish),
+        ["set", "sample", "best"], trial("strict", extend("best", ["text", "\t"])),
         ["set", "copied", call("len", "sample")], ["set", "width", call("max", "width", "copied")])
     propose = [["var", "best", 0], ["var", "strict", 0],
                ["var", "q", ["?:", "orderRow", at("termCount"), 0]],
@@ -6134,12 +6151,13 @@ def check_entry_witness(procedures):
     ordered = call("part", ["text", " !{|}~"], call("min", "position", 5), 1)
     repeat = [["set", "sample", ["?:", free, default, ordered]], ["var", "copied", 1], *propose,
               ["while", ["<", "copied", "width"], [
-                  ["var", "chunk", call("min", "copied", ["-", "width", "copied"])], start,
-                  put("sample"), put(call("part", "sample", 0, "chunk")), finish,
+                  ["var", "chunk", call("min", "copied", ["-", "width", "copied"])],
+                  extend("sample", call("part", "sample", 0, "chunk")),
                   ["set", "copied", ["+", "copied", "chunk"]]]]]
     alphabet = ["text", "".join(map(chr, range(32, 127)))]
-    replace = [start, put(call("part", "sample", 0, "index")), put(call("part", alphabet, "offset", 1)),
-               put(call("part", "sample", ["+", "index", 1], ["-", ["-", "width", "index"], 1])), finish]
+    replace = [["set", "sample", call("assembleText", call("part", "sample", 0, "index"),
+               call("part", alphabet, "offset", 1),
+               call("part", "sample", ["+", "index", 1], ["-", ["-", "width", "index"], 1]))]]
     octet = call("byte", "sample", "index")
     low_byte, high_byte = at("lo", "cell"), at("hi", "cell")
     amend = [["var", "cell", at("termValue", "t")], ["var", "index", at("lo", "indexRow")],
@@ -6402,7 +6420,16 @@ def check_equation_projection(procedures):
         "matchCell: incorrect saved index identity")
 
 
-def audit_compiler(clc):
+def check_join_preamble(source, spec):
+    """Check the actual helper compiled into every partition before publishing any artifacts."""
+    from prove_runtime import require
+    prefix = ('/* Generated by Codelang. z_ procedures and the C runtime are unverified. */\n'
+              '#include "cl_runtime.h"\n#define cl_text_different strcmp\n#define cl_text_length strlen\n')
+    expected = (prefix + join_source(spec, False) + "static V b_").encode("ascii")
+    require(source.startswith(expected), "compiler C preamble differs from verified string helper")
+
+
+def audit_compiler(clc, source=None):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
                                      "--require-contracts", project / "contracts.json",
@@ -6419,6 +6446,8 @@ def audit_compiler(clc):
         check_registration(parsed["functions"])
         check_declarations(procedures)
         check_unit_contracts(parsed["functions"])
+        if source is not None:
+            check_join_preamble(source, next(f for f in parsed["functions"] if f["fn"] == "emitJoin"))
         check_unit_storage(procedures, dict(parsed["buffers"]))
         check_token_storage(procedures, dict(parsed["buffers"]))
         check_coefficient(procedures)
@@ -6463,7 +6492,7 @@ def audit_compiler(clc):
                 strict += 1
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
-    print("Checked compiler dispatch, nominal units, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
+    print("Checked compiler dispatch, nominal units, string joins, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
           "entry witnesses, scaled ranges, versioned read hints, equation projections, "
           "expression construction, array window bounds, write histories and step charges.")

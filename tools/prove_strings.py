@@ -209,6 +209,110 @@ def induction(capacity):
                     "preserve the text prefix bounds and decrease the unread length")
 
 
+
+# Checked C strings occupy one fixed object. The caller proves that
+# the payloads fit before calling this helper, including nested joins.
+TEXT_HEADER = """#ifndef CL_STRING_DEFINED
+#define CL_STRING_DEFINED
+struct cl_string { char data[4097]; };
+#endif
+"""
+JOIN_PREFIX = TEXT_HEADER + "#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\n"
+
+
+def join_induction():
+    """A and B exclude the first zero. POS is the active source cursor."""
+    from prove_runtime import ONE, LEN as A, LAST as B, POS, N, entails
+
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    allowed = (zero - A, zero - B, A + B - cap)
+    # Each step copies source[i] to out[base+i]. Earlier destinations
+    # remain untouched because n is the first unwritten position.
+    for base, length in ((zero, A), (A, B)):
+        def prefix(i, n):
+            return (zero - i, i - length, n - (base + i), base + i - n,
+                    zero - n, n - cap)
+
+        entails(allowed, prefix(zero, base), "initial joined prefix")
+        head = allowed + prefix(POS, N)
+        entails(head, (zero - POS, POS - length, N - cap), "read through the input terminator")
+        # If a source byte remains, short-circuiting on capacity cannot
+        # terminate this loop. Character values are copied without a cast.
+        step = head + (POS + ONE - length,)
+        entails(step, (N + ONE - cap, POS + ONE - length, N + ONE - ONE.times(32767)),
+                "join store and both postincrements")
+        entails(step, (*prefix(POS + ONE, N + ONE), length - (POS + ONE) + ONE - (length - POS)),
+                "append exactly one byte and decrease the unread suffix")
+        for exit_case in (cap - N, length - POS):
+            entails(head + (exit_case,), (length - POS, base + length - N, N - (base + length)),
+                    "complete the source on either loop exit")
+    entails(allowed, (zero - (A + B), A + B + ONE - ONE.times(4097)), "join terminator")
+
+
+@lru_cache(maxsize=2)
+def prove_join(source, module):
+    """Recognize the two source-stable copies and prove both loops for all legal lengths."""
+    import re
+    from pycparser import c_ast as c, c_parser
+    from prove_intern import decl, term
+    from prove_runtime import decimal, identifier, require, text_type
+
+    require(isinstance(source, str) and source.startswith(JOIN_PREFIX) and source.endswith("\n#endif\n"),
+            "join helper layout or preprocessor guards")
+    code = source[len(JOIN_PREFIX):-len("#endif\n")]
+    # No other directives, comments, escape sequences or preprocessing tokens.
+    require(re.fullmatch(r"[A-Za-z0-9 *,_=;+<().\[\]{}&|\n]+", code) is not None, "unexpected join tokens")
+    unit = c_parser.CParser().parse(code)
+    require(len(unit.ext) == 1 and isinstance(unit.ext[0], c.FuncDef), "one join definition")
+    fn = unit.ext[0]
+
+    def value(t):
+        return (isinstance(t, c.TypeDecl) and not t.quals and not t.align
+                and isinstance(t.type, c.Struct) and t.type.name == "cl_string" and t.type.decls is None)
+
+    sig = fn.decl
+    require(sig.name == "cl_text_join" and sig.storage == ["static"] and sig.funcspec == ["inline"]
+            and not sig.quals and not sig.align and not fn.param_decls
+            and isinstance(sig.type, c.FuncDecl) and value(sig.type.type) and sig.type.args
+            and all(isinstance(x, c.Decl) and not x.storage and not x.funcspec and not x.align
+                    for x in sig.type.args.params)
+            and [(x.name, text_type(x.type)) for x in sig.type.args.params]
+            == [("a", "const char *"), ("b", "const char *")], "join value signature")
+
+    body = fn.body.block_items
+    require(body and len(body) == (6 if module else 7), "join control flow")
+    dest, count, left, right = body[:4]
+    require(isinstance(dest, c.Decl) and dest.name == "out" and value(dest.type)
+            and not dest.storage and not dest.quals and not dest.funcspec and not dest.align,
+            "join output must be a fresh local value")
+    init = dest.init
+    for _ in range(2):
+        require(isinstance(init, c.InitList) and len(init.exprs) == 1, "join initialization")
+        init = init.exprs[0]
+    require(decimal(init) == 0 and decl(count, "n") == 0, "empty join prefix")
+
+    def write(stmt, index):
+        require(isinstance(stmt, c.Assignment) and stmt.op == "=" and isinstance(stmt.lvalue, c.ArrayRef)
+                and term(stmt.lvalue.subscript) == index, "join output cursor")
+        data = stmt.lvalue.name
+        require(isinstance(data, c.StructRef) and data.type == "." and identifier(data.name, "out")
+                and identifier(data.field, "data"), "join destination")
+        return term(stmt.rvalue)
+
+    for loop, name in ((left, "a"), (right, "b")):
+        require(isinstance(loop, c.While) and term(loop.cond) == ("&&", ("<", "n", LIMIT), ("*", name))
+                and write(loop.stmt, ("p++", "n")) == ("*", ("p++", name)), "join copy order or extent")
+    if not module:
+        guard = body[4]
+        require(isinstance(guard, c.If) and not guard.iffalse
+                and term(guard.cond) == ("||", ("*", "a"), ("*", "b"))
+                and isinstance(guard.iftrue, c.FuncCall) and identifier(guard.iftrue.name, "abort")
+                and guard.iftrue.args is None, "join overflow guard")
+    require(write(body[-2], "n") == 0 and isinstance(body[-1], c.Return)
+            and identifier(body[-1].expr, "out"), "joined result and terminator")
+    join_induction()
+
+
 def prove_strings(functions, capacity):
     from prove_runtime import require, text_signature
     require(isinstance(capacity, int) and 2 <= capacity < 1 << 31, "string pool extent")

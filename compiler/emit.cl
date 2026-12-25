@@ -22,18 +22,6 @@ unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
     [] return 0;
 }
 
-// C11 temporaries are live through the full expression. Materialize
-// values at every storage boundary. The terminating byte is reserved,
-// including when both inputs together occupy exactly 4096 bytes.
-unverified proc emitJoin(module) uses [ownedText,put] {
-    [ownedText] if (!ownedText[0]) { [] return 0; }
-    [put] put("#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n");
-    [put] put("#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n");
-    [put] put("    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n");
-    [module] if (!module) { [put] put("    if (*a || *b) abort();\n"); }
-    [put] return put("    out.data[n] = 0;\n    return out;\n}\n#endif\n");
-}
-
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
 unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
@@ -243,14 +231,14 @@ unverified proc showC(f,concurrent) uses [outUnit,paramUnit,nodeUnit,updateCount
     }
     [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,arity,f,nodeCount] num(retSlot(arity[f],nodeCount[f])); [put] return put(";\n}\n");
 }
-unverified proc emitPure(f) uses [emitJoin,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
+unverified proc emitPure(f) uses [ownedText,emitJoin,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
     [strings] if (strings[0]) {
         [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
         [put] put("static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n");
         [put] put("    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
     }
-    [emitJoin] emitJoin(0);
+    [put,emitJoin,ownedText] put(emitJoin(ownedText[0],0));
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
         [emitUnit,schedule,i] emitUnit(schedule[i]);

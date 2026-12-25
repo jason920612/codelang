@@ -76,6 +76,13 @@ string(REPLACE "return [code] = (code + 131071) / 131072;"
 reject("${broken}" "(proof-required|postcondition) TextBytes")
 string(REPLACE "upperBound == 0 ? 131071 : 0" "upperBound == 0 ? 131072 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextEndpoint")
+# Same size and declared dependencies, different bytes.
+string(REPLACE "implements JoinText {\n    [a,b] return a + b;" "implements JoinText {\n    [a,b] return b + a;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinText")
+string(REPLACE "[a,b,c] return (a + b) + c;" "[a,b,c] return (a + c) + b;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AssembleText")
+string(REPLACE "+ (module == 0 ?" "+ (module == 1 ?" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EmitJoin")
 # Keep the last valid capacity and the exact join boundary.
 string(REPLACE "if (b > 4096 - a)" "if (b >= 4096 - a)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) JoinedSize")

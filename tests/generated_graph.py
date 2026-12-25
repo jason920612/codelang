@@ -18,7 +18,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
-                          choice_record, refs, value_comparison, operations, lex_exclusion, TEXT_HEADER, TEXT_HELPERS)
+                          choice_record, refs, value_comparison, operations, lex_exclusion, join_source, TEXT_HEADER, TEXT_HELPERS)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -247,7 +247,8 @@ def compare_flow(items, statements, slots, calls, limits):
             if symbol.startswith("f_"):
                 calls.add(symbol[2:])
                 actual.add(symbol[2:])
-            elif symbol != "cl_text_different":  # Exact operands checked by translation.contracted.
+            elif symbol not in ("cl_text_different", "cl_text_join", "cl_text_length"):
+                # The exact C helper and all operands are checked by translation.contracted.
                 actual.add(slots[symbol])
         require(actual == set(expected), f"{item.coord}: expected {expected}, got {actual}")
     return total
@@ -380,6 +381,7 @@ static inline const char *cl_text_arg(int n, int i, char *out) {
 }
 #endif
 """
+    header += join_source(specs["emitJoin"], False)
     require(source.startswith(header), "unexpected strict C preamble")
     unit = c_parser.CParser().parse(source[len(header):], filename="core.c")
     compare_core(graph, effects, unit, specs, access, definitions)
@@ -1960,7 +1962,8 @@ def check(source, graph, effects):
     header, text = source.split('#include "cl_runtime.h"\n', 1)
     require(header.startswith("/*") and header.index("*/") == len(header.strip())-2, "unexpected seed preamble")
     text_macros = "#define cl_text_different strcmp\n#define cl_text_length strlen\n"
-    require(text.startswith(text_macros), "unexpected string comparison or length macro")
+    text_macros += join_source(next(f for f in graph["functions"] if f["fn"] == "emitJoin"), False)
+    require(text.startswith(text_macros), "unexpected string comparison, length or join helper")
     ast = c_parser.CParser().parse("typedef long long V;\n" + text[len(text_macros):], filename="seed.c")
     buffers = declarations(ast.ext[1:], graph["procedures"])
     require(len(buffers) == len(graph["buffers"]) and buffers == dict(graph["buffers"]),
@@ -2228,6 +2231,8 @@ def check(source, graph, effects):
                             ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
                             ("textBytes", "ensures"), ("textRank", "requires"),
                             ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
+                            ("joinText", "requires"), ("joinText", "ensures"), ("assembleText", "requires"),
+                            ("assembleText", "ensures"), ("emitJoin", "ensures"),
                             ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
@@ -2248,11 +2253,12 @@ def check(source, graph, effects):
             ("measure", ["?:", "ordered", 2, 1], 1),
             ("applyValue", ["call", "precedes", "x", "y"], ["call", "precedes", "y", "x"]),
             ("measure", ["==", "textOp", 2], ["==", "textOp", 1]),
-            ("applyValue", ["call", "put", "y"], ["call", "put", "x"]),
+            ("applyValue", ["call", "joinText", "x", "y"], ["call", "joinText", "y", "x"]),
             ("showExpr", ["?:", "own", ["text", ")"], ["text", ").data"]], ["text", ")"]),
-            ("emitModule", ["call", "emitJoin", 1], ["call", "emitJoin", 0]),
-            ("emitJoin", ["text", "    out.data[n] = 0;\n    return out;\n}\n#endif\n"],
-                         ["text", "    out.data[n+1] = 0;\n    return out;\n}\n#endif\n"]),
+            ("emitModule", ["call", "emitJoin", ["at", "ownedText", 0], 1],
+                           ["call", "emitJoin", ["at", "ownedText", 0], 0]),
+            ("emitProcs", ["call", "emitJoin", ["at", "ownedText", 0], 0],
+                          ["call", "emitJoin", ["at", "ownedText", 0], 1]),
             ("showExpr", ["text", "(cl_text_different("], ["text", "(strcmp("]),
             ("emitModule", ["text", TEXT_HELPERS[1]],
                            ["text", TEXT_HELPERS[1].replace("(unsigned char)", "")]),
@@ -2642,7 +2648,7 @@ def check(source, graph, effects):
             ("divide", ["call", "remainderRange", ["at", "lo", "x"], ["at", "lo", "y"], ["at", "hi", "y"], 0], 0),
             ("arithmeticTerm", ["at", "joinSize", ["at", "formRow", "a"]], ["at", "joinSize", "a"]),
             ("symbolic", [">", ["at", "hi", "total"], 4096], [">", ["at", "hi", "total"], 4097]),
-            ("symbolic", ["call", "put", "lastId"], ["call", "put", "firstId"]),
+            ("symbolic", ["call", "joinText", "firstId", "lastId"], ["call", "joinText", "firstId", "firstId"]),
             ("symbolic", ["call", "arithmeticTerm", "resultRow", ["text", "join"], "x", "y"],
                          ["call", "arithmeticTerm", "resultRow", ["text", "+"], "x", "y"]),
             ("symbolic", ["call", "knownOrder", "y", "d", 0], ["call", "knownOrder", "d", "y", 0]),
@@ -3063,6 +3069,25 @@ def check(source, graph, effects):
         rejects(lambda: check_symbol_writes(procedures, specs, buffers), "mismatched edge and marker")
         main.body.block_items[-1].expr.iftrue.value = "0"
         rejects(lambda: entry(main), "ignored output failure")
+        # A modified helper must fail even if its contract and output agree.
+        for module in (False, True):
+            from prove_strings import prove_join
+            original = join_source(specs["emitJoin"], module)
+            for old, wrong in [("n < 4096", "n <= 4096"), ("*a++;", "*b++;"), ("*b++;", "*b;"),
+                               ("n++", "++n"), ("out.data[n] = 0", "out.data[n+1] = 0"),
+                               ("data[4097]", "data[4096]"), ("*a) out", "*b) out")]:
+                require(old in original, "stale join mutation")
+                rejects(lambda: prove_join(original.replace(old, wrong, 1), module), "invalid join " + wrong)
+            rejects(lambda: prove_join(original, not module), "incorrect target overflow policy")
+        ordering = definitions["f_joinText"]
+        ordering.body.block_items[0].expr.args.exprs.reverse()
+        rejects(lambda: translation.contracted(ordering, specs["joinText"], specs), "reversed string inputs")
+        wrapper = definitions["z_assembleText"]
+        wrapper.body.block_items[-1].expr.args.exprs[0].field.name = "other"
+        rejects(lambda: translation.boundary(wrapper, specs["assembleText"]), "incorrect owned result")
+        bound = definitions["z_joinText"]
+        bound.body.block_items[-2].cond.expr.op = "<"
+        rejects(lambda: translation.boundary(bound, specs["joinText"]), "excluded maximum length")
         text_order = definitions["f_precedes"]
         text_order.body.block_items[-1].expr.cond.left.args.exprs.reverse()
         rejects(lambda: translation.contracted(text_order, specs["precedes"], specs), "reversed string comparison")
@@ -3127,7 +3152,10 @@ def module_ast(path, name, spec):
     if header.startswith(TEXT_HEADER):
         # Integer entries in the compiler project also receive the shared
         # definitions. Validate them before inspecting just the entry ABI.
-        require(module.startswith(header + "".join(TEXT_HELPERS)), "incorrect module text helpers")
+        helpers = "".join(TEXT_HELPERS)
+        if path == ROOT / "compiler/core.cl":
+            helpers += join_source(next(f for f in graph["functions"] if f["fn"] == "emitJoin"), True)
+        require(module.startswith(header + helpers), "incorrect module text helpers")
         header = header[len(TEXT_HEADER):]
     directives = [line for line in header.splitlines() if line.startswith("#")]
     require(directives == [
@@ -3140,7 +3168,7 @@ def module_ast(path, name, spec):
         parallel = subprocess.check_output([sys.argv[1], "emit-parallel", path, name, "--strict"], text=True)
         require(parallel == module, f"{name}: mutable procedure emitted as parallel dataflow")
     if module.startswith(TEXT_HEADER):
-        module = header + module[len(TEXT_HEADER + header + "".join(TEXT_HELPERS)):]
+        module = header + module[len(TEXT_HEADER + header + helpers):]
     return c_parser.CParser().parse("\n".join(line for line in module.splitlines() if not line.startswith("#")))
 
 

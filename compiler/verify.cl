@@ -824,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,capture,put,finish,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -907,9 +907,7 @@ unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues
             [lo,y] var lastId = (lo[y]-1)%131072+1;
             [firstId,strings,lastId,len,textBytes,lo,x,y] if (firstId<=strings[1] && lastId<=strings[1] &&
                 len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y])) {
-                [capture] capture();
-                [put,firstId] put(firstId); [put,lastId] put(lastId);
-                [finish] var literal = finish();
+                [joinText,firstId,lastId] var literal = joinText(firstId,lastId);
                 [strings,max,literal] strings[1] = max(strings[1],literal);
                 [interval,textRank,joinedSize,len,firstId,lastId,literal] return interval(
                     textRank(joinedSize(len(firstId),len(lastId)),literal),0,2);
