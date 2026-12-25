@@ -58,7 +58,7 @@
     "guardedFactor": {"statements": 22, "expressions": 171, "dependencySlots": 114},
     "has": {"statements": 11, "expressions": 61, "dependencySlots": 63},
     "havocBlock": {"statements": 35, "expressions": 258, "dependencySlots": 188},
-    "identical": {"statements": 6, "expressions": 85, "dependencySlots": 32},
+    "identical": {"statements": 6, "expressions": 79, "dependencySlots": 32},
     "importBounds": {"statements": 52, "expressions": 315, "dependencySlots": 240},
     "inRange": {"statements": 31, "expressions": 209, "dependencySlots": 165},
     "integer": {"statements": 21, "expressions": 90, "dependencySlots": 83},

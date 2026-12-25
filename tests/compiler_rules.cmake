@@ -960,11 +960,13 @@ reject("${broken}" "proof-required ExtendMatch")
 string(REPLACE "[x,a,b] if (x == 0 || x >= a || a - x >= b)"
                "[x,a,b] if (x == 0 || x >= a || a - x > b)" broken "${original}")
 reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3)"
-               "[invoked,equal,width] if (invoked == 0 || equal == 0 || width > 3)" broken "${original}")
-reject("${broken}" "proof-required MatchOperands")
-string(REPLACE "[invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3)"
-               "[invoked,equal,width] if (invoked == 1 || equal == 0 || width >= 3)" broken "${original}")
+string(REPLACE [=[kindA == "call" || arityA > 3]=]
+               [=[kindA == "id" || arityA > 3]=] broken "${original}")
+reject("${broken}" "proof-required SameNode")
+string(REPLACE "arityA > 3 || kindA != kindB" "arityA >= 3 || kindA != kindB" broken "${original}")
+reject("${broken}" "proof-required SameNode")
+string(REPLACE "[equal] if (equal == 0) { [] return -1; }"
+               "[equal] if (equal == 1) { [] return -1; }" broken "${original}")
 reject("${broken}" "proof-required MatchOperands")
 string(REPLACE "[remaining,a,b] if (remaining > a || remaining > b)"
                "[remaining,a,b] if (remaining > a && remaining > b)" broken "${original}")

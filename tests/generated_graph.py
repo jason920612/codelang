@@ -2566,7 +2566,8 @@ def check(source, graph, effects):
                             ("decimalValue", "requires"), ("decimalValue", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
-        for name, field in [("sameNode", "inputs"), ("childEdge", "inputs"), ("childEdge", "ensures"),
+        for name, field in [("sameNode", "inputs"), ("sameNode", "ensures"),
+                            ("childEdge", "inputs"), ("childEdge", "ensures"),
                             ("extendMatch", "inputs"), ("extendMatch", "output"), ("extendMatch", "ensures"),
                             ("matchOperands", "inputs"), ("matchOperands", "output"), ("matchOperands", "ensures"),
                             ("returnExpression", "ensures"), ("directPost", "ensures"),
@@ -2982,7 +2983,8 @@ def check(source, graph, effects):
             ("identical", ["call", "childEdge", "a", 0], ["call", "childEdge", "b", 0]),
             ("identical", ["call", "childEdge", "b", 1], ["call", "childEdge", "b", 0]),
             ("identical", ["call", "childEdge", "b", 2], ["call", "childEdge", "b", 1]),
-            ("identical", ["==", ["at", "op", "a"], ["text", "call"]], 0),
+            ("identical", ["at", "op", "a"], ["at", "op", "b"]),
+            ("identical", ["at", "count", "b"], ["at", "count", "a"]),
             ("checkBox", ["at", "rhs", "head"], ["at", "rhs", 1]),
             ("checkBox", ["at", "after", "head"], 0),
             ("checkBox", ["at", "writeCount", ["at", "spec", "f"]], 0),

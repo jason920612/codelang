@@ -278,31 +278,32 @@ proc attachOperand implements AttachOperand {
     [parentNode] return parentNode;
 }
 
-// Compare only bound expressions within one frame and snapshot. Calls
-// are excluded by the walker. Match every field, including both slots
-// and the complete signed literal, before inspecting ordered operands.
-intent SameNode<i64>(kindA: 1..65535, kindB: 1..65535,
+// Compare bound expressions within one frame and snapshot. Calls cannot
+// match by syntax alone. Only nodes with at most three operands can be
+// covered by the three ordered edge checks in identical.
+intent SameNode<i64>(kindA: string, kindB: string,
     valueA: -9223372036854775808..9223372036854775807,
     valueB: -9223372036854775808..9223372036854775807,
     slotA: 0..63, slotB: 0..63, arityA: 0..8, arityB: 0..8) -> 0..1 {
     uses [];
-    ensures result == (kindA == kindB && valueA == valueB && slotA == slotB && arityA == arityB ? 1 : 0);
+    ensures result == (kindA != "call" && arityA <= 3 &&
+        kindA == kindB && valueA == valueB && slotA == slotB && arityA == arityB ? 1 : 0);
 }
 fn sameNode implements SameNode {
     return [kindA,kindB,arityA,arityB,slotA,slotB,valueA,valueB] =
-        kindA != kindB || arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
+        kindA == "call" || arityA > 3 || kindA != kindB ||
+        arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
 }
 
 // Consume one row. A negative result rejects the comparison, zero
 // means the scan is complete unless an operand extends it.
-intent MatchOperands(a: 1..65535, b: 1..65535, remaining: 1..65535,
-                     width: 0..8, equal: 0..1, invoked: 0..1) -> -1..65534 {
+intent MatchOperands(a: 1..65535, b: 1..65535, remaining: 1..65535, equal: 0..1) -> -1..65534 {
     uses [];
-    ensures result == (equal == 0 || invoked == 1 || width > 3 || remaining > a || remaining > b ?
+    ensures result == (equal == 0 || remaining > a || remaining > b ?
         -1 : remaining - 1) && result < a && result < b;
 }
 proc matchOperands implements MatchOperands {
-    [invoked,equal,width] if (invoked == 1 || equal == 0 || width > 3) { [] return -1; }
+    [equal] if (equal == 0) { [] return -1; }
     [remaining,a,b] if (remaining > a || remaining > b) { [] return -1; }
     [remaining] return remaining - 1;
 }

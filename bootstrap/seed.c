@@ -4363,20 +4363,20 @@ if(v6<-64LL||v6>64LL) cl_stop("argument-range");
 if(v7<8LL||v7>524287LL) cl_stop("argument-range");
 if(!((((((((v1[(0LL)] != (0LL)) && (v6 != (0LL))) && (v3 == v4)) && (v5 < v3)) && (v0[(0LL)] < (8LL))) && (v7 == ((v3 * (8LL)) + v0[(0LL)]))) && (v2[(0LL)] == (0LL))))) cl_stop("precondition");
 return f_attachOperand(v0,v1,v2,v3,v4,v5,v6,v7);}
-static long long f_sameNode(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
-    long long v8 = (((((v0 != v1) || (v6 != v7)) || (v4 != v5)) || (v2 != v3)) ? (0LL) : (1LL));
+static long long f_sameNode(const char *v0, const char *v1, long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
+    long long v8 = (((((((cl_text_different(v0,"call")==0) || (v6 > (3LL))) || (cl_text_different(v0,v1)!=0)) || (v6 != v7)) || (v4 != v5)) || (v2 != v3)) ? (0LL) : (1LL));
     return v8;
 }
-static V z_sameNode(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
-if(v0<1LL||v0>65535LL) cl_stop("argument-range");
-if(v1<1LL||v1>65535LL) cl_stop("argument-range");
+static V z_sameNode(V t0,V t1,V v2,V v3,V v4,V v5,V v6,V v7){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
 if(v4<0LL||v4>63LL) cl_stop("argument-range");
 if(v5<0LL||v5>63LL) cl_stop("argument-range");
 if(v6<0LL||v6>8LL) cl_stop("argument-range");
 if(v7<0LL||v7>8LL) cl_stop("argument-range");
 return f_sameNode(v0,v1,v2,v3,v4,v5,v6,v7);}
-static long long f_matchOperands(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if((((v5 == (1LL)) || (v4 == (0LL))) || (v3 > (3LL)))){
+static long long f_matchOperands(long long v0, long long v1, long long v2, long long v3) {
+if((v3 == (0LL))){
 return (-1LL);
 }
 if(((v2 > v0) || (v2 > v1))){
@@ -4384,14 +4384,12 @@ return (-1LL);
 }
 return (v2 - (1LL));
 }
-static V z_matchOperands(V v0,V v1,V v2,V v3,V v4,V v5){
+static V z_matchOperands(V v0,V v1,V v2,V v3){
 if(v0<1LL||v0>65535LL) cl_stop("argument-range");
 if(v1<1LL||v1>65535LL) cl_stop("argument-range");
 if(v2<1LL||v2>65535LL) cl_stop("argument-range");
-if(v3<0LL||v3>8LL) cl_stop("argument-range");
-if(v4<0LL||v4>1LL) cl_stop("argument-range");
-if(v5<0LL||v5>1LL) cl_stop("argument-range");
-return f_matchOperands(v0,v1,v2,v3,v4,v5);}
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+return f_matchOperands(v0,v1,v2,v3);}
 static long long f_extendMatch(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6) {
 if((((v6 < (0LL)) || (v6 >= v0)) || (v6 >= v1))){
 return (-1LL);
@@ -9508,11 +9506,11 @@ if(((!AT(b_activeWidth,(0LL)))&&(!(t[0]=v_v,t[1]=(-2147483648LL),t[2]=(214748364
 return cl_leave(v_v);
 }
 }
-static V z_identical(V v_a,V v_b){V t[30];static V l[1];cl_enter();
+static V z_identical(V v_a,V v_b){V t[29];cl_enter();
 {
 V v_remaining=(1LL);
 while((t[0]=v_remaining,t[1]=(0LL),t[0]>t[1])){
-v_remaining=(t[0]=v_a,t[1]=v_b,t[2]=AT(b_child,(t[2]=v_a,t[3]=(2LL),z_childEdge(t[2],t[3]))),t[3]=AT(b_child,(t[3]=v_b,t[4]=(2LL),z_childEdge(t[3],t[4]))),t[4]=AT(b_count,v_a),t[5]=(2LL),t[6]=(t[6]=v_a,t[7]=v_b,t[8]=AT(b_child,(t[8]=v_a,t[9]=(1LL),z_childEdge(t[8],t[9]))),t[9]=AT(b_child,(t[9]=v_b,t[10]=(1LL),z_childEdge(t[9],t[10]))),t[10]=AT(b_count,v_a),t[11]=(1LL),t[12]=(t[12]=v_a,t[13]=v_b,t[14]=AT(b_child,(t[14]=v_a,t[15]=(0LL),z_childEdge(t[14],t[15]))),t[15]=AT(b_child,(t[15]=v_b,t[16]=(0LL),z_childEdge(t[15],t[16]))),t[16]=AT(b_count,v_a),t[17]=(0LL),t[18]=(t[18]=v_a,t[19]=v_b,t[20]=v_remaining,t[21]=AT(b_count,v_a),t[22]=(t[22]=AT(b_op,v_a),t[23]=AT(b_op,v_b),t[24]=AT(b_val,v_a),t[25]=AT(b_val,v_b),t[26]=AT(b_slot,v_a),t[27]=AT(b_slot,v_b),t[28]=AT(b_count,v_a),t[29]=AT(b_count,v_b),z_sameNode(t[22],t[23],t[24],t[25],t[26],t[27],t[28],t[29])),t[23]=(t[23]=AT(b_op,v_a),t[24]=cl_literal(&l[0],"call"),t[23]==t[24]),z_matchOperands(t[18],t[19],t[20],t[21],t[22],t[23])),z_extendMatch(t[12],t[13],t[14],t[15],t[16],t[17],t[18])),z_extendMatch(t[6],t[7],t[8],t[9],t[10],t[11],t[12])),z_extendMatch(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
+v_remaining=(t[0]=v_a,t[1]=v_b,t[2]=AT(b_child,(t[2]=v_a,t[3]=(2LL),z_childEdge(t[2],t[3]))),t[3]=AT(b_child,(t[3]=v_b,t[4]=(2LL),z_childEdge(t[3],t[4]))),t[4]=AT(b_count,v_a),t[5]=(2LL),t[6]=(t[6]=v_a,t[7]=v_b,t[8]=AT(b_child,(t[8]=v_a,t[9]=(1LL),z_childEdge(t[8],t[9]))),t[9]=AT(b_child,(t[9]=v_b,t[10]=(1LL),z_childEdge(t[9],t[10]))),t[10]=AT(b_count,v_a),t[11]=(1LL),t[12]=(t[12]=v_a,t[13]=v_b,t[14]=AT(b_child,(t[14]=v_a,t[15]=(0LL),z_childEdge(t[14],t[15]))),t[15]=AT(b_child,(t[15]=v_b,t[16]=(0LL),z_childEdge(t[15],t[16]))),t[16]=AT(b_count,v_a),t[17]=(0LL),t[18]=(t[18]=v_a,t[19]=v_b,t[20]=v_remaining,t[21]=(t[21]=AT(b_op,v_a),t[22]=AT(b_op,v_b),t[23]=AT(b_val,v_a),t[24]=AT(b_val,v_b),t[25]=AT(b_slot,v_a),t[26]=AT(b_slot,v_b),t[27]=AT(b_count,v_a),t[28]=AT(b_count,v_b),z_sameNode(t[21],t[22],t[23],t[24],t[25],t[26],t[27],t[28])),z_matchOperands(t[18],t[19],t[20],t[21])),z_extendMatch(t[12],t[13],t[14],t[15],t[16],t[17],t[18])),z_extendMatch(t[6],t[7],t[8],t[9],t[10],t[11],t[12])),z_extendMatch(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
 v_a=(t[0]=v_a,t[1]=(1LL),cl_sub(t[0],t[1]));
 v_b=(t[0]=v_b,t[1]=(1LL),cl_sub(t[0],t[1]));
 }

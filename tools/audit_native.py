@@ -938,8 +938,9 @@ def check_definition_rules(functions):
          both(["<", cursor, "nodes"], owned(selected)),
          [["resultCell", 0, "value"], ["cursorCell", 0, following]], width="i64", full_post=True)
 
-    fields = [("kind", row), ("value", full), ("slot", [0, 63]), ("arity", [0, 8])]
-    same = both(*[["==", name + "A", name + "B"] for name, _ in fields])
+    fields = [("kind", ["string"]), ("value", full), ("slot", [0, 63]), ("arity", [0, 8])]
+    same = both(["!=", "kindA", ["text", "call"]], ["<=", "arityA", 3],
+                *[["==", name + "A", name + "B"] for name, _ in fields])
     rule("sameNode", [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"],
          bit, ["?:", same, 1, 0], width="i64")
     rule("childEdge", [["parentNode", row], ["position", [0, 7]]], [8, 524287],
@@ -954,9 +955,8 @@ def check_definition_rules(functions):
         return reduce(lambda a, b: ["||", a, b], terms)
 
     pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 65534]
-    rejected = any_of(["==", "equal", 0], ["==", "invoked", 1], [">", "width", 3],
-                      [">", "remaining", "a"], [">", "remaining", "b"])
-    rule("matchOperands", [*pair, ["remaining", row], width, ["equal", bit], ["invoked", bit]], pending,
+    rejected = any_of(["==", "equal", 0], [">", "remaining", "a"], [">", "remaining", "b"])
+    rule("matchOperands", [*pair, ["remaining", row], ["equal", bit]], pending,
          bounded(["?:", rejected, -1, ["-", "remaining", 1]]), full_post=True)
     invalid = any_of(["<", "covered", 0], [">=", "covered", "a"], [">=", "covered", "b"])
     distance = ["-", "a", "x"]
@@ -5508,7 +5508,7 @@ def check_identity(bodies):
 
     fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
     width = at("count", "a")
-    match = call("matchOperands", "a", "b", "remaining", width, call("sameNode", *fields), leaf("a", "call"))
+    match = call("matchOperands", "a", "b", "remaining", call("sameNode", *fields))
     for position in range(3):
         left, right = (at("child", call("childEdge", row, position)) for row in ("a", "b"))
         match = call("extendMatch", "a", "b", left, right, width, position, match)

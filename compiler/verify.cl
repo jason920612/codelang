@@ -311,8 +311,8 @@ unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matc
             extendMatch(a,b,child[childEdge(a,2)],child[childEdge(b,2)],count[a],2,
                 extendMatch(a,b,child[childEdge(a,1)],child[childEdge(b,1)],count[a],1,
                     extendMatch(a,b,child[childEdge(a,0)],child[childEdge(b,0)],count[a],0,
-                        matchOperands(a,b,remaining,count[a],
-                            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),op[a]=="call"))));
+                        matchOperands(a,b,remaining,
+                            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b])))));
         [a] a = a-1;
         [b] b = b-1;
     }
