@@ -277,31 +277,3 @@ unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statemen
     }
     [put] return put("}\n");
 }
-
-// Offset zero selects the by-value module ABI. Positive offsets start
-// at argv[1] and account for all cells of earlier array parameters.
-unverified proc emitInput(i,p,offset) uses [parameterRow,paramUnit,extent,put,num,lower,upper,showNumber,textInput,numberInput,updateCount] {
-    [paramUnit,p] if (paramUnit[p]=="$string") {
-        [put,textInput,i,offset] stream put(textInput("0123456789",i,offset!=0));
-        [offset] if (offset) {
-            [num,offset] num(offset); [put,textInput,i] stream put(textInput("0123456789",i,2));
-            [num,offset] num(offset); [put,textInput,i] stream put(textInput("0123456789",i,3));
-        }
-        [] return 0;
-    }
-    [parameterRow,extent,p] var width = extent[parameterRow(p)];
-    [put,numberInput,i,width,updateCount,p,offset]
-        stream put(numberInput("0123456789",i,width,updateCount[p],offset!=0));
-    [offset] if (offset) {
-        [num,offset] num(offset);
-        [width] if (width) { [put] put("+j"); }
-        [put] put("],&end,10);\n    if (errno || end==argv["); [num,offset] num(offset);
-        [put,width] put(width ? "+j] || *end || v" : "] || *end || v");
-    }
-    [num,i] num(i); [width] if (width) { [put] put("[j]"); }
-    [put,offset] put(offset ? "<" : " < "); [showNumber,lower,p] showNumber(lower[p],2);
-    [put] put(" || v"); [num,i] num(i);
-    [width] if (width) { [put] put("[j]"); }
-    [put,offset] put(offset ? ">" : " > "); [showNumber,upper,p] showNumber(upper[p],2);
-    [put,offset,width] return put(!offset ? ") return r;\n" : width ? ") return 2;\n    }\n" : ") return 2;\n");
-}

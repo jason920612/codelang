@@ -191,8 +191,10 @@ reject("${broken}" "proof-required SignatureHead")
 string(REPLACE [=[[name,skipped,asText,countArgs] return (skipped == 1]=]
                [=[[name,skipped,asText,countArgs] return (skipped == 0]=] broken "${original}")
 reject("${broken}" "proof-required FunctionHead")
-string(REPLACE [=[[digits,position,asText,width,writes] return (position == 0 ? "" : ", ") + (width > 0 && writes == 0]=]
-               [=[[digits,position,asText,width,writes] return (position == 0 ? "" : ", ") + (width > 0 && writes == 1]=] broken "${original}")
+string(REPLACE [=[[digits,position,kind,width,writes] return (position == 0 ? "" : kind >= 2 ? "," : ", ") +
+        (width > 0 && writes == 0]=]
+               [=[[digits,position,kind,width,writes] return (position == 0 ? "" : kind >= 2 ? "," : ", ") +
+        (width > 0 && writes == 1]=] broken "${original}")
 reject("${broken}" "proof-required FormalHead")
 string(REPLACE [=[[mode,asText] if (mode == 3 && asText == 1)]=]
                [=[[mode,asText] if (mode == 2 && asText == 1)]=] broken "${original}")
@@ -217,14 +219,26 @@ reject("${broken}" "proof-required ModuleArgument")
 string(REPLACE [=[[id] return ",utf8" + id +]=]
                [=[[id] return ",utf8" + "0" +]=] broken "${original}")
 reject("${broken}" "proof-required TextInput")
+string(REPLACE [=[[partId] if (partId >= 2 && partId <= 3)]=]
+               [=[[partId] if (partId >= 2 && partId < 3)]=] broken "${original}")
+reject("${broken}" "proof-required TextInput")
 string(REPLACE [=[[writes,id,n] return (writes > 0 ?]=]
                [=[[writes,id,n] return (writes > 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required NumberInput")
+string(REPLACE [=[[width,n] return (width == 0 ? "" : "for(int j=0;j<"]=]
+               [=[[width,n] return (width == 0 ? "" : "for(int j=0;j<="]=] broken "${original}")
 reject("${broken}" "proof-required NumberInput")
 string(REPLACE [=[[id,width,n] return "    long long v" + id +]=]
                [=[[id,width,n] return "    long long v" + "0" +]=] broken "${original}")
 reject("${broken}" "proof-required NumberInput")
-string(REPLACE [=[var end = countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-1 : countArgs*4-2;]=]
-               [=[var end = countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-2 : countArgs*4-2;]=] broken "${original}")
+string(REPLACE [=[var end = countArgs == 0 ? 0 : mode > 0 ? countArgs*3-1 : countArgs*4-2;]=]
+               [=[var end = countArgs == 0 ? 0 : mode > 0 ? countArgs*3-2 : countArgs*4-2;]=] broken "${original}")
+reject("${broken}" "proof-required EntryCall")
+string(REPLACE [=[[invocation,asText] return (asText == 1 ? "return cl_s(f_"]=]
+               [=[[invocation,asText] return (asText == 1 ? "return f_"]=] broken "${original}")
+reject("${broken}" "proof-required EntryCall")
+string(REPLACE [=[[invocation] return "struct cl_string out=f_" + invocation + ");return cl_write(out.data,strlen(out.data)]=]
+               [=[[invocation] return "struct cl_string out=f_" + invocation + ");return cl_write(out.data,strlen(out.data)+1]=] broken "${original}")
 reject("${broken}" "proof-required EntryCall")
 string(REPLACE [=[[writes] if (writes == 0) {
         [invocation,asText]]=]

@@ -75,71 +75,72 @@ unverified proc moduleHeader(f) uses [parameterRow,paramUnit,outUnit,strings,wri
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-// The standalone command (-1) and module entry (0..2) validate every
-// argument before the precondition, then observe writes after the call.
-unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,pre,showExpr,entryOffset,emitInput,entryCall] {
+// A command (-1) or module (0..2) owns its preamble and result layout.
+// Runtime wrappers (3 ordinary, 4 direct) follow an existing definition.
+// Each route checks arguments before the precondition and the call.
+unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,entryOffset,boundary,pre,showExpr,entryCall] {
     [mode] var cmd = mode<0;
     [] var i = 1;
-    [cmd] if (cmd) {
-        [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
-        [strings] if (strings[0]) {
-            [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\nstatic inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
-        }
-    } else {
-        [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
-        [summarize,f] summarize(f);
-        [i,pureCount] while (i<=pureCount[0]) {
-            [isExempt,reached,i,pureCount,exempt] if (isExempt(reached[i],i,pureCount[0],exempt[i])) { [issue,fnLine,i,fnName] issue(fnLine[i],"unverified-forbidden",fnName[i]); }
-            [i] i = i+1;
-        }
-        [moduleHeader,f] moduleHeader(f);
-        [mode] if (mode==1) { [] return 0; }
-        // Keep exported modules freestanding, including their byte comparisons.
-        [strings] if (strings[0]) {
-            [put] put("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\nstatic inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\nstatic inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
-        }
-    }
-    [put,emitJoin,ownedText,cmd] put(emitJoin(ownedText[0],!cmd));
-    [put,emitSpan,strings] put(emitSpan(strings[2]));
-    [] i = 0;
-    [i,pureCount] while (i<pureCount[0]) {
-        [schedule,i] var g = schedule[i];
-        [cmd,reached,g] if (cmd || reached[g]) {
-            [mode,g,f] if (mode==2 && g==f) { [showC,f] showC(f,1); }
-            else { [emitUnit,g] emitUnit(g); }
-        }
-        [i] i = i+1;
-    }
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
     [outUnit,s] var asText = outUnit[s]=="$string";
-    [cmd] if (cmd) {
-        [put] put("int main(int argc,char **argv) {\n    if (argc!=");
-        [parameterRow,num,entryOffset,arity,f,extent,s] num(entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
-        [put] put(") return 2;\n");
-        [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
-        [strings] if (strings[0]) { [put] put("    (void)argv;\n"); [arity,f] if (arity[f]) { [put] put("    (void)sizeof end;\n"); } }
-    } else {
-        [moduleSignature,f] moduleSignature(f);
-        [put] put(" {\n    struct cl_result_"); [put,fnName,f] put(fnName[f]);
-        [put,asText] put(asText ? " r = {1, {{0}}" : " r = {1, 0");
+    [mode] var raw = mode>=3;
+    [raw] if (!raw) {
+        [cmd] if (cmd) {
+            [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
+            [strings] if (strings[0]) {
+                [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\nstatic inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
+            }
+        } else {
+            [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
+            [summarize,f] summarize(f);
+            [i,pureCount] while (i<=pureCount[0]) {
+                [isExempt,reached,i,pureCount,exempt] if (isExempt(reached[i],i,pureCount[0],exempt[i])) { [issue,fnLine,i,fnName] issue(fnLine[i],"unverified-forbidden",fnName[i]); }
+                [i] i = i+1;
+            }
+            [moduleHeader,f] moduleHeader(f);
+            [mode] if (mode==1) { [] return 0; }
+            // Keep exported modules freestanding, including their byte comparisons.
+            [strings] if (strings[0]) {
+                [put] put("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\nstatic inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\nstatic inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
+            }
+        }
+        [put,emitJoin,ownedText,cmd] put(emitJoin(ownedText[0],!cmd));
+        [put,emitSpan,strings] put(emitSpan(strings[2]));
         [] i = 0;
-        [i,writes] while (i<writes) { [put] put(", {{0}}"); [i] i = i+1; }
-        [put] put("};\n");
+        [i,pureCount] while (i<pureCount[0]) {
+            [schedule,i] var g = schedule[i];
+            [cmd,reached,g] if (cmd || reached[g]) {
+                [mode,g,f] if (mode==2 && g==f) { [showC,f] showC(f,1); }
+                else { [emitUnit,g] emitUnit(g); }
+            }
+            [i] i = i+1;
+        }
+        [cmd] if (cmd) {
+            [put] put("int main(int argc,char **argv) {\n    if (argc!=");
+            [parameterRow,num,entryOffset,arity,f,extent,s] num(entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
+            [put] put(") return 2;\n");
+            [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
+            [strings] if (strings[0]) { [put] put("    (void)argv;\n"); [arity,f] if (arity[f]) { [put] put("    (void)sizeof end;\n"); } }
+        } else {
+            [moduleSignature,f] moduleSignature(f);
+            [put] put(" {\n    struct cl_result_"); [put,fnName,f] put(fnName[f]);
+            [put,asText] put(asText ? " r = {1, {{0}}" : " r = {1, 0");
+            [] i = 0;
+            [i,writes] while (i<writes) { [put] put(", {{0}}"); [i] i = i+1; }
+            [put] put("};\n");
+        }
     }
-    [] i = 0;
-    [i,arity,f] while (i<arity[f]) {
-        [parameterRow,emitInput,i,s,entryOffset,extent,cmd] emitInput(i,s*8+i,cmd ? entryOffset(1,i,extent[parameterRow(s*8),8]) : 0);
-        [i] i = i+1;
-    }
+    [raw,mode,cmd] var abi = raw ? mode-1 : cmd;
+    [boundary,f,abi] boundary(f,abi);
     [pre,s] if (pre[s]) {
-        [put,cmd] put(cmd ? "    if (!(" : "    r.status = 2;\n    if (!(");
+        [put,raw,cmd] put(raw ? "if(!(" : cmd ? "    if (!(" : "    r.status = 2;\n    if (!(");
         [showExpr,pre,s] showExpr(pre[s],2);
-        [put,cmd] put(cmd ? ")) return 2;\n" : ")) return r;\n");
+        [put,raw,cmd] put(raw ? ")) cl_stop(\"precondition\");\n" : cmd ? ")) return 2;\n" : ")) return r;\n");
     }
-    [put,entryCall,fnName,f,cmd,arity,asText,writes] stream put(entryCall(fnName[f],
-        cmd ? "v0,v1,v2,v3,v4,v5,v6,v7" : "v0, v1, v2, v3, v4, v5, v6, v7",arity[f],asText,writes,cmd));
-    [cmd,writes] if (cmd && !writes) { [] return 0; }
+    [put,entryCall,fnName,f,abi,arity,asText,writes] stream put(entryCall(fnName[f],
+        abi ? "v0,v1,v2,v3,v4,v5,v6,v7" : "v0, v1, v2, v3, v4, v5, v6, v7",arity[f],asText,writes,abi));
+    [raw,cmd,writes] if (raw || cmd && !writes) { [] return 0; }
     [] i = 0;
     [i,arity,f] while (i<arity[f]) {
         [s,i] var p = s*8+i;

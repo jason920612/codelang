@@ -324,8 +324,7 @@ INTEGER_OUTPUTS = {
     "showSource": [(at("cut", "f"), "json")],
     "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
-    **{name: [(at(k, "p"), 2) for k in ("lower", "upper")]
-       for name in ("boundary", "emitInput")},
+    "boundary": [(at(k, "p"), 2) for k in ("lower", "upper")],
 }
 # Each root has a fixed reader and depth. Shared clauses normalize
 # graph format versions to 1 so version 2 does not lose a nesting level.
@@ -1877,7 +1876,7 @@ def check_format_contracts(functions):
         return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
 
     # The same parameter index must occur at every use. The two argv
-    # offsets themselves are inserted by emitInput between these fragments.
+    # offsets themselves are inserted by boundary between these fragments.
     pos = ["position", [0, 7]]
     index = decimal_digit("position")
     def fragment(pattern):
@@ -1889,12 +1888,14 @@ def check_format_contracts(functions):
               ",utf8{});\n#else\n    const char *v{}=argv[",
               "];\n#endif\n    if (!v{} || strlen(v{})>4096) return 2;\n")
     result = fragment(pieces[-1])
-    for i in (2, 1, 0):
-        result = ["?:", ["==", "partId", i], fragment(pieces[i]), result]
-    rule("textInput", [digits, pos, ["partId", [0, 3]]], ["string"], ["==", "result", result], alphabet)
+    for i, piece in ((4, pieces[2]), (1, pieces[1]), (0, pieces[0])):
+        result = ["?:", ["==", "partId", i], fragment(piece), result]
+    handle = fragment('const char *v{}=cl_ptr(t{});if(strlen(v{})>4096) cl_stop("string-length");\n')
+    result = ["?:", ["&&", [">=", "partId", 2], ["<=", "partId", 3]], handle, result]
+    rule("textInput", [digits, pos, ["partId", [0, 5]]], ["string"], ["==", "result", result], alphabet)
 
     zero = ["==", "width", 0]
-    command = ["==", "cmd", 1]
+    command = ["==", "mode", 1]
     array = join(["text", "["], decimal, ["text", "];\n    for(int j=0; j<"], decimal, ["text", "; ++j) {\n"])
     parse = join(["text", "    long long v"], index, ["?:", zero, ["text", ";\n"], array],
                  ["text", "    errno=0;\n    v"], index, ["?:", zero, ["text", ""], ["text", "[j]"]],
@@ -1904,16 +1905,22 @@ def check_format_contracts(functions):
     view = join(pointer, index, ["text", " = input"], index, ["text", ".data;\n    for (int j=0; j<"],
                 decimal, ["text", "; ++j)\n"])
     borrow = join(["?:", zero, ["text", ""], view], ["text", "    if (v"])
-    rule("numberInput", [digits, pos, ["width", [0, 1024]], ["writes", [0, 16]], ["cmd", bit]], ["string"],
-         ["==", "result", ["?:", command, parse, borrow]], alphabet, uses=["WidthText"], width="i64")
+    native = join(["text", "for(int j=0;j<"], decimal, ["text", ";++j) "])
+    checked = join(["?:", zero, ["text", ""], native], ["text", "if(v"])
+    mode = ["mode", [0, 3]]
+    rule("numberInput", [digits, pos, ["width", [0, 1024]], ["writes", [0, 16]], mode], ["string"],
+         ["==", "result", ["?:", [">=", "mode", 2], checked, ["?:", command, parse, borrow]]],
+         alphabet, uses=["WidthText"], width="i64")
 
     # Derive both endpoint formulas from the variable and separator lengths.
     def prefix_length(separator):
         return ["-", ["*", "countArgs", 2 + len(separator)], len(separator)]
 
-    count = ["?:", ["==", "countArgs", 0], 0, ["?:", command, prefix_length(","), prefix_length(", ")]]
+    compact = [">", "mode", 0]
+    count = ["?:", ["==", "countArgs", 0], 0, ["?:", compact, prefix_length(","), prefix_length(", ")]]
     invocation = join("name", ["text", "("], ["span", "fields", 0, count])
-    module = ["==", "cmd", 0]
+    module = ["==", "mode", 0]
+    ordinary, direct = ["==", "mode", 2], ["==", "mode", 3]
     assignment = choice("asText", "    struct cl_string result = f_", "    long long result = f_")
     printing = choice("asText", '    return printf("%s\\n",f_', '    return printf("%lld\\n",f_')
     before = ["?:", module, ["text", "    r.value = f_"], ["?:", writable, assignment, printing]]
@@ -1922,20 +1929,28 @@ def check_format_contracts(functions):
     updates = choice("asText", ');\n    if (printf("%s",result.data)<0) return 2;\n',
                      ');\n    if (printf("%lld",result)<0) return 2;\n')
     after = ["?:", module, ["text", ");\n"], ["?:", ["==", "writes", 0], no_updates, updates]]
+    before = ["?:", direct, ["text", "struct cl_string out=f_"],
+              ["?:", ordinary, choice("asText", "return cl_s(f_", "return f_"), before]]
+    after = ["?:", direct, ["text", ");return cl_write(out.data,strlen(out.data));}\n"],
+             ["?:", ordinary, choice("asText", ").data);}\n", ");}\n"), after]]
+    valid = ["&&", name_limit, ["||", ["!=", "mode", 3], ["==", "asText", 1]]]
     rule("entryCall", [["name", ["string"]], ["fields", ["string"]], ["countArgs", [0, 8]],
-                       ["asText", bit], ["writes", [0, 8]], ["cmd", bit]], ["string"],
+                       ["asText", bit], ["writes", [0, 8]], mode], ["string"],
          ["==", "result", join(before, invocation, after)],
-         ["&&", name_limit, ["==", "fields", entry_fields(command)]])
+         ["&&", valid, ["==", "fields", entry_fields(compact)]])
 
     function = join(choice("skipped", "/* unverified */\n", ""),
                     choice("asText", "static struct cl_string f_", "static long long f_"), "name", opened)
     rule("functionHead", [["name", ["string"]], ["skipped", bit], ["asText", bit], ["countArgs", [0, 8]]],
          ["string"], ["==", "result", function], name_limit)
     readonly = ["&&", [">", "width", 0], ["==", "writes", 0]]
-    formal = join(["?:", ["==", "position", 0], ["text", ""], ["text", ", "]],
-                  ["?:", readonly, ["text", "const "], ["text", ""]],
-                  choice("asText", "const char *v", "long long v"), decimal_digit("position"))
-    rule("formalHead", [digits, ["position", [0, 7]], ["asText", bit], ["width", [0, 1024]], ["writes", [0, 16]]],
+    spelling = ["text", "V t"]
+    for k, label in ((2, "V v"), (1, "const char *v"), (0, "long long v")):
+        spelling = ["?:", ["==", "kind", k], ["text", label], spelling]
+    comma = ["?:", [">=", "kind", 2], ["text", ","], ["text", ", "]]
+    formal = join(["?:", ["==", "position", 0], ["text", ""], comma],
+                  ["?:", readonly, ["text", "const "], ["text", ""]], spelling, index)
+    rule("formalHead", [digits, pos, ["kind", [0, 3]], ["width", [0, 1024]], ["writes", [0, 16]]],
          ["string"], ["==", "result", formal], alphabet)
 
     def places(key, top):
@@ -2218,7 +2233,7 @@ def check_streams(procedures, bodies):
         "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
         "moduleSignature": [("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
         "emitProcs": [("static V b_", at("bufName", "i"))],
-        "boundary": [(["?:", "direct", ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
+        "boundary": [(["?:", ["==", "mode", 3], ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
     }
     require({p["proc"] for p in procedures if "cname" in p["uses"]} == operands.keys(), "incorrect C name clients")
     for p in procedures:
@@ -2270,8 +2285,8 @@ def check_streams(procedures, bodies):
     # Native layout keys deliberately skip the index unit. Contract
     # and source views are rendered by the checked range formatters.
     view = ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", parameter_row("p")), ["text", ""], 2))]
-    check_sites(procedures, "showView", {"bodyKey": [view],
-        "showC": [["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]]})
+    suffix = ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]
+    check_sites(procedures, "showView", {"bodyKey": [view], "showC": [suffix], "boundary": [suffix]})
     check_sites(procedures, "emitWaves", {"showC": [["do", call("emitWaves", "f", 1)]],
                                          "context": [["do", call("emitWaves", "f", 0)]]})
     # Parameter type and mutability are independent of the result. Only
@@ -2313,14 +2328,14 @@ def check_streams(procedures, bodies):
     mask = at("boundaryUse", "g")
     require(bodies["emitProcs"][7:9] == [["set", "i", 0], ["while", ["<", "i", limit], [
         ["var", "g", at("schedule", "i")], ["do", call("emitUnit", "g")],
-        ["if", ["%", mask, 2], [["do", call("boundary", "g", 0)]], []],
-        ["if", ["/", mask, 2], [["do", call("boundary", "g", 1)]], []], advance]]],
+        ["if", ["%", mask, 2], [["do", call("emitModule", "g", 3)]], []],
+        ["if", ["/", mask, 2], [["do", call("emitModule", "g", 4)]], []], advance]]],
         "emitProcs: incorrect writer selection")
     emit = ["do", call("procExpr", ["?:", kind, at("child", ["*", root, 8]), root],
                        ["&&", "l", ["==", at("op", "l"), ["text", "at"]]])]
     require(bodies["emitBlock"][1][2][2][3][-3] == emit, "emitBlock: incorrect stream root")
     for key, users in (("boundaryUse", {"checkProcExpr", "emitProcs"}), ("streamTarget", {"checkBlock"}),
-                       ("boundary", {"emitProcs"})):
+                       ("boundary", {"emitModule"})):
         require({p["proc"] for p in procedures if key in p["uses"]} == users, key + ": wrong stream clients")
 
 
@@ -2560,8 +2575,8 @@ def check_format_output(procedures):
     check_reports(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
-                         ("textInput", {"emitInput"}), ("numberInput", {"emitInput"}),
-                         ("emitInput", {"emitModule"}), ("entryCall", {"emitModule"}),
+                         ("textInput", {"boundary"}), ("numberInput", {"boundary"}),
+                         ("formalHead", {"boundary", "showC"}), ("entryCall", {"emitModule"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
                          ("argumentLabel", {"showContract", "showEdges", "effectRecord"}),
@@ -3260,15 +3275,15 @@ def check_unit_storage(procedures, buffers):
         guard(["!=", "k", text("at")], do("put", ["?:", kind("span"), text(":"), text(", ")]), operand(1, 0)),
         finish(text("]"))), "wrong source index or slice")
     entry = bodies["emitModule"]
-    require(entry[2][:2] == ["if", "cmd"] and entry[2][3][-1] == guard(at("strings"), do("put", text("".join(TEXT_HELPERS)))),
+    outer = entry_preamble(entry)
+    require(outer[0][3][-1] == guard(at("strings"), do("put", text("".join(TEXT_HELPERS)))),
             "incorrect freestanding byte comparison")
     helper = do("put", call("emitSpan", at("strings", 2)))
-    require(bodies["emitProcs"][4] == helper and entry[4] == helper,
+    require(bodies["emitProcs"][4] == helper and outer[2] == helper,
             "missing string span helper")
     require(bodies["emitProcs"][3] == do("put", call("emitJoin", at("ownedText"), 0)) and
-            entry[3] == do("put", call("emitJoin", at("ownedText"), ["!", "cmd"])) and
-            entry[9] == ["var", "asText", ["==", at("outUnit", "s"), text("$string")]] and
-            entry[14] == entry_call_site(), "unowned module result")
+            outer[1] == do("put", call("emitJoin", at("ownedText"), ["!", "cmd"])) and
+            entry[10] == entry_call_site(), "unowned module result")
     require(expr[7][2][-1] == call_close(), "wrong C string value or lifetime")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
@@ -4810,11 +4825,22 @@ def check_temp_layout(procedures, bodies, put):
             ["set", "right", step("right", "b")], inc]], ["return", 0]], "emitGuards: incorrect temporary pair")
 
 
-ARGUMENT_PROCEDURES = ("runPure", "emitModule", "emitInput", "boundary")
+ARGUMENT_PROCEDURES = ("runPure", "emitModule", "boundary")
+
+
+def entry_preamble(entry):
+    """Only the runtime wrapper bypasses the external entry gate."""
+    from prove_runtime import require
+    require(entry[:6] == [
+        ["var", "cmd", ["<", "mode", 0]], ["var", "i", 1], ["var", "s", at("spec", "f")],
+        ["var", "writes", at("writeCount", "s")], ["var", "asText", ["==", at("outUnit", "s"), ["text", "$string"]]],
+        ["var", "raw", [">=", "mode", 3]]] and entry[6][:2] == ["if", ["!", "raw"]] and
+        not entry[6][3] and entry[6][2][0][:2] == ["if", "cmd"], "emitModule: wrong module exemption gate")
+    return entry[6][2]
 
 
 def entry_call_site():
-    invocation = call("entryCall", at("fnName", "f"), entry_fields("cmd"), at("arity", "f"), "asText", "writes", "cmd")
+    invocation = call("entryCall", at("fnName", "f"), entry_fields("abi"), at("arity", "f"), "asText", "writes", "abi")
     return ["stream", call("put", invocation)]
 
 
@@ -4879,36 +4905,14 @@ def check_argument_layout(procedures, functions):
         loop("j", arity, slot, updates), ["return", call("put", ["text", "\n"])]],
         "runPure: incorrect argument layout")
 
-    # An offset of zero is reserved for a module argument. The Windows
-    # and ordinary argv paths must consume the same nonzero offset. In
-    # either case both comparisons address the same value or array cell.
-    def stream(name, *args):
-        return ["stream", call("put", call(name, DECIMAL_DIGITS, "i", *args))]
-
-    command = ["!=", "offset", 0]
-    value = [num("i"), branch("width", [put("[j]")])]
-    text = [stream("textInput", command), branch("offset", [
-        num("offset"), stream("textInput", 2), num("offset"), stream("textInput", 3)]), ["return", 0]]
-    parse = [num("offset"), branch("width", [put("+j")]), put("],&end,10);\n    if (errno || end==argv["),
-             num("offset"), action("put", select("width", "+j] || *end || v", "] || *end || v"))]
-    failure = ["?:", ["!", "offset"], ["text", ") return r;\n"],
-               select("width", ") return 2;\n    }\n", ") return 2;\n")]
-    require(bodies["emitInput"] == [
-        branch(text_param, text), ["var", "width", width],
-        stream("numberInput", "width", at("updateCount", "p"), command),
-        branch("offset", parse), *value, action("put", select("offset", "<", " < ")),
-        action("showNumber", at("lower", "p"), 2), put(" || v"), *value, action("put", select("offset", ">", " > ")),
-        action("showNumber", at("upper", "p"), 2), ["return", call("put", failure)]],
-        "emitInput: incorrect argument decoding")
-
     # check_trace_storage pins the four opening operations in the non-CLI
     # arm to the exemption gate, dependency scan and module header.
     entry = bodies["emitModule"]
-    require(entry[:2] == [["var", "cmd", ["<", "mode", 0]], ["var", "i", 1]] and entry[2][:2] == ["if", "cmd"]
-            and entry[2][3][4:] == [branch(["==", "mode", 1], [["return", 0]]),
+    outer = entry_preamble(entry)
+    require(outer[0][3][4:] == [branch(["==", "mode", 1], [["return", 0]]),
                                     branch(at("strings"), [put("".join(TEXT_HELPERS))])],
             "emitModule: incorrect entry selection")
-    require(entry[2][2] == [put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n"),
+    require(outer[0][2] == [put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n"),
         branch(at("strings"), [put(
             '#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n'
             '#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,"shell32.lib")\n#endif\n'
@@ -4930,8 +4934,10 @@ def check_argument_layout(procedures, functions):
     module = [action("moduleSignature", "f"), put(" {\n    struct cl_result_"), action("put", at("fnName", "f")),
               action("put", select("asText", " r = {1, {{0}}", " r = {1, 0")), reset,
               loop("i", "writes", put(", {{0}}")), put("};\n")]
-    check = branch(pre, [action("put", select("cmd", "    if (!(", "    r.status = 2;\n    if (!(")),
-                         action("showExpr", pre, 2), action("put", select("cmd", ")) return 2;\n", ")) return r;\n"))])
+    check = branch(pre, [
+        action("put", ["?:", "raw", ["text", "if(!("], select("cmd", "    if (!(", "    r.status = 2;\n    if (!(")]),
+        action("showExpr", pre, 2), action("put", ["?:", "raw", ["text", ')) cl_stop("precondition");\n'],
+                                                 select("cmd", ")) return 2;\n", ")) return r;\n")])])
     print_array = [put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
                    put("[j])<0) return 2;\n")]
     copy_array = [put("    r.updated"), branch([">", "writes", 1], [num("i")]),
@@ -4940,12 +4946,11 @@ def check_argument_layout(procedures, functions):
     finish = select("cmd", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n",
                     "    r.status = 0;\n    return r;\n}\n")
     position = ["+", row, "i"]
-    require(entry[3:] == [
+    require(outer[1:] == [
         action("put", call("emitJoin", at("ownedText"), ["!", "cmd"])), action("put", call("emitSpan", at("strings", 2))),
-        reset, schedule, declaration, ["var", "writes", at("writeCount", "s")], ["var", "asText", text_out],
-        branch("cmd", cli, module), reset,
-        loop("i", arity, action("emitInput", "i", position, ["?:", "cmd", offset(1, "i"), 0])),
-        check, entry_call_site(), branch(["&&", "cmd", ["!", "writes"]], [["return", 0]]), reset,
+        reset, schedule, branch("cmd", cli, module)] and entry[7:] == [
+        ["var", "abi", ["?:", "raw", ["-", "mode", 1], "cmd"]], action("boundary", "f", "abi"),
+        check, entry_call_site(), branch(["||", "raw", ["&&", "cmd", ["!", "writes"]]], [["return", 0]]), reset,
         loop("i", arity, ["var", "p", position], output), ["return", call("put", finish)]],
         "emitModule: incorrect argument layout")
 
@@ -4959,28 +4964,39 @@ def check_argument_layout(procedures, functions):
         "uses": [], "inputs": [["left", full], ["right", full]], "output": [0, 1], "requires": None,
         "ensures": ["==", "result", ["?:", ["&&", ["==", "left", full[0]], ["==", "right", full[1]]], 0, 1]]
     }, "rangeGuard: incorrect boundary contract")
-    comma = branch("j", [put(",")])
+
+    def stream(name, *args):
+        return ["stream", call("put", call(name, DECIMAL_DIGITS, "j", *args))]
+
     view = ["var", "width", width]
+    writes = at("updateCount", "p")
+    signature = branch("raw", [
+        stream_name(select(["==", "mode", 3], "static V w_", "static V z_"), at("fnName", "f")),
+        action("put", select("args", "(", "(void")),
+        loop("j", "args", slot, view, stream("formalHead", ["?:", text_param, 3, 2], "width", writes),
+             ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]),
+        put("){\n")])
+
+    # Only command lines consume argv. Windows and ordinary argv paths
+    # must consume the same offset and compare the same value or cell.
+    text = [stream("textInput", "mode"), branch("offset", [
+        num("offset"), stream("textInput", 4), num("offset"), stream("textInput", 5)])]
+    parse = [num("offset"), branch("width", [put("+j")]), put("],&end,10);\n    if (errno || end==argv["),
+             num("offset"), action("put", select("width", "+j] || *end || v", "] || *end || v"))]
+    failure = ["?:", "raw", ["text", ') cl_stop("argument-range");\n'], ["?:", ["!", "offset"], ["text", ") return r;\n"],
+               select("width", ") return 2;\n    }\n", ") return 2;\n")]]
     element = [num("j"), branch("width", [put("[j]")])]
     left, right = at("lower", "p"), at("upper", "p")
-    bounds = [view, branch("width", [put("for(int j=0;j<"), num("width"), put(";++j) ")]),
-              put("if(v"), *element, put("<"), action("showNumber", left, 2), put("||v"), *element,
-              put(">"), action("showNumber", right, 2), put(') cl_stop("argument-range");\n')]
+    bounds = [view, stream("numberInput", "width", writes, "mode"), branch("offset", parse),
+              *element, action("put", select("mode", "<", " < ")), action("showNumber", left, 2),
+              action("put", select("raw", "||v", " || v")), *element, action("put", select("mode", ">", " > ")),
+              action("showNumber", right, 2), action("put", failure)]
     require(bodies["boundary"] == [
-        declaration, stream_name(select("direct", "static V w_", "static V z_"), at("fnName", "f")), put("("),
-        ["var", "j", 0], branch(["!", arity], [put("void")]),
-        loop("j", arity, comma, slot, view,
-             branch(["&&", "width", ["!", at("updateCount", "p")]], [put("const ")]),
-             action("put", select(text_param, "V t", "V v")), num("j"), branch("width", [put("["), num("width"), put("]")])),
-        put("){\n"), ["set", "j", 0],
-        loop("j", arity, slot, branch(text_param, [
-             put("const char *v"), num("j"), put("=cl_ptr(t"), num("j"), put(");if(strlen(v"),
-             num("j"), put(')>4096) cl_stop("string-length");\n')], [branch(call("rangeGuard", left, right), bounds)])),
-        branch(pre, [put("if(!("), action("showExpr", pre, 2), put(')) cl_stop("precondition");\n')]),
-        action("put", ["?:", "direct", ["text", "struct cl_string out=f_"], select(text_out, "return cl_s(f_", "return f_")]), action("put", at("fnName", "f")), put("("), ["set", "j", 0],
-        loop("j", arity, comma, put("v"), num("j")),
-        ["return", call("put", ["?:", "direct", ["text", ");return cl_write(out.data,strlen(out.data));}\n"],
-                         select(text_out, ").data);}\n", ");}\n")])]],
+        declaration, ["var", "raw", [">=", "mode", 2]], ["var", "args", arity], ["var", "j", 0],
+        signature, ["set", "j", 0], loop("j", "args", slot,
+            ["var", "offset", ["?:", ["==", "mode", 1], offset(1, "j"), 0]],
+            branch(text_param, text, [branch(["||", ["!", "raw"], call("rangeGuard", left, right)], bounds)])),
+        ["return", 0]],
         "boundary: incorrect argument guards")
 
 
@@ -7089,9 +7105,8 @@ def check_reachability(procedures, functions, block, record):
             ["while", ["<=", "j", "sizeOfList"], rows], advance("section")]],
         ["return", call("put", end)]], "showEffects: wrong reachable builtin or exemption list")
     check_policy(procedures, functions, block)
-    entry = block("emitModule")
-    require(entry[:2] == [["var", "cmd", ["<", "mode", 0]], ["var", "i", 1]] and
-            entry[2][:2] == ["if", "cmd"] and entry[2][3][:4] == [
+    outer = entry_preamble(block("emitModule"))
+    require(outer[0][3][:4] == [
         reject([">", "f", at("pureCount")], "f"), start,
         ["while", ["<=", "i", at("pureCount")], [reject(exempt("i", at("reached", "i")), "i"), advance("i")]],
         ["do", call("moduleHeader", "f")]], "emitModule: wrong module exemption gate")
@@ -7099,7 +7114,7 @@ def check_reachability(procedures, functions, block, record):
     # A single command owns the initially empty name set. The route check
     # requires disjoint branches with no additional traversal before commit.
     routes = {"context", "emitModule"}
-    owners = {"main": set(), **{n: {"main"} for n in routes},
+    owners = {"main": set(), "context": {"main"}, "emitModule": {"main", "emitProcs"},
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord", "main"},
               "listedMode": {"effectRecord", "showEffects", "summarize"},
               "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
@@ -7128,6 +7143,9 @@ def check_reachability(procedures, functions, block, record):
         require({p["proc"] for p in procedures if symbol in p["uses"]} == users,
                 symbol + ": incompatible graph traversal")
     main = next(p for p in procedures if p["proc"] == "main")
+    wrappers = next(p for p in procedures if p["proc"] == "emitProcs")
+    require([stmt[1:] for stmt in graph_statements(wrappers["body"]) if "emitModule" in stmt[0]] ==
+            [["do", call("emitModule", "g", mode)] for mode in (3, 4)], "emitProcs: incorrect wrapper modes")
     for stmt in graph_statements(main["body"]):
         for name in routes.intersection(stmt[0]):
             route = entry_route() if name == "emitModule" else call("context", "ownerId")
