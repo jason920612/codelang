@@ -218,9 +218,8 @@ def check_dispatch_tables(graph):
             for node in expr[1:]:
                 yield from accesses(node)
 
-    math = call("mathOp", call("len", "k"), call("byte", "k", 0), *[["text", n] for n in ARITH])
     expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
-                "procExpr": [math]}
+                "procExpr": [arithmetic_dispatch()]}
     for owner, key in BUILTIN_KEYS.items():
         expected[owner] = [call("builtin", key, call("len", key), "builtinNames"), "builtinNames"]
     for owner, key in (("checkFlowNames", at("variable", "i")), ("checkBlock", at("variable", "i")),
@@ -875,7 +874,7 @@ def check_integer_rules(functions):
 
 
 DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
-                        "advanceTemp", "tempUse")
+                        "advanceTemp", "tempUse", "saveOperands")
 
 
 def check_definition_rules(functions):
@@ -912,6 +911,10 @@ def check_definition_rules(functions):
     rule("returnExpression", [["head", statement], ["isReturn", bit], ["next", statement],
                               ["value", optional], ["nodeValue", optional], ["writes", [0, 16]]],
          optional, ["?:", ["==", "head", 0], "nodeValue", ["?:", direct, "value", 0]])
+
+    binary = both(["==", "width", 2], *[["!=", "kind", ["text", op]] for op in ("&&", "||", "slice")])
+    eager = ["||", ["==", "kind", ["text", "call"]], binary]
+    rule("saveOperands", [["kind", ["string"]], ["width", [0, 8]]], bit, ["?:", eager, 1, 0])
 
     # The target of a call is a function index. Only a whole-buffer
     # identifier can leave the temporary cursor unchanged.
@@ -3285,6 +3288,11 @@ def check_literal_layout(procedures):
     check_temp_layout(procedures, bodies, put)
 
 
+def arithmetic_dispatch():
+    from prove_runtime import ARITH
+    return call("mathOp", call("len", "k"), call("byte", "k", 0), *[["text", n] for n in ARITH])
+
+
 def check_temp_layout(procedures, bodies, put):
     """Keep the same argument, tag and binding during planning, saving and reloading."""
     from prove_runtime import require
@@ -3296,13 +3304,13 @@ def check_temp_layout(procedures, bodies, put):
         return at("child", ["+", ["*", "e", 8], index])
 
     count = at("count", "e")
-    eager = ["&&", ["&&", ["==", count, 2], ["!=", "k", ["text", "&&"]]], ["!=", "k", ["text", "||"]]]
+    eager = call("saveOperands", "k", count)
     is_call = ["==", "k", ["text", "call"]]
     more = ["<", "j", count]
     inc = ["set", "j", ["+", "j", 1]]
     arg = ["var", "argNode", child("j")]
     require(bodies["checkProcExpr"][7:] == [
-        ["var", "save", ["||", is_call, eager]], ["var", "words", 0], ["var", "held", 0], ["var", "j", 0],
+        ["var", "save", eager], ["var", "words", 0], ["var", "held", 0], ["var", "j", 0],
         ["while", more, [arg, ["var", "next", step("held", "argNode")], ["if", ["!=", "next", "held"], [
             ["var", "sub", call("checkProcExpr", "argNode", "f", "n", "d", 0)],
             ["set", "words", call("peak", "words", "held", "sub")], ["if", "save", [["set", "held", "next"]], []],
@@ -3326,22 +3334,47 @@ def check_temp_layout(procedures, bodies, put):
         return ["stream", call("put", call("emitBefore", DECIMAL_DIGITS, capacity, left, width, right))]
 
     tmp = ref("next")
-    check_sites(procedures, "tmp", {"procExpr": [tmp, tmp] + [ref("t"), ref("right")] * 3,
-                                    "emitBlock": [ref(0), ref(0)]})
+    check_sites(procedures, "tmp", {"procExpr": [tmp, tmp], "emitBlock": [ref(0), ref(0)]})
+
+    def operand(node, cursor="t"):
+        return ["do", call("procExpr", node, cursor)]
+
+    def token(op):
+        return ["==", "k", ["text", op]]
+
+    def choose(condition, yes, no, action="do"):
+        return [action, call("put", ["?:", condition, ["text", yes], no])]
+
+    # Only the eager path may enter the two loops. Check where it begins
+    # so neither short-circuiting nor the unselected arm can be evaluated.
+    unary = ["||", token("neg"), token("!")]
+    lazy = ["!", eager]
+    require(emit[8:11] == [
+        ["if", unary, [choose(token("neg"), "cl_sub(0,", ["text", "(!"]), operand("x"), put(")", "return")], []],
+        put("("),
+        ["if", lazy, [operand("x"), choose(token("?:"), "?", "k"), operand("y"),
+                      ["if", token("?:"), [put(":"), operand(child(2))], []], put(")", "return")], []]],
+        "procExpr: incorrect lazy or unary evaluation")
+
+    # Both passes must walk the same arguments in the same order. Only
+    # whole buffers skip a slot and the guards run after the last save.
     change = ["set", "next", "end"]
+    save = ["while", more, [arg, ["var", "end", step("next", "argNode")],
+            ["if", ["!=", "end", "next"], [tmp, put("="), operand("argNode", "next"), put(","), change], []], inc]]
     base = stream_name("b_", at("val", "a"))
     sliced = ["if", ["==", at("op", "a"), ["text", "slice"]], [base, put("+")], []]
-    require(emit[8] == ["if", is_call, [
-        put("("), ["var", "j", 0], ["var", "next", "t"],
-        ["while", more, [arg, ["var", "end", step("next", "argNode")],
-            ["if", ["!=", "end", "next"], [tmp, put("="), ["do", call("procExpr", "argNode", "next")],
-                                           put(","), change], []], inc]],
-        ["var", "mask", at("guardPairs", at("writeSite", "e"))],
-        ["if", "mask", [["do", call("emitGuards", "e", "t", "mask")]], []],
-        stream_name(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], at("val", "e")), put("("), ["set", "j", 0], ["set", "next", "t"],
-        ["while", more, [["if", "j", [put(",")], []], ["var", "a", child("j")],
-            ["var", "end", step("next", "a")], ["if", ["==", "end", "next"], [base], [sliced, tmp, change]], inc]],
-        put("))", "return")], []] and emit[11][3][4] == ["var", "right", call("advanceTemp", "t", 0, 0)],
+    reload = ["while", more, [["if", "j", [choose("apply", ",", "k")], []], ["var", "a", child("j")],
+              ["var", "end", step("next", "a")], ["if", ["==", "end", "next"], [base], [sliced, tmp, change]], inc]]
+    require(emit[11:] == [
+        ["var", "j", 0], ["var", "next", "t"], save,
+        ["var", "m", ["?:", is_call, 0, arithmetic_dispatch()]],
+        ["if", is_call, [
+            ["var", "mask", at("guardPairs", at("writeSite", "e"))],
+            ["if", "mask", [["do", call("emitGuards", "e", "t", "mask")]], []],
+            stream_name(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], at("val", "e"))],
+            [["if", "m", [["do", call("put", "m")]], []]]],
+        ["var", "apply", ["||", is_call, "m"]], ["if", "apply", [put("(")], []],
+        ["set", "j", 0], ["set", "next", "t"], reload, choose("apply", "))", ["text", ")"], "return")],
         "procExpr: incorrect temporary order")
     require(bodies["emitGuards"] == [
         ["var", "j", 0], ["var", "right", "t"], ["while", "mask", [

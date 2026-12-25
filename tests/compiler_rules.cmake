@@ -1292,6 +1292,14 @@ reject("${broken}" "proof-required.*TempUse")
 string(REPLACE "allocated <= position"
                "allocated < position" broken "${original}")
 reject("${broken}" "proof-required.*TempSlot")
+# Evaluating a skipped operand would change the observable effects.
+string(REPLACE "kind == \"&&\" || kind == \"||\"" "kind == \"&&\" || kind == \"&&\"" broken "${original}")
+reject("${broken}" "proof-required SaveOperands")
+string(REPLACE "if (kind == \"call\") { [] return 1;" "if (kind == \"call\") { [] return 0;" broken "${original}")
+reject("${broken}" "proof-required SaveOperands")
+# Fast paths are still proved against the decimal spelling of each slot.
+string(REPLACE "index == 0 ? \"t[0]\" : \"t[1]\"" "index == 0 ? \"t[1]\" : \"t[0]\"" broken "${original}")
+reject("${broken}" "proof-required Tmp")
 # A leading zero changes a C subscript to octal. Preserve the decimal
 # width and the inclusive comparison for adjacent half-open slices.
 string(REPLACE "index/10 == 0 ? \"\"" "index/10 == 1 ? \"\"" broken "${original}")

@@ -4345,6 +4345,19 @@ static V z_literalSlot(V v0[1]){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>65535LL) cl_stop("argument-range");
 if(!((v0[(0LL)] < (65535LL)))) cl_stop("precondition");
 return f_literalSlot(v0);}
+static long long f_saveOperands(const char *v0, long long v1) {
+if((cl_text_different(v0,"call")==0)){
+return (1LL);
+}
+if((v1 != (2LL))){
+return (0LL);
+}
+return ((((cl_text_different(v0,"&&")==0) || (cl_text_different(v0,"||")==0)) || (cl_text_different(v0,"slice")==0)) ? (0LL) : (1LL));
+}
+static V z_saveOperands(V t0,V v1){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>8LL) cl_stop("argument-range");
+return f_saveOperands(v0,v1);}
 static long long f_advanceTemp(long long v0, long long v1, long long v2) {
 if(((v1 == (1LL)) && (v2 != (0LL)))){
 return v0;
@@ -4379,6 +4392,9 @@ if(v1<0LL||v1>64LL) cl_stop("argument-range");
 return f_tempSlot(v0,v1);}
 static struct cl_string f_tmp(const char *v0, long long v1, long long v2) {
 long long v3=f_tempSlot(v1, v2);
+if((v3 < (2LL))){
+return cl_text_join(((v3 == (0LL)) ? "t[0]" : "t[1]"),"");
+}
 return cl_text_join(cl_text_join(cl_text_join("t[",(((v3 / (10LL)) == (0LL)) ? "" : cl_text_span(v0,(v3 / (10LL)),((v3 / (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v3 % (10LL)),((v3 % (10LL)) + (1LL))).data).data,"]");
 }
 static V z_tmp(V t0,V v1,V v2){
@@ -6581,7 +6597,7 @@ if(AT(b_writeCount,v_s)){
 return cl_leave((0LL));
 }
 }
-static V z_checkProcExpr(V v_e,V v_f,V v_n,V v_d,V v_writing){V t[6];static V l[24];cl_enter();
+static V z_checkProcExpr(V v_e,V v_f,V v_n,V v_d,V v_writing){V t[6];static V l[21];cl_enter();
 {
 V v_k=AT(b_op,v_e);
 V v_name=AT(b_val,v_e);
@@ -6642,13 +6658,13 @@ if(((v_g&&(t[0]=v_g,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1]))&&AT(b_viewCells,AT(b
 }
 }
 }
-V v_save=((t[0]=v_k,t[1]=cl_literal(&l[18],"call"),t[0]==t[1])||(((t[0]=AT(b_count,v_e),t[1]=(2LL),t[0]==t[1])&&(t[0]=v_k,t[1]=cl_literal(&l[19],"&&"),t[0]!=t[1]))&&(t[0]=v_k,t[1]=cl_literal(&l[20],"||"),t[0]!=t[1])));
+V v_save=(t[0]=v_k,t[1]=AT(b_count,v_e),z_saveOperands(t[0],t[1]));
 V v_words=(0LL);
 V v_held=(0LL);
 V v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_count,v_e),t[0]<t[1])){
 V v_argNode=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-V v_next=(t[0]=v_held,t[1]=(t[1]=AT(b_op,v_argNode),t[2]=cl_literal(&l[21],"id"),t[1]==t[2]),t[2]=AT(b_target,v_argNode),z_advanceTemp(t[0],t[1],t[2]));
+V v_next=(t[0]=v_held,t[1]=(t[1]=AT(b_op,v_argNode),t[2]=cl_literal(&l[18],"id"),t[1]==t[2]),t[2]=AT(b_target,v_argNode),z_advanceTemp(t[0],t[1],t[2]));
 if((t[0]=v_next,t[1]=v_held,t[0]!=t[1])){
 V v_sub=(t[0]=v_argNode,t[1]=v_f,t[2]=v_n,t[3]=v_d,t[4]=(0LL),z_checkProcExpr(t[0],t[1],t[2],t[3],t[4]));
 v_words=(t[0]=v_words,t[1]=v_held,t[2]=v_sub,z_peak(t[0],t[1],t[2]));
@@ -6657,7 +6673,7 @@ v_held=v_next;
 }
 v_words=(t[0]=v_words,t[1]=v_held,z_tempUse(t[0],t[1]));
 if((t[0]=v_words,t[1]=(0LL),t[0]<t[1])){
-(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[22],"limit"),t[2]=cl_literal(&l[23],"temporary slots"),z_issue(t[0],t[1],t[2]));
+(t[0]=AT(b_loc,v_e),t[1]=cl_literal(&l[19],"limit"),t[2]=cl_literal(&l[20],"temporary slots"),z_issue(t[0],t[1],t[2]));
 }
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
@@ -6848,7 +6864,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_procExpr(V v_e,V v_t){V t[7];static V l[70];cl_enter();
+static V z_procExpr(V v_e,V v_t){V t[7];static V l[56];cl_enter();
 {
 V v_k=AT(b_op,v_e);
 V v_x=AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])));
@@ -6887,102 +6903,75 @@ if((t[0]=v_k,t[1]=cl_literal(&l[14],"slice"),t[0]==t[1])){
 (t[0]=AT(b_val,v_y),z_num(t[0]));
 return cl_leave((t[0]=cl_literal(&l[19],"+1)"),z_put(t[0])));
 }
-if((t[0]=v_k,t[1]=cl_literal(&l[20],"call"),t[0]==t[1])){
-(t[0]=cl_literal(&l[21],"("),z_put(t[0]));
+if(((t[0]=v_k,t[1]=cl_literal(&l[20],"neg"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[21],"!"),t[0]==t[1]))){
+(t[0]=((t[0]=v_k,t[1]=cl_literal(&l[22],"neg"),t[0]==t[1])?cl_literal(&l[23],"cl_sub(0,"):cl_literal(&l[24],"(!")),z_put(t[0]));
+(t[0]=v_x,t[1]=v_t,z_procExpr(t[0],t[1]));
+return cl_leave((t[0]=cl_literal(&l[25],")"),z_put(t[0])));
+}
+(t[0]=cl_literal(&l[26],"("),z_put(t[0]));
+if((!(t[0]=v_k,t[1]=AT(b_count,v_e),z_saveOperands(t[0],t[1])))){
+(t[0]=v_x,t[1]=v_t,z_procExpr(t[0],t[1]));
+(t[0]=((t[0]=v_k,t[1]=cl_literal(&l[27],"\077:"),t[0]==t[1])?cl_literal(&l[28],"\077"):v_k),z_put(t[0]));
+(t[0]=v_y,t[1]=v_t,z_procExpr(t[0],t[1]));
+if((t[0]=v_k,t[1]=cl_literal(&l[29],"\077:"),t[0]==t[1])){
+(t[0]=cl_literal(&l[30],":"),z_put(t[0]));
+(t[0]=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(2LL),cl_add(t[0],t[1]))),t[1]=v_t,z_procExpr(t[0],t[1]));
+}
+return cl_leave((t[0]=cl_literal(&l[31],")"),z_put(t[0])));
+}
 V v_j=(0LL);
 V v_next=v_t;
 while((t[0]=v_j,t[1]=AT(b_count,v_e),t[0]<t[1])){
 V v_argNode=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-V v_end=(t[0]=v_next,t[1]=(t[1]=AT(b_op,v_argNode),t[2]=cl_literal(&l[22],"id"),t[1]==t[2]),t[2]=AT(b_target,v_argNode),z_advanceTemp(t[0],t[1],t[2]));
+V v_end=(t[0]=v_next,t[1]=(t[1]=AT(b_op,v_argNode),t[2]=cl_literal(&l[32],"id"),t[1]==t[2]),t[2]=AT(b_target,v_argNode),z_advanceTemp(t[0],t[1],t[2]));
 if((t[0]=v_end,t[1]=v_next,t[0]!=t[1])){
-(t[0]=cl_literal(&l[23],"0123456789"),t[1]=v_next,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[24],"="),z_put(t[0]));
+(t[0]=cl_literal(&l[33],"0123456789"),t[1]=v_next,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
+(t[0]=cl_literal(&l[34],"="),z_put(t[0]));
 (t[0]=v_argNode,t[1]=v_next,z_procExpr(t[0],t[1]));
-(t[0]=cl_literal(&l[25],","),z_put(t[0]));
+(t[0]=cl_literal(&l[35],","),z_put(t[0]));
 v_next=v_end;
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
+V v_m=((t[0]=v_k,t[1]=cl_literal(&l[36],"call"),t[0]==t[1])?(0LL):(t[0]=(t[0]=v_k,z_len(t[0])),t[1]=(t[1]=v_k,t[2]=(0LL),z_byte(t[1],t[2])),t[2]=cl_literal(&l[37],"cl_add"),t[3]=cl_literal(&l[38],"cl_sub"),t[4]=cl_literal(&l[39],"cl_mul"),t[5]=cl_literal(&l[40],"cl_div"),t[6]=cl_literal(&l[41],"cl_mod"),z_mathOp(t[0],t[1],t[2],t[3],t[4],t[5],t[6])));
+if((t[0]=v_k,t[1]=cl_literal(&l[42],"call"),t[0]==t[1])){
 V v_mask=AT(b_guardPairs,AT(b_writeSite,v_e));
 if(v_mask){
 (t[0]=v_e,t[1]=v_t,t[2]=v_mask,z_emitGuards(t[0],t[1],t[2]));
 }
-(t[0]=(AT(b_slot,v_e)?cl_literal(&l[26],"w_"):cl_literal(&l[27],"z_")),t[1]=AT(b_val,v_e),w_cname(t[0],t[1]));
-(t[0]=cl_literal(&l[28],"("),z_put(t[0]));
+(t[0]=(AT(b_slot,v_e)?cl_literal(&l[43],"w_"):cl_literal(&l[44],"z_")),t[1]=AT(b_val,v_e),w_cname(t[0],t[1]));
+}
+else {
+if(v_m){
+(t[0]=v_m,z_put(t[0]));
+}
+}
+V v_apply=((t[0]=v_k,t[1]=cl_literal(&l[45],"call"),t[0]==t[1])||v_m);
+if(v_apply){
+(t[0]=cl_literal(&l[46],"("),z_put(t[0]));
+}
 v_j=(0LL);
 v_next=v_t;
 while((t[0]=v_j,t[1]=AT(b_count,v_e),t[0]<t[1])){
 if(v_j){
-(t[0]=cl_literal(&l[29],","),z_put(t[0]));
+(t[0]=(v_apply?cl_literal(&l[47],","):v_k),z_put(t[0]));
 }
 V v_a=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-V v_end=(t[0]=v_next,t[1]=(t[1]=AT(b_op,v_a),t[2]=cl_literal(&l[30],"id"),t[1]==t[2]),t[2]=AT(b_target,v_a),z_advanceTemp(t[0],t[1],t[2]));
+V v_end=(t[0]=v_next,t[1]=(t[1]=AT(b_op,v_a),t[2]=cl_literal(&l[48],"id"),t[1]==t[2]),t[2]=AT(b_target,v_a),z_advanceTemp(t[0],t[1],t[2]));
 if((t[0]=v_end,t[1]=v_next,t[0]==t[1])){
-(t[0]=cl_literal(&l[31],"b_"),t[1]=AT(b_val,v_a),w_cname(t[0],t[1]));
+(t[0]=cl_literal(&l[49],"b_"),t[1]=AT(b_val,v_a),w_cname(t[0],t[1]));
 }
 else {
-if((t[0]=AT(b_op,v_a),t[1]=cl_literal(&l[32],"slice"),t[0]==t[1])){
-(t[0]=cl_literal(&l[33],"b_"),t[1]=AT(b_val,v_a),w_cname(t[0],t[1]));
-(t[0]=cl_literal(&l[34],"+"),z_put(t[0]));
+if((t[0]=AT(b_op,v_a),t[1]=cl_literal(&l[50],"slice"),t[0]==t[1])){
+(t[0]=cl_literal(&l[51],"b_"),t[1]=AT(b_val,v_a),w_cname(t[0],t[1]));
+(t[0]=cl_literal(&l[52],"+"),z_put(t[0]));
 }
-(t[0]=cl_literal(&l[35],"0123456789"),t[1]=v_next,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
+(t[0]=cl_literal(&l[53],"0123456789"),t[1]=v_next,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
 v_next=v_end;
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-return cl_leave((t[0]=cl_literal(&l[36],"))"),z_put(t[0])));
-}
-if(((t[0]=v_k,t[1]=cl_literal(&l[37],"neg"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[38],"!"),t[0]==t[1]))){
-if((t[0]=v_k,t[1]=cl_literal(&l[39],"neg"),t[0]==t[1])){
-(t[0]=cl_literal(&l[40],"cl_sub(0,"),z_put(t[0]));
-}
-else {
-(t[0]=cl_literal(&l[41],"(!"),z_put(t[0]));
-}
-(t[0]=v_x,t[1]=v_t,z_procExpr(t[0],t[1]));
-return cl_leave((t[0]=cl_literal(&l[42],")"),z_put(t[0])));
-}
-(t[0]=cl_literal(&l[43],"("),z_put(t[0]));
-if((((t[0]=v_k,t[1]=cl_literal(&l[44],"&&"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[45],"||"),t[0]==t[1]))||(t[0]=v_k,t[1]=cl_literal(&l[46],"\077:"),t[0]==t[1]))){
-(t[0]=v_x,t[1]=v_t,z_procExpr(t[0],t[1]));
-if((t[0]=v_k,t[1]=cl_literal(&l[47],"\077:"),t[0]==t[1])){
-(t[0]=cl_literal(&l[48],"\077"),z_put(t[0]));
-}
-else {
-(t[0]=v_k,z_put(t[0]));
-}
-(t[0]=v_y,t[1]=v_t,z_procExpr(t[0],t[1]));
-if((t[0]=v_k,t[1]=cl_literal(&l[49],"\077:"),t[0]==t[1])){
-(t[0]=cl_literal(&l[50],":"),z_put(t[0]));
-(t[0]=AT(b_child,(t[0]=(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=(2LL),cl_add(t[0],t[1]))),t[1]=v_t,z_procExpr(t[0],t[1]));
-}
-}
-else {
-(t[0]=cl_literal(&l[51],"0123456789"),t[1]=v_t,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[52],"="),z_put(t[0]));
-(t[0]=v_x,t[1]=v_t,z_procExpr(t[0],t[1]));
-(t[0]=cl_literal(&l[53],","),z_put(t[0]));
-V v_right=(t[0]=v_t,t[1]=(0LL),t[2]=(0LL),z_advanceTemp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[54],"0123456789"),t[1]=v_right,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[55],"="),z_put(t[0]));
-(t[0]=v_y,t[1]=v_right,z_procExpr(t[0],t[1]));
-(t[0]=cl_literal(&l[56],","),z_put(t[0]));
-V v_m=(t[0]=(t[0]=v_k,z_len(t[0])),t[1]=(t[1]=v_k,t[2]=(0LL),z_byte(t[1],t[2])),t[2]=cl_literal(&l[57],"cl_add"),t[3]=cl_literal(&l[58],"cl_sub"),t[4]=cl_literal(&l[59],"cl_mul"),t[5]=cl_literal(&l[60],"cl_div"),t[6]=cl_literal(&l[61],"cl_mod"),z_mathOp(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
-if(v_m){
-(t[0]=v_m,z_put(t[0]));
-(t[0]=cl_literal(&l[62],"("),z_put(t[0]));
-(t[0]=cl_literal(&l[63],"0123456789"),t[1]=v_t,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[64],","),z_put(t[0]));
-(t[0]=cl_literal(&l[65],"0123456789"),t[1]=v_right,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=cl_literal(&l[66],")"),z_put(t[0]));
-}
-else {
-(t[0]=cl_literal(&l[67],"0123456789"),t[1]=v_t,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-(t[0]=v_k,z_put(t[0]));
-(t[0]=cl_literal(&l[68],"0123456789"),t[1]=v_right,t[2]=AT(b_capacity,(0LL)),w_tmp(t[0],t[1],t[2]));
-}
-}
-return cl_leave((t[0]=cl_literal(&l[69],")"),z_put(t[0])));
+return cl_leave((t[0]=(v_apply?cl_literal(&l[54],"))"):cl_literal(&l[55],")")),z_put(t[0])));
 }
 }
 static V z_emitBlock(V v_i){V t[3];static V l[29];cl_enter();

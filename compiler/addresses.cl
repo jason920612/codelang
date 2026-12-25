@@ -12,6 +12,18 @@ proc literalSlot implements LiteralSlot {
     [position] return position;
 }
 
+// The slice case is bound separately. Calls and eager binary operators
+// retain their operands until all siblings have been evaluated.
+intent SaveOperands(kind: string, width: 0..8) -> 0..1 {
+    uses [];
+    ensures result == (kind == "call" || width == 2 && kind != "&&" && kind != "||" && kind != "slice" ? 1 : 0);
+}
+proc saveOperands implements SaveOperands {
+    [kind] if (kind == "call") { [] return 1; }
+    [width] if (width != 2) { [] return 0; }
+    [kind] return kind == "&&" || kind == "||" || kind == "slice" ? 0 : 1;
+}
+
 // Raw target rows hold function IDs up to 1024 for nested calls and
 // buffer IDs up to 512 for whole buffers. Only the latter omit a save.
 // One past the final slot is legal only when no new slot is needed.
@@ -59,6 +71,9 @@ intent Tmp<i64>(digits: string, position: 0..63, allocated: 1..64) -> string {
 }
 proc tmp implements Tmp {
     [tempSlot,position,allocated] var index: 0..63 = tempSlot(position,allocated);
+    // A scalar binary operation at the root always uses slots 0 and 1.
+    // Avoid constructing those two references from substrings.
+    [index] if (index < 2) { [index] return index == 0 ? "t[0]" : "t[1]"; }
     [digits,index] return "t[" + (index/10 == 0 ? "" : digits[index/10:index/10+1]) +
         digits[index%10:index%10+1] + "]";
 }

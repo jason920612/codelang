@@ -1479,7 +1479,11 @@ def check_dispatch_mutations(graph):
     def change_call(name, callee, index, value):
         def replace(p):
             stmt = next(s for s in graph_statements(p["body"]) if callee in s[0])
-            stmt[3][index] = value
+            # The arithmetic helper is selected only for non-call nodes.
+            expr = stmt[3]
+            target = expr[3] if expr[0] == "?:" else expr
+            require(target[:2] == ["call", callee] and target[index] != value, "stale dispatch mutation")
+            target[index] = value
         reject_change("procedures", name, replace)
 
     change_call("checkProcExpr", "builtin", 3, ["call", "len", "k"])
@@ -2303,6 +2307,7 @@ def check(source, graph, effects):
             rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
         for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),
                             ("returnExpression", "ensures"), ("directPost", "ensures"),
+                            ("saveOperands", "ensures"), ("saveOperands", "inputs"),
                             ("advanceTemp", "inputs"), ("advanceTemp", "requires"), ("tempUse", "requires")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_definition_rules(changed), name + ": altered definition rule")
@@ -2518,6 +2523,13 @@ def check(source, graph, effects):
             ("procExpr", ["?:", ["at", "slot", "e"], ["text", "w_"], ["text", "z_"]],
                          ["?:", ["at", "slot", "e"], ["text", "z_"], ["text", "w_"]]),
             ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
+            ("checkProcExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 1),
+            ("procExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 0),
+            ("procExpr", ["||", ["==", "k", ["text", "call"]], "m"], "m"),
+            ("procExpr", ["?:", "apply", ["text", ","], "k"], ["text", ","]),
+            ("procExpr", ["call", "procExpr", "argNode", "next"], ["call", "procExpr", "argNode", "t"]),
+            ("procExpr", ["call", "procExpr", "y", "t"], ["call", "procExpr", "x", "t"]),
+            ("procExpr", [["t"], "set", "next", "t"], [[], "set", "next", 0]),
             ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
             ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("emitGuards", ["at", "target", "b"], ["at", "target", "a"]),
