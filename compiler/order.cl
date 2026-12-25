@@ -236,17 +236,18 @@ proc composeOrder implements ComposeOrder {
 // shorter inclusive path consumed its neighbors first. A direct hit
 // on the goal is oriented back toward the original query. Two opposing
 // non-strict paths force equality. The prior answer is never decisive.
+// On -2..3 a square of at least four selects exactly -2, 2 and 3.
+// A product of -1 requires opposite strict edges, both of magnitude one.
 intent MergeOrder(prior: -2..3, stamp: -1..2, side: -2..2,
                   joined: -2..2, reverse: 0..1, atGoal: 0..1) -> -2..3 {
     uses [];
-    requires (prior == 3 || prior == -2 || prior == 2) && (reverse == 1 || stamp == 0);
-    ensures result == (stamp == -1 && side == 1 ? -1 :
-        stamp == 1 && side == -1 ? 1 : atGoal == 0 ? prior :
+    requires prior * prior >= 4 && (reverse == 1 || stamp == 0);
+    ensures result == (stamp * side == -1 ? stamp : atGoal == 0 ? prior :
         reverse == 0 ? (prior == -joined ? 0 : joined) :
         prior == joined ? 0 : -joined);
 }
 proc mergeOrder implements MergeOrder {
-    [stamp,side] if (stamp == 1 && side == -1 || stamp == -1 && side == 1) {
+    [stamp,side] if (side * stamp == -1) {
         [stamp] return stamp;
     }
     [atGoal] if (atGoal == 0) { [prior] return prior; }
@@ -666,24 +667,30 @@ proc subtractShift implements SubtractShift {
 // opposite signs and a strictly smaller pair. Requests 0 and 1 ask
 // for zero and negative shifts. Request 2 preserves the sign as
 // 1/2/3 for negative/zero/positive. Zero always means no evidence.
+// Squaring preserves the order of magnitudes. Only bounded row numbers
+// enter products (at most 32767 squared), never the signed displacement.
 intent ShiftPair<i64>(leftRow: 33..32767, rightRow: 33..32767,
     first: -32767..32767, second: -32767..32767,
     request: 0..2, total: -9223372036854775808..9223372036854775807) -> 0..3 {
     uses [];
     ensures result == ((request == 2 || request == 1 && total < 0 || request == 0 && total == 0) &&
         total != -9223372036854775808 &&
-        (first < 0 && second > 0 || first > 0 && second < 0) &&
-        -leftRow <= first && first <= leftRow && -rightRow <= second && second <= rightRow &&
-        (-leftRow < first && first < leftRow || -rightRow < second && second < rightRow) ?
+        first * second < 0 &&
+        first*first <= leftRow*leftRow && second*second <= rightRow*rightRow &&
+        (first*first < leftRow*leftRow || second*second < rightRow*rightRow) ?
         (request != 2 || total < 0 ? 1 : total == 0 ? 2 : 3) : 0);
 }
 proc shiftPair implements ShiftPair {
-    [total] if (total == -9223372036854775808) { [] return 0; }
     [total,request] if (request == 0 && total != 0 || request == 1 && total >= 0) { [] return 0; }
-    [first,second] if (first <= 0 && second <= 0 || first >= 0 && second >= 0) { [] return 0; }
-    [first] var x = first < 0 ? -first : first;
-    [second] var y = second < 0 ? -second : second;
-    [x,leftRow,y,rightRow] if (x > leftRow || y > rightRow || x == leftRow && y == rightRow) { [] return 0; }
+    [total] if (total == -9223372036854775808) { [] return 0; }
+    [first,second] if (second * first >= 0) { [] return 0; }
+    [first] var x = first * first;
+    [second] var y = second * second;
+    [leftRow] var leftLimit = leftRow * leftRow;
+    [rightRow] var rightLimit = rightRow * rightRow;
+    [x,leftLimit,y,rightLimit] if (x > leftLimit || y > rightLimit || x == leftLimit && y == rightLimit) {
+        [] return 0;
+    }
     [request,total] return request < 2 ? 1 : total > 0 ? 3 : total < 0 ? 1 : 2;
 }
 

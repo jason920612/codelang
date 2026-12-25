@@ -339,6 +339,10 @@ string(REPLACE "return parent < 0 ? 1-negative : negative;" "return parent < 0 ?
 reject("${broken}" "(proof-required|postcondition) SubtractShift")
 string(REPLACE "prior-amount : -9223372036854775808;" "prior-amount : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ShiftTotal")
+string(REPLACE "if (second * first >= 0)" "if (second * first > 0)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftPair")
+string(REPLACE "x == leftLimit && y == rightLimit" "x == leftLimit || y == rightLimit" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftPair")
 string(REPLACE "request == 1 && total >= 0" "request == 1 && total > 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ShiftPair")
 string(REPLACE "total > 0 ? 3 : total < 0 ? 1 : 2" "total > 0 ? 1 : total < 0 ? 3 : 2" broken "${original}")
@@ -1364,8 +1368,8 @@ reject("${broken}" "proof-required.*ContractOrder")
 string(REPLACE "relation(predicate,known < 0 ? -1 : 1) != equal"
                "relation(predicate,known < 0 ? -1 : 1) == equal" broken "${original}")
 reject("${broken}" "postcondition.*OrderAnswer")
-string(REPLACE "stamp == 1 && side == -1 || stamp == -1 && side == 1"
-               "stamp == 1 && side == -2 || stamp == -1 && side == 1" broken "${original}")
+string(REPLACE "if (side * stamp == -1)"
+               "if (side * stamp < 0)" broken "${original}")
 reject("${broken}" "postcondition.*MergeOrder|proof-required.*MergeOrder")
 string(REPLACE "[prior,answer] if (prior == -answer)"
                "[prior,answer] if (prior == answer)" broken "${original}")

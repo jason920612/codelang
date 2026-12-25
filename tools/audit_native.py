@@ -1343,6 +1343,7 @@ LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "step
 
 def check_lookup_rules(functions):
     """Both shortcuts require positive evidence from the current path."""
+    from prove_runtime import require
     rule = contract_rule(functions, LOOKUP_FUNCTIONS, "lookup")
 
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
@@ -1458,10 +1459,13 @@ def check_lookup_rules(functions):
         return ["?:", ["==", "reverse", 0], ["?:", ["==", "prior", ["-", link]], 0, link],
                 ["?:", ["==", "prior", link], 0, ["-", link]]]
 
-    weak_prior = ["||", ["||", ["==", "prior", 3], ["==", "prior", -2]], ["==", "prior", 2]]
-    meet = ["?:", ["==", "atGoal", 0], "prior", oriented("joined")]
-    for direction in (1, -1):
-        meet = ["?:", ["&&", ["==", "stamp", direction], ["==", "side", -direction]], direction, meet]
+    # These sets cover the entire declared integer domains of the two tests.
+    require({p for p in range(-2, 4) if p*p >= 4} == {-2, 2, 3} and
+            {(s, t) for s in range(-1, 3) for t in range(-2, 3) if s*t == -1} == {(-1, 1), (1, -1)},
+            "mergeOrder: weak prior or opposed strict edges")
+    weak_prior = [">=", ["*", "prior", "prior"], 4]
+    meet = ["?:", ["==", ["*", "stamp", "side"], -1], "stamp",
+            ["?:", ["==", "atGoal", 0], "prior", oriented("joined")]]
     rule("mergeOrder", [["prior", evidence], ["stamp", [-1, 2]], ["side", sign], ["joined", sign],
                         ["reverse", bit], ["atGoal", bit]], evidence, meet,
          pre=["&&", weak_prior, ["||", ["==", "reverse", 1], ["==", "stamp", 0]]])
@@ -8161,7 +8165,8 @@ SHIFT_FUNCTIONS = ("shiftPair", "shiftBase", "differentShifts", "shiftRow", "sub
 
 def check_shift_contract(functions):
     """Modes 0/1 are boolean. Mode 2 encodes the sign plus two after peeling."""
-    from prove_runtime import require
+    from prove_products import _mul
+    from prove_runtime import ID, LAST, ONE, entails, require
     rules = [f for f in functions if f["fn"] == "shiftPair"]
     require(len(rules) == 1, "missing shift pair")
     spec = rules[0]
@@ -8173,13 +8178,19 @@ def check_shift_contract(functions):
     zero = ["==", "total", 0]
     valid = ["||", ["||", ["==", "request", 2], ["&&", ["==", "request", 1], negative]],
              ["&&", ["==", "request", 0], zero]]
-    opposite = ["||", ["&&", ["<", "first", 0], [">", "second", 0]],
-                ["&&", [">", "first", 0], ["<", "second", 0]]]
+    # For a positive row r and child magnitude u, r+u is positive. Thus
+    # r^2-u^2 has the sign of r-u, including equality at the parent row.
+    r, u = ID, LAST
+    entails((ONE.times(33)-r, u.times(-1)), (ONE-r-u,), "positive row plus magnitude")
+    require(_mul(r-u, r+u) == _mul(r, r)-_mul(u, u) and 32767**2 < 1 << 63,
+            "shiftPair: bounded square difference")
+    opposite = ["<", ["*", "first", "second"], 0]
     valid = ["&&", ["&&", valid, ["!=", "total", minimum]], opposite]
     decreases = []
     for row, child in (("leftRow", "first"), ("rightRow", "second")):
-        valid = ["&&", ["&&", valid, ["<=", ["-", row], child]], ["<=", child, row]]
-        decreases.append(["&&", ["<", ["-", row], child], ["<", child, row]])
+        x, limit = ["*", child, child], ["*", row, row]
+        valid = ["&&", valid, ["<=", x, limit]]
+        decreases.append(["<", x, limit])
     valid = ["&&", valid, ["||", *decreases]]
     code = ["?:", ["||", ["!=", "request", 2], negative], 1, ["?:", zero, 2, 3]]
     require(spec.get("unverified") is False and spec.get("arithmetic") == "i64" and spec["uses"] == []

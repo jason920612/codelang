@@ -1412,7 +1412,7 @@ if(v0<-2LL||v0>2LL) cl_stop("argument-range");
 if(v1<-2LL||v1>2LL) cl_stop("argument-range");
 return f_composeOrder(v0,v1);}
 static long long f_mergeOrder(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if((((v1 == (1LL)) && (v2 == (-1LL))) || ((v1 == (-1LL)) && (v2 == (1LL))))){
+if(((v2 * v1) == (-1LL))){
 return v1;
 }
 if((v5 == (0LL))){
@@ -1431,7 +1431,7 @@ if(v2<-2LL||v2>2LL) cl_stop("argument-range");
 if(v3<-2LL||v3>2LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
-if(!(((((v0 == (3LL)) || (v0 == (-2LL))) || (v0 == (2LL))) && ((v4 == (1LL)) || (v1 == (0LL)))))) cl_stop("precondition");
+if(!((((v0 * v0) >= (4LL)) && ((v4 == (1LL)) || (v1 == (0LL)))))) cl_stop("precondition");
 return f_mergeOrder(v0,v1,v2,v3,v4,v5);}
 static long long f_orderAnswer(long long v0, long long v1) {
 if((v1 == (3LL))){
@@ -1778,18 +1778,20 @@ if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_subtractShift(v0,v1,v2);}
 static long long f_shiftPair(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
-if((v5 == ((-9223372036854775807LL - 1LL)))){
-return (0LL);
-}
 if((((v4 == (0LL)) && (v5 != (0LL))) || ((v4 == (1LL)) && (v5 >= (0LL))))){
 return (0LL);
 }
-if((((v2 <= (0LL)) && (v3 <= (0LL))) || ((v2 >= (0LL)) && (v3 >= (0LL))))){
+if((v5 == ((-9223372036854775807LL - 1LL)))){
 return (0LL);
 }
-long long v6=((v2 < (0LL)) ? -(v2) : v2);
-long long v7=((v3 < (0LL)) ? -(v3) : v3);
-if((((v6 > v0) || (v7 > v1)) || ((v6 == v0) && (v7 == v1)))){
+if(((v3 * v2) >= (0LL))){
+return (0LL);
+}
+long long v6=(v2 * v2);
+long long v7=(v3 * v3);
+long long v8=(v0 * v0);
+long long v9=(v1 * v1);
+if((((v6 > v8) || (v7 > v9)) || ((v6 == v8) && (v7 == v9)))){
 return (0LL);
 }
 return ((v4 < (2LL)) ? (1LL) : ((v5 > (0LL)) ? (3LL) : ((v5 < (0LL)) ? (1LL) : (2LL))));
