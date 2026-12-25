@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
-                          check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, check_expression_storage, check_literal_layout,
+                          check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, compare_exemptions,
+                          check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
                           check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
@@ -609,6 +610,19 @@ def rejects(test, label):
     except ValueError:
         return
     raise ValueError(f"translation validator accepted {label}")
+
+
+def check_exemption_changes():
+    # Both the graph and its limits could be edited together. Compare each
+    # name with its previous limit, including the file for C declarations.
+    previous = {"first": 3, "second": 2}
+    old_c = {("one.c", "read")}
+    compare_exemptions(previous, previous, old_c, old_c)
+    compare_exemptions(previous, {"first": 2}, old_c, set())
+    for current in ({"first": 4, "second": 1}, {"first": 2, "third": 1}):
+        rejects(lambda: compare_exemptions(previous, current, old_c, old_c), "relaxed compiler limits")
+    for current in ({("one.c", "write")}, {("two.c", "read")}):
+        rejects(lambda: compare_exemptions(previous, {}, old_c, current), "transferred C exemption")
 
 
 def check_storage():
@@ -2133,6 +2147,7 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph)
+        check_exemption_changes()
         # Keep the same aggregate count while moving a waiver or a statement.
         first, second, *others = graph["procedures"]
         for procs in ([dict(first, proc="anotherWaiver"), second, *others],

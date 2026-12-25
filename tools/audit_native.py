@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 sys.dont_write_bytecode = True
@@ -7912,12 +7913,66 @@ def check_join_preamble(source, spec, span):
     require(source.startswith(expected), "compiler C preamble differs from verified string helper")
 
 
+def read_limits(data):
+    limits = json.loads(data)
+    if not isinstance(limits, dict) or any(type(n) is not int or n <= 0 for n in limits.values()):
+        raise ValueError("invalid compiler exemption limits")
+    return limits
+
+
+def native_exemptions(data):
+    try:
+        return {(path, name) for path, file in json.loads(data).items()
+                for name, decl in file["declarations"].items() if decl.get("unverified") is True}
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid native declaration graph") from exc
+
+
+def compare_exemptions(before, after, old_c, new_c):
+    # A deletion cannot pay for a different waiver, even in the same file.
+    for name, count in after.items():
+        if name not in before:
+            raise ValueError(f"{name}: new compiler exemption")
+        if count > before[name]:
+            raise ValueError(f"{name}: exemption limit grew from {before[name]} to {count}")
+    for path, name in sorted(new_c - old_c):
+        raise ValueError(f"{path}: {name}: new C exemption")
+
+
+def check_exemption_history(base=None):
+    """Compare both ledgers to the same local commit, without checking out a tree."""
+    automatic = base is None
+    if automatic:
+        if not (ROOT / ".git").exists() or not shutil.which("git"):
+            return
+        base = "HEAD"
+
+    def git(*args, allow_missing=False):
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True)
+        if allow_missing and result.returncode == 1:
+            return b""  # Fresh repository with no first commit.
+        if result.returncode:
+            reason = result.stderr.decode(errors="replace").strip() or "unknown revision"
+            raise ValueError(f"cannot read exemption baseline {base}: {reason}")
+        return result.stdout.strip()
+
+    commit = git("rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}",
+                 allow_missing=automatic).decode("ascii")
+    if not commit:
+        return
+    old = read_limits(git("cat-file", "blob", commit + ":bootstrap/exemptions.json"))
+    old_c = native_exemptions(git("cat-file", "blob", commit + ":bootstrap/native.json"))
+    limits = read_limits(EXEMPTIONS.read_bytes())
+    native = native_exemptions(RECORD.read_bytes())
+    compare_exemptions(old, limits, old_c, native)
+    print(f"Exemptions vs {commit[:12]}: {len(old)} -> {len(limits)} procedures, "
+          f"{sum(old.values())} -> {sum(limits.values())} statements, {len(old_c)} -> {len(native)} C declarations.")
+
+
 def check_exemptions(graph):
     """Pin each bootstrap waiver independently of regenerable contract and effect locks."""
     from prove_runtime import require
-    limits = json.loads(EXEMPTIONS.read_bytes())
-    require(isinstance(limits, dict) and all(type(n) is int and n > 0 for n in limits.values()),
-            "invalid compiler exemption limits")
+    limits = read_limits(EXEMPTIONS.read_bytes())
     for f in graph["functions"]:
         require(f["unverified"] is False and "allows" not in f, f["fn"] + ": new compiler exemption")
     actual = {}
@@ -7936,6 +7991,7 @@ def check_exemptions(graph):
 
 
 def audit_compiler(clc, source=None):
+    check_exemption_history()
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
                                      "--require-contracts", project / "contracts.json",
@@ -8252,11 +8308,15 @@ def audit(cc, preview):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc")
-    parser.add_argument("--compiler", help="validate the compiler project's builtin and operator tables")
-    parser.add_argument("--preview", action="store_true", help="print a candidate graph for review")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compiler", help="validate the compiler project's builtin and operator tables")
+    mode.add_argument("--preview", action="store_true", help="print a candidate graph for review")
+    mode.add_argument("--exemptions-since", metavar="REV", help="compare compiler and C exemptions with a Git revision")
     args = parser.parse_args()
     try:
-        if args.compiler:
+        if args.exemptions_since is not None:
+            check_exemption_history(args.exemptions_since)
+        elif args.compiler:
             audit_compiler(args.compiler)
         else:
             audit(args.cc, args.preview)

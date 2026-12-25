@@ -292,6 +292,7 @@ def run(args):
             dispatch["effects"] = digest(effects.read_bytes())
             dispatch["contracts"] = digest(contract.read_bytes())
             dispatch["exemptions"] = digest(audit_native.EXEMPTIONS.read_bytes())
+            dispatch["native"] = digest(audit_native.RECORD.read_bytes())
             dispatch["products"] = digest((TOOLS / "prove_products.py").read_bytes())
             dispatch["checker"] = digest((TOOLS / "audit_native.py").read_bytes())
             dispatch["rules"] = digest((TOOLS / "prove_runtime.py").read_bytes())
