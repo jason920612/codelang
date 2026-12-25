@@ -39,37 +39,38 @@ proc productPeak implements ProductPeak {
 
 // 0 keeps just the interval, 1 also tries the affine coefficients,
 // 2 reuses the left row and 3 the right. Mode 0 records an offset.
-// A missing offset (row 0) is the identity only for that mode.
+// first and mode squared are nonnegative. Their sum vanishes exactly
+// for a missing offset. The right row can replace 0 + b, never 0 - b.
 intent SumShape<i64>(mode: -1..1, first: 0..32767, leftOpaque: 0..1, rightOpaque: 0..1,
     al: -9223372036854775808..9223372036854775807, ah: -9223372036854775808..9223372036854775807,
     bl: -9223372036854775808..9223372036854775807, bh: -9223372036854775808..9223372036854775807) -> 0..3 {
     uses [];
-    ensures result == (mode == 0 && first == 0 ? 3 :
+    ensures result == (first + mode*mode == 0 ? 3 :
         leftOpaque == 1 && bl == 0 && bh == 0 ? 2 :
-        mode >= 0 && rightOpaque == 1 && al == 0 && ah == 0 ? 3 :
-        leftOpaque == 0 && rightOpaque == 0 ? 1 : 0);
+        (mode+1)*rightOpaque > 0 && al == 0 && ah == 0 ? 3 :
+        (1-leftOpaque)*(1-rightOpaque));
 }
 fn sumShape implements SumShape {
     return [mode,first,leftOpaque,bl,bh,rightOpaque,al,ah] =
-        mode == 0 && first == 0 ? 3 :
+        first + mode*mode == 0 ? 3 :
         leftOpaque == 1 && bl == 0 && bh == 0 ? 2 :
-        mode >= 0 && rightOpaque == 1 && al == 0 && ah == 0 ? 3 :
-        leftOpaque == 0 && rightOpaque == 0 ? 1 : 0;
+        (mode+1)*rightOpaque > 0 && al == 0 && ah == 0 ? 3 :
+        (1-leftOpaque)*(1-rightOpaque);
 }
 
-// For x + k*y, the sign of an overflowing result is the sign of k*y.
-// A lower-limit certificate cannot justify positive overflow, or vice
-// versa. Never execute the overflowing operation on an independent corner.
+// The two squares require k and side to be signed units. After the
+// fit check fails, x >= 0 implies upward overflow (including 0 - MIN).
+// Preserve safety only with a certificate for that same direction.
 intent SumEnd<i64>(safe[1]: 0..1, x: -9223372036854775808..9223372036854775807,
     y: -9223372036854775808..9223372036854775807, k: -1..1, side: -1..1, certified: 0..1)
     -> -9223372036854775808..9223372036854775807 {
     uses [AdditionFits,SubtractionFits];
-    requires k != 0 && side != 0;
+    requires k*k + side*side == 2;
     updates safe[0] = k > 0 ?
-        (y > 0 && x > 9223372036854775807-y ? (side == 1 && certified == 1 ? safe[0] : 0) :
-         y < 0 && x < -9223372036854775808-y ? (side == -1 && certified == 1 ? safe[0] : 0) : safe[0]) :
-        (y > 0 && x < -9223372036854775808+y ? (side == -1 && certified == 1 ? safe[0] : 0) :
-         y < 0 && x > 9223372036854775807+y ? (side == 1 && certified == 1 ? safe[0] : 0) : safe[0]);
+        (y > 0 && x > 9223372036854775807-y ? (side*certified == 1 ? safe[0] : 0) :
+         y < 0 && x < -9223372036854775808-y ? (side*certified == -1 ? safe[0] : 0) : safe[0]) :
+        (y > 0 && x < -9223372036854775808+y ? (side*certified == -1 ? safe[0] : 0) :
+         y < 0 && x > 9223372036854775807+y ? (side*certified == 1 ? safe[0] : 0) : safe[0]);
     ensures result == (k > 0 ?
         (y > 0 && x > 9223372036854775807-y ? 9223372036854775807 :
          y < 0 && x < -9223372036854775808-y ? -9223372036854775808 : x+y) :
@@ -88,12 +89,8 @@ proc sumEnd implements SumEnd {
             [x,y] return x-y;
         }
     }
-    [k,y] if (k > 0 && y > 0 || k < 0 && y < 0) {
-        [safe,side,certified] safe[0] = side > 0 && certified == 1 ? safe[0] : 0;
-        [] return 9223372036854775807;
-    }
-    [safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;
-    [] return -9223372036854775808;
+    [safe,side,certified,x] safe[0] = side*certified == (x >= 0 ? 1 : -1) ? safe[0] : 0;
+    [x] return x >= 0 ? 9223372036854775807 : -9223372036854775808;
 }
 
 // Invert a completed sum or difference over integer intervals.
@@ -125,11 +122,11 @@ intent InverseEnd<i64>(totalLo: -9223372036854775808..9223372036854775807,
 }
 proc inverseEnd implements InverseEnd {
     [] var unused[1]: 0..1 = 0;
-    [mode] if (mode > 0) {
+    [mode] if (mode == 1) {
         [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
             sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerHi : peerLo,1,1,0);
     }
-    [mode] if (mode < 0) {
+    [mode] if (mode == -1) {
         [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
             sumEnd(unused,highEnd == 1 ? peerHi : peerLo,highEnd == 1 ? totalLo : totalHi,-1,1,0);
     }

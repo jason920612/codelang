@@ -2673,7 +2673,7 @@ static V z_productPeak(V v0){
 if(v0<0LL||v0>36028797018963968LL) cl_stop("argument-range");
 return f_productPeak(v0);}
 static long long f_sumShape(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
-    long long v8 = (((v0 == (0LL)) && (v1 == (0LL))) ? (3LL) : ((((v2 == (1LL)) && (v6 == (0LL))) && (v7 == (0LL))) ? (2LL) : (((((v0 >= (0LL)) && (v3 == (1LL))) && (v4 == (0LL))) && (v5 == (0LL))) ? (3LL) : (((v2 == (0LL)) && (v3 == (0LL))) ? (1LL) : (0LL)))));
+    long long v8 = (((v1 + (v0 * v0)) == (0LL)) ? (3LL) : ((((v2 == (1LL)) && (v6 == (0LL))) && (v7 == (0LL))) ? (2LL) : ((((((v0 + (1LL)) * v3) > (0LL)) && (v4 == (0LL))) && (v5 == (0LL))) ? (3LL) : (((1LL) - v2) * ((1LL) - v3)))));
     return v8;
 }
 static V z_sumShape(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
@@ -2695,26 +2695,22 @@ v0[(0LL)]=v0[(0LL)];
 return (v1 - v2);
 }
 }
-if((((v3 > (0LL)) && (v2 > (0LL))) || ((v3 < (0LL)) && (v2 < (0LL))))){
-v0[(0LL)]=(((v4 > (0LL)) && (v5 == (1LL))) ? v0[(0LL)] : (0LL));
-return (9223372036854775807LL);
-}
-v0[(0LL)]=(((v4 < (0LL)) && (v5 == (1LL))) ? v0[(0LL)] : (0LL));
-return ((-9223372036854775807LL - 1LL));
+v0[(0LL)]=(((v4 * v5) == ((v1 >= (0LL)) ? (1LL) : (-1LL))) ? v0[(0LL)] : (0LL));
+return ((v1 >= (0LL)) ? (9223372036854775807LL) : ((-9223372036854775807LL - 1LL)));
 }
 static V z_sumEnd(V v0[1],V v1,V v2,V v3,V v4,V v5){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
-if(!(((v3 != (0LL)) && (v4 != (0LL))))) cl_stop("precondition");
+if(!((((v3 * v3) + (v4 * v4)) == (2LL)))) cl_stop("precondition");
 return f_sumEnd(v0,v1,v2,v3,v4,v5);}
 static long long f_inverseEnd(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 long long v6[1]={0};
-if((v4 > (0LL))){
+if((v4 == (1LL))){
 return f_sumEnd(v6, ((v5 == (1LL)) ? v1 : v0), ((v5 == (1LL)) ? v3 : v2), (1LL), (1LL), (0LL));
 }
-if((v4 < (0LL))){
+if((v4 == (-1LL))){
 return f_sumEnd(v6, ((v5 == (1LL)) ? v3 : v2), ((v5 == (1LL)) ? v0 : v1), (-1LL), (1LL), (0LL));
 }
 return f_sumEnd(v6, ((v5 == (1LL)) ? v1 : v0), ((v5 == (1LL)) ? v2 : v3), (-1LL), (1LL), (0LL));

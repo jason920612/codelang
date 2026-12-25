@@ -115,6 +115,17 @@ def _partial():
 
 
 def _offset_guards():
+    # SumShape only uses equality with zero for the nonnegative first
+    # row. The smallest positive row must still rule out an empty offset.
+    for mode, left, right in product((-1, 0, 1), (0, 1), (0, 1)):
+        shift = mode*mode
+        require((shift == 0) == (mode == 0) and 1 + shift > 0 and 32767 + shift <= MAX,
+                "missing offset exactly at zero row and zero mode")
+        require(((mode+1)*right > 0) == (mode >= 0 and right == 1)
+                and (1-left)*(1-right) == int(left == right == 0), "opaque interval selection")
+    for k, side in product((-1, 0, 1), repeat=2):
+        require((k*k + side*side == 2) == (k != 0 and side != 0), "signed endpoint factors")
+
     # Signed arithmetic over mathematical integers. Match the four
     # selections of HasBound/OffsetRow without negating MIN at runtime.
     a, b, n = ID, LAST, OFF
@@ -143,7 +154,10 @@ def _offset_guards():
         entails(extrema, ((target-corner).times(side),), "monotone signed endpoints")
         limit = high if side == 1 else low
         overflow = (limit-corner).times(side)+ONE
-        entails((*box, overflow), (ONE-y.times(side*k),), "signed overflow direction")
+        # Subtracting MIN can overflow even for x == 0. All downward
+        # overflows require x < 0, including subtraction of MAX.
+        sign_x = ZERO-x if side > 0 else x+ONE
+        entails((*box, overflow), (ONE-y.times(side*k), sign_x), "signed overflow direction")
         # An endpoint beyond the limit may be clipped only with
         # evidence for this same side of every feasible result.
         bound = POS

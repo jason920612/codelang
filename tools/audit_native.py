@@ -7670,7 +7670,7 @@ def check_product_evidence(procedures, functions):
             limit = str(MAX if side > 0 else MIN)
             overflow = ["&&", [">" if sign > 0 else "<", y, 0],
                         [">" if side > 0 else "<", x, ["-" if k == 1 else "+", limit, y]]]
-            ok = ["&&", ["==", "side", side], ["==", "certified", 1]]
+            ok = ["==", ["*", "side", "certified"], side]
             result = ["?:", overflow, ["?:", ok, at("safe"), 0] if status else limit, result]
         return result
 
@@ -7678,17 +7678,18 @@ def check_product_evidence(procedures, functions):
         return ["?:", [">", "k", 0], sum_outcome(1, status), sum_outcome(-1, status)]
 
     bit = [0, 1]
-    absent = ["&&", ["==", "mode", 0], ["==", "first", 0]]
+    # A sum of nonnegative integers is zero only when both terms vanish.
+    absent = ["==", ["+", "first", ["*", "mode", "mode"]], 0]
     left = ["&&", ["&&", ["==", "leftOpaque", 1], ["==", "bl", 0]], ["==", "bh", 0]]
-    right = ["&&", ["&&", ["&&", [">=", "mode", 0], ["==", "rightOpaque", 1]],
-                    ["==", "al", 0]], ["==", "ah", 0]]
-    affine = ["&&", ["==", "leftOpaque", 0], ["==", "rightOpaque", 0]]
+    can_reuse = [">", ["*", ["+", "mode", 1], "rightOpaque"], 0]
+    right = ["&&", ["&&", can_reuse, ["==", "al", 0]], ["==", "ah", 0]]
+    affine = ["*", ["-", 1, "leftOpaque"], ["-", 1, "rightOpaque"]]
     contract("sumShape", [["mode", [-1, 1]], ["first", [0, 32767]], ["leftOpaque", bit], ["rightOpaque", bit],
                           ["al", full], ["ah", full], ["bl", full], ["bh", full]], [0, 3],
-             ["?:", absent, 3, ["?:", left, 2, ["?:", right, 3, ["?:", affine, 1, 0]]]])
+             ["?:", absent, 3, ["?:", left, 2, ["?:", right, 3, affine]]])
     contract("sumEnd", [["safe", bit, [1]], ["x", full], ["y", full], ["k", [-1, 1]], direction,
                         ["certified", bit]], full, by_sign(False),
-             ["&&", ["!=", "k", 0], ["!=", "side", 0]], updates=["safe", 0, by_sign(True)])
+             ["==", ["+", ["*", "k", "k"], ["*", "side", "side"]], 2], updates=["safe", 0, by_sign(True)])
 
     def inverse_pair(k, lo, hi):
         return ["?:", ["==", "highEnd", 0], sum_outcome(k, False, *lo), sum_outcome(k, False, *hi)]

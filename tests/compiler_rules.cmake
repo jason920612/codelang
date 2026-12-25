@@ -1564,12 +1564,12 @@ reject("${broken}" "RangeGuard")
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")
 # An inverse must use the correct operation, operand order and extremum.
-string(REPLACE "[mode] if (mode > 0) {
+string(REPLACE "[mode] if (mode == 1) {
         [totalLo,totalHi"
                "[mode] if (mode >= 0) {
         [totalLo,totalHi" broken "${original}")
 reject("${broken}" "proof-required.*InverseEnd")
-string(REPLACE "[mode] if (mode < 0) {
+string(REPLACE "[mode] if (mode == -1) {
         [totalLo,totalHi"
                "[mode] if (mode == 0) {
         [totalLo,totalHi" broken "${original}")
@@ -1582,10 +1582,11 @@ function(reject_shape from to)
   string(REPLACE "${from}" "${to}" altered "${shape_tail}")
   reject("${shape_prefix}${altered}" "proof-required SumShape")
 endfunction()
-reject_shape("mode == 0 && first == 0 ? 3" "mode == 0 && first == 0 ? 2")
+reject_shape("first + mode*mode == 0 ? 3" "first + mode*mode == 0 ? 2")
+reject_shape("first + mode*mode == 0 ?" "first + mode == 0 ?")
 reject_shape("bl == 0 && bh == 0 ? 2" "bl == 0 && bh >= 0 ? 2")
-reject_shape("mode >= 0 && rightOpaque" "mode > 0 && rightOpaque")
-reject_shape("leftOpaque == 0 && rightOpaque == 0 ? 1" "leftOpaque == 0 || rightOpaque == 0 ? 1")
+reject_shape("(mode+1)*rightOpaque > 0" "(mode+1)*rightOpaque > 1")
+reject_shape("(1-leftOpaque)*(1-rightOpaque)" "1-leftOpaque*rightOpaque")
 string(REPLACE "highEnd == 1 ? peerHi : peerLo,1,1,0);"
                "highEnd == 1 ? peerLo : peerHi,1,1,0);" broken "${original}")
 reject("${broken}" "proof-required.*InverseEnd")
@@ -1632,13 +1633,13 @@ string(REPLACE "[additionFits,x,y] if (additionFits(x,y) == 1)"
 reject("${broken}" "overflow")
 string(REPLACE "[subtractionFits,x,y] if (subtractionFits(x,y) == 1)"
                "[subtractionFits,x,y] if (subtractionFits(x,y) == 0)" broken "${original}")
+reject("${broken}" "proof-required SumEnd")
+string(REPLACE "side*certified == (x >= 0 ? 1 : -1)" "side*certified == (x >= 0 ? -1 : 1)" broken "${original}")
 reject("${broken}" "update-value safe")
-string(REPLACE "[safe,side,certified] safe[0] = side > 0 && certified == 1 ? safe[0] : 0;"
-               "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;" broken "${original}")
+string(REPLACE "(x >= 0 ? 1 : -1) ? safe[0] : 0;" "(x >= 0 ? 1 : -1) ? 1 : 0;" broken "${original}")
 reject("${broken}" "update-value safe")
-string(REPLACE "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? safe[0] : 0;"
-               "[safe,side,certified] safe[0] = side < 0 && certified == 1 ? 1 : 0;" broken "${original}")
-reject("${broken}" "update-value safe")
+string(REPLACE "[x] return x >= 0 ? 9223372036854775807" "[x] return x > 0 ? 9223372036854775807" broken "${original}")
+reject("${broken}" "proof-required SumEnd")
 string(REPLACE "[values,pos] return values[pos];"
                "[values,pos] return values[pos+1];" broken "${original}")
 reject("${broken}" "index-range")
