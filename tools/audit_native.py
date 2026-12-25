@@ -20,7 +20,7 @@ RECORD = ROOT / "bootstrap/native.json"
 EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "82d0dfddca8a983563c4cd66968bd84b065b190bacb13a8d63432943f2c59c55"
+AUDITED_GRAPH = "3b02be1aae3bd0e7916aba94e4eee4a660968992f66557cbb52ab0e296d7ec7a"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -9919,7 +9919,11 @@ def inspect(cc, name, approved):
     generator = c_generator.CGenerator()
     declarations = {}
     ast = syntax(cc, name)
-    if name == RUNTIME[0]:
+    reference_proofs = {}
+    if name == "src/proof.c":
+        from prove_reference import prove as prove_reference
+        reference_proofs = prove_reference(ast)
+    elif name == RUNTIME[0]:
         check_macros(source(name))
         prove(ast)
         check_runtime_variants(cc, ast)
@@ -9948,6 +9952,10 @@ def inspect(cc, name, approved):
                 status = dict(proof=symbol, assumes=["local cache disabled"])
             elif name == RUNTIME[1] and symbol in cache_proofs:
                 status = dict(proof=symbol, assumes=cache_proofs[symbol])
+            elif symbol in reference_proofs:
+                status = dict(proof=symbol)
+                if reference_proofs[symbol]:
+                    status["assumes"] = reference_proofs[symbol]
             elif approved.get(symbol, {}).get("unverified") is True:
                 status = dict(unverified=True)
             else:
@@ -9992,7 +10000,8 @@ def audit(cc, preview):
     for files, label in ((RUNTIME, "runtime"), (REFERENCE, "reference")):
         count = sum(d.get("unverified", False) for f in files for d in graph[f]["declarations"].values())
         proofs = sum("proof" in d for f in files for d in graph[f]["declarations"].values())
-        print(f"{label}: {proofs} checked guards, {count} explicit C exemptions, dependencies checked")
+        kind = "guards" if files is RUNTIME else "functions"
+        print(f"{label}: {proofs} checked {kind}, {count} explicit C exemptions, dependencies checked")
 
 
 if __name__ == "__main__":

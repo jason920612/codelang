@@ -226,7 +226,7 @@ def run(args):
               TOOLS / "prove_runtime.py", TOOLS / "prove_products.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
               TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
               TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
-              TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py"}
+              TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py", TOOLS / "prove_reference.py"}
     inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
     inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest"))
     if effects:

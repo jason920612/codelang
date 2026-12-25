@@ -53,11 +53,11 @@ def declaration(ast, name):
     raise AssertionError("missing declaration " + name)
 
 
-def reject_decl(name, mutate, reason=None):
-    ast = deepcopy(original)
+def reject_decl(name, mutate, reason=None, *, source=original, checker=prove):
+    ast = deepcopy(source)
     mutate(declaration(ast, name))
     try:
-        prove(ast)
+        checker(ast)
     except ValueError as error:
         if "C proof failed" not in str(error):
             raise
@@ -65,6 +65,65 @@ def reject_decl(name, mutate, reason=None):
             assert reason in str(error), error
         return
     raise AssertionError("incorrect native operation was accepted: " + name)
+
+
+def check_reference():
+    from prove_reference import prove as prove_reference
+    ast = audit_native.syntax(cc, "src/proof.c")
+    expected = {"min64", "max64", "sign64", "constant", "interval",
+                "narrow", "bound", "parallel", "scale", "refine"}
+    checked = prove_reference(ast)
+    assert set(checked) == expected
+    # A reviewed exemption cannot override a failed or missing proof.
+    entries = audit_native.inspect(cc, "src/proof.c", {})["declarations"]
+    assert {k for k, v in entries.items() if "proof" in v} == expected
+    for name in checked:
+        assert entries[name]["proof"] == name and entries[name].get("assumes", []) == checked[name]
+    assert entries["compare"].get("proof_required")
+
+    def reject_ref(name, change):
+        reject_decl(name, change, source=ast, checker=prove_reference)
+
+    def change(name, edit):
+        reject_ref(name, lambda f: edit(f.body.block_items))
+
+    reject_ref("MAX_ARGS", lambda d: setattr(d.value, "value", "7"))
+    reject_ref("MAX_FACTS", lambda d: setattr(d.value, "value", "31"))
+    reject_ref("Value", lambda d: setattr(d.type.type.decls[1].type, "dim", c.Constant("int", "7")))
+    reject_ref("limit", lambda d: setattr(d.init.right, "value", "55"))
+    reject_ref("min64", lambda f: setattr(f.decl.type.type.type, "names", ["int"]))
+    change("min64", lambda b: setattr(b[0].expr.cond, "op", ">"))
+    change("max64", lambda b: setattr(b[0].expr.iffalse, "name", "a"))
+    change("sign64", lambda b: setattr(b[0].expr.left, "op", ">="))
+    change("constant", lambda b: b[0].expr.init.exprs.pop())
+    change("interval", lambda b: setattr(b[0].expr.init.exprs[-1].expr, "op", "=="))
+    change("narrow", lambda b: setattr(b[0].rvalue.name, "name", "min64"))
+    change("bound", lambda b: setattr(b[0].cond.left, "op", "<="))
+    change("parallel", lambda b: setattr(b[0].cond, "op", "<="))
+    change("parallel", lambda b: setattr(b[0].stmt.cond.right.left, "name", "i"))
+    change("scale", lambda b: setattr(b[0].cond, "op", "||"))
+    change("scale", lambda b: setattr(b[0].cond.right.left, "op", ">="))
+    change("scale", lambda b: setattr(b[0].cond.right.right.right.right.args.exprs[0], "name", "a"))
+    change("scale", lambda b: b.reverse())
+    change("refine", lambda b: b[4].stmt.block_items.pop(0))
+    change("refine", lambda b: setattr(b[4].stmt.block_items[1].rvalue.name, "name", "max64"))
+    change("refine", lambda b: setattr(b[6].cond, "op", "<="))
+    change("refine", lambda b: setattr(b[6].stmt.block_items[3].init, "op", "+"))
+    change("refine", lambda b: setattr(b[6].stmt.block_items[5].cond, "op", "<="))
+    change("refine", lambda b: setattr(b[6].stmt.block_items[5].iffalse.iftrue.rvalue.args.exprs[1], "op", "-"))
+
+    # Equivalent ties and the opposite ordering of the two cuts are fine.
+    for name, op in (("min64", "<="), ("max64", ">=")):
+        declaration(ast, name).body.block_items[0].expr.cond.op = op
+    for name in ("bound", "scale"):
+        guard = declaration(ast, name).body.block_items[0].cond
+        if name == "scale":
+            guard = guard.right
+        guard.left, guard.right = guard.right, guard.left
+    assert prove_reference(ast) == checked
+
+
+check_reference()
 
 
 def reject(name, mutate, reason=None):

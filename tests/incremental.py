@@ -1471,7 +1471,7 @@ def verify_cc_identity(work):
     # Exercise output collisions only on local copies of the build inputs.
     for name in ("tools/build.py", "tools/audit_native.py", "tools/prove_runtime.py", "tools/prove_products.py",
                  "tools/prove_stream.py", "tools/prove_capture.py", "tools/prove_strings.py",
-                 "tools/prove_capture_cache.py",
+                 "tools/prove_capture_cache.py", "tools/prove_reference.py",
                  "tools/prove_cache_file.py", "tools/prove_cache_rows.py", "tools/prove_cache_commit.py",
                  "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json", "bootstrap/exemptions.json",
                  "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "bootstrap/utf8.rc",
@@ -1523,6 +1523,7 @@ def verify_cc_identity(work):
                          (work / "bootstrap/utf8.rc", ".clpack"),
                          (work / "bootstrap/utf8.manifest", ".clcache"),
                          (work / "tools/prove_runtime.py", ".clcache"),
+                         (work / "tools/prove_reference.py", ".clpack"),
                          (work / "tools/prove_products.py", ".clpack"),
                          (work / "tools/prove_stream.py", ".clpack"),
                          (work / "tools/prove_capture.py", ".clcache"),
