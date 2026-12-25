@@ -366,6 +366,14 @@ int main(void) {
         src.write_text(join.replace(old, new), encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Repeating a nonconstant length expression must leave enough proof
+    # budget for the strict bound, without accepting the adjacent false one.
+    expr = "#a" + "+1" * 60
+    for bound, error in ((59, None), (60, "postcondition")):
+        src.write_text(f"intent Wide(a:string)->0..5000 {{uses []; ensures result=={expr} && result>#a+{bound};}}\n"
+                       f"fn wide implements Wide {{return [a]={expr};}}", encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
     # The offsets may be combined only after checking each intermediate.
     label = (root / "examples/label.cl").read_text(encoding="utf-8")
     src.write_text(label, encoding="utf-8")

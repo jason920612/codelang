@@ -617,6 +617,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_entry_witness, "incorrect affine evaluation"),
         ("compareValues", "sameTermOperand(a, b, 2)", "sameTermOperand(b, a, 2)",
          check_contract_import, "wrong offset comparison"),
+        ("arithmeticTerm", "shiftBase(source, owner, offset)", "shiftBase(owner, source, offset)",
+         check_term_evidence, "incorrect normalization"),
         ("sameTermOperand", "proof = candidate;", "proof = candidate + 1;",
          check_term_evidence, "unproved operand equality"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",

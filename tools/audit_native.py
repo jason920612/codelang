@@ -361,6 +361,7 @@ def check_definition_storage(buffers):
         1: "scheduled",
         2: "readCount",
         65: "readHint",
+        96: "termOp termA termB termValue termBase termOffset",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
     }
@@ -5377,6 +5378,9 @@ def reset_form(row, root):
     return ["do", call("resetForm", *(cell(name, row) for name in ("formRow", "formKind", "formA", "formB")), root)]
 
 
+SHIFT_FUNCTIONS = ("shiftPair", "shiftBase", "differentShifts", "shiftRow", "subtractShift", "shiftTotal")
+
+
 def check_shift_contract(functions):
     """Modes 0/1 are boolean. Mode 2 encodes the sign plus two after peeling."""
     from prove_runtime import require
@@ -5405,6 +5409,22 @@ def check_shift_contract(functions):
             and not spec.get("updates") and spec.get("ensures") == ["==", "result", ["?:", valid, code, 0]],
             "shiftPair: incorrect sign or progress contract")
 
+    base, offset = [-32767, 32767], [minimum, str((1 << 63) - 1)]
+    unavailable = ["||", ["==", "source", 0], ["==", "offset", minimum]]
+    distinct = ["&&", ["&&", ["==", "x", "y"], ["!=", "x", 0]], ["!=", "first", "second"]]
+    for name, args, result, expected in (
+            ("shiftBase", [["source", base], ["base", base], ["offset", offset]], base,
+             ["?:", unavailable, 0, ["?:", ["<", "source", 0], ["-", "base"], "base"]]),
+            ("differentShifts", [["x", base], ["y", base], ["first", offset], ["second", offset]], [0, 1],
+             ["?:", distinct, 1, 0])):
+        rules = [f for f in functions if f["fn"] == name]
+        require(len(rules) == 1, "missing " + name)
+        spec = rules[0]
+        require(spec.get("unverified") is False and spec.get("arithmetic") == "i64" and spec["uses"] == []
+                and spec["inputs"] == args and spec["output"] == result and spec.get("requires") is None
+                and not spec.get("updates") and spec.get("ensures") == ["==", "result", expected],
+                name + ": incorrect shift cache contract")
+
 
 def check_term_evidence(procedures):
     """Check the evidence passed from unverified traversal to the term rules."""
@@ -5414,6 +5434,11 @@ def check_term_evidence(procedures):
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
                                                "symbolic", "readCell", "distinctIndices", "matchCell"}),
                           ("shiftPair", {"sameTermOperand"}),
+                          ("shiftRow", {"sameTermOperand", "arithmeticTerm"}),
+                          ("shiftTotal", {"sameTermOperand", "arithmeticTerm"}),
+                          ("subtractShift", {"sameTermOperand", "arithmeticTerm"}),
+                          ("shiftBase", {"arithmeticTerm"}), ("differentShifts", {"arithmeticTerm"}),
+                          ("termBase", {"arithmeticTerm"}), ("termOffset", {"arithmeticTerm"}),
                           ("sameTerms", {"knownOrder", "multiply", "sameTermOperand"}),
                           ("matchBases", {"knownOrder"}), ("orderRoute", {"knownOrder", "refineOrder"}),
                           ("fixedEnd", {"refineOrder"})):
@@ -5539,7 +5564,28 @@ def check_term_evidence(procedures):
         ["return", call("refineOrder", "width")]], []], "incorrect length of concatenation")
     term = bodies["arithmeticTerm"][1:]
     skip = ["&&", ["&&", ["!", at("opaque", "v")], ["!=", "k", ["text", "whole"]]], ["!=", "k", ["text", "%"]]]
-    require(term[:8] == [
+    # Compose only a previous live owner's offset. The sentinel disables
+    # the filter, even when it arose in the first subtraction.
+    minus_key = ["!=", "k", ["text", "+"]]
+    previous = ["-", "prev", 1]
+    parent = at("termBase", previous)
+    chosen = at("lo", ["?:", "fixed", "b", "a"])
+    signed = call("subtractShift", "v", minus_key, "fixed")
+    summary = [
+        ["var", "base", 0], ["var", "offset", 0],
+        ["if", recognized("k", ("+", "-", "neg")), [
+            ["var", "fixed", ["==", *bounds("b")]],
+            ["var", "source", call("shiftRow", "v", minus_key, "a", "b", ["==", *bounds("a")], "fixed")],
+            ["if", "source", [
+                ["var", "owner", at("identity", call("abs", "source"))],
+                ["set", "offset", call("shiftTotal", 0, chosen, signed)],
+                ["var", "prev", at("termCount")],
+                ["while", ["&&", "prev", ["!=", at("termValue", previous), "owner"]], [["set", "prev", previous]]],
+                ["if", chain("&&", "prev", parent, ["!=", "offset", str(-(1 << 63))]), [
+                    ["set", "offset", call("shiftTotal", "offset", at("termOffset", previous), ["<", "source", 0])],
+                    ["set", "owner", parent]], []],
+                ["set", "base", call("shiftBase", "source", "owner", "offset")]], []]], []]]
+    require(term[:11] == [
         stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
         ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b",
                     cell("formRow", "v"), cell("formKind", "v"), "k")],
@@ -5547,6 +5593,7 @@ def check_term_evidence(procedures):
         ["var", "twice", call("doubleOperand", product, *bounds("a"), *bounds("b"))],
         ["if", "twice", [["set", "k", ["text", "+"]],
                          ["if", ["==", "twice", 1], [["set", "b", "a"]], [["set", "a", "b"]]]], []],
+        *summary,
         ["var", "head", call("byte", "k", 0)], ["var", "commute", call("exchangeable", "head")],
         ["var", "i", at("termCount")]], "arithmeticTerm: incorrect normalization")
 
@@ -5562,13 +5609,16 @@ def check_term_evidence(procedures):
                                    at("termOp", "i"), "k", "head", "aligned", "crossed")],
              stop("found", call("refineOrder", "v"))]
     slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
-    require(term[8:] == [
+    different = call("differentShifts", "base", at("termBase", "i"), "offset", at("termOffset", "i"))
+    eligible = ["&&", ["==", at("termOp", "i"), "k"], ["||", ["!", "base"], ["!", different]]]
+    require(term[11:] == [
         ["var", "direct", call("probeLimit", at("termCount", 1), at("orderCount", 2))],
-        ["while", "i", [["set", "i", ["-", "i", 1]], ["if", ["==", at("termOp", "i"), "k"], match, []],
+        ["while", "i", [["set", "i", ["-", "i", 1]], ["if", eligible, match, []],
                         ["if", ["&&", ["!", "i"], "direct"],
                          [["set", "direct", 0], ["set", "i", at("termCount")]], []]]],
         ["set", "i", at("termCount")],
         ["if", ["&&", ["<", "i", 96], ["!=", *bounds("v")]], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
+                               ["set", at("termBase", "i"), "base"], ["set", at("termOffset", "i"), "offset"],
                                ["set", at("termCount"), call("nextIndex", "i", 97)]], []],
         ["return", "v"]], "arithmeticTerm: incorrect term pairing")
 

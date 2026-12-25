@@ -126,6 +126,8 @@ static V b_termOp[96];
 static V b_termA[96];
 static V b_termB[96];
 static V b_termValue[96];
+static V b_termBase[96];
+static V b_termOffset[96];
 static V b_joinSize[32768];
 static V b_lo[32768];
 static V b_hi[32768];
@@ -1633,6 +1635,29 @@ if(v5<0LL||v5>1LL) cl_stop("argument-range");
 if(v6<0LL||v6>1LL) cl_stop("argument-range");
 if(!((v1 < v0[(0LL)]))) cl_stop("precondition");
 return f_shareTerm(v0,v1,v2,v3,v4,v5,v6);}
+static long long f_shiftBase(long long v0, long long v1, long long v2) {
+if((v2 == ((-9223372036854775807LL - 1LL)))){
+return (0LL);
+}
+if((v0 == (0LL))){
+return (0LL);
+}
+return ((v0 > (0LL)) ? v1 : -(v1));
+}
+static V z_shiftBase(V v0,V v1,V v2){
+if(v0<-32767LL||v0>32767LL) cl_stop("argument-range");
+if(v1<-32767LL||v1>32767LL) cl_stop("argument-range");
+return f_shiftBase(v0,v1,v2);}
+static long long f_differentShifts(long long v0, long long v1, long long v2, long long v3) {
+if(((v0 == (0LL)) || (v0 != v1))){
+return (0LL);
+}
+return ((v2 == v3) ? (0LL) : (1LL));
+}
+static V z_differentShifts(V v0,V v1,V v2,V v3){
+if(v0<-32767LL||v0>32767LL) cl_stop("argument-range");
+if(v1<-32767LL||v1>32767LL) cl_stop("argument-range");
+return f_differentShifts(v0,v1,v2,v3);}
 static long long f_storeTerm(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5, long long v6, long long v7) {
 v0[(0LL)]=v4;
 v1[(0LL)]=v5;
@@ -7666,7 +7691,7 @@ v_b=(t[0]=v_signedRow,z_abs(t[0]));
 return cl_leave((0LL));
 }
 }
-static V z_arithmeticTerm(V v_v,V v_k,V v_a,V v_b){V t[8];static V l[6];cl_enter();
+static V z_arithmeticTerm(V v_v,V v_k,V v_a,V v_b){V t[8];static V l[11];cl_enter();
 {
 if(((t[0]=v_k,t[1]=cl_literal(&l[0],"#"),t[0]==t[1])&&(t[0]=AT(b_formKind,AT(b_formRow,v_a)),t[1]=cl_literal(&l[1],"join"),t[0]==t[1]))){
 V v_width=(t[0]=AT(b_joinSize,AT(b_formRow,v_a)),t[1]=(0LL),z_copyVal(t[0],t[1]));
@@ -7690,13 +7715,32 @@ else {
 v_a=v_b;
 }
 }
+V v_base=(0LL);
+V v_offset=(0LL);
+if((((t[0]=v_k,t[1]=cl_literal(&l[6],"+"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[7],"-"),t[0]==t[1]))||(t[0]=v_k,t[1]=cl_literal(&l[8],"neg"),t[0]==t[1]))){
+V v_fixed=(t[0]=AT(b_lo,v_b),t[1]=AT(b_hi,v_b),t[0]==t[1]);
+V v_source=(t[0]=v_v,t[1]=(t[1]=v_k,t[2]=cl_literal(&l[9],"+"),t[1]!=t[2]),t[2]=v_a,t[3]=v_b,t[4]=(t[4]=AT(b_lo,v_a),t[5]=AT(b_hi,v_a),t[4]==t[5]),t[5]=v_fixed,z_shiftRow(t[0],t[1],t[2],t[3],t[4],t[5]));
+if(v_source){
+V v_owner=AT(b_identity,(t[0]=v_source,z_abs(t[0])));
+v_offset=(t[0]=(0LL),t[1]=AT(b_lo,(v_fixed?v_b:v_a)),t[2]=(t[2]=v_v,t[3]=(t[3]=v_k,t[4]=cl_literal(&l[10],"+"),t[3]!=t[4]),t[4]=v_fixed,z_subtractShift(t[2],t[3],t[4])),z_shiftTotal(t[0],t[1],t[2]));
+V v_prev=AT(b_termCount,(0LL));
+while((v_prev&&(t[0]=AT(b_termValue,(t[0]=v_prev,t[1]=(1LL),cl_sub(t[0],t[1]))),t[1]=v_owner,t[0]!=t[1]))){
+v_prev=(t[0]=v_prev,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+if(((v_prev&&AT(b_termBase,(t[0]=v_prev,t[1]=(1LL),cl_sub(t[0],t[1]))))&&(t[0]=v_offset,t[1]=((-9223372036854775807LL - 1LL)),t[0]!=t[1]))){
+v_offset=(t[0]=v_offset,t[1]=AT(b_termOffset,(t[1]=v_prev,t[2]=(1LL),cl_sub(t[1],t[2]))),t[2]=(t[2]=v_source,t[3]=(0LL),t[2]<t[3]),z_shiftTotal(t[0],t[1],t[2]));
+v_owner=AT(b_termBase,(t[0]=v_prev,t[1]=(1LL),cl_sub(t[0],t[1])));
+}
+v_base=(t[0]=v_source,t[1]=v_owner,t[2]=v_offset,z_shiftBase(t[0],t[1],t[2]));
+}
+}
 V v_head=(t[0]=v_k,t[1]=(0LL),z_byte(t[0],t[1]));
 V v_commute=(t[0]=v_head,z_exchangeable(t[0]));
 V v_i=AT(b_termCount,(0LL));
 V v_direct=(t[0]=AT(b_termCount,(1LL)),t[1]=AT(b_orderCount,(2LL)),z_probeLimit(t[0],t[1]));
 while(v_i){
 v_i=(t[0]=v_i,t[1]=(1LL),cl_sub(t[0],t[1]));
-if((t[0]=AT(b_termOp,v_i),t[1]=v_k,t[0]==t[1])){
+if(((t[0]=AT(b_termOp,v_i),t[1]=v_k,t[0]==t[1])&&((!v_base)||(!(t[0]=v_base,t[1]=AT(b_termBase,v_i),t[2]=v_offset,t[3]=AT(b_termOffset,v_i),z_differentShifts(t[0],t[1],t[2],t[3])))))){
 V v_aligned=(v_direct?((t[0]=AT(b_identity,AT(b_termA,v_i)),t[1]=AT(b_identity,v_a),t[2]=AT(b_lo,AT(b_termA,v_i)),t[3]=AT(b_hi,AT(b_termA,v_i)),t[4]=AT(b_lo,v_a),t[5]=AT(b_hi,v_a),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))&&(t[0]=AT(b_identity,AT(b_termB,v_i)),t[1]=AT(b_identity,v_b),t[2]=AT(b_lo,AT(b_termB,v_i)),t[3]=AT(b_hi,AT(b_termB,v_i)),t[4]=AT(b_lo,v_b),t[5]=AT(b_hi,v_b),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))):((t[0]=AT(b_termA,v_i),t[1]=v_a,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))&&(t[0]=AT(b_termB,v_i),t[1]=v_b,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))));
 V v_crossed=(((!v_aligned)&&v_commute)&&(v_direct?((t[0]=AT(b_identity,AT(b_termA,v_i)),t[1]=AT(b_identity,v_b),t[2]=AT(b_lo,AT(b_termA,v_i)),t[3]=AT(b_hi,AT(b_termA,v_i)),t[4]=AT(b_lo,v_b),t[5]=AT(b_hi,v_b),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))&&(t[0]=AT(b_identity,AT(b_termB,v_i)),t[1]=AT(b_identity,v_a),t[2]=AT(b_lo,AT(b_termB,v_i)),t[3]=AT(b_hi,AT(b_termB,v_i)),t[4]=AT(b_lo,v_a),t[5]=AT(b_hi,v_a),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))):((t[0]=AT(b_termA,v_i),t[1]=v_b,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))&&(t[0]=AT(b_termB,v_i),t[1]=v_a,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2])))));
 V v_found=(t[0]=cl_index(v_v,sizeof(b_identity)/sizeof(b_identity[0])-1+1),t[1]=AT(b_termValue,v_i),t[2]=AT(b_termOp,v_i),t[3]=v_k,t[4]=v_head,t[5]=v_aligned,t[6]=v_crossed,z_shareTerm(b_identity+t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
@@ -7712,6 +7756,10 @@ v_i=AT(b_termCount,(0LL));
 v_i=AT(b_termCount,(0LL));
 if(((t[0]=v_i,t[1]=(96LL),t[0]<t[1])&&(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[0]!=t[1]))){
 (t[0]=cl_index(v_i,sizeof(b_termOp)/sizeof(b_termOp[0])-1+1),t[1]=cl_index(v_i,sizeof(b_termA)/sizeof(b_termA[0])-1+1),t[2]=cl_index(v_i,sizeof(b_termB)/sizeof(b_termB[0])-1+1),t[3]=cl_index(v_i,sizeof(b_termValue)/sizeof(b_termValue[0])-1+1),t[4]=v_k,t[5]=v_a,t[6]=v_b,t[7]=v_v,z_storeTerm(b_termOp+t[0],b_termA+t[1],b_termB+t[2],b_termValue+t[3],t[4],t[5],t[6],t[7]));
+t[0]=CL_INDEX(b_termBase,v_i);
+b_termBase[t[0]]=v_base;
+t[0]=CL_INDEX(b_termOffset,v_i);
+b_termOffset[t[0]]=v_offset;
 t[0]=CL_INDEX(b_termCount,(0LL));
 b_termCount[t[0]]=(t[1]=v_i,t[2]=(97LL),z_nextIndex(t[1],t[2]));
 }

@@ -748,6 +748,34 @@ proc shareTerm implements ShareTerm {
     [match] return match;
 }
 
+// A key describes a signed value plus an offset. Zero means that
+// no translation is available. Composition through c-x reverses the
+// child's sign. A failed checked addition cannot publish a key.
+intent ShiftBase<i64>(source: -32767..32767, base: -32767..32767,
+    offset: -9223372036854775808..9223372036854775807) -> -32767..32767 {
+    uses [];
+    ensures result == (source == 0 || offset == -9223372036854775808 ? 0 :
+        source < 0 ? -base : base);
+}
+proc shiftBase implements ShiftBase {
+    [offset] if (offset == -9223372036854775808) { [] return 0; }
+    [source] if (source == 0) { [] return 0; }
+    [source,base] return source > 0 ? base : -base;
+}
+
+// Only negative evidence is used. A missing or unrelated key must
+// never stand in for a comparison of the actual ordered operands.
+intent DifferentShifts<i64>(x: -32767..32767, y: -32767..32767,
+    first: -9223372036854775808..9223372036854775807,
+    second: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (x == y && x != 0 && first != second ? 1 : 0);
+}
+proc differentShifts implements DifferentShifts {
+    [x,y] if (x == 0 || x != y) { [] return 0; }
+    [first,second] return first == second ? 0 : 1;
+}
+
 // Only a fresh owner can publish a key. Both children must predate it.
 intent StoreTerm(operators[1]: 0..65535, firstRows[1]: 0..32767,
                  secondRows[1]: 0..32767, owners[1]: 0..32767,

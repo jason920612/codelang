@@ -384,6 +384,10 @@ buffer termOp[96];
 buffer termA[96];
 buffer termB[96];
 buffer termValue[96];
+// These two fields have the same owner and lifetime as termValue.
+// Only slots below termCount[0] are live on this proof path.
+buffer termBase[96];
+buffer termOffset[96];
 
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
@@ -481,7 +485,7 @@ unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opa
 // Only rows explicitly tagged "join" read this field. Their width
 // is computed once, before the row is published. Copies retain formRow.
 buffer joinSize[32768];
-unverified proc arithmeticTerm(v,k,a,b) uses [joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
+unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
     [k,formKind,formRow,a] if (k=="#" && formKind[formRow[a]]=="join") {
         [copyVal,joinSize,formRow,a] var width = copyVal(joinSize[formRow[a]],0);
         [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
@@ -500,6 +504,27 @@ unverified proc arithmeticTerm(v,k,a,b) uses [joinSize,narrow,copyVal,recordOper
         [] k = "+";
         [twice] if (twice==1) { [a] b = a; } else { [b] a = b; }
     }
+    // Summarize the translation once. The existing cache can supply
+    // a parent's base, including for copies of that parent. No key
+    // can establish equality or change the evaluation of an operand.
+    [] var base = 0;
+    [] var offset = 0;
+    [k] if (k=="+" || k=="-" || k=="neg") {
+        [lo,hi,b] var fixed = lo[b]==hi[b];
+        [shiftRow,v,k,a,b,lo,hi,fixed] var source = shiftRow(v,k!="+",a,b,lo[a]==hi[a],fixed);
+        [source] if (source) {
+            [identity,abs,source] var owner = identity[abs(source)];
+            [shiftTotal,lo,fixed,b,a,subtractShift,v,k] offset =
+                shiftTotal(0,lo[fixed ? b : a],subtractShift(v,k!="+",fixed));
+            [termCount] var prev = termCount[0];
+            [prev,termValue,owner] while (prev && termValue[prev-1]!=owner) { [prev] prev = prev-1; }
+            [prev,termBase,offset] if (prev && termBase[prev-1] && offset!= -9223372036854775808) {
+                [shiftTotal,offset,termOffset,prev,source] offset = shiftTotal(offset,termOffset[prev-1],source<0);
+                [termBase,prev] owner = termBase[prev-1];
+            }
+            [shiftBase,source,owner,offset] base = shiftBase(source,owner,offset);
+        }
+    }
     [byte,k] var head = byte(k,0);
     [exchangeable,head] var commute = exchangeable(head);
     [termCount] var i = termCount[0];
@@ -508,7 +533,8 @@ unverified proc arithmeticTerm(v,k,a,b) uses [joinSize,narrow,copyVal,recordOper
     [probeLimit,termCount,orderCount] var direct = probeLimit(termCount[1],orderCount[2]);
     [i] while (i) {
         [i] i = i-1;
-        [termOp,i,k] if (termOp[i]==k) {
+        [termOp,i,k,base,differentShifts,termBase,offset,termOffset] if (termOp[i]==k &&
+            (!base || !differentShifts(base,termBase[i],offset,termOffset[i]))) {
             [direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,a,termB,b] var aligned = direct ?
                 equalValue(identity[termA[i]],identity[a],lo[termA[i]],hi[termA[i]],lo[a],hi[a]) &&
                 equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b]) :
@@ -532,6 +558,8 @@ unverified proc arithmeticTerm(v,k,a,b) uses [joinSize,narrow,copyVal,recordOper
     // seen earlier on this path. Look it up before skipping insertion.
     [i,lo,v,hi] if (i<96 && lo[v]!=hi[v]) {
         [storeTerm,termOp,i,termA,termB,termValue,k,a,b,v] storeTerm(termOp[i,1],termA[i,1],termB[i,1],termValue[i,1],k,a,b,v);
+        [termBase,i,base] termBase[i] = base;
+        [termOffset,i,offset] termOffset[i] = offset;
         [termCount,nextIndex,i] termCount[0] = nextIndex(i,97);
     }
     [v] return v;

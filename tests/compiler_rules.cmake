@@ -51,6 +51,10 @@ string(REPLACE "request == 1 && total >= 0" "request == 1 && total > 0" broken "
 reject("${broken}" "(proof-required|postcondition) ShiftPair")
 string(REPLACE "total > 0 ? 3 : total < 0 ? 1 : 2" "total > 0 ? 1 : total < 0 ? 3 : 2" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ShiftPair")
+string(REPLACE "source > 0 ? base : -base" "source > 0 ? -base : base" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftBase")
+string(REPLACE "first == second ? 0 : 1" "first == second ? 1 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) DifferentShifts")
 # Equality projection cannot select the shared operand or a non-older row.
 string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ? picked : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")

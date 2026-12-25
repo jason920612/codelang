@@ -2230,9 +2230,10 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for field, value in [("output", [0, 1]), ("arithmetic", "i32"), ("ensures", None)]:
-            changed = [dict(f, **{field: value}) if f["fn"] == "shiftPair" else f for f in graph["functions"]]
-            rejects(lambda: check_shift_contract(changed), "shiftPair: wrong sign contract")
+        for name in ("shiftPair", "shiftBase", "differentShifts"):
+            for field, value in [("output", [0, 0]), ("arithmetic", "i32"), ("ensures", None)]:
+                changed = [dict(f, **{field: value}) if f["fn"] == name else f for f in graph["functions"]]
+                rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2311,7 +2312,7 @@ def check(source, graph, effects):
             rejects(lambda: check_unit_storage(changed, buffers), name + ": incorrect unit processing")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "edgeMode",
-                     "env", "flowMemory", "entryMemory", "reachableMode"):
+                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
         for name in ("applyValue", "stepFlow"):
@@ -2665,6 +2666,12 @@ def check(source, graph, effects):
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("interval", ["slice", "hi", "v", 1], ["slice", "hi", 1, 1]),
             ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
+            ("arithmeticTerm", ["call", "shiftBase", "source", "owner", "offset"], "owner"),
+            ("arithmeticTerm", ["at", "termOffset", ["-", "prev", 1]], ["at", "termOffset", "prev"]),
+            ("arithmeticTerm", ["call", "differentShifts", "base", ["at", "termBase", "i"],
+                                "offset", ["at", "termOffset", "i"]], 0),
+            ("arithmeticTerm", [["termOffset", "i", "offset"], "set", ["at", "termOffset", "i"], "offset"],
+             [["termOffset", "i"], "set", ["at", "termOffset", "i"], 0]),
             ("arithmeticTerm", ["call", "nextIndex", "i", 97], ["call", "nextIndex", "i", 96]),
             ("arithmeticTerm", ["!=", ["at", "lo", "v"], ["at", "hi", "v"]], 1),
             ("arithmeticTerm", value_comparison(["at", "termA", "i"], "a"),
