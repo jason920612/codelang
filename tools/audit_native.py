@@ -1735,10 +1735,11 @@ def count_text(key):
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
+                    "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
-                     "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
+                     "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "showEdges", "effects")
 
 
@@ -1827,6 +1828,45 @@ def check_format_contracts(functions):
 
     def choice(key, yes, no):
         return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
+
+    function = join(choice("skipped", "/* unverified */\n", ""),
+                    choice("asText", "static struct cl_string f_", "static long long f_"), "name", opened)
+    rule("functionHead", [["name", ["string"]], ["skipped", bit], ["asText", bit], ["countArgs", [0, 8]]],
+         ["string"], ["==", "result", function], name_limit)
+    readonly = ["&&", [">", "width", 0], ["==", "writes", 0]]
+    formal = join(["?:", ["==", "position", 0], ["text", ""], ["text", ", "]],
+                  ["?:", readonly, ["text", "const "], ["text", ""]],
+                  choice("asText", "const char *v", "long long v"), decimal_digit("position"))
+    rule("formalHead", [digits, ["position", [0, 7]], ["asText", bit], ["width", [0, 1024]], ["writes", [0, 16]]],
+         ["string"], ["==", "result", formal], alphabet)
+
+    def places(key, top):
+        place = top
+        while place > 1:
+            high = ["/", key, place]
+            value = high if place == top else ["%", high, 10]
+            yield ["?:", ["<", key, place], ["text", ""], decimal_digit(value)]
+            place //= 10
+        yield decimal_digit(["%", key, 10])
+
+    index = join(*places("position", 10))
+    prefix = join(choice("asText", "    struct cl_string s", "    long long v"), index,
+                  ["?:", ["==", "mode", 0], ["text", " = "], ["text", ""]])
+    result = join(choice("asText", "    return s", "    return v"), index, ["text", ";\n}\n"])
+    alias = join(["text", ";\n    const char *v"], index, ["text", " = s"], index, ["text", ".data;\n"])
+    ending = ["?:", ["&&", ["==", "mode", 3], ["==", "asText", 1]], alias, ["text", ";\n"]]
+    binding = ["?:", ["<", "mode", 2], prefix, ["?:", ["==", "mode", 4], result, ending]]
+    rule("bindingText", [digits, ["position", [0, 39]], ["asText", bit], ["mode", [0, 4]]],
+         ["string"], ["==", "result", binding], alphabet, uses=["WidthText"])
+
+    def storage(key, prefix, top):
+        array = join(["text", prefix], *places(key, top), ["text", "];"])
+        return ["?:", ["==", key, 0], ["text", ""], array]
+
+    rule("tempDeclaration", [digits, ["words", [0, 64]]], ["string"],
+         ["==", "result", join(["text", "{"], storage("words", "V t[", 10))], alphabet)
+    rule("literalDeclaration", [digits, ["literals", [0, 65535]]], ["string"],
+         ["==", "result", join(storage("literals", "static V l[", 10000), ["text", "cl_enter();\n"])], alphabet)
 
     names = ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]]
     record = join(["text", '{"fn":"'], "name", ["text", '","intent":"'], "rule", ["text", '"'],
@@ -2022,16 +2062,33 @@ def check_streams(procedures, bodies):
     # Declarations, definitions and incremental keys must name the same owner.
     check_sites(procedures, "moduleSignature", {
         owner: [["do", call("moduleSignature", source)]] for owner, source in (
-            ("emitProcs", "i"), ("emitDefinition", "i"), ("bodyKey", "f"),
+            ("emitProcs", "i"), ("showC", "f"), ("bodyKey", "f"),
             ("moduleHeader", "f"), ("emitModule", "f"))})
     limit = at("pureCount")
     key = bodies["bodyKey"][1]
     require(key[:2] == ["if", at("spec", "f")]
             and key[3][:1] == [["do", call("moduleSignature", "f")]],
             "bodyKey: incorrect signature selection")
-    require(bodies["emitDefinition"][:2] == [
-        ["if", ["<=", "i", limit], [["return", call("showC", "i", 0)]], []],
-        ["do", call("moduleSignature", "i")]], "emitDefinition: incorrect signature selection")
+    raw = [">", "f", limit]
+    require(bodies["showC"][0] == ["if", raw, [
+        ["do", call("moduleSignature", "f")], ["set", at("capacity"), at("scratch", "f")],
+        ["stream", call("put", call("tempDeclaration", DECIMAL_DIGITS, at("capacity")))],
+        ["stream", call("put", call("literalDeclaration", DECIMAL_DIGITS, at("literalCount", "f")))],
+        ["do", call("emitBlock", at("body", "f"))], ["return", call("put", ["text", "}\n"])]], []],
+        "showC: incorrect procedure definition")
+    hits, emitted = at("codeHits"), at("emitted")
+    serial = call("showC", "f", 0)
+    check_sites(procedures, "showC", {"emitUnit": [["do", serial], ["return", serial]],
+                                       "emitModule": [["do", call("showC", "f", 1)]]})
+    require(bodies["emitUnit"] == [
+        ["if", at("incremental"), [
+            ["var", "group", ["+", 3, raw]], ["var", "name", at("fnName", "f")],
+            ["do", call("bodyKey", "f")],
+            ["if", call("cacheGet", "group", "name", 0), [["set", hits, ["+", hits, 1]]], [
+                ["do", call("warn", ["text", "emit "])], ["do", call("warn", "name")],
+                ["do", call("warn", ["text", "\n"])], ["do", call("capture")], ["do", serial]]],
+            ["set", emitted, ["+", emitted, 1]], ["return", call("cachePut", "group", "name", 0, 0)]], []],
+        ["return", serial]], "emitUnit: incorrect definition selection or cache group")
     pending = ["<", "i", at("nf")]
     advance = ["set", "i", ["+", "i", 1]]
     require(bodies["emitProcs"][9:12] == [
@@ -4086,7 +4143,7 @@ def check_guard_plan(bodies):
                 ["return", call("put", ["text", "+1)"])]), "procExpr: incorrect slice bounds")
 
 
-LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr", "emitGuards",
+LITERAL_PROCEDURES = ("checkProcExpr", "showC", "procExpr", "emitGuards",
                       "bindBuffers", "planGuards", "bodyKey")
 
 
@@ -4108,10 +4165,10 @@ def check_literal_layout(procedures):
     def put(s, action="do"):
         return [action, call("put", ["text", s])]
 
-    count = at("literalCount", "i")
-    require(bodies["emitDefinition"][5:7] == [
-        ["if", count, [put("static V l["), ["do", call("num", count)], put("];")], []],
-        put("cl_enter();\n")], "incorrect literal extent")
+    count = at("literalCount", "f")
+    require(bodies["showC"][0][2][3] ==
+            ["stream", call("put", call("literalDeclaration", DECIMAL_DIGITS, count))],
+            "incorrect literal extent")
     emit = bodies["procExpr"]
     require(emit[0] == kind and emit[5] == ["if", text, [
         ["if", ["!", value], [put("(0LL)", "return")], []],
@@ -4153,10 +4210,10 @@ def check_temp_layout(procedures, bodies, put):
 
     emit = bodies["procExpr"]
     capacity = at("capacity")
-    require(bodies["emitDefinition"][3:5] == [
-        ["set", capacity, at("scratch", "i")],
-        ["if", capacity, [put("V t["), ["do", call("num", capacity)], put("];")], []]],
-        "emitDefinition: incorrect temporary capacity")
+    require(bodies["showC"][0][2][1:3] == [
+        ["set", capacity, at("scratch", "f")],
+        ["stream", call("put", call("tempDeclaration", DECIMAL_DIGITS, capacity))]],
+        "showC: incorrect temporary capacity")
 
     def ref(index):
         return ["stream", call("put", call("tmp", DECIMAL_DIGITS, index, capacity))]
@@ -8695,27 +8752,33 @@ def check_node_order(bodies, sequence, guard, issue):
     # Parallel declarations use source slots. Serial initializers follow
     # the verified permutation. Only intermediate strings need an alias.
     output = bodies["showC"]
-    alias = [put("    const char *v"), num("idx"), put(" = s"), num("idx"), put(".data;\n")]
-    require(output[1] == ["var", "asText", ["==", at("outUnit", at("spec", "f")), ["text", "$string"]]]
-            and output[4:7] == [["var", "args", at("arity", "f")], ["var", "j", 0], put(choose("args", "(", "(void"))]
-            and output[7][:2] == ["while", ["<", "j", "args"]]
-            and output[7][2][-2] == guard("width", ["stream", call("put",
-                call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))])
-            and output[8:] == [
-                ["if", body, [put(") "), ["return", call("emitFlow", body, "asText")]], []],
-                put(") {\n"), ["var", "nodes", count], ["set", "j", 0],
-                ["while", ["<", "j", "nodes"], [
-                    ["var", "rowId", ["+", first, "j"]],
-                    ["var", "n", ["?:", "concurrent", "rowId", at("order", "rowId")]],
-                    ["var", "text", text("n")], ["var", "idx", ["+", "args", ["%", "n", 32]]],
-                    put(choose("text", "    struct cl_string s", "    long long v")), num("idx"),
-                    ["if", ["!", "concurrent"], [put(" = "), expr("n", "text")], []], put(";\n"),
-                    ["if", ["&&", "text", ["<", ["+", "j", 1], "nodes"]], alias, []],
-                    ["set", "j", ["+", "j", 1]]]],
-                guard("concurrent", ["do", call("emitWaves", "f", 1)]),
-                put(choose("asText", "    return s", "    return v")),
-                num(call("retSlot", "args", "nodes")), put(";\n}\n", "return")],
-            "showC: incorrect declaration order, string alias or result")
+    def stream(name, *args):
+        return ["stream", call("put", call(name, *args))]
+
+    row = ["+", first, "j"]
+    advance = ["set", "j", ["+", "j", 1]]
+    require(output[1:] == [
+        ["var", "asText", ["==", at("outUnit", at("spec", "f")), ["text", "$string"]]],
+        ["var", "args", at("arity", "f")],
+        stream("functionHead", at("fnName", "f"), at("exempt", "f"), "asText", "args"),
+        ["var", "j", 0], ["while", ["<", "j", "args"], [
+            ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
+            ["var", "width", at("extent", parameter_row("p"))],
+            stream("formalHead", DECIMAL_DIGITS, "j", ["==", at("paramUnit", "p"), ["text", "$string"]],
+                   "width", at("updateCount", "p")),
+            stream("showView", DECIMAL_DIGITS, "width", ["text", ""], 0), advance]],
+        ["if", body, [put(") "), ["return", call("emitFlow", body, "asText")]], []],
+        put(") {\n"), ["var", "nodes", count], ["set", "j", 0],
+        ["while", ["<", "j", "nodes"], [
+            ["var", "n", ["?:", "concurrent", row, at("order", row)]],
+            ["var", "text", text("n")], ["var", "idx", ["+", "args", ["%", "n", 32]]],
+            stream("bindingText", DECIMAL_DIGITS, "idx", "text", "concurrent"),
+            ["if", ["!", "concurrent"], [expr("n", "text")], []],
+            stream("bindingText", DECIMAL_DIGITS, "idx", "text", ["+", 2, ["<", ["+", "j", 1], "nodes"]]),
+            advance]],
+        guard("concurrent", ["do", call("emitWaves", "f", 1)]),
+        stream("bindingText", DECIMAL_DIGITS, call("retSlot", "args", "nodes"), "asText", 4),
+        ["return", 0]], "showC: incorrect declaration order, string alias or result")
 
     # Use the same range and predicate for the C width and both views.
     def scan(action):

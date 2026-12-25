@@ -1,16 +1,3 @@
-unverified proc emitDefinition(i) uses [pureCount,showC,moduleSignature,put,capacity,scratch,num,emitBlock,body,literalCount] {
-    [i,pureCount] if (i<=pureCount[0]) { [showC,i] return showC(i,0); }
-    [moduleSignature,i] moduleSignature(i); [put] put("{");
-    [capacity,scratch,i] capacity[0] = scratch[i];
-    [capacity] if (capacity[0]) { [put] put("V t["); [num,capacity] num(capacity[0]); [put] put("];"); }
-    [literalCount,i] if (literalCount[i]) { [put] put("static V l["); [num,literalCount,i] num(literalCount[i]); [put] put("];"); }
-    [put] put("cl_enter();\n");
-    [emitBlock,body,i] emitBlock(body[i]);
-    [put] put("}\n");
-    [] return 0;
-}
-
-
 // Only the actual writes need the output stream. The checked rule
 // chooses the spelling for the complete signed range in each mode.
 unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
@@ -221,20 +208,25 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pr
     }
     [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");
 }
-unverified proc showC(f,concurrent) uses [showView,parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
-    [exempt,f] if (exempt[f]) { [put] put("/* unverified */\n"); }
+unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scratch,tempDeclaration,literalDeclaration,literalCount,emitBlock,functionHead,formalHead,bindingText,showView,parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
+    [f,pureCount] if (f>pureCount[0]) {
+        [moduleSignature,f] moduleSignature(f);
+        [capacity,scratch,f] capacity[0] = scratch[f];
+        [put,tempDeclaration,capacity] stream put(tempDeclaration("0123456789",capacity[0]));
+        [put,literalDeclaration,literalCount,f] stream put(literalDeclaration("0123456789",literalCount[f]));
+        [emitBlock,body,f] emitBlock(body[f]);
+        [put] return put("}\n");
+    }
     [outUnit,spec,f] var asText = outUnit[spec[f]]=="$string";
-    [put,asText] put(asText ? "static struct cl_string f_" : "static long long f_"); [put,fnName,f] put(fnName[f]);
     [arity,f] var args = arity[f];
+    [put,functionHead,fnName,f,exempt,asText,args] stream put(functionHead(fnName[f],exempt[f],asText,args));
     [] var j = 0;
-    [put,args] put(args ? "(" : "(void");
     [j,args] while (j<args) {
-        [j] if (j) { [put] put(", "); }
         [spec,f,j] var p = spec[f]*8+j;
         [parameterRow,extent,p] var width = extent[parameterRow(p)];
-        [width,updateCount,p] if (width && !updateCount[p]) { [put] put("const "); }
-        [put,paramUnit,p] put(paramUnit[p]=="$string" ? "const char *v" : "long long v"); [num,j] num(j);
-        [width] if (width) { [put,showView,width] stream put(showView("0123456789",width,"",0)); }
+        [put,formalHead,j,paramUnit,p,width,updateCount] stream put(
+            formalHead("0123456789",j,paramUnit[p]=="$string",width,updateCount[p]));
+        [put,showView,width] stream put(showView("0123456789",width,"",0));
         [j] j = j+1;
     }
     [body,f] if (body[f]) { [put] put(") "); [emitFlow,body,f,asText] return emitFlow(body[f],asText); }
@@ -244,20 +236,17 @@ unverified proc showC(f,concurrent) uses [showView,parameterRow,outUnit,paramUni
     [nodeCount,f] var nodes = nodeCount[f];
     [] j = 0;
     [j,nodes] while (j<nodes) {
-        [f,j] var rowId = f*32+j;
-        [order,concurrent,rowId] var n = concurrent ? rowId : order[rowId];
+        [concurrent,f,j,order] var n = concurrent ? f*32+j : order[f*32+j];
         [nodeUnit,n] var text = nodeUnit[n]=="$string";
         [args,n] var idx = args+n%32;
-        [put,text] put(text ? "    struct cl_string s" : "    long long v"); [num,idx] num(idx);
-        [concurrent] if (!concurrent) { [put] put(" = "); [showExpr,nodeExpr,n,text] showExpr(nodeExpr[n],text ? 3 : 2); }
-        [put] put(";\n");
-        [text,j,nodes] if (text && j+1<nodes) {
-            [put] put("    const char *v"); [num,idx] num(idx); [put] put(" = s"); [num,idx] num(idx); [put] put(".data;\n");
-        }
+        [put,bindingText,idx,text,concurrent] stream put(bindingText("0123456789",idx,text,concurrent));
+        [concurrent] if (!concurrent) { [showExpr,nodeExpr,n,text] showExpr(nodeExpr[n],text ? 3 : 2); }
+        [put,bindingText,idx,text,j,nodes] stream put(bindingText("0123456789",idx,text,2+(j+1<nodes)));
         [j] j = j+1;
     }
     [concurrent] if (concurrent) { [emitWaves,f] emitWaves(f,1); }
-    [put,asText] put(asText ? "    return s" : "    return v"); [num,retSlot,args,nodes] num(retSlot(args,nodes)); [put] return put(";\n}\n");
+    [put,bindingText,retSlot,args,nodes,asText] stream put(bindingText("0123456789",retSlot(args,nodes),asText,4));
+    [] return 0;
 }
 unverified proc emitPure(f) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");

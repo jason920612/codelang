@@ -94,6 +94,29 @@ reject("${broken}" "proof-required SignatureHead")
 string(REPLACE [=[" cl_api_" + name) + (countArgs == 0 ?]=]
                [=[" cl_api_" + name) + (countArgs == 1 ?]=] broken "${original}")
 reject("${broken}" "proof-required SignatureHead")
+string(REPLACE [=[[name,skipped,asText,countArgs] return (skipped == 1]=]
+               [=[[name,skipped,asText,countArgs] return (skipped == 0]=] broken "${original}")
+reject("${broken}" "proof-required FunctionHead")
+string(REPLACE [=[[digits,position,asText,width,writes] return (position == 0 ? "" : ", ") + (width > 0 && writes == 0]=]
+               [=[[digits,position,asText,width,writes] return (position == 0 ? "" : ", ") + (width > 0 && writes == 1]=] broken "${original}")
+reject("${broken}" "proof-required FormalHead")
+string(REPLACE [=[[mode,asText] if (mode == 3 && asText == 1)]=]
+               [=[[mode,asText] if (mode == 2 && asText == 1)]=] broken "${original}")
+reject("${broken}" "proof-required BindingText")
+string(REPLACE [=[[asText,index] return (asText == 1 ? "    return s"]=]
+               [=[[asText,index] return (asText == 0 ? "    return s"]=] broken "${original}")
+reject("${broken}" "proof-required BindingText")
+string(REPLACE [=[[digits,words] return "{" + (words == 0]=]
+               [=[[digits,words] return "{" + (words <= 1]=] broken "${original}")
+reject("${broken}" "proof-required TempDeclaration")
+string(REPLACE [=[[digits,literals] return (literals == 0]=]
+               [=[[digits,literals] return (literals <= 1]=] broken "${original}")
+reject("${broken}" "proof-required LiteralDeclaration")
+string(REPLACE [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
+        (literals < 10000]=]
+               [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
+        (literals <= 10000]=] broken "${original}")
+reject("${broken}" "proof-required LiteralDeclaration")
 string(REPLACE [=[[width] if (width > 0) { [argType,name,position]]=]
                [=[[width] if (width > 1) { [argType,name,position]]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")

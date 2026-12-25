@@ -107,21 +107,23 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
     }
     [] return 0;
 }
-unverified proc emitUnit(f) uses [incremental,emitDefinition,pureCount,fnName,bodyKey,cacheGet,codeHits,warn,capture,emitted,cachePut] {
-    [incremental] if (!incremental[0]) { [emitDefinition,f] return emitDefinition(f); }
-    [f,pureCount] var group = f<=pureCount[0] ? 3 : 4;
-    [fnName,f] var name = fnName[f];
-    [bodyKey,f] bodyKey(f);
-    [cacheGet,group,name] if (cacheGet(group,name,0)) {
-        [codeHits] codeHits[0] = codeHits[0]+1;
-    } else {
-        [warn] warn("emit "); [warn,name] warn(name); [warn] warn("\n");
-        [capture] capture();
-        [emitDefinition,f] emitDefinition(f);
+unverified proc emitUnit(f) uses [incremental,showC,pureCount,fnName,bodyKey,cacheGet,codeHits,warn,capture,emitted,cachePut] {
+    [incremental] if (incremental[0]) {
+        [f,pureCount] var group = 3+(f>pureCount[0]);
+        [fnName,f] var name = fnName[f];
+        [bodyKey,f] bodyKey(f);
+        [cacheGet,group,name] if (cacheGet(group,name,0)) {
+            [codeHits] codeHits[0] = codeHits[0]+1;
+        } else {
+            [warn] warn("emit "); [warn,name] warn(name); [warn] warn("\n");
+            [capture] capture();
+            [showC,f] showC(f,0);
+        }
+        [emitted] emitted[0] = emitted[0]+1;
+        // Code groups stream either the hit or the newly captured bytes.
+        [cachePut,group,name] return cachePut(group,name,0,0);
     }
-    [emitted] emitted[0] = emitted[0]+1;
-    // Code groups stream either the hit or the newly captured bytes.
-    [cachePut,group,name] return cachePut(group,name,0,0);
+    [showC,f] return showC(f,0);
 }
 unverified proc complete(status) uses [incremental,cacheCommit,warn,warnNum,pureCount,proofHits,emitted,codeHits] {
     [status,incremental] if (status==0 && incremental[0]) {

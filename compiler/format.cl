@@ -307,6 +307,88 @@ proc signatureHead implements SignatureHead {
         "struct cl_result_" + name + " cl_api_" + name) + (countArgs == 0 ? "(void" : "(");
 }
 
+intent FunctionHead(name: string, skipped: 0..1, asText: 0..1, countArgs: 0..8) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (skipped == 1 ? "/* unverified */\n" : "") +
+        (asText == 1 ? "static struct cl_string f_" : "static long long f_") +
+        name + (countArgs == 0 ? "(void" : "(");
+}
+proc functionHead implements FunctionHead {
+    [name,skipped,asText,countArgs] return (skipped == 1 ? "/* unverified */\n" : "") +
+        (asText == 1 ? "static struct cl_string f_" : "static long long f_") +
+        name + (countArgs == 0 ? "(void" : "(");
+}
+
+intent FormalHead(digits: string, position: 0..7, asText: 0..1, width: 0..1024, writes: 0..16) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == (position == 0 ? "" : ", ") + (width > 0 && writes == 0 ? "const " : "") +
+        (asText == 1 ? "const char *v" : "long long v") + digits[position:position+1];
+}
+proc formalHead implements FormalHead {
+    [digits,position,asText,width,writes] return (position == 0 ? "" : ", ") + (width > 0 && writes == 0 ? "const " : "") +
+        (asText == 1 ? "const char *v" : "long long v") + digits[position:position+1];
+}
+
+// Modes 0/1 start serial/parallel bindings. Modes 2/3 end the final/intermediate
+// binding. Only an intermediate string needs a data alias. Mode 4 returns the result.
+intent BindingText(digits: string, position: 0..39, asText: 0..1, mode: 0..4) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == (mode < 2 ?
+        (asText == 1 ? "    struct cl_string s" : "    long long v") + ((position < 10 ? "" : digits[position/10:position/10+1]) + digits[position%10:position%10+1]) +
+        (mode == 0 ? " = " : "") : mode == 4 ?
+        (asText == 1 ? "    return s" : "    return v") + ((position < 10 ? "" : digits[position/10:position/10+1]) + digits[position%10:position%10+1]) + ";\n}\n" :
+        mode == 3 && asText == 1 ?
+        ";\n    const char *v" + ((position < 10 ? "" : digits[position/10:position/10+1]) + digits[position%10:position%10+1]) + " = s" + ((position < 10 ? "" : digits[position/10:position/10+1]) + digits[position%10:position%10+1]) + ".data;\n" : ";\n");
+}
+proc bindingText implements BindingText {
+    [widthText,digits,position] var index: string = widthText(digits,position);
+    [mode] if (mode < 2) {
+        [asText,index,mode] return (asText == 1 ? "    struct cl_string s" : "    long long v") + index +
+            (mode == 0 ? " = " : "");
+    }
+    [mode] if (mode == 4) {
+        [asText,index] return (asText == 1 ? "    return s" : "    return v") + index + ";\n}\n";
+    }
+    [mode,asText] if (mode == 3 && asText == 1) {
+        [index] return ";\n    const char *v" + index + " = s" + index + ".data;\n";
+    }
+    [] return ";\n";
+}
+
+// Keep the two independent storage bounds in separate proofs.
+intent TempDeclaration(digits: string, words: 0..64) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == "{" + (words == 0 ? "" : "V t[" +
+        (words < 10 ? "" : digits[words/10:words/10+1]) + digits[words%10:words%10+1] + "];");
+}
+proc tempDeclaration implements TempDeclaration {
+    [digits,words] return "{" + (words == 0 ? "" : "V t[" +
+        (words < 10 ? "" : digits[words/10:words/10+1]) + digits[words%10:words%10+1] + "];");
+}
+
+intent LiteralDeclaration(digits: string, literals: 0..65535) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == (literals == 0 ? "" : "static V l[" +
+        (literals < 10000 ? "" : digits[literals/10000:literals/10000+1]) +
+        (literals < 1000 ? "" : digits[literals/1000%10:literals/1000%10+1]) +
+        (literals < 100 ? "" : digits[literals/100%10:literals/100%10+1]) +
+        (literals < 10 ? "" : digits[literals/10%10:literals/10%10+1]) +
+        digits[literals%10:literals%10+1] + "];") + "cl_enter();\n";
+}
+proc literalDeclaration implements LiteralDeclaration {
+    [digits,literals] return (literals == 0 ? "" : "static V l[" +
+        (literals < 10000 ? "" : digits[literals/10000:literals/10000+1]) +
+        (literals < 1000 ? "" : digits[literals/1000%10:literals/1000%10+1]) +
+        (literals < 100 ? "" : digits[literals/100%10:literals/100%10+1]) +
+        (literals < 10 ? "" : digits[literals/10%10:literals/10%10+1]) +
+        digits[literals%10:literals%10+1] + "];") + "cl_enter();\n";
+}
+
 intent ModuleArgument(name: string, position: 0..7, width: 0..1024, asText: 0..1) -> string {
     uses [ArgType];
     requires #name > 0 && #name <= 63;
