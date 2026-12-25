@@ -325,7 +325,7 @@ INTEGER_OUTPUTS = {
     "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
     **{name: [(at(k, "p"), 2) for k in ("lower", "upper")]
-       for name in ("boundary", "emitInput", "emitModule")},
+       for name in ("boundary", "emitInput")},
 }
 # Each root has a fixed reader and depth. Shared clauses normalize
 # graph format versions to 1 so version 2 does not lose a nesting level.
@@ -1771,7 +1771,7 @@ def count_text(key):
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "reportLayout", "reportOpening", "reportIndex", "reportSeparator",
-                    "traceHeader", "traceFields", "signatureHead", "moduleArgument",
+                    "traceHeader", "traceFields", "signatureHead", "moduleArgument", "textInput", "numberInput", "entryCall",
                     "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
@@ -1781,6 +1781,12 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "r
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "showEdges")
+
+
+def entry_fields(command):
+    """One-digit C parameter names, spaced only in the module wrapper."""
+    names = ["v" + str(i) for i in range(8)]
+    return ["?:", command, ["text", ",".join(names)], ["text", ", ".join(names)]]
 
 
 def check_format_contracts(functions):
@@ -1868,6 +1874,57 @@ def check_format_contracts(functions):
 
     def choice(key, yes, no):
         return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
+
+    # The same parameter index must occur at every use. The two argv
+    # offsets themselves are inserted by emitInput between these fragments.
+    pos = ["position", [0, 7]]
+    index = decimal_digit("position")
+    def fragment(pattern):
+        parts = pattern.split("{}")
+        return join(["text", parts[0]], *(v for part in parts[1:] for v in (index, ["text", part])))
+
+    pieces = ("    const char *v{} = input{}.data;\n    if (cl_text_length(v{})<0) return r;\n",
+              "#ifdef _WIN32\n    char utf8{}[4097];\n    const char *v{}=cl_text_arg(argc,",
+              ",utf8{});\n#else\n    const char *v{}=argv[",
+              "];\n#endif\n    if (!v{} || strlen(v{})>4096) return 2;\n")
+    result = fragment(pieces[-1])
+    for i in (2, 1, 0):
+        result = ["?:", ["==", "partId", i], fragment(pieces[i]), result]
+    rule("textInput", [digits, pos, ["partId", [0, 3]]], ["string"], ["==", "result", result], alphabet)
+
+    zero = ["==", "width", 0]
+    command = ["==", "cmd", 1]
+    array = join(["text", "["], decimal, ["text", "];\n    for(int j=0; j<"], decimal, ["text", "; ++j) {\n"])
+    parse = join(["text", "    long long v"], index, ["?:", zero, ["text", ";\n"], array],
+                 ["text", "    errno=0;\n    v"], index, ["?:", zero, ["text", ""], ["text", "[j]"]],
+                 ["text", "=strtoll(argv["])
+    writable = [">", "writes", 0]
+    pointer = ["?:", writable, ["text", "    long long *v"], ["text", "    const long long *v"]]
+    view = join(pointer, index, ["text", " = input"], index, ["text", ".data;\n    for (int j=0; j<"],
+                decimal, ["text", "; ++j)\n"])
+    borrow = join(["?:", zero, ["text", ""], view], ["text", "    if (v"])
+    rule("numberInput", [digits, pos, ["width", [0, 1024]], ["writes", [0, 16]], ["cmd", bit]], ["string"],
+         ["==", "result", ["?:", command, parse, borrow]], alphabet, uses=["WidthText"], width="i64")
+
+    # Derive both endpoint formulas from the variable and separator lengths.
+    def prefix_length(separator):
+        return ["-", ["*", "countArgs", 2 + len(separator)], len(separator)]
+
+    count = ["?:", ["==", "countArgs", 0], 0, ["?:", command, prefix_length(","), prefix_length(", ")]]
+    invocation = join("name", ["text", "("], ["span", "fields", 0, count])
+    module = ["==", "cmd", 0]
+    assignment = choice("asText", "    struct cl_string result = f_", "    long long result = f_")
+    printing = choice("asText", '    return printf("%s\\n",f_', '    return printf("%lld\\n",f_')
+    before = ["?:", module, ["text", "    r.value = f_"], ["?:", writable, assignment, printing]]
+    finish = ")<0 || fflush(stdout) ? 2 : 0;\n}\n"
+    no_updates = choice("asText", ").data" + finish, ")" + finish)
+    updates = choice("asText", ');\n    if (printf("%s",result.data)<0) return 2;\n',
+                     ');\n    if (printf("%lld",result)<0) return 2;\n')
+    after = ["?:", module, ["text", ");\n"], ["?:", ["==", "writes", 0], no_updates, updates]]
+    rule("entryCall", [["name", ["string"]], ["fields", ["string"]], ["countArgs", [0, 8]],
+                       ["asText", bit], ["writes", [0, 8]], ["cmd", bit]], ["string"],
+         ["==", "result", join(before, invocation, after)],
+         ["&&", name_limit, ["==", "fields", entry_fields(command)]])
 
     function = join(choice("skipped", "/* unverified */\n", ""),
                     choice("asText", "static struct cl_string f_", "static long long f_"), "name", opened)
@@ -2260,6 +2317,11 @@ def check_streams(procedures, bodies):
         require({p["proc"] for p in procedures if key in p["uses"]} == users, key + ": wrong stream clients")
 
 
+def entry_route():
+    raw_program = ["&&", ["==", "mode", 2], [">", "f", at("pureCount")]]
+    return ["?:", raw_program, call("emitProcs", "f"), call("emitModule", "f", ["-", "mode", 3])]
+
+
 def check_command_routes(main):
     """Keep the three verified decisions attached to the actual argv and exits."""
     from prove_runtime import require
@@ -2333,8 +2395,7 @@ def check_command_routes(main):
         when(["!", "mode"], done("reportProcs", call("reportLayout", "command"))),
         ["var", "f", at("fnIndex", owner)], when(["!", "f"], ["do", call("issue", 1, unknown, owner)]),
         when(context, ["do", call("localGraph", "f", ["?:", eq("argc", 5), target, whole], "links")], newline),
-        when([">=", "mode", 3], done("emitModule", "f", ["-", "mode", 3])),
-        when(eq("mode", 2), ["return", call("complete", ["?:", raw, call("emitProcs", "f"), call("emitPure", "f")])]),
+        when([">=", "mode", 2], ["return", call("complete", entry_route())]),
         when(raw, ["return", call("issue", 1, ["text", "emit-c"], ["text", "compile procedures with the runtime"])]),
         done("runPure", "f", "argc")], "main: incorrect report, context or executable route")
 
@@ -2483,6 +2544,8 @@ def check_format_output(procedures):
     check_reports(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
+                         ("textInput", {"emitInput"}), ("numberInput", {"emitInput"}),
+                         ("emitInput", {"emitModule"}), ("entryCall", {"emitModule"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
                          ("argumentLabel", {"showContract", "showEdges", "effectRecord"}),
@@ -3176,14 +3239,16 @@ def check_unit_storage(procedures, buffers):
         do("put", "v"), do("put", text("[")), operand(0, 0),
         guard(["!=", "k", text("at")], do("put", ["?:", kind("span"), text(":"), text(", ")]), operand(1, 0)),
         finish(text("]"))), "wrong source index or slice")
-    require(bodies["emitModule"][6] == guard(at("strings"), *(do("put", text(s)) for s in TEXT_HELPERS)),
+    entry = bodies["emitModule"]
+    require(entry[2][:2] == ["if", "cmd"] and entry[2][3][-1] == guard(at("strings"), do("put", text("".join(TEXT_HELPERS)))),
             "incorrect freestanding byte comparison")
     helper = do("put", call("emitSpan", at("strings", 2)))
-    require(bodies["emitProcs"][4] == helper and bodies["emitModule"][8] == helper,
+    require(bodies["emitProcs"][4] == helper and entry[4] == helper,
             "missing string span helper")
     require(bodies["emitProcs"][3] == do("put", call("emitJoin", at("ownedText"), 0)) and
-            bodies["emitModule"][7] == do("put", call("emitJoin", at("ownedText"), 1)) and
-            bodies["emitModule"][-9] == do("put", text("    r.value = f_")), "unowned module result")
+            entry[3] == do("put", call("emitJoin", at("ownedText"), ["!", "cmd"])) and
+            entry[9] == ["var", "asText", ["==", at("outUnit", "s"), text("$string")]] and
+            entry[14] == entry_call_site(), "unowned module result")
     require(expr[7][2][-1] == call_close(), "wrong C string value or lifetime")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
@@ -4712,7 +4777,12 @@ def check_temp_layout(procedures, bodies, put):
             ["set", "right", step("right", "b")], inc]], ["return", 0]], "emitGuards: incorrect temporary pair")
 
 
-ARGUMENT_PROCEDURES = ("runPure", "emitPure", "emitInput", "boundary")
+ARGUMENT_PROCEDURES = ("runPure", "emitModule", "emitInput", "boundary")
+
+
+def entry_call_site():
+    invocation = call("entryCall", at("fnName", "f"), entry_fields("cmd"), at("arity", "f"), "asText", "writes", "cmd")
+    return ["stream", call("put", invocation)]
 
 
 def check_argument_layout(procedures, functions):
@@ -4776,59 +4846,75 @@ def check_argument_layout(procedures, functions):
         loop("j", arity, slot, updates), ["return", call("put", ["text", "\n"])]],
         "runPure: incorrect argument layout")
 
-    # Both argv references must use the same index. All three variable
-    # references must address the same scalar or array element.
+    # An offset of zero is reserved for a module argument. The Windows
+    # and ordinary argv paths must consume the same nonzero offset. In
+    # either case both comparisons address the same value or array cell.
+    def stream(name, *args):
+        return ["stream", call("put", call(name, DECIMAL_DIGITS, "i", *args))]
+
+    command = ["!=", "offset", 0]
     value = [num("i"), branch("width", [put("[j]")])]
-    index = [num("offset"), branch("width", [put("+j")])]
+    text = [stream("textInput", command), branch("offset", [
+        num("offset"), stream("textInput", 2), num("offset"), stream("textInput", 3)]), ["return", 0]]
+    parse = [num("offset"), branch("width", [put("+j")]), put("],&end,10);\n    if (errno || end==argv["),
+             num("offset"), action("put", select("width", "+j] || *end || v", "] || *end || v"))]
+    failure = ["?:", ["!", "offset"], ["text", ") return r;\n"],
+               select("width", ") return 2;\n    }\n", ") return 2;\n")]
     require(bodies["emitInput"] == [
-        branch(text_param, [put("#ifdef _WIN32\n    char utf8"), num("i"),
-                            put("[4097];\n    const char *v"), num("i"), put("=cl_text_arg(argc,"),
-                            num("offset"), put(",utf8"), num("i"), put(");\n#else\n    const char *v"),
-                            num("i"), put("=argv["), num("offset"), put("];\n#endif\n    if (!v"),
-                            num("i"), put(" || strlen(v"), num("i"),
-                            ["return", call("put", ["text", ")>4096) return 2;\n"])]]),
-        ["var", "width", width], put("    long long v"), num("i"),
-        branch("width", [put("["), num("width"), put("];\n    for(int j=0; j<"), num("width"),
-                         put("; ++j) {\n")], [put(";\n")]),
-        put("    errno=0;\n    v"), *value, put("=strtoll(argv["), *index,
-        put("],&end,10);\n    if (errno || end==argv["), *index, put("] || *end || v"), *value,
-        put("<"), action("showNumber", at("lower", "p"), 2), put(" || v"), *value,
-        put(">"), action("showNumber", at("upper", "p"), 2), put(") return 2;\n"),
-        branch("width", [put("    }\n")]), ["return", 0]], "emitInput: incorrect argument decoding")
+        branch(text_param, text), ["var", "width", width],
+        stream("numberInput", "width", at("updateCount", "p"), command),
+        branch("offset", parse), *value, action("put", select("offset", "<", " < ")),
+        action("showNumber", at("lower", "p"), 2), put(" || v"), *value, action("put", select("offset", ">", " > ")),
+        action("showNumber", at("upper", "p"), 2), ["return", call("put", failure)]],
+        "emitInput: incorrect argument decoding")
+
+    # check_trace_storage pins the four opening operations in the non-CLI
+    # arm to the exemption gate, dependency scan and module header.
+    entry = bodies["emitModule"]
+    require(entry[:2] == [["var", "cmd", ["<", "mode", 0]], ["var", "i", 1]] and entry[2][:2] == ["if", "cmd"]
+            and entry[2][3][4:] == [branch(["==", "mode", 1], [["return", 0]]),
+                                    branch(at("strings"), [put("".join(TEXT_HELPERS))])],
+            "emitModule: incorrect entry selection")
+    require(entry[2][2] == [put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n"),
+        branch(at("strings"), [put(
+            '#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n'
+            '#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,"shell32.lib")\n#endif\n'
+            'static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n'
+            '    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n'
+            '    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, '
+            'args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n')])],
+        "emitModule: incorrect Windows string conversion")
 
     reset = ["set", "i", 0]
     pre = at("pre", "s")
-    show = branch(at("updateCount", "p"), [
-        put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
-        put("[j])<0) return 2;\n")])
-    write_back = [action("put", select("asText", ');\n    if (printf("%s",result.data)<0) return 2;\n',
-                                       ');\n    if (printf("%lld",result)<0) return 2;\n')), reset,
-                  loop("i", arity, ["var", "p", ["+", row, "i"]], show),
-                  ["return", call("put", ["text", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n"])]]
-    require(bodies["emitPure"][1] == branch(at("strings"), [
-        put('#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n'
-            '#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,"shell32.lib")\n#endif\n'),
-        put('static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n'
-            '    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n'),
-        put('    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, '
-            'args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n')
-    ]), "incorrect Windows string conversion")
-    require(bodies["emitPure"][2] == action("put", call("emitJoin", at("ownedText"), 0)) and
-            bodies["emitPure"][3] == action("put", call("emitSpan", at("strings", 2))) and bodies["emitPure"][6:] == [
-        declaration, put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
-        put(") return 2;\n"), branch(arity, [put("    char *end;\n")]),
-        branch(at("strings"), [put("    (void)argv;\n"), branch(arity, [put("    (void)sizeof end;\n")])]), reset,
-        loop("i", arity, action("emitInput", "i", ["+", row, "i"], offset(1, "i"))),
-        branch(pre, [put("    if (!("), action("showExpr", pre, 2), put(")) return 2;\n")]),
-        ["var", "writes", at("writeCount", "s")],
-        ["var", "asText", text_out],
-        action("put", ["?:", "writes", select("asText", "    struct cl_string result = f_", "    long long result = f_"),
-                       select("asText", '    return printf("%s\\n",f_', '    return printf("%lld\\n",f_')]),
-        action("put", at("fnName", "f")), put("("), reset,
-        loop("i", arity, branch("i", [put(",")]), put("v"), num("i")), branch("writes", write_back),
-        action("put", select("asText", ").data", ")")),
-        ["return", call("put", ["text", ")<0 || fflush(stdout) ? 2 : 0;\n}\n"])]],
-        "emitPure: incorrect argument layout")
+    parallel = ["&&", ["==", "mode", 2], ["==", "g", "f"]]
+    schedule = loop("i", at("pureCount"), ["var", "g", at("schedule", "i")],
+                    branch(["||", "cmd", at("reached", "g")], [
+                        branch(parallel, [action("showC", "f", 1)], [action("emitUnit", "g")])]))
+    cli = [put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
+           put(") return 2;\n"), branch(arity, [put("    char *end;\n")]),
+           branch(at("strings"), [put("    (void)argv;\n"), branch(arity, [put("    (void)sizeof end;\n")])])]
+    module = [action("moduleSignature", "f"), put(" {\n    struct cl_result_"), action("put", at("fnName", "f")),
+              action("put", select("asText", " r = {1, {{0}}", " r = {1, 0")), reset,
+              loop("i", "writes", put(", {{0}}")), put("};\n")]
+    check = branch(pre, [action("put", select("cmd", "    if (!(", "    r.status = 2;\n    if (!(")),
+                         action("showExpr", pre, 2), action("put", select("cmd", ")) return 2;\n", ")) return r;\n"))])
+    print_array = [put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
+                   put("[j])<0) return 2;\n")]
+    copy_array = [put("    r.updated"), branch([">", "writes", 1], [num("i")]),
+                  put(" = input"), num("i"), put(";\n")]
+    output = branch(at("updateCount", "p"), [branch("cmd", print_array, copy_array)])
+    finish = select("cmd", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n",
+                    "    r.status = 0;\n    return r;\n}\n")
+    position = ["+", row, "i"]
+    require(entry[3:] == [
+        action("put", call("emitJoin", at("ownedText"), ["!", "cmd"])), action("put", call("emitSpan", at("strings", 2))),
+        reset, schedule, declaration, ["var", "writes", at("writeCount", "s")], ["var", "asText", text_out],
+        branch("cmd", cli, module), reset,
+        loop("i", arity, action("emitInput", "i", position, ["?:", "cmd", offset(1, "i"), 0])),
+        check, entry_call_site(), branch(["&&", "cmd", ["!", "writes"]], [["return", 0]]), reset,
+        loop("i", arity, ["var", "p", position], output), ["return", call("put", finish)]],
+        "emitModule: incorrect argument layout")
 
     # The wrapper sits between an unverified caller and a verified body.
     # Its input declarations, guards and actuals must all use the same
@@ -6969,8 +7055,10 @@ def check_reachability(procedures, functions, block, record):
             ["while", ["<=", "j", "sizeOfList"], rows], advance("section")]],
         ["return", call("put", end)]], "showEffects: wrong reachable builtin or exemption list")
     check_policy(procedures, functions, block)
-    require(block("emitModule")[:5] == [
-        reject([">", "f", at("pureCount")], "f"), start, ["var", "i", 1],
+    entry = block("emitModule")
+    require(entry[:2] == [["var", "cmd", ["<", "mode", 0]], ["var", "i", 1]] and
+            entry[2][:2] == ["if", "cmd"] and entry[2][3][:4] == [
+        reject([">", "f", at("pureCount")], "f"), start,
         ["while", ["<=", "i", at("pureCount")], [reject(exempt("i", at("reached", "i")), "i"), advance("i")]],
         ["do", call("moduleHeader", "f")]], "emitModule: wrong module exemption gate")
 
@@ -7007,8 +7095,8 @@ def check_reachability(procedures, functions, block, record):
     main = next(p for p in procedures if p["proc"] == "main")
     for stmt in graph_statements(main["body"]):
         for name in routes.intersection(stmt[0]):
-            require(stmt[1] == "return" and stmt[2][:2] == ["call", "complete"] and
-                    stmt[2][2][:2] == ["call", name], name + ": graph traversal may fall through")
+            route = entry_route() if name == "emitModule" else call("context", call("arg", 3))
+            require(stmt[1:] == ["return", call("complete", route)], name + ": graph traversal may fall through")
 
 
 def trace_reference(binding, mode):

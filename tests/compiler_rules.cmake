@@ -213,6 +213,23 @@ reject("${broken}" "proof-required LiteralDeclaration")
 string(REPLACE [=[[width] if (width > 0) { [argType,name,position]]=]
                [=[[width] if (width > 1) { [argType,name,position]]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE [=[[id] return ",utf8" + id +]=]
+               [=[[id] return ",utf8" + "0" +]=] broken "${original}")
+reject("${broken}" "proof-required TextInput")
+string(REPLACE [=[[writes,id,n] return (writes > 0 ?]=]
+               [=[[writes,id,n] return (writes > 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required NumberInput")
+string(REPLACE [=[[id,width,n] return "    long long v" + id +]=]
+               [=[[id,width,n] return "    long long v" + "0" +]=] broken "${original}")
+reject("${broken}" "proof-required NumberInput")
+string(REPLACE [=[var end = countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-1 : countArgs*4-2;]=]
+               [=[var end = countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-2 : countArgs*4-2;]=] broken "${original}")
+reject("${broken}" "proof-required EntryCall")
+string(REPLACE [=[[writes] if (writes == 0) {
+        [invocation,asText]]=]
+               [=[[writes] if (writes <= 1) {
+        [invocation,asText]]=] broken "${original}")
+reject("${broken}" "proof-required EntryCall")
 string(REPLACE [=[[argType,name,position] return argType(name,position) + " input";]=]
                [=[[argType,name,position] return argType(name,7-position) + " input";]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")

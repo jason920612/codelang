@@ -647,3 +647,79 @@ proc rangeTail implements RangeTail {
     [formal] if (formal == 1) { [digits,width,unit,showView] return "]" + showView(digits,width,unit,1) + "]"; }
     [plain,unit,showUnit] return (plain == 1 && #unit > 0 ? ",null" : "") + showUnit(unit,1) + "],";
 }
+
+// Each string argument is either borrowed from its by-value struct
+// or decoded from the same argv offset in both platform branches.
+intent TextInput(digits: string, position: 0..7, partId: 0..3) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == (partId == 0 ? "    const char *v" + digits[position:position+1] + " = input" +
+        digits[position:position+1] + ".data;\n    if (cl_text_length(v" + digits[position:position+1] + ")<0) return r;\n" :
+        partId == 1 ? "#ifdef _WIN32\n    char utf8" + digits[position:position+1] +
+        "[4097];\n    const char *v" + digits[position:position+1] + "=cl_text_arg(argc," :
+        partId == 2 ? ",utf8" + digits[position:position+1] + ");\n#else\n    const char *v" +
+        digits[position:position+1] + "=argv[" : "];\n#endif\n    if (!v" + digits[position:position+1] +
+        " || strlen(v" + digits[position:position+1] + ")>4096) return 2;\n");
+}
+proc textInput implements TextInput {
+    [digits,position] var id: string = digits[position:position+1];
+    [partId] if (partId == 0) { [id] return "    const char *v" + id + " = input" + id +
+        ".data;\n    if (cl_text_length(v" + id + ")<0) return r;\n"; }
+    [partId] if (partId == 1) { [id] return "#ifdef _WIN32\n    char utf8" + id +
+        "[4097];\n    const char *v" + id + "=cl_text_arg(argc,"; }
+    [partId] if (partId == 2) { [id] return ",utf8" + id + ");\n#else\n    const char *v" + id + "=argv["; }
+    [id] return "];\n#endif\n    if (!v" + id + " || strlen(v" + id + ")>4096) return 2;\n";
+}
+
+intent NumberInput<i64>(digits: string, position: 0..7, width: 0..1024, writes: 0..16, cmd: 0..1) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == (cmd == 1 ? "    long long v" + digits[position:position+1] +
+        (width == 0 ? ";\n" : "[" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "];\n    for(int j=0; j<" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "; ++j) {\n") +
+        "    errno=0;\n    v" + digits[position:position+1] + (width == 0 ? "" : "[j]") + "=strtoll(argv[" :
+        (width == 0 ? "" : (writes > 0 ? "    long long *v" : "    const long long *v") +
+        digits[position:position+1] + " = input" + digits[position:position+1] + ".data;\n    for (int j=0; j<" +
+        ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "; ++j)\n") + "    if (v");
+}
+proc numberInput implements NumberInput {
+    [digits,position] var id: string = digits[position:position+1];
+    [digits,width,widthText] var n: string = widthText(digits,width);
+    [cmd] if (cmd == 0) {
+        [width] if (width == 0) { [] return "    if (v"; }
+        [writes,id,n] return (writes > 0 ? "    long long *v" : "    const long long *v") +
+            id + " = input" + id + ".data;\n    for (int j=0; j<" + n + "; ++j)\n" + "    if (v";
+    }
+    [id,width,n] return "    long long v" + id +
+        (width == 0 ? ";\n" : "[" + n + "];\n    for(int j=0; j<" + n + "; ++j) {\n") +
+        "    errno=0;\n    v" + id + (width == 0 ? "" : "[j]") + "=strtoll(argv[";
+}
+
+// The comma spacing is part of the existing C interface's spelling.
+// The selected prefix always ends exactly at the last variable.
+intent EntryCall(name: string, fields: string, countArgs: 0..8, asText: 0..1, writes: 0..8, cmd: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 &&
+        fields == (cmd == 1 ? "v0,v1,v2,v3,v4,v5,v6,v7" : "v0, v1, v2, v3, v4, v5, v6, v7");
+    ensures result == (cmd == 0 ? "    r.value = f_" : writes > 0 ?
+        (asText == 1 ? "    struct cl_string result = f_" : "    long long result = f_") :
+        (asText == 1 ? "    return printf(\"%s\\n\",f_" : "    return printf(\"%lld\\n\",f_")) +
+        (name + "(" + fields[0:countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-1 : countArgs*4-2]) +
+        (cmd == 0 ? ");\n" : writes == 0 ?
+        (asText == 1 ? ").data)<0 || fflush(stdout) ? 2 : 0;\n}\n" : "))<0 || fflush(stdout) ? 2 : 0;\n}\n") :
+        (asText == 1 ? ");\n    if (printf(\"%s\",result.data)<0) return 2;\n" : ");\n    if (printf(\"%lld\",result)<0) return 2;\n"));
+}
+proc entryCall implements EntryCall {
+    [countArgs,cmd] var end = countArgs == 0 ? 0 : cmd == 1 ? countArgs*3-1 : countArgs*4-2;
+    [name,fields,end] var invocation: string = name + "(" + fields[0:end];
+    [cmd] if (cmd == 0) { [invocation] return "    r.value = f_" + invocation + ");\n"; }
+    [writes] if (writes == 0) {
+        [invocation,asText] return (asText == 1 ? "    return printf(\"%s\\n\",f_" : "    return printf(\"%lld\\n\",f_") +
+            invocation + (asText == 1 ? ").data)<0 || fflush(stdout) ? 2 : 0;\n}\n" : "))<0 || fflush(stdout) ? 2 : 0;\n}\n");
+    }
+    [asText,invocation] return (asText == 1 ? "    struct cl_string result = f_" : "    long long result = f_") +
+        invocation + (asText == 1 ? ");\n    if (printf(\"%s\",result.data)<0) return 2;\n" :
+        ");\n    if (printf(\"%lld\",result)<0) return 2;\n");
+}

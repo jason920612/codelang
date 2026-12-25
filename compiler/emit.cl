@@ -241,61 +241,6 @@ unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scr
     [put,bindingText,retSlot,args,nodes,asText] stream put(bindingText("0123456789",retSlot(args,nodes),asText,4));
     [] return 0;
 }
-unverified proc emitPure(f) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
-    [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
-    [strings] if (strings[0]) {
-        [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
-        [put] put("static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n");
-        [put] put("    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
-    }
-    [put,emitJoin,ownedText] put(emitJoin(ownedText[0],0));
-    [put,emitSpan,strings] put(emitSpan(strings[2]));
-    [] var i = 0;
-    [i,pureCount] while (i<pureCount[0]) {
-        [emitUnit,schedule,i] emitUnit(schedule[i]);
-        [i] i = i+1;
-    }
-    [spec,f] var s = spec[f];
-    [put] put("int main(int argc,char **argv) {\n    if (argc!=");
-    [parameterRow,num,entryOffset,arity,f,extent,s] num(entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
-    [put] put(") return 2;\n");
-    [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
-    [strings] if (strings[0]) { [put] put("    (void)argv;\n"); [arity,f] if (arity[f]) { [put] put("    (void)sizeof end;\n"); } }
-    [] i = 0;
-    [i,arity,f] while (i<arity[f]) {
-        [parameterRow,emitInput,i,s,entryOffset,extent] emitInput(i,s*8+i,entryOffset(1,i,extent[parameterRow(s*8),8]));
-        [i] i = i+1;
-    }
-    [pre,s] if (pre[s]) { [put] put("    if (!("); [showExpr,pre,s] showExpr(pre[s],2); [put] put(")) return 2;\n"); }
-    [writeCount,s] var writes = writeCount[s];
-    [outUnit,s] var asText = outUnit[s]=="$string";
-    [put,writes,asText] put(writes ? (asText ? "    struct cl_string result = f_" : "    long long result = f_") :
-        (asText ? "    return printf(\"%s\\n\",f_" : "    return printf(\"%lld\\n\",f_"));
-    [put,fnName,f] put(fnName[f]); [put] put("(");
-    [] i = 0;
-    [i,arity,f] while (i<arity[f]) {
-        [i] if (i) { [put] put(","); }
-        [put] put("v"); [num,i] num(i);
-        [i] i = i+1;
-    }
-    // Complete the call before observing each writable input in parameter order.
-    [writes] if (writes) {
-        [put,asText] put(asText ? ");\n    if (printf(\"%s\",result.data)<0) return 2;\n" : ");\n    if (printf(\"%lld\",result)<0) return 2;\n");
-        [] i = 0;
-        [i,arity,f] while (i<arity[f]) {
-            [s,i] var p = s*8+i;
-            [updateCount,p] if (updateCount[p]) {
-                [put] put("    for (int j=0; j<"); [parameterRow,num,extent,p] num(extent[parameterRow(p)]);
-                [put] put("; ++j) if (printf(\" %lld\",v"); [num,i] num(i);
-                [put] put("[j])<0) return 2;\n");
-            }
-            [i] i = i+1;
-        }
-        [put] return put("    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
-    }
-    [put,asText] put(asText ? ").data" : ")");
-    [put] return put(")<0 || fflush(stdout) ? 2 : 0;\n}\n");
-}
 // The entry boundary has checked the contract. Proof-only loop annotations
 // and range constraints generate no runtime instructions.
 unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
@@ -333,30 +278,30 @@ unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statemen
     [put] return put("}\n");
 }
 
-unverified proc emitInput(i,p,offset) uses [parameterRow,paramUnit,extent,put,num,lower,upper,showNumber] {
+// Offset zero selects the by-value module ABI. Positive offsets start
+// at argv[1] and account for all cells of earlier array parameters.
+unverified proc emitInput(i,p,offset) uses [parameterRow,paramUnit,extent,put,num,lower,upper,showNumber,textInput,numberInput,updateCount] {
     [paramUnit,p] if (paramUnit[p]=="$string") {
-        [put] put("#ifdef _WIN32\n    char utf8"); [num,i] num(i); [put] put("[4097];\n    const char *v"); [num,i] num(i);
-        [put] put("=cl_text_arg(argc,"); [num,offset] num(offset); [put] put(",utf8"); [num,i] num(i); [put] put(");\n#else\n    const char *v");
-        [num,i] num(i); [put] put("=argv["); [num,offset] num(offset); [put] put("];\n#endif\n    if (!v"); [num,i] num(i);
-        [put] put(" || strlen(v"); [num,i] num(i); [put] return put(")>4096) return 2;\n");
+        [put,textInput,i,offset] stream put(textInput("0123456789",i,offset!=0));
+        [offset] if (offset) {
+            [num,offset] num(offset); [put,textInput,i] stream put(textInput("0123456789",i,2));
+            [num,offset] num(offset); [put,textInput,i] stream put(textInput("0123456789",i,3));
+        }
+        [] return 0;
     }
     [parameterRow,extent,p] var width = extent[parameterRow(p)];
-    [put] put("    long long v"); [num,i] num(i);
-    [width] if (width) {
-        [put] put("["); [num,width] num(width); [put] put("];\n    for(int j=0; j<");
-        [num,width] num(width); [put] put("; ++j) {\n");
-    } else { [put] put(";\n"); }
-    [put] put("    errno=0;\n    v"); [num,i] num(i);
+    [put,numberInput,i,width,updateCount,p,offset]
+        stream put(numberInput("0123456789",i,width,updateCount[p],offset!=0));
+    [offset] if (offset) {
+        [num,offset] num(offset);
+        [width] if (width) { [put] put("+j"); }
+        [put] put("],&end,10);\n    if (errno || end==argv["); [num,offset] num(offset);
+        [put,width] put(width ? "+j] || *end || v" : "] || *end || v");
+    }
+    [num,i] num(i); [width] if (width) { [put] put("[j]"); }
+    [put,offset] put(offset ? "<" : " < "); [showNumber,lower,p] showNumber(lower[p],2);
+    [put] put(" || v"); [num,i] num(i);
     [width] if (width) { [put] put("[j]"); }
-    [put] put("=strtoll(argv["); [num,offset] num(offset);
-    [width] if (width) { [put] put("+j"); }
-    [put] put("],&end,10);\n    if (errno || end==argv["); [num,offset] num(offset);
-    [width] if (width) { [put] put("+j"); }
-    [put] put("] || *end || v"); [num,i] num(i);
-    [width] if (width) { [put] put("[j]"); }
-    [put] put("<"); [showNumber,lower,p] showNumber(lower[p],2); [put] put(" || v"); [num,i] num(i);
-    [width] if (width) { [put] put("[j]"); }
-    [put] put(">"); [showNumber,upper,p] showNumber(upper[p],2); [put] put(") return 2;\n");
-    [width] if (width) { [put] put("    }\n"); }
-    [] return 0;
+    [put,offset] put(offset ? ">" : " > "); [showNumber,upper,p] showNumber(upper[p],2);
+    [put,offset,width] return put(!offset ? ") return r;\n" : width ? ") return 2;\n    }\n" : ") return 2;\n");
 }

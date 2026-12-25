@@ -105,7 +105,7 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
     [put] return put("}\n");
 }
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,reportLayout,fnIndex,issue,emitProcs,emitPure,runPure] {
+unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,reportLayout,fnIndex,issue,emitProcs,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -180,8 +180,9 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,e
         [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
         [complete,put] return complete(put("\n"));
     }
-    [mode] if (mode>=3) { [complete,emitModule,f,mode] return complete(emitModule(f,mode-3)); }
-    [mode] if (mode==2) { [complete,f,pureCount,emitProcs,emitPure] return complete(f>pureCount[0] ? emitProcs(f) : emitPure(f)); }
+    [mode] if (mode>=2) {
+        [complete,mode,f,pureCount,emitProcs,emitModule] return complete(mode==2 && f>pureCount[0] ? emitProcs(f) : emitModule(f,mode-3));
+    }
     [f,pureCount] if (f>pureCount[0]) { [issue] return issue(1,"emit-c","compile procedures with the runtime"); }
     [complete,runPure,f,argc] return complete(runPure(f,argc));
 }
