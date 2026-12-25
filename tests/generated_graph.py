@@ -2350,6 +2350,8 @@ def check(source, graph, effects):
                             ("relation", "ensures"), ("orderSign", "ensures"), ("comparisonCode", "requires"),
                             ("cancellation", "ensures"), ("exchangeable", "ensures"),
                             ("mergeSigns", "ensures"), ("recordDistinct", "updates"),
+                            ("nextPairProbe", "inputs"), ("nextPairProbe", "ensures"),
+                            ("pairTarget", "requires"), ("pairTarget", "ensures"), ("pairTarget", "output"),
                             ("samePair", "ensures"), ("excludePoint", "updates"), ("excludePoint", "requires")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_exclusion_contracts(changed), name + ": missing exclusion condition")
@@ -2567,7 +2569,10 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for name in ("shiftPair", "shiftBase", "differentShifts"):
+        for field in ("updates", "uses"):
+            changed = [dict(f, **{field: None}) if f["fn"] == "advanceShift" else f for f in graph["functions"]]
+            rejects(lambda: check_shift_contract(changed), "wrong shift probe debit")
+        for name in ("shiftPair", "shiftBase", "differentShifts", "shiftTotal", "advanceShift"):
             for field, value in [("output", [0, 0]), ("arithmetic", "i32"), ("ensures", None)]:
                 changed = [dict(f, **{field: value}) if f["fn"] == name else f for f in graph["functions"]]
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
@@ -3179,7 +3184,12 @@ def check(source, graph, effects):
             ("storedCell", ["at", "regionHistory", ["-", -1, "i"]], ["at", "regionHistory", ["-", 0, "i"]]),
             ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
             ("storedCell", ["<", "match", 0], [">", "match", 0]),
-            ("distinctIndices", ["call", "sameTermOperand", "b", "y", 0], ["call", "sameTermOperand", "b", "x", 0]),
+            ("sameTermOperand", ["==", "request", -2], ["==", "request", -1]),
+            ("sameTermOperand", ["*", 4, ["at", "disjointCount", 0]], ["*", 2, ["at", "disjointCount", 0]]),
+            ("sameTermOperand", ["?:", ["%", "remaining", 2], "b", "a"], ["?:", ["%", "remaining", 2], "a", "b"]),
+            ("sameTermOperand", ["call", "pairTarget", "disjointLeft", "disjointRight", "remaining"],
+                                ["call", "pairTarget", "disjointRight", "disjointLeft", "remaining"]),
+            ("sameTermOperand", ["<", "remaining", 0], ["<=", "remaining", 0]),
             ("applyUpdate", [["plannedValue", "k", "v"], "set", ["at", "plannedValue", "k"], "v"],
                             [["plannedValue", "k", "v"], "set", ["at", "plannedValue", 0], "v"]),
             ("applyUpdate", ["at", "writeSite", "e"], 0),
@@ -3305,6 +3315,8 @@ def check(source, graph, effects):
             ("matchCell", ["at", "identity", "y"], ["at", "identity", "x"]),
             ("matchCell", ["at", "hi", "y"], ["at", "hi", "x"]),
             ("matchCell", ["call", "sameTermOperand", "a", "b", 0], 1),
+            ("matchCell", ["call", "sameTermOperand", "a", "b", -2], 0),
+            ("matchCell", ["<=", ["*", "side", "side"], 1], ["<=", ["*", "side", "side"], 4]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
@@ -3424,7 +3436,7 @@ def check(source, graph, effects):
             ("copyVal", ["slice", "formB", "b", 1], ["slice", "formB", "a", 1]),
             ("interval", ["call", "storeRow", "top", 32767], ["call", "storeRow", "top", 32768]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
-            ("sameTermOperand", ["==", "kind", ["at", "formKind", "y"]], 1),
+            ("sameTermOperand", ["==", ["at", "formKind", "x"], ["at", "formKind", "y"]], 1),
             ("sameTermOperand", ["-", "b"], "b"),
             ("sameTermOperand", ["<=", "request", 0], ["==", "request", 0]),
             ("sameTermOperand", ["<", "request", 0], 0),
@@ -3436,10 +3448,16 @@ def check(source, graph, effects):
             ("sameTermOperand", ["call", "abs", "first"], ["call", "abs", "signedRow"]),
             ("sameTermOperand", ["call", "subtractShift", "signedRow", ["!=", "tag", ["text", "+"]], "fixed"], 0),
             ("sameTermOperand", ["call", "subtractionFits", ["at", "lo", "a"], ["at", "hi", "b"]], 1),
-            ("sameTermOperand", ["call", "operandRow", "pair", -1, "b", "p", "q", "u", "v"],
-                                ["call", "operandRow", "pair", -1, "a", "p", "q", "u", "v"]),
-            ("sameTermOperand", ["call", "probeLimit", ["at", "termCount", 1], 1], 1),
-            ("sameTermOperand", ["call", "chargeProbe", ["slice", "termCount", 1, 1], 0, 0], 0),
+            ("sameTermOperand", ["call", "operandRow", "pair", -1, "b", ["at", "formA", "x"], ["at", "formB", "x"],
+                                 ["at", "formA", "y"], ["at", "formB", "y"]], "a"),
+            ("sameTermOperand", ["call", "sameTermOperand", ["at", "formA", "x"], ["at", "formB", "y"], -1],
+                                ["call", "sameTermOperand", ["at", "formA", "x"], ["at", "formB", "y"], 0]),
+            ("sameTermOperand", ["-", ["at", "steps", 0], "before"], ["at", "steps", 0]),
+            ("sameTermOperand", ["call", "chargeProbe", ["slice", "termCount", 1, 1],
+                                 ["-", ["at", "steps", 0], "before"], ["at", "facts", 0]], 0),
+            ("sameTermOperand", ["call", "advanceShift", ["slice", "termCount", 1, 1], "total",
+                                 ["at", "lo", ["?:", "fixed", "rhsRow", "lhsRow"]],
+                                 ["call", "subtractShift", "signedRow", ["!=", "tag", ["text", "+"]], "fixed"]], 0),
             ("arithmeticTerm", ["call", "exchangeable", ["call", "byte", "k", 0]],
                                ["call", "exchangeable", ["call", "byte", ["text", "+"], 0]]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
@@ -3776,7 +3794,9 @@ def check(source, graph, effects):
             ("compareValues", ["==", "inclusive", -2], ["==", "inclusive", 2]),
             ("compareValues", ["?:", ["at", "direction", "j"], ["at", "direction", "j"], "inclusive"],
                               ["at", "direction", "j"]),
-            ("compareValues", ["call", "distinctIndices", "a", "b"], ["call", "distinctIndices", "a", "a"]),
+            ("compareValues", ["call", "sameTermOperand", "a", "b", -2], ["call", "sameTermOperand", "a", "a", -2]),
+            ("compareValues", ["&&", "diff", ["at", "opaque", "diff"]], ["at", "opaque", "a"]),
+            ("compareReads", ["call", "sameTermOperand", "a", "b", -2], ["call", "sameTermOperand", "a", "b", 0]),
             ("compareValues", ["||", ["==", "k", 2], ["==", "k", 5]], ["||", ["==", "k", 2], ["==", "k", 4]]),
             ("compareReads", ["at", "activeCall", 0], 0),
             ("symbolicCall", ["at", "target", ["at", "child", ["+", ["*", "e", 8], "j"]]], ["at", "target", "e"]),

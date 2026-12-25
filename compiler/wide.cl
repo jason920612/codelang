@@ -200,7 +200,7 @@ unverified proc refineOrder(v) uses [formRow,formKind,formA,textPresence,disjoin
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -263,21 +263,21 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSid
     }
     // Cancellation preserves inequality of the two operands. It does
     // not turn a disequality into a directed order.
-    [k,a,originalLeft,b,originalRight,distinctIndices] if ((k==2 || k==5) &&
-        (a!=originalLeft || b!=originalRight) && distinctIndices(a,b)) { [k] return k==5; }
+    [k,a,originalLeft,b,originalRight,sameTermOperand] if ((k==2 || k==5) &&
+        (a!=originalLeft || b!=originalRight) && sameTermOperand(a,b,-2)) { [k] return k==5; }
     // Preserve the exact coefficients of an existing affine comparison:
     // 2*x < 2*y can directly discharge 2*x+1 <= 2*y. For nonlinear
     // products use the equivalent operand difference when available.
     [] var diff = 0;
     [opaque,originalLeft,originalRight] if (!opaque[originalLeft] && !opaque[originalRight]) {
         [add,originalLeft,originalRight,at] diff = add(originalLeft,originalRight,-1,at);
-        [opaque,diff] if (opaque[diff]) { [] diff = 0; }
     } else {
         [opaque,a,b] if (!opaque[a] && !opaque[b]) {
             [add,a,b,at] diff = add(a,b,-1,at);
-            [opaque,diff] if (opaque[diff]) { [] diff = 0; }
+
         }
     }
+    [diff,opaque] if (diff && opaque[diff]) { [] diff = 0; }
     [diff,lo,hi] if (diff && lo[diff]>hi[diff]) { [issue,at] issue(at,"proof-required","inconsistent comparison"); }
     [diff,sign,lo,orderSign,a,hi,b] var first = diff ? sign(lo[diff]) : orderSign(lo[a],hi[b]);
     [diff,sign,hi,orderSign,a,lo,b] var last = diff ? sign(hi[diff]) : orderSign(hi[a],lo[b]);
@@ -356,7 +356,7 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSid
         [formA,formRow,a] var leftText = formA[formRow[a]];
         [formA,formRow,b] var rightText = formA[formRow[b]];
         [knownOrder,leftText,rightText] var ranks = knownOrder(leftText,rightText,0);
-        [ranks,distinctIndices,leftText,rightText] if (ranks==-1 || ranks==1 || distinctIndices(leftText,rightText)) {
+        [ranks,sameTermOperand,leftText,rightText] if (ranks==-1 || ranks==1 || sameTermOperand(leftText,rightText,-2)) {
             [strictSide,k] evidence = strictSide(k);
         }
     }
@@ -390,11 +390,23 @@ buffer termOffset[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
+// Request -2 asks whether an excluded pair matches, in either direction.
 // Request -1 stops at direct identity or matching singleton bounds.
 // Request 0 asks for equality. Request 1 requires a negative shift.
 // Request 2 saves its direction (1/2/3 for less/equal/greater).
 // All later reductions prove only equality of the remaining bases.
-unverified proc sameTermOperand(a,b,request) uses [initialOrder,equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,operandRow,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
+unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,disjointRight,pairTarget,nextPairProbe,sameTermOperand,initialOrder,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,operandRow,subtractionFits,shiftRow,advanceShift,shiftPair,subtractShift,abs] {
+    // Only exclusion queries (-2) scan saved pairs. Their equality probes (0)
+    // can call direct tests (-1), which never start another search.
+    [request] if (request == -2) {
+        [disjointCount] var remaining = 4*disjointCount[0];
+        [remaining] while (remaining>0) {
+            [remaining,nextPairProbe,sameTermOperand,b,a,pairTarget,disjointLeft,disjointRight] remaining =
+                nextPairProbe(remaining,sameTermOperand(remaining%2 ? b : a,
+                    pairTarget(disjointLeft,disjointRight,remaining),0));
+        }
+        [remaining] return remaining<0;
+    }
     [] var proof = 1;
     [a,b] while (a && b) {
         [] var pair = 0;
@@ -422,21 +434,15 @@ unverified proc sameTermOperand(a,b,request) uses [initialOrder,equalValue,ident
             // just one pair to prove equal. Never expand both subexpressions.
             [formRow,a] var x = formRow[a];
             [formRow,b] var y = formRow[b];
-            [formKind,x] var kind = formKind[x];
-            [kind,formKind,y] if (kind==formKind[y] && (kind=="+" || kind=="-" || kind=="*")) {
-                [formA,x] var p = formA[x];
-                [formB,x] var q = formB[x];
-                [formA,y] var u = formA[y];
-                [formB,y] var v = formB[y];
-                [sharedOperand,byte,kind,equalValue,identity,lo,hi,p,q,u,v] pair =
+            [formKind,x,y] var kind = formKind[x]==formKind[y] ? formKind[x] : 0;
+            [kind] if (kind=="+" || kind=="-" || kind=="*") {
+                [sharedOperand,byte,kind,sameTermOperand,formA,formB,x,y] pair =
                     sharedOperand(byte(kind,0),
-                        equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
-                        equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
-                        equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
-                        equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
+                        sameTermOperand(formA[x],formA[y],-1),sameTermOperand(formB[x],formB[y],-1),
+                        sameTermOperand(formA[x],formB[y],-1),sameTermOperand(formB[x],formA[y],-1));
                 [pair] if (pair) {
-                    [operandRow,pair,a,p,q,u,v] a = operandRow(pair,1,a,p,q,u,v);
-                    [operandRow,pair,b,p,q,u,v] b = operandRow(pair,-1,b,p,q,u,v);
+                    [operandRow,pair,a,formA,formB,x,y] a = operandRow(pair,1,a,formA[x],formB[x],formA[y],formB[y]);
+                    [operandRow,pair,b,formA,formB,x,y] b = operandRow(pair,-1,b,formA[x],formB[x],formA[y],formB[y]);
                 }
             }
         }
@@ -458,10 +464,8 @@ unverified proc sameTermOperand(a,b,request) uses [initialOrder,equalValue,ident
                     [shiftRow,signedRow,tag,lhsRow,rhsRow,lo,hi,fixed] next =
                         shiftRow(signedRow,tag!="+",lhsRow,rhsRow,lo[lhsRow]==hi[lhsRow],fixed);
                     [next] if (next) {
-                        [probeLimit,termCount] if (!probeLimit(termCount[1],1)) { [] return 0; }
-                        [chargeProbe,termCount] chargeProbe(termCount[1,1],0,0);
-                        [shiftTotal,total,lo,fixed,lhsRow,rhsRow,subtractShift,signedRow,tag] total =
-                            shiftTotal(total,lo[fixed ? rhsRow : lhsRow],subtractShift(signedRow,tag!="+",fixed));
+                        [advanceShift,termCount,total,lo,fixed,lhsRow,rhsRow,subtractShift,signedRow,tag] total =
+                            advanceShift(termCount[1,1],total,lo[fixed ? rhsRow : lhsRow],subtractShift(signedRow,tag!="+",fixed));
                         [total] if (total== -9223372036854775808) { [] return 0; }
                     }
                 }

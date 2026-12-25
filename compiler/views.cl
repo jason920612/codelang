@@ -133,27 +133,16 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
 buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
-// Match either orientation, using exact affine forms or equalities
-// already present on this path. This search never adds a premise.
-unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRight,sameTermOperand] {
-    [disjointCount] var j = disjointCount[0];
-    [j] while (j) {
-        [j] j = j-1;
-        [disjointLeft,j] var x = disjointLeft[j];
-        [disjointRight,j] var y = disjointRight[j];
-        [sameTermOperand,a,b,x,y] if (sameTermOperand(a,x,0) && sameTermOperand(b,y,0) ||
-            sameTermOperand(a,y,0) && sameTermOperand(b,x,0)) { [] return 1; }
-    }
-    [] return 0;
-}
+
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal] {
+unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal] {
     // Literal indices need no scan of the exclusions saved by a lookup.
     [lo,hi,a,b] if (lo[a]==hi[a] && lo[b]==hi[b]) { [lo,a,b] return lo[a]==lo[b]; }
-    [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
+    [sameTermOperand,a,b] if (sameTermOperand(a,b,-2)) { [] return 0; }
     [knownOrder,a,b] var side = knownOrder(a,b,0);
-    [side] if (side>=-1 && side<=1) { [side] return side==0; }
+    // knownOrder ranges from -2 through 3. Only -1, 0 and 1 are exact.
+    [side] if (side*side<=1) { [side] return side==0; }
     // Follow live value identities, never the current binding of a name.
     // The caller still selects the array owner and write version.
     [identity,a] var rootA = identity[a];
@@ -211,13 +200,13 @@ unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readSta
 }
 // Read identities retain a direct link to the version at the original
 // read. A copy remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,sameTermOperand,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
     [resolveRead,a,at] a = resolveRead(a,at,0);
     [resolveRead,b,at] b = resolveRead(b,at,0);
-    [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
+    [k,sameTermOperand,a,b] if ((k=="==" || k=="!=") && sameTermOperand(a,b,-2)) { [k] return k=="!="; }
     [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
-    [readCount,identity,a,b] var possible = readCount[0]>=2 && identity[a]!=identity[b];
-    [possible,readSlot,formA,identity,readCount,a] var x = possible ? readSlot(formA[identity[a]],readCount[0]) : -1;
+    [readCount,identity,a,b,readSlot,formA] var x = readCount[0]>=2 && identity[a]!=identity[b] ?
+        readSlot(formA[identity[a]],readCount[0]) : -1;
     [x,readSlot,formA,identity,readCount,b] var y = x>=0 ? readSlot(formA[identity[b]],readCount[0]) : -1;
     // Only unknown aliasing can yield new information about the indices.
     [x,y,sameSnapshot,readOwner,readHead,matchCell,readIndex,at] var alignment =

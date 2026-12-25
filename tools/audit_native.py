@@ -719,7 +719,7 @@ def check_step_meter(procedures):
 VALUE_PAIRS = {
     "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
-    "sameTermOperand": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
+    "sameTermOperand": [(at("form"+a, "x"), at("form"+b, "y")) for a, b in ("AA", "BB", "AB", "BA")],
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
                        (at("termA", "i"), "b"), (at("termB", "i"), "a")],
     "add": [("a", "b")],
@@ -1678,15 +1678,18 @@ def check_value_arguments(procedures):
             for child in node:
                 yield from comparisons(child)
 
-    callers = {}
+    callers, exclusions = {}, {}
     for proc in procedures:
         if "equalValue" in proc["uses"] or "sameTermOperand" in proc["uses"]:
-            found = list(comparisons(proc["body"]))
-            if found:
-                callers[proc["proc"]] = found
+            for node in comparisons(proc["body"]):
+                target = exclusions if node[1] == "sameTermOperand" and node[-1] == -2 else callers
+                target.setdefault(proc["proc"], []).append(node)
+    pair = call("sameTermOperand", "a", "b", -2)
+    require(exclusions == {"compareValues": [pair, call("sameTermOperand", "leftText", "rightText", -2)],
+                           "compareReads": [pair], "matchCell": [pair]}, "incorrect excluded pair arguments")
     require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
     for name, pairs in VALUE_PAIRS.items():
-        if name in ("compareValues", "symbolic", "arithmeticTerm"):
+        if name in ("compareValues", "sameTermOperand", "symbolic", "arithmeticTerm"):
             request = "direct" if name == "arithmeticTerm" else -1
             expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
         else:
@@ -4584,7 +4587,7 @@ def check_write_rules(functions):
 
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
-                      "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
+                      "proveUpdate", "storedCell", "havocBlock", "sameTermOperand",
                       "bindFlow", "bindWriteCall", "bindBranches", "emptyLoop", "proveLoop")
 
 
@@ -4907,15 +4910,18 @@ def check_region_history(bodies):
         when(["&&", ["!", "i"], ["<", "d", STATEMENT_ROWS]], ["return", constant_row(0)]),
         ["return", snapshot]], "storedCell: incorrect history lookup")
 
-    def pair(x, y):
-        return ["&&", call("sameTermOperand", "a", x, 0), call("sameTermOperand", "b", y, 0)]
+    require(bodies["sameTermOperand"][:1] == [pair_scan()], "incorrect excluded pair lookup")
 
-    require(bodies["distinctIndices"] == [
-        ["var", "j", at("disjointCount")], ["while", "j", [
-            ["set", "j", ["-", "j", 1]], ["var", "x", at("disjointLeft", "j")],
-            ["var", "y", at("disjointRight", "j")],
-            when(["||", pair("x", "y"), pair("y", "x")], ["return", 1])]], ["return", 0]],
-        "distinctIndices: incorrect index pair")
+
+def pair_scan():
+    # Only a successful first probe can reach the second probe of a pair.
+    target = call("pairTarget", "disjointLeft", "disjointRight", "remaining")
+    source = ["?:", ["%", "remaining", 2], "b", "a"]
+    step = call("nextPairProbe", "remaining", call("sameTermOperand", source, target, 0))
+    return ["if", ["==", "request", -2], [
+        ["var", "remaining", ["*", 4, at("disjointCount")]],
+        ["while", [">", "remaining", 0], [["set", "remaining", step]]],
+        ["return", ["<", "remaining", 0]]], []]
 
 
 def operand_choice():
@@ -5343,6 +5349,20 @@ def check_exclusion_contracts(functions):
           end, ["<", pos, 32], [["leftRows", pos, "a"], ["rightRows", pos, "b"], ["used", 0, end]], [1, 32])
     direct, reverse = [["&&", ["==", "a", x], ["==", "b", y]] for x, y in ("xy", "yx")]
     check("samePair", [[n, row] for n in "abxy"], ["?:", ["||", direct, reverse], 1, 0])
+    probe = contract_rule(functions, ("pairTarget", "nextPairProbe"), "exclusion probe")
+    remaining = ["remaining", [1, 128]]
+    prior = ["-", "remaining", 1]
+    slot = ["/", prior, 4]
+    x, y = at("leftRows", slot), at("rightRows", slot)
+    live = ["&&", ["&&", ["&&", ["<=", 33, x], ["<=", x, 32767]], ["<=", 33, y]], ["<=", y, 32767]]
+    phase = ["%", "remaining", 4]
+    probe("pairTarget", [["leftRows", full, [32]], ["rightRows", full, [32]], remaining], row,
+          ["?:", ["||", ["==", phase, 0], ["==", phase, 1]], x, y], live, width="i64")
+    hit = ["==", "matched", 1]
+    step = ["?:", ["==", ["%", "remaining", 2], 0],
+            ["?:", hit, prior, ["-", "remaining", 2]], ["?:", hit, -1, prior]]
+    probe("nextPairProbe", [remaining, ["matched", bit]], [-1, 127],
+          ["&&", ["==", "result", step], ["<", "result", "remaining"]], full_post=True)
     lo, hi = at("bottom"), at("ceiling")
     lower, upper = ["==", "point", lo], ["==", "point", hi]
     check("excludePoint", [["bottom", full, [1]], ["ceiling", full, [1]], ["point", full]],
@@ -5388,15 +5408,14 @@ def check_exclusions(bodies):
     reads = operations(bodies["compareReads"])
     require(reads[:3] == [
         ["set", "a", call("resolveRead", "a", "at", 0)], ["set", "b", call("resolveRead", "b", "at", 0)],
-        guard(conjunction(eq, call("distinctIndices", "a", "b")), ["return", kind("!=")])]
-        and reads[4:9] == [
-        ["var", "possible", conjunction([">=", at("readCount"), 2], ["!=", root("a"), root("b")])],
-        ["var", "x", ["?:", "possible", slot("a"), -1]],
+        guard(conjunction(eq, call("sameTermOperand", "a", "b", -2)), ["return", kind("!=")])]
+        and reads[4:8] == [
+        ["var", "x", ["?:", conjunction([">=", at("readCount"), 2], ["!=", root("a"), root("b")]), slot("a"), -1]],
         ["var", "y", ["?:", [">=", "x", 0], slot("b"), -1]],
         ["var", "alignment", ["?:", conjunction([">=", "y", 0], shared),
                               call("matchCell", left, right, "at"), 0]],
         guard(["==", "alignment", 1], ["return", equal])]
-        and reads[11:] == [
+        and reads[10:] == [
         ["var", "j", count],
         guard(conjunction(["<", "alignment", 0], ["<", "j", 32], ["!=", "answer", equal]),
               ["do", call("recordDistinct", *pairs, left, right)]),
@@ -5549,8 +5568,18 @@ def check_replay(bodies):
         ["if", ["!", "e"], [
             ["if", less("a", "b"), [["return", 1]], []],
             ["return", ["&&", reduced, less("originalLeft", "originalRight")]]], []],
-        ["if", ["&&", ["&&", equality, reduced], call("distinctIndices", "a", "b")],
+        ["if", ["&&", ["&&", equality, reduced], call("sameTermOperand", "a", "b", -2)],
          [["return", ["==", "k", 5]]], []]], "compareValues: wrong reduced comparison")
+    def exact(x, y):
+        return ["&&", ["!", at("opaque", x)], ["!", at("opaque", y)]]
+    def difference(x, y):
+        return ["set", "diff", call("add", x, y, -1, "at")]
+    require(signed[6:9] == [
+        ["var", "diff", 0],
+        ["if", exact("originalLeft", "originalRight"), [difference("originalLeft", "originalRight")],
+         [["if", exact("a", "b"), [difference("a", "b")], []]]],
+        ["if", ["&&", "diff", at("opaque", "diff")], [["set", "diff", 0]], []]],
+        "compareValues: wrong affine difference or opaque fallback")
     # The same derivation may answer a comparison directly, but only
     # against the opposite operand. Reverse only the right-hand query.
     unresolved = ["==", call("orderAnswer", "k", "side"), 2]
@@ -5574,7 +5603,7 @@ def check_replay(bodies):
     directed = ["if", ["&&", ["&&", opaque, unresolved], offset], [
         ["var", "shifted", call("sameTermOperand", "a", "b", 2)],
         ["if", "shifted", [["set", "side", ["-", "shifted", 2]]], []]], []]
-    require(signed[14:18] == [
+    require(signed[15:19] == [
         ["var", "side", call("knownOrder", "a", "b", 0)],
         ["if", ["&&", ["&&", at("orderCount"), opaque], unresolved], [
             ["var", "firstRoot", at("formRow", "a")], ["var", "lastRoot", at("formRow", "b")],
@@ -5590,7 +5619,7 @@ def check_replay(bodies):
     varying = ["&&", *[["<", at("lo", x), at("hi", x)] for x in ("a", "b")]]
     merged = call("mergeSigns", "k", at("orderedUse", at("currentFn")), at("collecting"),
                   "first", "last", varying, at("disjointCount"))
-    require(signed[18:30] == [
+    require(signed[19:31] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
@@ -5935,12 +5964,12 @@ def check_contract_import(procedures):
     reads = strip(bodies["compareReads"])
     eq = ["||", ["==", "k", ["text", "=="]], ["==", "k", ["text", "!="]]]
     undecided = ["==", call("orderAnswer", "predicate", call("knownOrder", "a", "b", 0)), 2]
-    require(len(reads) == 14 and reads[3] == ["var", "predicate", predicate] and
-            reads[9][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
-            and not reads[9][3] and reads[10] == ["var", "answer", call("compareValues", "a", "b",
+    require(len(reads) == 13 and reads[3] == ["var", "predicate", predicate] and
+            reads[8][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
+            and not reads[8][3] and reads[9] == ["var", "answer", call("compareValues", "a", "b",
                                                                         "predicate", "at", "e", "demand")],
             "incorrect choice trigger")
-    start, visit = strip(reads[9][2])
+    start, visit = strip(reads[8][2])
     require(start == ["var", "pos", 0] and visit[:2] == ["while", ["<", "pos", 2]],
             "incomplete choice traversal")
     current, split, advance = strip(visit[2])
@@ -7576,7 +7605,7 @@ def lex_exclusion():
     pair = ["&&", ["&&", zero, ["==", at("formKind", left), ["text", "lex"]]],
             ["==", at("formKind", right), ["text", "lex"]]]
     distinct = ["||", ["||", ["==", "ranks", -1], ["==", "ranks", 1]],
-                call("distinctIndices", "leftText", "rightText")]
+                call("sameTermOperand", "leftText", "rightText", -2)]
     return ["if", pair, [
         ["var", "leftText", at("formA", left)], ["var", "rightText", at("formA", right)],
         ["var", "ranks", call("knownOrder", "leftText", "rightText", 0)],
@@ -7659,7 +7688,7 @@ def reset_form(row, root):
     return ["do", call("resetForm", *(cell(name, row) for name in ("formRow", "formKind", "formA", "formB")), root)]
 
 
-SHIFT_FUNCTIONS = ("shiftPair", "shiftBase", "differentShifts", "shiftRow", "subtractShift", "shiftTotal")
+SHIFT_FUNCTIONS = ("shiftPair", "shiftBase", "differentShifts", "shiftRow", "subtractShift", "shiftTotal", "advanceShift")
 
 
 def check_shift_contract(functions):
@@ -7691,6 +7720,21 @@ def check_shift_contract(functions):
             "shiftPair: incorrect sign or progress contract")
 
     base, offset = [-32767, 32767], [minimum, str((1 << 63) - 1)]
+    rule = contract_rule(functions, ("shiftTotal", "advanceShift"), "signed displacement", "i64")
+    maximum = offset[1]
+    args = [["prior", offset], ["amount", offset], ["subtract", [0, 1]]]
+    def accumulate(op, inverse, low, high):
+        positive = ["&&", [">", "amount", 0], [low[0], "prior", [inverse, low[1], "amount"]]]
+        negative = ["&&", ["<", "amount", 0], [high[0], "prior", [inverse, high[1], "amount"]]]
+        return ["?:", ["||", positive, negative], minimum, [op, "prior", "amount"]]
+    floor, ceiling = ("<", minimum), (">", maximum)
+    total = ["?:", ["==", "subtract", 1], accumulate("-", "+", floor, ceiling),
+             accumulate("+", "-", ceiling, floor)]
+    rule("shiftTotal", args, offset, total, uses=["AdditionFits", "SubtractionFits"])
+    used = at("used")
+    rule("advanceShift", [["used", [0, 84192], [1]], *args], offset,
+         ["?:", [">=", used, 65536], minimum, total],
+         writes=["used", 0, ["?:", ["<", used, 65536], ["+", used, 1], used]], uses=["ShiftTotal"])
     unavailable = ["||", ["==", "source", 0], ["==", "offset", minimum]]
     distinct = ["&&", ["&&", ["==", "x", "y"], ["!=", "x", 0]], ["!=", "first", "second"]]
     for name, args, result, expected in (
@@ -7762,7 +7806,8 @@ def check_term_evidence(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
-                                               "symbolic", "readCell", "distinctIndices", "matchCell"}),
+                                               "symbolic", "readCell", "compareReads", "sameTermOperand", "matchCell"}),
+                          ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
                           ("initialOrder", {"sameTermOperand", "knownOrder"}),
                           ("multipleRange", {"rejoinParts"}), ("reversePlan", {"rejoinParts"}),
@@ -7770,7 +7815,8 @@ def check_term_evidence(procedures):
                           ("rejoinParts", {"readCell", "symbolic"}),
                           ("widthBase", {"symbolic"}), ("shiftPair", {"sameTermOperand"}),
                           ("shiftRow", {"sameTermOperand", "arithmeticTerm"}),
-                          ("shiftTotal", {"sameTermOperand", "arithmeticTerm", "entryWitness"}),
+                          ("shiftTotal", {"arithmeticTerm", "entryWitness"}),
+                          ("advanceShift", {"sameTermOperand"}),
                           ("subtractShift", {"sameTermOperand", "arithmeticTerm"}),
                           ("shiftBase", {"arithmeticTerm"}), ("differentShifts", {"arithmeticTerm"}),
                           ("termBase", {"arithmeticTerm"}), ("termOffset", {"arithmeticTerm"}),
@@ -7833,9 +7879,7 @@ def check_term_evidence(procedures):
     direction = call("subtractShift", "signedRow", minus, "fixed")
     constant = at("lo", ["?:", "fixed", "rhsRow", "lhsRow"])
     step = [
-        stop(["!", call("probeLimit", at("termCount", 1), 1)]),
-        ["do", call("chargeProbe", cell("termCount", 1), 0, 0)],
-        ["set", "total", call("shiftTotal", "total", constant, direction)],
+        ["set", "total", call("advanceShift", cell("termCount", 1), "total", constant, direction)],
         stop(["==", "total", str(-(1 << 63))])]
     select = [
         ["var", "lhsRow", at("formA", "root")], ["var", "rhsRow", at("formB", "root")],
@@ -7857,16 +7901,17 @@ def check_term_evidence(procedures):
         stop(["!", "candidate"]),
         ["if", ["==", "request", 2], [["set", "proof", "candidate"]], []],
         ["set", "request", 0], ["set", "a", call("abs", "first")], ["set", "b", call("abs", "signedRow")]]
-    eligible = ["&&", ["==", "kind", at("formKind", "y")], recognized("kind", ("+", "-", "*"))]
+    x_kind, y_kind = at("formKind", "x"), at("formKind", "y")
+    kind = ["?:", ["==", x_kind, y_kind], x_kind, 0]
+    eligible = recognized("kind", ("+", "-", "*"))
     shared = call("sharedOperand", call("byte", "kind", 0),
-                  *[value_comparison(x, y) for x, y in (("p", "u"), ("q", "v"), ("p", "v"), ("q", "u"))])
+                  *[call("sameTermOperand", x, y, -1) for x, y in VALUE_PAIRS["sameTermOperand"]])
+    fields = [at("form"+side, root) for root in ("x", "y") for side in ("A", "B")]
     match = [
-        ["var", "p", at("formA", "x")], ["var", "q", at("formB", "x")],
-        ["var", "u", at("formA", "y")], ["var", "v", at("formB", "y")],
         ["set", "pair", shared],
         ["if", "pair", [
-            ["set", "a", call("operandRow", "pair", 1, "a", "p", "q", "u", "v")],
-            ["set", "b", call("operandRow", "pair", -1, "b", "p", "q", "u", "v")]], []]]
+            ["set", "a", call("operandRow", "pair", 1, "a", *fields)],
+            ["set", "b", call("operandRow", "pair", -1, "b", *fields)]], []]]
     probe = [
         ["var", "direct", call("initialOrder", *value_comparison("a", "b")[2:], 0)],
         stop(["||", ["!=", "direct", 3], ["<", "request", 0]], ["?:", "direct", 0, "proof"]),
@@ -7882,9 +7927,9 @@ def check_term_evidence(procedures):
             ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
             ["set", at("top"), "saved"], stop("equal", "proof")], []],
         ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
-        ["var", "kind", at("formKind", "x")], ["if", eligible, match, []]]
+        ["var", "kind", kind], ["if", eligible, match, []]]
     probe = [["var", "pair", 0], ["if", ["<=", "request", 0], probe, []], ["if", ["!", "pair"], shift, []]]
-    require(bodies["sameTermOperand"] == [["var", "proof", 1], ["while", ["&&", "a", "b"], probe], ["return", 0]],
+    require(bodies["sameTermOperand"] == [pair_scan(), ["var", "proof", 1], ["while", ["&&", "a", "b"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
     # The original form feeds cancellation and division. Only a lookup
@@ -9570,8 +9615,8 @@ def check_equation_projection(procedures):
     require(bodies["matchCell"][:8] == [
         ["if", combine("&&", ["==", at("lo", "a"), at("hi", "a")], ["==", at("lo", "b"), at("hi", "b")]),
          [["return", ["==", at("lo", "a"), at("lo", "b")]]], []],
-        reject(call("distinctIndices", "a", "b")), ["var", "side", call("knownOrder", "a", "b", 0)],
-        ["if", ["&&", [">=", "side", -1], ["<=", "side", 1]], [["return", ["==", "side", 0]]], []],
+        reject(call("sameTermOperand", "a", "b", -2)), ["var", "side", call("knownOrder", "a", "b", 0)],
+        ["if", ["<=", ["*", "side", "side"], 1], [["return", ["==", "side", 0]]], []],
         ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
         ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []],
         ["if", combine("&&", ["||", at("opaque", "a"), at("opaque", "b")],

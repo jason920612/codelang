@@ -1193,6 +1193,27 @@ if(v3<33LL||v3>32767LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
 if(!((v0[(0LL)] < (32LL)))) cl_stop("precondition");
 return f_recordDistinct(v0,v1,v2,v3,v4);}
+static long long f_pairTarget(const long long v0[32], const long long v1[32], long long v2) {
+long long v3=((v2 - (1LL)) / (4LL));
+if((((v2 % (4LL)) == (0LL)) || ((v2 % (4LL)) == (1LL)))){
+return v0[v3];
+}
+return v1[v3];
+}
+static V z_pairTarget(const V v0[32],const V v1[32],V v2){
+if(v2<1LL||v2>128LL) cl_stop("argument-range");
+if(!((((((33LL) <= v0[((v2 - (1LL)) / (4LL))]) && (v0[((v2 - (1LL)) / (4LL))] <= (32767LL))) && ((33LL) <= v1[((v2 - (1LL)) / (4LL))])) && (v1[((v2 - (1LL)) / (4LL))] <= (32767LL))))) cl_stop("precondition");
+return f_pairTarget(v0,v1,v2);}
+static long long f_nextPairProbe(long long v0, long long v1) {
+if(((v0 % (2LL)) == (0LL))){
+return ((v0 - (2LL)) + v1);
+}
+return ((v1 == (1LL)) ? (-1LL) : (v0 - (1LL)));
+}
+static V z_nextPairProbe(V v0,V v1){
+if(v0<1LL||v0>128LL) cl_stop("argument-range");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+return f_nextPairProbe(v0,v1);}
 static long long f_samePair(long long v0, long long v1, long long v2, long long v3) {
 if(((v0 == v2) && (v1 == v3))){
 return (1LL);
@@ -1639,6 +1660,18 @@ return ((f_additionFits(v0, v1) == (1LL)) ? (v0 + v1) : ((-9223372036854775807LL
 static V z_shiftTotal(V v0,V v1,V v2){
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_shiftTotal(v0,v1,v2);}
+static long long f_advanceShift(long long v0[1], long long v1, long long v2, long long v3) {
+long long v4=((v0[(0LL)] >= (65536LL)) ? (1LL) : (0LL));
+v0[(0LL)]=((v4 == (1LL)) ? v0[(0LL)] : (v0[(0LL)] + (1LL)));
+if((v4 == (1LL))){
+return ((-9223372036854775807LL - 1LL));
+}
+return f_shiftTotal(v1, v2, v3);
+}
+static V z_advanceShift(V v0[1],V v1,V v2,V v3){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>84192LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+return f_advanceShift(v0,v1,v2,v3);}
 static long long f_subtractShift(long long v0, long long v1, long long v2) {
 long long v3=((v1 == (1LL)) ? v2 : (0LL));
 return ((v0 < (0LL)) ? ((1LL) - v3) : v3);
@@ -6451,7 +6484,6 @@ static V z_transition(V v_f,V v_i,V v_n,V v_e,V v_at,V v_k);
 static V z_bindBranches(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_resume);
 static V z_bindName(V v_e,V v_f,V v_ctx,V v_expected);
 static V z_proveWindow(V v_e,V v_frame);
-static V z_distinctIndices(V v_a,V v_b);
 static V z_matchCell(V v_a,V v_b,V v_at);
 static V z_snapshotCell(V v_d,V v_x,V v_head,V v_at);
 static V z_compareReads(V v_a,V v_b,V v_k,V v_at,V v_e,V v_demand);
@@ -8510,23 +8542,20 @@ return cl_leave((1LL));
 }
 return cl_leave((((t[0]=v_a,t[1]=v_originalLeft,t[0]!=t[1])||(t[0]=v_b,t[1]=v_originalRight,t[0]!=t[1]))&&((((!AT(b_opaque,v_originalLeft))&&(!AT(b_opaque,v_originalRight)))&&(t[0]=AT(b_hi,(t[0]=v_originalLeft,t[1]=v_originalRight,t[2]=(-1LL),t[3]=v_at,z_add(t[0],t[1],t[2],t[3]))),t[1]=(0LL),t[0]<t[1]))||(t[0]=(t[0]=v_originalLeft,t[1]=v_originalRight,t[2]=(0LL),z_knownOrder(t[0],t[1],t[2])),t[1]=(-1LL),t[0]==t[1]))));
 }
-if(((((t[0]=v_k,t[1]=(2LL),t[0]==t[1])||(t[0]=v_k,t[1]=(5LL),t[0]==t[1]))&&((t[0]=v_a,t[1]=v_originalLeft,t[0]!=t[1])||(t[0]=v_b,t[1]=v_originalRight,t[0]!=t[1])))&&(t[0]=v_a,t[1]=v_b,z_distinctIndices(t[0],t[1])))){
+if(((((t[0]=v_k,t[1]=(2LL),t[0]==t[1])||(t[0]=v_k,t[1]=(5LL),t[0]==t[1]))&&((t[0]=v_a,t[1]=v_originalLeft,t[0]!=t[1])||(t[0]=v_b,t[1]=v_originalRight,t[0]!=t[1])))&&(t[0]=v_a,t[1]=v_b,t[2]=(-2LL),z_sameTermOperand(t[0],t[1],t[2])))){
 return cl_leave((t[0]=v_k,t[1]=(5LL),t[0]==t[1]));
 }
 V v_diff=(0LL);
 if(((!AT(b_opaque,v_originalLeft))&&(!AT(b_opaque,v_originalRight)))){
 v_diff=(t[0]=v_originalLeft,t[1]=v_originalRight,t[2]=(-1LL),t[3]=v_at,z_add(t[0],t[1],t[2],t[3]));
-if(AT(b_opaque,v_diff)){
-v_diff=(0LL);
-}
 }
 else {
 if(((!AT(b_opaque,v_a))&&(!AT(b_opaque,v_b)))){
 v_diff=(t[0]=v_a,t[1]=v_b,t[2]=(-1LL),t[3]=v_at,z_add(t[0],t[1],t[2],t[3]));
-if(AT(b_opaque,v_diff)){
+}
+}
+if((v_diff&&AT(b_opaque,v_diff))){
 v_diff=(0LL);
-}
-}
 }
 if((v_diff&&(t[0]=AT(b_lo,v_diff),t[1]=AT(b_hi,v_diff),t[0]>t[1]))){
 (t[0]=v_at,t[1]=cl_literal(&l[7],"proof-required"),t[2]=cl_literal(&l[8],"inconsistent comparison"),z_issue(t[0],t[1],t[2]));
@@ -8609,7 +8638,7 @@ if((((((!AT(b_direction,v_j))&&(t[0]=v_k,t[1]=(2LL),t[0]!=t[1]))&&(t[0]=v_k,t[1]
 V v_leftText=AT(b_formA,AT(b_formRow,v_a));
 V v_rightText=AT(b_formA,AT(b_formRow,v_b));
 V v_ranks=(t[0]=v_leftText,t[1]=v_rightText,t[2]=(0LL),z_knownOrder(t[0],t[1],t[2]));
-if((((t[0]=v_ranks,t[1]=(-1LL),t[0]==t[1])||(t[0]=v_ranks,t[1]=(1LL),t[0]==t[1]))||(t[0]=v_leftText,t[1]=v_rightText,z_distinctIndices(t[0],t[1])))){
+if((((t[0]=v_ranks,t[1]=(-1LL),t[0]==t[1])||(t[0]=v_ranks,t[1]=(1LL),t[0]==t[1]))||(t[0]=v_leftText,t[1]=v_rightText,t[2]=(-2LL),z_sameTermOperand(t[0],t[1],t[2])))){
 v_evidence=(t[0]=v_k,z_strictSide(t[0]));
 }
 }
@@ -8629,8 +8658,15 @@ b_corner[t[0]]=(0LL);
 return cl_leave((t[0]=v_k,t[1]=AT(b_direction,v_j),z_relation(t[0],t[1])));
 }
 }
-static V z_sameTermOperand(V v_a,V v_b,V v_request){V t[10];static V l[8];cl_enter();
+static V z_sameTermOperand(V v_a,V v_b,V v_request){V t[7];static V l[8];cl_enter();
 {
+if((t[0]=v_request,t[1]=(-2LL),t[0]==t[1])){
+V v_remaining=(t[0]=(4LL),t[1]=AT(b_disjointCount,(0LL)),cl_mul(t[0],t[1]));
+while((t[0]=v_remaining,t[1]=(0LL),t[0]>t[1])){
+v_remaining=(t[0]=v_remaining,t[1]=(t[1]=((t[1]=v_remaining,t[2]=(2LL),cl_mod(t[1],t[2]))?v_b:v_a),t[2]=(t[2]=v_remaining,z_pairTarget(b_disjointLeft,b_disjointRight,t[2])),t[3]=(0LL),z_sameTermOperand(t[1],t[2],t[3])),z_nextPairProbe(t[0],t[1]));
+}
+return cl_leave((t[0]=v_remaining,t[1]=(0LL),t[0]<t[1]));
+}
 V v_proof=(1LL);
 while((v_a&&v_b)){
 V v_pair=(0LL);
@@ -8664,16 +8700,12 @@ return cl_leave(v_proof);
 }
 V v_x=AT(b_formRow,v_a);
 V v_y=AT(b_formRow,v_b);
-V v_kind=AT(b_formKind,v_x);
-if(((t[0]=v_kind,t[1]=AT(b_formKind,v_y),t[0]==t[1])&&(((t[0]=v_kind,t[1]=cl_literal(&l[0],"+"),t[0]==t[1])||(t[0]=v_kind,t[1]=cl_literal(&l[1],"-"),t[0]==t[1]))||(t[0]=v_kind,t[1]=cl_literal(&l[2],"*"),t[0]==t[1])))){
-V v_p=AT(b_formA,v_x);
-V v_q=AT(b_formB,v_x);
-V v_u=AT(b_formA,v_y);
-V v_v=AT(b_formB,v_y);
-v_pair=(t[0]=(t[0]=v_kind,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(t[1]=AT(b_identity,v_p),t[2]=AT(b_identity,v_u),t[3]=AT(b_lo,v_p),t[4]=AT(b_hi,v_p),t[5]=AT(b_lo,v_u),t[6]=AT(b_hi,v_u),z_equalValue(t[1],t[2],t[3],t[4],t[5],t[6])),t[2]=(t[2]=AT(b_identity,v_q),t[3]=AT(b_identity,v_v),t[4]=AT(b_lo,v_q),t[5]=AT(b_hi,v_q),t[6]=AT(b_lo,v_v),t[7]=AT(b_hi,v_v),z_equalValue(t[2],t[3],t[4],t[5],t[6],t[7])),t[3]=(t[3]=AT(b_identity,v_p),t[4]=AT(b_identity,v_v),t[5]=AT(b_lo,v_p),t[6]=AT(b_hi,v_p),t[7]=AT(b_lo,v_v),t[8]=AT(b_hi,v_v),z_equalValue(t[3],t[4],t[5],t[6],t[7],t[8])),t[4]=(t[4]=AT(b_identity,v_q),t[5]=AT(b_identity,v_u),t[6]=AT(b_lo,v_q),t[7]=AT(b_hi,v_q),t[8]=AT(b_lo,v_u),t[9]=AT(b_hi,v_u),z_equalValue(t[4],t[5],t[6],t[7],t[8],t[9])),z_sharedOperand(t[0],t[1],t[2],t[3],t[4]));
+V v_kind=((t[0]=AT(b_formKind,v_x),t[1]=AT(b_formKind,v_y),t[0]==t[1])?AT(b_formKind,v_x):(0LL));
+if((((t[0]=v_kind,t[1]=cl_literal(&l[0],"+"),t[0]==t[1])||(t[0]=v_kind,t[1]=cl_literal(&l[1],"-"),t[0]==t[1]))||(t[0]=v_kind,t[1]=cl_literal(&l[2],"*"),t[0]==t[1]))){
+v_pair=(t[0]=(t[0]=v_kind,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(t[1]=AT(b_formA,v_x),t[2]=AT(b_formA,v_y),t[3]=(-1LL),z_sameTermOperand(t[1],t[2],t[3])),t[2]=(t[2]=AT(b_formB,v_x),t[3]=AT(b_formB,v_y),t[4]=(-1LL),z_sameTermOperand(t[2],t[3],t[4])),t[3]=(t[3]=AT(b_formA,v_x),t[4]=AT(b_formB,v_y),t[5]=(-1LL),z_sameTermOperand(t[3],t[4],t[5])),t[4]=(t[4]=AT(b_formB,v_x),t[5]=AT(b_formA,v_y),t[6]=(-1LL),z_sameTermOperand(t[4],t[5],t[6])),z_sharedOperand(t[0],t[1],t[2],t[3],t[4]));
 if(v_pair){
-v_a=(t[0]=v_pair,t[1]=(1LL),t[2]=v_a,t[3]=v_p,t[4]=v_q,t[5]=v_u,t[6]=v_v,z_operandRow(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
-v_b=(t[0]=v_pair,t[1]=(-1LL),t[2]=v_b,t[3]=v_p,t[4]=v_q,t[5]=v_u,t[6]=v_v,z_operandRow(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
+v_a=(t[0]=v_pair,t[1]=(1LL),t[2]=v_a,t[3]=AT(b_formA,v_x),t[4]=AT(b_formB,v_x),t[5]=AT(b_formA,v_y),t[6]=AT(b_formB,v_y),z_operandRow(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
+v_b=(t[0]=v_pair,t[1]=(-1LL),t[2]=v_b,t[3]=AT(b_formA,v_x),t[4]=AT(b_formB,v_x),t[5]=AT(b_formA,v_y),t[6]=AT(b_formB,v_y),z_operandRow(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
 }
 }
 }
@@ -8692,11 +8724,7 @@ V v_rhsRow=AT(b_formB,v_root);
 V v_fixed=(t[0]=AT(b_lo,v_rhsRow),t[1]=AT(b_hi,v_rhsRow),t[0]==t[1]);
 v_next=(t[0]=v_signedRow,t[1]=(t[1]=v_tag,t[2]=cl_literal(&l[6],"+"),t[1]!=t[2]),t[2]=v_lhsRow,t[3]=v_rhsRow,t[4]=(t[4]=AT(b_lo,v_lhsRow),t[5]=AT(b_hi,v_lhsRow),t[4]==t[5]),t[5]=v_fixed,z_shiftRow(t[0],t[1],t[2],t[3],t[4],t[5]));
 if(v_next){
-if((!(t[0]=AT(b_termCount,(1LL)),t[1]=(1LL),z_probeLimit(t[0],t[1])))){
-return cl_leave((0LL));
-}
-(t[0]=cl_index((1LL),sizeof(b_termCount)/sizeof(b_termCount[0])-1+1),t[1]=(0LL),t[2]=(0LL),z_chargeProbe(b_termCount+t[0],t[1],t[2]));
-v_total=(t[0]=v_total,t[1]=AT(b_lo,(v_fixed?v_rhsRow:v_lhsRow)),t[2]=(t[2]=v_signedRow,t[3]=(t[3]=v_tag,t[4]=cl_literal(&l[7],"+"),t[3]!=t[4]),t[4]=v_fixed,z_subtractShift(t[2],t[3],t[4])),z_shiftTotal(t[0],t[1],t[2]));
+v_total=(t[0]=cl_index((1LL),sizeof(b_termCount)/sizeof(b_termCount[0])-1+1),t[1]=v_total,t[2]=AT(b_lo,(v_fixed?v_rhsRow:v_lhsRow)),t[3]=(t[3]=v_signedRow,t[4]=(t[4]=v_tag,t[5]=cl_literal(&l[7],"+"),t[4]!=t[5]),t[5]=v_fixed,z_subtractShift(t[3],t[4],t[5])),z_advanceShift(b_termCount+t[0],t[1],t[2],t[3]));
 if((t[0]=v_total,t[1]=((-9223372036854775807LL - 1LL)),t[0]==t[1])){
 return cl_leave((0LL));
 }
@@ -11778,30 +11806,16 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_distinctIndices(V v_a,V v_b){V t[3];cl_enter();
-{
-V v_j=AT(b_disjointCount,(0LL));
-while(v_j){
-v_j=(t[0]=v_j,t[1]=(1LL),cl_sub(t[0],t[1]));
-V v_x=AT(b_disjointLeft,v_j);
-V v_y=AT(b_disjointRight,v_j);
-if((((t[0]=v_a,t[1]=v_x,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))&&(t[0]=v_b,t[1]=v_y,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2])))||((t[0]=v_a,t[1]=v_y,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))&&(t[0]=v_b,t[1]=v_x,t[2]=(0LL),z_sameTermOperand(t[0],t[1],t[2]))))){
-return cl_leave((1LL));
-}
-}
-return cl_leave((0LL));
-}
-}
 static V z_matchCell(V v_a,V v_b,V v_at){V t[6];cl_enter();
 {
 if(((t[0]=AT(b_lo,v_a),t[1]=AT(b_hi,v_a),t[0]==t[1])&&(t[0]=AT(b_lo,v_b),t[1]=AT(b_hi,v_b),t[0]==t[1]))){
 return cl_leave((t[0]=AT(b_lo,v_a),t[1]=AT(b_lo,v_b),t[0]==t[1]));
 }
-if((t[0]=v_a,t[1]=v_b,z_distinctIndices(t[0],t[1]))){
+if((t[0]=v_a,t[1]=v_b,t[2]=(-2LL),z_sameTermOperand(t[0],t[1],t[2]))){
 return cl_leave((0LL));
 }
 V v_side=(t[0]=v_a,t[1]=v_b,t[2]=(0LL),z_knownOrder(t[0],t[1],t[2]));
-if(((t[0]=v_side,t[1]=(-1LL),t[0]>=t[1])&&(t[0]=v_side,t[1]=(1LL),t[0]<=t[1]))){
+if((t[0]=(t[0]=v_side,t[1]=v_side,cl_mul(t[0],t[1])),t[1]=(1LL),t[0]<=t[1])){
 return cl_leave((t[0]=v_side,t[1]=(0LL),t[0]==t[1]));
 }
 V v_rootA=AT(b_identity,v_a);
@@ -11864,12 +11878,11 @@ static V z_compareReads(V v_a,V v_b,V v_k,V v_at,V v_e,V v_demand){V t[7];static
 {
 v_a=(t[0]=v_a,t[1]=v_at,t[2]=(0LL),z_resolveRead(t[0],t[1],t[2]));
 v_b=(t[0]=v_b,t[1]=v_at,t[2]=(0LL),z_resolveRead(t[0],t[1],t[2]));
-if((((t[0]=v_k,t[1]=cl_literal(&l[0],"=="),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[1],"!="),t[0]==t[1]))&&(t[0]=v_a,t[1]=v_b,z_distinctIndices(t[0],t[1])))){
+if((((t[0]=v_k,t[1]=cl_literal(&l[0],"=="),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[1],"!="),t[0]==t[1]))&&(t[0]=v_a,t[1]=v_b,t[2]=(-2LL),z_sameTermOperand(t[0],t[1],t[2])))){
 return cl_leave((t[0]=v_k,t[1]=cl_literal(&l[2],"!="),t[0]==t[1]));
 }
 V v_predicate=(t[0]=(t[0]=v_k,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(t[1]=v_k,t[2]=(1LL),z_byte(t[1],t[2])),z_comparisonCode(t[0],t[1]));
-V v_possible=((t[0]=AT(b_readCount,(0LL)),t[1]=(2LL),t[0]>=t[1])&&(t[0]=AT(b_identity,v_a),t[1]=AT(b_identity,v_b),t[0]!=t[1]));
-V v_x=(v_possible?(t[0]=AT(b_formA,AT(b_identity,v_a)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1])):(-1LL));
+V v_x=(((t[0]=AT(b_readCount,(0LL)),t[1]=(2LL),t[0]>=t[1])&&(t[0]=AT(b_identity,v_a),t[1]=AT(b_identity,v_b),t[0]!=t[1]))?(t[0]=AT(b_formA,AT(b_identity,v_a)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1])):(-1LL));
 V v_y=((t[0]=v_x,t[1]=(0LL),t[0]>=t[1])?(t[0]=AT(b_formA,AT(b_identity,v_b)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1])):(-1LL));
 V v_alignment=(((t[0]=v_y,t[1]=(0LL),t[0]>=t[1])&&(t[0]=AT(b_readOwner,v_x),t[1]=AT(b_readHead,v_x),t[2]=AT(b_readOwner,v_y),t[3]=AT(b_readHead,v_y),z_sameSnapshot(t[0],t[1],t[2],t[3])))?(t[0]=AT(b_readIndex,v_x),t[1]=AT(b_readIndex,v_y),t[2]=v_at,z_matchCell(t[0],t[1],t[2])):(0LL));
 if((t[0]=v_alignment,t[1]=(1LL),t[0]==t[1])){

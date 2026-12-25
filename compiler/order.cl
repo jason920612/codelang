@@ -65,6 +65,38 @@ proc recordDistinct implements RecordDistinct {
     [used] return used[0];
 }
 
+// Each exclusion has four tests, in descending order. For (a,b) and
+// (x,y) try a=x, b=y first, then a=y, b=x. Skip a second test after
+// a failed first test. A match stops the search before any older pair.
+// Only the selected record has to be live. The rest of either table
+// may contain unused slots and records from an earlier path.
+intent PairTarget<i64>(
+        leftRows[32]: -9223372036854775808..9223372036854775807,
+        rightRows[32]: -9223372036854775808..9223372036854775807,
+        remaining: 1..128) -> 33..32767 {
+    uses [];
+    requires 33 <= leftRows[(remaining-1)/4] && leftRows[(remaining-1)/4] <= 32767 &&
+        33 <= rightRows[(remaining-1)/4] && rightRows[(remaining-1)/4] <= 32767;
+    ensures result == (remaining%4 == 0 || remaining%4 == 1 ?
+        leftRows[(remaining-1)/4] : rightRows[(remaining-1)/4]);
+}
+proc pairTarget implements PairTarget {
+    [remaining] var slotId: 0..31 = (remaining-1)/4;
+    [remaining] if (remaining%4 == 0 || remaining%4 == 1) { [leftRows,slotId] return leftRows[slotId]; }
+    [rightRows,slotId] return rightRows[slotId];
+}
+
+intent NextPairProbe(remaining: 1..128, matched: 0..1) -> -1..127 {
+    uses [];
+    ensures result == (remaining%2 == 0 ?
+        (matched == 1 ? remaining-1 : remaining-2) :
+        (matched == 1 ? -1 : remaining-1)) && result < remaining;
+}
+proc nextPairProbe implements NextPairProbe {
+    [remaining] if (remaining%2 == 0) { [remaining,matched] return remaining-2+matched; }
+    [remaining,matched] return matched == 1 ? -1 : remaining-1;
+}
+
 intent SamePair(a: 33..32767, b: 33..32767, x: 33..32767, y: 33..32767) -> 0..1 {
     uses [];
     ensures result == (a == x && b == y || a == y && b == x ? 1 : 0);
@@ -595,6 +627,27 @@ proc shiftTotal implements ShiftTotal {
         [prior,amount,subtractionFits] return subtractionFits(prior,amount) == 1 ? prior-amount : -9223372036854775808;
     }
     [prior,amount,additionFits] return additionFits(prior,amount) == 1 ? prior+amount : -9223372036854775808;
+}
+
+// One completed shift uses one optional probe, even when its sum
+// overflows. At the limit return the same sentinel without charging.
+intent AdvanceShift<i64>(used[1]: 0..84192,
+        prior: -9223372036854775808..9223372036854775807,
+        amount: -9223372036854775808..9223372036854775807,
+        subtract: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [ShiftTotal];
+    updates used[0] = used[0] < 65536 ? used[0]+1 : used[0];
+    ensures result == (used[0] >= 65536 ? -9223372036854775808 : subtract == 1 ?
+        (amount > 0 && prior < -9223372036854775808+amount ||
+         amount < 0 && prior > 9223372036854775807+amount ? -9223372036854775808 : prior-amount) :
+        (amount > 0 && prior > 9223372036854775807-amount ||
+         amount < 0 && prior < -9223372036854775808-amount ? -9223372036854775808 : prior+amount));
+}
+proc advanceShift implements AdvanceShift {
+    [used] var full: 0..1 = used[0] >= 65536 ? 1 : 0;
+    [used,full] used[0] = full == 1 ? used[0] : used[0]+1;
+    [full] if (full == 1) { [] return -9223372036854775808; }
+    [shiftTotal,prior,amount,subtract] return shiftTotal(prior,amount,subtract);
 }
 
 // The constant on the right of a subtraction contributes its opposite.

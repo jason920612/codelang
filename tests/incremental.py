@@ -2046,6 +2046,39 @@ def verify_equality_paths(work):
     assert set(work.iterdir()) == {src, cache}
 
 
+def verify_exclusion_probe(work):
+    src, cache = work / "offset.cl", work / "offset.clcache"
+    code = """intent Offset(a[3]: 0..9, k: 0..1, j: 0..1) -> 0..9 {
+    uses []; requires a[k+1] != a[j+1];
+    updates a[k+1] = 1; updates a[j+1] = 2; ensures result == 0;
+}
+proc offset implements Offset {
+    [a,k] a[k+1] = 1; [a,j] a[j+1] = 2; [] return 0;
+}
+"""
+    cold = [CLC, "emit-c", src, "offset", "--strict"]
+    warm = [*cold, "--incremental", cache]
+    src.write_text(code)
+    assert execute(*warm)[0] == execute(*cold)[0]
+    hit = "verified=0 proof_hits=1 emitted=0 code_hits=1 cache=unchanged"
+    assert hit in execute(*warm)[1]
+
+    # Reversed evidence requires a new proof, but the C body is unchanged.
+    reverse = code.replace("a[k+1] != a[j+1]", "a[j+1] != a[k+1]")
+    src.write_text(reverse)
+    out, log = execute(*warm)
+    assert out == execute(*cold)[0] and "verified=1 proof_hits=0 emitted=0 code_hits=1" in log, log
+    previous = cache.read_bytes(), cache.stat().st_mtime_ns
+    src.write_text(reverse.replace("!=", "<="))
+    for cmd in (warm, cold):
+        out, log = execute(*cmd, ok=False)
+        assert not out and "update-overlap a" in log, log
+        assert previous == (cache.read_bytes(), cache.stat().st_mtime_ns)
+    src.write_text(reverse)
+    assert hit in execute(*warm)[1] and previous == (cache.read_bytes(), cache.stat().st_mtime_ns)
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_step_budget(work):
     src, cache = work / "steps.cl", work / "steps.clcache"
     args = [CLC, "check", src, "--strict"]
@@ -2606,7 +2639,7 @@ unverified proc main() uses [data] { [data] return data[0]; }
 
 
 for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_module_reuse, verify_choice_reuse,
-              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_step_order,
+              verify_entry_witness, verify_read_hints, verify_path_replay, verify_equality_paths, verify_exclusion_probe, verify_step_order,
               verify_affine_orders,
               verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,

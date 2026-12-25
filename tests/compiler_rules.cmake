@@ -1529,6 +1529,33 @@ reject("${broken}" "proof-required.*ProbeLimit")
 string(REPLACE "[used,equality] = equality == 0 || used >= 65536"
                "[used,equality] = equality == 1 || used >= 65536" broken "${original}")
 reject("${broken}" "postcondition.*ProbeLimit")
+string(REPLACE [=[[remaining] var slotId: 0..31 = (remaining-1)/4;]=]
+               [=[[remaining] var slotId: 0..31 = (remaining-1)/8;]=] broken "${original}")
+reject("${broken}" "output-range pairTarget")
+string(REPLACE [=[[remaining] if (remaining%4 == 0 || remaining%4 == 1)]=]
+               [=[[remaining] if (remaining%4 == 0 || remaining%4 == 2)]=] broken "${original}")
+reject("${broken}" "proof-required PairTarget")
+string(REPLACE [=[[remaining,matched] return remaining-2+matched;]=]
+               [=[[remaining,matched] return remaining-1-matched;]=] broken "${original}")
+reject("${broken}" "proof-required NextPairProbe")
+string(REPLACE [=[[remaining,matched] return matched == 1 ? -1 : remaining-1;]=]
+               [=[[remaining,matched] return matched == 1 ? 0 : remaining-1;]=] broken "${original}")
+reject("${broken}" "proof-required NextPairProbe")
+string(REPLACE [=[[used] var full: 0..1 = used[0] >= 65536 ? 1 : 0;]=]
+               [=[[used] var full: 0..1 = used[0] > 65536 ? 1 : 0;]=] broken "${original}")
+reject("${broken}" "update-value used")
+string(REPLACE [=[[used,full] used[0] = full == 1 ? used[0] : used[0]+1;]=]
+               [=[[used,full] used[0] = full == 1 ? used[0] : used[0];]=] broken "${original}")
+reject("${broken}" "update-value used")
+string(REPLACE [=[[full] if (full == 1) { [] return -9223372036854775808; }]=]
+               [=[[full] if (full == 1) { [] return 0; }]=] broken "${original}")
+reject("${broken}" "proof-required AdvanceShift")
+string(REPLACE [=[[shiftTotal,prior,amount,subtract] return shiftTotal(prior,amount,subtract);]=]
+               [=[[shiftTotal,prior,amount,subtract] return shiftTotal(prior,amount,1-subtract);]=] broken "${original}")
+reject("${broken}" "proof-required AdvanceShift")
+string(REPLACE [=[[used,work,premises] used[0] = used[0] + work + 1 + premises;]=]
+               [=[[used,work,premises] used[0] = used[0] + work + 0 + premises;]=] broken "${original}")
+reject("${broken}" "update-value used")
 string(REPLACE "[nodes,amount,right] nodes[amount] = right;" "[nodes,amount,left] nodes[amount] = left;" broken "${original}")
 reject("${broken}" "update-value nodes")
 string(REPLACE "[amount] return amount + 1;" "[amount] return amount + 2;" broken "${original}")
