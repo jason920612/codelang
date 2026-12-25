@@ -439,6 +439,33 @@ int main(void) {
                        f"fn piece implements Part {{return [t]={expr};}}", encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Concrete witnesses for literal span constraints are proposals.
+    # Overlapping conditions must all hold on one replay of the guard.
+    tagged = (root / "examples/tagged.cl").read_text(encoding="utf-8")
+    src.write_text(tagged, encoding="utf-8")
+    exe = build(invoke(clc, "emit-c", src, "payload", "--strict"))
+    for word in ("", "TXT", "BAD:abcd", "TXT:", "TXT:資料🙂", "TXT:" + "x" * 4092):
+        if not word.startswith("TXT:"):
+            invoke(clc, "run", src, "payload", word, "--strict", error="precondition")
+            bad = subprocess.run([exe, word], cwd=work, capture_output=True, timeout=10)
+            assert bad.returncode == 2 and not bad.stdout
+        else:
+            expected = word[4:].encode() + b"\n"
+            assert invoke(clc, "run", src, "payload", word, "--strict").replace(b"\r\n", b"\n") == expected
+            assert invoke(exe, word).replace(b"\r\n", b"\n") == expected
+    for condition, error in [
+        ('text[1:2] == "x"', None),
+        ('text[#text-1:#text] == "x"', None),
+        ('text[1:4] == "字"', None),
+        ('text[0:2] == "AB" && text[1:3] == "BC"', None),
+        ('text[0:2] == "AB" && text[1:3] == "XX"', "domain-unproved"),
+        ('text[0:2] == "AB" && text[1] == 66', None),
+        ('text[0:2] == "AB" && text[1] == 88', "domain-unproved"),
+        ('text[1:2] == "xx"', "empty-domain"),
+    ]:
+        src.write_text(tagged.replace('text[0:4] == "TXT:"', condition), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
     # Repeating a nonconstant length expression must leave enough proof
     # budget for the strict bound, without accepting the adjacent false one.
     expr = "#a" + "+1" * 60

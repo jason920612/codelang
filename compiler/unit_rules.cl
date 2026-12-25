@@ -170,6 +170,28 @@ proc emitJoin implements EmitJoin {
         + "    out.data[n] = 0;\n    return out;\n}\n#endif\n";
 }
 
+// Intersect the legal start interval with both end constraints
+// shifted by the literal's width. Choose the last feasible start.
+// This only suggests a concrete input. It cannot certify a path.
+intent SpanPosition(beginLo: 0..4096, beginHi: 0..4096, endLo: 0..4096,
+                    endHi: 0..4096, width: 0..4096, sizeInBytes: 0..4096) -> -1..4096 {
+    uses [];
+    ensures result == ((endHi < width ? endHi : width) > beginHi + sizeInBytes ?
+        (beginHi < beginLo || beginHi + sizeInBytes < endLo ? -1 : beginHi) :
+        endHi < width ?
+          (endHi - sizeInBytes < beginLo || endHi < endLo ? -1 : endHi - sizeInBytes) :
+          (width - sizeInBytes < beginLo || width < endLo ? -1 : width - sizeInBytes)) &&
+        (result == -1 || (beginLo <= result && result <= beginHi &&
+            endLo <= result + sizeInBytes && result + sizeInBytes <= (endHi < width ? endHi : width)));
+}
+proc spanPosition implements SpanPosition {
+    [endHi,width] var last = endHi < width ? endHi : width;
+    [last,sizeInBytes] var start = last - sizeInBytes;
+    [start,beginHi] if (start > beginHi) { [beginHi] start = beginHi; }
+    [start,beginLo,sizeInBytes,endLo] if (start < beginLo || start + sizeInBytes < endLo) { [] return -1; }
+    [start] return start;
+}
+
 // A concrete guard trial may still carry arbitrary signed i64 endpoints.
 // Compare before subtracting or reading, including on rejected trials.
 intent SpanFits<i64>(begin: -9223372036854775808..9223372036854775807,

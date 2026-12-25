@@ -615,6 +615,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_propagation, "incorrect entry projection"),
         ("entryWitness", "return (adjusted && confirmEntry(n, s, 0));",
          "return (adjusted || confirmEntry(n, s, 0));", check_entry_witness, "unconfirmed candidate"),
+        ("confirmEntry", "spanText(sample, (index + len(patch)), width)",
+         "spanText(sample, (index + len(sample)), width)", check_entry_witness, "missing concrete precondition"),
         ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",
          check_entry_witness, "incorrect affine evaluation"),
         ("compareValues", "sameTermOperand(a, b, 2)", "sameTermOperand(b, a, 2)",

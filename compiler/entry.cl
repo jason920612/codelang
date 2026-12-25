@@ -76,7 +76,7 @@ unverified proc evaluateGuard(e) uses [spanFits,env,argumentSlot,slot,joinedSize
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [spanPosition,formKind,formA,formB,spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -161,21 +161,38 @@ unverified proc confirmEntry(n,s,useUpper) uses [spanText,choosePrefix,max,termC
                         [copied,chunk] copied = copied+chunk;
                     }
                 }
-                // Fixed byte constraints contribute actual characters to
-                // the trial. Verify all dependencies again after assembly.
+                // Apply exact spans and printable byte constraints to the
+                // same candidate, then replay every condition on that input.
                 [] var t = 0;
                 [t,termCount] while (t<termCount[0]) {
-                    [termOp,t,knownOrder,termA,axisRow,j] if (termOp[t]=="byte" && knownOrder(termA[t],axisRow[j],1)==0) {
+                    [termOp,t] var kind = termOp[t];
+                    [kind,knownOrder,termA,t,axisRow,j] if ((kind=="byte" || kind=="span") && knownOrder(termA[t],axisRow[j],1)==0) {
                         [termB,t] var indexRow = termB[t];
-                        [lo,indexRow,hi] if (lo[indexRow]==hi[indexRow]) {
-                            [termValue,t] var cell = termValue[t];
-                            [lo,indexRow] var index = lo[indexRow];
-                            [printableOffset,index,width,lo,hi,cell] var offset = printableOffset(index,width,lo[cell],hi[cell]);
-                            [offset,byte,sample,index,lo,cell,hi] if (offset>=0 && (byte(sample,index)<lo[cell] || byte(sample,index)>hi[cell])) {
-                                [assembleText,spanText,part,sample,index,offset,width] sample = assembleText(
-                                    spanText(sample,0,index),part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1),
-                                    spanText(sample,index+1,width));
+                        [termValue,t] var cell = termValue[t];
+                        [] var patch = 0;
+                        [lo,indexRow] var index = lo[indexRow];
+                        [kind] if (kind=="byte") {
+                            [index,hi,indexRow] if (index==hi[indexRow]) {
+                                [printableOffset,index,width,lo,hi,cell] var offset = printableOffset(index,width,lo[cell],hi[cell]);
+                                [offset,byte,sample,index,lo,cell,hi] if (offset>=0 && (byte(sample,index)<lo[cell] || byte(sample,index)>hi[cell])) {
+                                    [part,offset] patch = part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1);
+                                }
                             }
+                        } else {
+                            [lo,cell,hi,formKind,indexRow] if (lo[cell]>0 && lo[cell]==hi[cell] && formKind[indexRow]=="ends") {
+                                [lo,cell] var id = (lo[cell]-1)%131072+1;
+                                [id,strings,len,textBytes,lo,cell] if (id<=strings[1] && len(id)==textBytes(lo[cell])) {
+                                    [formA,indexRow] var beginRow = formA[indexRow];
+                                    [formB,indexRow] var endRow = formB[indexRow];
+                                    [spanPosition,lo,hi,beginRow,endRow,width,len,id] index =
+                                        spanPosition(lo[beginRow],hi[beginRow],lo[endRow],hi[endRow],width,len(id));
+                                    [index] if (index>=0) { [id] patch = id; }
+                                }
+                            }
+                        }
+                        [patch] if (patch) {
+                            [assembleText,spanText,sample,index,patch,len,width] sample = assembleText(
+                                spanText(sample,0,index),patch,spanText(sample,index+len(patch),width));
                         }
                     }
                     [t] t = t+1;

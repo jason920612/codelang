@@ -64,6 +64,10 @@ string(REPLACE "return width < end ? 0 : 1;" "return width <= end ? 0 : 1;" brok
 reject("${broken}" "(proof-required|postcondition) SpanFits")
 string(REPLACE "[text,begin,end] return text[begin:end];" "[text,begin] return text[begin:begin];" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) SpanText")
+string(REPLACE "start + sizeInBytes < endLo" "start + sizeInBytes <= endLo" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SpanPosition")
+string(REPLACE "last - sizeInBytes;" "last - sizeInBytes + 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SpanPosition")
 # Text positions carry only zero and nonzero into a length. Treating
 # weak order as strict or reversing a prefix comparison changes the rule.
 string(REPLACE "side == 1) { [] return 1; }\n    [peerPositive,side]" "side >= 1) { [] return 1; }\n    [peerPositive,side]" broken "${original}")

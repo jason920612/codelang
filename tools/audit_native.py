@@ -1620,7 +1620,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1728,6 +1728,24 @@ def check_unit_contracts(functions):
             ["==", "result", ["?:", ["==", "upperBound", 1], end, ["?:", empty, 0, ["+", before, 1]]]],
             "incorrect inverse of string length")
     full = [str(-(1 << 63)), str((1 << 63)-1)]
+    # Clamp the exclusive end, then move the interval back by its
+    # byte count. The chosen right endpoint must still fit both lows.
+    cut = ["<", "endHi", "width"]
+    limit = ["?:", cut, "endHi", "width"]
+    until = ["+", "beginHi", "sizeInBytes"]
+    def positioned(at_start, at_end):
+        invalid = ["||", ["<", at_start, "beginLo"], ["<", at_end, "endLo"]]
+        return ["?:", invalid, -1, at_start]
+
+    alternatives = [positioned(["-", end, "sizeInBytes"], end) for end in ("endHi", "width")]
+    expected = ["?:", [">", limit, until], positioned("beginHi", until), ["?:", cut, *alternatives]]
+    finish = ["+", "result", "sizeInBytes"]
+    inside = ["&&", ["&&", ["&&", ["<=", "beginLo", "result"], ["<=", "result", "beginHi"]],
+                     ["<=", "endLo", finish]], ["<=", finish, limit]]
+    positions = ("beginLo", "beginHi", "endLo", "endHi", "width", "sizeInBytes")
+    rule = contract("spanPosition", [[p, widths] for p in positions], [-1, 4096])
+    require(rule == ["&&", ["==", "result", expected], ["||", ["==", "result", -1], inside]],
+            "incorrect proposed span position")
     offset = contract("printableOffset", [["index", full], ["width", widths],
                                           ["first", full], ["last", full]], [-1, 94])
     invalid = ["||", ["<", "index", 0], [">=", "index", "width"]]
@@ -6498,18 +6516,26 @@ def check_entry_witness(procedures):
                   extend("sample", call("spanText", "sample", 0, "chunk")),
                   ["set", "copied", ["+", "copied", "chunk"]]]]]
     alphabet = ["text", "".join(map(chr, range(32, 127)))]
-    replace = [["set", "sample", call("assembleText", call("spanText", "sample", 0, "index"),
-               call("part", alphabet, "offset", 1),
-               call("spanText", "sample", ["+", "index", 1], "width"))]]
     octet = call("byte", "sample", "index")
-    low_byte, high_byte = at("lo", "cell"), at("hi", "cell")
-    amend = [["var", "cell", at("termValue", "t")], ["var", "index", at("lo", "indexRow")],
-             ["var", "offset", call("printableOffset", "index", "width", low_byte, high_byte)],
-             ["if", ["&&", [">=", "offset", 0], ["||", ["<", octet, low_byte], [">", octet, high_byte]]],
-              replace, []]]
-    match = ["&&", ["==", at("termOp", "t"), ["text", "byte"]],
+    low, high = at("lo", "cell"), at("hi", "cell")
+    amend = trial(["==", "index", at("hi", "indexRow")],
+        ["var", "offset", call("printableOffset", "index", "width", low, high)],
+        trial(["&&", [">=", "offset", 0], ["||", ["<", octet, low], [">", octet, high]]],
+              ["set", "patch", call("part", alphabet, "offset", 1)]))
+    fixed = ["&&", ["&&", [">", low, 0], ["==", low, high]], ["==", at("formKind", "indexRow"), ["text", "ends"]]]
+    literal = ["&&", ["<=", "id", at("strings", 1)], ["==", call("len", "id"), call("textBytes", low)]]
+    position = call("spanPosition", at("lo", "beginRow"), at("hi", "beginRow"),
+                    at("lo", "endRow"), at("hi", "endRow"), "width", call("len", "id"))
+    span = trial(fixed, ["var", "id", ["+", ["%", ["-", low, 1], 131072], 1]],
+        trial(literal, ["var", "beginRow", at("formA", "indexRow")], ["var", "endRow", at("formB", "indexRow")],
+              ["set", "index", position], trial([">=", "index", 0], ["set", "patch", "id"])))
+    match = ["&&", ["||", ["==", "kind", ["text", "byte"]], ["==", "kind", ["text", "span"]]],
              ["==", call("knownOrder", at("termA", "t"), at("axisRow", "j"), 1), 0]]
-    fixed = ["==", at("lo", "indexRow"), at("hi", "indexRow")]
+    suffix = call("spanText", "sample", ["+", "index", call("len", "patch")], "width")
+    replace = trial(match, ["var", "indexRow", at("termB", "t")], ["var", "cell", at("termValue", "t")],
+        ["var", "patch", 0], ["var", "index", at("lo", "indexRow")],
+        ["if", ["==", "kind", ["text", "byte"]], [amend], [span]],
+        trial("patch", ["set", "sample", call("assembleText", call("spanText", "sample", 0, "index"), "patch", suffix)]))
     param_kind = at("paramUnit", ["+", ["*", "s", 8], "param"])
     materialize = ["if", ["&&", ["==", param_kind, ["text", "$string"]], "sample"], [
         ["var", "width", call("textBytes", "sample")],
@@ -6517,7 +6543,7 @@ def check_entry_witness(procedures):
         ["if", ["&&", ["&&", free, ["<=", "candidate", at("strings", 1)]], ["==", call("len", "candidate"), "width"]],
          [["set", "sample", "candidate"]], repeat],
         ["var", "t", 0], ["while", ["<", "t", at("termCount")], [
-            ["if", match, [["var", "indexRow", at("termB", "t")], ["if", fixed, amend, []]], []],
+            ["var", "kind", at("termOp", "t")], replace,
             ["set", "t", ["+", "t", 1]]]]], []]
     axis = at("axisRow", "j")
     varying = ["!=", at("lo", axis), at("hi", axis)]

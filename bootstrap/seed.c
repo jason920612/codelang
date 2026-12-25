@@ -5011,6 +5011,25 @@ static V z_emitJoin(V v0,V v1){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return cl_s(f_emitJoin(v0,v1).data);}
+static long long f_spanPosition(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+long long v6=((v3 < v4) ? v3 : v4);
+long long v7=(v6 - v5);
+if((v7 > v1)){
+v7=v1;
+}
+if(((v7 < v0) || ((v7 + v5) < v2))){
+return (-1LL);
+}
+return v7;
+}
+static V z_spanPosition(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v0<0LL||v0>4096LL) cl_stop("argument-range");
+if(v1<0LL||v1>4096LL) cl_stop("argument-range");
+if(v2<0LL||v2>4096LL) cl_stop("argument-range");
+if(v3<0LL||v3>4096LL) cl_stop("argument-range");
+if(v4<0LL||v4>4096LL) cl_stop("argument-range");
+if(v5<0LL||v5>4096LL) cl_stop("argument-range");
+return f_spanPosition(v0,v1,v2,v3,v4,v5);}
 static long long f_spanFits(long long v0, long long v1, long long v2) {
 if(((v0 < (0LL)) || (v1 < v0))){
 return (0LL);
@@ -9432,7 +9451,7 @@ b_evalValue[t[0]]=v_value;
 return cl_leave((1LL));
 }
 }
-static V z_confirmEntry(V v_n,V v_s,V v_useUpper){V t[6];static V l[10];cl_enter();
+static V z_confirmEntry(V v_n,V v_s,V v_useUpper){V t[6];static V l[13];cl_enter();
 {
 V v_j=(0LL);
 V v_base=(0LL);
@@ -9523,22 +9542,42 @@ v_copied=(t[0]=v_copied,t[1]=v_chunk,cl_add(t[0],t[1]));
 }
 V v_t=(0LL);
 while((t[0]=v_t,t[1]=AT(b_termCount,(0LL)),t[0]<t[1])){
-if(((t[0]=AT(b_termOp,v_t),t[1]=cl_literal(&l[7],"byte"),t[0]==t[1])&&(t[0]=(t[0]=AT(b_termA,v_t),t[1]=AT(b_axisRow,v_j),t[2]=(1LL),z_knownOrder(t[0],t[1],t[2])),t[1]=(0LL),t[0]==t[1]))){
+V v_kind=AT(b_termOp,v_t);
+if((((t[0]=v_kind,t[1]=cl_literal(&l[7],"byte"),t[0]==t[1])||(t[0]=v_kind,t[1]=cl_literal(&l[8],"span"),t[0]==t[1]))&&(t[0]=(t[0]=AT(b_termA,v_t),t[1]=AT(b_axisRow,v_j),t[2]=(1LL),z_knownOrder(t[0],t[1],t[2])),t[1]=(0LL),t[0]==t[1]))){
 V v_indexRow=AT(b_termB,v_t);
-if((t[0]=AT(b_lo,v_indexRow),t[1]=AT(b_hi,v_indexRow),t[0]==t[1])){
 V v_cell=AT(b_termValue,v_t);
+V v_patch=(0LL);
 V v_index=AT(b_lo,v_indexRow);
+if((t[0]=v_kind,t[1]=cl_literal(&l[9],"byte"),t[0]==t[1])){
+if((t[0]=v_index,t[1]=AT(b_hi,v_indexRow),t[0]==t[1])){
 V v_offset=(t[0]=v_index,t[1]=v_width,t[2]=AT(b_lo,v_cell),t[3]=AT(b_hi,v_cell),z_printableOffset(t[0],t[1],t[2],t[3]));
 if(((t[0]=v_offset,t[1]=(0LL),t[0]>=t[1])&&((t[0]=(t[0]=v_sample,t[1]=v_index,z_byte(t[0],t[1])),t[1]=AT(b_lo,v_cell),t[0]<t[1])||(t[0]=(t[0]=v_sample,t[1]=v_index,z_byte(t[0],t[1])),t[1]=AT(b_hi,v_cell),t[0]>t[1])))){
-v_sample=(t[0]=(t[0]=v_sample,t[1]=(0LL),t[2]=v_index,z_spanText(t[0],t[1],t[2])),t[1]=(t[1]=cl_literal(&l[8]," !\042#$%&'()*+,-./0123456789:;<=>\077@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\134]^_`abcdefghijklmnopqrstuvwxyz{|}~"),t[2]=v_offset,t[3]=(1LL),z_part(t[1],t[2],t[3])),t[2]=(t[2]=v_sample,t[3]=(t[3]=v_index,t[4]=(1LL),cl_add(t[3],t[4])),t[4]=v_width,z_spanText(t[2],t[3],t[4])),z_assembleText(t[0],t[1],t[2]));
+v_patch=(t[0]=cl_literal(&l[10]," !\042#$%&'()*+,-./0123456789:;<=>\077@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\134]^_`abcdefghijklmnopqrstuvwxyz{|}~"),t[1]=v_offset,t[2]=(1LL),z_part(t[0],t[1],t[2]));
 }
+}
+}
+else {
+if((((t[0]=AT(b_lo,v_cell),t[1]=(0LL),t[0]>t[1])&&(t[0]=AT(b_lo,v_cell),t[1]=AT(b_hi,v_cell),t[0]==t[1]))&&(t[0]=AT(b_formKind,v_indexRow),t[1]=cl_literal(&l[11],"ends"),t[0]==t[1]))){
+V v_id=(t[0]=(t[0]=(t[0]=AT(b_lo,v_cell),t[1]=(1LL),cl_sub(t[0],t[1])),t[1]=(131072LL),cl_mod(t[0],t[1])),t[1]=(1LL),cl_add(t[0],t[1]));
+if(((t[0]=v_id,t[1]=AT(b_strings,(1LL)),t[0]<=t[1])&&(t[0]=(t[0]=v_id,z_len(t[0])),t[1]=(t[1]=AT(b_lo,v_cell),z_textBytes(t[1])),t[0]==t[1]))){
+V v_beginRow=AT(b_formA,v_indexRow);
+V v_endRow=AT(b_formB,v_indexRow);
+v_index=(t[0]=AT(b_lo,v_beginRow),t[1]=AT(b_hi,v_beginRow),t[2]=AT(b_lo,v_endRow),t[3]=AT(b_hi,v_endRow),t[4]=v_width,t[5]=(t[5]=v_id,z_len(t[5])),z_spanPosition(t[0],t[1],t[2],t[3],t[4],t[5]));
+if((t[0]=v_index,t[1]=(0LL),t[0]>=t[1])){
+v_patch=v_id;
+}
+}
+}
+}
+if(v_patch){
+v_sample=(t[0]=(t[0]=v_sample,t[1]=(0LL),t[2]=v_index,z_spanText(t[0],t[1],t[2])),t[1]=v_patch,t[2]=(t[2]=v_sample,t[3]=(t[3]=v_index,t[4]=(t[4]=v_patch,z_len(t[4])),cl_add(t[3],t[4])),t[4]=v_width,z_spanText(t[2],t[3],t[4])),z_assembleText(t[0],t[1],t[2]));
 }
 }
 v_t=(t[0]=v_t,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 if(((!v_sample)&&(t[0]=v_position,t[1]=(0LL),t[0]>t[1]))){
-v_sample=(t[0]=cl_literal(&l[9],"~~~~~~~~"),t[1]=(0LL),t[2]=(t[2]=v_position,t[3]=(8LL),z_min(t[2],t[3])),z_part(t[0],t[1],t[2]));
+v_sample=(t[0]=cl_literal(&l[12],"~~~~~~~~"),t[1]=(0LL),t[2]=(t[2]=v_position,t[3]=(8LL),z_min(t[2],t[3])),z_part(t[0],t[1],t[2]));
 }
 t[0]=CL_INDEX(b_env,(t[0]=(64LL),t[1]=v_param,z_argumentSlot(t[0],t[1])));
 b_env[t[0]]=v_sample;
