@@ -581,28 +581,28 @@ buffer accessState[64];
 // A branch at depth d owns one row across both recursive calls.
 buffer entryState[3072];
 unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,saveAccess,accessRow,no,issue,stLine,local] {
-    [arity,f] var j = arity[f];
+    [arity,f] var first = arity[f];
+    [first] var j = first;
     [j,n] while (j<n) {
-        [saveAccess,entryState,accessRow,depth,j,accessState] saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],0);
-        [j] j = j+1;
+        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
+            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],0,j,first,n);
     }
     [loanCount] var prior = loanCount[0];
     [bindFlow,f,yes,i,n,depth,used,resume] var left = bindFlow(f,yes[i],n,depth+1,used,resume);
     [loopPlan,loopKind,i,prior,loanCount,left] loopKind[i] = loopPlan(prior,loanCount[0],left);
-    [arity,f] j = arity[f];
+    [first] j = first;
     [j,n] while (j<n) {
-        [saveAccess,entryState,accessRow,depth,j,accessState] saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],1);
-        [j] j = j+1;
+        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
+            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],1,j,first,n);
     }
     [bindFlow,f,no,i,n,depth,used,resume] var right = bindFlow(f,no[i],n,depth+1,used,resume);
-    [arity,f] j = arity[f];
+    [first] j = first;
     [j,n] while (j<n) {
-        [mergeAccess,entryState,accessRow,depth,j,accessState,left,right] var out =
-            mergeAccess(entryState[accessRow(depth,j)],accessState[j,1],left,right);
-        [out] if (out<0) {
-            [issue,stLine,i,local,f,j] issue(stLine[i],"state-merge",local[f*64+j]);
+        [mergeAccess,entryState,accessRow,depth,accessState,left,right,j,first,n,f] j =
+            mergeAccess(entryState[accessRow(depth,j)],accessState[j,1],left,right,j,first,n,f);
+        [j] if (j<0) {
+            [issue,stLine,i,local,j] issue(stLine[i],"state-merge",local[-j]);
         }
-        [j] j = j+1;
     }
     [left,right] return left && right;
 }

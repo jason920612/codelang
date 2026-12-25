@@ -292,32 +292,39 @@ proc writeGate implements WriteGate {
     [k] return k == "if" || k == "while" ? 1 : 0;
 }
 
-// A depth row holds the entry state until the left arm finishes. Reuse
-// that same cell to save the left exit and restore the right entry.
-intent SaveAccess(saved[1]: 0..3 @Access, active[1]: 0..3 @Access, restore: 0..1) -> 0..0 {
+// Visit only outer locals, never parameters or declarations from an arm.
+// Save the input for the left arm. On the second pass save the left
+// result and restore the original input before entering the right arm.
+intent SaveAccess(saved[1]: 0..3 @Access, active[1]: 0..3 @Access, restore: 0..1,
+                  j: 0..63, first: 0..8, limit: 1..64) -> 1..64 {
     uses [];
+    requires first <= j && j < limit;
     updates saved[0] = active[0];
     updates active[0] = restore == 1 ? saved[0] : active[0];
-    ensures result == 0;
+    ensures result == j + 1 && result > first && result <= limit;
 }
 proc saveAccess implements SaveAccess {
     [saved] var entry: 0..3 @Access = saved[0];
     [saved,active] saved[0] = active[0];
     [active,entry,restore] active[0] = restore == 1 ? entry : active[0];
-    [] return 0;
+    [j] return j + 1;
 }
 
-// Zero represents a non-resource local. Ignore an exiting arm.
-// If two live states differ, leave the right cell intact and report -1.
-intent MergeAccess(a: 0..3 @Access, b[1]: 0..3 @Access, exitsA: 0..1, exitsB: 0..1) -> -1..3 @Access {
+// A positive result advances past this slot. A negative result stops
+// at the first conflict and encodes the exact local name index. The
+// function table starts at one, so no error address can be zero.
+intent MergeAccess(a: 0..3 @Access, b[1]: 0..3 @Access, exitsA: 0..1, exitsB: 0..1,
+                   j: 0..63, first: 0..8, limit: 1..64, owner: 1..1024) -> -65599..64 {
     uses [];
+    requires first <= j && j < limit;
     updates b[0] = exitsB == 1 ? a : b[0];
-    ensures result == (exitsB == 1 || a == b[0] ? a : exitsA == 1 ? b[0] : -1);
+    ensures result == (exitsA == 0 && exitsB == 0 && a != b[0] ? -(owner * 64 + j) : j + 1) &&
+        (result < 0 ? (-result) / 64 == owner && (-result) % 64 == j : result <= limit);
 }
 proc mergeAccess implements MergeAccess {
     [b,exitsB,a] b[0] = exitsB == 1 ? a : b[0];
-    [exitsA,a,b] if (exitsA == 0 && a != b[0]) { [] return -1; }
-    [b] return b[0];
+    [exitsA,a,b] if (exitsA == 0 && a != b[0]) { [owner,j] return -(owner * 64 + j); }
+    [j] return j + 1;
 }
 
 // Frame-local storage is lexical. Sibling branches get the same base.

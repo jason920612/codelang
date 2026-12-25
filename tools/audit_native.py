@@ -3389,12 +3389,20 @@ def check_binding_rules(functions):
          writes=[["declared", index, "i"], ["access", index, ["?:", zero, 0, 1]],
                  ["offsetCell", 0, ["?:", zero, at("offsetCell"), "used"]],
                  ["cellPeak", 0, ["?:", grows, end, peak]]], width="i64", uses=["ReserveCells"])
-    rule("saveAccess", [["saved", state, [1]], ["active", state, [1]], ["restore", bit]], [0, 0], 0,
+    cursor = [["j", [0, 63]], ["first", count], ["limit", [1, 64]]]
+    visible = both(["<=", "first", "j"], ["<", "j", "limit"])
+    advance = ["+", "j", 1]
+    bound = ["<=", "result", "limit"]
+    rule("saveAccess", [["saved", state, [1]], ["active", state, [1]], ["restore", bit], *cursor], [1, 64],
+         both(["==", "result", advance], [">", "result", "first"], bound), pre=visible, full_post=True,
          writes=[["saved", 0, at("active")], ["active", 0, ["?:", ["==", "restore", 1], at("saved"), at("active")]]])
-    exits = ["==", "exitsB", 1]
-    rule("mergeAccess", [["a", state], ["b", state, [1]], ["exitsA", bit], ["exitsB", bit]], [-1, 3, "Access"],
-         cases([(either(exits, ["==", "a", at("b")]), "a"), (["==", "exitsA", 1], at("b"))], -1),
-         writes=["b", 0, ["?:", exits, "a", at("b")]])
+    conflict = both(["==", "exitsA", 0], ["==", "exitsB", 0], ["!=", "a", at("b")])
+    address = ["+", ["*", "owner", 64], "j"]
+    decoded = both(["==", ["/", ["-", "result"], 64], "owner"], ["==", ["%", ["-", "result"], 64], "j"])
+    rule("mergeAccess", [["a", state], ["b", state, [1]], ["exitsA", bit], ["exitsB", bit],
+                         *cursor, ["owner", [1, 1024]]], [-65599, 64],
+         both(["==", "result", ["?:", conflict, ["-", address], advance]], ["?:", ["<", "result", 0], decoded, bound]),
+         pre=visible, full_post=True, writes=["b", 0, ["?:", ["==", "exitsB", 1], "a", at("b")]])
 
     def pair(head, tail="\0"):
         return both(*(either(*[["==", key, ord(c)] for c in options])
@@ -4743,6 +4751,7 @@ def check_write_history(procedures):
         ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
         ("beginBinding", {"bindFlow"}), ("writeGate", {"bindFlow"}),
         ("publishLocal", {"bindFlow"}), ("changeAccess", set()),
+        ("accessRow", {"bindBranches"}), ("saveAccess", {"bindBranches"}), ("mergeAccess", {"bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
         ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", {"storedCell"}),
@@ -4913,7 +4922,7 @@ def check_loop_writes(bodies):
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
     body = at("yes", "i")
-    require(parent[2:5] == [["var", "prior", at("loanCount")],
+    require(parent[3:6] == [["var", "prior", at("loanCount")],
             ["var", "left", call("bindFlow", "f", body, "n", ["+", "depth", 1], "used", "resume")],
             ["set", at("loopKind", "i"), call("loopPlan", "prior", at("loanCount"), "left")]],
             "bindBranches: incomplete loop write summary")
@@ -8525,22 +8534,23 @@ def check_flow_links(bodies):
     branch = bodies["bindBranches"]
     pos = call("accessRow", "depth", "j")
     saved, active = cell("entryState", pos), cell("accessState", "j")
-    reset = ["set", "j", at("arity", "f")]
+    reset = ["set", "j", "first"]
+    cursor = ("j", "first", "n")
 
-    def walk(*actions):
-        return ["while", ["<", "j", "n"], [*actions, ["set", "j", ["+", "j", 1]]]]
+    def walk(step, *actions):
+        return ["while", ["<", "j", "n"], [["set", "j", step], *actions]]
 
     def arm(name, edge):
         return ["var", name, call("bindFlow", "f", at(edge, "i"), "n", ["+", "depth", 1], "used", "resume")]
 
-    failure = ["do", call("issue", at("stLine", "i"), ["text", "state-merge"], at("local", ["+", ["*", "f", 64], "j"]))]
+    failure = ["do", call("issue", at("stLine", "i"), ["text", "state-merge"], at("local", ["-", "j"]))]
     require(branch == [
-        ["var", "j", at("arity", "f")], walk(["do", call("saveAccess", saved, active, 0)]),
+        ["var", "first", at("arity", "f")], ["var", "j", "first"], walk(call("saveAccess", saved, active, 0, *cursor)),
         ["var", "prior", at("loanCount")], arm("left", "yes"),
         ["set", at("loopKind", "i"), call("loopPlan", "prior", at("loanCount"), "left")],
-        reset, walk(["do", call("saveAccess", saved, active, 1)]), arm("right", "no"),
-        reset, walk(["var", "out", call("mergeAccess", at("entryState", pos), active, "left", "right")],
-                    ["if", ["<", "out", 0], [failure], []]),
+        reset, walk(call("saveAccess", saved, active, 1, *cursor)), arm("right", "no"),
+        reset, walk(call("mergeAccess", at("entryState", pos), active, "left", "right", *cursor, "f"),
+                    ["if", ["<", "j", 0], [failure], []]),
         ["return", ["&&", "left", "right"]]], "bindBranches: incorrect state transfer")
     require(bind[8:11] == target_binding(), "bindFlow: incorrect target selection")
     direct = ["==", at("op", "l"), ["text", "id"]]

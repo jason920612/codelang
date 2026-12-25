@@ -627,30 +627,39 @@ const char *v2=cl_ptr(t2);if(strlen(v2)>4096) cl_stop("string-length");
 if(v3<0LL||v3>1024LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 return f_writeGate(v0,v1,v2,v3,v4);}
-static long long f_saveAccess(long long v0[1], long long v1[1], long long v2) {
-long long v3=v0[(0LL)];
+static long long f_saveAccess(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
+long long v6=v0[(0LL)];
 v0[(0LL)]=v1[(0LL)];
-v1[(0LL)]=((v2 == (1LL)) ? v3 : v1[(0LL)]);
-return (0LL);
+v1[(0LL)]=((v2 == (1LL)) ? v6 : v1[(0LL)]);
+return (v3 + (1LL));
 }
-static V z_saveAccess(V v0[1],V v1[1],V v2){
+static V z_saveAccess(V v0[1],V v1[1],V v2,V v3,V v4,V v5){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>3LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>3LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
-return f_saveAccess(v0,v1,v2);}
-static long long f_mergeAccess(long long v0, long long v1[1], long long v2, long long v3) {
+if(v3<0LL||v3>63LL) cl_stop("argument-range");
+if(v4<0LL||v4>8LL) cl_stop("argument-range");
+if(v5<1LL||v5>64LL) cl_stop("argument-range");
+if(!(((v4 <= v3) && (v3 < v5)))) cl_stop("precondition");
+return f_saveAccess(v0,v1,v2,v3,v4,v5);}
+static long long f_mergeAccess(long long v0, long long v1[1], long long v2, long long v3, long long v4, long long v5, long long v6, long long v7) {
 v1[(0LL)]=((v3 == (1LL)) ? v0 : v1[(0LL)]);
 if(((v2 == (0LL)) && (v0 != v1[(0LL)]))){
-return (-1LL);
+return -(((v7 * (64LL)) + v4));
 }
-return v1[(0LL)];
+return (v4 + (1LL));
 }
-static V z_mergeAccess(V v0,V v1[1],V v2,V v3){
+static V z_mergeAccess(V v0,V v1[1],V v2,V v3,V v4,V v5,V v6,V v7){
 if(v0<0LL||v0>3LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>3LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
-return f_mergeAccess(v0,v1,v2,v3);}
+if(v4<0LL||v4>63LL) cl_stop("argument-range");
+if(v5<0LL||v5>8LL) cl_stop("argument-range");
+if(v6<1LL||v6>64LL) cl_stop("argument-range");
+if(v7<1LL||v7>1024LL) cl_stop("argument-range");
+if(!(((v5 <= v4) && (v4 < v6)))) cl_stop("precondition");
+return f_mergeAccess(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_reserveCells(long long v0, long long v1) {
     long long v2 = (((v1 > (0LL)) && (v1 <= ((1024LL) - v0))) ? (v0 + v1) : (-1LL));
     return v2;
@@ -11652,30 +11661,28 @@ v_i=AT(b_after,v_i);
 return cl_leave((0LL));
 }
 }
-static V z_bindBranches(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_resume){V t[6];static V l[1];cl_enter();
+static V z_bindBranches(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_resume){V t[8];static V l[1];cl_enter();
 {
-V v_j=AT(b_arity,v_f);
+V v_first=AT(b_arity,v_f);
+V v_j=v_first;
 while((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
-(t[0]=cl_index((t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1])),sizeof(b_entryState)/sizeof(b_entryState[0])-1+1),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=(0LL),z_saveAccess(b_entryState+t[0],b_accessState+t[1],t[2]));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+v_j=(t[0]=cl_index((t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1])),sizeof(b_entryState)/sizeof(b_entryState[0])-1+1),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=(0LL),t[3]=v_j,t[4]=v_first,t[5]=v_n,z_saveAccess(b_entryState+t[0],b_accessState+t[1],t[2],t[3],t[4],t[5]));
 }
 V v_prior=AT(b_loanCount,(0LL));
 V v_left=(t[0]=v_f,t[1]=AT(b_yes,v_i),t[2]=v_n,t[3]=(t[3]=v_depth,t[4]=(1LL),cl_add(t[3],t[4])),t[4]=v_used,t[5]=v_resume,z_bindFlow(t[0],t[1],t[2],t[3],t[4],t[5]));
 t[0]=CL_INDEX(b_loopKind,v_i);
 b_loopKind[t[0]]=(t[1]=v_prior,t[2]=AT(b_loanCount,(0LL)),t[3]=v_left,z_loopPlan(t[1],t[2],t[3]));
-v_j=AT(b_arity,v_f);
+v_j=v_first;
 while((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
-(t[0]=cl_index((t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1])),sizeof(b_entryState)/sizeof(b_entryState[0])-1+1),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=(1LL),z_saveAccess(b_entryState+t[0],b_accessState+t[1],t[2]));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+v_j=(t[0]=cl_index((t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1])),sizeof(b_entryState)/sizeof(b_entryState[0])-1+1),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=(1LL),t[3]=v_j,t[4]=v_first,t[5]=v_n,z_saveAccess(b_entryState+t[0],b_accessState+t[1],t[2],t[3],t[4],t[5]));
 }
 V v_right=(t[0]=v_f,t[1]=AT(b_no,v_i),t[2]=v_n,t[3]=(t[3]=v_depth,t[4]=(1LL),cl_add(t[3],t[4])),t[4]=v_used,t[5]=v_resume,z_bindFlow(t[0],t[1],t[2],t[3],t[4],t[5]));
-v_j=AT(b_arity,v_f);
+v_j=v_first;
 while((t[0]=v_j,t[1]=v_n,t[0]<t[1])){
-V v_out=(t[0]=AT(b_entryState,(t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1]))),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=v_left,t[3]=v_right,z_mergeAccess(t[0],b_accessState+t[1],t[2],t[3]));
-if((t[0]=v_out,t[1]=(0LL),t[0]<t[1])){
-(t[0]=AT(b_stLine,v_i),t[1]=cl_literal(&l[0],"state-merge"),t[2]=AT(b_local,(t[2]=(t[2]=v_f,t[3]=(64LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),z_issue(t[0],t[1],t[2]));
+v_j=(t[0]=AT(b_entryState,(t[0]=v_depth,t[1]=v_j,z_accessRow(t[0],t[1]))),t[1]=cl_index(v_j,sizeof(b_accessState)/sizeof(b_accessState[0])-1+1),t[2]=v_left,t[3]=v_right,t[4]=v_j,t[5]=v_first,t[6]=v_n,t[7]=v_f,z_mergeAccess(t[0],b_accessState+t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
+if((t[0]=v_j,t[1]=(0LL),t[0]<t[1])){
+(t[0]=AT(b_stLine,v_i),t[1]=cl_literal(&l[0],"state-merge"),t[2]=AT(b_local,cl_sub(0,v_j)),z_issue(t[0],t[1],t[2]));
 }
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 return cl_leave((v_left&&v_right));
 }

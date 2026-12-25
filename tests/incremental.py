@@ -761,6 +761,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_write_history, "incorrect initial guard comparison"),
         ("proveLoop", "loopTurn(mode, remaining,", "loopTurn(mode, remaining * 0,",
          check_write_history, "incorrect loop proof"),
+        ("bindBranches", "left, right, j, first, n, f);", "left, right, j, first, n, 1 + 0 * f);",
+         check_edge_index, "incorrect state transfer"),
         ("bindBranches", "loopPlan(prior, loanCount[0],", "loopPlan(prior, loanCount[0] * 0,",
          check_write_history, "incomplete loop write summary"),
         ("checkStore", "regionCount[1, 1],", "regionCount[2, 1],",

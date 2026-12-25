@@ -6442,6 +6442,27 @@ def check_lifetimes():
     src.write_text(typed.replace(seal, nested.replace(seal, release, 1)), encoding="utf-8")
     invoke(clc, "check", src, "--strict", error="state-merge inventory")
 
+    # Multiple conflicts must name the first outer slot in declaration
+    # order. The arm visits a before z, but z owns the earlier slot.
+    probe = """intent Probe(x: 0..1) -> 0..1 { uses []; ensures result == x; }
+proc probe implements Probe {
+    [] var z[1] = 0;
+    [] var a[1] = 0;
+    BODY
+}"""
+    src.write_text(probe.replace("BODY", "[x] if (x==1) { [a] seal a; [z] seal z; } [x] return x;"), encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="state-merge z")
+    # An exiting loop body does not affect the zero-trip path. Two
+    # returning arms need no continuing state, even when they disagree.
+    for statement in (
+        "[x] while (x==1) invariant [x] x>=0; decreases [x] x; "
+        "{ [a] release a; [] return 1; } [a] a[0] = 0; [a] return a[0];",
+        "[x] if (x==1) { [a] release a; [] return 1; } else { [a] seal a; [] return 0; }",
+    ):
+        src.write_text(probe.replace("BODY", statement), encoding="utf-8")
+        for x in (0, 1):
+            assert int(invoke(clc, "run", src, "probe", str(x), "--strict")) == x
+
     # The last visible local of the deepest legal branch occupies row 3071.
     locals_ = "".join(f"[] var v{j} = 0; " for j in range(63))
     depth = ("intent Last() -> 0..0 { uses []; ensures result == 0; } "

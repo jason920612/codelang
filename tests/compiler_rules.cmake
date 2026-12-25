@@ -69,6 +69,18 @@ reject("${broken}" "proof-required AccessRow")
 string(REPLACE "active[0] = restore == 1 ? entry : active[0];"
                "active[0] = restore == 0 ? entry : active[0];" broken "${original}")
 reject("${broken}" "update-value active")
+string(REPLACE [=[[active,entry,restore] active[0] = restore == 1 ? entry : active[0];
+    [j] return j + 1;]=]
+               [=[[active,entry,restore] active[0] = restore == 1 ? entry : active[0];
+    [j] return j;]=] broken "${original}")
+reject("${broken}" "proof-required SaveAccess")
+string(REPLACE [=[[exitsA,a,b] if (exitsA == 0 && a != b[0]) { [owner,j] return -(owner * 64 + j); }
+    [j] return j + 1;]=]
+               [=[[exitsA,a,b] if (exitsA == 0 && a != b[0]) { [owner,j] return -(owner * 64 + j); }
+    [j] return j;]=] broken "${original}")
+reject("${broken}" "proof-required MergeAccess")
+string(REPLACE "[owner,j] return -(owner * 64 + j);" "[owner,j] return -(owner * 64 + 0 * j);" broken "${original}")
+reject("${broken}" "proof-required MergeAccess")
 string(REPLACE "[b,exitsB,a] b[0] = exitsB == 1 ? a : b[0];"
                "[b,exitsB,a] b[0] = exitsB == 0 ? a : b[0];" broken "${original}")
 reject("${broken}" "update-value b")
