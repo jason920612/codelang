@@ -439,16 +439,17 @@ proc forcedInput implements ForcedInput {
 }
 
 // A saved index may predate a later range proof for its original row.
-// Only disjoint bounds or two equal singletons answer the alias query.
-intent RootMatch<i64>(leftLo: -9223372036854775808..9223372036854775807,
-                      leftHi: -9223372036854775808..9223372036854775807,
-                      rightLo: -9223372036854775808..9223372036854775807,
-                      rightHi: -9223372036854775808..9223372036854775807) -> -1..1 {
-    uses [];
-    ensures result == (leftHi < rightLo || rightHi < leftLo ? 0 :
-        leftLo == leftHi && rightLo == rightHi && leftLo == rightLo ? 1 : -1);
+// Disjoint ranges take precedence. Overlap alone cannot prove equality.
+intent RootMatch<i64>(idA: 1..32767, idB: 1..32767,
+                      loA: -9223372036854775808..9223372036854775807,
+                      hiA: -9223372036854775808..9223372036854775807,
+                      loB: -9223372036854775808..9223372036854775807,
+                      hiB: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [SameValue];
+    ensures result == (hiA < loB || hiB < loA ? 0 :
+        idA == idB || loA == hiA && loB == hiB && loA == loB ? 1 : -1);
 }
 proc rootMatch implements RootMatch {
-    [leftHi,rightLo,leftLo,rightHi] if (leftHi < rightLo || leftLo > rightHi) { [] return 0; }
-    [leftLo,leftHi,rightLo,rightHi] return leftLo == leftHi && rightLo == rightHi && leftLo == rightLo ? 1 : -1;
+    [hiA,loB,hiB,loA] if (hiA < loB || hiB < loA) { [] return 0; }
+    [equalValue,idA,idB,loA,hiA,loB,hiB] return equalValue(idA,idB,loA,hiA,loB,hiB) == 1 ? 1 : -1;
 }

@@ -1277,9 +1277,15 @@ reject("${broken}" "proof-required.*ExactSlope")
 string(REPLACE "[base,offset] var value = base+offset;"
                "[base,offset] var value = base-offset;" broken "${original}")
 reject("${broken}" "proof-required.*ForcedInput")
-string(REPLACE "[leftLo,leftHi,rightLo,rightHi] return leftLo == leftHi && rightLo == rightHi && leftLo == rightLo ? 1 : -1;"
-               "[leftLo,leftHi,rightLo,rightHi] return leftLo == leftHi || rightLo == rightHi && leftLo == rightLo ? 1 : -1;" broken "${original}")
-reject("${broken}" "proof-required.*RootMatch")
+string(REPLACE "return equalValue(idA,idB,loA,hiA,loB,hiB) == 1 ? 1 : -1;"
+               "return equalValue(idA,idB,loA,hiA,loB,hiB) == 0 ? 1 : -1;" broken "${original}")
+reject("${broken}" "proof-required RootMatch")
+string(REPLACE "return equalValue(idA,idB,loA,hiA,loB,hiB) == 1 ? 1 : -1;"
+               "return equalValue(idA,idB,loA,hiA,loB,hiB) == 1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required RootMatch")
+string(REPLACE "[hiA,loB,hiB,loA] if (hiA < loB || hiB < loA) { [] return 0; }"
+               "[hiA,loB,hiB,loA] if (hiA <= loB || hiB < loA) { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required RootMatch")
 string(REPLACE "if (remaining == 3)"
                "if (remaining == 4)" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")

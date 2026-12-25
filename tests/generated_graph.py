@@ -2371,6 +2371,7 @@ def check(source, graph, effects):
                             ("adjacentRow", "ensures"), ("adjacentOrder", "ensures"),
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
                             ("followRange", "output"), ("orderRoute", "ensures"), ("equalValue", "ensures"),
+                            ("rootMatch", "ensures"), ("rootMatch", "uses"),
                             ("readBucket", "ensures"),
                             ("readCandidate", "inputs"), ("readCandidate", "ensures"),
                             ("readStart", "ensures"), ("sameSnapshot", "ensures"),
@@ -2761,7 +2762,9 @@ def check(source, graph, effects):
             ("applyUpdate", ["&&", "base", ["<", "k", ["at", "updateSize", "s"]]], "base"),
             ("proveUpdate", ["call", "applyUpdate", 0, "s", 0], ["call", "applyUpdate", 0, "s", 1]),
             ("applyUpdate", ["at", "target", ["at", "child", ["+", ["*", "e", 8], "j"]]], ["at", "target", "e"]),
-            ("havocBlock", [["target", "ref"], "set", "d", ["at", "target", "ref"]], [["target", "e"], "set", "d", ["at", "target", "e"]]),
+            ("havocBlock", ["at", "target", "ref"], ["at", "target", "e"]),
+            ("havocBlock", ["at", "slot", "idx"], ["-", "p", ["*", "s", 8]]),
+            ("havocBlock", ["-", "p", ["*", "s", 8]], ["at", "slot", "idx"]),
             ("bindWriteCall", ["at", "writeSite", "e"], ["at", "writeSite", "i"]),
             ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
             ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
@@ -2886,6 +2889,8 @@ def check(source, graph, effects):
              ["call", "witnessOffset", "first", "ax"]),
             ("projectEquations", ["slice", "lo", "ry", 1], ["slice", "lo", "rx", 1]),
             ("matchCell", ["at", "identity", "b"], ["at", "identity", "a"]),
+            ("matchCell", ["at", "identity", "y"], ["at", "identity", "x"]),
+            ("matchCell", ["at", "hi", "y"], ["at", "hi", "x"]),
             ("matchCell", ["call", "sameTermOperand", "a", "b", 0], 1),
         ]:
             changed = mutate_body(name, needle, replacement)

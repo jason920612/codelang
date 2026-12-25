@@ -174,7 +174,7 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 }
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal,equalValue] {
+unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal] {
     // Literal indices need no scan of the exclusions saved by a lookup.
     [lo,hi,a,b] if (lo[a]==hi[a] && lo[b]==hi[b]) { [lo,a,b] return lo[a]==lo[b]; }
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
@@ -185,7 +185,7 @@ unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctI
     [identity,a] var rootA = identity[a];
     [identity,b] var rootB = identity[b];
     [rootA,rootB,top] if (rootA>=33 && rootB>=33 && rootA<=top[0] && rootB<=top[0]) {
-        [rootMatch,lo,rootA,hi,rootB] var resolved = rootMatch(lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
+        [rootMatch,lo,rootA,hi,rootB] var resolved = rootMatch(rootA,rootB,lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
         [resolved] if (resolved>=0) { [resolved] return resolved; }
     }
     // A concrete offset and the same offset from an equal, opaque base
@@ -199,8 +199,7 @@ unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctI
     [match,facts] if (match<0 && facts[0]) {
         [checked,refine,copyVal,a,at] var x = checked(refine(copyVal(a,0),at),at);
         [checked,refine,copyVal,b,at] var y = checked(refine(copyVal(b,0),at),at);
-        [hi,x,lo,y] if (hi[x]<lo[y] || hi[y]<lo[x]) { [] match = 0; }
-        else { [equalValue,identity,lo,hi,x,y] if (equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y])) { [] match = 1; } }
+        [rootMatch,identity,x,y,lo,hi] match = rootMatch(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]);
     }
     // As with a call's region proof, an intermediate name can separate
     // two cells even when neither endpoint alone is tightly bounded.

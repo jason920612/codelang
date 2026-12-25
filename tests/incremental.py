@@ -531,7 +531,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     from build import partition
     from audit_native import (check_join_preamble, check_format_output, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
                               check_frame_access, check_graph_expression, check_literal_layout, check_token_storage, check_unit_storage,
-                              check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
+                              check_trace_storage, check_value_arguments, check_write_history, check_entry_witness, check_equation_projection,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_interval_calls, check_term_evidence)
     original = {}
@@ -688,6 +688,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_write_history, "incomplete loop write summary"),
         ("checkStore", "regionCount[1, 1],", "regionCount[2, 1],",
          check_write_history, "incorrect direct store"),
+        ("matchCell", "rootMatch(identity[x], identity[y]", "rootMatch(identity[x], identity[x]",
+         check_equation_projection, "incorrect refined index identity"),
+        ("havocBlock", "slot[idx], count[e]", "slot[idx] * 0, count[e]", check_write_history, "incorrect loop range"),
         ("havocBlock", "regionHistory[regionCount[0], 1]", "regionHistory[0 * regionCount[0], 1]",
          check_write_history, "incorrect loop range"),
         ("storedCell", "historyFirst(entry)", "historyFirst(entry + 1)",

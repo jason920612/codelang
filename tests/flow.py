@@ -4208,6 +4208,18 @@ proc touch implements Touch { [x] x[0] = 1; [] return 0; }
     check(dynamic.replace("a[1]", "a[0]"))
     check(dynamic.replace("a[1,2]", "a[k,2]"), "proof-required")
 
+    # Parameter i selects the second argument, independently of the array.
+    # The call writes a[2] on every iteration, leaving a[1] unchanged.
+    fixed = dynamic.replace("[a,touch,k]", "[a,touch]").replace("a[1,2],k", "a[1,2],1")
+    check(fixed)
+    assert int(invoke(clc, "run", src, "loop", "2", "0", "--strict")) == 7
+    check(fixed.replace("a[1,2],1", "a[1,2],0"), "proof-required")
+    check(fixed.replace("a[1,2],1", "a[0,2],1"), "proof-required")
+    # A local's initial value does not constrain later iterations.
+    varying = dynamic.replace("[n] var w:", "[] var j: 0..1 = 1; [n] var w:").replace("[a,touch,k]", "[a,touch,j]").replace(
+        "a[1,2],k);", "a[1,2],j); [] j = 0;")
+    check(varying, "proof-required")
+
     # The order of updates can differ from the order of arguments. The
     # disjointness obligation still covers the two entire borrowed windows.
     several = """intent Touch(x[3]: 0..9, y[1]: 0..9) -> 0..0 {

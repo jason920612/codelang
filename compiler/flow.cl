@@ -470,7 +470,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,literalOffset,val,maskWrite,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -479,19 +479,21 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
         [] var k = -1;
         [k,updateSize,s] while (k<updateSize[s]) {
             [lhs,i] var ref = lhs[i];
-            [ref,target] var d = ref ? target[ref] : 0;
             [] var width = 1;
             [] var relative = 0;
             [k] if (k>=0) {
                 [s,k] var u = s*16+k;
                 [updateParam,u] var p = updateParam[u];
-                [p,s] var j = p-s*8;
-                [child,e,j] ref = child[e*8+j];
-                [target,ref] d = target[ref];
+                [traceOperand,child,e,p,s,count] ref = traceOperand(child[e*8,8],e,p-s*8,count[e]);
                 [parameterRow,extent,p] width = extent[parameterRow(p)];
                 [updateIndex,u] var idx = updateIndex[u];
+                // Only a literal actual is fixed across every iteration.
+                // Never substitute a local's current value here.
+                [op,idx,traceOperand,child,e,slot,count] idx = op[idx]=="id" ?
+                    traceOperand(child[e*8,8],e,slot[idx],count[e]) : idx;
                 [literalOffset,op,idx,val] relative = literalOffset(op[idx]=="num",val[idx]);
             }
+            [ref,target] var d = ref ? target[ref] : 0;
             [d,varSlot,n] if (d && d<16384 && varSlot[d]<n) {
                 [extent,d] if (extent[d]) {
                     [child,ref] var key = child[ref*8];

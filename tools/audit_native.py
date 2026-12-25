@@ -551,6 +551,7 @@ def check_expression_storage(procedures, buffers):
     roots = {}
     internal = {"make", "append", "primary", "parseExpr", "readOperands"}
     views = {"traceExpr": [trace_operand()], "isolate": [trace_operand("basis", 0)],
+             "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", at("slot", "idx"))],
              "guardedFactor": [trace_operand("subject", 0), trace_operand("multiplier", 0),
                                trace_operand("multiplier", 1), *(guard_child(i) for i in range(3))]}
 
@@ -727,7 +728,6 @@ VALUE_PAIRS = {
     "offsetEvidence": [("w", "b"), ("w", "a"), ("u", "b"), ("u", "a"), ("n", "wanted")],
     "multiply": [("d", "b"), ("d", "a"), ("a", "b")],
     "symbolic": [("x", "y"), ("prefixX", "y"), ("prefixY", "x")],
-    "matchCell": [("x", "y")],
 }
 
 
@@ -1276,7 +1276,7 @@ def check_windows(procedures):
 
 
 LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
-                    "orderRoute", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
+                    "orderRoute", "equalValue", "rootMatch", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
                     "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
@@ -1289,8 +1289,11 @@ def check_lookup_rules(functions):
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     row, bit = [1, 32767], [0, 1]
     fixed = ["&&", ["&&", ["==", "loA", "hiA"], ["==", "loB", "hiB"]], ["==", "loA", "loB"]]
-    rule("equalValue", [["idA", row], ["idB", row]] + [[k, full] for k in ("loA", "hiA", "loB", "hiB")],
-         bit, ["?:", ["||", ["==", "idA", "idB"], fixed], 1, 0], width="i64")
+    values = [["idA", row], ["idB", row]] + [[k, full] for k in ("loA", "hiA", "loB", "hiB")]
+    same = ["||", ["==", "idA", "idB"], fixed]
+    disjoint = ["||", ["<", "hiA", "loB"], ["<", "hiB", "loA"]]
+    rule("equalValue", values, bit, ["?:", same, 1, 0], width="i64")
+    rule("rootMatch", values, [-1, 1], ["?:", disjoint, 0, ["?:", same, 1, -1]], uses=["SameValue"], width="i64")
     exact = ["&&", ["&&", ["==", "unknownA", 0], ["==", "unknownB", 0]], ["==", "baseA", "baseB"]]
     rule("matchBases", [["unknownA", bit], ["unknownB", bit], ["baseA", full], ["baseB", full]], bit,
          ["?:", exact, 1, 0], width="i64")
@@ -3882,11 +3885,11 @@ def check_region_history(bodies):
     slot = at("varSlot", "d")
     forwarded = when([">=", "k", 0],
         ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")],
-        ["var", "j", ["-", "p", ["*", "s", 8]]],
-        ["set", "ref", at("child", ["+", ["*", "e", 8], "j"])],
-        ["set", "d", at("target", "ref")],
+        ["set", "ref", trace_operand("e", ["-", "p", ["*", "s", 8]])],
         ["set", "width", at("extent", parameter_row("p"))],
-        ["var", "idx", at("updateIndex", "u")], ["set", "relative", literal("idx")])
+        ["var", "idx", at("updateIndex", "u")],
+        ["set", "idx", ["?:", ["==", at("op", "idx"), ["text", "id"]], trace_operand("e", at("slot", "idx")), "idx"]],
+        ["set", "relative", literal("idx")])
     array = [
         ["var", "key", at("child", ["*", "ref", 8])],
         ["var", "left", ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, literal("key")]],
@@ -3904,8 +3907,8 @@ def check_region_history(bodies):
         ["var", "e", at("rhs", "i")],
         ["var", "s", ["?:", ["==", at("op", "e"), ["text", "call"]], at("spec", at("target", "e")), 0]],
         ["var", "k", -1], ["while", ["<", "k", at("updateSize", "s")], [
-            ["var", "ref", at("lhs", "i")], ["var", "d", ["?:", "ref", at("target", "ref"), 0]],
-            ["var", "width", 1], ["var", "relative", 0], forwarded,
+            ["var", "ref", at("lhs", "i")], ["var", "width", 1], ["var", "relative", 0], forwarded,
+            ["var", "d", ["?:", "ref", at("target", "ref"), 0]],
             when(outer, ["if", at("extent", "d"), array, [scalar]]), ["set", "k", ["+", "k", 1]]]],
         visit("yes"), visit("no"), ["set", "i", at("after", "i")]]], ["return", 0]],
         "havocBlock: incorrect loop range")
@@ -7997,7 +8000,10 @@ def check_equation_projection(procedures):
 
     live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
                    ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])
-    roots = call("rootMatch", at("lo", "rootA"), at("hi", "rootA"), at("lo", "rootB"), at("hi", "rootB"))
+    def resolve(x, y, a, b):
+        return call("rootMatch", x, y, at("lo", a), at("hi", a), at("lo", b), at("hi", b))
+
+    roots = resolve("rootA", "rootB", "rootA", "rootB")
     require(bodies["matchCell"][:8] == [
         ["if", combine("&&", ["==", at("lo", "a"), at("hi", "a")], ["==", at("lo", "b"), at("hi", "b")]),
          [["return", ["==", at("lo", "a"), at("lo", "b")]]], []],
@@ -8008,6 +8014,21 @@ def check_equation_projection(procedures):
         ["if", combine("&&", ["||", at("opaque", "a"), at("opaque", "b")],
                        call("sameTermOperand", "a", "b", 0)), [["return", 1]], []]],
         "matchCell: incorrect saved index identity")
+
+    def refined(index):
+        return call("checked", call("refine", call("copyVal", index, 0), "at"), "at")
+
+    relative = call("classifyOffset", at("lo", "diff"), at("hi", "diff"))
+    unresolved = ["<", "match", 0]
+    require(bodies["matchCell"][8:] == [
+        ["var", "savedTop", at("top")], ["var", "diff", call("add", "a", "b", -1, "at")],
+        ["var", "match", relative],
+        ["if", ["&&", unresolved, at("facts")], [
+            ["var", "x", refined("a")], ["var", "y", refined("b")],
+            ["set", "match", resolve(at("identity", "x"), at("identity", "y"), "x", "y")]], []],
+        ["if", ["&&", unresolved, [">=", at("facts"), 2]], [
+            ["do", call("inRange", "diff", 0, 0)], ["set", "match", relative]], []],
+        ["set", at("top"), "savedTop"], ["return", "match"]], "matchCell: incorrect refined index identity")
 
 
 def check_join_preamble(source, spec, span):
