@@ -23,7 +23,7 @@ unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
 }
 
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [operatorClass,byte,outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     // An owned return or local can consume a fresh value directly.
@@ -64,40 +64,40 @@ unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,v
         [showExpr,child,e,mode] showExpr(child[e*8],mode);
         [put,mode] return put(mode==2 ? "))" : ")");
     }
-    [mode,k,slot,e] if (mode==2 && slot[e] && (k=="==" || k=="!=" || k=="<" || k=="<=" || k==">" || k==">=")) {
-        [put] put("(cl_text_different("); [showExpr,child,e] showExpr(child[e*8],2);
-        [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
-        [put] put(")"); [put,k] put(k); [put] return put("0)");
-    }
-    [mode,k,slot,e] if (mode==2 && k=="+" && slot[e]==3) {
-        [put] put("cl_text_join("); [showExpr,child,e] showExpr(child[e*8],2);
-        [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
-        [put,own] return put(own ? ")" : ").data");
-    }
-    [k] if (k=="span") {
-        [mode] if (mode==2) {
-            [put] put("cl_text_span(v"); [num,slot,e] num(slot[e]); [put] put(",");
-            [showExpr,child,e] showExpr(child[e*8],2);
-            [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
+    // These three C helpers have the same pair of expression arguments.
+    // A span also needs its source. Only comparisons yield a scalar.
+    [mode] if (mode==2) {
+        [slot,e,operatorClass,byte,k] var comparing = slot[e] && operatorClass(byte(k,0),byte(k,1))==3;
+        [comparing,k,slot,e] if (comparing || k=="span" || k=="+" && slot[e]==3) {
+            [k] if (k=="span") {
+                [put] put("cl_text_span(v"); [num,slot,e] num(slot[e]); [put] put(",");
+            } else {
+                [put,comparing] put(comparing ? "(cl_text_different(" : "cl_text_join(");
+            }
+            [showExpr,child,e] showExpr(child[e*8],2); [put] put(",");
+            [showExpr,child,e] showExpr(child[e*8+1],2);
+            [comparing] if (comparing) {
+                [put] put(")"); [put,k] put(k); [put] return put("0)");
+            }
             [put,own] return put(own ? ")" : ").data");
         }
-        [put,v] put(v); [put] put("["); [showExpr,child,e] showExpr(child[e*8],0);
-        [put] put(":"); [showExpr,child,e] showExpr(child[e*8+1],0); [put] return put("]");
-    }
-    [k] if (k=="slice") {
-        [mode] if (mode==2) {
-            [put] put("(v"); [num,slot,e] num(slot[e]); [put] put("+(");
+        [k] if (k=="at" || k=="slice") {
+            [k,extent,target,e] var byteAt = k=="at" && !extent[target[e]];
+            [put,byteAt,k] put(byteAt ? "((long long)(unsigned char)v" : k=="slice" ? "(v" : "v");
+            [num,slot,e] num(slot[e]); [put,k] put(k=="slice" ? "+(" : "[");
             [showExpr,child,e] showExpr(child[e*8],2);
-            [put] return put("))");
+            [put,byteAt,k] return put(byteAt ? "])" : k=="slice" ? "))" : "]");
         }
+    }
+    // Source notation keeps the span endpoint or array slice width.
+    [k] if (k=="at" || k=="slice" || k=="span") {
         [put,v] put(v); [put] put("["); [showExpr,child,e] showExpr(child[e*8],0);
-        [put] put(", "); [showExpr,child,e] showExpr(child[e*8+1],0); [put] return put("]");
+        [k] if (k!="at") {
+            [put,k] put(k=="span" ? ":" : ", ");
+            [showExpr,child,e] showExpr(child[e*8+1],0);
+        }
+        [put] return put("]");
     }
-    [mode,k,extent,target,e] if (mode==2 && k=="at" && !extent[target[e]]) {
-        [put] put("((long long)(unsigned char)v"); [num,slot,e] num(slot[e]); [put] put("[");
-        [showExpr,child,e] showExpr(child[e*8],2); [put] return put("])");
-    }
-    [k] if (k=="at") { [mode] if (mode==2) { [put] put("v"); [num,slot,e] num(slot[e]); } else { [put,v] put(v); } [put] put("["); [showExpr,child,e,mode] showExpr(child[e*8],mode); [put] return put("]"); }
     [k] if (k=="call") {
         [mode] if (mode==2) { [put] put("f_"); }
         [put,v] put(v);

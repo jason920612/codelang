@@ -2296,14 +2296,35 @@ def check_unit_storage(procedures, buffers):
     require(bodies["applyValue"][-2:] == [
         guard(["==", at("slot", "e"), 2], ["return", call("relation", predicate, comparison)]),
         ["return", call("relation", predicate, call("orderSign", "x", "y"))]], "wrong comparison operands")
-    operators = kind("==")
-    for token in ("!=", "<", "<=", ">", ">="):
-        operators = ["||", operators, kind(token)]
-    emit = ["&&", ["&&", ["==", "mode", 2], at("slot", "e")], operators]
-    require(bodies["showExpr"][9] == guard(emit,
-            do("put", text("(cl_text_different(")), do("showExpr", at("child", args), 2), do("put", text(",")),
-            do("showExpr", at("child", ["+", args, 1]), 2), do("put", text(")")), do("put", "k"),
-            ["return", call("put", text("0)"))]), "wrong C string comparison")
+    # A string comparison uses the same operator family as parsing and
+    # binding. A variable slot on an indexed expression is not a type tag.
+    def operand(position, mode):
+        return do("showExpr", at("child", ["+", args, 1] if position else args), mode)
+
+    def finish(token):
+        return ["return", call("put", token)]
+
+    family = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
+    index_or_slice = ["||", kind("at"), kind("slice")]
+    emit_text = guard(["||", ["||", "comparing", kind("span")], join],
+        ["if", kind("span"),
+         [do("put", text("cl_text_span(v")), do("num", at("slot", "e")), do("put", text(","))],
+         [do("put", ["?:", "comparing", text("(cl_text_different("), text("cl_text_join(")])]],
+        operand(0, 2), do("put", text(",")), operand(1, 2),
+        guard("comparing", do("put", text(")")), do("put", "k"), finish(text("0)"))),
+        finish(["?:", "own", text(")"), text(").data")]))
+    emit_access = guard(index_or_slice,
+        ["var", "byteAt", ["&&", kind("at"), ["!", at("extent", slot)]]],
+        do("put", ["?:", "byteAt", text("((long long)(unsigned char)v"), ["?:", kind("slice"), text("(v"), text("v")]]),
+        do("num", at("slot", "e")), do("put", ["?:", kind("slice"), text("+("), text("[")]),
+        operand(0, 2), finish(["?:", "byteAt", text("])"), ["?:", kind("slice"), text("))"), text("]")]]))
+    require(bodies["showExpr"][9] == guard(["==", "mode", 2],
+        ["var", "comparing", ["&&", at("slot", "e"), ["==", family, 3]]], emit_text, emit_access),
+        "wrong C string comparison, ownership or index")
+    require(bodies["showExpr"][10] == guard(["||", index_or_slice, kind("span")],
+        do("put", "v"), do("put", text("[")), operand(0, 0),
+        guard(["!=", "k", text("at")], do("put", ["?:", kind("span"), text(":"), text(", ")]), operand(1, 0)),
+        finish(text("]"))), "wrong source index or slice")
     require(bodies["emitModule"][6] == guard(at("strings"), *(do("put", text(s)) for s in TEXT_HELPERS)),
             "incorrect freestanding byte comparison")
     helper = do("put", call("emitSpan", at("strings", 2)))
@@ -2312,19 +2333,7 @@ def check_unit_storage(procedures, buffers):
     require(bodies["emitProcs"][3] == do("put", call("emitJoin", at("ownedText"), 0)) and
             bodies["emitModule"][7] == do("put", call("emitJoin", at("ownedText"), 1)) and
             bodies["emitModule"][-9] == do("put", text("    r.value = f_")), "unowned module result")
-    require(bodies["showExpr"][10] == guard(["&&", ["&&", ["==", "mode", 2], kind("+")],
-            ["==", at("slot", "e"), 3]], do("put", text("cl_text_join(")),
-            do("showExpr", at("child", args), 2), do("put", text(",")),
-            do("showExpr", at("child", ["+", args, 1]), 2),
-            ["return", call("put", ["?:", "own", text(")"), text(").data")])]) and
-            bodies["showExpr"][11] == guard(kind("span"),
-                guard(["==", "mode", 2], do("put", text("cl_text_span(v")), do("num", at("slot", "e")),
-                    do("put", text(",")), do("showExpr", at("child", args), 2), do("put", text(",")),
-                    do("showExpr", at("child", ["+", args, 1]), 2),
-                    ["return", call("put", ["?:", "own", text(")"), text(").data")])]),
-                do("put", "v"), do("put", text("[")), do("showExpr", at("child", args), 0), do("put", text(":")),
-                do("showExpr", at("child", ["+", args, 1]), 0), ["return", call("put", text("]"))]) and
-            bodies["showExpr"][15][2][-2] == guard(["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
+    require(bodies["showExpr"][11][2][-2] == guard(["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
                 ["==", at("outUnit", at("spec", slot)), marker]], ["return", call("put", text(").data"))]),
             "wrong C string value or lifetime")
     require(bodies["measure"] == [

@@ -2479,6 +2479,11 @@ def check(source, graph, effects):
             ("measure", ["==", "textOp", 2], ["==", "textOp", 1]),
             ("applyValue", ["call", "joinText", "x", "y"], ["call", "joinText", "y", "x"]),
             ("showExpr", ["text", "cl_text_span(v"], ["text", "cl_text_join(v"]),
+            ("showExpr", ["call", "operatorClass", ["call", "byte", "k", 0], ["call", "byte", "k", 1]], 3),
+            ("showExpr", ["&&", ["==", "k", ["text", "at"]], ["!", ["at", "extent", ["at", "target", "e"]]]], 0),
+            ("showExpr", ["text", "((long long)(unsigned char)v"], ["text", "((long long)(char)v"]),
+            ("showExpr", ["text", "+("], ["text", "-("]),
+            ("showExpr", ["?:", ["==", "k", ["text", "span"]], ["text", ":"], ["text", ", "]], ["text", ":"]),
             ("emitModule", ["call", "emitJoin", ["at", "ownedText", 0], 1],
                            ["call", "emitJoin", ["at", "ownedText", 0], 0]),
             ("emitProcs", ["call", "emitSpan", ["at", "strings", 2]], ["call", "emitSpan", 0]),
@@ -2513,12 +2518,11 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_unit_storage(changed, buffers), name + ": incorrect unit processing")
-        # Both operations have to select an owned struct or a borrowed
-        # .data pointer according to the enclosing expression.
+        # Concatenation and span extraction share a single ownership choice.
         body = next(p["body"] for p in graph["procedures"] if p["proc"] == "showExpr")
         selector = json.dumps(["?:", "own", ["text", ")"], ["text", ").data"]])
         branches = [step for step in body if selector in json.dumps(step)]
-        require(len(branches) == 2, "missing owned string expressions")
+        require(len(branches) == 1, "missing shared string ownership choice")
         for branch in branches:
             wrong = json.loads(json.dumps(branch).replace(selector, json.dumps(["text", ")"])))
             changed = mutate_body("showExpr", branch, wrong)
