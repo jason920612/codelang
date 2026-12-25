@@ -543,6 +543,22 @@ proc operandRow implements OperandRow {
     [fromFirst,selector,a,b] return fromFirst != selector ? a : b;
 }
 
+// In a substitution proof each new row must precede its own parent.
+// Zero terminates the lookup if a common operand or progress is absent.
+intent EarlierOperand(pair: 0..4, selector: 1..2, parent: 33..32767,
+                      a: 33..32767, b: 33..32767, c: 33..32767, d: 33..32767) -> 0..32767 {
+    uses [OperandRow];
+    ensures result < parent &&
+        result == (pair == 0 ? 0 :
+            selector == 1 ? (pair == 1 || pair == 3 ? (b < parent ? b : 0) : (a < parent ? a : 0)) :
+            pair == 1 || pair == 4 ? (d < parent ? d : 0) : (c < parent ? c : 0));
+}
+proc earlierOperand implements EarlierOperand {
+    [pair] if (pair == 0) { [] return 0; }
+    [operandRow,pair,selector,a,b,c,d] var picked = operandRow(pair,selector,a,b,c,d);
+    [picked,parent] return picked < parent ? picked : 0;
+}
+
 // Positive slope preserves the order, negative slope reverses it.
 // A potentially zero or sign-changing scale licenses neither rewrite.
 // Compare signs directly so INT64_MIN is never negated.

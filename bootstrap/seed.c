@@ -1441,6 +1441,22 @@ if(v3<33LL||v3>32767LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
 if(v5<33LL||v5>32767LL) cl_stop("argument-range");
 return f_operandRow(v0,v1,v2,v3,v4,v5);}
+static long long f_earlierOperand(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6) {
+if((v0 == (0LL))){
+return (0LL);
+}
+long long v7=f_operandRow(v0, v1, v3, v4, v5, v6);
+return ((v7 < v2) ? v7 : (0LL));
+}
+static V z_earlierOperand(V v0,V v1,V v2,V v3,V v4,V v5,V v6){
+if(v0<0LL||v0>4LL) cl_stop("argument-range");
+if(v1<1LL||v1>2LL) cl_stop("argument-range");
+if(v2<33LL||v2>32767LL) cl_stop("argument-range");
+if(v3<33LL||v3>32767LL) cl_stop("argument-range");
+if(v4<33LL||v4>32767LL) cl_stop("argument-range");
+if(v5<33LL||v5>32767LL) cl_stop("argument-range");
+if(v6<33LL||v6>32767LL) cl_stop("argument-range");
+return f_earlierOperand(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_orderSlope(long long v0, long long v1, long long v2, long long v3) {
 if((v0 == (43LL))){
 return (1LL);
@@ -7278,8 +7294,9 @@ b_corner[t[0]]=(0LL);
 return cl_leave((t[0]=v_k,t[1]=AT(b_direction,v_j),z_relation(t[0],t[1])));
 }
 }
-static V z_sameTermOperand(V v_a,V v_b){V t[6];cl_enter();
+static V z_sameTermOperand(V v_a,V v_b){V t[10];static V l[3];cl_enter();
 {
+while((v_a&&v_b)){
 if((t[0]=AT(b_identity,v_a),t[1]=AT(b_identity,v_b),t[2]=AT(b_lo,v_a),t[3]=AT(b_hi,v_a),t[4]=AT(b_lo,v_b),t[5]=AT(b_hi,v_b),z_equalValue(t[0],t[1],t[2],t[3],t[4],t[5]))){
 return cl_leave((1LL));
 }
@@ -7299,15 +7316,31 @@ V v_side=(t[0]=v_a,t[1]=v_b,t[2]=(1LL),z_knownOrder(t[0],t[1],t[2]));
 if((t[0]=v_side,t[1]=(0LL),t[0]==t[1])){
 return cl_leave((1LL));
 }
-if((((!v_linear)||(!AT(b_facts,(0LL))))||(t[0]=AT(b_top,(0LL)),t[1]=(32767LL),t[0]>=t[1]))){
-return cl_leave((0LL));
-}
+if(((((v_linear&&AT(b_facts,(0LL)))&&(t[0]=AT(b_top,(0LL)),t[1]=(32767LL),t[0]<t[1]))&&(t[0]=AT(b_lo,v_a),t[1]=AT(b_hi,v_b),z_subtractionFits(t[0],t[1])))&&(t[0]=AT(b_hi,v_a),t[1]=AT(b_lo,v_b),z_subtractionFits(t[0],t[1])))){
 V v_saved=AT(b_top,(0LL));
 V v_diff=(t[0]=v_a,t[1]=v_b,t[2]=(-1LL),t[3]=(1LL),z_add(t[0],t[1],t[2],t[3]));
 V v_equal=(t[0]=(t[0]=AT(b_lo,v_diff),t[1]=AT(b_hi,v_diff),z_classifyOffset(t[0],t[1])),t[1]=(1LL),t[0]==t[1]);
 t[0]=CL_INDEX(b_top,(0LL));
 b_top[t[0]]=v_saved;
-return cl_leave(v_equal);
+if(v_equal){
+return cl_leave((1LL));
+}
+}
+V v_x=AT(b_formRow,v_a);
+V v_y=AT(b_formRow,v_b);
+V v_kind=AT(b_formKind,v_x);
+if(((t[0]=v_kind,t[1]=AT(b_formKind,v_y),t[0]!=t[1])||(((t[0]=v_kind,t[1]=cl_literal(&l[0],"+"),t[0]!=t[1])&&(t[0]=v_kind,t[1]=cl_literal(&l[1],"-"),t[0]!=t[1]))&&(t[0]=v_kind,t[1]=cl_literal(&l[2],"*"),t[0]!=t[1])))){
+return cl_leave((0LL));
+}
+V v_p=AT(b_formA,v_x);
+V v_q=AT(b_formB,v_x);
+V v_u=AT(b_formA,v_y);
+V v_v=AT(b_formB,v_y);
+V v_pair=(t[0]=(t[0]=v_kind,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(t[1]=AT(b_identity,v_p),t[2]=AT(b_identity,v_u),t[3]=AT(b_lo,v_p),t[4]=AT(b_hi,v_p),t[5]=AT(b_lo,v_u),t[6]=AT(b_hi,v_u),z_equalValue(t[1],t[2],t[3],t[4],t[5],t[6])),t[2]=(t[2]=AT(b_identity,v_q),t[3]=AT(b_identity,v_v),t[4]=AT(b_lo,v_q),t[5]=AT(b_hi,v_q),t[6]=AT(b_lo,v_v),t[7]=AT(b_hi,v_v),z_equalValue(t[2],t[3],t[4],t[5],t[6],t[7])),t[3]=(t[3]=AT(b_identity,v_p),t[4]=AT(b_identity,v_v),t[5]=AT(b_lo,v_p),t[6]=AT(b_hi,v_p),t[7]=AT(b_lo,v_v),t[8]=AT(b_hi,v_v),z_equalValue(t[3],t[4],t[5],t[6],t[7],t[8])),t[4]=(t[4]=AT(b_identity,v_q),t[5]=AT(b_identity,v_u),t[6]=AT(b_lo,v_q),t[7]=AT(b_hi,v_q),t[8]=AT(b_lo,v_u),t[9]=AT(b_hi,v_u),z_equalValue(t[4],t[5],t[6],t[7],t[8],t[9])),z_sharedOperand(t[0],t[1],t[2],t[3],t[4]));
+v_a=(t[0]=v_pair,t[1]=(1LL),t[2]=v_a,t[3]=v_p,t[4]=v_q,t[5]=v_u,t[6]=v_v,z_earlierOperand(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
+v_b=(t[0]=v_pair,t[1]=(2LL),t[2]=v_b,t[3]=v_p,t[4]=v_q,t[5]=v_u,t[6]=v_v,z_earlierOperand(t[0],t[1],t[2],t[3],t[4],t[5],t[6]));
+}
+return cl_leave((0LL));
 }
 }
 static V z_arithmeticTerm(V v_v,V v_k,V v_a,V v_b){V t[8];static V l[4];cl_enter();
@@ -10180,6 +10213,9 @@ V v_resolved=(t[0]=AT(b_lo,v_rootA),t[1]=AT(b_hi,v_rootA),t[2]=AT(b_lo,v_rootB),
 if((t[0]=v_resolved,t[1]=(0LL),t[0]>=t[1])){
 return cl_leave(v_resolved);
 }
+}
+if(((AT(b_orderCount,(2LL))&&(AT(b_opaque,v_a)||AT(b_opaque,v_b)))&&(t[0]=v_a,t[1]=v_b,z_sameTermOperand(t[0],t[1])))){
+return cl_leave((1LL));
 }
 V v_savedTop=AT(b_top,(0LL));
 V v_diff=(t[0]=v_a,t[1]=v_b,t[2]=(-1LL),t[3]=v_at,z_add(t[0],t[1],t[2],t[3]));

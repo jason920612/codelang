@@ -2510,6 +2510,7 @@ def check(source, graph, effects):
              ["call", "witnessOffset", "first", "ax"]),
             ("projectEquations", ["slice", "lo", "ry", 1], ["slice", "lo", "rx", 1]),
             ("matchCell", ["at", "identity", "b"], ["at", "identity", "a"]),
+            ("matchCell", ["call", "sameTermOperand", "a", "b"], 1),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
@@ -2591,6 +2592,10 @@ def check(source, graph, effects):
             ("copyVal", ["slice", "formB", "b", 1], ["slice", "formB", "a", 1]),
             ("interval", ["call", "storeRow", "top", 32767], ["call", "storeRow", "top", 32768]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
+            ("sameTermOperand", ["!=", "kind", ["at", "formKind", "y"]], 0),
+            ("sameTermOperand", ["call", "subtractionFits", ["at", "lo", "a"], ["at", "hi", "b"]], 1),
+            ("sameTermOperand", ["call", "earlierOperand", "pair", 2, "b", "p", "q", "u", "v"],
+                                ["call", "earlierOperand", "pair", 1, "a", "p", "q", "u", "v"]),
             ("sameTermOperand", ["at", "termCount", 1], ["at", "steps", 0]),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),

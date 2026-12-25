@@ -173,7 +173,7 @@ unverified proc distinctIndices(a,b) uses [disjointCount,disjointLeft,disjointRi
 }
 // A comparison such as i % 4 == j can establish aliasing without a
 // linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal,equalValue] {
+unverified proc matchCell(a,b,at) uses [orderCount,opaque,sameTermOperand,inRange,distinctIndices,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal,equalValue] {
     // Literal indices need no scan of the exclusions saved by a lookup.
     [lo,hi,a,b] if (lo[a]==hi[a] && lo[b]==hi[b]) { [lo,a,b] return lo[a]==lo[b]; }
     [distinctIndices,a,b] if (distinctIndices(a,b)) { [] return 0; }
@@ -187,6 +187,9 @@ unverified proc matchCell(a,b,at) uses [inRange,distinctIndices,knownOrder,ident
         [rootMatch,lo,rootA,hi,rootB] var resolved = rootMatch(lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
         [resolved] if (resolved>=0) { [resolved] return resolved; }
     }
+    // A concrete offset and the same offset from an equal, opaque base
+    // can name the same cell even if neither row has an affine difference.
+    [orderCount,opaque,a,b,sameTermOperand] if (orderCount[2] && (opaque[a] || opaque[b]) && sameTermOperand(a,b)) { [] return 1; }
     // No allocated value escapes this comparison. A later guard can
     // constrain the two operands separately after their original read.
     [top] var savedTop = top[0];

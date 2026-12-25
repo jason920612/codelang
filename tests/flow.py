@@ -138,6 +138,65 @@ fn same implements Same { return [s] = s; }
 """)
     invoke(clc, "check", src, "--strict", error="proof-required")
 
+    # The invariant speaks about the previous index. At exit the counter
+    # equals the byte count, even when only one of them has an affine row.
+    scan = (root / "examples/scan.cl").read_text(encoding="utf-8")
+    src.write_text(scan, encoding="utf-8")
+    wire = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(wire)
+    emitted = invoke(clc, "emit-c", src, "scanLast", "--strict")
+    assert invoke(clc, "emit-c", graph, "scanLast", "--strict") == emitted
+    exe = build(emitted)
+    for value in ("", "a", "az", utf8, limit):
+        expected = value.encode()[-1] if value else 0
+        assert int(invoke(clc, "run", src, "scanLast", value, "--strict")) == expected
+        assert int(invoke(exe, value)) == expected
+    for old, new, error in [
+        ("last = text[i];", "last = text[i+1];", "index-range"),
+        ("[text, i] last = text[i];", "[text] last = text[0];", "loop-invariant"),
+        ("[text, i] last", "[text] last", "missing-dependency"),
+        ("[i, size, last, text] i <= size && last == (i == 0 ? 0 : text[i - 1]);",
+         "[i, size] i <= size;", "proof-required"),
+    ]:
+        assert old in scan
+        src.write_text(scan.replace(old, new))
+        invoke(clc, "check", src, "--strict", error=error)
+
+
+def check_projected_indices():
+    src = work / "project.cl"
+    # Test equal positions, one-sided bounds and different owners.
+    pair = """intent Pick(t: string, s: string, i: 2..4096) -> 1..255 {
+    uses []; requires GUARD && #s >= i; ensures result == t[#t - 1];
+}
+fn pick implements Pick { return [OWNER,i] = OWNER[i - OFFSET]; }
+"""
+    for guard, owner, offset, error in [
+        ("i == #t", "t", "1", None),
+        ("i <= #t && #t <= i", "t", "1", None),
+        ("i <= #t", "t", "1", "proof-required"),
+        ("i == #t", "t", "2", "proof-required"),
+        ("i == #t", "s", "1", "proof-required"),
+    ]:
+        src.write_text(pair.replace("GUARD", guard).replace("OWNER", owner).replace("OFFSET", offset))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    cells = """intent Cell(data[16]: 0..255, x: 0..31, i: 0..6) -> 0..255 {
+    uses []; requires i == x % 7; ensures result == data[WANT];
+}
+fn cell implements Cell { return [data,i] = data[ACTUAL]; }
+"""
+    for want, actual, error in [
+        ("1 + x%7", "i + 1", None),
+        ("6 - x%7", "6 - i", None),
+        ("(1 + x%7) * 2", "2 * (i + 1)", None),
+        ("7 - x%7", "i + 1", "proof-required"),
+        ("(1 + x%7) * 2", "2 * i", "proof-required"),
+        ("1 + x%7", "i + 0", "proof-required"),
+    ]:
+        src.write_text(cells.replace("WANT", want).replace("ACTUAL", actual))
+        invoke(clc, "check", src, "--strict", error=error)
+
 
 def check_strings():
     src, graph = work / "strings.cl", work / "strings.json"
@@ -5535,6 +5594,7 @@ with tempfile.TemporaryDirectory() as tmp:
     test()
     check_strings()
     check_bytes()
+    check_projected_indices()
     check_units()
     check_local_context()
     check_expression_links()

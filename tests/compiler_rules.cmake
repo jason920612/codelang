@@ -39,6 +39,11 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Equality projection cannot select the shared operand or a non-older row.
+string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ? picked : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EarlierOperand")
+string(REPLACE "operandRow(pair,selector,a,b,c,d)" "operandRow(pair,selector,b,a,c,d)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EarlierOperand")
 # Text length buckets must be disjoint and keep zero for the empty string.
 string(REPLACE "return (sizeInBytes - 1) * 131072 + symbol;"
                "return (sizeInBytes - 1) * 131072 + symbol - 1;" broken "${original}")

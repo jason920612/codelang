@@ -349,26 +349,47 @@ buffer termValue[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset] {
-    [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
-    [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
-    [opaque,a,b] var linear = !opaque[a] && !opaque[b];
-    // When every coefficient agrees the difference is constant.
-    [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
-    [probeLimit,termCount,orderCount] if (!probeLimit(termCount[1],orderCount[2])) { [] return 0; }
-    [steps] var before = steps[0];
-    [knownOrder,a,b] var side = knownOrder(a,b,1);
-    [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
-    [side] if (side==0) { [] return 1; }
-    // Under x == y the difference (x+1)-(y+1) can also be forced to
-    // zero. Both rows are exact and bounded. The single scratch row
-    // never enters the term table or the premise graph.
-    [linear,facts,top] if (!linear || !facts[0] || top[0]>=32767) { [] return 0; }
-    [top] var saved = top[0];
-    [add,a,b] var diff = add(a,b,-1,1);
-    [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
-    [top,saved] top[0] = saved;
-    [equal] return equal;
+unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits] {
+    [a,b] while (a && b) {
+        [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
+        [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
+        [opaque,a,b] var linear = !opaque[a] && !opaque[b];
+        [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
+        [probeLimit,termCount,orderCount] if (!probeLimit(termCount[1],orderCount[2])) { [] return 0; }
+        [steps] var before = steps[0];
+        [knownOrder,a,b] var side = knownOrder(a,b,1);
+        [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
+        [side] if (side==0) { [] return 1; }
+        // A difference for an optional probe may overflow even when both
+        // actual operands are valid. Use a scratch row only if it fits.
+        [linear,facts,top,subtractionFits,lo,a,hi,b] if (linear && facts[0] && top[0]<32767 &&
+            subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
+            [top] var saved = top[0];
+            [add,a,b] var diff = add(a,b,-1,1);
+            [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
+            [top,saved] top[0] = saved;
+            [equal] if (equal) { [] return 1; }
+        }
+        // For matching checked operations one identical argument leaves
+        // just one pair to prove equal. Never expand both subexpressions.
+        [formRow,a] var x = formRow[a];
+        [formRow,b] var y = formRow[b];
+        [formKind,x] var kind = formKind[x];
+        [kind,formKind,y] if (kind!=formKind[y] || (kind!="+" && kind!="-" && kind!="*")) { [] return 0; }
+        [formA,x] var p = formA[x];
+        [formB,x] var q = formB[x];
+        [formA,y] var u = formA[y];
+        [formB,y] var v = formB[y];
+        [sharedOperand,byte,kind,equalValue,identity,lo,hi,p,q,u,v] var pair =
+            sharedOperand(byte(kind,0),
+                equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
+                equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
+                equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
+                equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
+        [earlierOperand,pair,a,p,q,u,v] a = earlierOperand(pair,1,a,p,q,u,v);
+        [earlierOperand,pair,b,p,q,u,v] b = earlierOperand(pair,2,b,p,q,u,v);
+    }
+    [] return 0;
 }
 unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount,equalValue] {
     // Simplification may return an existing operand or a clone. Do not

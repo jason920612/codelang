@@ -679,7 +679,7 @@ def check_step_meter(procedures):
 VALUE_PAIRS = {
     "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
-    "sameTermOperand": [("a", "b")],
+    "sameTermOperand": [("a", "b"), ("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
                        (at("termA", "i"), "b"), (at("termB", "i"), "a")],
     "add": [("a", "b")],
@@ -4957,7 +4957,20 @@ def check_term_evidence(procedures):
         ["do", call("copyTerms", terms("b"), terms("a"))], ["return", "b"]],
         "copyVal: mixed symbolic rows")
     a, b = at("opaque", "a"), at("opaque", "b")
-    require(bodies["sameTermOperand"] == [
+    # The proof may follow just one pair of older operands at a time.
+    # Always match the original operation, including its orientation.
+    def chain(op, first, *rest):
+        for expr in rest:
+            first = [op, first, expr]
+        return first
+
+    scratch = chain("&&", "linear", at("facts"), ["<", at("top"), 32767],
+                    call("subtractionFits", at("lo", "a"), at("hi", "b")),
+                    call("subtractionFits", at("hi", "a"), at("lo", "b")))
+    unsupported = chain("&&", *[["!=", "kind", ["text", op]] for op in ("+", "-", "*")])
+    shared = call("sharedOperand", call("byte", "kind", 0),
+                  *[value_comparison(x, y) for x, y in (("p", "u"), ("q", "v"), ("p", "v"), ("q", "u"))])
+    probe = [
         stop(value_comparison("a", "b"), 1),
         stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
@@ -4967,10 +4980,18 @@ def check_term_evidence(procedures):
         ["var", "before", at("steps")], ["var", "side", call("knownOrder", "a", "b", 1)],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
         stop(["==", "side", 0], 1),
-        stop(["||", ["||", ["!", "linear"], ["!", at("facts")]], [">=", at("top"), 32767]]),
-        ["var", "saved", at("top")], ["var", "diff", call("add", "a", "b", -1, 1)],
-        ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
-        ["set", at("top"), "saved"], ["return", "equal"]],
+        ["if", scratch, [
+            ["var", "saved", at("top")], ["var", "diff", call("add", "a", "b", -1, 1)],
+            ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
+            ["set", at("top"), "saved"], stop("equal", 1)], []],
+        ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
+        ["var", "kind", at("formKind", "x")], stop(["||", ["!=", "kind", at("formKind", "y")], unsupported]),
+        ["var", "p", at("formA", "x")], ["var", "q", at("formB", "x")],
+        ["var", "u", at("formA", "y")], ["var", "v", at("formB", "y")],
+        ["var", "pair", shared],
+        ["set", "a", call("earlierOperand", "pair", 1, "a", "p", "q", "u", "v")],
+        ["set", "b", call("earlierOperand", "pair", 2, "b", "p", "q", "u", "v")]]
+    require(bodies["sameTermOperand"] == [["while", ["&&", "a", "b"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
     # The original form feeds cancellation and division. Only a lookup
@@ -6011,13 +6032,15 @@ def check_equation_projection(procedures):
     live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
                    ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])
     roots = call("rootMatch", at("lo", "rootA"), at("hi", "rootA"), at("lo", "rootB"), at("hi", "rootB"))
-    require(bodies["matchCell"][:7] == [
+    require(bodies["matchCell"][:8] == [
         ["if", combine("&&", ["==", at("lo", "a"), at("hi", "a")], ["==", at("lo", "b"), at("hi", "b")]),
          [["return", ["==", at("lo", "a"), at("lo", "b")]]], []],
         reject(call("distinctIndices", "a", "b")), ["var", "side", call("knownOrder", "a", "b", 0)],
         ["if", ["&&", [">=", "side", -1], ["<=", "side", 1]], [["return", ["==", "side", 0]]], []],
         ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
-        ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []]],
+        ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []],
+        ["if", combine("&&", at("orderCount", 2), ["||", at("opaque", "a"), at("opaque", "b")],
+                       call("sameTermOperand", "a", "b")), [["return", 1]], []]],
         "matchCell: incorrect saved index identity")
 
 
