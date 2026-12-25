@@ -2277,12 +2277,14 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_windows(changed), name + ": incorrect window proof")
         for needle, replacement in [
-            (["at", "readCount", 1], ["at", "readCount", 0]),
-            (["at", "readHint", "bucket"], ["at", "readHint", 0]),
+            (["slice", "readCount", 1, 1], ["slice", "readCount", 0, 1]),
+            (["at", "readHint", ["%", "bucket", 64]], ["at", "readHint", 0]),
+            (["&&", "j", ["<", "j", ["at", "readCount", 0]]], "j"),
+            (["call", "readCandidate", ["at", "readHint", ["%", "bucket", 64]], "bucket", "head", "readCount"],
+             ["call", "readCandidate", 0, "bucket", 131056, "readCount"]),
             (["at", "hi", ["at", "readIndex", "j"]], ["at", "hi", "x"]),
             (["slice", "readHead", "j", 1], ["slice", "readIndex", "j", 1]),
-            (["slice", "readHint", "bucket", 1], ["slice", "readHint", 0, 1]),
-            (["slice", "readCount", 0, 1], ["slice", "readCount", 1, 1]),
+            (["slice", "readHint", ["%", "bucket", 64], 1], ["slice", "readHint", 0, 1]),
             (["call", "matchCell", "x", ["at", "readIndex", "j"], "at"], 1),
         ]:
             changed = mutate_body("snapshotCell", needle, replacement)
@@ -2366,7 +2368,8 @@ def check(source, graph, effects):
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
                             ("followRange", "output"), ("orderRoute", "ensures"), ("equalValue", "ensures"),
                             ("readBucket", "ensures"),
-                            ("readCandidate", "inputs"), ("readStart", "ensures"), ("sameSnapshot", "ensures"),
+                            ("readCandidate", "inputs"), ("readCandidate", "ensures"),
+                            ("readStart", "ensures"), ("sameSnapshot", "ensures"),
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")

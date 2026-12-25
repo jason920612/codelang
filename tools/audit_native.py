@@ -381,10 +381,9 @@ def check_definition_storage(buffers):
         frames * 1024: "flowMemory",
         1024: "entryMemory readOwner readHead readIndex readValue",
         1: "scheduled stTop traceSite",
-        2: "readCount",
-        65: "readHint",
+        3: "readCount",
         96: "termOp termA termB termValue termBase termOffset termTrial termChain",
-        64: "traceSlots",
+        64: "traceSlots readHint",
         64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
@@ -1399,9 +1398,16 @@ def check_lookup_rules(functions):
     literal = ["&&", ["&&", ["==", "minimum", "maximum"], [">=", "minimum", 0]], ["<=", "minimum", 1023]]
     rule("readBucket", [["owner", owner], *limits], bucket,
          ["?:", literal, ["%", ["+", ["*", "owner", 17], "minimum"], 64], 64], width="i64")
-    valid = ["&&", ["&&", ["<", "bucket", 64], [">", "hint", 0]], ["<=", "hint", "fixed"]]
-    rule("readCandidate", [["hint", size], ["fixed", size], ["bucket", bucket]], index,
-         ["?:", valid, ["-", "hint", 1], 0])
+    state = [0, 131056]
+    count = at("reads")
+    newer = [">", "version", at("reads", 2)]
+    valid = ["&&", ["&&", ["<", "bucket", 64], [">", "hint", 0]], ["<=", "hint", at("reads", 1)]]
+    position = ["?:", ["&&", valid, ["<=", "hint", count]], ["-", "hint", 1], 0]
+    selected = ["==", "result", ["?:", newer, count, position]]
+    inside = ["||", ["==", count, 0], ["<", "result", count]]
+    rule("readCandidate", [["hint", size], ["bucket", bucket], ["version", version], ["reads", state, [3]]],
+         size, ["&&", ["&&", selected, ["<=", "result", count]], ["||", inside, newer]],
+         ["<=", count, 1024], full_post=True)
     pair = [["ownerA", owner], ["versionA", version], ["ownerB", owner], ["versionB", version]]
     match = ["&&", ["==", "ownerA", "ownerB"], ["==", "versionA", "versionB"]]
     rule("sameSnapshot", pair, bit, ["?:", match, 1, 0])
@@ -1429,18 +1435,21 @@ def check_lookup_rules(functions):
          [["forward", 0, "rowId"], ["backlink", 0, ["-", -1, "position"]],
           *[[k, 0, ["?:", extend, next_count, at(k)]] for k in ("fixed", "hint")]], ["ReadSlot"])
     rule("publishRead", [["owners", [0, DECLARATION_ROWS - 1], [1]], ["indices", [0, 32767], [1]], ["versions", version, [1]],
-                         ["active", size, [1]], ["owner", owner], ["index", [33, 32767]], ["version", version],
-                         ["nextCount", [1, 1024]]], [0, 0], 0, ["==", "nextCount", ["+", at("active"), 1]],
-         [["owners", 0, "owner"], ["indices", 0, "index"], ["versions", 0, "version"], ["active", 0, "nextCount"]])
+                         ["active", state, [3]], ["owner", owner], ["index", [33, 32767]], ["version", version],
+                         ["nextCount", [1, 1024]]], [0, 0], 0,
+         ["&&", ["==", "nextCount", ["+", at("active"), 1]], ["<=", at("active", 1), "nextCount"]],
+         [["owners", 0, "owner"], ["indices", 0, "index"], ["versions", 0, "version"],
+          ["active", 2, ["?:", [">", "version", at("active", 2)], "version", at("active", 2)]],
+          ["active", 0, "nextCount"]])
     reset = [["rows", [0, 32767], [1]], ["terms", [0, 84192], [2]], ["orders", [0, 96], [3]],
-             ["groups", [0, 32], [1]], ["reads", size, [2]], ["regions", [0, 32767], [3]],
+             ["groups", [0, 32], [1]], ["reads", state, [3]], ["regions", [0, 32767], [3]],
              ["separations", [0, 32], [1]], ["coordinates", [0, 16], [1]]]
     rule("resetPath", reset, [0, 0], 0,
          writes=[[k, j, 32 if k == "rows" else 0] for k, _, (n,) in reset for j in range(n)])
 
 
 def check_snapshot_lookup(procedures):
-    """A hint changes only where the normal versioned read search begins."""
+    """Only a version above the maximum may skip a nonempty prefix entirely."""
     from prove_runtime import require
     owners = {p["proc"]: p for p in procedures if {"readHint", "readValue", "snapshotCell"}.intersection(p["uses"])}
     require(owners.keys() == {"snapshotCell", "proveUnique", "storedCell"} and
@@ -1451,10 +1460,11 @@ def check_snapshot_lookup(procedures):
     start = call("readStart", "j", *snapshot, at("lo", "x"), at("lo", saved), at("hi", saved))
     value = call("checked", call("refine", call("copyVal", at("readValue", "j"), 0), "at"), "at")
     bounds = [at("varLo", "d"), at("varHi", "d")]
+    hint = ["%", "bucket", 64]
     expected = [
         ["var", "bucket", call("readBucket", "d", at("lo", "x"), at("hi", "x"))],
-        ["var", "j", call("readCandidate", at("readHint", "bucket"), at("readCount", 1), "bucket")],
-        ["if", "j", [["set", "j", start]], []],
+        ["var", "j", call("readCandidate", at("readHint", hint), "bucket", "head", "readCount")],
+        ["if", ["&&", "j", ["<", "j", at("readCount")]], [["set", "j", start]], []],
         ["while", ["<", "j", at("readCount")], [
             *debit(1),
             ["if", call("sameSnapshot", *snapshot), [
@@ -1463,9 +1473,9 @@ def check_snapshot_lookup(procedures):
         ["if", [">=", "j", 1024], [["return", call("interval", *bounds, 0)]], []],
         ["var", "v", call("interval", *bounds, ["<=", "head", 0])],
         ["var", "active", call("recordRead", cell("readValue", "j"), cell("formA", "v"), "j", "v",
-                               cell("readCount", 1), cell("readHint", "bucket"), "bucket")],
+                               cell("readCount", 1), cell("readHint", hint), "bucket")],
         ["do", call("publishRead", cell("readOwner", "j"), cell("readIndex", "j"), cell("readHead", "j"),
-                    cell("readCount"), "d", "x", "head", "active")],
+                    "readCount", "d", "x", "head", "active")],
         ["return", "v"]]
     proc = owners["snapshotCell"]
     require(proc["args"] == ["d", "x", "head", "at"] and operations(proc["body"]) == expected,

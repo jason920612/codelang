@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.124.0 LANGUAGES C)
+project(codelang VERSION 1.125.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -108,6 +108,11 @@ function(compiler_generation target previous source)
       target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O0;-ftrapv>")
     else()
       target_compile_options(${target} PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Release>>:-O1>")
+      # Align the final two bootstrap generations consistently on MinGW x64.
+      if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_SIZEOF_VOID_P EQUAL 8
+          AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+        target_compile_options(${target} PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Release>>:-falign-functions=32>")
+      endif()
     endif()
   endif()
 endfunction()

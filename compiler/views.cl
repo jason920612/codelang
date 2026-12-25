@@ -83,10 +83,11 @@ unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthN
 // A snapshot belongs to one array on one symbolic path. Head zero is
 // the original input. Positive heads capture the first unresolved store.
 // Negative heads name fresh, mutually independent loop-entry states.
-// The second count is the length of the initial fixed-index prefix.
-// Hints are never evidence of absence. Every miss scans from row zero.
-buffer readCount[2];
-buffer readHint[65];
+// Count, fixed-index prefix and largest published positive version.
+// Only the version bound can prove absence. Bucket 64 has no hint:
+// reading slot zero is ignored and recording it leaves that slot intact.
+buffer readCount[3];
+buffer readHint[64];
 buffer readOwner[1024];
 buffer readIndex[1024];
 buffer readValue[1024];
@@ -212,8 +213,8 @@ unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,distinctI
 }
 unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
     [readBucket,d,lo,x,hi] var bucket = readBucket(d,lo[x],hi[x]);
-    [readCandidate,readHint,bucket,readCount] var j = readCandidate(readHint[bucket],readCount[1],bucket);
-    [j] if (j) {
+    [readCandidate,readHint,bucket,head,readCount] var j = readCandidate(readHint[bucket%64],bucket,head,readCount);
+    [j,readCount] if (j && j<readCount[0]) {
         [readStart,j,readOwner,readHead,d,head,lo,x,readIndex,hi] j = readStart(
             j,readOwner[j],readHead[j],d,head,lo[x],lo[readIndex[j]],hi[readIndex[j]]);
     }
@@ -230,9 +231,9 @@ unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readSta
     [j] if (j>=1024) { [interval,varLo,d,varHi] return interval(varLo[d],varHi[d],0); }
     [interval,varLo,d,varHi,head] var v = interval(varLo[d],varHi[d],head<=0);
     [recordRead,readValue,j,formA,v,readCount,readHint,bucket] var active = recordRead(
-        readValue[j,1],formA[v,1],j,v,readCount[1,1],readHint[bucket,1],bucket);
+        readValue[j,1],formA[v,1],j,v,readCount[1,1],readHint[bucket%64,1],bucket);
     [publishRead,readOwner,j,readIndex,readHead,readCount,d,x,head,active] publishRead(
-        readOwner[j,1],readIndex[j,1],readHead[j,1],readCount[0,1],d,x,head,active);
+        readOwner[j,1],readIndex[j,1],readHead[j,1],readCount,d,x,head,active);
     [v] return v;
 }
 // Read identities retain a direct link to the version at the original

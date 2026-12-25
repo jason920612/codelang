@@ -157,12 +157,19 @@ proc readBucket implements ReadBucket {
 
 // A slot in a later, possibly symbolic, suffix must never preempt the
 // original search. The hint may be stale or belong to a different path.
-intent ReadCandidate(hint: 0..1024, fixed: 0..1024, bucket: 0..64) -> 0..1023 {
+// A version above the running maximum cannot be in the active prefix.
+// Return the exclusive end in that case, even when the table is full.
+intent ReadCandidate(hint: 0..1024, bucket: 0..64, version: -1000000..131056,
+                     reads[3]: 0..131056) -> 0..1024 {
     uses [];
-    ensures result == (bucket < 64 && hint > 0 && hint <= fixed ? hint-1 : 0);
+    requires reads[0] <= 1024;
+    ensures result == (version > reads[2] ? reads[0] :
+        bucket < 64 && hint > 0 && hint <= reads[1] && hint <= reads[0] ? hint-1 : 0) &&
+        result <= reads[0] && (reads[0] == 0 || result < reads[0] || version > reads[2]);
 }
 proc readCandidate implements ReadCandidate {
-    [bucket,hint,fixed] return bucket == 64 || hint == 0 || hint > fixed ? 0 : hint-1;
+    [version,reads] if (version > reads[2]) { [reads] return reads[0]; }
+    [bucket,hint,reads] return bucket == 64 || hint == 0 || hint > reads[1] || hint > reads[0] ? 0 : hint-1;
 }
 
 // A zero start always performs the original scan. A hint is usable
@@ -183,14 +190,17 @@ proc readStart implements ReadStart {
 
 // Publish the snapshot only after both links and the fixed prefix
 // have been prepared. No other read may run between the two calls.
+// The third cell bounds every published version, including older reads
+// resolved later. A negative loop version cannot lower this maximum.
 intent PublishRead(owners[1]: 0..24583, indices[1]: 0..32767, versions[1]: -1000000..131056,
-    active[1]: 0..1024, owner: 1..24583, index: 33..32767, version: -1000000..131056,
+    active[3]: 0..131056, owner: 1..24583, index: 33..32767, version: -1000000..131056,
     nextCount: 1..1024) -> 0..0 {
     uses [];
-    requires nextCount == active[0]+1;
+    requires nextCount == active[0]+1 && active[1] <= nextCount;
     updates owners[0] = owner;
     updates indices[0] = index;
     updates versions[0] = version;
+    updates active[2] = version > active[2] ? version : active[2];
     updates active[0] = nextCount;
     ensures result == 0;
 }
@@ -198,6 +208,7 @@ proc publishRead implements PublishRead {
     [owners,owner] owners[0] = owner;
     [indices,index] indices[0] = index;
     [versions,version] versions[0] = version;
+    [active,version] active[2] = active[2] >= version ? active[2] : version;
     [active,nextCount] active[0] = nextCount;
     [] return 0;
 }

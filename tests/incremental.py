@@ -979,6 +979,31 @@ proc tail implements Tail {
     out, log = execute(*warm)
     assert out == cold and "verified=0 proof_hits=1" in log and cache.read_bytes() == before
 
+    # Each unresolved read follows a fresh store. A complete scan of each
+    # previous prefix on all paths would exhaust the million-step budget.
+    first = """intent Versions(i: 0..3,j: 0..3) -> 0..9 {
+    uses []; ensures result == (i == j ? 5 : 0);
+}
+proc versions implements Versions {
+    [] var a[4]: 0..9 = 0;
+    [a,i] a[i] = 5;
+    [a,j] var saved = a[j];
+"""
+    again = "    [a,i,saved] a[i] = saved; [a,j] saved = a[j];\n"
+    end = "    [a,i] a[i] = 7; [saved] return saved;\n}"
+    full = first + again * 1023 + end
+    src.write_text(full)
+    cold = execute(*args)[0]
+    assert execute(*warm)[0] == cold and "verified=0 proof_hits=1" in execute(*warm)[1]
+    before = cache.read_bytes(), cache.stat().st_mtime_ns
+    for text, error in ((full.replace("? 5", "? 7"), "postcondition Versions"),
+                        (first + again * 1024 + end, "proof-required Versions")):
+        src.write_text(text)
+        for command in (args, warm):
+            out, log = execute(*command, ok=False)
+            assert not out and error in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == before
+
 
 def verify_path_replay(work):
     # Each arm has a different solution. Changing only the last constant
