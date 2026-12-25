@@ -6,7 +6,8 @@ The caller supplies valid storage and affine premises where recorded. No
 assumption that an interval is nonempty is needed to intersect two bounds.
 """
 from functools import lru_cache
-from itertools import product
+from itertools import combinations_with_replacement, product
+from operator import eq, ge, gt, le, lt, ne
 
 from pycparser import c_ast as c
 from prove_capture_cache import rules, shape
@@ -15,6 +16,7 @@ from prove_runtime import ID as X, LEN as Y, MIN, MAX, ONE, call_args, entails, 
 ARGS, FACTS, LIMIT = 8, 32, 1 << 54
 ZERO = ONE.times(0)
 FAIL = "fail terminates with the requested diagnostic"
+ROOT_NAME = "root points to a valid Fn with a readable NUL-terminated id.name"
 PREMISES = [
     "0 <= depth <= 32, immutable active affine facts with abs(base) and abs(delta[i]) <= 2^54",
     "at common coordinates in [0,1], fact values are integral with recorded signs in {-1,0,1}",
@@ -34,6 +36,10 @@ ASSUMPTIONS = {
     "refine": PREMISES,
     "add": ["k in {-1,1}, both bases and all nonopaque coefficients have magnitude <= 2^54", *OPERANDS],
     "multiply": OPERANDS,
+    "checked": [ROOT_NAME, FAIL],
+    "compare": ["op is one of the six distinct comparison codes, d is an initialized integer difference",
+                "0 <= depth,replay <= 32, replay slots are initialized, origin is a boolean", ROOT_NAME, FAIL],
+    "advance": ["0 <= depth <= 32, active facts have -1 <= sign <= last <= 1"],
 }
 
 
@@ -65,10 +71,12 @@ def layout(ast):
         typedef struct { int64_t base, delta[MAX_ARGS], lo, hi; bool opaque; } Value;
         typedef struct { Value expr; int sign, last; } Fact;
         static Fact facts[MAX_FACTS];
-        static int depth;
+        static int depth, replay;
+        static bool origin;
         static const int64_t limit = INT64_C(1) << 54;
         _Noreturn void fail(int line, const char *code, const char *fmt, ...);
     """)
+    expected.extend(rules("typedef int Fn; static Fn *root;")[1:])
     for decl in expected:
         found = [item for item in ast.ext if getattr(item, "name", None) == decl.name]
         require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
@@ -274,6 +282,125 @@ def products(body):
         require(sorted(leaves) == sorted(corners), "multiply incomplete extremum")
 
 
+# These decisions can only observe the order of two endpoints and zero,
+# not their magnitudes. Each primitive compares members of ONE ordered set.
+# Boolean results may be combined, but never compared to an endpoint.
+RELATIONS = {"<": lt, ">": gt, "<=": le, ">=": ge, "==": eq, "!=": ne}
+
+
+@lru_cache(maxsize=None)
+def operand(name):
+    return shape(pattern("int t=" + name + ";")[0].init)
+
+
+def predicate(expr, values, equality=None):
+    require(isinstance(expr, c.BinaryOp), "reference predicate")
+    left, right = expr.left, expr.right
+    if expr.op in ("&&", "||") or (expr.op in ("==", "!=") and isinstance(left, c.BinaryOp)):
+        a, b = predicate(left, values, equality), predicate(right, values, equality)
+        if expr.op == "&&":
+            return a and b
+        if expr.op == "||":
+            return a or b
+        return RELATIONS[expr.op](a, b)
+    require(expr.op in RELATIONS, "reference relation")
+    if equality is not None and shape(left) == operand("op") and shape(right) == operand("EQ"):
+        require(expr.op == "==", "reference equality opcode")
+        return equality
+    def value(node):
+        for name, v in values.items():
+            if shape(node) == operand(name):
+                return v
+        require(False, "reference ordered operand")
+    return RELATIONS[expr.op](value(left), value(right))
+
+
+def ranges(body):
+    # Preserve the classification of failures, even for an empty interval
+    # with endpoints outside i32. All comparisons below are signed.
+    checks = body("checked", "Value", "Value a, int line")
+    require(len(checks) == 3 and all(isinstance(s, c.If) and s.iffalse is None for s in checks[:2]),
+            "checked range guards")
+    block([checks[0].iftrue, checks[1].iftrue, checks[2]], """
+        fail(line,"proof-required","inconsistent path constraints");
+        fail(line,"overflow","cannot prove intermediate i32 range in %s",root->id.name);
+        return a;
+    """, "checked diagnostics")
+    # Representatives for every weak ordering of (lo,hi,INT32_MIN,INT32_MAX).
+    # Two distinct values in each open interval suffice for two endpoints.
+    for lo, hi in product(range(-3, 5), repeat=2):
+        values = {"a.lo": lo, "a.hi": hi, "INT32_MIN": -1, "INT32_MAX": 2}
+        empty = predicate(checks[0].cond, values)
+        overflow = predicate(checks[1].cond, values)
+        require(empty == (lo > hi) and (empty or overflow == (lo < -1 or hi > 2)), "checked interval")
+
+
+def cases(node, labels):
+    require(isinstance(node, c.Switch) and shape(node.cond) == operand("op")
+            and isinstance(node.stmt, c.Compound), "reference comparison switch")
+    branches = node.stmt.block_items or []
+    require(len(branches) == len(labels)+1 and isinstance(branches[-1], c.Default), "comparison cases")
+    for case, label in zip(branches, labels):
+        require(isinstance(case, c.Case) and shape(case.expr) == operand(label), "comparison opcode")
+    return [branch.stmts or [] for branch in branches]
+
+
+def comparisons(body):
+    stmts = body("compare", "int", "Value d, int op, int line")
+    require(len(stmts) == 10, "comparison structure")
+    block(stmts[:1], 'if(d.lo>d.hi) fail(line,"proof-required","inconsistent comparison");', "empty difference")
+    labels = ("'<'", "'>'", "LE", "GE")
+    direct = cases(stmts[1], labels)
+    # For each valid depth below capacity there is exactly one writable
+    # slot. A reused sign must be checked against the freshly computed range.
+    block(stmts[2:-1], """
+        if(d.opaque) fail(line,"proof-required","interval too wide in %s; supply a split or stronger contract",root->id.name);
+        if(depth==MAX_FACTS) fail(line,"budget","too many independent conditions");
+        int sign=depth<replay ? facts[depth].sign : sign64(d.lo);
+        if(sign<sign64(d.lo) || sign>sign64(d.hi)) fail(line,"proof-required","inconsistent replay");
+        facts[depth]=(Fact){d,sign,sign64(d.hi)};
+        depth++;
+        origin=origin && sign64(d.base)==sign;
+    """, "comparison replay and origin")
+    selected = cases(stmts[-1], labels+("EQ",))
+    for i, relation in enumerate((lt, gt, le, ge, eq, ne)):
+        branch = direct[min(4, i)]
+        require(len(branch) == (2 if i < 4 else 1) and (i >= 4 or isinstance(branch[1], c.Break)),
+                "comparison fallthrough")
+        test = branch[0]
+        require(isinstance(test, c.If) and test.iffalse is None and isinstance(test.iftrue, c.Return)
+                and len(selected[i]) == 1 and isinstance(selected[i][0], c.Return), "comparison decision")
+        # Two distinct negatives and positives represent all possible ties
+        # and strict orders. The interior can see exactly the signs below.
+        for lo, hi in combinations_with_replacement(range(-2, 3), 2):
+            values = {"d.lo": lo, "d.hi": hi, "0": 0}
+            answers = {relation(v, 0) for v in range(lo, hi+1)}
+            known = predicate(test.cond, values)
+            answer = predicate(test.iftrue.expr, values, relation is eq)
+            require(known == (len(answers) == 1) and (not known or answer in answers),
+                    "comparison certainty or answer")
+        for sign in (-1, 0, 1):
+            answer = predicate(selected[i][0].expr, {"sign": sign, "0": 0})
+            require(answer == relation(sign, 0), "comparison sign decision")
+
+
+def successor(body):
+    stmts = body("advance", "bool", "void")
+    require(len(stmts) == 2 and isinstance(stmts[0], c.While) and shape(stmts[0].cond) == operand("depth")
+            and isinstance(stmts[0].stmt, c.Compound), "advance loop")
+    block(stmts[1:], "return false;", "advance exhaustion")
+    step = stmts[0].stmt.block_items
+    require(len(step or []) == 3 and isinstance(step[1], c.If) and step[1].iffalse is None and
+            isinstance(step[1].iftrue, c.Compound), "advance step")
+    block([step[0], step[2]], "Fact *f=&facts[depth-1]; depth--;", "advance pop")
+    block(step[1].iftrue.block_items, "f->sign++; return true;", "advance next sign")
+    # At positive depth the last index is in bounds. Exhausted suffixes
+    # are popped one slot at a time, so the first increment is rightmost.
+    for sign, last in combinations_with_replacement((-1, 0, 1), 2):
+        more = predicate(step[1].cond, {"f->sign": sign, "f->last": last})
+        require(more == (sign+1 <= last), "advance skips or repeats a sign")
+
+
 def prove(ast):
     layout(ast)
     functions = {}
@@ -304,5 +431,8 @@ def prove(ast):
     projections(body)
     sums(body)
     products(body)
+    ranges(body)
+    comparisons(body)
+    successor(body)
     require(verified.keys() == ASSUMPTIONS.keys(), "missing reference proof")
     return verified

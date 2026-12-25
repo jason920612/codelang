@@ -71,7 +71,8 @@ def check_reference():
     from prove_reference import prove as prove_reference
     ast = audit_native.syntax(cc, "src/proof.c")
     expected = {"min64", "max64", "sign64", "constant", "interval",
-                "narrow", "bound", "parallel", "scale", "refine", "add", "multiply"}
+                "narrow", "bound", "parallel", "scale", "refine", "add", "multiply",
+                "checked", "compare", "advance"}
     checked = prove_reference(ast)
     assert set(checked) == expected
     # A reviewed exemption cannot override a failed or missing proof.
@@ -79,7 +80,7 @@ def check_reference():
     assert {k for k, v in entries.items() if "proof" in v} == expected
     for name in checked:
         assert entries[name]["proof"] == name and entries[name].get("assumes", []) == checked[name]
-    assert entries["compare"].get("proof_required")
+    assert entries["expr"].get("proof_required")
 
     def reject_ref(name, change):
         reject_decl(name, change, source=ast, checker=prove_reference)
@@ -128,6 +129,27 @@ def check_reference():
     change("multiply", lambda b: setattr(b[3].init.right.field, "name", "lo"))
     change("multiply", lambda b: setattr(b[6].expr.args.exprs[0].args.exprs[1].name, "name", "max64"))
     change("multiply", lambda b: setattr(b[6].expr.args.exprs[1].args.exprs[0].args.exprs[0], "name", "z"))
+    change("checked", lambda b: setattr(b[0].cond, "op", ">="))
+    change("checked", lambda b: setattr(b[1].cond.left, "op", "<="))
+    change("checked", lambda b: setattr(b[1].cond.right, "op", ">="))
+    change("checked", lambda b: setattr(b[1].cond, "op", "&&"))
+    change("compare", lambda b: setattr(b[1].stmt.block_items[0].expr, "value", "'>'"))
+    change("compare", lambda b: setattr(b[1].stmt.block_items[0].stmts[0].cond.left, "op", "<="))
+    change("compare", lambda b: b[1].stmt.block_items[2].stmts.pop())
+    change("compare", lambda b: setattr(b[1].stmt.block_items[-1].stmts[0].iftrue.expr, "op", "!="))
+    change("compare", lambda b: setattr(b[2].cond, "field", b[0].cond.left.field))
+    change("compare", lambda b: setattr(b[3].cond, "op", ">"))
+    change("compare", lambda b: setattr(b[4].init.cond, "op", "<="))
+    change("compare", lambda b: setattr(b[5].cond, "op", "&&"))
+    change("compare", lambda b: setattr(b[6].lvalue.subscript, "name", "replay"))
+    change("compare", lambda b: setattr(b[7], "op", "p--"))
+    change("compare", lambda b: setattr(b[8].rvalue, "op", "||"))
+    change("compare", lambda b: setattr(b[9].stmt.block_items[4].stmts[0].expr, "op", "!="))
+    change("advance", lambda b: setattr(b[0].stmt.block_items[0].init.expr.subscript, "op", "+"))
+    change("advance", lambda b: setattr(b[0].stmt.block_items[1].cond, "op", "<="))
+    change("advance", lambda b: setattr(b[0].stmt.block_items[1].iftrue.block_items[0], "op", "p--"))
+    change("advance", lambda b: setattr(b[0].stmt.block_items[2], "op", "p++"))
+    change("advance", lambda b: setattr(b[1].expr, "name", "true"))
 
     # Equivalent ties and the opposite ordering of the two cuts are fine.
     for name, op in (("min64", "<="), ("max64", ">=")):
@@ -142,6 +164,14 @@ def check_reference():
         field.expr.right.cond.op = ">="
     for op in declaration(ast, "multiply").body.block_items[6].expr.args.exprs:
         op.args.exprs.reverse()
+    # Active signs cannot exceed the final sign. Order tests may swap
+    # their operands when the inequality is reversed.
+    declaration(ast, "advance").body.block_items[0].stmt.block_items[1].cond.op = "!="
+    for name in ("checked", "compare"):
+        guard = declaration(ast, name).body.block_items[0 if name == "checked" else 1]
+        cond = guard.cond if name == "checked" else guard.stmt.block_items[0].stmts[0].cond.left
+        cond.left, cond.right = cond.right, cond.left
+        cond.op = "<" if name == "checked" else ">"
     assert prove_reference(ast) == checked
 
 
