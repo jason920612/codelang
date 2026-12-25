@@ -9,7 +9,7 @@ buffer updateIndex[16400];
 buffer updateValue[16400];
 buffer updateLine[16400];
 
-unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
+unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
     [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
     [readWord] var name = readWord(1);
     [] var j = 0;
@@ -21,10 +21,10 @@ unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intent
     [updateLine,u,at] updateLine[u] = at;
     [updateParam,u,p] updateParam[u] = p;
     [need,json] need(json ? "," : "[");
-    [updateIndex,u,json,graphExpr,expr] updateIndex[u] = json ? graphExpr(1) : expr();
+    [updateIndex,u,json,graphExpr] updateIndex[u] = graphExpr(json!=0);
     [json] if (!json) { [need] need("]"); }
     [need,json] need(json ? "," : "=");
-    [updateValue,u,json,graphExpr,expr] updateValue[u] = json ? graphExpr(1) : expr();
+    [updateValue,u,json,graphExpr] updateValue[u] = graphExpr(json!=0);
     [need,json] return need(json ? "]" : ";");
 }
 unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,take,currentToken] {

@@ -32,7 +32,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,built
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,graphExpr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -50,7 +50,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
         [k] if (k=="if" || k=="while") {
             [action,i,take] action[i] = take(0);
             [need] need("(");
-            [rhs,i,expr] rhs[i] = expr();
+            [rhs,i,graphExpr] rhs[i] = graphExpr(0);
             [need] need(")");
             [safe,k] if (safe && k=="while") { [readProof,i] readProof(i); }
             [yes,i,procBlock,depth,safe] yes[i] = procBlock(depth+1,safe);
@@ -62,20 +62,21 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
                 [variable,i,readWord] variable[i] = readWord(1);
                 [safe] if (safe) { [readRange,i] readRange(i); }
                 [need] need("=");
-                [rhs,i,expr] rhs[i] = expr();
+                [rhs,i,graphExpr] rhs[i] = graphExpr(0);
             } else {
-                [k,safe,tokenKind,tokens,nextToken,cursor,currentToken] var transfer = (safe ? k=="seal" || k=="release" : k=="stream") && tokenKind(tokens[nextToken(cursor,currentToken)])==1;
-                [safe,k,tokenText,tokens,nextToken,cursor,currentToken] var proofStep = safe && k=="assert" && tokenText(tokens[nextToken(cursor,currentToken)])!="=" && tokenText(tokens[nextToken(cursor,currentToken)])!="[";
-                [transfer,k,proofStep] if (transfer || k=="return" || proofStep) {
+                [tokens,nextToken,cursor,currentToken] var ahead = tokens[nextToken(cursor,currentToken)];
+                [k,safe,tokenKind,ahead] var transfer = (safe ? k=="seal" || k=="release" : k=="stream") && tokenKind(ahead)==1;
+                [transfer,k,safe,tokenText,ahead] if (transfer || k=="return" ||
+                    safe && k=="assert" && tokenText(ahead)!="=" && tokenText(ahead)!="[") {
                     [action,i,take] action[i] = take(0);
-                    [rhs,i,expr] rhs[i] = expr();
+                    [rhs,i,graphExpr] rhs[i] = graphExpr(0);
                 } else {
-                    [expr] var v = expr();
+                    [graphExpr] var v = graphExpr(0);
                     [take] if (take("=")) {
                         [op,v] if (op[v]!="id" && op[v]!="at") { [error] error("assignment"); }
                         [action,i] action[i] = "set";
                         [lhs,i,v] lhs[i] = v;
-                        [rhs,i,expr] rhs[i] = expr();
+                        [rhs,i,graphExpr] rhs[i] = graphExpr(0);
                     } else {
                         [op,v] if (op[v]!="call") { [error] error("statement"); }
                         [action,i] action[i] = "do";

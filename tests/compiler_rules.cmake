@@ -306,6 +306,18 @@ reject("${broken}" "(proof-required|postcondition) StringRule")
 string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
                "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StringRule")
+# Restrict changes to the graph tag implementation, leaving its contract intact.
+string(FIND "${original}" "fn graphTag implements GraphTag" marker)
+string(SUBSTRING "${original}" 0 ${marker} before_tag)
+string(SUBSTRING "${original}" ${marker} -1 after_tag)
+string(REPLACE [=[k == "text" ? 11]=] [=[k == "text" ? 8]=] broken "${after_tag}")
+reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
+string(REPLACE [=[k == "at" ? 9]=] [=[k == "at" ? 10]=] broken "${after_tag}")
+reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
+string(REPLACE [=[k == "span" ? 10]=] [=[k == "span" ? 9]=] broken "${after_tag}")
+reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
+string(REPLACE "#k == 2 ? 1 : -1" "#k >= 2 ? 1 : -1" broken "${after_tag}")
+reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
 # Unary/binary minus, explicit slice tags, operand types and direct edges.
 string(REPLACE "a == 35 && b == 0 ? 7 : a == 63"
                "a == 35 && b == 0 ? 5 : a == 63" broken "${original}")

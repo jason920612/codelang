@@ -325,9 +325,13 @@ INTEGER_OUTPUTS = {
     **{name: [(at(k, "p"), 2) for k in ("lower", "upper")]
        for name in ("boundary", "emitInput", "emitModule")},
 }
-GRAPH_ROOTS = {"graphFn": 3, "graphBlock": 2, "readProof": 2, "readClause": 2}
+# Each root has a fixed reader and depth. Shared clauses normalize
+# graph format versions to 1 so version 2 does not lose a nesting level.
+GRAPH_ROOTS = {"graphFn": (3, 1), "graphBlock": (2, 1),
+               "readIntent": (2, 0), "readFn": (1, 0), "procBlock": (5, 0),
+               "readProof": (2, ["!=", "json", 0]), "readClause": (2, ["!=", "json", 0])}
 EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "parseExpr",
-                         "expr", "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+                         "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand(node="e", position="j"):
@@ -455,25 +459,24 @@ def check_expression_storage(procedures, buffers):
     depth, level = ["+", "depth", 1], ["+", "level", 1]
     subexpr = call("parseExpr", 1, depth, level)
     pending = cell("pendingArgs", "p")
-    family = ["?:", tag("call"), 8, ["?:", tag("at"), 9, ["?:", ["||", tag("slice"), tag("span")], 10,
-              call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]
+    operator = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
+    family = ["?:", "graphForm", ["?:", ["==", "graphForm", 1], operator, "graphForm"], ["?:", tag("at"), 9, 8]]
     width = at("val", "width")
-    check("readOperands", "k name at depth level json", [
-        ["var", "family", family], guard(["!", "family"], ["do", call("error", text("operator"))]),
-        ["var", "indexed", [">=", "family", 9]],
-        ["var", "close", ["?:", ["||", "json", "indexed"], text("]"), text(")")]],
-        ["var", "more", ["?:", "json", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
+    check("readOperands", "k name at depth level graphForm", [
+        ["var", "family", family], guard(["<=", "family", 0], ["do", call("error", text("operator"))]),
+        ["var", "close", ["?:", ["||", "graphForm", [">=", "family", 9]], text("]"), text(")")]],
+        ["var", "more", ["?:", "graphForm", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
         ["var", "n", 0],
         ["while", "more", [
             guard([">=", "n", 8], fail("at", "arity", full)),
-            ["var", "a", ["?:", "json", call("graphExpr", depth), subexpr]],
+            ["var", "a", ["?:", "graphForm", call("graphExpr", depth), subexpr]],
             ["var", "p", call("pendingSlot", "level", "n")],
             ["set", "n", call("saveOperand", pending, "n", "a", top)],
-            ["if", ["&&", ["&&", ["&&", ["!", "json"], tag("at")], ["==", "n", 1]], take(":")],
+            ["if", ["&&", ["&&", ["&&", ["!", "graphForm"], tag("at")], ["==", "n", 1]], take(":")],
              [["set", "k", text("span")], ["set", "family", 10], ["set", "more", 1]],
              [["set", "more", take(",")]]]]],
         ["do", call("need", "close")],
-        ["var", "shape", call("operandShape", "family", "n", "json")],
+        ["var", "shape", call("operandShape", "family", "n", ["!=", "graphForm", 0])],
         guard(["!", "shape"], fail("at", "arity", "k")),
         guard(["==", "shape", 2], ["set", "k", text("neg")]),
         guard(["==", "shape", 3], ["set", "k", text("slice")]),
@@ -513,7 +516,6 @@ def check_expression_storage(procedures, buffers):
         guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
         guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
         leaf("id", "name")])
-    check("expr", "", [["return", call("parseExpr", 1, 0, 0)]])
     step = call("operandFloor", strength("look"), "p", ["==", "look", text("?")])
     conditional = guard(["==", "right", 1], need(":"), ["var", "z", subexpr],
                         ["return", operator(text("?:"), "x", "y", "z")])
@@ -528,18 +530,18 @@ def check_expression_storage(procedures, buffers):
             ["var", "look", call("peek", "currentToken", text("$string"))],
             ["set", "right", step], consume]],
         ["return", "x"]])
-    invalid = [">", call("len", "k"), 2]
+    named = [">=", "form", 8]
     check("graphExpr", "depth", [
+        guard(["!", "depth"], ["return", call("parseExpr", 1, 0, 0)]),
         position, guard([">", "depth", 64], fail("at", "limit", tall)),
         guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
               leaf("id", call("readWord", 1))),
         guard(["!", take("[")], leaf("num", call("integer", 2))),
-        ["var", "k", call("readWord", 0)], ["var", "name", 0],
-        guard(tag("text"), need(","), ["var", "value", call("readWord", 0)],
-              need("]"), leaf("text", "value")),
-        ["if", ["||", ["||", ["||", tag("call"), tag("at")], tag("slice")], tag("span")],
-         [need(","), ["set", "name", call("readWord", 1)]], [guard(invalid, ["do", call("error", text("operator"))])]],
-        ["return", call("readOperands", "k", "name", "at", "depth", ["-", "depth", 1], 1)]])
+        ["var", "k", call("readWord", 0)], ["var", "form", call("graphTag", "k")],
+        guard(named, need(",")),
+        guard(["==", "form", 11], ["var", "value", call("readWord", 0)], need("]"), leaf("text", "value")),
+        ["return", call("readOperands", "k", ["?:", named, call("readWord", 1), 0],
+                        "at", "depth", ["-", "depth", 1], "form")]])
 
     # Outside these bodies, only indexed reads are needed. Inspect whole
     # arrays and slices as well as assignment targets and nested calls.
@@ -559,7 +561,8 @@ def check_expression_storage(procedures, buffers):
                 require(expr in views.get(owner, ()), owner + ": incorrect operand view")
                 return
             if expr[1] == "graphExpr":
-                require(expr == call("graphExpr", 1), owner + ": incorrect graph root depth")
+                require(owner in GRAPH_ROOTS and expr == call("graphExpr", GRAPH_ROOTS[owner][1]),
+                        owner + ": incorrect graph root depth")
                 roots[owner] = roots.get(owner, 0) + 1
             require(not any(isinstance(a, str) and a in layout for a in expr[2:]),
                     owner + ": unexpected expression table argument")
@@ -569,14 +572,14 @@ def check_expression_storage(procedures, buffers):
             inspect(arg)
 
     for owner, proc in owners.items():
-        if owner in internal or owner in ("expr", "graphExpr"):
+        if owner in internal or owner == "graphExpr":
             continue
         for stmt in graph_statements(proc["body"]):
             if stmt[1] == "set" and isinstance(stmt[2], list):
                 require(stmt[2][1] not in layout, owner + ": unexpected expression table write")
             for expr in stmt[2:] if stmt[1] in ("var", "set") else stmt[2:3]:
                 inspect(expr)
-    require(roots == GRAPH_ROOTS, "incorrect external expression roots")
+    require(roots == {name: spec[0] for name, spec in GRAPH_ROOTS.items()}, "incorrect external expression roots")
     check_graph_expression(procedures)
 
 
@@ -2944,7 +2947,7 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind
 
 
 BINDING_FUNCTIONS = ("setExtent", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
-                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
+                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
                      "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "openEdgeList")
 
@@ -3008,6 +3011,14 @@ def check_binding_rules(functions):
     rule("operatorClass", chars, [0, 7], cases([(pair("?", ":"), 1),
          (either(pair("&", "&"), pair("|", "|")), 2), (either(less, equal), 3),
          (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6), (pair("#"), 7)], 0), uses=["Precedence"])
+
+    def named(spelling):
+        return ["==", "k", ["text", spelling]]
+
+    short = either(["==", ["#", "k"], 1], ["==", ["#", "k"], 2])
+    rule("graphTag", [["k", ["string"]]], [-1, 11],
+         cases([(named("text"), 11), (named("call"), 8), (named("at"), 9),
+                (either(named("slice"), named("span")), 10), (short, 1)], -1))
 
     def tag(n):
         return ["==", "family", n]
@@ -3493,19 +3504,49 @@ def check_token_storage(procedures, buffers):
     reserve = ["var", "i", call("node", "f", cell("nodeCount", "f"),
                                ["slice", "nodeLine", ["*", "f", 32], 32], row)]
     reject = ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]
-    clients = {"readFn": ("seqForm", ["!", "last"]), "graphFn": (["==", "form", ["text", "body"]], "more")}
+    def take(keyword):
+        return call("take", ["text", keyword])
+
+    def need(keyword):
+        return ["do", call("need", ["text", keyword])]
+
+    intent = bodies["readIntent"]
+    require(intent[1] == ["if", take("<"), [
+        ["if", take("i64"), [["set", at("wide", "s"), 1]], [need("i32")]], need(">")], []]
+        and intent[-4] == ["if", take("allows"), [["set", at("multiResult", "s"), 1]], [need("ensures")]],
+        "readIntent: incorrect width or postcondition mode")
+    require(bodies["readFn"][:3] == [
+        ["var", "skip", take("unverified")], ["var", "dataflow", ["||", "skip", ["!", take("proc")]]],
+        ["if", "dataflow", [need("fn")], []]], "readFn: incorrect form selector")
+    clients = {"readFn": ("dataflow", 2, ["!", "last"]),
+               "graphFn": (["==", "form", ["text", "body"]], 3, "more")}
     require({p["proc"] for p in procedures if "node" in p["uses"]} == clients.keys(),
             "unexpected node allocator client")
-    for name, (branch, condition) in clients.items():
+    for name, (branch, arm, condition) in clients.items():
         # Both forms share the proof suffix. Only the dataflow form allocates nodes.
         require(bodies[name][-3][:2] == ["if", branch], name + ": incorrect definition form")
-        loops = [s[2] for s in bodies[name][-3][3] if s[:2] == ["while", condition]]
+        loops = [s[2] for s in bodies[name][-3][arm] if s[:2] == ["while", condition]]
         statements = list(graph_statements(next(p["body"] for p in procedures if p["proc"] == name)))
         require(len(loops) == 1 and loops[0][:2] == [reserve, reject]
                 and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "f"] ==
                     [["var", "f", call("readDeclaration", 0)]]
                 and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "i"] == [reserve],
                 name + ": incorrect dataflow node allocation")
+
+    # Resolve statement keywords against a single token before any take.
+    def keyword(name):
+        return ["==", "k", ["text", name]]
+
+    transfer = ["?:", "safe", ["||", keyword("seal"), keyword("release")], keyword("stream")]
+    condition = ["&&", "safe", keyword("assert")]
+    for spelling in ("=", "["):
+        condition = ["&&", condition, ["!=", call("tokenText", "ahead"), ["text", spelling]]]
+    block = bodies["procBlock"][4][2][-1][3][0][3]
+    require(block[:2] == [
+        ["var", "ahead", at("tokens", ahead)],
+        ["var", "transfer", ["&&", transfer, ["==", call("tokenKind", "ahead"), 1]]]]
+        and block[2][:2] == ["if", ["||", ["||", "transfer", keyword("return")], condition]],
+        "procBlock: incorrect statement lookahead")
 
     # Every table use is a complete, checked operation. Do not descend
     # into one after matching it: its operand tree is compared in full.
@@ -3526,6 +3567,7 @@ def check_token_storage(procedures, buffers):
         "lex": [at("tokens", "n")] * 2,
         "traceDictionary": [call(field, at("traceRows", "j")) for field in ("tokenText", "tokenKind", "tokenPosition")],
         "take": [ahead, consume],
+        "procBlock": [at("tokens", ahead), *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
         "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
                         select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
                         select(at("tails", "j"))],
@@ -3538,7 +3580,7 @@ def check_token_storage(procedures, buffers):
         lines, looks = TOKEN_QUERIES.get(name, (0, 0))
         require(refs.count(row) == lines and refs.count(peek) == looks, name + ": incorrect cursor query")
         fields = TOKEN_READERS.get(name, ())
-        word = at("tokens", ahead) if name in ("procBlock", "readPure") else current
+        word = at("tokens", ahead) if name == "readPure" else current
         expected = special.get(name, [call(field, word) for field in fields])
         require([r for r in refs if r != row and r != peek] == expected, name + ": incorrect token access")
 

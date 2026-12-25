@@ -16,6 +16,18 @@ fn operatorClass implements OperatorClass {
         priority <= 3 ? 2 : priority <= 5 ? 3 : a == 45 ? 6 : 4;
 }
 
+// A graph tag may name a leaf or an operation. Short tags (1)
+// go to the operator table, 8..10 take a name, 11 takes literal text.
+intent GraphTag(k: string) -> -1..11 {
+    uses [];
+    ensures result == (k == "text" ? 11 : k == "call" ? 8 : k == "at" ? 9 :
+        k == "slice" || k == "span" ? 10 : #k == 1 || #k == 2 ? 1 : -1);
+}
+fn graphTag implements GraphTag {
+    return [k] = k == "text" ? 11 : k == "call" ? 8 : k == "at" ? 9 :
+        k == "slice" || k == "span" ? 10 : #k == 1 || #k == 2 ? 1 : -1;
+}
+
 // Named forms are call (8), array access (9) and slice (10).
 // Only source brackets can change an access to a slice. Graph tags are exact.
 // 0 rejects, 1 preserves the tag, 2 selects negation, 3 selects a slice.

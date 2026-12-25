@@ -1799,6 +1799,7 @@ fn next implements Next {
         invoke(clc, "emit-c", src, "next", "--strict", error=error)
     for expr, error in [
         (["?", "x", 1, 0], "operator"), (["?:x", "x", 1, 0], "operator"),
+        (["==x", "x", 0], "operator"), (["", "x"], "operator"), (["textx", "x"], "operator"),
         (["-", "x", "x", "x"], "arity"), (["!"], "arity"), (["+", "x"], "arity"),
         (["at", "x", 0, 1], "arity"), (["slice", "x", 0], "arity"),
         (["?:", ["==", "x", 0], "x"], "arity"), (["?:", "x", "x", "x"], "type"),
@@ -5403,6 +5404,26 @@ fn mix implements Mix {
         ["?:", ["==", ["#", ["text", ""]], 0], ["#", ["text", "?"]], ["#", ["text", "?:"]]]]
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+
+    # The next token distinguishes an assertion from a write to a
+    # scalar or array named assert. Both readers must agree.
+    src.write_text("""intent Mark(x: 0..1) -> 0..1 { uses []; ensures result == x; }
+proc mark implements Mark {
+    [x] var assert = x;
+    [x] assert = x;
+    [assert,x] assert assert == x;
+    [assert] return assert;
+}
+intent Update(assert[1]: 0..1) -> 0..1 { uses []; updates assert[0] = 1; ensures result == 1; }
+proc update implements Update {
+    [assert] assert[0] = 1;
+    [assert] return assert[0];
+}""")
+    encoded = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(encoded)
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == encoded
+    assert int(invoke(clc, "run", graph, "mark", "1", "--strict")) == 1
 
     # The ternary node belongs to the '?' token, before either arm.
     src.write_text("""intent A(x:0..1) -> 0..1 { uses []; ensures result == x; }

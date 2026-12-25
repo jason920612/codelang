@@ -236,28 +236,30 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
-unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [k,operatorClass,byte] var family = k=="call" ? 8 : k=="at" ? 9 : k=="slice" || k=="span" ? 10 : operatorClass(byte(k,0),byte(k,1));
-    [family] if (!family) { [error] error("operator"); }
-    [family] var indexed = family>=9;
-    [json,indexed] var close = json || indexed ? "]" : ")";
-    [json,take,peek,close,currentToken] var more = json ? take(",") : peek(currentToken,"$string")!=close;
+// graphForm is zero for source calls and brackets. Graph operators
+// use 1 until their two bytes are classified. Named forms keep 8..10.
+unverified proc readOperands(k,name,at,depth,level,graphForm) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
+    [graphForm,k,operatorClass,byte] var family = graphForm ?
+        (graphForm==1 ? operatorClass(byte(k,0),byte(k,1)) : graphForm) : k=="at" ? 9 : 8;
+    [family] if (family<=0) { [error] error("operator"); }
+    [graphForm,family] var close = graphForm || family>=9 ? "]" : ")";
+    [graphForm,take,peek,close,currentToken] var more = graphForm ? take(",") : peek(currentToken,"$string")!=close;
     [] var n = 0;
     [more] while (more) {
         [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
-        [json,graphExpr,depth,parseExpr,level] var a = json ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1);
+        [graphForm,graphExpr,depth,parseExpr,level] var a = graphForm ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1);
         [pendingSlot,level,n] var p = pendingSlot(level,n);
         [saveOperand,pendingArgs,p,n,a,eTop] n = saveOperand(pendingArgs[p,1],n,a,eTop[0]);
         // Source-only colon separates the two endpoints. A graph tag
         // already determines whether the pair means a view or a string.
-        [json,k,n,take] if (!json && k=="at" && n==1 && take(":")) {
+        [graphForm,k,n,take] if (!graphForm && k=="at" && n==1 && take(":")) {
             [] k = "span";
             [] family = 10;
             [] more = 1;
         } else { [take] more = take(","); }
     }
     [need,close] need(close);
-    [operandShape,family,n,json] var shape = operandShape(family,n,json);
+    [operandShape,family,n,graphForm] var shape = operandShape(family,n,graphForm!=0);
     [shape] if (!shape) { [issue,at,k] issue(at,"arity",k); }
     [shape] if (shape==2) { [] k = "neg"; }
     [shape] if (shape==3) { [] k = "slice"; }
@@ -323,7 +325,6 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
     }
     [x] return x;
 }
-unverified proc expr() uses [parseExpr] { [parseExpr] return parseExpr(1,0,0); }
 
 // Common function index. Parameters and local slots are scoped per function.
 buffer nf[1];
