@@ -177,7 +177,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
         [sameTerms,a,b,delta] if (sameTerms(delta[a*16,16],delta[b*16,16])) {
             [] covered = -1;
         } else {
-            [zeroMultiple,delta,a,b] if (zeroMultiple(-1,0,0,delta[a*16,16],delta[b*16,16])) { [] covered = 1; }
+            [zeroMultiple,delta,a,b] if (zeroMultiple(-1,delta[a*16,16],delta[b*16,16])) { [] covered = 1; }
         }
         [covered] if (covered) {
             [productPeak,productSpan,origin,a,b,covered] bound = productPeak(productSpan(origin[a],origin[b],covered));
@@ -256,7 +256,7 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
                 [inverse,a,v] var small = inverse ? v : a;
                 [ratioStep,delta,large,small,j] var scale = ratioStep(0,delta[large*16+j],delta[small*16+j]);
                 [scale,fitsCoefficient,zeroMultiple,delta,large,small] if (scale && fitsCoefficient(scale) &&
-                    zeroMultiple(scale,0,0,delta[large*16,16],delta[small*16,16])) {
+                    zeroMultiple(scale,delta[large*16,16],delta[small*16,16])) {
                     [inverse,dividedBound,origin,v,a,scale,direction,scaledBound] var endpoint =
                         inverse ? dividedBound(origin[v],origin[a],scale,direction[a]) :
                                   scaledBound(origin[v],origin[a],scale,direction[a]);

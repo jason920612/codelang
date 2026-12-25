@@ -2900,18 +2900,16 @@ if(v0<-18014398509481984LL||v0>18014398509481984LL) cl_stop("argument-range");
 if(v1<-18014398509481984LL||v1>18014398509481984LL) cl_stop("argument-range");
 if(v2<-18014398509481984LL||v2>18014398509481984LL) cl_stop("argument-range");
 return f_ratioStep(v0,v1,v2);}
-static long long f_zeroMultiple(long long v0, long long v1, long long v2, const long long v3[16], const long long v4[16]) {
-    long long v5 = ((((((((((((((((((((v1 / v0) == v2) && ((v3[(0LL)] / v0) == v4[(0LL)])) && ((v3[(1LL)] / v0) == v4[(1LL)])) && ((v3[(2LL)] / v0) == v4[(2LL)])) && ((v3[(3LL)] / v0) == v4[(3LL)])) && ((v3[(4LL)] / v0) == v4[(4LL)])) && ((v3[(5LL)] / v0) == v4[(5LL)])) && ((v3[(6LL)] / v0) == v4[(6LL)])) && ((v3[(7LL)] / v0) == v4[(7LL)])) && ((v3[(8LL)] / v0) == v4[(8LL)])) && ((v3[(9LL)] / v0) == v4[(9LL)])) && ((v3[(10LL)] / v0) == v4[(10LL)])) && ((v3[(11LL)] / v0) == v4[(11LL)])) && ((v3[(12LL)] / v0) == v4[(12LL)])) && ((v3[(13LL)] / v0) == v4[(13LL)])) && ((v3[(14LL)] / v0) == v4[(14LL)])) && ((v3[(15LL)] / v0) == v4[(15LL)])) && ((((((((((((((((((((v1 % v0) + v0) % v0) + (((v3[(0LL)] % v0) + v0) % v0)) + (((v3[(1LL)] % v0) + v0) % v0)) + (((v3[(2LL)] % v0) + v0) % v0)) + (((v3[(3LL)] % v0) + v0) % v0)) + (((v3[(4LL)] % v0) + v0) % v0)) + (((v3[(5LL)] % v0) + v0) % v0)) + (((v3[(6LL)] % v0) + v0) % v0)) + (((v3[(7LL)] % v0) + v0) % v0)) + (((v3[(8LL)] % v0) + v0) % v0)) + (((v3[(9LL)] % v0) + v0) % v0)) + (((v3[(10LL)] % v0) + v0) % v0)) + (((v3[(11LL)] % v0) + v0) % v0)) + (((v3[(12LL)] % v0) + v0) % v0)) + (((v3[(13LL)] % v0) + v0) % v0)) + (((v3[(14LL)] % v0) + v0) % v0)) + (((v3[(15LL)] % v0) + v0) % v0)) == (0LL))) ? (1LL) : (0LL));
-    return v5;
+static long long f_zeroMultiple(long long v0, const long long v1[16], const long long v2[16]) {
+    long long v3 = ((((((((((((((v1[(0LL)] / v0) - v2[(0LL)]) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(0LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(1LL)] / v0) - v2[(1LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(1LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(2LL)] / v0) - v2[(2LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(2LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(3LL)] / v0) - v2[(3LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(3LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL)) && ((((((((((((((((((((((((((((v1[(4LL)] / v0) - v2[(4LL)]) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(4LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(5LL)] / v0) - v2[(5LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(5LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(6LL)] / v0) - v2[(6LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(6LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(7LL)] / v0) - v2[(7LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(7LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(8LL)] / v0) - v2[(8LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(8LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(9LL)] / v0) - v2[(9LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(9LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(10LL)] / v0) - v2[(10LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(10LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(11LL)] / v0) - v2[(11LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(11LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(12LL)] / v0) - v2[(12LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(12LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(13LL)] / v0) - v2[(13LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(13LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(14LL)] / v0) - v2[(14LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(14LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + ((((v1[(15LL)] / v0) - v2[(15LL)]) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(15LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL))) ? (1LL) : (0LL));
+    return v3;
 }
-static V z_zeroMultiple(V v0,V v1,V v2,const V v3[16],const V v4[16]){
+static V z_zeroMultiple(V v0,const V v1[16],const V v2[16]){
 if(v0<-18014398509481984LL||v0>18014398509481984LL) cl_stop("argument-range");
-if(v1<-18014398509481984LL||v1>18014398509481984LL) cl_stop("argument-range");
-if(v2<-18014398509481984LL||v2>18014398509481984LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v3[j]<-18014398509481984LL||v3[j]>18014398509481984LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v4[j]<-18014398509481984LL||v4[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v1[j]<-18014398509481984LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v2[j]<-18014398509481984LL||v2[j]>18014398509481984LL) cl_stop("argument-range");
 if(!((v0 != (0LL)))) cl_stop("precondition");
-return f_zeroMultiple(v0,v1,v2,v3,v4);}
+return f_zeroMultiple(v0,v1,v2);}
 static long long f_cancellation(long long v0, long long v1) {
 if((v0 == (45LL))){
 return (1LL);
@@ -9179,7 +9177,7 @@ if((t[0]=cl_index((t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeo
 v_covered=(-1LL);
 }
 else {
-if((t[0]=(-1LL),t[1]=(0LL),t[2]=(0LL),t[3]=cl_index((t[3]=v_a,t[4]=(16LL),cl_mul(t[3],t[4])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[4]=cl_index((t[4]=v_b,t[5]=(16LL),cl_mul(t[4],t[5])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],t[1],t[2],b_delta+t[3],b_delta+t[4]))){
+if((t[0]=(-1LL),t[1]=cl_index((t[1]=v_a,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_b,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],b_delta+t[1],b_delta+t[2]))){
 v_covered=(1LL);
 }
 }
@@ -9257,7 +9255,7 @@ V v_inverse=(t[0]=(t[0]=AT(b_delta,(t[0]=(t[0]=v_a,t[1]=(16LL),cl_mul(t[0],t[1])
 V v_large=(v_inverse?v_a:v_v);
 V v_small=(v_inverse?v_v:v_a);
 V v_scale=(t[0]=(0LL),t[1]=AT(b_delta,(t[1]=(t[1]=v_large,t[2]=(16LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),t[2]=AT(b_delta,(t[2]=(t[2]=v_small,t[3]=(16LL),cl_mul(t[2],t[3])),t[3]=v_j,cl_add(t[2],t[3]))),z_ratioStep(t[0],t[1],t[2]));
-if(((v_scale&&(t[0]=v_scale,z_fitsCoefficient(t[0])))&&(t[0]=v_scale,t[1]=(0LL),t[2]=(0LL),t[3]=cl_index((t[3]=v_large,t[4]=(16LL),cl_mul(t[3],t[4])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[4]=cl_index((t[4]=v_small,t[5]=(16LL),cl_mul(t[4],t[5])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],t[1],t[2],b_delta+t[3],b_delta+t[4])))){
+if(((v_scale&&(t[0]=v_scale,z_fitsCoefficient(t[0])))&&(t[0]=v_scale,t[1]=cl_index((t[1]=v_large,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_small,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_zeroMultiple(t[0],b_delta+t[1],b_delta+t[2])))){
 V v_endpoint=(v_inverse?(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_dividedBound(t[0],t[1],t[2],t[3])):(t[0]=AT(b_origin,v_v),t[1]=AT(b_origin,v_a),t[2]=v_scale,t[3]=AT(b_direction,v_a),z_scaledBound(t[0],t[1],t[2],t[3])));
 (t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=v_endpoint,t[3]=v_scale,t[4]=AT(b_direction,v_a),z_applyBound(b_lo+t[0],b_hi+t[1],t[2],t[3],t[4]));
 v_verdict=(t[0]=AT(b_lo,v_v),t[1]=AT(b_hi,v_v),t[2]=v_left,t[3]=v_right,z_rangeState(t[0],t[1],t[2],t[3]));

@@ -1451,14 +1451,15 @@ def check_multiples():
     src.write_text(text[start:end])
 
     def compare(scale, fact, wanted):
-        args = [scale, fact[0], wanted[0], *fact[1:], *wanted[1:]]
+        assert len(fact) == len(wanted) == 16
+        args = [scale, *fact, *wanted]
         expected = all(x == scale * y for x, y in zip(fact, wanted))
         answer = invoke(clc, "run", src, "zeroMultiple", *map(str, args), "--strict",
                         error=None if scale else "precondition ZeroMultiple")
         if scale:
             assert int(answer) == expected, args
 
-    wanted = [1, -1] + [0] * 14 + [1]
+    wanted = [1, -1] + [0] * 13 + [1]
     limit = 1 << 54
     for scale in (2, -2, limit, -limit):
         fact = [scale * y for y in wanted]
@@ -1468,9 +1469,23 @@ def check_multiples():
         if abs(scale) == 2:
             # Opposite signed remainders sum to zero with truncating division.
             odd = 3 if scale > 0 else -3
-            compare(scale, [scale, -odd] + [0] * 14 + [odd], wanted)
-            compare(scale, [odd, -odd] + [0] * 14 + [scale], wanted)
-    compare(0, [0] * 17, wanted)
+            compare(scale, [scale, -odd] + [0] * 13 + [odd], wanted)
+            compare(scale, [odd, -odd] + [0] * 13 + [scale], wanted)
+    zeros = [0] * 16
+    for j in (0, 3, 4, 15):
+        # The largest possible quotient error must not wrap to zero.
+        edge = zeros.copy()
+        edge[j] = limit
+        compare(1, edge, [-v for v in edge])
+        compare(-1, edge, edge)
+        # Here quotient error -1 and remainder +1 would cancel.
+        unit = zeros.copy()
+        unit[j] = 1
+        compare(2, unit, unit)
+    # Two opposite errors, first in one block, then across the split.
+    compare(1, [1, -1] + [0] * 14, zeros)
+    compare(1, [0] * 3 + [1, -1] + [0] * 11, zeros)
+    compare(0, zeros, wanted)
 
 
 def check_partial_products():

@@ -3191,7 +3191,8 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
-        for name, field in (("zeroMultiple", "requires"), ("firstAxis", "ensures"), ("rangeState", "ensures"),
+        for name, field in (("zeroMultiple", "requires"), ("zeroMultiple", "ensures"), ("zeroMultiple", "inputs"),
+                            ("firstAxis", "ensures"), ("rangeState", "ensures"),
                             ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
                             ("coefficientExcess", "ensures"), ("rowExcess", "ensures"), ("differenceTerms", "updates"),
                             ("premiseSign", "ensures"), ("projectRange", "updates"), ("projectBound", "inputs"),

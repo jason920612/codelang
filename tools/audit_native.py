@@ -5669,7 +5669,7 @@ def check_range_flow(procedures):
     args = [at("origin", "v"), at("origin", "a"), "scale", at("direction", "a")]
     # The pivot only proposes a ratio. Its orientation must also be used for
     # the two full vectors and for the subsequent translation of constants.
-    multiple = call("zeroMultiple", "scale", 0, 0, terms("large"), terms("small"))
+    multiple = call("zeroMultiple", "scale", terms("large"), terms("small"))
     valid = ["&&", ["&&", "scale", call("fitsCoefficient", "scale")], multiple]
     single = [
         ["var", "inverse", [">", call("abs", slope("a")), call("abs", slope("v"))]],
@@ -5753,15 +5753,22 @@ def check_range_rules(functions):
          choose(["==", "wanted", 0], choose(["==", "fact", 0], "prior", invalid),
                 choose(["&&", exact, compatible], quotient, invalid)))
 
-    # All normalized remainders have the sign of scale or are zero.
-    # A sum of zero therefore requires every division to be exact.
-    terms = [("factBase", "wantedBase")] + [(at("fact", j), at("wanted", j)) for j in range(16)]
-    quotients = [["==", ["/", a, "scale"], b] for a, b in terms]
-    remainders = [["%", ["+", ["%", a, "scale"], "scale"], "scale"] for a, _ in terms]
-    exact = ["==", reduce(lambda a, b: ["+", a, b], remainders), 0]
-    rule("zeroMultiple", [[n, coef] for n in ("scale", "factBase", "wantedBase")] +
-         [[n, coef, [16]] for n in ("fact", "wanted")], bit,
-         choose(reduce(lambda a, b: ["&&", a, b], quotients + [exact])), ["!=", "scale", 0])
+    # |fact/scale - wanted| <= 2m and |fact%scale| < m. With B = 4m
+    # both residues are nonnegative and vanish only at zero. Even all
+    # 32 residues together fit i64. Keep the two tests independent.
+    modulus = str(4 * m)
+
+    def exact_block(begin, end):
+        residues = []
+        for j in range(begin, end):
+            fact = at("fact", j)
+            difference = ["-", ["/", fact, "scale"], at("wanted", j)]
+            for value in (difference, ["%", fact, "scale"]):
+                residues.append(["%", ["+", value, modulus], modulus])
+        return ["==", reduce(lambda a, b: ["+", a, b], residues), 0]
+
+    rule("zeroMultiple", [["scale", coef], ["fact", coef, [16]], ["wanted", coef, [16]]], bit,
+         choose(["&&", exact_block(0, 4), exact_block(4, 16)]), ["!=", "scale", 0])
 
     marker, k = str(3*m + 1), "multiplier"
     domain = [str(-3*m), marker]
@@ -6803,7 +6810,7 @@ def check_product_evidence(procedures, functions):
         ["var", "covered", ["?:", "partial", 2, 0]], ["var", "bound", -1],
         ["if", ["&&", ["&&", ["&&", ["&&", ["!", "partial"], variable], varies], ["!", left]], ["!", right]], [
             ["if", call("sameTerms", *terms), [["set", "covered", -1]],
-             [["if", call("zeroMultiple", -1, 0, 0, *terms), [["set", "covered", 1]], []]]],
+             [["if", call("zeroMultiple", -1, *terms), [["set", "covered", 1]], []]]],
             ["if", "covered", [
                 ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))]],
              []]], []],
