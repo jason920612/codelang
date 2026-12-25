@@ -34,7 +34,7 @@
     "describe": {"statements": 19, "expressions": 60, "dependencySlots": 67},
     "diagnosticError": {"statements": 28, "expressions": 75, "dependencySlots": 87},
     "dimension": {"statements": 20, "expressions": 69, "dependencySlots": 59},
-    "divide": {"statements": 28, "expressions": 191, "dependencySlots": 125},
+    "divide": {"statements": 27, "expressions": 183, "dependencySlots": 123},
     "edges": {"statements": 18, "expressions": 57, "dependencySlots": 64},
     "effectRecord": {"statements": 51, "expressions": 162, "dependencySlots": 173},
     "emitBlock": {"statements": 37, "expressions": 129, "dependencySlots": 127},

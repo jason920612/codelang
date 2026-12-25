@@ -1687,7 +1687,7 @@ def check_symbolic_rows(procedures, specs, buffers):
     corners = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
                if "cornerRange" in writes]
     require(buffers.get("cornerRange") == 2 and sorted(corners) == [
-            ("divide", "hull"), ("multiply", "hull"), ("rejoinParts", "multipleRange")],
+            ("multiply", "hull"), ("rejoinParts", "multipleRange")],
             "incorrect corner range writes")
 
 
@@ -3569,12 +3569,15 @@ def check(source, graph, effects):
                             ("initInterval", "updates"), ("arbitrary", "updates")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
-        for name, field in (("multipleRange", "updates"), ("multipleRange", "uses"),
+        for name, field in (("divisionEnd", "requires"), ("divisionEnd", "ensures"),
+                            ("multipleRange", "updates"), ("multipleRange", "uses"),
                             ("remainderBound", "ensures"), ("wholeEdge", "ensures"), ("remainderEdge", "ensures"),
                             ("quotientPair", "ensures"), ("reversePlan", "ensures"), ("reverseSum", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_reconstruction_rules(changed), name + ": missing recovery rule")
+        end = ["call", "divisionEnd", ["at", "lo", "x"], ["at", "hi", "x"], ["at", "lo", "y"], ["at", "hi", "y"]]
         for name, needle, replacement in [
+            ("divide", [*end, 2], [*end, 0]),
             ("symbolic", ["call", "textRank", ["call", "len", ["at", "val", "e"]], ["at", "val", "e"]],
                          ["at", "val", "e"]),
             ("proveLoans", ["call", "interval", "w", 0, 2], ["call", "interval", "n", 0, 2]),
@@ -3673,9 +3676,9 @@ def check(source, graph, effects):
             ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", "pair"], 0),
             ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", 0], "x"),
             ("divide", ["==", "safety", -2], ["==", "safety", -1]),
-            ("divide", ["/", ["at", "hi", "x"], ["at", "lo", "y"]],
-             ["/", ["at", "lo", "x"], ["at", "lo", "y"]]),
-            ("divide", ["at", "cornerRange", 0], ["at", "cornerRange", 1]),
+            ("divide", [*end, "modulo"], [*end, 0]),
+            ("divide", [*end, 0], [*end, 2]),
+            ("divide", [*end, 2], [*end[:-1], ["at", "lo", "y"], 2]),
             ("divide", ["call", "excludesZero", ["at", "lo", "y"], ["at", "hi", "y"]], 1),
             ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "leftForm"], "y", 0], 1),

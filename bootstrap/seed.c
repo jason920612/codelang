@@ -4557,6 +4557,14 @@ if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
 return f_doubleDivision(v0,v1,v2,v3,v4);}
+static long long f_divisionEnd(long long v0, long long v1, long long v2, long long v3, long long v4) {
+    long long v5 = ((v4 == (1LL)) ? (v0 % v2) : ((v4 == (0LL)) ? ((v2 > (0LL)) ? (v0 / ((v0 < (0LL)) ? v2 : v3)) : (v1 / ((v1 < (0LL)) ? v2 : v3))) : ((v2 > (0LL)) ? (v1 / ((v1 > (0LL)) ? v2 : v3)) : (v0 / ((v0 > (0LL)) ? v2 : v3)))));
+    return v5;
+}
+static V z_divisionEnd(V v0,V v1,V v2,V v3,V v4){
+if(v4<0LL||v4>2LL) cl_stop("argument-range");
+if(!((((((v0 <= v1) && (v2 <= v3)) && ((v2 > (0LL)) || (v3 < (0LL)))) && ((v0 > ((-9223372036854775807LL - 1LL))) || (v3 != (-1LL)))) && ((v4 != (1LL)) || ((v0 == v1) && (v2 == v3)))))) cl_stop("precondition");
+return f_divisionEnd(v0,v1,v2,v3,v4);}
 static long long f_residualFits(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 return (((v2 < -(v4)) || (v3 > v4)) ? (0LL) : ((v5 == (0LL)) ? ((((v0 < (0LL)) && (v3 > (0LL))) || ((v1 > (0LL)) && (v2 < (0LL)))) ? (0LL) : (1LL)) : ((((v0 < (0LL)) && (v2 < (0LL))) || ((v1 > (0LL)) && (v3 > (0LL)))) ? (0LL) : (1LL))));
 }
@@ -9990,7 +9998,7 @@ if((t[0]=v_safety,t[1]=(1LL),t[0]==t[1])){
 return cl_leave((t[0]=(!v_modulo),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
 }
 if((t[0]=v_safety,t[1]=(2LL),t[0]==t[1])){
-return cl_leave((t[0]=(v_modulo?(t[0]=AT(b_lo,v_x),t[1]=AT(b_lo,v_y),cl_mod(t[0],t[1])):(t[0]=AT(b_lo,v_x),t[1]=AT(b_lo,v_y),cl_div(t[0],t[1]))),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
+return cl_leave((t[0]=(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,v_x),t[2]=AT(b_lo,v_y),t[3]=AT(b_hi,v_y),t[4]=v_modulo,z_divisionEnd(t[0],t[1],t[2],t[3],t[4])),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
 }
 V v_exactRow=(t[0]=v_x,t[1]=v_y,t[2]=v_modulo,t[3]=AT(b_loc,v_e),z_unpackDigit(t[0],t[1],t[2],t[3]));
 if(v_exactRow){
@@ -10012,8 +10020,7 @@ return cl_leave(v_x);
 if((t[0]=v_mode,t[1]=(1LL),t[0]==t[1])){
 return cl_leave(v_y);
 }
-(t[0]=(t[0]=AT(b_lo,v_x),t[1]=AT(b_lo,v_y),cl_div(t[0],t[1])),t[1]=(t[1]=AT(b_lo,v_x),t[2]=AT(b_hi,v_y),cl_div(t[1],t[2])),t[2]=(t[2]=AT(b_hi,v_x),t[3]=AT(b_lo,v_y),cl_div(t[2],t[3])),t[3]=(t[3]=AT(b_hi,v_x),t[4]=AT(b_hi,v_y),cl_div(t[3],t[4])),z_hull(b_cornerRange,t[0],t[1],t[2],t[3]));
-return cl_leave((t[0]=AT(b_cornerRange,(0LL)),t[1]=AT(b_cornerRange,(1LL)),t[2]=(0LL),z_interval(t[0],t[1],t[2])));
+return cl_leave((t[0]=(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,v_x),t[2]=AT(b_lo,v_y),t[3]=AT(b_hi,v_y),t[4]=(0LL),z_divisionEnd(t[0],t[1],t[2],t[3],t[4])),t[1]=(t[1]=AT(b_lo,v_x),t[2]=AT(b_hi,v_x),t[3]=AT(b_lo,v_y),t[4]=AT(b_hi,v_y),t[5]=(2LL),z_divisionEnd(t[1],t[2],t[3],t[4],t[5])),t[2]=(0LL),z_interval(t[0],t[1],t[2])));
 }
 }
 static V z_symbolic(V v_e,V v_frame,V v_demand){V t[8];static V l[54];cl_enter();

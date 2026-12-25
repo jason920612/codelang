@@ -2025,6 +2025,14 @@ reject("${broken}" "proof-required PartialProduct")
 string(REPLACE "remainderBound(dLo < 0 ? dLo : dHi);"
   "remainderBound(dLo < 0 ? dHi : dLo);" broken "${original}")
 reject("${broken}" "proof-required RemainderRange")
+string(REPLACE "return [mode,xl,xh,yl,yh] = mode == 1 ? xl % yl :"
+               "return [mode,xl,xh,yl,yh] = mode == 1 ? xl / yl :" broken "${original}")
+reject("${broken}" "proof-required DivisionEnd")
+string(REPLACE "xl / (xl > 0 ? yl : yh);" "xl / (xl > 0 ? yh : yl);" broken "${original}")
+reject("${broken}" "proof-required DivisionEnd")
+string(REPLACE "xl > -9223372036854775808 || yh != -1"
+               "xl >= -9223372036854775808 || yh != -1" broken "${original}")
+reject("${broken}" "overflow division")
 string(REPLACE "[minCell,width,left,start] minCell[0] = width == 0 ? 0 : left - start;"
   "[minCell,width,left,start] minCell[0] = width == 0 ? 1 : left - start;" broken "${original}")
 reject("${broken}" "update-value minCell")
@@ -2681,6 +2689,13 @@ check_residual(projectFact "0 -10 7" -100 100 ${zeros} -17 7 1 -1 0 0)
 check_residual(projectFact "0 -8 100" -100 100 ${zeros} -17 7 1 -1 1 -1)
 check_residual(projectFact "0 -100 5" -100 100 ${zeros} -17 7 1 -1 -1 1)
 check_residual(projectFact "0 -100 100" -100 100 ${zeros} -17 7 1 -1 1 1)
+
+# A negative divisor reverses the numerator order. Keep signed truncation
+# at the far positive divisor and the dividend's sign for a singleton %.
+file(WRITE "${sample}" "${original}")
+check_residual(divisionEnd -6 -9 13 -6 -2 0)
+check_residual(divisionEnd 0 -31 -5 2 9 2)
+check_residual(divisionEnd -1 -7 -7 -3 -3 1)
 
 # Each parameter spans exactly 2^54. Two strict integer comparisons
 # give a gap of two, including when the premises have opposite signs.

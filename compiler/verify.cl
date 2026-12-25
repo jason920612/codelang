@@ -160,7 +160,7 @@ unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,diff
     }
     [mode,v,arithmeticTerm,a,b] return mode ? v : arithmeticTerm(v,"+",a,b);
 }
-// Products, quotients and reconstructed division results share these two cells.
+// Products and reconstructed division results share these two cells.
 // Publish both bounds after any nested product and consume them before reuse.
 buffer cornerRange[2];
 unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
@@ -763,14 +763,14 @@ unverified proc rejoinParts(k,a,b,at,pair) uses [formRow,formKind,formA,formB,sa
     [arithmeticTerm,v,formKind,pair,n,d] return arithmeticTerm(v,formKind[pair]=="whole" ? "%" : "whole",n,d);
 }
 
-unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,hull,cornerRange] {
+unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,divisionEnd] {
     [excludesZero,lo,y,hi,knownOrder,x] var same = excludesZero(lo[y],hi[y]) && knownOrder(x,y,0)==0;
     [divisionSafety,lo,x,hi,y,same,activeWidth] var safety = divisionSafety(lo[x],hi[x],lo[y],hi[y],same,activeWidth[0]);
     [safety] if (safety== -1) { [issue,loc,e] issue(loc[e],"division-by-zero","divisor may be zero"); }
     [safety] if (safety== -2) { [issue,loc,e] issue(loc[e],"overflow","division"); }
     [op,e] var modulo = op[e]=="%";
     [safety] if (safety==1) { [interval,modulo] return interval(!modulo,0,2); }
-    [safety] if (safety==2) { [interval,modulo,lo,x,y] return interval(modulo ? lo[x]%lo[y] : lo[x]/lo[y],0,2); }
+    [safety] if (safety==2) { [interval,divisionEnd,lo,x,hi,y,modulo] return interval(divisionEnd(lo[x],hi[x],lo[y],hi[y],modulo),0,2); }
     [unpackDigit,x,y,modulo,loc,e] var exactRow = unpackDigit(x,y,modulo,loc[e]);
     [exactRow] if (exactRow) { [exactRow] return exactRow; }
     [child,e] var a = child[e*8];
@@ -782,8 +782,8 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
         remainderRange(lo[x],lo[y],hi[y],0),remainderRange(hi[x],lo[y],hi[y],1),0); }
     [mode] if (mode==5) { [x] return x; }
     [mode] if (mode==1) { [y] return y; }
-    [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
-    [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
+    [interval,divisionEnd,lo,x,hi,y] return interval(
+        divisionEnd(lo[x],hi[x],lo[y],hi[y],0),divisionEnd(lo[x],hi[x],lo[y],hi[y],2),0);
 }
 // Only proveLoop requests the entry probe (2). Its result is a bit,
 // never a symbolic row. A positive predicate admits only two leaf

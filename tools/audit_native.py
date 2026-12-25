@@ -7682,7 +7682,7 @@ def check_product_evidence(procedures, functions):
 
     require({p["proc"] for p in procedures if "productLimits" in p["uses"]} == {"multiply"},
             "unexpected product scratch access")
-    require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"divide", "multiply", "rejoinParts"},
+    require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"multiply", "rejoinParts"},
             "unexpected corner range access")
     match = ["?:", value_comparison("d", "b"), "a", ["?:", value_comparison("d", "a"), "b", 0]]
     sign = call("productSense", at("lo", "d"), at("hi", "d"), 1)
@@ -8030,6 +8030,10 @@ def symbolic_literal():
     return ["?:", ["==", "k", ["text", "text"]], call("textRank", call("len", value), value), value]
 
 
+def division_end(mode):
+    return call("divisionEnd", at("lo", "x"), at("hi", "x"), at("lo", "y"), at("hi", "y"), mode)
+
+
 def interval_sources():
     point = constant_row
     zero = point(0)
@@ -8048,8 +8052,8 @@ def interval_sources():
         "symbolicCall": ("e frame", [output]),
         "unpackDigit": ("x y modulo at", [zero] * 3),
         "rejoinParts": ("k a b at pair", [corners]),
-        "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
-                             zero, call("interval", *rem, 0), corners]),
+        "divide": ("e x y", [point(["!", "modulo"]), point(division_end("modulo")),
+                             zero, call("interval", *rem, 0), call("interval", division_end(0), division_end(2), 0)]),
         "arithmeticTerm": ("v k a b", [length_row("a")]),
         "readCell": ("e frame first last", [zero,
                                  zero, point(call("textRank", call("len", "literal"), "literal")),
@@ -8168,8 +8172,40 @@ def check_shift_contract(functions):
                 name + ": incorrect shift cache contract")
 
 
-RECONSTRUCTION_FUNCTIONS = ("multipleRange", "wholeEdge", "remainderEdge", "remainderBound",
+RECONSTRUCTION_FUNCTIONS = ("multipleRange", "wholeEdge", "remainderEdge", "remainderBound", "divisionEnd",
                             "reversePlan", "reverseSum", "quotientPair")
+
+
+def quotient_edge(side):
+    """Derive a corner attaining the lower (-1) or upper (+1) quotient over the input box."""
+    from prove_products import _mul
+    from prove_runtime import ONE, ID, LAST, OFF, LEN, POS, START, entails, require
+    a, b = ID, LAST
+    ends = {"xl": OFF, "xh": LEN, "yl": POS, "yh": START}
+    box = (ends["xl"]-a, a-ends["xh"], ends["yl"]-b, b-ends["yh"])
+    zero = ONE.times(0)
+
+    def corner(sign):
+        name = "xh" if side*sign > 0 else "xl"
+        x = ends[name]
+        fixed = ONE-ends["yl"] if sign > 0 else ends["yh"]+ONE
+        # Use yl when side*x > 0, yh otherwise. For each branch multiply
+        # the oriented difference x/y - a/b by the positive denominator
+        # y*b. Its numerator is a sum of two nonnegative products.
+        divisors = ["yl", "yh"]
+        for direction, key in zip((1, -1), divisors):
+            y = ends[key]
+            u, v = (x-a).times(side*sign), y.times(sign)
+            w, z = x.times(side*direction), (b-y).times(direction)
+            branch = ONE-w if direction > 0 else zero-w
+            entails((*box, fixed, branch), (ONE-b.times(sign), ONE-v, zero-u, zero-w, zero-z),
+                    "quotient corner factors")
+            require((_mul(x, b)-_mul(a, y)).times(side) == _mul(u, v)+_mul(w, z),
+                    "quotient corner enclosure")
+        # Truncation toward zero preserves weak order on both sides of zero.
+        return ["/", name, ["?:", [">" if side > 0 else "<", name, 0], *divisors]]
+
+    return ["?:", [">", "yl", 0], corner(1), corner(-1)]
 
 
 def check_reconstruction_rules(functions):
@@ -8178,6 +8214,15 @@ def check_reconstruction_rules(functions):
     rule = contract_rule(functions, RECONSTRUCTION_FUNCTIONS, "operand recovery")
     bit, row, live = [0, 1], [0, 32767], [33, 32767]
     full, radius = [str(MIN), str(MAX)], [0, str(MAX)]
+
+    # On a single nonzero half-line, -1 occurs iff yh == -1.
+    ordered = ["&&", ["<=", "xl", "xh"], ["<=", "yl", "yh"]]
+    nonzero = ["||", [">", "yl", 0], ["<", "yh", 0]]
+    safe = ["||", [">", "xl", str(MIN)], ["!=", "yh", -1]]
+    point = ["&&", ["==", "xl", "xh"], ["==", "yl", "yh"]]
+    rule("divisionEnd", [[k, full] for k in ("xl", "xh", "yl", "yh")] + [["mode", [0, 2]]], full,
+         ["?:", ["==", "mode", 1], ["%", "xl", "yl"], ["?:", ["==", "mode", 0], quotient_edge(-1), quotient_edge(1)]],
+         ["&&", ["&&", ["&&", ordered, nonzero], safe], ["||", ["!=", "mode", 1], point]], width="i64")
 
     def whole(x, upper):
         if upper:
@@ -8227,7 +8272,7 @@ def check_term_evidence(procedures):
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
                           ("initialOrder", {"sameTermOperand", "knownOrder"}),
-                          ("multipleRange", {"rejoinParts"}), ("reversePlan", {"rejoinParts"}),
+                          ("multipleRange", {"rejoinParts"}), ("divisionEnd", {"divide"}), ("reversePlan", {"rejoinParts"}),
                           ("reverseSum", {"rejoinParts"}), ("quotientPair", {"symbolic"}),
                           ("rejoinParts", {"readCell", "symbolic"}),
                           ("widthBase", {"symbolic"}), ("shiftPair", {"sameTermOperand"}),
@@ -8538,14 +8583,10 @@ def check_term_evidence(procedures):
         reject(-1, "division-by-zero", "divisor may be zero"), reject(-2, "overflow", "division"),
         ["var", "modulo", ["==", at("op", "e"), ["text", "%"]]],
         stop(["==", "safety", 1], constant_row(["!", "modulo"])),
-        stop(["==", "safety", 2], constant_row(["?:", "modulo", ["%", x0, y0], ["/", x0, y0]])),
+        stop(["==", "safety", 2], constant_row(division_end("modulo"))),
         ["var", "exactRow", call("unpackDigit", "x", "y", "modulo", at("loc", "e"))],
         stop("exactRow", "exactRow")], "divide: missing or incorrect division guard")
 
-    # The order of the four endpoint pairs, the hull and its immediate
-    # consumer are shared with multiplication. An intervening write to
-    # the scratch pair would invalidate the certified extrema.
-    quotients = [["/", a, b] for a in bounds("x") for b in bounds("y")]
     base = ["*", "e", 8]
     square = ["&&", ["&&", ["&&", ["==", at("op", "a"), ["text", "*"]],
                ["==", at("op", "b"), ["text", "id"]]],
@@ -8559,8 +8600,7 @@ def check_term_evidence(procedures):
         stop(["==", "mode", 4], call("interval", call("remainderRange", x0, *bounds("y"), 0),
                                      call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)),
         stop(["==", "mode", 5], "x"), stop(["==", "mode", 1], "y"),
-        ["do", call("hull", "cornerRange", *quotients)],
-        ["return", call("interval", at("cornerRange"), at("cornerRange", 1), 0)]],
+        ["return", call("interval", division_end(0), division_end(2), 0)]],
         "divide: incorrect division or remainder range")
 
     def partial(condition, form, other):

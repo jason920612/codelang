@@ -26,7 +26,7 @@ proc divisionSafety implements DivisionSafety {
 // For a negative endpoint use -(yHi + 1), which also works at INT64_MIN.
 // Mode 3 means quotient zero and remainder x. Mode 4 bounds the remainder,
 // 5 returns x for division by one, and 1 returns y for (y*y)/y. Only
-// mode 0 needs the four corner quotients. The caller checks the square
+// mode 0 needs both quotient bounds. The caller checks the square
 // against the very same operand before setting the square flag.
 intent DivisionMode<i64>(xLo: -9223372036854775808..9223372036854775807,
                          xHi: -9223372036854775808..9223372036854775807,
@@ -59,4 +59,25 @@ intent DoubleDivision<i64>(lowD: -9223372036854775808..9223372036854775807,
 proc doubleDivision implements DoubleDivision {
     [equal,highD,lowD] if (equal == 0 || highD != 2 || lowD != 2) { [] return 0; }
     [modulo,firstRow] return modulo == 0 ? firstRow : -1;
+}
+
+// Mode 0 returns the lower quotient, 2 the upper quotient. Mode 1
+// returns the exact remainder of two constants. Divisors have one sign.
+// Before truncation the order in x follows the sign of y. For y1 < y2,
+// x/y1 - x/y2 = x*(y2-y1)/(y1*y2) has the sign of x. Truncation toward
+// zero preserves weak order, so two corners give the exact quotient hull.
+// If y includes -1 it must end there. Exclude MIN / -1 and MIN % -1.
+intent DivisionEnd<i64>(xl: -9223372036854775808..9223372036854775807, xh: -9223372036854775808..9223372036854775807,
+    yl: -9223372036854775808..9223372036854775807, yh: -9223372036854775808..9223372036854775807, mode: 0..2) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    requires xl <= xh && yl <= yh && (yl > 0 || yh < 0) && (xl > -9223372036854775808 || yh != -1) &&
+        (mode != 1 || xl == xh && yl == yh);
+    ensures result == (mode == 1 ? xl % yl :
+        mode == 0 ? (yl > 0 ? xl / (xl < 0 ? yl : yh) : xh / (xh < 0 ? yl : yh)) :
+        yl > 0 ? xh / (xh > 0 ? yl : yh) : xl / (xl > 0 ? yl : yh));
+}
+fn divisionEnd implements DivisionEnd {
+    return [mode,xl,xh,yl,yh] = mode == 1 ? xl % yl :
+        mode == 0 ? (yl > 0 ? xl / (xl < 0 ? yl : yh) : xh / (xh < 0 ? yl : yh)) :
+        yl > 0 ? xh / (xh > 0 ? yl : yh) : xl / (xl > 0 ? yl : yh);
 }

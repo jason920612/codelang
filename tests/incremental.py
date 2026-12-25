@@ -649,6 +649,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_product_evidence, "incorrect sum evidence"),
         ("multiply", "productRadius(lo[d], hi[d])", "productRadius(hi[d], lo[d])",
          check_product_evidence, "incorrect product evidence"),
+        ("divide", "divisionEnd(lo[x], hi[x], lo[y], hi[y], 2)", "divisionEnd(lo[x], hi[x], lo[y], hi[y], 0)",
+         check_term_evidence, "incorrect division or remainder range"),
         ("rejoinParts", "copyVal(v, 0)", "copyVal(v, 1)",
          check_copy_sources, "incorrect copy source or destination"),
         ("symbolic", "val[e]) : val[e]), 0, 2)", "val[e]) : val[e]), 0, 0)",
