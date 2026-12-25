@@ -691,7 +691,7 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
     // Equal signed addends give an even sum, including the minimum i64.
     [k,lo,y,hi] if (k=="+" && lo[y]==2 && hi[y]==2) {
         [doubleDivision,lo,y,hi,sameTermOperand,product,digitRow,modulo] var partId =
-            doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow),modulo,product);
+            doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow,0),modulo,product);
         [partId] if (partId<0) { [interval] return interval(0,0,2); }
         [partId] if (partId) { [refine,copyVal,partId,at] return refine(copyVal(partId,0),at); }
     }
@@ -704,9 +704,9 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
         [formKind,pair] if (formKind[pair]=="*") {
             [formA,pair] var a = formA[pair];
             [formB,pair] var b = formB[pair];
-            [sameTermOperand,b,y] var rightMatches = sameTermOperand(b,y);
+            [sameTermOperand,b,y] var rightMatches = sameTermOperand(b,y,0);
             [remainingFactor,a,b,rightMatches,sameTermOperand,y] var otherFactor =
-                remainingFactor(a,b,rightMatches,!rightMatches && sameTermOperand(a,y));
+                remainingFactor(a,b,rightMatches,!rightMatches && sameTermOperand(a,y,0));
             [otherFactor] if (otherFactor) {
                 [min,remainderBound,lo,y,hi] var limit = min(remainderBound(lo[y]),remainderBound(hi[y]));
                 [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
@@ -771,22 +771,22 @@ unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTer
                 (formKind[inner]=="-" || formKind[inner]=="neg") && (side || k=="+")) {
             [formA,inner] var first = formA[inner];
             [formB,inner] var second = formB[inner];
-            [sum,k,sameTermOperand,second,outside] var hitB = (sum || k=="+") && sameTermOperand(second,outside);
-            [hitB,k,sameTermOperand,first,outside] var hitA = !hitB && k=="-" && sameTermOperand(first,outside);
+            [sum,k,sameTermOperand,second,outside] var hitB = (sum || k=="+") && sameTermOperand(second,outside,0);
+            [hitB,k,sameTermOperand,first,outside] var hitA = !hitB && k=="-" && sameTermOperand(first,outside,0);
             [reverseSum,first,second,sum,k,side,hitA,hitB] var recovered = reverseSum(first,second,sum,k=="+",side,hitA,hitB);
             [recovered] if (recovered) { [refine,copyVal,recovered,at] return refine(copyVal(recovered,0),at); }
         }
         [side] side = side+1;
     }
     [k] if (k=="-") {
-        [formKind,other,sameTermOperand,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && sameTermOperand(a,formA[other])) {
+        [formKind,other,sameTermOperand,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && sameTermOperand(a,formA[other],0)) {
             [multipleRange,other,a,b,at] return multipleRange(other,a,b,at);
         }
         [] return 0;
     }
     [formKind,pair] if (formKind[pair]=="%") { [other] pair = other; [formRow,a] other = formRow[a]; }
     [formKind,pair,other,sameTermOperand,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
-            sameTermOperand(formA[pair],formA[other]) && sameTermOperand(formB[pair],formB[other])) {
+            sameTermOperand(formA[pair],formA[other],0) && sameTermOperand(formB[pair],formB[other],0)) {
         [refine,copyVal,formA,pair,at] return refine(copyVal(formA[pair],0),at);
     }
     [] return 0;
@@ -889,10 +889,10 @@ unverified proc symbolic(e,frame,demand) uses [textRank,textBytes,len,demandLeft
         [formRow,y] var rightForm = formRow[y];
         [formKind,leftForm] var leftQuotient = formKind[leftForm]=="/";
         [formKind,rightForm] var rightQuotient = formKind[rightForm]=="/";
-        [leftQuotient,sameTermOperand,formB,leftForm,y] var matchedLeft = leftQuotient && sameTermOperand(formB[leftForm],y);
+        [leftQuotient,sameTermOperand,formB,leftForm,y] var matchedLeft = leftQuotient && sameTermOperand(formB[leftForm],y,0);
         [quotientPair,leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,formB,x] var pair =
             quotientPair(leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,
-                !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x));
+                !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x,0));
         [pair] if (pair) { [checked,multipleRange,pair,x,y,at] return checked(multipleRange(pair,x,y,at),at); }
         [] var partial = 0;
         [leftQuotient] if (leftQuotient) {
@@ -913,7 +913,7 @@ unverified proc symbolic(e,frame,demand) uses [textRank,textBytes,len,demandLeft
         [formRow,x] var source = formRow[x];
         [formKind,source] var whole = formKind[source]=="whole";
         [divisionSource,x,formA,source,whole,sameTermOperand,formB,y,k] var original =
-            divisionSource(x,formA[source],whole,whole && sameTermOperand(formB[source],y),k=="%");
+            divisionSource(x,formA[source],whole,whole && sameTermOperand(formB[source],y,0),k=="%");
         [original] if (!original) { [interval] return interval(0,0,2); }
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);

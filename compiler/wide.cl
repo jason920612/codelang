@@ -349,45 +349,89 @@ buffer termValue[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-unverified proc sameTermOperand(a,b) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits] {
+// A lowerOffset request must first prove a negative displacement.
+// Only the remaining bases can then be compared for equality.
+unverified proc sameTermOperand(a,b,lowerOffset) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
     [a,b] while (a && b) {
-        [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
-        [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
-        [opaque,a,b] var linear = !opaque[a] && !opaque[b];
-        [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
-        [probeLimit,termCount,orderCount] if (!probeLimit(termCount[1],orderCount[2])) { [] return 0; }
-        [steps] var before = steps[0];
-        [knownOrder,a,b] var side = knownOrder(a,b,1);
-        [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
-        [side] if (side==0) { [] return 1; }
-        // A difference for an optional probe may overflow even when both
-        // actual operands are valid. Use a scratch row only if it fits.
-        [linear,facts,top,subtractionFits,lo,a,hi,b] if (linear && facts[0] && top[0]<32767 &&
-            subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
-            [top] var saved = top[0];
-            [add,a,b] var diff = add(a,b,-1,1);
-            [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
-            [top,saved] top[0] = saved;
-            [equal] if (equal) { [] return 1; }
+        [] var pair = 0;
+        [lowerOffset] if (!lowerOffset) {
+            [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
+            [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
+            [opaque,a,b] var linear = !opaque[a] && !opaque[b];
+            [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
+            [probeLimit,termCount,orderCount,linear] if (!probeLimit(termCount[1],orderCount[2] || !linear)) { [] return 0; }
+            [steps] var before = steps[0];
+            [orderCount,knownOrder,a,b] var side = orderCount[2] ? knownOrder(a,b,1) : 3;
+            [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
+            [side] if (side==0) { [] return 1; }
+            // A difference for an optional probe may overflow even when both
+            // actual operands are valid. Use a scratch row only if it fits.
+            [orderCount,linear,facts,top,subtractionFits,lo,a,hi,b] if (orderCount[2] && linear && facts[0] && top[0]<32767 &&
+                subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
+                [top] var saved = top[0];
+                [add,a,b] var diff = add(a,b,-1,1);
+                [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
+                [top,saved] top[0] = saved;
+                [equal] if (equal) { [] return 1; }
+            }
+            // For matching checked operations one identical argument leaves
+            // just one pair to prove equal. Never expand both subexpressions.
+            [formRow,a] var x = formRow[a];
+            [formRow,b] var y = formRow[b];
+            [formKind,x] var kind = formKind[x];
+            [kind,formKind,y] if (kind==formKind[y] && (kind=="+" || kind=="-" || kind=="*")) {
+                [formA,x] var p = formA[x];
+                [formB,x] var q = formB[x];
+                [formA,y] var u = formA[y];
+                [formB,y] var v = formB[y];
+                [sharedOperand,byte,kind,equalValue,identity,lo,hi,p,q,u,v] pair =
+                    sharedOperand(byte(kind,0),
+                        equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
+                        equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
+                        equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
+                        equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
+                [pair] if (pair) {
+                    [earlierOperand,pair,a,p,q,u,v] a = earlierOperand(pair,1,a,p,q,u,v);
+                    [earlierOperand,pair,b,p,q,u,v] b = earlierOperand(pair,2,b,p,q,u,v);
+                }
+            }
         }
-        // For matching checked operations one identical argument leaves
-        // just one pair to prove equal. Never expand both subexpressions.
-        [formRow,a] var x = formRow[a];
-        [formRow,b] var y = formRow[b];
-        [formKind,x] var kind = formKind[x];
-        [kind,formKind,y] if (kind!=formKind[y] || (kind!="+" && kind!="-" && kind!="*")) { [] return 0; }
-        [formA,x] var p = formA[x];
-        [formB,x] var q = formB[x];
-        [formA,y] var u = formA[y];
-        [formB,y] var v = formB[y];
-        [sharedOperand,byte,kind,equalValue,identity,lo,hi,p,q,u,v] var pair =
-            sharedOperand(byte(kind,0),
-                equalValue(identity[p],identity[u],lo[p],hi[p],lo[u],hi[u]),
-                equalValue(identity[q],identity[v],lo[q],hi[q],lo[v],hi[v]),
-                equalValue(identity[p],identity[v],lo[p],hi[p],lo[v],hi[v]),
-                equalValue(identity[q],identity[u],lo[q],hi[q],lo[u],hi[u]));
-        [earlierOperand,pair,a,p,q,u,v] a = earlierOperand(pair,1,a,p,q,u,v);
-        [earlierOperand,pair,b,p,q,u,v] b = earlierOperand(pair,2,b,p,q,u,v);
+        [pair] if (!pair) {
+            // Accumulate the constants of a-b. The signed row records
+            // the direction of its remaining term. No tree is copied.
+            [a] var signedRow = a;
+            [] var first = 0;
+            [] var total = 0;
+            [] var pass = 0;
+            [pass] while (pass<2) {
+                [formRow,abs,signedRow] var root = formRow[abs(signedRow)];
+                [formKind,root] var tag = formKind[root];
+                [] var next = 0;
+                [tag] if (tag=="+" || tag=="-" || tag=="neg") {
+                    [formA,root] var lhsRow = formA[root];
+                    [formB,root] var rhsRow = formB[root];
+                    [lo,hi,rhsRow] var fixed = lo[rhsRow]==hi[rhsRow];
+                    [shiftRow,signedRow,tag,lhsRow,rhsRow,lo,hi,fixed] next =
+                        shiftRow(signedRow,tag!="+",lhsRow,rhsRow,lo[lhsRow]==hi[lhsRow],fixed);
+                    [next] if (next) {
+                        [probeLimit,termCount] if (!probeLimit(termCount[1],1)) { [] return 0; }
+                        [chargeProbe,termCount] chargeProbe(termCount[1,1],0,0);
+                        [shiftTotal,total,lo,fixed,lhsRow,rhsRow,subtractShift,signedRow,tag] total =
+                            shiftTotal(total,lo[fixed ? rhsRow : lhsRow],subtractShift(signedRow,tag!="+",fixed));
+                        [total] if (total== -9223372036854775808) { [] return 0; }
+                    }
+                }
+                [next] if (next) { [next] signedRow = next; }
+                else {
+                    [pass] if (!pass) { [signedRow] first = signedRow; [b] signedRow = -b; }
+                    [pass] pass = pass+1;
+                }
+            }
+            [shiftPair,a,b,first,signedRow,lowerOffset,total] if (!shiftPair(a,b,first,signedRow,lowerOffset,total)) { [] return 0; }
+            [] lowerOffset = 0;
+            [abs,first] a = abs(first);
+            [abs,signedRow] b = abs(signedRow);
+        }
     }
     [] return 0;
 }
@@ -417,12 +461,12 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
             [direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,a,termB,b] var aligned = direct ?
                 equalValue(identity[termA[i]],identity[a],lo[termA[i]],hi[termA[i]],lo[a],hi[a]) &&
                 equalValue(identity[termB[i]],identity[b],lo[termB[i]],hi[termB[i]],lo[b],hi[b]) :
-                sameTermOperand(termA[i],a) && sameTermOperand(termB[i],b);
+                sameTermOperand(termA[i],a,0) && sameTermOperand(termB[i],b,0);
             [aligned,commute,direct,equalValue,identity,lo,hi,sameTermOperand,termA,i,b,termB,a] var crossed =
                 !aligned && commute && (direct ?
                 equalValue(identity[termA[i]],identity[b],lo[termA[i]],hi[termA[i]],lo[b],hi[b]) &&
                 equalValue(identity[termB[i]],identity[a],lo[termB[i]],hi[termB[i]],lo[a],hi[a]) :
-                sameTermOperand(termA[i],b) && sameTermOperand(termB[i],a));
+                sameTermOperand(termA[i],b,0) && sameTermOperand(termB[i],a,0));
             [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
                 shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
             [found] if (found) { [refineOrder,v] return refineOrder(v); }

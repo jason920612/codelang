@@ -39,6 +39,16 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Peeling constants must decrease the row, preserve the sign and keep
+# zero displacement distinct from a strict negative displacement.
+string(REPLACE "if (parent >= -rest && parent <= rest)" "if (parent > -rest && parent < rest)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftRow")
+string(REPLACE "return parent < 0 ? 1-negative : negative;" "return parent < 0 ? negative : 1-negative;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SubtractShift")
+string(REPLACE "prior-amount : -9223372036854775808;" "prior-amount : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftTotal")
+string(REPLACE "lowerOffset == 1 && total >= 0" "lowerOffset == 1 && total > 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftPair")
 # Equality projection cannot select the shared operand or a non-older row.
 string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ? picked : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")

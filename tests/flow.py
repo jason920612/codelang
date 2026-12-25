@@ -193,9 +193,41 @@ fn cell implements Cell { return [data,i] = data[ACTUAL]; }
         ("7 - x%7", "i + 1", "proof-required"),
         ("(1 + x%7) * 2", "2 * i", "proof-required"),
         ("1 + x%7", "i + 0", "proof-required"),
+        ("1 + x%7", "(i + 2) - 1", None),
+        ("x%7 + 1", "(i + 2) - 1", None),
+        ("(x%7 + 2) - 1", "i + 1", None),
+        ("(x%7 + 2) - 1", "1 + i", None),
+        ("1 + x%7", "8 - (7 - i)", None),
+        ("6 - x%7", "8 - (2 + i)", None),
+        ("6 - x%7", "8 - (2 - i)", "proof-required"),
+        ("1 + x%7", "(i + 3) - 1", "proof-required"),
+        ("1 + x%7", "(i + 2147483647) - 2147483646", "overflow"),
     ]:
         src.write_text(cells.replace("WANT", want).replace("ACTUAL", actual))
         invoke(clc, "check", src, "--strict", error=error)
+
+    # The length is also the exclusive upper bound. A strict comparison
+    # must reject zero displacement, even with identical base rows.
+    tail = """intent Tail(t: string) -> 1..255 {
+    uses []; requires #t >= 2; ensures result == t[#t - 1];
+}
+fn tail implements Tail { return [t] = t[INDEX]; }
+"""
+    for index, error in [
+        ("(#t - 2) + 1", None),
+        ("1 + (#t - 2)", None),
+        ("(#t + 2) - 3", None),
+        ("-(-#t + 1)", None),
+        ("1 - (2 - #t)", None),
+        ("(#t - 2) + 2", "index-range"),
+        ("(#t - 2) + 3", "index-range"),
+        ("(#t + 2) - 4", "proof-required"),
+        ("(#t + 2147483647) - 2147483647 - 1", "overflow"),
+    ]:
+        src.write_text(tail.replace("INDEX", index))
+        invoke(clc, "check", src, "--strict", error=error)
+        if not error:
+            assert int(invoke(clc, "run", src, "tail", "字🙂", "--strict")) == "🙂".encode()[-1]
 
 
 def check_strings():

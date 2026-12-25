@@ -224,7 +224,7 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame) uses [child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame) uses [sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     [extent,target,e] if (!extent[target[e]]) {
         [loc,e] var at = loc[e];
         [symbolic,child,e,frame] var pos = symbolic(child[e*8],frame,0);
@@ -238,6 +238,7 @@ unverified proc readCell(e,frame) uses [child,extent,symbolic,checked,refine,cop
             [safe,formKind,root,lo,formB] if (!safe && formKind[root]=="-" && lo[formB[root]]>0) {
                 [knownOrder,formA,root,width] safe = knownOrder(formA[root],width,0)<=0;
             }
+            [safe] if (!safe) { [sameTermOperand,pos,width] safe = sameTermOperand(pos,width,1); }
         }
         [safe] if (!safe) { [issue,at,val,e] issue(at,"index-range",val[e]); }
         [lo,text,hi,pos] if (lo[text]>0 && lo[text]==hi[text] && lo[pos]==hi[pos]) {

@@ -1050,7 +1050,8 @@ def check_windows(procedures):
         ["var", "width", length_row("text")], ["set", "width", call("checked", length, "at")],
         ["var", "safe", call("inRange", "pos", 0, 4095)],
         guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
-              guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]])),
+              guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]]),
+              guard(["!", "safe"], ["set", "safe", call("sameTermOperand", "pos", "width", 1)])),
         guard(["!", "safe"], ["do", call("issue", "at", ["text", "index-range"], at("val", "e"))]),
         guard(fixed, ["var", "handle", ["+", ["%", ["-", rank, 1], 131072], 1]],
               guard(["&&", ["<=", "handle", at("strings", 1)], ["==", call("len", "handle"), at("lo", "width")]],
@@ -2831,7 +2832,7 @@ def check_region_history(bodies):
         ["return", snapshot]], "storedCell: incorrect history lookup")
 
     def pair(x, y):
-        return ["&&", call("sameTermOperand", "a", x), call("sameTermOperand", "b", y)]
+        return ["&&", call("sameTermOperand", "a", x, 0), call("sameTermOperand", "b", y, 0)]
 
     require(bodies["distinctIndices"] == [
         ["var", "j", at("disjointCount")], ["while", "j", [
@@ -4964,20 +4965,59 @@ def check_term_evidence(procedures):
             first = [op, first, expr]
         return first
 
-    scratch = chain("&&", "linear", at("facts"), ["<", at("top"), 32767],
+    scratch = chain("&&", at("orderCount", 2), "linear", at("facts"), ["<", at("top"), 32767],
                     call("subtractionFits", at("lo", "a"), at("hi", "b")),
                     call("subtractionFits", at("hi", "a"), at("lo", "b")))
-    unsupported = chain("&&", *[["!=", "kind", ["text", op]] for op in ("+", "-", "*")])
+    # Project a difference using one fixed operand per step. Both passes
+    # have to end, and a bound query must discharge its sign before using
+    # ordinary equality on the two remaining rows.
+    def recognized(tag, operators):
+        return chain("||", *[["==", tag, ["text", op]] for op in operators])
+
+    minus = ["!=", "tag", ["text", "+"]]
+    direction = call("subtractShift", "signedRow", minus, "fixed")
+    constant = at("lo", ["?:", "fixed", "rhsRow", "lhsRow"])
+    step = [
+        stop(["!", call("probeLimit", at("termCount", 1), 1)]),
+        ["do", call("chargeProbe", cell("termCount", 1), 0, 0)],
+        ["set", "total", call("shiftTotal", "total", constant, direction)],
+        stop(["==", "total", str(-(1 << 63))])]
+    select = [
+        ["var", "lhsRow", at("formA", "root")], ["var", "rhsRow", at("formB", "root")],
+        ["var", "fixed", ["==", *bounds("rhsRow")]],
+        ["set", "next", call("shiftRow", "signedRow", minus, "lhsRow", "rhsRow",
+                             ["==", *bounds("lhsRow")], "fixed")],
+        ["if", "next", step, []]]
+    visit = [
+        ["var", "root", at("formRow", call("abs", "signedRow"))],
+        ["var", "tag", at("formKind", "root")], ["var", "next", 0],
+        ["if", recognized("tag", ("+", "-", "neg")), select, []],
+        ["if", "next", [["set", "signedRow", "next"]], [
+            ["if", ["!", "pass"], [["set", "first", "signedRow"], ["set", "signedRow", ["-", "b"]]], []],
+            ["set", "pass", ["+", "pass", 1]]]]]
+    shift = [
+        ["var", "signedRow", "a"], ["var", "first", 0], ["var", "total", 0], ["var", "pass", 0],
+        ["while", ["<", "pass", 2], visit],
+        stop(["!", call("shiftPair", "a", "b", "first", "signedRow", "lowerOffset", "total")]),
+        ["set", "lowerOffset", 0], ["set", "a", call("abs", "first")], ["set", "b", call("abs", "signedRow")]]
+    eligible = ["&&", ["==", "kind", at("formKind", "y")], recognized("kind", ("+", "-", "*"))]
     shared = call("sharedOperand", call("byte", "kind", 0),
                   *[value_comparison(x, y) for x, y in (("p", "u"), ("q", "v"), ("p", "v"), ("q", "u"))])
+    match = [
+        ["var", "p", at("formA", "x")], ["var", "q", at("formB", "x")],
+        ["var", "u", at("formA", "y")], ["var", "v", at("formB", "y")],
+        ["set", "pair", shared],
+        ["if", "pair", [
+            ["set", "a", call("earlierOperand", "pair", 1, "a", "p", "q", "u", "v")],
+            ["set", "b", call("earlierOperand", "pair", 2, "b", "p", "q", "u", "v")]], []]]
     probe = [
         stop(value_comparison("a", "b"), 1),
         stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameTerms", terms("a"), terms("b"))],
              ["==", at("origin", "a"), at("origin", "b")]),
-        stop(["!", call("probeLimit", at("termCount", 1), at("orderCount", 2))]),
-        ["var", "before", at("steps")], ["var", "side", call("knownOrder", "a", "b", 1)],
+        stop(["!", call("probeLimit", at("termCount", 1), ["||", at("orderCount", 2), ["!", "linear"]])]),
+        ["var", "before", at("steps")], ["var", "side", ["?:", at("orderCount", 2), call("knownOrder", "a", "b", 1), 3]],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
         stop(["==", "side", 0], 1),
         ["if", scratch, [
@@ -4985,12 +5025,8 @@ def check_term_evidence(procedures):
             ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
             ["set", at("top"), "saved"], stop("equal", 1)], []],
         ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
-        ["var", "kind", at("formKind", "x")], stop(["||", ["!=", "kind", at("formKind", "y")], unsupported]),
-        ["var", "p", at("formA", "x")], ["var", "q", at("formB", "x")],
-        ["var", "u", at("formA", "y")], ["var", "v", at("formB", "y")],
-        ["var", "pair", shared],
-        ["set", "a", call("earlierOperand", "pair", 1, "a", "p", "q", "u", "v")],
-        ["set", "b", call("earlierOperand", "pair", 2, "b", "p", "q", "u", "v")]]
+        ["var", "kind", at("formKind", "x")], ["if", eligible, match, []]]
+    probe = [["var", "pair", 0], ["if", ["!", "lowerOffset"], probe, []], ["if", ["!", "pair"], shift, []]]
     require(bodies["sameTermOperand"] == [["while", ["&&", "a", "b"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
@@ -5014,7 +5050,7 @@ def check_term_evidence(procedures):
     def paired(x, y):
         left, right = at("termA", "i"), at("termB", "i")
         return ["?:", "direct", ["&&", value_comparison(left, x), value_comparison(right, y)],
-                ["&&", call("sameTermOperand", left, x), call("sameTermOperand", right, y)]]
+                ["&&", call("sameTermOperand", left, x, 0), call("sameTermOperand", right, y, 0)]]
 
     both = paired("a", "b")
     crossed = ["&&", ["&&", ["!", "aligned"], "commute"], paired("b", "a")]
@@ -5057,20 +5093,20 @@ def check_term_evidence(procedures):
                 ["var", "product", ["?:", product, "x", at("formA", "root")]],
                 ["var", "digitRow", ["?:", product, 0, at("formB", "root")]],
                 ["if", ["&&", ["&&", plus, ["==", at("lo", "y"), 2]], ["==", at("hi", "y"), 2]], [
-                    ["var", "partId", call("doubleDivision", *bounds("y"), call("sameTermOperand", "product", "digitRow"),
+                    ["var", "partId", call("doubleDivision", *bounds("y"), call("sameTermOperand", "product", "digitRow", 0),
                                            "modulo", "product")],
                     stop(["<", "partId", 0], zero), stop("partId", refined("partId"))], []]],
             "unpackDigit: incorrect dividend or doubling evidence")
 
     # The divisor must match one factor and bound the signed residual.
     # Only addition permits swapping the product and residual for a retry.
-    left = ["&&", ["!", "rightMatches"], call("sameTermOperand", "a", "y")]
+    left = ["&&", ["!", "rightMatches"], call("sameTermOperand", "a", "y", 0)]
     limit = call("min", *(call("remainderBound", v) for v in bounds("y")))
     fits = call("residualFits", *bounds("product"), *bounds("digitRow"), "limit", minus)
     recover = [stop(["!", "modulo"], refined("otherFactor")), stop(["!", "digitRow"], zero),
                ["var", "r", refined("digitRow")], ["return", ["?:", minus, call("add", zero, "r", -1, "at"), "r"]]]
     factors = [["var", "a", at("formA", "pair")], ["var", "b", at("formB", "pair")],
-               ["var", "rightMatches", call("sameTermOperand", "b", "y")],
+               ["var", "rightMatches", call("sameTermOperand", "b", "y", 0)],
                ["var", "otherFactor", call("remainingFactor", "a", "b", "rightMatches", left)],
                ["if", "otherFactor", [["var", "limit", limit], ["if", ["||", ["!", "digitRow"], fits], recover, []]], []]]
     attempt = digit_source("product", "savedForm", "valueId", "pair") + [
@@ -5084,7 +5120,7 @@ def check_term_evidence(procedures):
         return ["==", at("formKind", row), ["text", text]]
 
     def same_value(a, b):
-        return call("sameTermOperand", a, b)
+        return call("sameTermOperand", a, b, 0)
 
     def checked(value):
         return call("checked", value, "at")
@@ -6039,8 +6075,8 @@ def check_equation_projection(procedures):
         ["if", ["&&", [">=", "side", -1], ["<=", "side", 1]], [["return", ["==", "side", 0]]], []],
         ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
         ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []],
-        ["if", combine("&&", at("orderCount", 2), ["||", at("opaque", "a"), at("opaque", "b")],
-                       call("sameTermOperand", "a", "b")), [["return", 1]], []]],
+        ["if", combine("&&", ["||", at("opaque", "a"), at("opaque", "b")],
+                       call("sameTermOperand", "a", "b", 0)), [["return", 1]], []]],
         "matchCell: incorrect saved index identity")
 
 

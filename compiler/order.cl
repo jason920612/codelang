@@ -559,6 +559,79 @@ proc earlierOperand implements EarlierOperand {
     [picked,parent] return picked < parent ? picked : 0;
 }
 
+// A signed row represents +v or -v in a difference of two expressions.
+// Peel just one constant. A constant on the left of a subtraction
+// reverses the sign of the remaining variable. Zero stops this walk.
+intent ShiftRow(parent: -32767..32767, minus: 0..1, first: 33..32767,
+                second: 33..32767, fixedFirst: 0..1, fixedSecond: 0..1) -> -32767..32767 {
+    uses [];
+    ensures result == (fixedFirst == fixedSecond ? 0 :
+        fixedSecond == 1 ?
+            (parent > first ? first : parent < -first ? -first : 0) :
+            (parent > second ? (minus == 1 ? -second : second) :
+             parent < -second ? (minus == 1 ? second : -second) : 0)) &&
+        (result == 0 || (parent > 0 ? -parent < result && result < parent :
+            parent < result && result < -parent));
+}
+proc shiftRow implements ShiftRow {
+    [fixedFirst,fixedSecond] if (fixedFirst == fixedSecond) { [] return 0; }
+    [first,second,fixedSecond] var rest = fixedSecond == 1 ? first : second;
+    [parent,rest] if (parent >= -rest && parent <= rest) { [] return 0; }
+    [parent,rest] var oriented = parent < 0 ? -rest : rest;
+    [oriented,minus,fixedFirst] return minus == 1 && fixedFirst == 1 ? -oriented : oriented;
+}
+
+// The difference only supports a proof. Overflow or an exact minimum
+// disables the optional reduction without changing program arithmetic.
+intent ShiftTotal<i64>(prior: -9223372036854775808..9223372036854775807,
+        amount: -9223372036854775808..9223372036854775807,
+        subtract: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [AdditionFits,SubtractionFits];
+    ensures result == (subtract == 1 ?
+        (amount > 0 && prior < -9223372036854775808+amount ||
+         amount < 0 && prior > 9223372036854775807+amount ? -9223372036854775808 : prior-amount) :
+        (amount > 0 && prior > 9223372036854775807-amount ||
+         amount < 0 && prior < -9223372036854775808-amount ? -9223372036854775808 : prior+amount));
+}
+proc shiftTotal implements ShiftTotal {
+    [subtract] if (subtract == 1) {
+        [prior,amount,subtractionFits] return subtractionFits(prior,amount) == 1 ? prior-amount : -9223372036854775808;
+    }
+    [prior,amount,additionFits] return additionFits(prior,amount) == 1 ? prior+amount : -9223372036854775808;
+}
+
+// The constant on the right of a subtraction contributes its opposite.
+// A negative row inverts this choice once more.
+intent SubtractShift(parent: -32767..32767, minus: 0..1, fixedSecond: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (parent < 0 ? (minus == 1 && fixedSecond == 1 ? 0 : 1) :
+        (minus == 1 && fixedSecond == 1 ? 1 : 0));
+}
+proc subtractShift implements SubtractShift {
+    [minus,fixedSecond] var negative = minus == 1 ? fixedSecond : 0;
+    [parent,negative] return parent < 0 ? 1-negative : negative;
+}
+
+// The original difference is first + second + total, where each row
+// carries its sign. Re-enter equality checking only for opposite signs
+// and a strictly smaller pair of operands. The difference must be zero
+// for equality, or strictly negative to prove a strict upper bound.
+intent ShiftPair<i64>(leftRow: 33..32767, rightRow: 33..32767,
+    first: -32767..32767, second: -32767..32767,
+    lowerOffset: 0..1, total: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == ((lowerOffset == 1 && total < 0 || lowerOffset == 0 && total == 0) && (first < 0 && second > 0 || first > 0 && second < 0) &&
+        -leftRow <= first && first <= leftRow && -rightRow <= second && second <= rightRow &&
+        (-leftRow < first && first < leftRow || -rightRow < second && second < rightRow) ? 1 : 0);
+}
+proc shiftPair implements ShiftPair {
+    [total,lowerOffset] if (lowerOffset == 0 && total != 0 || lowerOffset == 1 && total >= 0) { [] return 0; }
+    [first,second] if (first <= 0 && second <= 0 || first >= 0 && second >= 0) { [] return 0; }
+    [first] var x = first < 0 ? -first : first;
+    [second] var y = second < 0 ? -second : second;
+    [x,leftRow,y,rightRow] return x <= leftRow && y <= rightRow && (x < leftRow || y < rightRow) ? 1 : 0;
+}
+
 // Positive slope preserves the order, negative slope reverses it.
 // A potentially zero or sign-changing scale licenses neither rewrite.
 // Compare signs directly so INT64_MIN is never negated.
