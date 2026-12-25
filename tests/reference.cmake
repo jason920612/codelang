@@ -147,6 +147,30 @@ reject("return [a,b]" "let stale [a] = a; return [a,b]" "dead-node")
 string(REPLACE "uses []" "uses [Route]" original "${original}")
 reject("return [a,b] = a-b" "return [route,a,b] = route(a,b)" "cycle")
 
+# Import either side of a proved equality. The output interval alone
+# cannot establish the copy, and an exempt postcondition is no evidence.
+set(original "intent Keep(x:0..2) -> 0..2 { uses []; ensures x==result; }
+fn keep implements Keep { return [x] = x; }
+intent Copy(x:0..2) -> 0..2 { uses [Keep]; ensures result==x; }
+fn copy implements Copy { return [x,keep] = keep(x); }")
+file(WRITE "${sample}" "${original}")
+resolved_case(0 "copy implements Copy" check)
+reject("fn keep" "unverified fn keep" "proof-required")
+reject("x==result" "result==result" "proof-required|intent-uniqueness-unproved")
+
+# The first half contains no legal input. At the upper cut only the
+# second singleton is admitted. Neither endpoint subtraction may wrap.
+foreach(cut -2147483648 -2147483647 2147483647)
+  file(WRITE "${sample}" "intent One(x:-2147483648..2147483647) -> 0..0 {
+    uses []; requires x>2147483646; ensures result==0;
+  } fn one implements One { return [] = 0; proof { split x at ${cut}; } }")
+  if(cut EQUAL -2147483648)
+    resolved_case(1 "invalid-proof" check)
+  else()
+    resolved_case(0 "one implements One" check)
+  endif()
+endforeach()
+
 # Comments are source-only. A quoted 63-byte identifier needs both
 # delimiters in the scanner. Preserve left-associative subtraction,
 # unary minus and the order of nested conditional branches.
@@ -348,6 +372,12 @@ reference_case("x == y && y == 5" "result == x" "x" 0 "^REFERENCE-RELATION ")
 reference_case("2*x + y == 11" "result == x" "x" 0 "^REFERENCE-RELATION ")
 reference_case("x < 0" "result == x" "x" 1 "empty-domain")
 reference_case("3*x == 4" "result == x" "x" 1 "domain-unproved")
+# No integer satisfies both. An update that meets the second equality
+# must not erase the obligation to check the first at the same point.
+reference_case("x+y == 2 && x-y == 1" "result == x" "x" 1 "domain-unproved")
+reference_case("x > 4 && y > 6" "result == x" "x" 0 "^REFERENCE-RELATION ")
+reference_case("x >= 1" "result == x" "x*x/x" 0 "^REFERENCE-RELATION ")
+reference_case("x >= 0" "result == x" "x*x/x" 1 "division-by-zero")
 # An error reachable only after replaying both guards must be rejected.
 reference_case("x >= 0" "result == x" "x == 3 ? 3 : (x == 8 ? 7 : x)" 1 "proof-required|postcondition")
 
@@ -381,6 +411,9 @@ arithmetic_case("0..1" "-2147483648..0" "x * -2147483648" "x * -2147483648" 0)
 arithmetic_case("-4..7" "-21..12" "-3 * x" "0 - 3 * x" 0)
 arithmetic_case("${i32}" "${i32}" "x * -1" "0" 1)
 arithmetic_case("${i32}" "${i32}" "x * x" "0" 1)
+arithmetic_case("${i32}" "0..0" "x%-1" "0" 1)
+arithmetic_case("-7..9" "-4..3" "x / -2" "x / -2" 0)
+arithmetic_case("-7..9" "-4..4" "x % -5" "x % -5" 0)
 # Check the same signed endpoints in source and in the graph. A very
 # long magnitude must be rejected before the cast, for either sign.
 set(whole "intent I(x: ${i32}) -> ${i32} { uses []; ensures result == x; }

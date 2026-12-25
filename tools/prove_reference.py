@@ -155,10 +155,8 @@ def check_fields(ast, fields, anonymous):
             require(actual == [shape(item)], "reference field " + name + "." + item.name)
 
 
-def expression_layout(ast, *, facts=False):
+def expression_layout(ast):
     limits = {"MAX_ARGS": ARGS, "MAX_VARS": 32, "MAX_DEPTH": HEIGHT, "MAX_EXPR": POOL}
-    if facts:
-        limits["MAX_FACTS"] = FACTS
     check_limits(ast, limits)
     # The shared expression rules access these fields. Check their signed
     # types, pointer targets and array sizes, independent of field order.
@@ -194,7 +192,9 @@ def program_layout(ast):
 
 
 def layout(ast):
-    expression_layout(ast, facts=True)
+    program_layout(ast)
+    prove_same(ast)
+    check_limits(ast, {"MAX_FACTS": FACTS, "MAX_PATHS": 1024, "MAX_STEPS": 1000000})
     # Elaboration of unlisted members in (Value){...} depends on this
     # precise, nonoverlapping set of fields and their declared types.
     expected = rules("""
@@ -203,11 +203,22 @@ def layout(ast):
         typedef struct { int64_t base, delta[MAX_ARGS], lo, hi; bool opaque; } Value;
         typedef struct { Value expr; int sign, last; } Fact;
         static Fact facts[MAX_FACTS];
-        static int depth, replay;
-        static bool origin;
+        static int depth, replay, steps;
+        static bool origin, admitted, nonempty;
         static const int64_t limit = INT64_C(1) << 54;
     """)
-    declarations(ast, [*expected, *pattern("static Fn *root;")])
+    declarations(ast, [*expected, *pattern("""
+        static Fn *root; static Range box[MAX_ARGS];
+        extern Fn *schedule[MAX_FN]; extern int nfunc;
+        static Value expr(Expr *,Value *); void verify(void);
+    """)])
+    check_owners(ast, {
+        "root": {"verify", "checked", "compare"}, "schedule": {"verify"}, "nfunc": {"verify"},
+        "box": {"verify", "check_box"}, "admitted": {"verify", "check_box"}, "nonempty": {"verify", "check_box"},
+        "steps": {"expr", "entry_witness"}, "origin": {"compare", "check_box"}, "replay": {"compare", "check_box"},
+        "facts": {"refine", "compare", "advance", "entry_witness"},
+        "depth": {"refine", "compare", "advance", "entry_witness", "check_box"},
+    })
     require(0 < LIMIT == (1 << 54) <= MAX, "reference coefficient limit")
 
 
@@ -396,18 +407,7 @@ def products(body):
     corners = dict(zip("xyzw", product(("lo", "hi"), repeat=2)))
     block(stmts[2:6], "int64_t " + ",".join(f"{v}=a.{i}*b.{j}" for v, (i, j) in corners.items()) + ";",
           "multiply corners")
-    require(isinstance(stmts[6], c.Return), "multiply interval result")
-    for expr, op in zip(call_args(stmts[6].expr, "interval", 2), ("min64", "max64")):
-        # Each internal node takes the proved extremum of its children.
-        # Every corner must occur once, in any evaluation order.
-        pending, leaves = [expr], []
-        while pending:
-            node = pending.pop()
-            if isinstance(node, c.ID):
-                leaves.append(node.name)
-            else:
-                pending.extend(call_args(node, op, 2))
-        require(sorted(leaves) == sorted(corners), "multiply incomplete extremum")
+    corner_bounds(stmts[6], corners, "multiply")
 
 
 # These decisions can only observe the order of two endpoints and zero,
@@ -2298,13 +2298,13 @@ def prove_diagnostic(ast):
     return verified
 
 
-def cli_condition(node, flags, values):
+def boolean_condition(node, flags, values):
     """Pure Boolean combinations of fixed probes and order comparisons."""
     if isinstance(node, c.UnaryOp) and node.op == "!":
-        return not cli_condition(node.expr, flags, values)
+        return not boolean_condition(node.expr, flags, values)
     if isinstance(node, c.BinaryOp) and node.op in ("&&", "||"):
-        a = cli_condition(node.left, flags, values)
-        b = cli_condition(node.right, flags, values)
+        a = boolean_condition(node.left, flags, values)
+        b = boolean_condition(node.right, flags, values)
         return a and b if node.op == "&&" else a or b
     for expr, truth in flags.items():
         if shape(node) == operand(expr):
@@ -2336,7 +2336,7 @@ def cli_arguments(items):
     for bits in product((False, True), repeat=3):
         flags = dict(zip(("errno", "end==argv[4+i]", "*end"), bits))
         for n in (lo-1, lo, 0, hi, hi+1):
-            bad = cli_condition(test.cond, flags, {"n": n, "INT32_MIN": lo, "INT32_MAX": hi})
+            bad = boolean_condition(test.cond, flags, {"n": n, "INT32_MIN": lo, "INT32_MAX": hi})
             require(bad == (any(bits) or not lo <= n <= hi), "reference complete i32 conversion")
     block([test.iftrue, actions[4], items[3]], r"""
         fail(1,"input","expected i32, got '%s'",argv[4+i]);
@@ -2380,7 +2380,7 @@ def prove_main(ast):
             valid = (mode in ("check", "json", "source") and count == 3 or
                      mode == "run" and count >= 4 or mode == "emit" and count == 4)
             flags = {key: key == mode for key in commands}
-            require(cli_condition(gate.cond, flags, values) == (not valid), "reference command arity")
+            require(boolean_condition(gate.cond, flags, values) == (not valid), "reference command arity")
     # argv[2] is present. No read or close after a failed open. On
     # return from parse the stream is closed once. A failed close cannot reach resolution.
     block(items[7:14], """path=argv[2]; FILE *input=fopen(path,"rb");
@@ -2420,9 +2420,517 @@ def prove_main(ast):
     return verified
 
 
+CALL_STATE = [
+    "well-typed resolved CALL to an earlier scheduled function, arity matches 0..8 integer arguments",
+    "initialized caller values, readable names and trees, stack for arguments and call-free contracts",
+    "contract variables are parameters or (in the postcondition) result, 1..32 nodes with result last",
+    "callee respects its output interval, nonexempt callee satisfies its postcondition on admitted inputs",
+    "expr preserves feasible values on the current path, Boolean results are exact, or evaluation terminates",
+    ROOT_NAME, *PREMISES,
+]
+
+
+def check_containment(test, actual, allowed, label):
+    # Four ranks cover all weak orders of both closed intervals. The
+    # grammar permits only comparisons and Boolean combinations of them.
+    keys = [record+"."+end for record in (actual, allowed) for end in ("lo", "hi")]
+    for (a, b), (lo, hi) in product(combinations_with_replacement(range(4), 2), repeat=2):
+        outside = predicate(test, dict(zip(keys, (a, b, lo, hi))))
+        require(outside == (a < lo or b > hi), label)
+
+
+def call_rules(body):
+    """Transport an established public relation to a call without expanding the callee body."""
+    items = body("call", "Value", "Expr *e, Value *env")
+    require(len(items) == 9, "symbolic call")
+    block(items[:3], "Fn *f=e->callee; Intent *s=f->spec; Value args[MAX_ARGS];", "callee frame")
+    step = loop(items[3], "i", "s->argc")
+    require(isinstance(step, c.Compound) and len(step.block_items or []) == 3, "symbolic argument")
+    read, domain, reject = step.block_items
+    block([read, domain], "args[i]=expr(e->child[i],env); Range r=s->params[i].domain;", "argument source")
+    require(isinstance(reject, c.If) and reject.iffalse is None, "argument guard")
+    block([reject.iftrue], 'fail(e->line,"argument-range","cannot prove %s.%s",f->id.name,s->params[i].id.name);',
+          "argument failure")
+    check_containment(reject.cond, "args[i]", "r", "symbolic argument inclusion")
+    # Each step consumes one child in the caller environment. The precondition
+    # may read the completed argument prefix only. No local slots are copied.
+    arity = interval(X, 0, ARGS)
+    entails((*arity, ZERO-Y, Y+ONE-X), (*interval(Y, 0, ARGS-1), Y+ONE-X), "symbolic argument slot")
+    block(items[4:7], """
+        if (s->pre && !expr(s->pre,args).lo)
+            fail(e->line,"precondition","cannot prove %s.requires",s->id.name);
+        Value out=interval(s->output.lo,s->output.hi);
+        int slot=s->argc+f->count-1;
+    """, "call precondition and output interval")
+    # The result slot is outside the initialized arguments. Import only
+    # a checked equality with a result-free opposite side. mentions proves
+    # this for every descendant including the unchosen arm of a SELECT.
+    entails((*arity, *interval(Y, 1, 32)), (X-(X+Y-ONE), *interval(X+Y-ONE, 0, ARGS+31)), "call result slot")
+    gate = items[7]
+    require(isinstance(gate, c.If) and gate.iffalse is None and isinstance(gate.iftrue, c.Compound)
+            and len(gate.iftrue.block_items or []) == 1, "contract import")
+    for skip, equality in product((False, True), repeat=2):
+        flags = {"f->unverified": skip, "s->post->op==EQ": equality}
+        require(boolean_condition(gate.cond, flags, {}) == (not skip and equality), "trusted equality only")
+    pair = loop(gate.iftrue.block_items[0], "i", "2")
+    require(isinstance(pair, c.Compound) and len(pair.block_items or []) == 3, "call equality sides")
+    block(pair.block_items[:2], "Expr *lhs=s->post->child[i], *rhs=s->post->child[1-i];", "opposite operands")
+    test = pair.block_items[2]
+    require(isinstance(test, c.If) and test.iffalse is None and isinstance(test.cond, c.BinaryOp)
+            and test.cond.op == "&&" and shape(test.cond.right) == operand("!mentions(rhs,slot)"),
+            "call excludes result on opposite side")
+    truth_rule(test.cond.left, [("lhs->op", "VAR"), ("lhs->slot", "slot")],
+               lambda variable, result: variable and result, "call equality result")
+    block([test.iftrue, items[8]], """{
+        out=expr(rhs,args); narrow(&out,s->output.lo,s->output.hi); break;
+    } return checked(out,e->line);""", "contract substitution and intersection")
+
+
+SYMBOLIC = [
+    *TREES, "well-typed operators with grammar arities, immutable bindings, calls absent from contracts",
+    "each referenced slot is initialized, enclosing its i32 value on the active path",
+    "all bases and nonopaque slopes have magnitude <= 2^54, nonopaque forms exact at the same coordinates",
+    "0 <= replay <= 32 with initialized choices, Boolean tests select one truth value per path",
+    "0 <= steps <= 1000000, int at least 32 bits, standard signed division and llabs",
+    ROOT_NAME, *PREMISES,
+]
+
+
+def corner_bounds(statement, corners, label):
+    """Every corner must contribute to both extrema, in any evaluation order."""
+    require(isinstance(statement, c.Return), label + " interval result")
+    for expr, op in zip(call_args(statement.expr, "interval", 2), ("min64", "max64")):
+        pending, leaves = [expr], []
+        while pending:
+            node = pending.pop()
+            if isinstance(node, c.ID):
+                leaves.append(node.name)
+            else:
+                pending.extend(call_args(node, op, 2))
+        require(sorted(leaves) == sorted(corners), label + " incomplete extremum")
+
+
+def symbolic_rules(body):
+    """On a returning path each child gives a checked integer or a singleton Boolean."""
+    def guard(stmt, *codes):
+        require(isinstance(stmt, c.If) and stmt.iffalse is None, "symbolic guard")
+        if codes:
+            truth_rule(stmt.cond, [("op", key) for key in codes], lambda *bits: any(bits),
+                       "symbolic dispatch " + codes[0])
+        return stmt.iftrue
+
+    rows = body("expr", "Value", "Expr *e, Value *env")
+    require(len(rows) == 15, "symbolic structure")
+    block(rows[:2], """
+        if (++steps>MAX_STEPS) fail(e->line,"budget","symbolic step limit");
+        int op=e->op;
+    """, "symbolic budget")
+    entails(interval(X, 0, 1000000), interval(X+ONE, 1, (1 << 31)-1), "symbolic increment")
+    # Direct children have smaller height. A call can also transfer to
+    # a fresh contract root, but that removes the ability to make calls.
+    # Rank is height + HEIGHT for bodies and just height for contracts.
+    height = interval(X, 1, HEIGHT)
+    entails((*height, ONE-Y, Y+ONE-X), interval(Y, 1, HEIGHT-1), "symbolic child descent")
+    entails((*height, *interval(Y, 1, HEIGHT)), (Y+ONE-X-ONE.times(HEIGHT),), "symbolic contract descent")
+    block([guard(rows[2], "NUM"), guard(rows[3], "VAR"), guard(rows[4], "CALL"), rows[5]], """
+        return constant(e->value);
+        return checked(refine(env[e->slot],e->line),e->line);
+        return call(e,env);
+        Value x=expr(e->child[0],env);
+    """, "symbolic leaves and first child")
+    block([guard(rows[6], "SELECT")], "return expr(e->child[x.lo?1:2],env);", "symbolic select")
+    logic = guard(rows[7], "AND", "OR")
+    require(isinstance(logic, c.Return) and isinstance(logic.expr, c.TernaryOp)
+            and isinstance(logic.expr.cond, c.TernaryOp)
+            and shape(logic.expr.iftrue) == operand("expr(e->child[1],env)")
+            and shape(logic.expr.iffalse) == operand("x"), "symbolic lazy child")
+    # Only the selected arm may spend steps or append facts.
+    cond = logic.expr.cond
+    for is_and, x, y in product((0, 1), repeat=3):
+        # The checked enum declares AND immediately before OR.
+        first = predicate(cond.cond, {"op": 1-is_and, "AND": 0, "OR": 1})
+        test = shape(cond.iftrue if first else cond.iffalse)
+        require(test in (operand("x.lo"), operand("!x.lo")), "symbolic logical operand")
+        visit = x if test == operand("x.lo") else not x
+        require(visit == (x == is_and) and (y if visit else x) == ((x and y) if is_and else (x or y)),
+                "symbolic short circuit")
+    block([guard(rows[8], "'!'"), guard(rows[9], "NEG"), rows[10],
+           guard(rows[11], "'+'", "'-'"), guard(rows[12], "'*'"), rows[14]], """
+        return constant(!x.lo);
+        return checked(add(constant(0),x,-1,e->line),e->line);
+        Value y=expr(e->child[1],env);
+        return checked(add(x,y,op=='+'?1:-1,e->line),e->line);
+        return checked(multiply(x,y,e->line),e->line);
+        return constant(compare(add(x,y,-1,e->line),op,e->line));
+    """, "symbolic unary, arithmetic and comparison")
+
+    branch = guard(rows[13], "'/'", "'%'")
+    require(isinstance(branch, c.Compound) and len(branch.block_items or []) == 13, "symbolic division")
+    div = branch.block_items
+    block([guard(div[0]), guard(div[1]), guard(div[2]), guard(div[4])], """
+        fail(e->line,"division-by-zero","cannot prove nonzero divisor");
+        fail(e->line,"overflow","i32 division");
+        return constant(op=='/'?x.lo/y.lo:x.lo%y.lo);
+        return x;
+    """, "symbolic division exceptions and exact values")
+    truth_rule(div[2].cond, [("x.lo", "x.hi"), ("y.lo", "y.hi")],
+               lambda x, y: x and y, "symbolic singleton pair")
+    # The guards can observe only order. Three distinct values between
+    # successive constants cover all ties and orders of the three endpoints.
+    lo, hi = -(1 << 31), (1 << 31)-1
+    ranks = (lo, lo+1, -3, -2, -1, 0, 1, 2, hi)
+    for a, b in combinations_with_replacement(ranks, 2):
+        ends = {"y.lo": a, "y.hi": b}
+        zero = predicate(div[0].cond, {**ends, "0": 0})
+        require(zero == (a <= 0 <= b), "symbolic zero divisor")
+        require(predicate(div[4].cond, {**ends, "1": 1}) == (a == b == 1), "symbolic unit divisor")
+        for x in ranks:
+            overflow = predicate(div[1].cond, {**ends, "x.lo": x, "INT32_MIN": lo, "-1": -1})
+            require(overflow == (x == lo and a <= -1 <= b), "symbolic division overflow")
+
+    remainder = guard(div[3], "'%'")
+    require(isinstance(remainder, c.Compound) and len(remainder.block_items or []) == 2,
+            "symbolic remainder")
+    block(remainder.block_items, """
+        int64_t m=max64(llabs(y.lo),llabs(y.hi))-1;
+        return interval(x.lo<0?-m:0,x.hi>0?m:0);
+    """, "symbolic remainder signs")
+    # X is the largest absolute divisor endpoint and Y=|divisor|.
+    # Truncation gives -Y < N < Y for residue N, with the dividend's
+    # sign or zero. Thus each absent sign can be clipped exactly at 0.
+    entails((*interval(X, 1, -lo), ONE-Y, Y-X, N+ONE-Y, ONE-N-Y),
+            (*interval(X-ONE, 0, hi), N-(X-ONE), ONE-X-N), "symbolic residue magnitude")
+
+    # (v*v)/v: the checked multiplication and both divisor guards precede
+    # this branch. Ordered conjunction is essential: only a product has
+    # both readable children. Slot identities must be checked on VARs.
+    block(div[5:7], "Expr *mul=e->child[0], *v=e->child[1];", "symbolic quotient operands")
+    block([guard(div[7])], "return y;", "symbolic cancelled factor")
+    atoms = [("mul->op", "'*'"), ("v->op", "VAR")]
+    atoms += [(f"mul->child[{i}]->op", "VAR") for i in (0, 1)]
+    atoms += [(f"mul->child[{i}]->slot", "v->slot") for i in (0, 1)]
+    keys = [frozenset((operand(a), operand(b))) for a, b in atoms]
+    ready = (set(), set(), {0}, {0}, {1, 2}, {1, 3})
+    pending, seen = [div[7].cond], set()
+    while pending:
+        node = pending.pop()
+        require(isinstance(node, c.BinaryOp) and node.op in ("&&", "=="), "symbolic factor conjunction")
+        if node.op == "&&":
+            pending.extend((node.right, node.left))
+            continue
+        key = frozenset((shape(node.left), shape(node.right)))
+        require(key in keys, "symbolic factor identity")
+        index = keys.index(key)
+        require(index not in seen and ready[index] <= seen, "symbolic factor access order")
+        seen.add(index)
+    require(len(seen) == len(keys), "symbolic missing factor premise")
+
+    # No denominator interval crosses zero. For fixed y, trunc(x/y)
+    # is monotone in x. For fixed x, x/a - x/b = x*(b-a)/(a*b),
+    # with a*b positive, so reducing over y also needs just its endpoints.
+    # Truncation toward zero preserves both (possibly reversed) orders.
+    # For |y|>=2, 2*|quotient|<=|x|. For -1 the guard excludes INT32_MIN.
+    entails((*interval(X, 0, -lo), ZERO-N, N.times(2)-X), interval(N, 0, hi), "symbolic quotient size")
+    entails(interval(X, lo+1, hi), interval(ZERO-X, lo, hi), "symbolic negated quotient")
+    corners = dict(zip("abcd", product(("lo", "hi"), repeat=2)))
+    block(div[8:12], "int64_t " + ",".join(f"{v}=x.{a}/y.{b}" for v, (a,b) in corners.items()) + ";",
+          "symbolic division corners")
+    corner_bounds(div[12], corners, "division")
+
+
+WITNESS = [
+    "0..8 inputs, immutable independent i32 intervals, env[i] nonopaque with base=lo and diagonal delta=hi-lo",
+    "0..32 stable affine facts on these axes, unused deltas zero, abs(base) and abs(delta[i]) <= 2^54, signs in {-1,0,1}",
+    "0..1000000 steps, 32-bit int, C11 signed division, no writes through aliases", FAIL,
+]
+
+
+def witness_rules(body):
+    """True certifies one common integer point. False need not mean infeasibility."""
+    from prove_runtime import LAST, POS
+
+    def scan(node, index, stop, length):
+        part = loop(node, index, stop)
+        require(isinstance(part, c.Compound) and len(part.block_items or []) == length, "witness loop")
+        return part.block_items
+
+    def guard(node, effect):
+        require(isinstance(node, c.If) and node.iffalse is None, "witness guard")
+        block([node.iftrue], effect, "witness guard effect")
+        return node.cond
+
+    def accumulate(node, dst, a, b):
+        # Neither factor has side effects. Accept either product order.
+        require(isinstance(node, c.Assignment) and node.op == "+=" and shape(node.lvalue) == operand(dst)
+                and isinstance(node.rvalue, c.BinaryOp) and node.rvalue.op == "*"
+                and {shape(node.rvalue.left), shape(node.rvalue.right)} == {operand(a), operand(b)},
+                "witness " + dst + " product")
+
+    items = body("entry_witness", "bool", "const Value *env, int argc, int line")
+    require(len(items) == 8, "witness structure")
+    block(items[:4], """int64_t lo[MAX_ARGS], hi[MAX_ARGS], offset[MAX_ARGS];
+          steps+=3*depth*argc;""", "witness storage and debit")
+    budget = guard(items[4], 'fail(line,"budget","symbolic step limit");')
+    initial = scan(items[5], "i", "argc", 5)
+    block(initial[:1], "Value a=refine(env[i],line);", "witness input")
+    empty = guard(initial[1], "return false;")
+    # Two evaluations and at most one adjustment loop per fact. The
+    # debit occurs before all early exits, even for an empty projection.
+    require(1000000 + 3*FACTS*ARGS < 1 << 31, "witness debit fits int")
+    for order in (-1, 0, 1):
+        require(predicate(budget, {"steps": order, "MAX_STEPS": 0}) == (order > 0), "witness budget")
+        require(predicate(empty, {"a.lo": order, "a.hi": 0}) == (order > 0), "witness empty input")
+    block(initial[2:], """
+        lo[i]=a.lo-env[i].base; hi[i]=a.hi-env[i].base; offset[i]=lo[i];
+    """, "witness first point")
+    # refine intersects even on an infeasible path. On continuation
+    # X=base <= Y=a.lo <= N=a.hi <= LAST=original upper bound.
+    width = (1 << 32)-1
+    box = (ONE.times(-(1 << 31))-X, X-Y, Y-N, N-LAST, LAST-ONE.times((1 << 31)-1))
+    entails(box, (*interval(LAST-X, 0, width), ZERO-(Y-X), (Y-X)-(N-X), (N-X)-(LAST-X)),
+            "witness refined offsets")
+
+    # Only the first pass can adjust a coordinate. The next fact always
+    # starts from its own base and the current vector, not a stale sum.
+    passes = scan(items[6], "pass", "2", 1)
+    fact = scan(passes[0], "j", "depth", 8)
+    block(fact[:3], "const Value *a=&facts[j].expr; int64_t value=a->base, slope[MAX_ARGS]={0};",
+          "witness fresh coefficients")
+    terms = scan(fact[3], "i", "argc", 5)
+    block(terms[:4], """
+        if (!a->delta[i]) continue;
+        int64_t width=env[i].delta[i];
+        if (!width || a->delta[i]%width) return false;
+        slope[i]=a->delta[i]/width;
+    """, "witness exact quotient")
+    accumulate(terms[4], "value", "slope[i]", "offset[i]")
+    block(fact[4:5], "int target=facts[j].sign;", "witness requested sign")
+    match = guard(fact[5], "continue;")
+    final = guard(fact[6], "return false;")
+    for phase, actual, target in product((0, 1), (-1, 0, 1), (-1, 0, 1)):
+        same = predicate(match, {"sign64(value)": actual, "target": target})
+        reject = bool(phase) if shape(final) == operand("pass") else predicate(final, {"pass": phase, "1": 1})
+        require(same == (actual == target) and reject == bool(phase), "witness immutable final pass")
+    block(items[7:], "return true;", "witness all signs checked")
+
+    adjust = scan(fact[7], "i", "argc && sign64(value)!=target", 7)
+    block(adjust[:3], """if (!slope[i]) continue;
+          int64_t gap=target-value, move=gap/slope[i];""", "witness signed movement")
+    rounding = adjust[3]
+    require(isinstance(rounding, c.If) and rounding.iffalse is None and
+            shape(rounding.cond) == operand("target && gap%slope[i]"), "witness strict sign rounding")
+    accumulate(rounding.iftrue, "move", "sign64(gap)", "sign64(slope[i])")
+    block(adjust[4:5], "int64_t next=max64(lo[i],min64(hi[i],offset[i]+move));", "witness clamp")
+    accumulate(adjust[5], "value", "next-offset[i]", "slope[i]")
+    block(adjust[6:], "offset[i]=next;", "witness commit after difference")
+
+    # X=lo, Y=hi. Check both min and max routes for any proposed POS.
+    # Thus every subsequent position is still in the original box.
+    for small in (False, True):
+        cut = POS if small else Y
+        route = (ZERO-X, X-Y, Y-ONE.times(width), POS-Y if small else Y-POS)
+        for raised in (False, True):
+            nxt = X if raised else cut
+            entails((*route, cut-X if raised else X-cut), (X-nxt, nxt-Y, *interval(nxt, 0, width)),
+                    "witness clamped coordinate")
+
+    # A nonzero delta D passed W>0 and D%W==0, hence |s|*W=|D|
+    # for s=D/W. Multiplying 0<=old,next<=W by |s| bounds both
+    # contributions Y,N by LIMIT. Zero coefficients never divide.
+    # X holds the base and the other <=7 contributions (or any prefix).
+    bound = (ARGS+1)*LIMIT
+    rest = interval(X, -ARGS*LIMIT, ARGS*LIMIT) + interval(Y, 0, LIMIT) + interval(N, 0, LIMIT)
+    for sign in (-1, 1):
+        prior = X+Y.times(sign)
+        delta = (N-Y).times(sign)
+        require(prior+delta == X+N.times(sign), "witness replaces exactly one coordinate")
+        entails(rest, (*interval(prior, -bound, bound), *interval(delta, -LIMIT, LIMIT),
+                       *interval(prior+delta, -bound, bound)), "witness evaluation and adjustment")
+    # |gap|<=bound+1, so neither quotient nor remainder can hit MIN/-1.
+    # A nonzero divisor cannot enlarge the truncated magnitude. The
+    # one-unit correction and the unclamped sum also fit in int64_t.
+    require(bound+2+width <= MAX and MIN < -bound-2-width, "witness move range")
+    # With equality, truncation leaves -remainder for the next axis.
+    # For a mismatched strict sign t the gap has sign t. If the remainder
+    # is nonzero, X=|s|, 1<=Y=|remainder|<X. Before clamping, truncation
+    # gives value=t-tY. The correction contributes (t*sign(s))*s.
+    for t, sign in product((-1, 1), repeat=2):
+        entails((*interval(N, -bound, bound), N.times(t)), (ONE-(ONE.times(t)-N).times(t),),
+                "witness gap direction")
+        crossed = (ONE-Y).times(t)+X.times(sign).times(t*sign)
+        entails((*interval(X, 1, LIMIT), ONE-Y, Y+ONE-X), (ONE-crossed.times(t),),
+                "witness strict crossing before clamp")
+
+
+BOX_STATE = [
+    "resolved stable records, 0..8 distinct parameters with nonempty i32 domains, 1..32 nodes",
+    "ordered == count, order a dependency-first permutation, result in final declaration slot",
+    "valid typed trees and diagnostic names, prior callees checked, terminating calls or rejection",
+    "expr reads only resolved slots, returns enclosing i32 bounds and exact Boolean decisions on its path",
+    "expr uses compare for uncertain choices, deterministic on replayed prefixes, origin implies the low corner follows the path",
+    "entry_witness success certifies a legal input on the current prefix, no witness becomes a premise",
+    "no alias writes to the frame, records or verifier state, int and long cover i32, standard stderr", FAIL,
+]
+BOXES = {
+    "check_box": [*BOX_STATE, "root == f, valid nonempty subbox, depth zero, 0..1024 prior paths",
+                  "admitted and nonempty summarize any completed subboxes of this function"],
+    "verify": [*BOX_STATE, "first invocation, zero-initialized verifier state and path counts",
+               "schedule is a callee-first permutation of the 0..64 live functions"],
+}
+
+
+def box_rules(body):
+    """Check one path, lift over replay, then over each partition and scheduled function."""
+    def arm(stmt):
+        require(isinstance(stmt, c.If) and stmt.iffalse is None, "reference box guard")
+        return stmt.iftrue
+
+    def decision(stmt, atoms, expected, label):
+        # The final probe has effects. Check its evaluation as well as the
+        # result for every truth assignment. Inspect even skipped subtrees.
+        action = arm(stmt)
+        keys = tuple(map(operand, atoms))
+        for bits in product((False, True), repeat=len(keys)):
+            reads = []
+
+            def evaluate(node, live):
+                if isinstance(node, c.UnaryOp) and node.op == "!":
+                    return not evaluate(node.expr, live)
+                if isinstance(node, c.BinaryOp) and node.op in ("&&", "||"):
+                    left = evaluate(node.left, live)
+                    right = evaluate(node.right, live and left == (node.op == "&&"))
+                    return left and right if node.op == "&&" else left or right
+                key = shape(node)
+                require(key in keys, label)
+                reads.append((key, live))
+                return bits[keys.index(key)]
+
+            result = evaluate(stmt.cond, True)
+            require(tuple(key for key, _ in reads) == keys and
+                    (result, reads[-1][1]) == expected(*bits), label)
+        return action
+
+    # On a true advance the initialized prefix has 1..MAX_FACTS signs.
+    # False exhausts it and leaves depth zero for the next check_box.
+    # A skipped precondition takes the do-while test, never a fresh root.
+    check = body("check_box", "void", "Fn *f")
+    require(len(check) == 3 and isinstance(check[2], c.DoWhile)
+            and shape(check[2].cond) == operand("advance()")
+            and isinstance(check[2].stmt, c.Compound), "box path replay")
+    block(check[:2], "Intent *s=f->spec; bool by_definition=definition(f);", "box definition")
+    path = check[2].stmt.block_items or []
+    require(len(path) == 13, "box path phases")
+    block(path[:5], """
+        if(++f->paths>MAX_PATHS) fail(f->id.line,"budget","symbolic path limit");
+        replay=depth; depth=0; origin=true; Value env[MAX_ARGS+MAX_VARS];
+    """, "box path budget and replay prefix")
+    # An attempted 1025th iteration stops before any evaluation. A split
+    # never resets paths. The remaining budget decreases on every backedge.
+    entails(interval(X, 0, 1024), interval(X+ONE, 1, (1 << 31)-1), "box path increment")
+    remaining = ONE.times(1024)-X
+    entails(interval(X, 0, 1023), interval(remaining-ONE, 0, 1023), "box replay termination")
+
+    block([loop(path[5], "i", "s->argc")], """{
+        env[i]=constant(box[i].lo); env[i].hi=box[i].hi;
+        env[i].delta[i]=(int64_t)box[i].hi-box[i].lo;
+    }""", "box affine inputs")
+    # Each input starts with one nonzero-width axis at most. The cast
+    # precedes subtraction, including the full signed 32-bit interval.
+    lo, hi = -(1 << 31), (1 << 31)-1
+    domain = (*interval(X, lo, hi), *interval(Y, lo, hi), X-Y)
+    entails(domain, interval(Y-X, 0, min(LIMIT, MAX)), "box full width")
+    pre = decision(path[6], ("s->pre", "expr(s->pre,env).lo"),
+                   lambda present, ok: (present and not ok, present), "box precondition")
+    witness = decision(path[8], ("nonempty", "origin", "entry_witness(env,s->argc,s->id.line)"),
+                       lambda prior, corner, found: (not prior and (corner or found), not prior and not corner),
+                       "box witness demand")
+    # A feasible symbolic branch sets admitted. Only a concrete witness
+    # sets nonempty. Neither success skips the body on a later replay.
+    block([pre, path[7], witness], "continue; admitted=true; nonempty=true;", "box admission flags")
+    block([loop(path[9], "j", "f->ordered"), path[10]], """
+        {int k=f->order[j]; env[s->argc+k]=expr(f->nodes[k].expr,env);}
+        Value out=env[s->argc+f->count-1];
+    """, "box dependency order and result slot")
+    # A schedule prefix initializes exactly its image under k -> argc+k.
+    # It cannot overlap the inputs and the complete permutation covers result.
+    for size in (ARGS, 32, 64):
+        active = (*interval(X, 0, size), ZERO-N, N+ONE-X)
+        entails(active, (*interval(N, 0, size-1), *interval(N+ONE, 1, size)), "box loop bounds")
+    frame = (*interval(X, 0, ARGS), *interval(Y, 1, 32))
+    entails((*frame, ZERO-N, N+ONE-Y), (*interval(X+N, 0, ARGS+31), X-(X+N)), "box node slot")
+    entails(frame, (*interval(X+Y-ONE, 0, ARGS+31), X-(X+Y-ONE)), "box result slot")
+
+    block([arm(path[11])], """
+        fail(f->id.line,"output-range","proof required for %s: inferred [%lld,%lld], expected [%ld,%ld]",
+             s->id.name,(long long)out.lo,(long long)out.hi,(long)s->output.lo,(long)s->output.hi);
+    """, "box output diagnostic")
+    check_containment(path[11].cond, "out", "s->output", "box output containment")
+
+    failure = decision(path[12], ("f->unverified", "by_definition", "expr(s->post,env).lo"),
+                       lambda skip, known, ok: (not (skip or known or ok), not (skip or known)),
+                       "box postcondition demand")
+    # Use origin after the postcondition's own comparisons. A witness for
+    # the entry prefix alone does not justify printing a counterexample.
+    block([failure], r"""{
+        if(origin) {
+            fprintf(stderr,"counterexample: %s(",f->id.name);
+            for(int i=0;i<s->argc;i++) fprintf(stderr,"%s%s=%ld",i?", ":"",s->params[i].id.name,(long)box[i].lo);
+            fprintf(stderr,")\n");
+        }
+        fail(s->post->line,origin?"postcondition":"proof-required","%s.ensures not established",s->id.name);
+    }""", "box counterexample and failure")
+
+    verify = body("verify", "void", "void", external=True)
+    require(len(verify) == 1, "box schedule")
+    step = loop(verify[0], "k", "nfunc")
+    require(isinstance(step, c.Compound) and len(step.block_items or []) == 11, "box scheduled phases")
+    row = step.block_items
+    block([*row[:5], loop(row[5], "i", "s->argc"), row[6]], r"""
+        Fn *f=root=schedule[k]; Intent *s=f->spec;
+        admitted=false; nonempty=false; int idx=-1;
+        {box[i]=s->params[i].domain;
+         if(f->split.name && same(s->params[i].id.name,f->split.name)) idx=i;}
+        if(f->unverified) fprintf(stderr,"warning: unverified %s skips %s.ensures\n",f->id.name,s->id.name);
+    """, "box schedule, domain and flag reset")
+    branch = arm(row[7])
+    require(shape(row[7].cond) == operand("f->split.name") and isinstance(branch, c.Compound)
+            and len(branch.block_items or []) == 5, "box optional split")
+    invalid, save, lower, first, upper = branch.block_items
+    block([arm(invalid)], """fail(f->split.line,"invalid-proof",
+          "split must partition an input into two nonempty ranges");""", "box split diagnostic")
+    # idx is -1 or a visited parameter. The first disjunct must reject
+    # -1 before any access to box[idx]. Three ranks cover cut, lo and hi.
+    test = invalid.cond
+    require(isinstance(test, c.BinaryOp) and test.op == "||" and
+            isinstance(test.left, c.BinaryOp) and test.left.op == "||", "box split short circuit")
+    for index in (-1, 0, 1):
+        require(predicate(test.left.left, {"idx": index, "0": 0}) == (index < 0), "box split index")
+    for l, h in combinations_with_replacement(range(3), 2):
+        for cut in range(3):
+            values = {"box[idx].lo": l, "box[idx].hi": h, "f->cut": cut}
+            low, high = predicate(test.left.right, values), predicate(test.right, values)
+            require((low or high) == (cut <= l or cut > h), "box split endpoints")
+    require(isinstance(lower, c.Assignment) and isinstance(lower.rvalue, c.BinaryOp), "box split decrement")
+    amount = decimal(lower.rvalue.right)
+    block([save, lower, first, upper], """
+        int32_t hi=box[idx].hi; box[idx].hi=f->cut-%d;
+        check_box(f); box[idx]=(Range){f->cut,hi};
+    """ % amount, "box partition order")
+    # X < N <= Y. Both parts are nonempty, the subtraction fits i32
+    # and the successor of the first endpoint is exactly the second start.
+    end = N-ONE.times(amount)
+    entails((*domain, X+ONE-N, N-Y), (*interval(end, lo, hi), X-end, N-Y, end+ONE-N, N-end-ONE),
+            "box disjoint exhaustive partition")
+    block(row[8:], """
+        check_box(f);
+        if(!admitted) fail(s->id.line,"empty-domain","no legal input for %s",s->id.name);
+        if(!nonempty) fail(s->id.line,"domain-unproved","no proven legal input for %s",s->id.name);
+    """, "box final partition and domain checks")
+
 def prove(ast):
     layout(ast)
-    body, verified = proof_bodies(ast, ASSUMPTIONS)
+    scope = {**ASSUMPTIONS, "call": CALL_STATE, "expr": SYMBOLIC, "entry_witness": WITNESS, **BOXES}
+    body, verified = proof_bodies(ast, scope)
     order_rules(body)
     # C11 initializes each omitted member to zero. Thus all slopes vanish,
     # a constant is exact and only a nonsingleton interval is opaque.
@@ -2440,5 +2948,9 @@ def prove(ast):
     comparisons(body)
     successor(body)
     expressions(body)
-    require(verified.keys() == ASSUMPTIONS.keys(), "missing reference proof")
+    call_rules(body)
+    symbolic_rules(body)
+    witness_rules(body)
+    box_rules(body)
+    require(verified.keys() == scope.keys(), "missing reference proof")
     return verified

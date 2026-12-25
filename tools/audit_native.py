@@ -20,7 +20,7 @@ RECORD = ROOT / "bootstrap/native.json"
 EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "46ae626697243d4990543c0797fab664e8065c11cd2591e10aaea41ef750c6e1"
+AUDITED_GRAPH = "78863e613cd5af013244e7bfa07daf3c7c82e35c21364b06144388fc0da27a96"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -10376,7 +10376,7 @@ def operation(node, locals_, generator):
     raise ValueError(f"unhandled C statement {type(node).__name__} at {node.coord}")
 
 
-def inspect(cc, name, approved):
+def inspect(cc, name):
     from pycparser import c_ast as c, c_generator
     from prove_runtime import ARG_STORAGE, PROVEN, ASSUMPTIONS, TEXT_STORAGE, check_macros, prove
     generator = c_generator.CGenerator()
@@ -10426,11 +10426,8 @@ def inspect(cc, name, approved):
                 status = dict(proof=symbol)
                 if reference_proofs[symbol]:
                     status["assumes"] = reference_proofs[symbol]
-            elif approved.get(symbol, {}).get("unverified") is True:
-                status = dict(unverified=True)
             else:
-                # A new function cannot acquire an exemption just by being
-                # listed in the generated preview.
+                # An unchecked declaration stays visible for review in --preview.
                 status = dict(proof_required=True)
             declarations[symbol] = dict(**status, args=params, uses=sorted(refs(n.body) - local), body=block)
         elif isinstance(n, c.Decl) and n.name and not isinstance(n.type, c.FuncDecl) and "extern" not in n.storage:
@@ -10449,17 +10446,11 @@ def render(graph):
     return "{\n" + ",\n".join(blocks) + "\n}\n"
 
 
-def audit(cc, preview):
-    expected = json.loads(RECORD.read_text(encoding="utf-8"))
-    graph = {name: inspect(cc, name, expected.get(name, {}).get("declarations", {}))
-             for name in RUNTIME + REFERENCE}
-    if preview:
-        sys.stdout.write(render(graph))
-        return
+def check_native_graph(graph, expected):
     for file, info in graph.items():
         for name, record in info["declarations"].items():
-            if record.get("proof_required"):
-                raise ValueError(f"{file}: {name} requires a proof or explicit unverified declaration")
+            if not record.get("storage") and (record.get("proof") != name or record.get("unverified")):
+                raise ValueError(f"{file}: {name} requires a native proof rule")
     if expected != graph:
         for file in sorted(set(expected) | set(graph)):
             left, right = [x.get(file, {}).get("declarations", {}) for x in (expected, graph)]
@@ -10467,6 +10458,15 @@ def audit(cc, preview):
             if changed:
                 raise ValueError(f"{file}: native declaration mismatch: {', '.join(sorted(changed))}")
         raise ValueError("native implementation changed, review source and dependency graph together")
+
+
+def audit(cc, preview):
+    # The stored graph is a comparison target. It grants no C exemptions.
+    graph = {name: inspect(cc, name) for name in RUNTIME + REFERENCE}
+    if preview:
+        sys.stdout.write(render(graph))
+        return
+    check_native_graph(graph, json.loads(RECORD.read_text(encoding="utf-8")))
     for files, label in ((RUNTIME, "runtime"), (REFERENCE, "reference")):
         count = sum(d.get("unverified", False) for f in files for d in graph[f]["declarations"].values())
         proofs = sum("proof" in d for f in files for d in graph[f]["declarations"].values())

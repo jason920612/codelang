@@ -340,9 +340,9 @@ python -B tools/audit_native.py --cc gcc
 | 自舉編譯器其餘部分 | 155 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
-| [早期手寫 C 純函數編譯器](src/) | 僅供獨立交叉比對。57 個函數通過[輸入、剖析、整數、區間、算式結構、依賴排序、求值和輸出規則](tools/prove_reference.py)的局部檢查，5 個仍有豁免。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
+| [早期手寫 C 純函數編譯器](src/) | 僅供獨立交叉比對。62 個函數均有[局部檢查](tools/prove_reference.py)，涵蓋輸入、剖析、依賴排序、整數與區間運算、契約引用、候選輸入、分支重播、求值及輸出。沒有明列的 C 豁免。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
 
-[原生檢查器](tools/audit_native.py) 讀取 C 語法樹，對照函數、參數、直接呼叫、外部名稱、區域變數和陳述式的讀寫及控制關係。新增函數預設要求證明，缺少對應規則或明確豁免會被拒絕。`--preview` 只輸出候選依賴圖，更新基準前須審查變更。CMake 設定時會核對手寫 C 內容並在工具可用時重做稽核。只有 C 工具鏈時，僅能重用已核對過且原始檔與依賴圖均吻合的版本。
+[原生檢查器](tools/audit_native.py) 讀取 C 語法樹，對照函數、參數、直接呼叫、外部名稱、區域變數和陳述式的讀寫及控制關係。本專案手寫 C 的新增函數必須有對應規則，僅在清單標記豁免仍會被拒絕。這項限制不影響應用程式的 `unverified` 語法。`--preview` 只輸出候選依賴圖，更新基準前須審查變更。CMake 設定時會核對手寫 C 內容並在工具可用時重做稽核。只有 C 工具鏈時，僅能重用已核對過且原始檔與依賴圖均吻合的版本。
 
 [數學檢查器](tools/prove_runtime.py) 直接讀取 64 位元加減乘除、餘數和索引檢查的 C 形式。加減乘以符號區間和極值驗證溢位條件。除法及餘數另外區分零和最小整數除以負一。索引檢查會核對非負、長度上界和取得陣列長度的巨集。推導假設標準 C11 語義、靜態陣列及標準函式庫的 `exit` 終止語義。這些檢查未證明任意 C 指標別名、系統呼叫、全部程序的正確性或機器碼等價性。
 
@@ -1325,7 +1325,7 @@ ensures result >= x && result >= y && result >= z &&
 | `bootstrap/seed.c`、`src/` | 可重建的 C 啟動版，以及獨立的舊版純函數編譯器 |
 | `bootstrap/cl_runtime.h` | 程序使用的文字、輸入輸出、緩衝區與整數檢查 |
 | `bootstrap/local_cache.h` | Windows 版編譯器的單檔快取讀寫、保護和替換 |
-| `tools/prove_reference.py` | 核對交叉比對器的檔案長度、詞元讀取、名稱儲存、依賴清單、運算子優先序與引數個數、宣告容量、格式選擇、十進位整數、區間端點與交集、係數限制、仿射投影、算式樹的配置與比對、名稱查找、槽位選擇、兩層依賴排序、短路求值、命令列引數、診斷與三種輸出的欄位順序。呼叫端前提列在 `bootstrap/native.json` |
+| `tools/prove_reference.py` | 核對交叉比對器的檔案長度、詞元讀取、名稱儲存、依賴清單、運算子優先序與引數個數、宣告容量、格式選擇、十進位整數、區間端點與交集、係數限制、仿射投影、算式樹的配置與比對、名稱查找、槽位選擇、兩層依賴排序、短路求值、除法與餘數、契約代入、輸入候選的二次核對、分割與重播、命令列引數、診斷與三種輸出的欄位順序。呼叫端前提列在 `bootstrap/native.json` |
 | `tools/prove_capture.py`、`tools/prove_capture_cache.py` | 輸出容量、擁有權移交、超限串流及快取欄位檢查 |
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |

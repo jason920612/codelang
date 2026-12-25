@@ -17,9 +17,9 @@ from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
-assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 5
-unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
-cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
+assert not audit_native.native_exemptions(audit_native.RECORD.read_bytes())
+unknown = audit_native.inspect(cc, audit_native.RUNTIME[0])["declarations"]
+cache = audit_native.inspect(cc, audit_native.RUNTIME[1])["declarations"]
 for name, row in cache.items():
     if not row.get("storage"):
         assert row.get("proof") == name and row["assumes"] and "unverified" not in row
@@ -69,20 +69,43 @@ def reject_decl(name, mutate, reason=None, *, source=original, checker=prove):
     raise AssertionError("incorrect native operation was accepted: " + name)
 
 
+def check_missing_rule():
+    # A candidate record may report a missing proof, never grant one.
+    # Exercise an isolated translation unit and an in-memory baseline.
+    from unittest.mock import patch
+    from pycparser import c_parser
+    unit = "src/diagnostic.c"
+    source = audit_native.syntax(cc, unit)
+    source.ext.extend(c_parser.CParser().parse("int additional(void) {return 0;}").ext)
+    with patch.object(audit_native, "syntax", return_value=source):
+        graph = {unit: audit_native.inspect(cc, unit)}
+    baseline = deepcopy(graph)
+    extra = baseline[unit]["declarations"]["additional"]
+    assert extra.pop("proof_required") and "unverified" not in extra
+    extra["unverified"] = True
+    for candidate in (graph, baseline):
+        try:
+            audit_native.check_native_graph(candidate, baseline)
+        except ValueError as error:
+            assert "additional requires a native proof rule" in str(error)
+        else:
+            raise AssertionError("an unchecked declaration inherited a C exemption")
+
+
 def check_reference():
     from prove_reference import prove as prove_reference
     ast = audit_native.syntax(cc, "src/proof.c")
     expected = {"min64", "max64", "sign64", "constant", "interval",
                 "narrow", "bound", "parallel", "scale", "refine", "add", "multiply",
-                "checked", "compare", "advance", "mentions", "identical", "definition"}
+                "checked", "compare", "advance", "mentions", "identical", "definition",
+                "call", "expr", "entry_witness", "check_box", "verify"}
     checked = prove_reference(ast)
     assert set(checked) == expected
-    # A reviewed exemption cannot override a failed or missing proof.
-    entries = audit_native.inspect(cc, "src/proof.c", {})["declarations"]
+    entries = audit_native.inspect(cc, "src/proof.c")["declarations"]
     assert {k for k, v in entries.items() if "proof" in v} == expected
     for name in checked:
         assert entries[name]["proof"] == name and entries[name].get("assumes", []) == checked[name]
-    assert entries["expr"].get("proof_required")
+        assert "unverified" not in entries[name]
 
     def reject_ref(name, change):
         reject_decl(name, change, source=ast, checker=prove_reference)
@@ -176,6 +199,65 @@ def check_reference():
     change("definition", lambda b: setattr(b[2].stmt.block_items[1].cond.right.args.exprs[1],
                                           "subscript", c.ID("i")))
 
+    # A call sees public bounds and established equalities. Its argument
+    # frame has neither a result cell nor any locals belonging to the callee.
+    reject_ref("MAX_STEPS", lambda d: setattr(d.value, "value", "1000001"))
+    reject_ref("MAX_PATHS", lambda d: setattr(d.value, "value", "1025"))
+    change("call", lambda b: setattr(b[3].cond, "op", "<="))
+    change("call", lambda b: setattr(b[3].stmt.block_items[2].cond, "op", "&&"))
+    change("call", lambda b: setattr(b[4].cond, "op", "||"))
+    change("call", lambda b: setattr(b[7].cond, "left", b[7].cond.left.expr))
+    change("call", lambda b: setattr(b[7].iftrue.block_items[0].stmt.block_items[1].init.subscript, "op", "+"))
+
+    def import_test(b):
+        return b[7].iftrue.block_items[0].stmt.block_items[2]
+
+    change("call", lambda b: setattr(import_test(b).cond, "right", import_test(b).cond.right.expr))
+    change("call", lambda b: import_test(b).iftrue.block_items.pop(1))
+
+    def division(b):
+        return b[13].iftrue.block_items
+
+    change("expr", lambda b: setattr(b[0].cond.left, "op", "p++"))
+    change("expr", lambda b: setattr(b[6].iftrue.expr.args.exprs[0].subscript.iftrue, "value", "2"))
+    change("expr", lambda b: setattr(b[7].iftrue.expr.cond.cond, "op", "!="))
+    change("expr", lambda b: setattr(division(b)[0].cond.left, "op", "<"))
+    change("expr", lambda b: setattr(division(b)[1].cond.right, "op", ">"))
+    change("expr", lambda b: setattr(division(b)[3].iftrue.block_items[0].init, "op", "+"))
+    change("expr", lambda b: setattr(division(b)[7].cond, "op", "||"))
+    change("expr", lambda b: setattr(division(b)[12].expr.args.exprs[1].args.exprs[1].args.exprs[0], "name", "a"))
+
+    def fact(b):
+        return b[6].stmt.block_items[0].stmt.block_items
+
+    change("entry_witness", lambda b: setattr(b[3].rvalue.left.left, "value", "2"))
+    change("entry_witness", lambda b: setattr(b[6].cond.right, "value", "1"))
+    change("entry_witness", lambda b: setattr(fact(b)[3].stmt.block_items[2].cond, "op", "&&"))
+    change("entry_witness", lambda b: setattr(fact(b)[6].iftrue.expr, "name", "true"))
+    change("entry_witness", lambda b: setattr(fact(b)[7].stmt.block_items[4].init.name, "name", "min64"))
+
+    def path(b):
+        return b[2].stmt.block_items
+
+    def split(b):
+        return b[0].stmt.block_items[7].iftrue.block_items
+
+    change("check_box", lambda b: setattr(path(b)[8].cond.right, "op", "&&"))
+    change("check_box", lambda b: setattr(path(b)[9].stmt.block_items[0], "init", c.ID("j")))
+    change("check_box", lambda b: setattr(path(b)[11].cond, "op", "&&"))
+    change("check_box", lambda b: setattr(path(b)[12].cond, "op", "||"))
+    change("verify", lambda b: setattr(split(b)[0].cond.left.right, "op", "<"))
+    for value in ("0", "2"):
+        change("verify", lambda b: setattr(split(b)[2].rvalue.right, "value", value))
+    change("verify", lambda b: b[0].stmt.block_items.pop())
+
+    # Operand order of the exact scalar product and endpoint tests is immaterial.
+    term = fact(declaration(ast, "entry_witness").body.block_items)[3].stmt.block_items[4].rvalue
+    term.left, term.right = term.right, term.left
+    for guard in (path(declaration(ast, "check_box").body.block_items)[11],
+                  declaration(ast, "call").body.block_items[3].stmt.block_items[2]):
+        guard.cond.left, guard.cond.right = guard.cond.right, guard.cond.left
+
     # Equivalent ties and the opposite ordering of the two cuts are fine.
     for name, op in (("min64", "<="), ("max64", ">=")):
         declaration(ast, name).body.block_items[0].expr.cond.op = op
@@ -210,7 +292,7 @@ def check_parser():
     from prove_reference import prove_parser
     ast = audit_native.syntax(cc, "src/parse.c")
     checked = prove_parser(ast)
-    entries = audit_native.inspect(cc, "src/parse.c", {})["declarations"]
+    entries = audit_native.inspect(cc, "src/parse.c")["declarations"]
     assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {
         "parse", "next", "take", "need", "ident", "list", "operator_name", "field",
         "number", "bounds", "graph_range", "make", "append", "expression", "graph_expr",
@@ -369,7 +451,7 @@ def check_resolution():
                 source=header, checker=prove_same)
     ast = audit_native.syntax(cc, "src/resolve.c")
     checked = prove_resolver(ast)
-    entries = audit_native.inspect(cc, "src/resolve.c", {})["declarations"]
+    entries = audit_native.inspect(cc, "src/resolve.c")["declarations"]
     assert {name for name, d in entries.items() if "proof" in d} == set(checked) == {
         "find_fn", "require_edge", "exact", "slot_name", "bind_expr", "visit", "order_fn", "resolve"}
     assert all(entries[n]["proof"] == n and entries[n].get("assumes", []) == terms
@@ -437,7 +519,7 @@ def check_run():
     from prove_reference import prove_run
     ast = audit_native.syntax(cc, "src/run.c")
     checked = prove_run(ast)
-    entries = audit_native.inspect(cc, "src/run.c", {})["declarations"]
+    entries = audit_native.inspect(cc, "src/run.c")["declarations"]
     assert {name for name, d in entries.items() if "proof" in d} == set(checked) == {"lookup", "eval"}
     assert all(entries[n]["proof"] == n and entries[n].get("assumes", []) == terms
                and "unverified" not in entries[n] for n, terms in checked.items())
@@ -477,7 +559,7 @@ def check_reference_io():
     def reader(file, check, names):
         source = audit_native.syntax(cc, file)
         verified = check(source)
-        meta = audit_native.inspect(cc, file, {})["declarations"]
+        meta = audit_native.inspect(cc, file)["declarations"]
         assert set(verified) == set(names.split()) == {k for k in meta if not meta[k].get("storage")}
         for name, assumptions in verified.items():
             assert meta[name]["proof"] == name and assumptions == meta[name]["assumes"]
@@ -529,6 +611,7 @@ def check_reference_io():
     change("fail", lambda b: setattr(b[6].args.exprs[0], "value", "0"))
 
 
+check_missing_rule()
 check_reference()
 check_reference_io()
 check_parser()
