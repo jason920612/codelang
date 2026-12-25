@@ -31,6 +31,51 @@ proc textEndpoint implements TextEndpoint {
     [sizeInBytes,upperBound] return sizeInBytes * 131072 - (upperBound == 0 ? 131071 : 0);
 }
 
+// Only zero has the same meaning in a string's rank, byte count
+// and lexicographic position. Return a comparison against zero:
+// 1 means positive, -2 at most zero, 2 at least zero (no new fact).
+intent TextPresence(side: -2..2, peerPositive: 0..1, peerEmpty: 0..1) -> -2..2 {
+    uses [];
+    ensures result == (side == 1 || side >= 0 && peerPositive == 1 ? 1 :
+                       side <= 0 && peerEmpty == 1 ? -2 : 2);
+}
+proc textPresence implements TextPresence {
+    [side] if (side == 1) { [] return 1; }
+    [peerPositive,side] if (peerPositive == 1 && (side == 0 || side == 2)) { [] return 1; }
+    [peerEmpty,side] return peerEmpty == 1 && side <= 0 ? -2 : 2;
+}
+
+// Strengthen an existing weak comparison only if equality was
+// excluded on this path. An unordered pair remains unordered.
+intent TextConsequence(prior: -2..3, equal: 0..1) -> -1..3 {
+    uses [];
+    requires prior == -2 || prior >= 2;
+    ensures result == (equal == 1 ? 0 : prior == 3 ? 3 : prior < 0 ? -1 : 1);
+}
+proc textConsequence implements TextConsequence {
+    [equal] if (equal == 1) { [] return 0; }
+    [prior] if (prior == 2) { [] return 1; }
+    [prior] return prior == -2 ? -1 : 3;
+}
+
+// Pick the strongest known lower bound for a concrete string trial.
+// A strict bound wins a tie. An upper bound or unknown direction is
+// never a lower bound. 0 keeps the old choice, 1 includes the candidate,
+// 2 asks for its proper extension.
+intent ChoosePrefix(best: string, candidate: string, strict: 0..1, side: -2..3) -> 0..2 {
+    uses [];
+    ensures result == (side < 0 || side == 3 || candidate < best ||
+        candidate == best && (strict == 1 || side != 1) ? 0 : side == 1 ? 2 : 1);
+}
+proc choosePrefix implements ChoosePrefix {
+    [side] if (side < 0 || side > 2) { [] return 0; }
+    [candidate,best] if (candidate == best) {
+        [strict,side] return strict == 0 && side == 1 ? 2 : 0;
+    }
+    [best,candidate] if (best > candidate) { [] return 0; }
+    [side] return side == 1 ? 2 : 1;
+}
+
 // A concrete precondition witness can fill a fixed byte from the
 // printable ASCII table. A miss leaves the proposed input unchanged.
 intent PrintableOffset<i64>(index: -9223372036854775808..9223372036854775807,

@@ -679,7 +679,7 @@ proc entryOrder implements EntryOrder {
 }
 
 // Choices can contribute up to 64 edges. The other 32 slots hold
-// callee guarantees and text equalities imported without a new choice.
+// callee guarantees and text comparisons imported without a new choice.
 // total[0] counts all entries, total[1] counts only imported entries.
 // total[2] is zero until the first equality on this path.
 intent AddOrder(total[3]: 0..96, leftRows[97]: 0..32767,

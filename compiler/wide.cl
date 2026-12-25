@@ -144,7 +144,7 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTerms,matchBases,opaque,o
     }
     [inclusive] return inclusive;
 }
-unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderRoute,applyOrder,fixedEnd,lo,hi] {
+unverified proc refineOrder(v) uses [formRow,formKind,formA,textPresence,disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderRoute,applyOrder,fixedEnd,lo,hi] {
     [] var j = 1;
     [j,orderCount] while (j<=orderCount[0]) {
         [orderLeft,j] var x = orderLeft[j];
@@ -156,6 +156,24 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
         [route] if (route) {
             [route,x,y] var other = route<0 ? x : y;
             [applyOrder,lo,v,hi,other,route,side] applyOrder(lo[v,1],hi[v,1],lo[other],hi[other],route*side);
+        }
+        // The position and the byte count of the same string have a
+        // common zero. Keep both operands tied to their original value,
+        // including a length saved before the branch. Never infer a
+        // nonzero length difference from a lexicographic comparison.
+        [x,formKind,formRow,y] if (x && formKind[formRow[x]]=="lex" && formKind[formRow[y]]=="lex") {
+            [formRow,v] var source = formRow[v];
+            [identity,formKind,source,formA,v] var subject = identity[formKind[source]=="#" ? formA[source] : v];
+            [orderRoute,subject,identity,formA,formRow,x,y] var textRoute =
+                orderRoute(subject,identity[formA[formRow[x]]],identity[formA[formRow[y]]]);
+            [textRoute] if (textRoute) {
+                [textRoute,x,y] var opposite = textRoute<0 ? x : y;
+                [textPresence,textRoute,side,lo,hi,opposite] var bound =
+                    textPresence(textRoute*side,lo[opposite]>0,hi[opposite]==0);
+                [bound] if (bound!=2) {
+                    [applyOrder,lo,v,hi,bound] applyOrder(lo[v,1],hi[v,1],0,0,bound);
+                }
+            }
         }
         // Do not reenter the symbolic evaluator from interval refinement.
         // Match only the original identities of a saved unequal pair.

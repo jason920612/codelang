@@ -1619,8 +1619,8 @@ def check_order_projection(procedures, specs, buffers):
             and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", "evidence", 0)]],
             "original and derived orders must share one path choice")
     text = next(stmt for p, stmt in writes if p == "symbolic")
-    require(text == ["do", call("addOrder", *rows, "lx", "ly", 0, 1)],
-            "only equality transfers to the string positions")
+    require(text == ["do", call("addOrder", *rows, "lx", "ly", "derived", 1)],
+            "string order must follow the checked equality consequence")
     imported = next(stmt for p, stmt in writes if p == "importBounds")
     require(imported == ["do", call("addOrder", *rows, "a", "b", "bound", 1)],
             "a contract order must refer to the original operands and use the imported quota")
@@ -1655,6 +1655,7 @@ def check_order_borrows(procedures, specs, buffers):
             "enqueue: queue bounds disagree with the backing tables")
     sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
              ("knownOrder", "orderEndpoint", {"orderSide"}),
+             ("refineOrder", "applyOrder", {"lo", "hi"}),
              ("refineOrder", "applyOrder", {"lo", "hi"})] + [
              ("propagateEntry", "applyOrder", {"lo", "hi"})] * 4
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
@@ -1688,11 +1689,17 @@ def check_order_borrows(procedures, specs, buffers):
                 ["at", "lo", source], ["at", "hi", source], *args]
 
     route = ["call", "orderRoute", *(["at", "identity", k] for k in ("v", "x", "y"))]
+    def lex(row):
+        return ["==", ["at", "formKind", ["at", "formRow", row]], ["text", "lex"]]
+
+    presence = ["if", ["&&", ["&&", "x", lex("x")], lex("y")], [
+        ["if", "textRoute", [["if", ["!=", "bound", 2], [
+            ["do", ["call", "applyOrder", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1], 0, 0, "bound"]]], []]], []]], []]
     refine = [["var", "x", ["at", "orderLeft", "j"]], ["var", "y", ["at", "orderRight", "j"]],
               ["var", "side", ["at", "orderDir", "j"]],
               ["var", "route", ["?:", "x", route, 0]],
               ["if", "route", [["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
-                               ["do", bounds("applyOrder", "v", "other", ["*", "route", "side"])]], []],
+                               ["do", bounds("applyOrder", "v", "other", ["*", "route", "side"])]], []], presence,
               ["set", "j", ["+", "j", 1]]]
     require(project(bodies["refineOrder"], {"v", "x", "y", "j", "side", "route", "other"}) ==
             [["var", "j", 1], ["while", ["<=", "j", count], refine]],
@@ -2215,7 +2222,8 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for name, field in [("precedes", "ensures"), ("strictSide", "requires"),
+        for name, field in [("textPresence", "ensures"), ("textConsequence", "requires"),
+                            ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
                             ("textBytes", "ensures"), ("textRank", "requires"),
                             ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
@@ -2498,6 +2506,9 @@ def check(source, graph, effects):
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
             ("confirmEntry", ["call", "textBytes", "sample"], "sample"),
+            ("confirmEntry", ["call", "knownOrder", "orderRow", ["at", "termValue", "q"], 0],
+                             ["call", "knownOrder", ["at", "termValue", "q"], "orderRow", 0]),
+            ("confirmEntry", ["+", ["call", "len", "best"], "strict"], ["call", "len", "best"]),
             ("entryWitness", ["&&", "adjusted", ["call", "confirmEntry", "n", "s", 0]], "adjusted"),
             ("entryWitness", ["call", "alignTrial", ["slice", "axisBase", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"],
              ["call", "alignTrial", ["slice", "axisCeil", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"]),
@@ -2660,6 +2671,7 @@ def check(source, graph, effects):
             ("symbolic", ["call", "checked", "joined", "at"], "joined"),
             ("symbolic", ["call", "precedes", "leftId", "rightId"], ["call", "precedes", "rightId", "leftId"]),
             ("symbolic", ["==", "answer", ["==", "k", ["text", "=="]]], "answer"),
+            ("symbolic", ["!=", "derived", 3], 1),
             ("symbolic", ["call", "knownOrder", "lx", "ly", 0], ["call", "knownOrder", "x", "y", 0]),
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow", 0],
              ["call", "sameTermOperand", "product", "product", 0]),
@@ -2845,6 +2857,10 @@ def check(source, graph, effects):
             ("compareValues", ["at", "orderedUse", ["at", "currentFn", 0]], 0),
             ("compareReads", ["<", "alignment", 0], ["==", "alignment", 0]),
             ("compareReads", ["at", "readHead", "y"], ["at", "readHead", "x"]),
+            ("refineOrder", ["*", "textRoute", "side"], "side"),
+            ("refineOrder", ["==", ["at", "formKind", "source"], ["text", "#"]], 1),
+            ("refineOrder", ["==", ["at", "hi", "opposite"], 0], ["==", ["at", "lo", "opposite"], 0]),
+            ("refineOrder", ["!=", "bound", 2], 1),
             ("refineOrder", ["!", "side"], "side"),
             ("refineOrder", ["*", "route", "side"], "side"),
             ("refineOrder", ["<", "route", 0], [">", "route", 0]),

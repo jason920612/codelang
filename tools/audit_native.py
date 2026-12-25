@@ -1440,7 +1440,7 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1466,6 +1466,27 @@ def check_unit_contracts(functions):
                     pre=ordered, uses=["Relation"])
     require(side == ["==", "result", ["?:", ["||", ["==", "predicate", 3],
             ["==", "predicate", 4]], -1, 1]], "incorrect strict sign for distinct strings")
+
+    # Positions have just three relevant classes: zero, the smaller
+    # positive value and the greater one. Relative order and membership
+    # in zero are unchanged by compressing any two nonnegative values.
+    positive = ["||", ["==", "side", 1], ["&&", [">=", "side", 0], ["==", "peerPositive", 1]]]
+    empty = ["&&", ["<=", "side", 0], ["==", "peerEmpty", 1]]
+    presence = contract("textPresence", [["side", [-2, 2]], ["peerPositive", [0, 1]],
+                        ["peerEmpty", [0, 1]]], [-2, 2])
+    require(presence == ["==", "result", ["?:", positive, 1, ["?:", empty, -2, 2]]],
+            "incorrect string zero projection")
+    consequence = contract("textConsequence", [["prior", [-2, 3]], ["equal", [0, 1]]], [-1, 3],
+                           pre=["||", ["==", "prior", -2], [">=", "prior", 2]])
+    require(consequence == ["==", "result", ["?:", ["==", "equal", 1], 0,
+            ["?:", ["==", "prior", 3], 3, ["?:", ["<", "prior", 0], -1, 1]]]],
+            "incorrect order after text equality check")
+    skip = ["||", ["||", ["||", ["<", "side", 0], ["==", "side", 3]], ["<", "candidate", "best"]],
+            ["&&", ["==", "candidate", "best"], ["||", ["==", "strict", 1], ["!=", "side", 1]]]]
+    prefix = contract("choosePrefix", [["best", ["string"]], ["candidate", ["string"]],
+                      ["strict", [0, 1]], ["side", [-2, 3]]], [0, 2])
+    require(prefix == ["==", "result", ["?:", skip, 0, ["?:", ["==", "side", 1], 2, 1]]],
+            "wrong lower endpoint for text trial")
 
     # A code of zero denotes only the empty sequence. No positive rank
     # can move between two lengths when its symbol changes.
@@ -3341,6 +3362,21 @@ def check_exclusions(bodies):
     pin = ["var", "fixed", ["?:", conjunction("x", ["!", "side"], count), fixed, 0]]
     route = call("orderRoute", root("v"), root("x"), root("y"))
     other = at("orderRight", "j")
+    def position(row):
+        return ["==", at("formKind", at("formRow", row)), ["text", "lex"]]
+
+    def subject(row):
+        return root(at("formA", at("formRow", row)))
+
+    from_length = ["?:", ["==", at("formKind", "source"), ["text", "#"]], at("formA", "source"), "v"]
+    presence = call("textPresence", ["*", "textRoute", "side"],
+                    [">", at("lo", "opposite"), 0], ["==", at("hi", "opposite"), 0])
+    project = guard(conjunction("x", position("x"), position("y")),
+        ["var", "source", at("formRow", "v")], ["var", "subject", root(from_length)],
+        ["var", "textRoute", call("orderRoute", "subject", subject("x"), subject("y"))],
+        guard("textRoute", ["var", "opposite", ["?:", ["<", "textRoute", 0], "x", "y"]],
+              ["var", "bound", presence], guard(["!=", "bound", 2],
+              ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"), 0, 0, "bound")])))
     require(operations(bodies["refineOrder"]) == [
         ["var", "j", 1], ["while", ["<=", "j", at("orderCount")], [
             ["var", "x", at("orderLeft", "j")], ["var", "y", other], ["var", "side", at("orderDir", "j")],
@@ -3348,7 +3384,7 @@ def check_exclusions(bodies):
             guard("route", ["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
                   ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
                               at("lo", "other"), at("hi", "other"), ["*", "route", "side"])]),
-            pin, guard("fixed", peer, ["var", "pos", count], *debit("pos"), scan),
+            project, pin, guard("fixed", peer, ["var", "pos", count], *debit("pos"), scan),
             ["set", "j", ["+", "j", 1]]]], ["return", "v"]],
         "refineOrder: invalid endpoint exclusion")
 
@@ -4956,8 +4992,9 @@ def lex_comparison():
             ["var", "side", call("knownOrder", "lx", "ly", 0)],
             condition(["&&", [">=", "side", -1], ["<=", "side", 1]], answer("side")),
             ["var", "answer", call("compareReads", "x", "y", "k", "at", "e", "demand")],
-            condition(["&&", ["==", "answer", ["==", "k", ["text", "=="]]], ["<", at("orderCount", 1), 32]],
-                      ["do", call("addOrder", "orderCount", "orderLeft", "orderRight", "orderDir", "lx", "ly", 0, 1)]),
+            ["var", "derived", call("textConsequence", "side", ["==", "answer", ["==", "k", ["text", "=="]]])],
+            condition(["&&", ["!=", "derived", 3], ["<", at("orderCount", 1), 32]],
+                      ["do", call("addOrder", "orderCount", "orderLeft", "orderRight", "orderDir", "lx", "ly", "derived", 1)]),
             ["return", constant_row("answer")]]])
 
 
@@ -5949,10 +5986,29 @@ def check_entry_witness(procedures):
     # The trial must always be replayed with an actual interned string.
     start = ["do", call("capture")]
     finish = ["set", "sample", call("finish")]
+    def trial(test, *items):
+        return ["if", test, list(items), []]
+
+    code = at("lo", "operand")
+    handle = ["+", ["%", ["-", code, 1], 131072], 1]
+    singleton = ["&&", [">", code, 0], ["==", code, at("hi", "operand")]]
+    valid = ["&&", ["<=", "id", at("strings", 1)], ["==", call("len", "id"), call("textBytes", code)]]
+    choice = call("choosePrefix", "best", "id", "strict", call("knownOrder", "orderRow", at("termValue", "q"), 0))
+    probe = trial(["==", at("termOp", "q"), ["text", "lex"]],
+        ["var", "operand", at("termA", "q")],
+        trial(singleton, ["var", "id", handle], trial(valid, ["var", "pick", choice],
+            trial("pick", ["set", "best", "id"], ["set", "strict", ["==", "pick", 2]]))))
+    limit = call("textBytes", at("hi", at("axisRow", "j")))
+    grow = trial(["&&", "best", ["<=", ["+", call("len", "best"), "strict"], limit]],
+        ["set", "sample", "best"], trial("strict", start, put("best"), put(["text", "\t"]), finish),
+        ["set", "copied", call("len", "sample")], ["set", "width", call("max", "width", "copied")])
+    propose = [["var", "best", 0], ["var", "strict", 0],
+               ["var", "q", ["?:", "orderRow", at("termCount"), 0]],
+               ["while", "q", [["set", "q", ["-", "q", 1]], probe]], grow]
     free = ["<", "position", 0]
     default = call("part", ["text", "ABCDEFGH"], ["%", ["-", "sample", 1], 8], 1)
     ordered = call("part", ["text", " !{|}~"], call("min", "position", 5), 1)
-    repeat = [["set", "sample", ["?:", free, default, ordered]], ["var", "copied", 1],
+    repeat = [["set", "sample", ["?:", free, default, ordered]], ["var", "copied", 1], *propose,
               ["while", ["<", "copied", "width"], [
                   ["var", "chunk", call("min", "copied", ["-", "width", "copied"])], start,
                   put("sample"), put(call("part", "sample", 0, "chunk")), finish,
@@ -5984,7 +6040,7 @@ def check_entry_witness(procedures):
     lex = ["&&", ["==", at("termOp", "p"), ["text", "lex"]], same]
     choose = ["if", ["&&", ["==", param_kind, ["text", "$string"]], varying], [
         ["var", "p", 0], ["while", ["<", "p", at("termCount")], [
-            ["if", lex, [["set", "position", at("lo", at("termValue", "p"))]], []],
+            ["if", lex, [["set", "orderRow", at("termValue", "p")], ["set", "position", at("lo", "orderRow")]], []],
             ["set", "p", ["+", "p", 1]]]]], []]
     prefix = ["if", ["&&", ["!", "sample"], [">", "position", 0]],
               [["set", "sample", call("part", ["text", "~~~~~~~~"], 0, call("min", "position", 8))]], []]
@@ -6002,7 +6058,7 @@ def check_entry_witness(procedures):
             ["var", "param", ["-", -1, at("axisSource", "j")]],
             ["if", [">=", "param", 0], [
                 outside(sample, at("low", "param"), at("high", "param")), ["var", "sample", sample],
-                ["var", "position", -1], choose, materialize, prefix, ["set", arg("param"), "sample"]], []], step]],
+                ["var", "position", -1], ["var", "orderRow", 0], choose, materialize, prefix, ["set", arg("param"), "sample"]], []], step]],
         ["return", ["&&", call("evaluateGuard", pre), at("evalValue", pre)]]],
         "confirmEntry: missing concrete precondition")
 

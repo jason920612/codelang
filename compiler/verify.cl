@@ -822,7 +822,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -959,13 +959,14 @@ unverified proc symbolic(e,frame,demand) uses [termOp,addOrder,orderLeft,orderRi
             [side] if (side>=-1 && side<=1) {
                 [interval,relation,predicate,side] return interval(relation(predicate,side),0,2);
             }
-            // A rank equality learned after both positions were cached
-            // must also connect those positions. This imports a consequence
-            // of the current path, without creating a new branch.
+            // A rank equality must also connect both cached positions.
+            // A disequality can strengthen an existing weak order.
+            // Neither consequence creates a new path choice.
             [compareReads,x,y,k,at,e,demand] var answer = compareReads(x,y,k,at,e,demand);
-            [answer,k,orderCount] if (answer==(k=="==") && orderCount[1]<32) {
-                [addOrder,orderCount,orderLeft,orderRight,orderDir,lx,ly]
-                    addOrder(orderCount,orderLeft,orderRight,orderDir,lx,ly,0,1);
+            [textConsequence,side,answer,k] var derived = textConsequence(side,answer==(k=="=="));
+            [derived,orderCount] if (derived!=3 && orderCount[1]<32) {
+                [addOrder,orderCount,orderLeft,orderRight,orderDir,lx,ly,derived]
+                    addOrder(orderCount,orderLeft,orderRight,orderDir,lx,ly,derived,1);
             }
             [interval,answer] return interval(answer,0,2);
         }

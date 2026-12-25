@@ -73,7 +73,7 @@ unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,co
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,capture,put,finish,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,capture,put,finish,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -100,11 +100,13 @@ unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,ter
             // endpoints. Use them to choose trial bytes for free
             // parameters. Only concrete replay can accept this input.
             [] var position = -1;
+            [] var orderRow = 0;
             [paramUnit,s,param,lo,axisRow,j,hi] if (paramUnit[s*8+param]=="$string" && lo[axisRow[j]]!=hi[axisRow[j]]) {
                 [] var p = 0;
                 [p,termCount] while (p<termCount[0]) {
                     [termOp,p,knownOrder,termA,axisRow,j] if (termOp[p]=="lex" && knownOrder(termA[p],axisRow[j],1)==0) {
-                        [lo,termValue,p] position = lo[termValue[p]];
+                        [termValue,p] orderRow = termValue[p];
+                        [lo,orderRow] position = lo[orderRow];
                     }
                     [p] p = p+1;
                 }
@@ -120,6 +122,39 @@ unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,ter
                 } else {
                     [part,sample,position,min] sample = position<0 ? part("ABCDEFGH",(sample-1)%8,1) : part(" !{|}~",min(position,5),1);
                     [] var copied = 1;
+                    // Search the bounded table once for an actual lower
+                    // endpoint. A strict endpoint needs one further byte.
+                    [] var best = 0;
+                    [] var strict = 0;
+                    [orderRow,termCount] var q = orderRow ? termCount[0] : 0;
+                    [q] while (q) {
+                        [q] q = q-1;
+                        [termOp,q] if (termOp[q]=="lex") {
+                            [termA,q] var operand = termA[q];
+                            [lo,operand,hi] if (lo[operand]>0 && lo[operand]==hi[operand]) {
+                                [lo,operand] var id = (lo[operand]-1)%131072+1;
+                                [id,strings,len,textBytes,lo,operand] if (id<=strings[1] && len(id)==textBytes(lo[operand])) {
+                                    [choosePrefix,best,id,strict,knownOrder,orderRow,termValue,q] var pick =
+                                        choosePrefix(best,id,strict,knownOrder(orderRow,termValue[q],0));
+                                    [pick] if (pick) {
+                                        [id] best = id;
+                                        [pick] strict = pick==2;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    [best,len,strict,textBytes,hi,axisRow,j] if (best && len(best)+strict<=textBytes(hi[axisRow[j]])) {
+                        [best] sample = best;
+                        [strict] if (strict) {
+                            [capture] capture();
+                            [put,best] put(best);
+                            [put] put("\t");
+                            [finish] sample = finish();
+                        }
+                        [len,sample] copied = len(sample);
+                        [max,width,copied] width = max(width,copied);
+                    }
                     [copied,width] while (copied<width) {
                         [min,width,copied] var chunk = min(copied,width-copied);
                         [capture] capture();

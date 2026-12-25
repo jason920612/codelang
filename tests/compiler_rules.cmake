@@ -54,6 +54,14 @@ string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ?
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
 string(REPLACE "operandRow(pair,selector,a,b,c,d)" "operandRow(pair,selector,b,a,c,d)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
+# Text positions carry only zero and nonzero into a length. Treating
+# weak order as strict or reversing a prefix comparison changes the rule.
+string(REPLACE "side == 1) { [] return 1; }\n    [peerPositive,side]" "side >= 1) { [] return 1; }\n    [peerPositive,side]" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TextPresence")
+string(REPLACE "return prior == -2 ? -1 : 3;" "return prior == -2 ? 1 : 3;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TextConsequence")
+string(REPLACE "if (best > candidate)" "if (best < candidate)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ChoosePrefix")
 # Reversing the strict comparison or choosing the other sign must fail.
 string(REPLACE "return b <= a ? 0 : 1;" "return a <= b ? 0 : 1;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) Precedes")

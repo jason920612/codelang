@@ -338,6 +338,62 @@ int main(void) {
 """)
         assert not invoke(exe)
 
+    # Stored lengths and current aliases of a text must use the same
+    # proof of emptiness. Reassigning a local changes its origin.
+    initial = (root / "examples/first_byte.cl").read_text(encoding="utf-8")
+    src.write_text(initial, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    exe = build(invoke(clc, "emit-c", src, "firstOrZero", "--strict"))
+    for value in ("", "A", " ", "訪客", "🙂", "x" * 4096):
+        expected = value.encode()[0] if value else 0
+        assert int(invoke(clc, "run", src, "firstOrZero", value, "--strict")) == expected
+        assert int(invoke(exe, value)) == expected
+    for old, new, error in [('text > ""', '"" < text', None),
+                            ('text > ""', 'text >= ""', "assertion"),
+                            ("return text[0]", "return text[1]", "index-range")]:
+        src.write_text(initial.replace(old, new))
+        invoke(clc, "check", src, "--strict", error=error)
+    assign = """intent Pick(s: string, t: string) -> 1..255 {
+    uses [];
+    requires s > "";
+    ensures result == s[0];
+}
+proc pick implements Pick {
+    [s] var label: string = s;
+    CHANGE
+    [label] return label[0];
+}
+"""
+    for change, error in [("", None), ('[] label = "";', "index-range"), ("[t] label = t;", "index-range")]:
+        src.write_text(assign.replace("CHANGE", change))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A nonempty lower bound in a callee contract guarantees a first
+    # byte, but the bound may be empty if the caller drops its guard.
+    through_call = """intent Later(a: string, b: string) -> string {
+    uses [];
+    ensures result >= a && result >= b && (result == a || result == b);
+}
+fn later implements Later {
+    return [a,b] = a < b ? b : a;
+}
+intent Initial(a: string, b: string) -> 0..1 {
+    uses [Later];
+    requires a > "";
+    ensures result == 1;
+}
+fn initial implements Initial {
+    let value [a,b,later] = later(a,b);
+    return [value] = value[0] > 0 ? 1 : 0;
+}
+"""
+    src.write_text(through_call)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(through_call.replace('requires a > "";', ""))
+    invoke(clc, "check", src, "--strict", error="index-range")
+
     # Guard witnesses must be real strings. Length and intern order cannot
     # imply byte order, even via a postcondition in a separate function.
     for guard, value, deps, error in [
@@ -346,6 +402,21 @@ int main(void) {
         ("a < b && !(b != c)", "a != c", "a,c", None),
         ("a <= b && b == c", "a < c", "a,c", "proof-required"),
         ("a <= b && b <= a", "a == b", "a,b", None),
+        ("a <= b && a != b", "a < b", "a,b", None),
+        ("a >= b && a != b", "a > b", "a,b", None),
+        ("a >= b && a != b", "#a > 0", "a", None),
+        ("a < b", "#b > 0", "b", None),
+        ("a < b", "#a > 0", "a", "proof-required"),
+        ("a <= b", "#b > 0", "b", "proof-required"),
+        ('a <= ""', "#a == 0", "a", None),
+        ('a > "" && #a == 0', "#a > 0", "a", "empty-domain"),
+        ('a > "" && a[0] == 65', "a[0] == 65", "a", None),
+        ('a >= "A" && a != "A"', 'a > "A"', "a", None),
+        ('a >= "a" && a >= "z" && a < "zz"', "#a > 0", "a", None),
+        ('a >= "訪客" && a > "訪客"', "#a > 0", "a", None),
+        ('a > "a" && a < "b"', "a[0] > 0", "a", None),
+        ('a > "z" && #a == 1', "a[0] > 0", "a", None),
+        ('a >= "' + "x" * 4096 + '"', "#a > 0", "a", None),
         ("a != b && a <= b", "a < b", "a,b", None),
         ("#a == 1 && #b == 1 && a < b", "a != b", "a,b", None),
         ('a > "z"', 'a > ""', "a", None),
@@ -360,7 +431,7 @@ int main(void) {
     uses []; requires {guard}; ensures result == 1;
 }}
 fn order implements Order {{ return [{deps}] = {value} ? 1 : 0; }}
-""")
+""", encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
     imported = """intent Floor(a: string, b: string) -> string {
     uses [];
