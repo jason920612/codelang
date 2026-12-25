@@ -8346,11 +8346,21 @@ def check_join_preamble(source, spec, span):
     require(source.startswith(expected), "compiler C preamble differs from verified string helper")
 
 
-def read_limits(data):
-    limits = json.loads(data)
+def read_limits(data, *, historical=False):
+    """Only an older Git baseline may consist of statement limits alone."""
+    record = json.loads(data)
+    if not isinstance(record, dict):
+        raise ValueError("invalid compiler exemption record")
+    if historical and all(type(n) is int for n in record.values()):
+        record = {"procedures": record}
+    elif set(record) != {"procedures", "expressions", "dependencySlots"}:
+        raise ValueError("missing or unknown compiler exemption fields")
+    limits = record.pop("procedures")
     if not isinstance(limits, dict) or any(type(n) is not int or n <= 0 for n in limits.values()):
         raise ValueError("invalid compiler exemption limits")
-    return limits
+    if any(type(n) is not int or n < 0 for n in record.values()):
+        raise ValueError("invalid compiler exemption totals")
+    return limits, record
 
 
 def native_exemptions(data):
@@ -8363,11 +8373,16 @@ def native_exemptions(data):
 
 def compare_exemptions(before, after, old_c, new_c):
     # A deletion cannot pay for a different waiver, even in the same file.
-    for name, count in after.items():
-        if name not in before:
+    previous, old_totals = before
+    current, totals = after
+    for name, count in current.items():
+        if name not in previous:
             raise ValueError(f"{name}: new compiler exemption")
-        if count > before[name]:
-            raise ValueError(f"{name}: exemption limit grew from {before[name]} to {count}")
+        if count > previous[name]:
+            raise ValueError(f"{name}: exemption limit grew from {previous[name]} to {count}")
+    for key, old in old_totals.items():
+        if key not in totals or totals[key] > old:
+            raise ValueError(f"{key}: exemption total cannot exceed {old}")
     for path, name in sorted(new_c - old_c):
         raise ValueError(f"{path}: {name}: new C exemption")
 
@@ -8393,19 +8408,47 @@ def check_exemption_history(base=None):
                  allow_missing=automatic).decode("ascii")
     if not commit:
         return
-    old = read_limits(git("cat-file", "blob", commit + ":bootstrap/exemptions.json"))
+    old = read_limits(git("cat-file", "blob", commit + ":bootstrap/exemptions.json"), historical=True)
     old_c = native_exemptions(git("cat-file", "blob", commit + ":bootstrap/native.json"))
     limits = read_limits(EXEMPTIONS.read_bytes())
     native = native_exemptions(RECORD.read_bytes())
     compare_exemptions(old, limits, old_c, native)
-    print(f"Exemptions vs {commit[:12]}: {len(old)} -> {len(limits)} procedures, "
-          f"{sum(old.values())} -> {sum(limits.values())} statements, {len(old_c)} -> {len(native)} C declarations.")
+    previous, old_totals = old
+    current, totals = limits
+    changes = ", ".join(f"{old_totals.get(key, 'unrecorded')} -> {value} {key}" for key, value in totals.items())
+    print(f"Exemptions vs {commit[:12]}: {len(previous)} -> {len(current)} procedures, "
+          f"{sum(previous.values())} -> {sum(current.values())} statements, {changes}, "
+          f"{len(old_c)} -> {len(native)} C declarations.")
+
+
+def expression_size(expr):
+    # The graph represents a name or number as one scalar. For a call
+    # or buffer access the name is part of the operator, not a child.
+    if not isinstance(expr, list) or expr[0] in ("text", "num"):
+        return 1
+    start = 2 if expr[0] in ("call", "at", "slice", "span") else 1
+    return 1 + sum(expression_size(child) for child in expr[start:])
+
+
+def exemption_size(proc):
+    # Each uses list and each statement list owns a terminating slot.
+    count, nodes, slots = 0, 0, len(proc["uses"]) + 1
+    for deps, kind, *args in graph_statements(proc["body"]):
+        count += 1
+        slots += len(deps) + 1
+        if kind in ("if", "while"):
+            args = args[:1]  # graph_statements visits the nested bodies.
+        elif kind == "var":
+            args = args[1:]  # The new name is not an input expression.
+        nodes += sum(expression_size(arg) for arg in args)
+    return count, nodes, slots
 
 
 def check_exemptions(graph):
     """Pin each bootstrap waiver independently of regenerable contract and effect locks."""
     from prove_runtime import require
-    limits = read_limits(EXEMPTIONS.read_bytes())
+    limits, expected = read_limits(EXEMPTIONS.read_bytes())
+    totals = {"expressions": 0, "dependencySlots": 0}
     for f in graph["functions"]:
         require(f["unverified"] is False and "allows" not in f, f["fn"] + ": new compiler exemption")
     actual = {}
@@ -8413,14 +8456,18 @@ def check_exemptions(graph):
         name = proc["proc"]
         require(proc["unverified"] is True and name not in actual and name in limits,
                 name + ": unreviewed compiler exemption")
-        count = sum(1 for _ in graph_statements(proc["body"]))
+        count, nodes, slots = exemption_size(proc)
+        totals["expressions"] += nodes
+        totals["dependencySlots"] += slots
         require(count <= limits[name], f"{name}: exemption grew from {limits[name]} to {count} statements")
         actual[name] = count
     # Keep no spare allowance after a reduction, including a full conversion.
     for name, limit in limits.items():
         require(actual.get(name) == limit,
                 f"{name}: lower exemption limit from {limit} to {actual.get(name, 0)} (remove if zero)")
-    return len(actual), sum(actual.values())
+    for key, count in totals.items():
+        require(count == expected[key], f"{key}: exempt bodies use {count}, recorded {expected[key]}")
+    return len(actual), sum(actual.values()), totals
 
 
 def audit_compiler(clc, source=None):
@@ -8481,7 +8528,7 @@ def audit_compiler(clc, source=None):
         check_snapshot_lookup(procedures)
         check_propagation(procedures)
         check_copy_sources(procedures)
-        exempt, statements = check_exemptions(parsed)
+        exempt, statements, totals = check_exemptions(parsed)
         strict = len(parsed["functions"])
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
@@ -8490,7 +8537,8 @@ def audit_compiler(clc, source=None):
           "entry witnesses, scaled ranges, versioned read hints, equation projections, "
           "expression construction, array window bounds, write histories and step charges.")
     print(f"Compiler graph: {strict} strict definitions, 0 allows definitions, "
-          f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")
+          f"{exempt} exempt definitions, {statements} statements, {totals['expressions']} expressions "
+          f"and {totals['dependencySlots']} dependency slots in exempt bodies.")
 
 
 def tree(node):

@@ -13,6 +13,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_choice_rules, c
                           check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, compare_exemptions,
+                          exemption_size, read_limits,
                           check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
@@ -617,14 +618,33 @@ def rejects(test, label):
 def check_exemption_changes():
     # Both the graph and its limits could be edited together. Compare each
     # name with its previous limit, including the file for C declarations.
-    previous = {"first": 3, "second": 2}
+    def record(procedures, nodes=9, slots=13):
+        return read_limits(json.dumps({"procedures": procedures, "expressions": nodes, "dependencySlots": slots}))
+
+    names = {"first": 3, "second": 2}
+    previous = record(names)
     old_c = {("one.c", "read")}
+    legacy = read_limits(json.dumps(names), historical=True)
+    compare_exemptions(legacy, previous, old_c, old_c)
     compare_exemptions(previous, previous, old_c, old_c)
-    compare_exemptions(previous, {"first": 2}, old_c, set())
-    for current in ({"first": 4, "second": 1}, {"first": 2, "third": 1}):
+    compare_exemptions(previous, record({"first": 2}, 4, 5), old_c, set())
+    rejects(lambda: read_limits(json.dumps(names)), "statement-only ledger for current checkout")
+    rejects(lambda: record(names, True), "non-integer expression count")
+    rejects(lambda: record(names, slots=-1), "negative dependency slots")
+    for current in (record({"first": 4, "second": 1}), record({"first": 2, "third": 1}),
+                    record({"first": 2}, 10, 8), record(names, 8, 14), legacy):
         rejects(lambda: compare_exemptions(previous, current, old_c, old_c), "relaxed compiler limits")
     for current in ({("one.c", "write")}, {("two.c", "read")}):
-        rejects(lambda: compare_exemptions(previous, {}, old_c, current), "transferred C exemption")
+        rejects(lambda: compare_exemptions(previous, record({}, 0, 0), old_c, current), "transferred C exemption")
+
+    sample = {"uses": ["write", "cells"], "body": [
+        [[], "var", "i", 0],
+        [["i"], "if", ["<", "i", 8], [
+            [["write", "cells", "i"], "do", ["call", "write", ["slice", "cells", "i", 1], ["text", "v"]]]],
+            [[["cells"], "set", ["at", "cells", 0], 1]]]]}
+    # Nodes: 1 initializer, 3 predicate, 5 call, 3 assignment.
+    # Slots: every list has one terminator, including the empty list.
+    require(exemption_size(sample) == (4, 12, 12), "wrong exemption totals for nested bodies")
 
 
 def check_storage():
@@ -2166,6 +2186,13 @@ def check(source, graph, effects):
                        dict(second, body=second["body"][1:]), *others],
                       [second, *others], [dict(first, body=first["body"][1:]), second, *others]):
             rejects(lambda: check_exemptions(dict(graph, procedures=procs)), "changed exemption limits")
+        # Statement count and waiver names are unchanged in both cases.
+        changed = dict(first, uses=[*first["uses"], "anotherEdge"])
+        rejects(lambda: check_exemptions(dict(graph, procedures=[changed, second, *others])), "extra dependency slot")
+        changed = json.loads(json.dumps(first))
+        value = next(s for s in graph_statements(changed["body"]) if s[1] == "return")
+        value[2] = ["+", value[2], 0]
+        rejects(lambda: check_exemptions(dict(graph, procedures=[changed, second, *others])), "extra expression")
         head, *rest = graph["functions"]
         for changed in (dict(head, unverified=True), dict(head, allows=[])):
             rejects(lambda: check_exemptions(dict(graph, functions=[changed, *rest])), "weakened strict definition")
