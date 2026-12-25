@@ -96,16 +96,29 @@ unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,ter
         [param] if (param>=0) {
             [axisSample,j,low,param,high] if (axisSample[j]<low[param] || axisSample[j]>high[param]) { [] return 0; }
             [axisSample,j] var sample = axisSample[j];
+            // A chain of strict inequalities has increasing lower
+            // endpoints. Use them to choose trial bytes for free
+            // parameters. Only concrete replay can accept this input.
+            [] var position = -1;
+            [paramUnit,s,param,lo,axisRow,j,hi] if (paramUnit[s*8+param]=="$string" && lo[axisRow[j]]!=hi[axisRow[j]]) {
+                [] var p = 0;
+                [p,termCount] while (p<termCount[0]) {
+                    [termOp,p,knownOrder,termA,axisRow,j] if (termOp[p]=="lex" && knownOrder(termA[p],axisRow[j],1)==0) {
+                        [lo,termValue,p] position = lo[termValue[p]];
+                    }
+                    [p] p = p+1;
+                }
+            }
             // Only the symbolic domain contains ranks. Replay the guard
             // with real strings. A rank without a literal is a proposal,
             // never a reason to accept an impossible combination of tests.
             [paramUnit,s,param,sample] if (paramUnit[s*8+param]=="$string" && sample) {
                 [textBytes,sample] var width = textBytes(sample);
                 [sample] var candidate = (sample-1)%131072+1;
-                [candidate,strings,len,width] if (candidate<=strings[1] && len(candidate)==width) {
+                [position,candidate,strings,len,width] if (position<0 && candidate<=strings[1] && len(candidate)==width) {
                     [candidate] sample = candidate;
                 } else {
-                    [part,sample] sample = part("ABCDEFGH",(sample-1)%8,1);
+                    [part,sample,position,min] sample = position<0 ? part("ABCDEFGH",(sample-1)%8,1) : part(" !{|}~",min(position,5),1);
                     [] var copied = 1;
                     [copied,width] while (copied<width) {
                         [min,width,copied] var chunk = min(copied,width-copied);
@@ -137,6 +150,9 @@ unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,ter
                     }
                     [t] t = t+1;
                 }
+            }
+            [sample,position] if (!sample && position>0) {
+                [part,min,position] sample = part("~~~~~~~~",0,min(position,8));
             }
             [env,argumentSlot,param,sample] env[argumentSlot(64,param)] = sample;
         }

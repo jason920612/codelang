@@ -54,10 +54,10 @@ unverified proc showExpr(e,mode) uses [extent,target,emitBytes,op,val,put,num,qu
         [showExpr,child,e,mode] showExpr(child[e*8],mode);
         [put,mode] return put(mode==2 ? "))" : ")");
     }
-    [mode,k,slot,e] if (mode==2 && (k=="==" || k=="!=") && slot[e]) {
+    [mode,k,slot,e] if (mode==2 && slot[e] && (k=="==" || k=="!=" || k=="<" || k=="<=" || k==">" || k==">=")) {
         [put] put("(cl_text_different("); [showExpr,child,e] showExpr(child[e*8],2);
         [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
-        [put,k] return put(k=="==" ? ")==0)" : ")!=0)");
+        [put] put(")"); [put,k] put(k); [put] return put("0)");
     }
     [k] if (k=="slice") {
         [mode] if (mode==2) {

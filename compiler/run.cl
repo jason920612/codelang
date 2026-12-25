@@ -1,7 +1,7 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
 buffer evalValue[65536];
-unverified proc applyValue(e,frame) uses [len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
+unverified proc applyValue(e,frame) uses [precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
     [k] if (k=="id" || k=="slice" || k=="at") {
@@ -38,6 +38,9 @@ unverified proc applyValue(e,frame) uses [len,frameSlot,argumentSlot,logicalWidt
     [k] if (k=="/") { [x,y] return x/y; }
     [k] if (k=="%") { [x,y] return x%y; }
     [k] if (k=="&&" || k=="||") { [y] return y!=0; }
+    [slot,e] if (slot[e]==2) {
+        [relation,comparisonCode,byte,k,x,y,precedes] return relation(comparisonCode(byte(k,0),byte(k,1)),x==y ? 0 : precedes(x,y) ? -1 : 1);
+    }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
 unverified proc runPure(f,argc) uses [paramUnit,outUnit,len,entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {

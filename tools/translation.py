@@ -112,18 +112,23 @@ def operation(expr, raw=False):
     return op, args
 
 
-def pure(expr, slots, bits=64):
+def pure(expr, slots, bits=64, strings=()):
     if not isinstance(expr, list):
         return slots[expr] if identifier(expr) else number(expr, bits)
     op, children = operation(expr)
+    if strings and any(isinstance(arg, str) and arg in strings for arg in children):
+        if op not in ("==", "!=", "<", "<=", ">", ">=") or not all(
+                isinstance(arg, str) and arg in strings for arg in children):
+            raise ValueError("unsupported string operands in strict compiler core")
+        return (op, ("call", "cl_text_different", *(slots[arg] for arg in children)), ("number", "0"))
     if op == "call":
         def argument(arg):
             if isinstance(arg, list) and arg[:1] == ["slice"]:
                 name, offset = array_argument(arg)
-                return ("+", slots[name], pure(offset, slots, bits))
-            return pure(arg, slots, bits)
+                return ("+", slots[name], pure(offset, slots, bits, strings))
+            return pure(arg, slots, bits, strings)
         return ("call", "f_" + children[0], *map(argument, children[1:]))
-    return (op, *(pure(arg, slots, bits) for arg in children))
+    return (op, *(pure(arg, slots, bits, strings) for arg in children))
 
 
 def view_extent(param):
@@ -630,6 +635,12 @@ class ContractGraph:
         return False
 
 
+def text_pointer(decl, *, initialized=False):
+    declaration(decl, readonly=True, initialized=initialized)
+    expect(isinstance(decl.type, c.PtrDecl) and not decl.type.quals, decl, "string pointer")
+    integer_type(decl.type.type, "char", readonly=True)
+
+
 def signature(function, names, spelling, inputs=None, updates=()):
     expect(len(names) <= 8, function, "too many parameters")
     if isinstance(function, c.FuncDef):
@@ -648,7 +659,10 @@ def signature(function, names, spelling, inputs=None, updates=()):
         expect([p.name for p in params] == names, decl, "parameter order")
         for i, param in enumerate(params):
             extent = view_extent(inputs[i]) if inputs else None
-            if extent is not None:
+            if spelling == "long long" and inputs and inputs[i][1] == ["string"]:
+                expect(extent is None, param, "string array")
+                text_pointer(param)
+            elif extent is not None:
                 readonly = inputs[i][0] not in updates
                 declaration(param, readonly=readonly)
                 expect(array_length(param.type, spelling, readonly=readonly) == extent,
@@ -675,11 +689,17 @@ def array_guard(loop, extent):
 def boundary(function, contract):
     bits = width(contract)
     slots = {v[0]: f"v{i}" for i, v in enumerate(contract["inputs"])}
-    signature(function, list(slots.values()), "V", contract["inputs"], update_parameters(contract))
+    strings = {name for name, bounds, *_ in contract["inputs"] if bounds == ["string"]}
+    names = [f"t{i}" if name in strings else slots[name] for i, name in enumerate(slots)]
+    signature(function, names, "V", contract["inputs"], update_parameters(contract))
     checks = []
     for param in contract["inputs"]:
         name, bounds = param[:2]
         extent = view_extent(param)
+        if name in strings:
+            expect(extent is None, function, "string array")
+            checks.append(((">", ("call", "strlen", slots[name]), ("number", "4096")), "string-length", None))
+            continue
         # cl_runtime.h fixes V to exactly the signed i64 domain. The graph
         # encodes both endpoints as canonical, lossless decimal strings.
         if bits == 64 and bounds[:2] == [str(-I64_MAX - 1), str(I64_MAX)]:
@@ -688,10 +708,18 @@ def boundary(function, contract):
         checks.append((("||", ("<", v, number(bounds[0], bits)), (">", v, number(bounds[1], bits))),
                        "argument-range", extent))
     if contract["requires"] is not None:
-        checks.append((("!", pure(contract["requires"], slots, bits)), "precondition", None))
+        checks.append((("!", pure(contract["requires"], slots, bits, strings)), "precondition", None))
     items = function.body.block_items or []
-    expect(len(items) == len(checks) + 1, function, "missing boundary check")
-    for item, (guard, code, extent) in zip(items, checks):
+    expect(len(items) == len(checks) + len(strings) + 1, function, "missing boundary check")
+    cursor = iter(items[:-1])
+    for guard, code, extent in checks:
+        item = next(cursor)
+        if code == "string-length":
+            slot = guard[1][2]
+            text_pointer(item, initialized=True)
+            expect(item.name == slot, item, "wrong string slot")
+            match(item.init, ("call", "cl_ptr", "t" + slot[1:]))
+            item = next(cursor)
         if extent is not None:
             item = array_guard(item, extent)
         expect(isinstance(item, c.If) and item.iffalse is None, item, "invalid guard")
@@ -701,7 +729,7 @@ def boundary(function, contract):
     match(items[-1].expr, ("call", "f_" + contract["fn"], *slots.values()))
 
 
-def block(body, statements, slots, limits, bits, updates):
+def block(body, statements, slots, limits, bits, updates, strings=()):
     statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
     expect(body is None or isinstance(body, c.Compound), body, "expected block")
     items = (body.block_items or []) if body else []
@@ -720,7 +748,7 @@ def block(body, statements, slots, limits, bits, updates):
                 match(item.init.exprs[0], ("number", "0"))
             else:
                 integer_type(item.type, "long long")
-                match(item.init, pure(init, slots, bits))
+                match(item.init, pure(init, slots, bits, strings))
             slots[name] = item.name
         elif kind == "set":
             dest, value = operands
@@ -728,19 +756,19 @@ def block(body, statements, slots, limits, bits, updates):
             if name in limits:
                 expect(name in updates and isinstance(dest, list) and dest[0] == "at",
                        item, "write to read-only input")
-            match(item, ("=", pure(dest, slots, bits), pure(value, slots, bits)))
+            match(item, ("=", pure(dest, slots, bits, strings), pure(value, slots, bits, strings)))
         elif kind == "return":
             expect(isinstance(item, c.Return), item, "return")
-            match(item.expr, pure(operands[0], slots, bits))
+            match(item.expr, pure(operands[0], slots, bits, strings))
         elif kind == "if":
             expect(isinstance(item, c.If), item, "branch")
-            match(item.cond, pure(operands[0], slots, bits))
-            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates)
-            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates)
+            match(item.cond, pure(operands[0], slots, bits, strings))
+            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates, strings)
+            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates, strings)
         elif kind == "while":
             expect(isinstance(item, c.While), item, "loop")
-            match(item.cond, pure(operands[0], slots, bits))
-            block(item.stmt, operands[2], slots.copy(), limits, bits, updates)
+            match(item.cond, pure(operands[0], slots, bits, strings))
+            block(item.stmt, operands[2], slots.copy(), limits, bits, updates, strings)
         else:
             raise ValueError(f"invalid checked statement {kind}")
 
@@ -753,8 +781,9 @@ def contracted(function, contract, contracts=None, reserved=()):
     expect(len(slots) == len(contract["inputs"]), function, "duplicate input")
     signature(function, list(slots.values()), "long long", contract["inputs"], updates)
     if "body" in contract:
-        limits = {v[0]: v[1][1] for v in contract["inputs"]}
-        block(function.body, contract["body"], slots, limits, bits, updates)
+        limits = {v[0]: v[1][1] for v in contract["inputs"] if v[1] != ["string"]}
+        strings = set(slots) - limits.keys()
+        block(function.body, contract["body"], slots, limits, bits, updates, strings)
         return audit
     items = function.body.block_items
     expect(len(items) == len(contract["nodes"]) + 1, function, "node count")

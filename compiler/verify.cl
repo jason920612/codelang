@@ -391,7 +391,7 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
 // verified child are unconditional premises. Keep the original order
 // even if signed endpoints cannot be subtracted. Shift only the affine
 // copy, so <= never becomes a strict edge between the original values.
-unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,interval,facts,copyVal,sign] {
+unverified proc importBounds(e,frame,resultSlot) uses [checked,arithmeticTerm,lo,hi,formRow,choiceSite,activeCall,choiceInfo,choiceKind,direction,pendingArms,choiceGroups,choiceRows,groupOffset,storeChoices,collectChoices,formKind,formA,formB,recordOperands,env,contractOrder,comparisonCode,byte,orderCount,orderLeft,orderRight,orderDir,addOrder,recordChoice,op,child,importBounds,slot,mentions,height,symbolic,loc,add,opaque,interval,facts,copyVal,sign] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -428,10 +428,18 @@ unverified proc importBounds(e,frame,resultSlot) uses [formRow,choiceSite,active
     [symbolic,y,frame] var b = symbolic(y,frame,0);
     [loc,e] var at = loc[e];
     [orderCount] if (orderCount[1]<32) {
+        // Only lexicographic positions carry ordered text bounds.
+        // Never pass their relation to the affine length encoding.
+        [slot,e] if (slot[e]==2) {
+            [a,checked,arithmeticTerm,interval,lo,hi,at] a =
+                checked(arithmeticTerm(interval(lo[a]>0,hi[a]>0 ? 2147483647 : 0,0),"lex",a,a),at);
+            [b,checked,arithmeticTerm,interval,lo,hi,at] b =
+                checked(arithmeticTerm(interval(lo[b]>0,hi[b]>0 ? 2147483647 : 0,0),"lex",b,b),at);
+        }
         [addOrder,orderCount,orderLeft,orderRight,orderDir,a,b,bound]
             addOrder(orderCount,orderLeft,orderRight,orderDir,a,b,bound,1);
     }
-    [opaque,a,b,facts] if (opaque[a] || opaque[b] || facts[0]>=32) { [] return 0; }
+    [slot,e,opaque,a,b,facts] if (slot[e]==2 || opaque[a] || opaque[b] || facts[0]>=32) { [] return 0; }
     [add,a,b,at] var v = add(a,b,-1,at);
     [opaque,v,facts] if (opaque[v] || facts[0]>=32) { [] return 0; }
     [sign,bound] var side = sign(bound);
@@ -814,7 +822,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -917,6 +925,50 @@ unverified proc symbolic(e,frame,demand) uses [textRank,textBytes,len,demandLeft
         [original] if (!original) { [interval] return interval(0,0,2); }
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
+    }
+    // Byte length encodings have no lexicographic meaning. Give each
+    // string a separate position in the finite order of this proof path.
+    // Zero belongs only to the empty string. Equal strings share a row.
+    // A length or byte term alone cannot provide ordering evidence.
+    [slot,e,orderCount,termCount] var prior = slot[e]==1 && orderCount[0] ? termCount[0] : 0;
+    [prior,termOp] while (prior && termOp[prior-1]!="lex") { [prior] prior = prior-1; }
+    [slot,e,prior] if (slot[e]==2 || prior) {
+        [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
+        [slot,e] if (slot[e]==2) {
+            [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
+                [interval,relation,predicate] return interval(relation(predicate,0),0,2);
+            }
+            [lo,x,y,hi] if (lo[x]>0 && lo[y]>0 && lo[x]==hi[x] && lo[y]==hi[y]) {
+                [lo,x] var leftId = (lo[x]-1)%131072+1;
+                [lo,y] var rightId = (lo[y]-1)%131072+1;
+                [strings,leftId,rightId,len,textBytes,lo,x,y] if (leftId<=strings[1] && rightId<=strings[1] &&
+                    len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
+                    [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
+                }
+            }
+        }
+        [checked,arithmeticTerm,interval,lo,x,hi,at] var lx =
+            checked(arithmeticTerm(interval(lo[x]>0,hi[x]>0 ? 2147483647 : 0,0),"lex",x,x),at);
+        [checked,arithmeticTerm,interval,lo,y,hi,at] var ly =
+            checked(arithmeticTerm(interval(lo[y]>0,hi[y]>0 ? 2147483647 : 0,0),"lex",y,y),at);
+        [slot,e] if (slot[e]==2) {
+            [lx] x = lx;
+            [ly] y = ly;
+        } else {
+            [knownOrder,lx,ly] var side = knownOrder(lx,ly,0);
+            [side] if (side>=-1 && side<=1) {
+                [interval,relation,predicate,side] return interval(relation(predicate,side),0,2);
+            }
+            // A rank equality learned after both positions were cached
+            // must also connect those positions. This imports a consequence
+            // of the current path, without creating a new branch.
+            [compareReads,x,y,k,at,e,demand] var answer = compareReads(x,y,k,at,e,demand);
+            [answer,k,orderCount] if (answer==(k=="==") && orderCount[1]<32) {
+                [addOrder,orderCount,orderLeft,orderRight,orderDir,lx,ly]
+                    addOrder(orderCount,orderLeft,orderRight,orderDir,lx,ly,0,1);
+            }
+            [interval,answer] return interval(answer,0,2);
+        }
     }
     [interval,compareReads,x,y,k,at,e,demand] return interval(compareReads(x,y,k,at,e,demand),0,2);
 }

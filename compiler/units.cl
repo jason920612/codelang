@@ -83,11 +83,12 @@ unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,sp
     [k] if (k=="?:") {
         [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
     }
-    // Equality has no variable slot. Record content comparison in
-    // its binding metadata without changing the expression tree.
-    [stringRule,a,b,k] var textOp = stringRule(a=="$string",b=="$string",k=="==" || k=="!=" ? 1 : 2);
+    // A comparison has no variable slot. Distinguish equality (1)
+    // from byte order (2), keeping arithmetic and integer comparisons at 0.
+    [k] var ordered = k=="<" || k=="<=" || k==">" || k==">=";
+    [stringRule,a,b,k,ordered] var textOp = stringRule(a=="$string",b=="$string",k=="==" || k=="!=" || ordered ? 1 : 2);
     [textOp] if (textOp<0) { [issue,at,k] issue(at,"type",k); }
-    [textOp] if (textOp) { [slot,e] slot[e] = 1; [] return 0; }
+    [textOp] if (textOp) { [slot,e,ordered] slot[e] = ordered ? 2 : 1; [] return 0; }
     [k] if (k=="*" || k=="/") {
         [unitPair,a,b,k,at] return unitPair(a,b,k=="*" ? 1 : -1,at);
     }

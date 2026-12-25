@@ -56,11 +56,12 @@ unverified proc bodyKey(f) uses [strings,outUnit,paramUnit,uses,edge,seen,fnName
         [strings] if (strings[0]) {
             [outUnit,spec,f] if (outUnit[spec[f]]=="$string") { [put] put("t"); }
             [uses,spec,f] var d = uses[spec[f]];
-            [d] while (d) {
+            // Edges are contiguous. Each value is a name, not a cursor.
+            [edge,d] while (edge[d]) {
                 [outUnit,seen,d] if (outUnit[seen[d]]=="$string") {
                     [put] put("+"); [quote,fnName,impl,seen,d] quote(fnName[impl[seen[d]]]);
                 }
-                [edge,d] d = edge[d];
+                [d] d = d+1;
             }
         }
         [num,exempt,f] num(exempt[f]);

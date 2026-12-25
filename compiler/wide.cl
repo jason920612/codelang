@@ -182,7 +182,7 @@ unverified proc refineOrder(v) uses [disjointCount,disjointLeft,disjointRight,ch
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e,demand) uses [demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e,demand) uses [strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -323,6 +323,18 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [demandEnd,mergeSigns,orde
         [relation,k] return relation(k,1);
     }
     [direction,j,inclusive] var evidence = direction[j] ? direction[j] : inclusive;
+    // Equality of two lexicographic positions means equality of text.
+    // A proven difference of text ranks excludes equality only. Derive
+    // the direction from this predicate's outcome, never from the ranks.
+    [direction,j,k,formKind,formRow,a,b] if (!direction[j] && k!=2 && k!=5 &&
+        formKind[formRow[a]]=="lex" && formKind[formRow[b]]=="lex") {
+        [formA,formRow,a] var leftText = formA[formRow[a]];
+        [formA,formRow,b] var rightText = formA[formRow[b]];
+        [knownOrder,leftText,rightText] var ranks = knownOrder(leftText,rightText,0);
+        [ranks,distinctIndices,leftText,rightText] if (ranks==-1 || ranks==1 || distinctIndices(leftText,rightText)) {
+            [strictSide,k] evidence = strictSide(k);
+        }
+    }
     [addOrder,orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence]
         addOrder(orderCount,orderLeft,orderRight,orderDir,originalLeft,originalRight,evidence,0);
     [a,originalLeft,b,originalRight] if (a!=originalLeft || b!=originalRight) {

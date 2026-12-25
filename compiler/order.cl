@@ -146,6 +146,19 @@ fn relation implements Relation {
         cmp > 0 ? (predicate >= 4 ? 1 : 0) : (predicate == 2 || predicate == 3 || predicate == 6 ? 1 : 0);
 }
 
+// On a zero replay digit, two distinct strings have exactly one
+// strict order with the same truth value as the inclusive endpoint.
+intent StrictSide(predicate: 1..6 @Predicate) -> -1..1 {
+    uses [Relation];
+    requires predicate != 2 && predicate != 5;
+    ensures result == (predicate == 3 || predicate == 4 ? -1 : 1);
+}
+proc strictSide implements StrictSide {
+    [predicate] var side: -1..1 = predicate == 1 || predicate == 6 ? 1 : -1;
+    [relation,predicate,side] assert side != 0 && relation(predicate,side) == relation(predicate,0);
+    [side] return side;
+}
+
 // A result of 2 means the path must split. No enumeration of input
 // values is needed. A non-singleton interval is [0,1], [-1,0] or
 // [-1,1]. The endpoints of the last interval agree for == and !=,
@@ -666,7 +679,7 @@ proc entryOrder implements EntryOrder {
 }
 
 // Choices can contribute up to 64 edges. The other 32 slots hold
-// unconditional callee guarantees, which never create path choices.
+// callee guarantees and text equalities imported without a new choice.
 // total[0] counts all entries, total[1] counts only imported entries.
 // total[2] is zero until the first equality on this path.
 intent AddOrder(total[3]: 0..96, leftRows[97]: 0..32767,

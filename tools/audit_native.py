@@ -1440,8 +1440,8 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
-UNIT_PROCEDURES = ("unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
+UNIT_FUNCTIONS = ("precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_PROCEDURES = ("applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
 
@@ -1458,6 +1458,14 @@ def check_unit_contracts(functions):
                 and spec.get("requires") == pre and spec.get("updates") == writes
                 and spec["uses"] == list(uses) and spec.get("ensures"), name + ": incorrect unit interface")
         return spec["ensures"]
+
+    require(contract("precedes", [[x, ["string"]] for x in ("a", "b")], [0, 1]) ==
+            ["==", "result", ["?:", ["<", "a", "b"], 1, 0]], "incorrect byte order")
+    ordered = ["&&", ["!=", "predicate", 2], ["!=", "predicate", 5]]
+    side = contract("strictSide", [["predicate", [1, 6, "Predicate"]]], [-1, 1],
+                    pre=ordered, uses=["Relation"])
+    require(side == ["==", "result", ["?:", ["||", ["==", "predicate", 3],
+            ["==", "predicate", 4]], -1, 1]], "incorrect strict sign for distinct strings")
 
     # A code of zero denotes only the empty sequence. No positive rank
     # can move between two lengths when its symbol changes.
@@ -1542,6 +1550,29 @@ def check_unit_contracts(functions):
             "incorrect signed factor contract")
 
 
+# For two validated inputs, every preceding byte must be equal and
+# nonzero before advancing. At the shorter length, at least one is zero.
+# The first unsigned difference fits int and determines the order.
+TEXT_HEADER = """#ifndef CL_STRING_DEFINED
+#define CL_STRING_DEFINED
+struct cl_string { char data[4097]; };
+#endif
+"""
+TEXT_HELPERS = ("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\n", """static inline int cl_text_different(const char *a, const char *b) {
+    for (int i=0; i<=4096; ++i) {
+        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];
+        if (!a[i]) return 0;
+    }
+    return 1;
+}
+""", """static inline int cl_text_length(const char *s) {
+    for (int i=0; i<=4096; ++i) if (!s[i]) return i;
+    return -1;
+}
+#endif
+""")
+
+
 def check_unit_storage(procedures, buffers):
     """Bind unit decisions to the selected types, source positions and signed factor rows."""
     from prove_runtime import require
@@ -1591,6 +1622,21 @@ def check_unit_storage(procedures, buffers):
     out = at("outUnit", at("spec", "f"))
     param = at("paramUnit", ["+", ["*", "s", 8], "j"])
     value = at("varUnit", slot)
+    predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
+    comparison = ["?:", ["==", "x", "y"], 0, lex_sign("x", "y")]
+    require(bodies["applyValue"][-2:] == [
+        guard(["==", at("slot", "e"), 2], ["return", call("relation", predicate, comparison)]),
+        ["return", call("relation", predicate, call("orderSign", "x", "y"))]], "wrong comparison operands")
+    operators = kind("==")
+    for token in ("!=", "<", "<=", ">", ">="):
+        operators = ["||", operators, kind(token)]
+    emit = ["&&", ["&&", ["==", "mode", 2], at("slot", "e")], operators]
+    require(bodies["showExpr"][7] == guard(emit,
+            do("put", text("(cl_text_different(")), do("showExpr", at("child", args), 2), do("put", text(",")),
+            do("showExpr", at("child", ["+", args, 1]), 2), do("put", text(")")), do("put", "k"),
+            ["return", call("put", text("0)"))]), "wrong C string comparison")
+    require(bodies["emitModule"][6] == guard(at("strings"), *(do("put", text(s)) for s in TEXT_HELPERS)),
+            "incorrect freestanding byte comparison")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
         guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
@@ -1617,9 +1663,10 @@ def check_unit_storage(procedures, buffers):
         guard(["||", kind("neg"), kind("!")], guard(["==", "a", marker], bad), ["return", "a"]),
         ["var", "b", measure(at("child", ["+", args, 1]))],
         guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),
-        ["var", "textOp", string_rule(["?:", ["||", kind("=="), kind("!=")], 1, 2])],
+        ["var", "ordered", ["||", ["||", ["||", kind("<"), kind("<=")], kind(">")], kind(">=")]],
+        ["var", "textOp", string_rule(["?:", ["||", ["||", kind("=="), kind("!=")], "ordered"], 1, 2])],
         guard(["<", "textOp", 0], bad),
-        guard("textOp", ["set", at("slot", "e"), 1], ["return", 0]),
+        guard("textOp", ["set", at("slot", "e"), ["?:", "ordered", 2, 1]], ["return", 0]),
         guard(["||", kind("*"), kind("/")], ["return", pair("a", "b", ["?:", kind("*"), 1, -1])]),
         ["var", "merged", pair("a", "b")],
         guard(["||", ["||", kind("+"), kind("-")], kind("%")], ["return", call("concreteUnit", "merged")]),
@@ -2292,6 +2339,18 @@ def check_guard_plan(bodies):
         put("<="), ["return", call("tmp", "right")]], "emitBefore: incorrect slice endpoint")
     index = at("guardPairs", "i")
     first = at("body", "f")
+    # uses points to the first contiguous name. Following edge[d] as
+    # a cursor can cycle or skip a directly imported string result.
+    string = ["text", "$string"]
+    spec = at("spec", "f")
+    dep = at("seen", "d")
+    require(bodies["bodyKey"][-2][2][0] == guard(at("strings"),
+            guard(["==", at("outUnit", spec), string], put("t")),
+            ["var", "d", at("uses", spec)],
+            ["while", at("edge", "d"), [
+                guard(["==", at("outUnit", dep), string], put("+"),
+                      ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]]),
+            "bodyKey: incorrect string dependency traversal")
     require(bodies["bodyKey"][-2][3][-2:] == [
         ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
             guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
@@ -3324,7 +3383,7 @@ def check_demands(procedures):
     branch = call("symbolic", at("child", ["+", base, ["?:", at("lo", "x"), 1, 2]]), "frame", "demand")
     permitted = {
         "checkPath": [call("symbolic", at("pre", "s"), 0, 1)],
-        "symbolic": [symbolic_left(), branch, right, call("compareReads", "x", "y", "k", "at", "e", "demand")],
+        "symbolic": [symbolic_left(), branch, right, *([call("compareReads", "x", "y", "k", "at", "e", "demand")] * 2)],
         "compareReads": [call("compareValues", "a", "b", "predicate", "at", "e", "demand")],
     }
     params = {"symbolic": "e frame demand", "compareValues": "a b k at e demand",
@@ -3433,7 +3492,7 @@ def check_replay(bodies):
     varying = ["&&", *[["<", at("lo", x), at("hi", x)] for x in ("a", "b")]]
     merged = call("mergeSigns", "k", at("orderedUse", at("currentFn")), at("collecting"),
                   "first", "last", varying, at("disjointCount"))
-    require(signed[17:28] == [
+    require(signed[17:29] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
@@ -3456,7 +3515,7 @@ def check_replay(bodies):
             ["do", call("recordDistinct", "disjointCount", "disjointLeft", "disjointRight",
                         "originalLeft", "originalRight")],
             ["set", at("corner"), 0], ["return", call("relation", "k", 1)]], []],
-        ["var", "evidence", ["?:", digit, digit, "inclusive"]]], "compareValues: wrong comparison choice")
+        ["var", "evidence", ["?:", digit, digit, "inclusive"]], lex_exclusion()], "compareValues: wrong comparison choice")
     # Check every access that can publish another choice or change its identity.
     # A second write inside the same procedure leaves its effect list unchanged.
     writers = {"compareValues", "compareReads", "importBounds"}
@@ -3579,13 +3638,15 @@ def check_contract_import(procedures):
                 ["var", "a", call("symbolic", "x", "frame", 0)],
                 ["var", "b", call("symbolic", "y", "frame", 0)], ["var", "at", at("loc", "e")]] and
             bounds[14][:2] == ["if", ["<", at("orderCount", 1), 32]] and
-            strip(bounds[14][2]) == [["do", call("addOrder", *rows, "a", "b", "bound", 1)]]
+            operations(bounds[14][2]) == [
+                ["if", ["==", at("slot", "e"), 2], [["set", row, lex_position(row)] for row in ("a", "b")], []],
+                ["do", call("addOrder", *rows, "a", "b", "bound", 1)]]
             and not bounds[14][3], "incorrect contract order or operands")
     # For integers a <= b is equivalent to a-b-1 < 0. Only the affine
     # difference is shifted, never the endpoints of the original edge.
     shift = bounds[19]
     require(bounds[15:19] == [
-                skip_if(["||", ["||", at("opaque", "a"), at("opaque", "b")], full]),
+                skip_if(["||", ["||", ["||", ["==", at("slot", "e"), 2], at("opaque", "a")], at("opaque", "b")], full]),
                 ["var", "v", call("add", "a", "b", -1, "at")],
                 skip_if(["||", at("opaque", "v"), full]),
                 ["var", "side", call("sign", "bound")]] and
@@ -4852,6 +4913,67 @@ def length_row(row):
     return call("interval", call("textBytes", at("lo", row)), call("textBytes", at("hi", row)), 0)
 
 
+def lex_interval(row):
+    # A path can only name 32767 rows. Positive positions leave room
+    # for all distinct nonempty values, with position zero reserved for "".
+    return call("interval", [">", at("lo", row), 0],
+                ["?:", [">", at("hi", row), 0], 2147483647, 0], 0)
+
+
+def lex_position(row):
+    return call("checked", call("arithmeticTerm", lex_interval(row), ["text", "lex"], row, row), "at")
+
+
+def lex_sign(a, b):
+    return ["?:", call("precedes", a, b), -1, 1]
+
+
+def lex_comparison():
+    def condition(test, *body):
+        return ["if", test, list(body), []]
+
+    def answer(side):
+        return ["return", constant_row(call("relation", "predicate", side))]
+
+    def literal(row):
+        return ["+", ["%", ["-", at("lo", row), 1], 131072], 1]
+
+    def width(name, row):
+        return ["==", call("len", name), call("textBytes", at("lo", row))]
+
+    x, y = at("lo", "x"), at("lo", "y")
+    pinned = ["&&", ["&&", ["&&", [">", x, 0], [">", y, 0]], ["==", x, at("hi", "x")]], ["==", y, at("hi", "y")]]
+    ids = ["&&", ["<=", "leftId", at("strings", 1)], ["<=", "rightId", at("strings", 1)]]
+    valid = ["&&", ["&&", ids, width("leftId", "x")], width("rightId", "y")]
+    ordered = ["==", at("slot", "e"), 2]
+    return condition(["||", ordered, "prior"],
+        ["var", "predicate", call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))],
+        condition(ordered, condition(["==", call("knownOrder", "x", "y", 1), 0], answer(0)),
+                  condition(pinned, ["var", "leftId", literal("x")], ["var", "rightId", literal("y")],
+                            condition(valid, answer(lex_sign("leftId", "rightId"))))),
+        ["var", "lx", lex_position("x")], ["var", "ly", lex_position("y")],
+        ["if", ordered, [["set", "x", "lx"], ["set", "y", "ly"]], [
+            ["var", "side", call("knownOrder", "lx", "ly", 0)],
+            condition(["&&", [">=", "side", -1], ["<=", "side", 1]], answer("side")),
+            ["var", "answer", call("compareReads", "x", "y", "k", "at", "e", "demand")],
+            condition(["&&", ["==", "answer", ["==", "k", ["text", "=="]]], ["<", at("orderCount", 1), 32]],
+                      ["do", call("addOrder", "orderCount", "orderLeft", "orderRight", "orderDir", "lx", "ly", 0, 1)]),
+            ["return", constant_row("answer")]]])
+
+
+def lex_exclusion():
+    left, right = at("formRow", "a"), at("formRow", "b")
+    zero = ["&&", ["&&", ["!", at("direction", "j")], ["!=", "k", 2]], ["!=", "k", 5]]
+    pair = ["&&", ["&&", zero, ["==", at("formKind", left), ["text", "lex"]]],
+            ["==", at("formKind", right), ["text", "lex"]]]
+    distinct = ["||", ["||", ["==", "ranks", -1], ["==", "ranks", 1]],
+                call("distinctIndices", "leftText", "rightText")]
+    return ["if", pair, [
+        ["var", "leftText", at("formA", left)], ["var", "rightText", at("formA", right)],
+        ["var", "ranks", call("knownOrder", "leftText", "rightText", 0)],
+        ["if", distinct, [["set", "evidence", call("strictSide", "k")]], []]], []]
+
+
 def interval_sources():
     point = constant_row
     zero = point(0)
@@ -4866,7 +4988,7 @@ def interval_sources():
         "compareValues": ("a b k at e demand", [zero]),
         "add": ("a b k at", [zero, computed]),
         "multiply": ("a b at partial", [corners]),
-        "importBounds": ("e frame resultSlot", [point("side")]),
+        "importBounds": ("e frame resultSlot", [lex_interval("a"), lex_interval("b"), point("side")]),
         "symbolicCall": ("e frame", [output]),
         "unpackDigit": ("x y modulo at", [zero] * 3),
         "multipleRange": ("pair a b at", [computed]),
@@ -4876,6 +4998,9 @@ def interval_sources():
                                  call("interval", 1, 255, 0)]),
         "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
                                   point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero, zero,
+                                 point(call("relation", "predicate", 0)),
+                                 point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
+                                 lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
         "proveUnique": ("f s actual", [output]),
         "checkPath": ("f s byDefinition", [call("interval", at("low", "j"), at("high", "j"), 1)]),
@@ -5236,6 +5361,10 @@ def check_term_evidence(procedures):
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
+        ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],
+        ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
+         [["set", "prior", ["-", "prior", 1]]]],
+        lex_comparison(),
         ["return", constant_row(call("compareReads", "x", "y", "k", "at", "e", "demand"))]],
         "symbolic: inconsistent arithmetic evidence")
 
@@ -5820,7 +5949,10 @@ def check_entry_witness(procedures):
     # The trial must always be replayed with an actual interned string.
     start = ["do", call("capture")]
     finish = ["set", "sample", call("finish")]
-    repeat = [["set", "sample", call("part", ["text", "ABCDEFGH"], ["%", ["-", "sample", 1], 8], 1)], ["var", "copied", 1],
+    free = ["<", "position", 0]
+    default = call("part", ["text", "ABCDEFGH"], ["%", ["-", "sample", 1], 8], 1)
+    ordered = call("part", ["text", " !{|}~"], call("min", "position", 5), 1)
+    repeat = [["set", "sample", ["?:", free, default, ordered]], ["var", "copied", 1],
               ["while", ["<", "copied", "width"], [
                   ["var", "chunk", call("min", "copied", ["-", "width", "copied"])], start,
                   put("sample"), put(call("part", "sample", 0, "chunk")), finish,
@@ -5841,11 +5973,21 @@ def check_entry_witness(procedures):
     materialize = ["if", ["&&", ["==", param_kind, ["text", "$string"]], "sample"], [
         ["var", "width", call("textBytes", "sample")],
         ["var", "candidate", ["+", ["%", ["-", "sample", 1], 131072], 1]],
-        ["if", ["&&", ["<=", "candidate", at("strings", 1)], ["==", call("len", "candidate"), "width"]],
+        ["if", ["&&", ["&&", free, ["<=", "candidate", at("strings", 1)]], ["==", call("len", "candidate"), "width"]],
          [["set", "sample", "candidate"]], repeat],
         ["var", "t", 0], ["while", ["<", "t", at("termCount")], [
             ["if", match, [["var", "indexRow", at("termB", "t")], ["if", fixed, amend, []]], []],
             ["set", "t", ["+", "t", 1]]]]], []]
+    axis = at("axisRow", "j")
+    varying = ["!=", at("lo", axis), at("hi", axis)]
+    same = ["==", call("knownOrder", at("termA", "p"), axis, 1), 0]
+    lex = ["&&", ["==", at("termOp", "p"), ["text", "lex"]], same]
+    choose = ["if", ["&&", ["==", param_kind, ["text", "$string"]], varying], [
+        ["var", "p", 0], ["while", ["<", "p", at("termCount")], [
+            ["if", lex, [["set", "position", at("lo", at("termValue", "p"))]], []],
+            ["set", "p", ["+", "p", 1]]]]], []]
+    prefix = ["if", ["&&", ["!", "sample"], [">", "position", 0]],
+              [["set", "sample", call("part", ["text", "~~~~~~~~"], 0, call("min", "position", 8))]], []]
     require(bodies["confirmEntry"] == [
         ["var", "j", 0], ["var", "base", 0],
         ["while", ["<", "j", at("inputs", "s")], [
@@ -5860,7 +6002,7 @@ def check_entry_witness(procedures):
             ["var", "param", ["-", -1, at("axisSource", "j")]],
             ["if", [">=", "param", 0], [
                 outside(sample, at("low", "param"), at("high", "param")), ["var", "sample", sample],
-                materialize, ["set", arg("param"), "sample"]], []], step]],
+                ["var", "position", -1], choose, materialize, prefix, ["set", arg("param"), "sample"]], []], step]],
         ["return", ["&&", call("evaluateGuard", pre), at("evalValue", pre)]]],
         "confirmEntry: missing concrete precondition")
 

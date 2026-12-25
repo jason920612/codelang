@@ -670,6 +670,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_literal_layout, "incorrect slice guards"),
         ("planGuards", "guardPairs[site, 1]", "guardPairs[e, 1]",
          check_literal_layout, "incorrect slice guards"),
+        ("bodyKey", "[d] d = (d + 1);", "[edge,d] d = edge[d];",
+         check_literal_layout, "incorrect string dependency traversal"),
         ("bodyKey", "(i <= lastGuard[f])", "(i < lastGuard[f])",
          check_literal_layout, "incorrect slice guard key"),
         ("summarize", "pending[tail, 1]", "pending[tail * 0, 1]",
@@ -2119,6 +2121,23 @@ fn same implements Same {
         assert execute(*args, "--incremental", cache)[0] == cold
         code, log = execute(*args, "--incremental", cache)
         assert code == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+    # A length comparison or a reversed predicate cannot reuse byte-order
+    # evidence. A rejected edit must leave the single snapshot intact.
+    code = (ROOT / "examples/text_order.cl").read_text(encoding="utf-8")
+    args = (CLC, "emit-c", src, "compareText", "--strict")
+    src.write_text(code, encoding="utf-8")
+    cold = execute(*args)[0]
+    assert execute(*args, "--incremental", cache)[0] == cold
+    before = cache.read_bytes()
+    for wrong in ("a <= b", "#b <= #a"):
+        src.write_text(code.replace("b <= a", wrong), encoding="utf-8")
+        result, log = execute(*args, "--incremental", cache, ok=False)
+        assert not result and "proof-required CompareText" in log and cache.read_bytes() == before, log
+    src.write_text(code, encoding="utf-8")
+    warm, log = execute(*args, "--incremental", cache)
+    assert warm == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
     assert set(work.iterdir()) == {src, cache}
 
     # Length and byte access are part of the expression and proof keys.

@@ -49,7 +49,7 @@ proc printableOffset implements PrintableOffset {
 
 // Strings have one semantic type, independent of numeric units.
 // Only matching string operands may be compared or selected.
-// Operation 0 is a binding, 1 is equality, 2 is integer arithmetic.
+// Operation 0 is a binding, 1 is a comparison, 2 is integer arithmetic.
 intent StringRule(leftText: 0..1, rightText: 0..1, operation: 0..2) -> -1..1 {
     uses [];
     ensures result == (leftText == 0 && rightText == 0 ? 0 :
@@ -137,4 +137,15 @@ proc countFactors implements CountFactors {
     [factorCopies,power] var width: 0..32 = factorCopies(power,1) + factorCopies(power,-1);
     [prior,width] if (width > 16 - prior) { [] return -1; }
     [prior,width] return prior + width;
+}
+
+// Bytewise lexicographic order for contract names and unit factors.
+// A reversed non-strict comparison must agree with strict precedence.
+intent Precedes(a: string, b: string) -> 0..1 {
+    uses [];
+    ensures result == (a < b ? 1 : 0);
+}
+proc precedes implements Precedes {
+    [a,b] if (a == b) { [] return 0; }
+    [a,b] return b <= a ? 0 : 1;
 }

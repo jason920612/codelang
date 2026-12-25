@@ -54,6 +54,11 @@ string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ?
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
 string(REPLACE "operandRow(pair,selector,a,b,c,d)" "operandRow(pair,selector,b,a,c,d)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EarlierOperand")
+# Reversing the strict comparison or choosing the other sign must fail.
+string(REPLACE "return b <= a ? 0 : 1;" "return a <= b ? 0 : 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) Precedes")
+string(REPLACE "predicate == 1 || predicate == 6 ? 1 : -1;" "predicate == 1 || predicate == 6 ? -1 : 1;" broken "${original}")
+reject("${broken}" "(assertion|proof-required|postcondition)")
 # Text length buckets must be disjoint and keep zero for the empty string.
 string(REPLACE "return (sizeInBytes - 1) * 131072 + symbol;"
                "return (sizeInBytes - 1) * 131072 + symbol - 1;" broken "${original}")

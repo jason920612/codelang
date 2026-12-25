@@ -2,17 +2,6 @@
 // the public pure function interfaces even when every proof is reusable.
 buffer byName[1025];
 buffer mergedNames[1025];
-unverified proc precedes(a,b) uses [byte] {
-    [] var i = 0;
-    [byte,a,i] var x = byte(a,i);
-    [byte,b,i] var y = byte(b,i);
-    [x,y] while (x && x==y) {
-        [i] i = i+1;
-        [byte,a,i] x = byte(a,i);
-        [byte,b,i] y = byte(b,i);
-    }
-    [x,y] return x<y;
-}
 // Sort the index, never the declarations. Ten merge passes suffice
 // even for 1024 reverse-ordered names with a long common prefix.
 unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnName,put,showContract,spec] {

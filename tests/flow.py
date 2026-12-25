@@ -304,12 +304,84 @@ int main(void) {
 """)
         assert not invoke(exe)
 
+    order = (root / "examples/text_order.cl").read_text(encoding="utf-8")
+    src.write_text(order, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    pairs = [("", ""), ("", "x"), ("a", "ab"), ("same", "same"), ("z", "aa"),
+             ("Z", "a"), ("~", "é"), ("訪客", "🙂"), ("é", "e\u0301"),
+             ("x" * 4095 + "a", "x" * 4095 + "b"), ("x" * 4096, "x" * 4095)]
+    for name in ("compareText", "earlier"):
+        exe = build(invoke(clc, "emit-c", src, name, "--strict"))
+        for left, right in pairs:
+            for a, b in ((left, right), (right, left)):
+                x, y = a.encode(), b.encode()
+                expected = min(x, y) if name == "earlier" else str((x > y) - (x < y)).encode()
+                assert invoke(clc, "run", src, name, a, b, "--strict").rstrip(b"\r\n") == expected
+                assert invoke(exe, a, b).rstrip(b"\r\n") == expected
+    for command in ("emit-module", "emit-parallel"):
+        code = invoke(clc, command, src, "compareText", "--strict")
+        assert b"#include" not in code
+        exe = build(code + br"""
+int main(void) {
+    struct cl_string a = {{"\303\251"}}, b = {{"~"}};
+    struct cl_result_compareText r = cl_api_compareText(a, b);
+    if (r.status || r.value != 1 || cl_api_compareText(b, a).value != -1) return 1;
+    for (int i = 0; i < 4096; ++i) a.data[i] = b.data[i] = 'x';
+    if (cl_api_compareText(a, b).value != 0) return 2;
+    b.data[4095] = 0;
+    if (cl_api_compareText(b, a).value != -1) return 3;
+    a.data[4096] = 'x';
+    return cl_api_compareText(a, b).status != 1;
+}
+""")
+        assert not invoke(exe)
+
+    # Guard witnesses must be real strings. Length and intern order cannot
+    # imply byte order, even via a postcondition in a separate function.
+    for guard, value, deps, error in [
+        ("a < b && b < c", "a < c", "a,c", None),
+        ("a < b && b == c", "a < c", "a,c", None),
+        ("a < b && !(b != c)", "a != c", "a,c", None),
+        ("a <= b && b == c", "a < c", "a,c", "proof-required"),
+        ("a <= b && b <= a", "a == b", "a,b", None),
+        ("a != b && a <= b", "a < b", "a,b", None),
+        ("#a == 1 && #b == 1 && a < b", "a != b", "a,b", None),
+        ('a > "z"', 'a > ""', "a", None),
+        ('a == "z" && b == "aa"', "b < a", "a,b", None),
+        ('a == "z" && b == "aa"', "a < b", "a,b", "proof-required"),
+        ("a < b", "#a <= #b", "a,b", "proof-required"),
+        ("a < b && b < a", "a < b", "a,b", "empty-domain"),
+        ("a < b && a == b", "a < b", "a,b", "empty-domain"),
+        ('a < ""', 'a != ""', "a", "empty-domain"),
+    ]:
+        src.write_text(f"""intent Order(a:string, b:string, c:string) -> 0..1 {{
+    uses []; requires {guard}; ensures result == 1;
+}}
+fn order implements Order {{ return [{deps}] = {value} ? 1 : 0; }}
+""")
+        invoke(clc, "check", src, "--strict", error=error)
+    imported = """intent Floor(a: string, b: string) -> string {
+    uses [];
+    ensures result <= a && result <= b && (result == a || result == b);
+}
+fn floor implements Floor {
+    return [a,b] = a <= b ? a : b;
+}
+intent Caller(a:string,b:string) -> 0..1 { uses [Floor]; ensures result == 1; }
+fn caller implements Caller { return [a,b,floor] = floor(a,b) <= a ? 1 : 0; }"""
+    src.write_text(imported)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(imported.replace("floor(a,b) <= a", "#floor(a,b) <= #a"))
+    invoke(clc, "check", src, "--strict", error="proof-required Caller")
+
     for old, new, error in [
         ('return [name]', 'return []', 'missing-dependency'),
         ('name: string', 'name[2]: string', 'string-array'),
         ('var label: string', 'var label: 0..1', 'type'),
         ('name == ""', 'name == 0', 'type'),
-        ('name == ""', 'name < ""', 'type'),
+        ('name == ""', 'name < 1', 'type'),
         ('name == ""', 'name', 'type'),
         ('? "訪客" : name', '? 0 : name', 'type'),
         ('? "訪客" : name', '? "訪客" : name + "!"', 'type'),

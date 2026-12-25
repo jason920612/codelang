@@ -84,7 +84,7 @@ unverified proc emitModule(f,mode) uses [strings,paramUnit,outUnit,isExempt,writ
     // Keep exported modules freestanding, including their byte comparisons.
     [strings] if (strings[0]) {
         [put] put("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\n");
-        [put] put("static inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return 1;\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\n");
+        [put] put("static inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\n");
         [put] put("static inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
     }
     [] i = 0;

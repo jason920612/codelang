@@ -18,7 +18,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
-                          choice_record, refs, value_comparison)
+                          choice_record, refs, value_comparison, operations, lex_exclusion, TEXT_HEADER, TEXT_HELPERS)
 import translation
 
 INTERNAL = {"AT", "CL_INDEX", "cl_index", "cl_stop", "t", "cl_sub", "cl_add", "cl_mul", "cl_div", "cl_mod",
@@ -47,6 +47,8 @@ CORE_MAIN = structure(c_parser.CParser().parse(r"""
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char *end;
+    (void)argv;
+    (void)sizeof end;
     long long v0;
     errno = 0;
     v0 = strtoll(argv[1], &end, 10);
@@ -245,7 +247,7 @@ def compare_flow(items, statements, slots, calls, limits):
             if symbol.startswith("f_"):
                 calls.add(symbol[2:])
                 actual.add(symbol[2:])
-            else:
+            elif symbol != "cl_text_different":  # Exact operands checked by translation.contracted.
                 actual.add(slots[symbol])
         require(actual == set(expected), f"{item.coord}: expected {expected}, got {actual}")
     return total
@@ -301,7 +303,7 @@ def compare_checked(function, spec, specs, effect, peaks, reserved=()):
     slots = {f"v{i}": v[0] for i, v in enumerate(spec["inputs"])}
     emitted = set()
     if "body" in spec:
-        limits = {p[0]: p[1][1] for p in spec["inputs"]}
+        limits = {p[0]: p[1][1] for p in spec["inputs"] if p[1] != ["string"]}
         total = compare_flow(block, spec["body"], slots, emitted, limits)
     else:
         total = len(spec["nodes"])
@@ -358,6 +360,26 @@ def check_core(specs, access, definitions):
     effects = json.loads(subprocess.check_output([sys.argv[1], "effects", path, *flags]))
     source = subprocess.check_output([sys.argv[1], "emit-c", path, "productFits", *flags], text=True)
     header = "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n"
+    header += """#include <string.h>
+#define cl_text_different strcmp
+#define cl_text_length strlen
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#ifdef _MSC_VER
+#pragma comment(lib,"shell32.lib")
+#endif
+static inline const char *cl_text_arg(int n, int i, char *out) {
+    int count = 0;
+    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!args) return NULL;
+    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);
+    LocalFree(args);
+    return ok ? out : NULL;
+}
+#endif
+"""
     require(source.startswith(header), "unexpected strict C preamble")
     unit = c_parser.CParser().parse(source[len(header):], filename="core.c")
     compare_core(graph, effects, unit, specs, access, definitions)
@@ -1527,7 +1549,7 @@ def check_order_projection(procedures, specs, buffers):
               if names.intersection(rows)]
     require(sorted(p for p, _ in writes) ==
             ["checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
-             "propagateEntry", "propagateEntry"],
+             "propagateEntry", "propagateEntry", "symbolic"],
             "unexpected writer of order rows")
     reset = [stmt for p, stmt in writes if p == "checkPath"]
     path = [s[1:] for s in bodies["checkPath"]]
@@ -1587,14 +1609,18 @@ def check_order_projection(procedures, specs, buffers):
     publish = next(i for i, s in enumerate(body) if s[1] == "do" and s[2][1] == "addOrder")
     # The nonzero binary arm has no direction. It must return before
     # publication, leaving only its equality arm at this point.
-    require(body[publish-3][1:] == choice_record("j", "first", "last", ["?:", "merged", 3, ["!", "diff"]])
-            and body[publish-2][1:3] == ["if", ["&&", "merged", sign]]
-            and body[publish-2][3][-1][1:] == ["return", call("relation", "k", 1)] and
-            body[publish-1][1:] == ["var", "evidence", ["?:", sign, sign, "inclusive"]] and
+    require(body[publish-4][1:] == choice_record("j", "first", "last", ["?:", "merged", 3, ["!", "diff"]])
+            and body[publish-3][1:3] == ["if", ["&&", "merged", sign]]
+            and body[publish-3][3][-1][1:] == ["return", call("relation", "k", 1)] and
+            body[publish-2][1:] == ["var", "evidence", ["?:", sign, sign, "inclusive"]] and
+            operations(body[publish-1:publish]) == [lex_exclusion()] and
             body[publish][1:] == ["do", call("addOrder", *rows, "originalLeft", "originalRight", "evidence", 0)]
             and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
             and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", "evidence", 0)]],
             "original and derived orders must share one path choice")
+    text = next(stmt for p, stmt in writes if p == "symbolic")
+    require(text == ["do", call("addOrder", *rows, "lx", "ly", 0, 1)],
+            "only equality transfers to the string positions")
     imported = next(stmt for p, stmt in writes if p == "importBounds")
     require(imported == ["do", call("addOrder", *rows, "a", "b", "bound", 1)],
             "a contract order must refer to the original operands and use the imported quota")
@@ -1926,7 +1952,9 @@ def check_symbol_writes(procedures, specs, buffers):
 def check(source, graph, effects):
     header, text = source.split('#include "cl_runtime.h"\n', 1)
     require(header.startswith("/*") and header.index("*/") == len(header.strip())-2, "unexpected seed preamble")
-    ast = c_parser.CParser().parse("typedef long long V;\n" + text, filename="seed.c")
+    text_macros = "#define cl_text_different strcmp\n#define cl_text_length strlen\n"
+    require(text.startswith(text_macros), "unexpected string comparison or length macro")
+    ast = c_parser.CParser().parse("typedef long long V;\n" + text[len(text_macros):], filename="seed.c")
     buffers = declarations(ast.ext[1:], graph["procedures"])
     require(len(buffers) == len(graph["buffers"]) and buffers == dict(graph["buffers"]),
             "C buffers differ from declarations")
@@ -2187,7 +2215,8 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for name, field in [("textBytes", "ensures"), ("textRank", "requires"),
+        for name, field in [("precedes", "ensures"), ("strictSide", "requires"),
+                            ("textBytes", "ensures"), ("textRank", "requires"),
                             ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
@@ -2205,6 +2234,11 @@ def check(source, graph, effects):
             ("unitPair", ["call", "parseFactors", "b", "mode", "at"], ["call", "parseFactors", "b", 1, "at"]),
             ("measure", [[], "return", 65536], [[], "return", 0]),
             ("measure", ["==", "b", ["text", "$string"]], ["==", "a", ["text", "$string"]]),
+            ("measure", ["?:", "ordered", 2, 1], 1),
+            ("applyValue", ["call", "precedes", "x", "y"], ["call", "precedes", "y", "x"]),
+            ("showExpr", ["text", "(cl_text_different("], ["text", "(strcmp("]),
+            ("emitModule", ["text", TEXT_HELPERS[1]],
+                           ["text", TEXT_HELPERS[1].replace("(unsigned char)", "")]),
             ("measure", ["<", "textOp", 0], ["<", "textOp", -1]),
             ("measure", ["?:", ["==", "k", ["text", "*"]], 1, -1], ["?:", ["==", "k", ["text", "*"]], -1, 1]),
             ("measureBlock", ["at", "lhs", "i"], ["at", "rhs", "i"]),
@@ -2293,6 +2327,7 @@ def check(source, graph, effects):
             ("planGuards", ["at", "loanTerms", ["+", 8, "j"]], ["at", "loanTerms", ["+", 8, "i"]]),
             ("planGuards", ["==", "guard", 1], ["==", "guard", 0]),
             ("planGuards", ["slice", "guardPairs", "site", 1], ["slice", "guardPairs", "e", 1]),
+            ("bodyKey", ["+", "d", 1], ["at", "edge", "d"]),
             ("bodyKey", ["at", "lastGuard", "f"], ["at", "lastGuard", 0]),
         ]:
             changed = mutate_body(name, needle, replacement)
@@ -2623,6 +2658,9 @@ def check(source, graph, effects):
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "source"], "y", 0], 1),
             ("symbolic", ["call", "copyVal", ["at", "formB", "inner"], 0], ["call", "copyVal", ["at", "formA", "inner"], 0]),
             ("symbolic", ["call", "checked", "joined", "at"], "joined"),
+            ("symbolic", ["call", "precedes", "leftId", "rightId"], ["call", "precedes", "rightId", "leftId"]),
+            ("symbolic", ["==", "answer", ["==", "k", ["text", "=="]]], "answer"),
+            ("symbolic", ["call", "knownOrder", "lx", "ly", 0], ["call", "knownOrder", "x", "y", 0]),
             ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow", 0],
              ["call", "sameTermOperand", "product", "product", 0]),
             ("unpackDigit", ["at", "identity", "direct"], ["at", "identity", "owner"]),
@@ -2843,6 +2881,9 @@ def check(source, graph, effects):
             ("compareValues", ["call", "relation", "k", "first"], 1),
             ("compareValues", ["call", "demandEnd", "last", "priorFirst", [">", "demand", 0],
                                "rightTruth", "atZero", "leftTruth"], "last"),
+            ("compareValues", ["call", "strictSide", "k"], "ranks"),
+            ("importBounds", ["||", ["==", ["at", "slot", "e"], 2], ["at", "opaque", "a"]],
+                             ["at", "opaque", "a"]),
             ("importBounds", ["at", "activeCall", 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
@@ -2992,6 +3033,12 @@ def check(source, graph, effects):
         rejects(lambda: check_symbol_writes(procedures, specs, buffers), "mismatched edge and marker")
         main.body.block_items[-1].expr.iftrue.value = "0"
         rejects(lambda: entry(main), "ignored output failure")
+        text_order = definitions["f_precedes"]
+        text_order.body.block_items[-1].expr.cond.left.args.exprs.reverse()
+        rejects(lambda: translation.contracted(text_order, specs["precedes"], specs), "reversed string comparison")
+        text_guard = definitions["z_precedes"]
+        text_guard.body.block_items[1].cond.right.value = "4097"
+        rejects(lambda: translation.boundary(text_guard, specs["precedes"]), "oversized string accepted")
         func = definitions["f_sourceBase"]
         expr = func.body.block_items[0].init
         require(isinstance(expr, c.BinaryOp) and expr.op == "*", "sourceBase multiplication")
@@ -3047,6 +3094,11 @@ def module_ast(path, name, spec):
     widths = [translation.view_extent(p) or 0 for p in spec["inputs"]]
     prefix = ["v3", len(positions)] if len(positions) > 1 else ["v2" if positions else "v1"]
     layout = "_".join(map(str, [*prefix, *positions, len(widths), *widths, name]))
+    if header.startswith(TEXT_HEADER):
+        # Integer entries in the compiler project also receive the shared
+        # definitions. Validate them before inspecting just the entry ABI.
+        require(module.startswith(header + "".join(TEXT_HELPERS)), "incorrect module text helpers")
+        header = header[len(TEXT_HEADER):]
     directives = [line for line in header.splitlines() if line.startswith("#")]
     require(directives == [
         f"#ifdef CL_API_DEFINED_{name}", f"#ifndef CL_LAYOUT_{layout}",
@@ -3057,6 +3109,8 @@ def module_ast(path, name, spec):
     if positions:
         parallel = subprocess.check_output([sys.argv[1], "emit-parallel", path, name, "--strict"], text=True)
         require(parallel == module, f"{name}: mutable procedure emitted as parallel dataflow")
+    if module.startswith(TEXT_HEADER):
+        module = header + module[len(TEXT_HEADER + header + "".join(TEXT_HELPERS)):]
     return c_parser.CParser().parse("\n".join(line for line in module.splitlines() if not line.startswith("#")))
 
 
