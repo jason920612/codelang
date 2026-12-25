@@ -480,6 +480,7 @@ class ContractGraph:
         self.executable, self.proofs = set(), set()
         self.cells = 0
         self.inputs = {}
+        self.strings = set()
         self.written = Counter()
         self.branched = False
         self.bits = width(contract)
@@ -494,6 +495,8 @@ class ContractGraph:
             binding = View(size, int(bounds[0]), int(bounds[1]), access, view_units(param)) if size else unit
             self.declare(scope, name, binding)
             self.inputs[name] = bounds
+            if bounds == ["string"]:
+                self.strings.add(name)
         self.check(sum(v.length for v in scope.values() if isinstance(v, View)) <= 1024, "input extent limit")
         clauses = update_clauses(contract)
         for name, index, value in clauses:
@@ -503,6 +506,8 @@ class ContractGraph:
             self.expr(value, scope, proof=True)
         if contract.get("requires") is not None:
             self.expr(contract["requires"], scope, proof=True)
+        if contract.get("output") == ["string"]:
+            self.strings.add("result")
         for key in ("ensures", "allows"):
             if key in contract:
                 self.expr(contract[key], {**scope, "result": None}, proof=True)
@@ -555,7 +560,7 @@ class ContractGraph:
             out = self.contracts[args[0]]["output"]
             return out[2] if len(out) > 2 else None
         if op == "at":
-            if self.inputs.get(args[0]) == ["string"]:
+            if args[0] in self.strings and args[0] in scope:
                 return None
             return scope[args[0]].units[0]
         if op == "-" and len(args) == 1:
@@ -579,9 +584,11 @@ class ContractGraph:
         if op == "text":
             return set()
         if op == "at":
-            if self.inputs.get(args[0]) != ["string"]:
+            if args[0] not in self.strings or args[0] not in scope:
                 self.array(scope, args[0])
             return {args[0]} | self.expr(args[1], scope, proof)
+        if op == "span":
+            self.check(args[0] in self.strings and args[0] in scope, f"expected visible string {args[0]}")
         if op != "call":
             return set().union(*(self.expr(x, scope, proof) for x in args))
         name, *actuals = args

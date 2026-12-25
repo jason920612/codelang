@@ -2,7 +2,8 @@
 intent Join(a: string, b: string) -> string {
     uses [];
     requires #a + #b <= 4096;
-    ensures result == a + b && #result == #a + #b;
+    ensures result == a + b && #result == #a + #b &&
+        result[0:#a] == a && result[#a:#result] == b;
 }
 
 fn join implements Join {

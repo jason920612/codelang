@@ -92,6 +92,17 @@ string(REPLACE "return [code] = (code + 131071) / 131072;"
 reject("${broken}" "(proof-required|postcondition) TextBytes")
 string(REPLACE "upperBound == 0 ? 131071 : 0" "upperBound == 0 ? 131072 : 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TextEndpoint")
+# A direction hint is insufficient to prove that two byte ranges coincide.
+string(REPLACE "toSplit == 1 && fromBase == 1" "toSplit == 1 || fromBase == 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinedPart")
+string(REPLACE "toEnd == 1 && fromSplit == 1" "toEnd == 1 || fromSplit == 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinedPart")
+string(REPLACE "return hint + hint;" "return hint;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinedPart")
+string(REPLACE "result[0:#a] == a && result[#a:#result] == b" "result[0:#a] == b && result[#a:#result] == b" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) JoinText")
+string(REPLACE "result[#a:#a+#b] == b" "result[#a:#a+#b] == c" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) AssembleText")
 # Same size and declared dependencies, different bytes.
 string(REPLACE "implements JoinText {\n    [a,b] return a + b;" "implements JoinText {\n    [a,b] return b + a;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) JoinText")
@@ -141,7 +152,9 @@ string(REPLACE "ctx <= 0 || bare == 0" "ctx < 0 || bare == 0" broken "${original
 reject("${broken}" "(proof-required|postcondition) ReferenceScope")
 string(REPLACE "invoked == 1 || ctx <= 0" "invoked == 0 || ctx <= 0" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ReferenceMark")
-string(REPLACE "position < params || ctx <= 0" "position <= params || ctx <= 0" broken "${original}")
+string(REPLACE "position < params || ctx < -1" "position <= params || ctx < -1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ReferenceView")
+string(REPLACE "position < params || ctx < -1" "position < params || ctx <= -1" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ReferenceView")
 # Word, operator and literal classification must hold for every raw byte.
 string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
@@ -419,9 +432,10 @@ reject("${broken}" "update-value levelCell")
 string(REPLACE "[levelCell,subHeight,nextLevel] levelCell[0] = levelCell[0] < 0 || subHeight < 0"
   "[levelCell,subHeight,nextLevel] levelCell[0] = levelCell[0] < 0 && subHeight < 0" broken "${original}")
 reject("${broken}" "update-value levelCell")
-string(REPLACE "[kind,identifier,payload,resultName] = kind == identifier && payload == resultName"
-  "[kind,identifier,payload,resultName] = kind == identifier || payload == resultName" broken "${original}")
-reject("${broken}" "proof-required MarkResult")
+string(REPLACE "payload == resultName && reads == 1" "payload == resultName || reads == 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MarkResult")
+string(REPLACE "kind == indexTag || kind == spanTag ? 1 : 0" "kind == indexTag && kind == spanTag ? 1 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MarkResult")
 string(REPLACE "[level] = level > 0 ? 0 : 1;"
   "[level] = level > 1 ? 0 : 1;" broken "${original}")
 reject("${broken}" "proof-required Mentions")

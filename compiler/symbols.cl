@@ -83,13 +83,14 @@ fn referenceMark implements ReferenceMark {
     return [ctx,invoked,position] = invoked == 1 || ctx <= 0 ? 1 : 2 + position;
 }
 
-// Pure let slots never inherit an array descriptor left by another function.
+// Only a procedure body may have local arrays. A postcondition's result
+// and pure lets never inherit the descriptor of an earlier local.
 intent ReferenceView(ctx: -65536..32799, params: 0..8, position: 0..63, descriptor: 0..16391) -> 0..16391 {
     uses [];
-    ensures result == (ctx > 0 && position >= params ? 0 : descriptor);
+    ensures result == (ctx >= -1 && position >= params ? 0 : descriptor);
 }
 fn referenceView implements ReferenceView {
-    return [ctx,position,params,descriptor] = position < params || ctx <= 0 ? descriptor : 0;
+    return [ctx,position,params,descriptor] = position < params || ctx < -1 ? descriptor : 0;
 }
 
 // Interned names are nonzero, stable handles for one compilation.

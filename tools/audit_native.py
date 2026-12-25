@@ -288,7 +288,7 @@ STEP_COSTS = {
     "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [33],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
-    "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1], "readCell": [1],
+    "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1], "readCell": [1, 1],
     "pinEquations": [["+", "n", 1]],
     "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
     "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]], ["*", "pos", ["+", "n", 1]]],
@@ -415,7 +415,7 @@ def check_expression_storage(procedures, buffers):
         guard(["!", "e"], fail("at", "limit", text("expressions"))),
         ["return", call("newExpression", "eTop", cell("op", "e"), cell("val", "e"),
                         cell("loc", "e"), cell("height", "e"),
-                        call("markResult", "k", "v", text("id"), text("result")), "v", "at")]])
+                        call("markResult", "k", "v", text("id"), text("at"), text("span"), text("result")), "v", "at")]])
     check("append", "e a", [
         ["var", "n", at("count", "e")],
         guard([">=", "n", 8], fail(at("loc", "e"), "arity", full)),
@@ -1077,10 +1077,29 @@ def check_windows(procedures):
              ["==", call("len", "sourceId"), call("textBytes", rank)]]
     size = call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                 call("textEndpoint", at("hi", "sizeInBytes"), 1), 0)
+    # A search step may choose only a direct child. The absolute
+    # interval of that child is checked against both requested endpoints.
+    def matches(i, j):
+        return call("sameTermOperand", i, j, 0)
+
+    split_size = call("checked", call("arithmeticTerm", length_row("front"), ["text", "#"], "front", "front"), "at")
+    route = call("joinedPart", ["?:", "baseRow", matches("pos", "baseRow"), ["!", at("hi", "pos")]],
+                 matches("end", "cutRow"), matches("pos", "cutRow"), matches("end", "limitRow"),
+                 call("joinedSide", call("knownOrder", "pos", "cutRow", 0)))
+    descend = ["while", ["&&", "source", ["==", at("formKind", "source"), ["text", "join"]]], [
+        *debit(1), ["var", "front", at("formA", "source")], ["var", "cutRow", split_size],
+        guard("baseRow", ["set", "cutRow", shifted("baseRow", "cutRow", 1)]),
+        ["var", "route", route],
+        ["var", "partRow", ["?:", ["<", "route", 0], "front", at("formB", "source")]],
+        guard(["||", ["==", "route", -1], ["==", "route", 1]],
+              ["return", call("checked", call("refine", call("copyVal", "partRow", 0), "at"), "at")]),
+        ["if", ["<", "route", 0], [["set", "limitRow", "cutRow"]], [["set", "baseRow", "cutRow"]]],
+        ["set", "source", ["?:", "route", at("formRow", "partRow"), 0]]]]
     span = guard(["||", "last", ["==", at("op", "e"), ["text", "span"]]],
         ["var", "end", ["?:", "last", at("formB", at("formB", "last")),
                         call("symbolic", at("child", ["+", base, 1]), "frame", 0)]],
         guard(["||", ["!", call("inRange", "pos", 0, 4096)], ["!", call("inRange", "end", 0, 4096)]], bad_span),
+        ["var", "source", row], ["var", "baseRow", 0], ["var", "limitRow", "width"], descend,
         ["var", "sequence", call("knownOrder", "pos", "end", 0)],
         ["var", "sizeInBytes", shifted("end", "pos", -1)],
         guard(["||", reversed_, exceeds], bad_span),
@@ -1624,7 +1643,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1776,8 +1795,20 @@ def check_unit_contracts(functions):
             fits = ["<=", length, 4096]
             condition = ["&&", condition, fits] if condition else fits
         rule = contract(name, [[x, ["string"]] for x in parts], ["string"], pre=condition)
-        require(rule == ["&&", ["==", "result", contents], ["==", ["#", "result"], length]],
-                name + ": incorrect ordered contents or length")
+        expected = ["&&", ["==", "result", contents], ["==", ["#", "result"], length]]
+        begin = 0
+        for param in parts:
+            end = ["#", "result"] if param == parts[-1] else ["+", begin, ["#", param]] if begin else ["#", param]
+            expected = ["&&", expected, ["==", ["span", "result", begin, end], param]]
+            begin = end
+        require(rule == expected, name + ": incorrect ordered contents, length or recovered parts")
+    flags = ("fromBase", "toSplit", "fromSplit", "toEnd")
+    left, cut, right, finish = (["==", field, 1] for field in flags)
+    route = contract("joinedPart", [[field, [0, 1]] for field in flags] + [["hint", [-1, 1]]], [-2, 2])
+    require(route == ["==", "result",
+            ["?:", ["&&", left, cut], -1, ["?:", ["&&", right, finish], 1,
+             ["?:", ["||", cut, left], -2, ["?:", ["||", right, finish], 2, ["*", "hint", 2]]]]]],
+            "incorrect joined span search or exact match")
     bounds = ["&&", ["<=", "begin", "end"], ["<=", "end", ["#", "text"]]]
     rule = contract("spanText", [["text", ["string"]], ["begin", widths], ["end", widths]], ["string"], pre=bounds)
     piece = ["&&", ["==", "result", ["span", "text", "begin", "end"]],
@@ -1991,9 +2022,9 @@ def check_unit_storage(procedures, buffers):
         ["var", "a", measure(at("child", args))],
         guard(["||", kind("span"), ["&&", kind("at"), ["!", at("extent", slot)]]],
               ["var", "idx", at("slot", "e")],
-              ["var", "source", ["?:", ["<", "idx", at("arity", "f")],
-                  at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"]),
-                  ["?:", slot, value, at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]],
+              ["var", "source", ["?:", ["==", at("val", "e"), text("result")], at("outUnit", at("spec", "f")),
+                  ["?:", ["<", "idx", at("arity", "f")], at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"]),
+                   ["?:", slot, value, at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]]],
               guard(["!=", "source", marker], do("issue", "at", text("type"), at("val", "e"))),
               ["do", pair(0, "a")],
               guard(kind("span"), ["do", pair(0, measure(at("child", ["+", args, 1])))],
@@ -2166,7 +2197,7 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind
 
 
 BINDING_FUNCTIONS = ("operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
-                     "referenceView", "prec", "retSlot")
+                     "referenceView", "prec", "retSlot", "markResult")
 
 
 def check_binding_rules(functions):
@@ -2229,7 +2260,14 @@ def check_binding_rules(functions):
     rule("referenceMark", [ctx, ["invoked", bit], ["position", [-1, 63]]], [1, 65],
          ["?:", both(body, ["==", "invoked", 0]), ["+", "position", 2], 1])
     rule("referenceView", [ctx, params, ["position", [0, 63]], ["descriptor", [0, 16391]]], [0, 16391],
-         ["?:", both(body, [">=", "position", "params"]), 0, "descriptor"])
+         ["?:", both([">=", "ctx", -1], [">=", "position", "params"]), 0, "descriptor"])
+    symbol, full = [1, 65535], [str(-(1 << 63)), str((1 << 63) - 1)]
+    tags = ("identifier", "indexTag", "spanTag")
+    read = either(*[["==", "kind", tag] for tag in tags])
+    marked = ["?:", both(read, ["==", "payload", "resultName"]), ["-", "kind"], "kind"]
+    magnitude = ["?:", ["<", "result", 0], ["-", "result"], "result"]
+    rule("markResult", [["kind", symbol], ["payload", full], *[[t, symbol] for t in tags], ["resultName", symbol]],
+         [-65535, 65535], both(["==", "result", marked], ["==", magnitude, "kind"]), width="i64", full_post=True)
 
 
 def check_lex_rules(functions):
@@ -5278,7 +5316,7 @@ COPY_SOURCES = {
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
-    "readCell": [("owner", 0)],
+    "readCell": [("owner", 0), ("partRow", 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
     "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
@@ -5555,7 +5593,7 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "readCell": ("e frame first last", [length_row("text"), zero, point(call("textRank", call("len", "literal"), "literal")),
+        "readCell": ("e frame first last", [length_row("text"), length_row("front"), zero, point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", 0, 16785408, 0),
                                  call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                                       call("textEndpoint", at("hi", "sizeInBytes"), 1), 0),
@@ -6337,7 +6375,7 @@ def check_scope_index(bodies):
     array = at("extent", "d")
     expected = at("extent", "expected")
     invalid = ["&&", ["&&", "expected", ["!=", "k", ["text", "id"]]], ["!=", "k", ["text", "slice"]]]
-    result = ["&&", ["&&", ["==", "ctx", -1], tagged("id")], ["==", "name", ["text", "result"]]]
+    result = ["&&", ["==", "ctx", -1], ["==", "name", ["text", "result"]]]
     closed = ["&&", ["&&", "d", ["<", "d", 8192]], ["==", at("accessState", slot), 3]]
     width = at("val", at("child", ["+", base, 1]))
     incompatible = ["||", ["<", at("varLo", "d"), at("varLo", "expected")],
@@ -6345,12 +6383,11 @@ def check_scope_index(bodies):
     runtime = ["||", ["!=", at("op", at("child", base)), ["text", "num"]], at("lengthName", "d")]
     require(bodies["bindName"] == [header, name, line,
         guard(invalid, issue("at", "array-argument", ["text", "name required"])),
-        ["if", result, [["set", slot, call("retSlot", arity, count)], ["return", 0]], []],
         ["var", "g", 0],
         ["if", tagged("call"), [
             guard(["||", ["==", "ctx", 0], ["==", "ctx", -1]], issue("at", "contract", "name")),
             ["set", "g", at("fnIndex", "name")], guard(["!", "g"], issue("at", "unknown-function", "name"))],
-            [["var", "n", scope], ["set", slot, lookup("name")]]],
+            [["var", "n", scope], ["set", slot, ["?:", result, call("retSlot", arity, count), lookup("name")]]]],
         guard(["&&", "ctx", ["!=", "ctx", -1]], ["do", call("requireEdge", edge_list, "name", "at", marker, 0)]),
         ["if", "g", [
             ["do", call("requireEdge", at("uses", at("spec", "f")), at("intentName", callee), "at", callee, 1)],

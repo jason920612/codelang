@@ -377,6 +377,31 @@ def prove_adjacent():
     entails(valid + (LAST - POS,), (total - left, left - total), "empty suffix preserves equality")
 
 
+@lru_cache(maxsize=1)
+def prove_join_parts():
+    """Transport an absolute half-open interval down one checked join."""
+    from prove_runtime import ONE, START, LAST, POS, N, LEN, OFF, entails
+
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    # [START,LAST) belongs to the current node in a root of length LEN.
+    # POS is the left length. Its complement is the right length.
+    parent = (zero - START, START - LAST, LAST - LEN, LEN - cap,
+              zero - POS, POS - (LAST - START))
+    cut = START + POS
+    entails(parent, (START - cut, cut - LAST, zero - cut, cut - cap),
+            "absolute join boundary")
+    for base, end, width, offset in ((START, cut, POS, zero),
+                                      (cut, LAST, LAST - START - POS, POS)):
+        # A hint preserves the invariant but yields no equality. Only
+        # matching both endpoints can return this child's exact bytes.
+        entails(parent, (zero - base, base - end, end - LEN, end - base - width,
+                         width - (end - base)), "joined child bounds and length")
+        point = parent + (zero - N, N + ONE - width, OFF - base - N, base + N - OFF)
+        index = OFF - START - offset
+        entails(point, (zero - OFF, OFF + ONE - LEN, zero - index, index + ONE - width,
+                        index - N, N - index), "joined child byte from root coordinate")
+
+
 def prove_span(source):
     """Pin every C token before proving the copy loop for arbitrary allowed offsets."""
     from prove_runtime import ONE, LEN, START, LAST, POS, N, entails, require
@@ -394,6 +419,7 @@ static inline struct cl_string cl_text_span(const char *s, long long start, long
 #endif
 """, "unexpected byte span implementation")
     prove_adjacent()
+    prove_join_parts()
     zero, cap = ONE.times(0), ONE.times(LIMIT)
     # START and LAST are the original endpoints. POS denotes the current
     # value of start. n counts the initialized output excluding the zero.

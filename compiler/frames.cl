@@ -139,17 +139,20 @@ fn childEdge implements ChildEdge {
     return [parentNode,position] = parentNode * 8 + position;
 }
 
-// Reserved result is meaningful only as a bare identifier. A negative
-// tag marks exactly that leaf until newExpression separates the tag
-// and the signed height. Numeric literals can have the same payload.
+// Mark direct, byte and span reads of result. The tag must also
+// depend on the operator: a numeric or text literal can have the
+// same payload without reading the postcondition's result.
 intent MarkResult<i64>(kind: 1..65535, payload: -9223372036854775808..9223372036854775807,
-                       identifier: 1..65535, resultName: 1..65535) -> -65535..65535 {
+                       identifier: 1..65535, indexTag: 1..65535, spanTag: 1..65535,
+                       resultName: 1..65535) -> -65535..65535 {
     uses [];
-    ensures result == (kind == identifier && payload == resultName ? -kind : kind) &&
+    ensures result == ((kind == identifier || kind == indexTag || kind == spanTag) &&
+                       payload == resultName ? -kind : kind) &&
             (result < 0 ? -result : result) == kind;
 }
 fn markResult implements MarkResult {
-    return [kind,identifier,payload,resultName] = kind == identifier && payload == resultName ? -kind : kind;
+    let reads [kind,identifier,indexTag,spanTag] = kind == identifier || kind == indexTag || kind == spanTag ? 1 : 0;
+    return [reads,payload,resultName,kind] = payload == resultName && reads == 1 ? -kind : kind;
 }
 intent Mentions(level: -64..64) -> 0..1 {
     uses [];

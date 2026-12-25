@@ -514,6 +514,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         else:
             raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("readCell", "sameTermOperand(end, limitRow, 0)", "sameTermOperand(pos, limitRow, 0)",
+         check_windows, "incorrect window binding"),
+        ("bindName", '(ctx == -1) && (name == "result")', '(ctx == 0) && (name == "result")',
+         check_edge_index, "incorrect reference or dependency"),
         ("readCell", "spanText(sourceId, lo[pos], lo[end])", "spanText(sourceId, lo[end], lo[pos])",
          check_windows, "incorrect window binding"),
         ("emitBytes", "literalDigit(c, 2)", "literalDigit(c, 1)",
@@ -2177,6 +2181,8 @@ fn same implements Same {
     assert execute(*args, "--incremental", cache)[0] == cold
     before = cache.read_bytes()
     for wrong, reason in ((joined.replace("[a,b] = a + b", "[a,b] = b + a"), "proof-required"),
+                          (joined.replace("result[0:#a] == a", "result[0:#a] == b"), "proof-required"),
+                          (joined.replace("result[#a:#result]", "result[#a:#result+1]"), "slice-range"),
                           (joined.replace("4096", "4097"), "string-length")):
         src.write_text(wrong, encoding="utf-8")
         output, log = execute(*args, "--incremental", cache, ok=False)

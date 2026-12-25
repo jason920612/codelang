@@ -33,10 +33,6 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
     [expected,k] if (expected && k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
-    [ctx,k,name] if (ctx==-1 && k=="id" && name=="result") {
-        [slot,e,retSlot,arity,f,nodeCount] slot[e] = retSlot(arity[f],nodeCount[f]);
-        [] return 0;
-    }
     [] var g = 0;
     [k] if (k=="call") {
         [ctx] if (ctx==0 || ctx==-1) { [issue,at,name] issue(at,"contract",name); }
@@ -44,7 +40,10 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
         [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
     } else {
         [referenceScope,ctx,arity,f,nodeCount,flowScope,k,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],(k=="id" || k=="at" || k=="span") && !expected);
-        [slot,e,localIndex,local,f,n,name,nameSlots] slot[e] = localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+        // Postconditions can index the result. Its endpoints still need
+        // ordinary binding and must refer only to the public contract.
+        [slot,e,ctx,name,retSlot,arity,f,nodeCount,localIndex,local,n,nameSlots] slot[e] =
+            ctx==-1 && name=="result" ? retSlot(arity[f],nodeCount[f]) : localIndex(local[f*64,64],n,name,nameSlots[name/2]);
     }
     [ctx] if (ctx && ctx!=-1) {
         [requireEdge,ctx,nodeDeps,name,at,referenceMark,g,slot,e] requireEdge(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);

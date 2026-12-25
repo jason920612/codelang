@@ -137,7 +137,8 @@ proc joinedSize implements JoinedSize {
 intent JoinText(a: string, b: string) -> string {
     uses [];
     requires #a + #b <= 4096;
-    ensures result == a + b && #result == #a + #b;
+    ensures result == a + b && #result == #a + #b &&
+        result[0:#a] == a && result[#a:#result] == b;
 }
 proc joinText implements JoinText {
     [a,b] return a + b;
@@ -148,7 +149,8 @@ proc joinText implements JoinText {
 intent AssembleText(a: string, b: string, c: string) -> string {
     uses [];
     requires #a + #b <= 4096 && #a + #b + #c <= 4096;
-    ensures result == (a + b) + c && #result == #a + #b + #c;
+    ensures result == (a + b) + c && #result == #a + #b + #c &&
+        result[0:#a] == a && result[#a:#a+#b] == b && result[#a+#b:#result] == c;
 }
 proc assembleText implements AssembleText {
     [a,b,c] return (a + b) + c;
@@ -226,6 +228,25 @@ intent EmitSpan(needed: 0..1) -> string {
 proc emitSpan implements EmitSpan {
     [needed] if (needed == 0) { [] return ""; }
     [] return "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n";
+}
+
+// Exact matches (-1 and 1) require both endpoints. A search hint
+// (-2 or 2) can only select a subtree to inspect, never prove a match.
+// Zero stops the search without discarding the original span.
+intent JoinedPart(fromBase: 0..1, toSplit: 0..1, fromSplit: 0..1,
+                  toEnd: 0..1, hint: -1..1) -> -2..2 {
+    uses [];
+    ensures result == (fromBase == 1 && toSplit == 1 ? -1 :
+        fromSplit == 1 && toEnd == 1 ? 1 :
+        toSplit == 1 || fromBase == 1 ? -2 :
+        fromSplit == 1 || toEnd == 1 ? 2 : hint * 2);
+}
+proc joinedPart implements JoinedPart {
+    [toSplit,fromBase] if (toSplit == 1 && fromBase == 1) { [] return -1; }
+    [toEnd,fromSplit] if (toEnd == 1 && fromSplit == 1) { [] return 1; }
+    [fromBase,toSplit] if (fromBase == 1 || toSplit == 1) { [] return -2; }
+    [toEnd,fromSplit] if (toEnd == 1 || fromSplit == 1) { [] return 2; }
+    [hint] return hint + hint;
 }
 
 // A known strict order points into the left part. Equality with

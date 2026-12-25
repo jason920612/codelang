@@ -66,8 +66,9 @@ unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,
     [measure,child,e,f] var a = measure(child[e*8],f);
     [k,extent,target,e] if (k=="span" || k=="at" && !extent[target[e]]) {
         [slot,e] var idx = slot[e];
-        [idx,arity,f,paramUnit,spec,target,e,varUnit,nodeUnit] var source = idx<arity[f] ?
-            paramUnit[spec[f]*8+idx] : target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
+        [val,e,outUnit,spec,f,idx,arity,paramUnit,target,varUnit,nodeUnit] var source =
+            val[e]=="result" ? outUnit[spec[f]] : idx<arity[f] ? paramUnit[spec[f]*8+idx] :
+            target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
         [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
         [unitPair,a,at] unitPair(0,a,0,at);
         [k] if (k=="span") {

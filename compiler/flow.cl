@@ -224,7 +224,7 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     // A pair of adjacent span forms supplies the already checked outer
     // endpoints. Reuse the ordinary span checks and its canonical result.
     [first,extent,target,e] if (first || !extent[target[e]]) {
@@ -240,6 +240,33 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
                 last ? formB[formB[last]] : symbolic(child[e*8+1],frame,0);
             [inRange,pos,end] if (!inRange(pos,0,4096) || !inRange(end,0,4096)) {
                 [issue,at,val,e] issue(at,"slice-range",val[e]);
+            }
+            // Keep the absolute bounds of one checked part of the join.
+            // A hint can only guide descent. Return an operand only after
+            // matching both of its endpoints, including in nested joins.
+            [formRow,text] var source = formRow[text];
+            [] var baseRow = 0;
+            [width] var limitRow = width;
+            [source,formKind] while (source && formKind[source]=="join") {
+                [chargeSteps,steps] var charged = chargeSteps(steps,1);
+                [charged] if (!charged) { [error] error("proof-budget"); }
+                [formA,source] var front = formA[source];
+                [checked,arithmeticTerm,interval,textBytes,lo,front,hi,at] var cutRow =
+                    checked(arithmeticTerm(interval(textBytes(lo[front]),textBytes(hi[front]),0),"#",front,front),at);
+                [baseRow] if (baseRow) {
+                    [checked,arithmeticTerm,add,baseRow,cutRow,at] cutRow =
+                        checked(arithmeticTerm(add(baseRow,cutRow,1,at),"+",baseRow,cutRow),at);
+                }
+                [joinedPart,baseRow,sameTermOperand,pos,hi,end,cutRow,limitRow,joinedSide,knownOrder] var route =
+                    joinedPart(baseRow ? sameTermOperand(pos,baseRow,0) : !hi[pos],sameTermOperand(end,cutRow,0),
+                        sameTermOperand(pos,cutRow,0),sameTermOperand(end,limitRow,0),joinedSide(knownOrder(pos,cutRow,0)));
+                [route,front,formB,source] var partRow = route<0 ? front : formB[source];
+                [route] if (route== -1 || route==1) {
+                    [checked,refine,copyVal,partRow,at] return checked(refine(copyVal(partRow,0),at),at);
+                }
+                [route] if (route<0) { [cutRow] limitRow = cutRow; }
+                else { [cutRow] baseRow = cutRow; }
+                [route,formRow,partRow] source = route ? formRow[partRow] : 0;
             }
             [knownOrder,pos,end] var sequence = knownOrder(pos,end,0);
             [checked,arithmeticTerm,add,end,pos,at] var sizeInBytes =

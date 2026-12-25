@@ -524,7 +524,69 @@ int main(void) {
     label = (root / "examples/label.cl").read_text(encoding="utf-8")
     src.write_text(label, encoding="utf-8")
     assert b"1 symbolic path)" in invoke(clc, "check", src, "--strict")
+    # The same postcondition result owns the byte and span reads, even
+    # though their indices are independent dependency nodes.
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for path in (src, graph):
+        refs = json.loads(invoke(clc, "context", path, "label", "result", "--links", "--strict"))
+        site = next(s for s in refs["sites"] if s["kind"] == "ensures")
+        assert site["reads"] == [2, 1] and site["writes"] == []
+        assert [(node["op"], node["binding"], node["access"], len(node["inputs"]))
+                for node in site["links"]["nodes"] if node["op"] in ("at", "span")] == [
+                    ("at", 2, "read", 1), ("at", 2, "read", 1), ("span", 2, "read", 2)]
+    exe = build(invoke(clc, "emit-c", graph, "roundTrip", "--strict"))
+    for word in ("", "][", "訪客🙂", "x" * 4094):
+        assert invoke(clc, "run", src, "roundTrip", word, "--strict").rstrip(b"\r\n") == word.encode()
+        assert invoke(exe, word).rstrip(b"\r\n") == word.encode()
+    invoke(clc, "run", graph, "roundTrip", "x" * 4095, "--strict", error="precondition")
+    for mode in ("emit-module", "emit-parallel"):
+        exe = build(invoke(clc, mode, graph, "roundTrip", "--strict") + br"""
+#include <string.h>
+int main(void) {
+    struct cl_string arg = {{"[\350\250\252]"}};
+    struct cl_result_roundTrip r = cl_api_roundTrip(arg);
+    if (r.status || strcmp(r.value.data, arg.data)) return 1;
+    memset(arg.data, 'a', 4094);
+    arg.data[4094] = 0;
+    r = cl_api_roundTrip(arg);
+    if (r.status || strcmp(r.value.data, arg.data)) return 2;
+    arg.data[4094] = 'b';
+    return cl_api_roundTrip(arg).status == 0;
+}
+""")
+        assert not invoke(exe)
+    # A partial observation is not a unique definition of a string.
+    for clause, reason in [('result[0:0] == ""', "intent-uniqueness-unproved"),
+                           ('result == result[0:#result]', "intent-uniqueness-unproved"),
+                           ('result == name && result[0] == name[0]', "index-range result")]:
+        src.write_text(label.replace("ensures result == name;", f"ensures {clause};"), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=reason)
+    for value in ("result[0] == 0", 'result[0:0] == ""'):
+        src.write_text(f"intent Count()->0..1 {{uses []; ensures result == 0 && {value};}}\n"
+                       "fn count implements Count {return [] = 0;}")
+        invoke(clc, "check", src, "--strict", error="type result")
+    # Check both associations and the absolute offset after a right turn.
+    for expression in ("(a + b) + c", "a + (b + c)"):
+        parts = f"""intent Pack(a: string, b: string, c: string) -> string {{
+    uses [];
+    requires #a + #b <= 4096 && #b + #c <= 4096 &&
+        #a + #b + #c <= 4096 && #a + (#b + #c) <= 4096;
+    ensures result == {expression} && result[0:#a] == a &&
+        result[#a:#a+#b] == b && result[#a+#b:#result] == c;
+}}
+fn pack implements Pack {{ return [a,b,c] = {expression}; }}"""
+        src.write_text(parts)
+        invoke(clc, "check", src, "--strict")
+        src.write_text(parts.replace("result[#a:#a+#b] == b", "result[#a:#a+#b] == a"))
+        invoke(clc, "check", src, "--strict", error="proof-required")
     for old, new, error in [
+        ("result[0] == 91", "result[0] == 93", "proof-required"),
+        ("result[#result-1]", "result[#result]", "index-range result"),
+        ("result[1:#result-1]", "result[1:#result]", "proof-required"),
+        ("result[1:#result-1]", "result[1:#wrapped]", "unknown-value wrapped"),
+        ("[wrapped] =", "[] =", "missing-dependency wrapped"),
         ("#name + 2", "#name + 3", "proof-required"),
         ("#name + 2", "2 - #name", "proof-required"),
         ("> #name + 1", "< #name + 1", "proof-required"),
