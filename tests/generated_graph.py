@@ -618,24 +618,48 @@ def rejects(test, label):
 def check_exemption_changes():
     # Both the graph and its limits could be edited together. Compare each
     # name with its previous limit, including the file for C declarations.
-    def record(procedures, nodes=9, slots=13):
-        return read_limits(json.dumps({"procedures": procedures, "expressions": nodes, "dependencySlots": slots}))
+    def record(procedures):
+        return read_limits(json.dumps({"procedures": procedures}))
 
     names = {"first": 3, "second": 2}
-    previous = record(names)
+    rows = {"first": {"statements": 3, "expressions": 5, "dependencySlots": 7},
+            "second": {"statements": 2, "expressions": 4, "dependencySlots": 6}}
+    previous = record(rows)
     old_c = {("one.c", "read")}
     legacy = read_limits(json.dumps(names), historical=True)
-    compare_exemptions(legacy, previous, old_c, old_c)
-    compare_exemptions(previous, previous, old_c, old_c)
-    compare_exemptions(previous, record({"first": 2}, 4, 5), old_c, set())
-    rejects(lambda: read_limits(json.dumps(names)), "statement-only ledger for current checkout")
-    rejects(lambda: record(names, True), "non-integer expression count")
-    rejects(lambda: record(names, slots=-1), "negative dependency slots")
-    for current in (record({"first": 4, "second": 1}), record({"first": 2, "third": 1}),
-                    record({"first": 2}, 10, 8), record(names, 8, 14), legacy):
-        rejects(lambda: compare_exemptions(previous, current, old_c, old_c), "relaxed compiler limits")
+    aggregate = json.dumps({"procedures": names, "expressions": 9, "dependencySlots": 13})
+    old = read_limits(aggregate, historical=True)
+    require(previous[1] == old[1], "per-procedure counts disagree with totals")
+    for prior in (legacy, old, previous):
+        compare_exemptions(prior, previous, old_c, old_c)
+        compare_exemptions(prior, record({"second": rows["second"]}), old_c, set())
+        compare_exemptions(prior, record({"first": rows["second"]}), old_c, old_c)
+        rejects(lambda: compare_exemptions(prior, record({"third": rows["first"]}), old_c, old_c),
+                "transferred compiler exemption")
+    for data in (json.dumps(names), aggregate, json.dumps({"procedures": names})):
+        rejects(lambda: read_limits(data), "old waiver format for current checkout")
+    for invalid in (dict(json.loads(aggregate), expressions=True),
+                    dict(json.loads(aggregate), dependencySlots=-1), {"first": 0}):
+        rejects(lambda: read_limits(json.dumps(invalid), historical=True), "bad historical counts")
+    for field in rows["first"]:
+        for invalid in (True, 0, -1, 1.5):
+            rejects(lambda: record({"first": {**rows["first"], field: invalid}}), "invalid " + field)
+        rejects(lambda: record({"first": {k: v for k, v in rows["first"].items() if k != field}}),
+                "missing " + field)
+        # Move counts while keeping totals fixed, or remove the donor altogether.
+        pooled = {k: rows["first"][k] + rows["second"][k] if k == field else rows["first"][k]
+                  for k in rows["first"]}
+        moved = json.loads(json.dumps(rows))
+        moved["first"][field] += 1
+        moved["second"][field] -= 1
+        for current in (record(moved), record({"first": pooled})):
+            rejects(lambda: compare_exemptions(previous, current, old_c, old_c), "transferred " + field)
+        increased = record({"first": {**pooled, field: pooled[field] + 1}})
+        rejects(lambda: compare_exemptions(old, increased, old_c, old_c), "relaxed historical " + field)
+    for current in (legacy, old):
+        rejects(lambda: compare_exemptions(previous, current, old_c, old_c), "missing procedure counts")
     for current in ({("one.c", "write")}, {("two.c", "read")}):
-        rejects(lambda: compare_exemptions(previous, record({}, 0, 0), old_c, current), "transferred C exemption")
+        rejects(lambda: compare_exemptions(previous, record({}), old_c, current), "transferred C exemption")
 
     sample = {"uses": ["write", "cells"], "body": [
         [[], "var", "i", 0],
@@ -2196,6 +2220,15 @@ def check(source, graph, effects):
         value = next(s for s in graph_statements(changed["body"]) if s[1] == "return")
         value[2] = ["+", value[2], 0]
         rejects(lambda: check_exemptions(dict(graph, procedures=[changed, second, *others])), "extra expression")
+        # Changing owners can leave both aggregate totals unchanged.
+        left = dict(first, uses=first["uses"][1:])
+        right = dict(second, uses=second["uses"] + first["uses"][:1])
+        rejects(lambda: check_exemptions(dict(graph, procedures=[left, right, *others])), "moved dependency slot")
+        left, right = json.loads(json.dumps([first, second]))
+        a, b = (next(s for s in graph_statements(p["body"]) if s[1] == "return") for p in (left, right))
+        a[2], b[2] = b[2], a[2]
+        require(exemption_size(left) != exemption_size(first), "need different-sized return expressions")
+        rejects(lambda: check_exemptions(dict(graph, procedures=[left, right, *others])), "moved expression")
         head, *rest = graph["functions"]
         for changed in (dict(head, unverified=True), dict(head, allows=[])):
             rejects(lambda: check_exemptions(dict(graph, functions=[changed, *rest])), "weakened strict definition")

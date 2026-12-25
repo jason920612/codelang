@@ -1514,17 +1514,13 @@ def verify_checker_update(work, translator):
     before = snapshot()
     limits = work / "bootstrap/exemptions.json"
     reviewed = limits.read_bytes()
-    reduced = json.loads(reviewed)
-    reduced["procedures"]["entryWitness"] -= 1
-    limits.write_text(json.dumps(reduced), encoding="utf-8")
-    assert "entryWitness: exemption grew" in execute(*command, ok=False)[1]
-    assert snapshot() == before
-    for key in ("expressions", "dependencySlots"):
-        changed = json.loads(reviewed)
-        changed[key] += 1
-        limits.write_text(json.dumps(changed), encoding="utf-8")
-        assert key + ": exempt bodies use" in execute(*command, ok=False)[1]
-        assert snapshot() == before
+    for key in ("statements", "expressions", "dependencySlots"):
+        for delta, reason in ((-1, "exemption grew"), (1, "lower " + key + " limit")):
+            changed = json.loads(reviewed)
+            changed["procedures"]["entryWitness"][key] += delta
+            limits.write_text(json.dumps(changed), encoding="utf-8")
+            assert "entryWitness: " + reason in execute(*command, ok=False)[1]
+            assert snapshot() == before
     limits.write_bytes(reviewed)
     checker.write_bytes(original.replace(b"6_074_000_999", b"6_074_001_000"))
     assert "largest span" in execute(*command, ok=False)[1]

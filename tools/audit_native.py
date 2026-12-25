@@ -8406,21 +8406,35 @@ def check_join_preamble(source, spec, span):
     require(source.startswith(expected), "compiler C preamble differs from verified string helper")
 
 
+EXEMPTION_FIELDS = ("statements", "expressions", "dependencySlots")
+
+
 def read_limits(data, *, historical=False):
-    """Only an older Git baseline may consist of statement limits alone."""
+    """Only old Git baselines may lack per-procedure expression or dependency counts."""
     record = json.loads(data)
     if not isinstance(record, dict):
         raise ValueError("invalid compiler exemption record")
     if historical and all(type(n) is int for n in record.values()):
-        record = {"procedures": record}
-    elif set(record) != {"procedures", "expressions", "dependencySlots"}:
-        raise ValueError("missing or unknown compiler exemption fields")
-    limits = record.pop("procedures")
-    if not isinstance(limits, dict) or any(type(n) is not int or n <= 0 for n in limits.values()):
-        raise ValueError("invalid compiler exemption limits")
-    if any(type(n) is not int or n < 0 for n in record.values()):
-        raise ValueError("invalid compiler exemption totals")
-    return limits, record
+        # Through 1.139, the root map contained just statement counts.
+        old, totals = record, {}
+    elif historical and set(record) == {"procedures", "expressions", "dependencySlots"}:
+        # From 1.139.1 through 1.144, the two additional counts were global.
+        old = record.pop("procedures")
+        totals = record
+    else:
+        if set(record) != {"procedures"} or not isinstance(record["procedures"], dict):
+            raise ValueError("missing or unknown compiler exemption fields")
+        limits = record["procedures"]
+        for name, counts in limits.items():
+            if (not isinstance(counts, dict) or set(counts) != set(EXEMPTION_FIELDS)
+                    or any(type(n) is not int or n <= 0 for n in counts.values())):
+                raise ValueError(f"{name}: invalid compiler exemption limits")
+        return limits, {key: sum(row[key] for row in limits.values()) for key in EXEMPTION_FIELDS[1:]}
+    if not isinstance(old, dict) or any(type(n) is not int or n <= 0 for n in old.values()):
+        raise ValueError("invalid historical compiler exemption limits")
+    if any(type(n) is not int or n < 0 for n in totals.values()):
+        raise ValueError("invalid historical compiler exemption totals")
+    return {name: {"statements": n} for name, n in old.items()}, totals
 
 
 def native_exemptions(data):
@@ -8435,11 +8449,12 @@ def compare_exemptions(before, after, old_c, new_c):
     # A deletion cannot pay for a different waiver, even in the same file.
     previous, old_totals = before
     current, totals = after
-    for name, count in current.items():
+    for name, counts in current.items():
         if name not in previous:
             raise ValueError(f"{name}: new compiler exemption")
-        if count > previous[name]:
-            raise ValueError(f"{name}: exemption limit grew from {previous[name]} to {count}")
+        for field, limit in previous[name].items():
+            if field not in counts or counts[field] > limit:
+                raise ValueError(f"{name}: exemption limit for {field} cannot exceed {limit}")
     for key, old in old_totals.items():
         if key not in totals or totals[key] > old:
             raise ValueError(f"{key}: exemption total cannot exceed {old}")
@@ -8476,8 +8491,10 @@ def check_exemption_history(base=None):
     previous, old_totals = old
     current, totals = limits
     changes = ", ".join(f"{old_totals.get(key, 'unrecorded')} -> {value} {key}" for key, value in totals.items())
+    previous_count = sum(row["statements"] for row in previous.values())
+    current_count = sum(row["statements"] for row in current.values())
     print(f"Exemptions vs {commit[:12]}: {len(previous)} -> {len(current)} procedures, "
-          f"{sum(previous.values())} -> {sum(current.values())} statements, {changes}, "
+          f"{previous_count} -> {current_count} statements, {changes}, "
           f"{len(old_c)} -> {len(native)} C declarations.")
 
 
@@ -8507,27 +8524,22 @@ def exemption_size(proc):
 def check_exemptions(graph):
     """Pin each bootstrap waiver independently of regenerable contract and effect locks."""
     from prove_runtime import require
-    limits, expected = read_limits(EXEMPTIONS.read_bytes())
-    totals = {"expressions": 0, "dependencySlots": 0}
+    limits, totals = read_limits(EXEMPTIONS.read_bytes())
     for f in graph["functions"]:
         require(f["unverified"] is False and "allows" not in f, f["fn"] + ": new compiler exemption")
-    actual = {}
+    seen = set()
     for proc in graph["procedures"]:
         name = proc["proc"]
-        require(proc["unverified"] is True and name not in actual and name in limits,
+        require(proc["unverified"] is True and name not in seen and name in limits,
                 name + ": unreviewed compiler exemption")
-        count, nodes, slots = exemption_size(proc)
-        totals["expressions"] += nodes
-        totals["dependencySlots"] += slots
-        require(count <= limits[name], f"{name}: exemption grew from {limits[name]} to {count} statements")
-        actual[name] = count
-    # Keep no spare allowance after a reduction, including a full conversion.
-    for name, limit in limits.items():
-        require(actual.get(name) == limit,
-                f"{name}: lower exemption limit from {limit} to {actual.get(name, 0)} (remove if zero)")
-    for key, count in totals.items():
-        require(count == expected[key], f"{key}: exempt bodies use {count}, recorded {expected[key]}")
-    return len(actual), sum(actual.values()), totals
+        seen.add(name)
+        for key, actual in zip(EXEMPTION_FIELDS, exemption_size(proc)):
+            recorded = limits[name][key]
+            require(actual <= recorded, f"{name}: exemption grew from {recorded} to {actual} {key}")
+            require(actual == recorded, f"{name}: lower {key} limit from {recorded} to {actual}")
+    for name in limits:
+        require(name in seen, f"{name}: remove unused exemption")
+    return len(seen), sum(row["statements"] for row in limits.values()), totals
 
 
 def audit_compiler(clc, source=None):
