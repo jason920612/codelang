@@ -1960,11 +1960,12 @@ def check_symbol_writes(procedures, specs, buffers):
     reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
     reference_clears = {("traceEmit", "traceMode"), ("traceEmit", "traceRefs"), ("traceDictionary", "traceMode")}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
-    effect_writers = {"bindBuffers": ("mergeUse", "edgeMode", "idx"),
-                      "checkProcExpr": ("mergeUse", "edgeMode", "idx"),
-                      "effectRecord": ("mergeUse", "listedMode", "b"),
-                      "summarize": ("mergeUse", "listedMode", "b"),
-                      "showEffects": ("takeAccess", "listedMode", "j")}
+    effect_writers = {("bindBuffers", "edgeMode"): ("mergeUse", "idx"),
+                      ("checkProcExpr", "edgeMode"): ("mergeUse", "idx"),
+                      ("checkProcExpr", "boundaryUse"): ("mergeUse", "g"),
+                      ("effectRecord", "listedMode"): ("mergeUse", "b"),
+                      ("summarize", "listedMode"): ("mergeUse", "b"),
+                      ("showEffects", "listedMode"): ("takeAccess", "j")}
     schedule = {"state", "visitParent", "scheduled", "schedule", "cellsUsed", "peakCells"}
     schedule_writers = [
         ("sortFn", "startVisit", {"state", "visitParent"}),
@@ -2006,10 +2007,12 @@ def check_symbol_writes(procedures, specs, buffers):
                 require(stmt[1:] == ["set", ["at", "nodeCount", "f"], 1], "wrong procedure node count")
             else:
                 require(writes == {"nodeCount", "nodeLine"}, "incomplete node reservation")
-        if writes & {"edgeMode", "listedMode"}:
-            expected = effect_writers.pop(caller, None)
-            require(expected and callee == expected[0] and writes == {expected[1]} and
-                    stmt[-1][:3] == ["call", callee, ["slice", *expected[1:], 1]],
+        if writes & {"edgeMode", "listedMode", "boundaryUse"}:
+            require(len(writes) == 1, f"{caller}: combined effect write")
+            table, = writes
+            expected = effect_writers.pop((caller, table), None)
+            require(expected and callee == expected[0] and
+                    stmt[-1][:3] == ["call", callee, ["slice", table, expected[1], 1]],
                     f"{caller}: unexpected effect writer")
         if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
             require(history_writers.pop((caller, callee), None) == writes,
@@ -2206,8 +2209,26 @@ def check(source, graph, effects):
     peaks = {}
     total = 0
     # Callees must precede callers in C. Graph order is immaterial.
-    writers = {s[2][2][1] for proc in graph["procedures"]
-               for s in graph_statements(proc["body"]) if s[1] == "stream"}
+    # Determine both sets from the raw syntax, independently of the
+    # compiler's slot and boundaryUse tables. Only the outer producer
+    # writes directly. Any calls in its arguments still return a value.
+    ordinary, writers = set(), set()
+
+    def collect(expressions):
+        for node in expressions:
+            if isinstance(node, list):
+                if node[0] == "call" and node[1] in specs:
+                    ordinary.add(node[1])
+                collect(node[1:])
+
+    for proc in graph["procedures"]:
+        for stmt in graph_statements(proc["body"]):
+            if stmt[1] == "stream":
+                producer = stmt[2][2]
+                writers.add(producer[1])
+                collect(producer[2:])
+            else:
+                collect(stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:])
     for name in writers:
         wrapper = "w_" + name
         require(wrapper in bodies and name in specs, f"{name}: missing direct writer")
@@ -2217,7 +2238,9 @@ def check(source, graph, effects):
         f = specs[name]
         total += compare_checked(definitions["f_" + name], f, specs, access.pop(name), peaks, reserved)
         bodies.pop("f_" + name)
-        require("z_" + name in bodies, f"{name}: missing boundary wrapper")
+        require(("z_" + name in bodies) == (name in ordinary), f"{name}: wrong boundary presence")
+        if name not in ordinary:
+            continue
         translation.boundary(definitions["z_" + name], f)
         boundary = bodies.pop("z_" + name)
         require({x for x in refs(boundary) if x.startswith(("z_", "f_", "b_"))} == {"f_" + name},
@@ -2597,6 +2620,9 @@ def check(source, graph, effects):
             ("emitModule", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
             ("moduleHeader", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
             ("emitProcs", ["call", "boundary", "g", 1], ["call", "boundary", "g", 0]),
+            ("emitProcs", ["%", ["at", "boundaryUse", "g"], 2], 1),
+            ("emitProcs", ["/", ["at", "boundaryUse", "g"], 2], 0),
+            ("emitProcs", ["at", "fnName", "entry"], ["at", "fnName", 1]),
             ("showContract", ["call", "parameterRow", "p"], "p"),
             ("showContract", ["call", "showView", ["text", "0123456789"], ["at", "extent", "a"], ["at", "indexUnit", "a"], 0],
                              ["call", "showView", ["text", "0123456789"], ["at", "extent", "a"], ["at", "indexUnit", "p"], 0]),
@@ -2703,7 +2729,10 @@ def check(source, graph, effects):
             ("readParams", ["call", "storeRow", ["slice", "inputs", "s", 1], 8],
                            ["call", "storeRow", ["slice", "inputs", "s", 1], 9]),
             ("readParams", ["-", ["+", ["*", "s", 8], "n"], 1], ["+", ["*", "s", 8], "n"]),
-            ("readView", ["at", "viewCells", "s"], ["at", "viewCells", 0]),
+            ("readView", ["call", "reserveCells", ["at", "viewCells", "s"], ["at", "extent", "d"]],
+             ["call", "reserveCells", ["at", "viewCells", 0], ["at", "extent", "d"]]),
+            ("readView", [["viewCells", "s", "used"], "set", ["at", "viewCells", "s"], "used"],
+             [["viewCells", "s", "used"], "set", ["at", "viewCells", 0], "used"]),
             ("readView", ["<", "used", 0], ["<", "used", -1]),
             ("graphFn", ["call", "dimension", 0], ["call", "dimension", 1]),
             ("dimension", ["call", "take", ["text", "*"]], ["call", "take", ["text", "/"]]),
@@ -2840,6 +2869,8 @@ def check(source, graph, effects):
                          ["?:", ["at", "slot", "e"], ["text", "z_"], ["text", "w_"]]),
             ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("checkProcExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 1),
+            ("checkProcExpr", ["slice", "boundaryUse", "g", 1], ["slice", "boundaryUse", "e", 1]),
+            ("checkProcExpr", ["+", ["at", "slot", "e"], 1], 1),
             ("procExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 0),
             ("procExpr", ["||", ["==", "k", ["text", "call"]], "m"], "m"),
             ("procExpr", ["?:", "apply", ["text", ","], "k"], ["text", ","]),

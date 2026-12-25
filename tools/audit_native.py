@@ -2004,7 +2004,7 @@ def check_streams(procedures, bodies):
                     [("b_", at("val", "a"))] * 2,
         "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
         "moduleSignature": [("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
-        "emitProcs": [("static V b_", at("bufName", "i")), ("z_", at("fnName", "entry"))],
+        "emitProcs": [("static V b_", at("bufName", "i"))],
         "boundary": [(["?:", "direct", ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
     }
     require({p["proc"] for p in procedures if "cname" in p["uses"]} == operands.keys(), "incorrect C name clients")
@@ -2031,14 +2031,17 @@ def check_streams(procedures, bodies):
     require(bodies["emitDefinition"][:2] == [
         ["if", ["<=", "i", limit], [["return", call("showC", "i", 0)]], []],
         ["do", call("moduleSignature", "i")]], "emitDefinition: incorrect signature selection")
-    start = ["set", "i", ["+", limit, 1]]
-    pending = ["<=", "i", at("nf")]
+    pending = ["<", "i", at("nf")]
     advance = ["set", "i", ["+", "i", 1]]
-    require(bodies["emitProcs"][9:13] == [
-        start, ["while", pending, [["do", call("moduleSignature", "i")],
-                                    ["do", call("put", ["text", ";\n"])], advance]],
-        start, ["while", pending, [["do", call("emitUnit", "i")], advance]]],
+    require(bodies["emitProcs"][9:12] == [
+        ["while", pending, [advance, ["do", call("moduleSignature", "i")], ["do", call("put", ["text", ";\n"])]]],
+        ["set", "i", limit], ["while", pending, [advance, ["do", call("emitUnit", "i")]]]],
         "emitProcs: inconsistent declaration and definition ranges")
+    require(bodies["emitProcs"][12:] == [
+        ["do", call("put", ["text", "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_"])],
+        ["do", call("put", at("fnName", "entry"))],
+        ["return", call("put", ["text", "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n"])]],
+        "emitProcs: incorrect entry call")
     check_sites(procedures, "showUnit", {
         "showContract": [suffix("paramUnit", "p", "json"), suffix("outUnit", "s", "json")],
         "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
@@ -2082,17 +2085,19 @@ def check_streams(procedures, bodies):
             ["do", call("has", at("uses", "f"), sink, loc, 1, 1)],
             ["set", "root", inner], ["var", "g", at("fnIndex", at("val", "root"))],
             ["if", ["!", valid], [["do", call("issue", loc, ["text", "stream-result"], at("val", "root"))]], []],
-            ["set", at("streamed", "g"), 1], ["set", at("slot", "root"), 1]], []],
+            ["set", at("slot", "root"), 1]], []],
         ["var", "words", call("checkProcExpr", "root", "f", "n", at("deps", "i"), 0)],
         ["set", at("writeRoot"), 0]], "checkBlock: incorrect stream binding")
-    require(bodies["emitProcs"][8] == ["while", ["<", "i", at("pureCount")], [
-        ["var", "g", at("schedule", "i")], ["do", call("emitUnit", "g")], ["do", call("boundary", "g", 0)],
-        ["if", at("streamed", "g"), [["do", call("boundary", "g", 1)]], []], ["set", "i", ["+", "i", 1]]]],
+    mask = at("boundaryUse", "g")
+    require(bodies["emitProcs"][7:9] == [["set", "i", 0], ["while", ["<", "i", limit], [
+        ["var", "g", at("schedule", "i")], ["do", call("emitUnit", "g")],
+        ["if", ["%", mask, 2], [["do", call("boundary", "g", 0)]], []],
+        ["if", ["/", mask, 2], [["do", call("boundary", "g", 1)]], []], advance]]],
         "emitProcs: incorrect writer selection")
     emit = ["do", call("procExpr", ["?:", kind, at("child", ["*", root, 8]), root],
                        ["&&", "l", ["==", at("op", "l"), ["text", "at"]]])]
     require(bodies["emitBlock"][1][2][2][3][-3] == emit, "emitBlock: incorrect stream root")
-    for key, users in (("streamed", {"checkBlock", "emitProcs"}), ("streamTarget", {"checkBlock"}),
+    for key, users in (("boundaryUse", {"checkProcExpr", "emitProcs"}), ("streamTarget", {"checkBlock"}),
                        ("boundary", {"emitProcs"})):
         require({p["proc"] for p in procedures if key in p["uses"]} == users, key + ": wrong stream clients")
 
@@ -4007,14 +4012,19 @@ def check_guard_plan(bodies):
             guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
             step("i", "+")]]], "bodyKey: incorrect slice guard key")
     callee = at("spec", "g")
-    dispatch = ["&&", ["&&", "g", ["<=", "g", at("pureCount")]], at("viewCells", callee)]
+    failure = ["?:", ["<", "a", 0], ["text", "unknown-function"], ["text", "arity"]]
     require(bodies["checkProcExpr"][4] == guard(["==", "k", ["text", "span"]],
             ["do", call("issue", at("loc", "e"), ["text", "type"], ["text", "use part in an unverified procedure"])])
             and bodies["checkProcExpr"][5] == guard(["==", "k", ["text", "#"]],
             ["do", call("issue", at("loc", "e"), ["text", "type"], ["text", "use len in an unverified procedure"])])
-            and bodies["checkProcExpr"][6][2][-1][-1][-1][-1][-1] ==
-            guard(dispatch, ["do", call("bindBuffers", "e", "f", "d", callee)]),
-            "checkProcExpr: missing slice binding")
+            and bodies["checkProcExpr"][6][2][-1][-1][-1][-1] == [
+                ["var", "g", at("fnIndex", "name")],
+                ["var", "a", ["?:", "g", at("arity", "g"), builtin_lookup("name")]],
+                guard(["!=", "a", at("count", "e")], ["do", call("issue", at("loc", "e"), failure, "name")]),
+                ["set", at("target", "e"), "g"],
+                guard(callee, ["do", call("mergeUse", cell("boundaryUse", "g"), ["+", at("slot", "e"), 1])],
+                      guard(at("viewCells", callee), ["do", call("bindBuffers", "e", "f", "d", callee)]))],
+            "checkProcExpr: incorrect call boundary or slice binding")
     emit = bodies["procExpr"]
     require(emit[1:3] == [["var", "x", child("e")], ["var", "y", child("e", 1)]] and
             emit[7] == guard(["==", "k", ["text", "slice"]],

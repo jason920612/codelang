@@ -73,44 +73,23 @@ def partition(code, dispatch=None):
         raise ValueError("missing generated entry")
     if dispatch is not None:
         dispatch["header"] = digest(header)
-        audited = (*audit_native.DISPATCH_PROCEDURES, *audit_native.DISPATCH_FUNCTIONS,
-                   *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
-                   *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS, *audit_native.FRAME_PROCEDURES,
-                   *audit_native.WINDOW_FUNCTIONS, *audit_native.WINDOW_PROCEDURES,
-                   *audit_native.RANGE_PROCEDURES, *audit_native.RANGE_FUNCTIONS,
-                   *audit_native.CONTRACT_PROCEDURES, *audit_native.DEMAND_CALLERS, *audit_native.TRACE_PROCEDURES,
-                   *audit_native.TERM_PROCEDURES, *audit_native.PRODUCT_PROCEDURES,
-                   *audit_native.INTERVAL_FUNCTIONS, *audit_native.RECONSTRUCTION_FUNCTIONS, *audit_native.interval_sources(),
-                   *audit_native.VALUE_PAIRS, *audit_native.COPY_SOURCES, *audit_native.EDGE_PROCEDURES,
-                   *audit_native.ENTRY_PROCEDURES, *audit_native.ENTRY_FUNCTIONS, *audit_native.EQUATION_PROCEDURES,
-                   *audit_native.ARGUMENT_PROCEDURES, *audit_native.HISTORY_PROCEDURES, *audit_native.HISTORY_FUNCTIONS,
-                   *audit_native.LITERAL_PROCEDURES, *audit_native.LOAN_FUNCTIONS, *audit_native.FACTOR_FUNCTIONS, *audit_native.STEP_COSTS,
-                   *audit_native.EXPRESSION_PROCEDURES, *audit_native.TOKEN_PROCEDURES,
-                   *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
-                   *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
-                   *audit_native.FORMAT_FUNCTIONS, *audit_native.FORMAT_PROCEDURES, *audit_native.SHIFT_FUNCTIONS,
-                   *audit_native.TRACE_REFERENCES, "node", "callMask", "traceCall", "pushEffect", "isExempt", "isolate", "registerSymbol")
-        # Several checks share the same entry and frame procedures.
-        symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
-        # The checked bodies and their raw boundary guards are separate definitions.
-        symbols.extend("f_" + procedure for procedure in (*audit_native.DISPATCH_FUNCTIONS,
-                                                          *audit_native.LOOKUP_FUNCTIONS, *audit_native.PEAK_FUNCTIONS,
-                                                          *audit_native.INTEGER_FUNCTIONS, *audit_native.DEFINITION_FUNCTIONS,
-                                                          *audit_native.INTERVAL_FUNCTIONS, *audit_native.RECONSTRUCTION_FUNCTIONS,
-                                                          *audit_native.ENTRY_FUNCTIONS, *audit_native.HISTORY_FUNCTIONS,
-                                                          *audit_native.WINDOW_FUNCTIONS, *audit_native.LOAN_FUNCTIONS, *audit_native.FACTOR_FUNCTIONS,
-                                                          *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
-                                                          *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
-                                                          *audit_native.FORMAT_FUNCTIONS, *audit_native.SHIFT_FUNCTIONS,
-                                                          *audit_native.TRACE_REFERENCES, "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
-        # A waived body can grow without changing its dependencies or contract.
-        symbols.extend(name for name in sorted(definitions) if name.startswith(("w_", "z_")))
-        for name in dict.fromkeys(symbols):
+        # The locked graph already lists every compiler definition. Only
+        # checked callees used from raw code need additional z_/w_ wrappers.
+        effects = json.loads((ROOT / "compiler/effects.json").read_bytes())
+        for row in effects["functions"]:
+            name = ("z_" if row["unverified"] else "f_") + row["name"]
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)
-            dispatch[name] = digest(definitions[name])
+        for name, body in definitions.items():
+            dispatch[name] = digest(body)
+        builtins = {b"z_" + name.encode("ascii") for name in audit_native.BUILTINS}
     def unit(mode, body):
-        names = declarations.keys() & SYMBOL.findall(STRING.sub(b" ", body))
+        names = set(SYMBOL.findall(STRING.sub(b" ", body)))
+        if dispatch is not None:
+            missing = names - declarations.keys() - builtins
+            if missing:
+                raise ValueError("missing compiler symbol " + min(missing).decode("ascii"))
+        names.intersection_update(declarations)
         return mode + header + b"".join(declarations[k] for k in sorted(names)) + body
 
     # Keep native work bounded even when compiling the compiler itself.

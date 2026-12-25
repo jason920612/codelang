@@ -109,12 +109,17 @@ def verify_cache(work):
     source = work / "program.cl"
     cache = work / "latest.clcache"
 
-    def emit(text, verified, emitted, entry="top"):
+    def emit(text, verified, emitted, entry="top", field_boundaries=None):
         source.write_text(text, encoding="utf-8")
         args = [CLC, "emit-c", source, entry]
         output, log = execute(*args, "--incremental", cache)
         cold, _ = execute(*args)
         assert output == cold, log
+        if field_boundaries is not None:
+            assert b"f_fieldLine(" in output
+            for kind in "zw":
+                signature = f"static V {kind}_fieldLine(".encode()
+                assert output.count(signature) == (kind in field_boundaries), field_boundaries
         assert [s[7:] for s in log.splitlines() if s.startswith("verify ")] == verified, log
         assert [s[5:] for s in log.splitlines() if s.startswith("emit ")] == emitted, log
         return log
@@ -507,9 +512,9 @@ unverified proc main() uses [store,a,b,c] {
     # the caller and reconstruct the writer when reusing its cached body.
     streamed = (ROOT / "examples/stream.cl").read_text(encoding="utf-8")
     ordinary = streamed.replace("stream put(", "put(")
-    emit(ordinary, ["fieldLine"], ["fieldLine", "main"], "main")
-    emit(streamed, [], ["main"], "main")
-    assert "cache=unchanged" in emit(streamed, [], [], "main")
+    emit(ordinary, ["fieldLine"], ["fieldLine", "main"], "main", "z")
+    emit(streamed, [], ["main"], "main", "w")
+    assert "cache=unchanged" in emit(streamed, [], [], "main", "w")
     before = cache.read_bytes()
     for bad, error in ((streamed.replace("4094", "4095"), "string-length"),
                        (streamed.replace("#value + 2", "#value + 1"), "proof-required"),
@@ -520,7 +525,18 @@ unverified proc main() uses [store,a,b,c] {
         source.write_text(bad, encoding="utf-8")
         out, log = execute(CLC, "emit-c", source, "main", "--incremental", cache, ok=False)
         assert not out and error in log and cache.read_bytes() == before, log
-    emit(ordinary, [], ["main"], "main")
+    # A single caller can require both wrappers in either order. Nested
+    # arguments to a streamed call return ordinary values, even on a hit.
+    direct = next(line for line in streamed.splitlines() if "stream put(" in line)
+    value = direct.replace("stream put(", "put(")
+    for pair in ((direct, value), (value, direct)):
+        emit(streamed.replace(direct, "\n".join(pair)), [], ["main"], "main", "zw")
+    nested = streamed.replace('fieldLine("name",', 'fieldLine(fieldLine("a","b"),')
+    emit(nested, [], ["main"], "main", "zw")
+    assert "cache=unchanged" in emit(nested, [], [], "main", "zw")
+    unused = streamed.split("unverified proc")[0] + "unverified proc main() uses [] { [] return 0; }"
+    emit(unused, [], ["main"], "main", "")
+    emit(ordinary, [], ["main"], "main", "z")
 
     # The unchanged raw caller uses the same C name for the procedure
     # and its checked replacement's boundary wrapper.
@@ -564,6 +580,18 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     original = {}
     normalized = result.replace(b"\r\n", b"\n")
     partition(normalized, original)
+    # The lock requires all checked bodies, including those without a
+    # wrapper. Separately, every raw reference must have its own target.
+    for kind, symbol in ((b"long long", b"f_wordByte"), (b"V", b"z_digit")):
+        signature = b"static " + kind + b" " + symbol + b"("
+        assert normalized.count(signature) == 1
+        damaged = normalized.replace(signature, b"static " + kind + b" z_missing(")
+        try:
+            partition(damaged, {})
+        except ValueError as exc:
+            assert symbol.decode() in str(exc), exc
+        else:
+            raise AssertionError("accepted missing compiler symbol " + str(symbol))
     specs = {row["fn"]: row for row in json.loads((ROOT / "compiler/contracts.json").read_bytes())["contracts"]}
     check_join_preamble(normalized, specs["emitJoin"], specs["emitSpan"])
     # The preamble sits outside all function bodies. A changed byte
@@ -586,6 +614,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_edge_index, "wrong name order, reservation or dependency closure"),
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
         ("emitProcs", "boundary(g, 1);", "boundary(g, 0);", check_format_output, "incorrect writer selection"),
+        ("emitProcs", "boundaryUse[g] % 2", "boundaryUse[g] / 2", check_format_output, "incorrect writer selection"),
         ("readCell", 'rejoinParts("-", end, joinCut, at, 0)', 'rejoinParts("-", width, joinCut, at, 0)',
          check_windows, "incorrect window binding"),
         ("readCell", '"ends", outerPos, outerEnd', '"ends", outerEnd, outerPos',
@@ -1432,7 +1461,8 @@ def verify_stream(work):
     assert tuple(p.stat().st_mtime_ns for p in (exe, cache, pack)) == stable
     source.write_bytes(source.read_bytes().replace(b"stream put(", b"put("))
     log = execute(*cmd)[1]
-    assert "compile z_main" in log and "compile f_fieldLine" not in log and "linked=1" in log, log
+    assert "compile z_main" in log and "compile z_fieldLine" in log and "linked=1" in log, log
+    assert "compile f_fieldLine" not in log and "compile w_fieldLine" not in log, log
     assert execute(exe, "小林🙂")[0].replace(b"\r\n", b"\n") == expected
     assert set(work.iterdir()) == {source, exe, cache, pack}
 
@@ -1581,9 +1611,12 @@ unverified proc main() uses [top,num,data] {
     entry.write_text(caller)
     contract.write_text(public)
     src.write_text(impl)
-    assert "native compiled=6" in execute(*args)[1]
+    log = execute(*args)[1]
+    assert "native compiled=5 reused=0 linked=1" in log, log
+    assert "compile f_leaf" in log and "compile z_leaf" not in log, log
+    assert "compile f_top" in log and "compile z_top" in log, log
     assert execute(out)[0] == b"8"
-    assert "native compiled=0 reused=6 linked=0" in execute(*args)[1]
+    assert "native compiled=0 reused=5 linked=0" in execute(*args)[1]
 
     def context(name):
         return json.loads(execute(CLC, "context", manifest, name)[0])
@@ -1606,16 +1639,16 @@ unverified proc main() uses [top,num,data] {
     src.write_text(impl.replace("= x;", "= x + 0;"))
     log = execute(*args)[1]
     assert "verified=1 proof_hits=1 emitted=1 code_hits=2" in log, log
-    assert "compile f_leaf" in log and "native compiled=1 reused=5" in log, log
+    assert "compile f_leaf" in log and "native compiled=1 reused=4" in log, log
     contract.write_text(public.replace("result == x;", "result == x + 0;"))
     log = execute(*args)[1]
     assert "verified=2 proof_hits=0 emitted=0 code_hits=3" in log, log
-    assert "native compiled=0 reused=6 linked=0" in log, log
+    assert "native compiled=0 reused=5 linked=0" in log, log
     # Only users of the buffer declaration and its storage see its new size.
     contract.write_text(public.replace("data[1]", "data[2]"))
     log = execute(*args)[1]
     assert "compile z_main" in log and "compile entry" in log, log
-    assert "native compiled=2 reused=4 linked=1" in log, log
+    assert "native compiled=2 reused=3 linked=1" in log, log
     assert execute(out)[0] == b"8"
     stable = [f.read_bytes() for f in (out, cache, pack)]
     for file, text, error in [
@@ -1643,7 +1676,7 @@ unverified proc main() uses [top,num,data] {
     src.rename(work / "lib" / "renamed.cl")
     manifest.write_text(listing.replace("leaf.cl", "renamed.cl"))
     log = execute(*args)[1]
-    assert "cache=unchanged" in log and "native compiled=0 reused=6 linked=0" in log
+    assert "cache=unchanged" in log and "native compiled=0 reused=5 linked=0" in log
     assert "renamed.cl" in context("leaf")["symbol"]["location"]["file"]
     assert set(work.iterdir()) == {work / "lib", manifest, entry, contract, out, pack, cache}
 
