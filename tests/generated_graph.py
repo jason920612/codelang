@@ -1862,7 +1862,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(buffers.get("statementAfter") == 16384 and buffers.get("stepId") == 1025,
             "wrong statement table sizes")
     history = {"stores": 32768, "regionHistory": 8192, "regionCount": 3, "remainingWrites": 9,
-               "loanCount": 1, "loopKind": 16384}
+               "loanCount": 1, "loopKind": 16384, "updateHead": 8}
     require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
     history_writers = {("checkStore", "recordWrite"): {"remainingWrites", "lastStore", "stores", "regionCount"},
                        ("havocBlock", "maskWrite"): {"regionCount", "lastStore", "regionHistory"}}
@@ -2402,7 +2402,9 @@ def check(source, graph, effects):
             rejects(lambda: check_choice_rules(changed), name + ": altered choice rule")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
                             ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
-                            ("beginWrites", "updates"), ("finishWrites", "ensures"), ("finishWrites", "updates"),
+                            ("beginWrites", "updates"), ("writeDebt", "ensures"), ("writeDebt", "inputs"),
+                            ("finishWrites", "inputs"), ("finishWrites", "uses"), ("finishWrites", "ensures"),
+                            ("finishWrites", "updates"),
                             ("historyPrevious", "ensures"), ("historyFirst", "ensures"), ("historySecond", "ensures"),
                             ("storeStep", "requires"), ("storeStep", "ensures"), ("storeStep", "inputs"),
                             ("storeIndex", "requires"), ("storeIndex", "ensures"),
@@ -2883,10 +2885,14 @@ def check(source, graph, effects):
             ("proveUpdate", ["call", "historyPrevious", ["at", "stores", "rowId"]],
                             ["call", "historyPrevious", ["at", "stores", "id"]]),
             ("proveUpdate", ["call", "storeIndex", "id"], "id"),
-            ("proveUpdate", ["+", 32768, ["at", "updateHead", ["-", "p", ["*", "s", 8]]]], 1),
+            ("proveUpdate", ["+", 32768, ["at", "updateHead", ["-", "p", "start"]]], 1),
             ("proveUpdate", ["<", "pass", ["at", "updateSize", "s"]], 0),
             ("proveUpdate", ["call", "updatePosition", "pass", ["at", "updateSize", "s"]], "pass"),
-            ("proveUpdate", ["at", "remainingWrites", "j"], 0),
+            ("proveUpdate", ["slice", "remainingWrites", 0, 8], ["slice", "remainingWrites", 1, 8]),
+            ("proveUpdate", ["slice", "updateCount", "start", 8], ["slice", "updateCount", 0, 8]),
+            ("proveUpdate", ["call", "parameterRow", "start"], "start"),
+            ("proveUpdate", ["<", "missing", 8], ["<", "missing", 7]),
+            ("proveUpdate", ["+", "start", "missing"], "start"),
             ("proveUpdate", ["<", "h", "k"], ["<", "h", 0]),
             ("proveUpdate", ["at", "stores", ["-", "id"]], ["at", "stores", "id"]),
         ]:

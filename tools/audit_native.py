@@ -3670,7 +3670,7 @@ def check_argument_layout(procedures, functions):
 
 
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
-                     "historyPrevious", "historyFirst", "historySecond", "beginWrites", "finishWrites",
+                     "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
                      "writeBound", "projectWrite", "maskWrite", "outsideRegion")
 
@@ -3691,9 +3691,25 @@ def check_write_rules(functions):
     link = [0, 131056]
     rule("beginWrites", [["head", link, [1]], ["remaining", [0, 16], [1]], ["declared", [0, 16]]],
          [0, 0], 0, writes=[["head", 0, 0], ["remaining", 0, "declared"]])
-    complete = ["&&", ["==", "remaining", 0], ["!=", at("head"), 0]]
-    rule("finishWrites", [["head", link, [1]], ["saved", link, [1]], ["remaining", [0, 16]]],
-         [0, 1], ["?:", complete, 1, 0], writes=[["saved", 0, at("head")], ["head", 0, 0]])
+    def debt(declared, remaining, head):
+        empty = ["/", ["-", radix - 1, head], radix - 1]
+        return ["*", declared, ["+", remaining, empty]]
+
+    clear = ["==", "result", 0]
+    missing = ["||", [">", "remaining", 0], ["==", "head", 0]]
+    rule("writeDebt", [["declared", [0, 16]], ["remaining", [0, 16]], ["head", [0, radix - 1]]],
+         [0, 16 * 17], ["&&", ["==", "result", debt("declared", "remaining", "head")],
+                         ["?:", ["==", "declared", 0], clear, ["?:", missing, [">", "result", 0], clear]]],
+         full_post=True)
+
+    first = 8
+    for i in reversed(range(8)):
+        pending = debt(at("declared", i), at("remaining", i), at("head", i))
+        first = ["?:", [">", pending, 0], i, first]
+    rule("finishWrites", [["head", [0, radix - 1], [8]], ["saved", [0, radix - 1], [8]],
+                          ["remaining", [0, 16], [8]], ["declared", [0, 16], [8]]],
+         [0, 8], first, writes=[["saved", i, at("head", i)] for i in range(8)] +
+         [["head", i, 0] for i in range(8)], uses=["WriteDebt"])
 
     pos = ["?:", ["<", "pass", "total"], "pass", ["-", "pass", "total"]]
     rule("updatePosition", [["pass", [1, 31]], ["total", [1, 16]]], [0, 15],
@@ -3813,7 +3829,7 @@ def check_write_history(procedures):
         ("historySecond", {"storedCell", "proveUpdate"}),
         ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
         ("checkStore", {"proveBlock", "applyUpdate"}), ("applyUpdate", {"symbolicCall", "proveUpdate"}),
-        ("updateHead", {"proveUpdate"})):
+        ("finishWrites", {"proveUpdate"}), ("updateHead", {"proveUpdate"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
                 resource + ": incorrect write history dependencies")
 
@@ -3903,19 +3919,19 @@ def check_write_history(procedures):
             action("checkStore", at("writeSite", "e"), value, "e", target, key, at("env", ["+", "base", "j"])),
             advance("k")]], done], "applyUpdate: incorrect forwarded write")
 
-    finish = call("finishWrites", cell("lastStore", parameter_row("paramId")),
-                  cell("updateHead", "j"), at("remainingWrites", "j"))
-    restore = loop("j", inputs, ["var", "paramId", param], ["if", at("updateCount", "paramId"), [
-        ["var", "fulfilled", finish], fail(["!", "fulfilled"], at("intentLine", "s"), "update-required",
-                                           at("parameter", "paramId"))], []])
-    line = at("loc", "a")
+    finish = call("finishWrites", ["slice", "lastStore", parameter_row("start"), 8],
+                  "updateHead", ["slice", "remainingWrites", 0, 8], ["slice", "updateCount", "start", 8])
+    restore = [["var", "start", start], ["var", "missing", finish],
+               fail(["<", "missing", 8], at("intentLine", "s"), "update-required",
+                    at("parameter", ["+", "start", "missing"]))]
+    line = "at"
     other = at("plannedKey", "h")
     shared = ["==", at("updateParam", ["+", base, "h"]), "p"]
     possible = ["!=", call("matchCell", key, other, line), 0]
     apart = call("compareReads", key, other, ["text", "!="], line, "a", 0)
     distinct = [["var", "h", 0], loop("h", "k", fail(["&&", ["&&", shared, possible], ["!", apart]],
                                                     line, "update-overlap", name))]
-    head = at("updateHead", ["-", "p", start])
+    head = at("updateHead", ["-", "p", "start"])
     entry = at("stores", "rowId")
     x = call("historyFirst", entry)
     first = [">", "id", 32768]
@@ -3929,8 +3945,9 @@ def check_write_history(procedures):
              fail(["!", call("compareReads", found, value, ["text", "=="], at("loc", "b"), "b", 0)],
                   at("loc", "b"), "update-value", name)]
     passes = loop("pass", ["*", 2, total], ["var", "k", call("updatePosition", "pass", total)],
-                  *header, ["var", "a", at("updateIndex", "u")], ["if", ["<", "pass", total], distinct, match])
-    require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("applyUpdate", 0, "s", 0),
+                  *header, ["var", "a", at("updateIndex", "u")], ["var", "at", at("loc", "a")],
+                  ["if", ["<", "pass", total], distinct, match])
+    require(bodies["proveUpdate"] == [empty, *restore, action("applyUpdate", 0, "s", 0),
             ["var", "pass", 1], passes, done], "proveUpdate: incomplete write proof")
     check_region_history(bodies)
     check_loop_writes(bodies)

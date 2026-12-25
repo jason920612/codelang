@@ -156,16 +156,66 @@ proc storeStep implements StoreStep {
     [prior,saved] return prior == 0 ? saved : 32768 + prior;
 }
 
-// Save the completed history and restore the input view before the
-// specification reads any array, including those written by the body.
-intent FinishWrites(head[1]: 0..131056, saved[1]: 0..131056, remaining: 0..16) -> 0..1 {
+// A declared write must spend its full quota and leave a nonempty
+// chain. Zero declarations suppress residual counts in non-array slots.
+// The quotient is exactly one for an empty chain and zero otherwise.
+intent WriteDebt(declared: 0..16, remaining: 0..16, head: 0..32767) -> 0..272 {
     uses [];
+    ensures result == declared * (remaining + (32767 - head) / 32767) &&
+        (declared == 0 ? result == 0 : remaining > 0 || head == 0 ? result > 0 : result == 0);
+}
+proc writeDebt implements WriteDebt {
+    [declared] if (declared == 0) { [] return 0; }
+    [head] if (head == 0) { [declared,remaining] return declared * (remaining + 1); }
+    [remaining] if (remaining == 0) { [] return 0; }
+    [declared,remaining] return declared * remaining;
+}
+
+// Save the eight parameter histories and restore their input views.
+// Report the first incomplete parameter in signature order, or eight.
+// The ninth counter, reserved for local arrays, is outside this slice.
+intent FinishWrites(head[8]: 0..32767, saved[8]: 0..32767,
+        remaining[8]: 0..16, declared[8]: 0..16) -> 0..8 {
+    uses [WriteDebt];
     updates saved[0] = head[0];
+    updates saved[1] = head[1];
+    updates saved[2] = head[2];
+    updates saved[3] = head[3];
+    updates saved[4] = head[4];
+    updates saved[5] = head[5];
+    updates saved[6] = head[6];
+    updates saved[7] = head[7];
     updates head[0] = 0;
-    ensures result == (remaining == 0 && head[0] != 0 ? 1 : 0);
+    updates head[1] = 0;
+    updates head[2] = 0;
+    updates head[3] = 0;
+    updates head[4] = 0;
+    updates head[5] = 0;
+    updates head[6] = 0;
+    updates head[7] = 0;
+    ensures result == (
+        declared[0] * (remaining[0] + (32767 - head[0]) / 32767) > 0 ? 0 :
+        declared[1] * (remaining[1] + (32767 - head[1]) / 32767) > 0 ? 1 :
+        declared[2] * (remaining[2] + (32767 - head[2]) / 32767) > 0 ? 2 :
+        declared[3] * (remaining[3] + (32767 - head[3]) / 32767) > 0 ? 3 :
+        declared[4] * (remaining[4] + (32767 - head[4]) / 32767) > 0 ? 4 :
+        declared[5] * (remaining[5] + (32767 - head[5]) / 32767) > 0 ? 5 :
+        declared[6] * (remaining[6] + (32767 - head[6]) / 32767) > 0 ? 6 :
+        declared[7] * (remaining[7] + (32767 - head[7]) / 32767) > 0 ? 7 : 8);
 }
 proc finishWrites implements FinishWrites {
-    [saved,head] saved[0] = head[0];
-    [head] head[0] = 0;
-    [saved,remaining] return saved[0] > 0 && remaining == 0 ? 1 : 0;
+    [] var missing: 0..8 = 8;
+    [] var j: 0..8 = 0;
+    [j] while (j < 8)
+        invariant [j] j <= 8;
+        decreases [j] 8-j;
+    {
+        [missing,writeDebt,declared,j,remaining,head] if (missing == 8 && writeDebt(declared[j],remaining[j],head[j]) > 0) {
+            [j] missing = j;
+        }
+        [saved,j,head] saved[j] = head[j];
+        [head,j] head[j] = 0;
+        [j] j = j+1;
+    }
+    [missing] return missing;
 }

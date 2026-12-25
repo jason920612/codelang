@@ -210,20 +210,14 @@ unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,pa
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyPrevious,historyFirst,historySecond,stores,plannedValue] {
+unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyPrevious,historyFirst,historySecond,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
-    // Restore all entry views together, including for the scalar postcondition.
-    [] var j = 0;
-    [j,inputs,s] while (j<inputs[s]) {
-        [s,j] var paramId = s*8+j;
-        [updateCount,paramId] if (updateCount[paramId]) {
-            [parameterRow,finishWrites,lastStore,paramId,updateHead,j,remainingWrites] var fulfilled =
-                finishWrites(lastStore[parameterRow(paramId),1],updateHead[j,1],remainingWrites[j]);
-            [fulfilled] if (!fulfilled) {
-                [issue,intentLine,s,parameter,paramId] issue(intentLine[s],"update-required",parameter[paramId]);
-            }
-        }
-        [j] j = j+1;
+    // Restore every parameter before evaluating any entry expression.
+    [s] var start = s*8;
+    [finishWrites,lastStore,parameterRow,start,updateHead,remainingWrites,updateCount] var missing =
+        finishWrites(lastStore[parameterRow(start),8],updateHead,remainingWrites[0,8],updateCount[start,8]);
+    [missing] if (missing<8) {
+        [issue,intentLine,s,parameter,start,missing] issue(intentLine[s],"update-required",parameter[start+missing]);
     }
     [applyUpdate,s] applyUpdate(0,s,0);
     // Check all pairs before matching any store. Distinct keys and
@@ -234,13 +228,14 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,up
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [updateIndex,u] var a = updateIndex[u];
+        [loc,a] var at = loc[a];
         [pass,updateSize,s] if (pass<updateSize[s]) {
             [] var h = 0;
             [h,k] while (h<k) {
-                [updateParam,s,h,p,matchCell,plannedKey,k,loc,a,compareReads] if (updateParam[s*16+h]==p &&
-                    matchCell(plannedKey[k],plannedKey[h],loc[a])!=0 &&
-                    !compareReads(plannedKey[k],plannedKey[h],"!=",loc[a],a,0)) {
-                    [issue,loc,a,parameter,p] issue(loc[a],"update-overlap",parameter[p]);
+                [updateParam,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[s*16+h]==p &&
+                    matchCell(plannedKey[k],plannedKey[h],at)!=0 &&
+                    !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
+                    [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
                 }
                 [h] h = h+1;
             }
@@ -248,15 +243,15 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,up
             [updateValue,u] var b = updateValue[u];
             // Prefer an established equality. Only restart with branch
             // splitting after every row in the saved history missed.
-            [updateHead,p,s] var id = 32768+updateHead[p-s*8];
+            [updateHead,p,start] var id = 32768+updateHead[p-start];
             [id] while (id>0) {
                 [storeIndex,id] var rowId = storeIndex(id);
-                [storeStep,id,rowId,updateHead,p,s,historyPrevious,stores,matchCell,historyFirst,plannedKey,k,loc,a,compareReads]
-                    id = storeStep(id>32768,rowId,updateHead[p-s*8],historyPrevious(stores[rowId]),
-                        id>32768 ? matchCell(historyFirst(stores[rowId]),plannedKey[k],loc[a]) :
-                        compareReads(historyFirst(stores[rowId]),plannedKey[k],"==",loc[a],a,0));
+                [storeStep,id,rowId,updateHead,p,start,historyPrevious,stores,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id>32768,rowId,updateHead[p-start],historyPrevious(stores[rowId]),
+                        id>32768 ? matchCell(historyFirst(stores[rowId]),plannedKey[k],at) :
+                        compareReads(historyFirst(stores[rowId]),plannedKey[k],"==",at,a,0));
             }
-            [id] if (!id) { [issue,loc,a,parameter,p] issue(loc[a],"update-index",parameter[p]); }
+            [id] if (!id) { [issue,at,parameter,p] issue(at,"update-index",parameter[p]); }
             [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[-id]),plannedValue[k],"==",loc[b],b,0)) {
                 [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
             }

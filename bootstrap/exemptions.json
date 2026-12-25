@@ -1,6 +1,6 @@
 {
-  "expressions": 28903,
-  "dependencySlots": 24547,
+  "expressions": 28887,
+  "dependencySlots": 24537,
   "procedures": {
     "add": 24,
     "append": 8,
@@ -110,7 +110,7 @@
     "proveLoans": 29,
     "proveLoop": 37,
     "proveUnique": 36,
-    "proveUpdate": 34,
+    "proveUpdate": 31,
     "proveWindow": 41,
     "readBuffer": 15,
     "readCell": 125,

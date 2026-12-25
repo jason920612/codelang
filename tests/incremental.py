@@ -399,6 +399,16 @@ proc relay implements Relay {
     assert execute(CLC, "run", source, "relay", "1", "2", "3", "4", "5")[0].strip() == b"5 6 2 3 5"
     effects = json.loads(execute(CLC, "effects", source)[0])
     assert [f["updates"] for f in effects["functions"]] == [["left", "right"]] * 2
+    # Missing stores are diagnosed in parameter order before matching
+    # any clauses. A rejected edit must leave the prior snapshot intact.
+    stable = cache.read_bytes(), cache.stat().st_mtime_ns
+    for replacement, name in (("", "left"), ("[left] left[0] = 6;", "right")):
+        source.write_text(both.replace("[right,x] right[1] = x; [left] left[0] = 6;", replacement))
+        for flags in ((), ("--incremental", cache)):
+            out, log = execute(CLC, "emit-c", source, "relay", *flags, ok=False)
+            assert not out and f":1: update-required {name}" in log, log
+            assert (cache.read_bytes(), cache.stat().st_mtime_ns) == stable
+    assert "proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in emit(both, [], [], "relay")
     emit(both.replace("updates left[0] = 6;", "updates left[0] = 6 + 0;", 1),
          symbols, [], "relay")
 

@@ -3546,6 +3546,27 @@ proc split implements Split {
         src.write_text(trade + split.replace(store, replacement, 1))
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Two writers at the ends of one signature. A missing earlier
+    # parameter wins even when its update is the last clause.
+    ends = """intent Ends(a[1]: 0..9, b: 0..9, c: 0..9, d: 0..9,
+            e: 0..9, f: 0..9, g: 0..9, h[1]: 0..9) -> 0..9 {
+    uses []; updates h[0] = a[0]; updates a[0] = h[0]; ensures result == a[0];
+}
+proc ends implements Ends {
+    [a] var old = a[0];
+    [a,h] a[0] = h[0];
+    [h,old] h[0] = old;
+    [old] return old;
+}
+"""
+    src.write_text(ends)
+    assert invoke(clc, "run", src, "ends", *map(str, range(1, 9)), "--strict").strip() == b"1 8 1"
+    missing = ends.replace("[h,old] h[0] = old;", "")
+    src.write_text(missing)
+    invoke(clc, "check", src, "--strict", error=":1: update-required h")
+    src.write_text(missing.replace("[a,h] a[0] = h[0];", ""))
+    invoke(clc, "check", src, "--strict", error=":1: update-required a")
+
     # For two single cells, distinct values at entry prove the addresses
     # differ even without an ordering fact about the indices.
     singles = trade.replace("x[2]", "x[1]").replace("y[3]", "y[1]").replace("y[2]", "y[0]")

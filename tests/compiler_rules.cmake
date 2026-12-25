@@ -1915,9 +1915,24 @@ reject("${broken}" "update-value used")
 string(REPLACE "[used,status] used[0] = status == 1 ? used[0]+1 : used[0];"
   "[used,status] used[0] = status == 1 ? used[0] : used[0];" broken "${original}")
 reject("${broken}" "update-value used")
-string(REPLACE "[saved,remaining] return saved[0] > 0 && remaining == 0"
-               "[saved,remaining] return saved[0] > 0 || remaining == 0" broken "${original}")
+string(REPLACE "[declared] if (declared == 0) { [] return 0; }"
+               "[declared] if (declared == 0) { [] return 1; }" broken "${original}")
+reject("${broken}" "postcondition WriteDebt")
+string(REPLACE "return declared * (remaining + 1);"
+               "return declared * (remaining + 0);" broken "${original}")
+reject("${broken}" "proof-required WriteDebt")
+string(REPLACE "missing == 8 && writeDebt("
+               "missing >= 0 && writeDebt(" broken "${original}")
 reject("${broken}" "proof-required FinishWrites")
+string(REPLACE "writeDebt(declared[j],remaining[j],head[j])"
+               "writeDebt(declared[j],remaining[0],head[j])" broken "${original}")
+reject("${broken}" "proof-required FinishWrites")
+string(REPLACE "[saved,j,head] saved[j] = head[j];"
+               "[saved,j,head] saved[j] = head[7-j];" broken "${original}")
+reject("${broken}" "update-value saved")
+string(REPLACE "[head,j] head[j] = 0;"
+               "[head,j] head[j] = 1;" broken "${original}")
+reject("${broken}" "update-value head")
 # Keep contracts fixed. Change frame ownership, entry bounds and the
 # packing of alias checks independently of their declarations.
 string(REPLACE "[baseFrame,position] = baseFrame + position;"
