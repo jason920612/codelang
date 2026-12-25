@@ -3725,11 +3725,20 @@ def check_replay(bodies):
 
     opaque = ["||", at("opaque", "a"), at("opaque", "b")]
     decided = ["if", ["!=", "answer", 2], [["return", "answer"]], []]
-    require(signed[14:17] == [
+    # Only completed additive operands can supply a signed displacement.
+    # Preserve a prior weak order if no equality of bases was proved.
+    a, b = [at("formKind", at("formRow", row)) for row in ("a", "b")]
+    offset = ["||", ["==", a, ["text", "+"]], ["==", a, ["text", "-"]]]
+    offset = ["||", ["||", offset, ["==", b, ["text", "+"]]], ["==", b, ["text", "-"]]]
+    directed = ["if", ["&&", ["&&", opaque, unresolved], offset], [
+        ["var", "shifted", call("sameTermOperand", "a", "b", 2)],
+        ["if", "shifted", [["set", "side", ["-", "shifted", 2]]], []]], []]
+    require(signed[14:18] == [
         ["var", "side", call("knownOrder", "a", "b", 0)],
         ["if", ["&&", ["&&", at("orderCount"), opaque], unresolved], [
             ["var", "firstRoot", at("formRow", "a")], ["var", "lastRoot", at("formRow", "b")],
             offset_side("firstRoot", "b", False), offset_side("lastRoot", "a", True)], []],
+        directed,
         ["if", ["!=", "side", 3], [
             ["set", "answer", call("orderAnswer", "k", "side")], decided,
             ["if", ["==", "side", 2], [["set", "first", 0]], []],
@@ -3740,7 +3749,7 @@ def check_replay(bodies):
     varying = ["&&", *[["<", at("lo", x), at("hi", x)] for x in ("a", "b")]]
     merged = call("mergeSigns", "k", at("orderedUse", at("currentFn")), at("collecting"),
                   "first", "last", varying, at("disjointCount"))
-    require(signed[17:29] == [
+    require(signed[18:30] == [
         ["var", "inclusive", call("entryOrder", "k", at("collecting"), ["!=", "diff", 0], "first", "last")],
         ["if", ["==", "inclusive", -2], [["set", "first", 0]], []],
         ["if", ["==", "inclusive", 2], [["set", "last", 0]], []],
@@ -5368,12 +5377,44 @@ def reset_form(row, root):
     return ["do", call("resetForm", *(cell(name, row) for name in ("formRow", "formKind", "formA", "formB")), root)]
 
 
+def check_shift_contract(functions):
+    """Modes 0/1 are boolean. Mode 2 encodes the sign plus two after peeling."""
+    from prove_runtime import require
+    rules = [f for f in functions if f["fn"] == "shiftPair"]
+    require(len(rules) == 1, "missing shift pair")
+    spec = rules[0]
+    minimum = str(-(1 << 63))
+    inputs = [["leftRow", [33, 32767]], ["rightRow", [33, 32767]],
+              ["first", [-32767, 32767]], ["second", [-32767, 32767]],
+              ["request", [0, 2]], ["total", [minimum, str((1 << 63) - 1)]]]
+    negative = ["<", "total", 0]
+    zero = ["==", "total", 0]
+    valid = ["||", ["||", ["==", "request", 2], ["&&", ["==", "request", 1], negative]],
+             ["&&", ["==", "request", 0], zero]]
+    opposite = ["||", ["&&", ["<", "first", 0], [">", "second", 0]],
+                ["&&", [">", "first", 0], ["<", "second", 0]]]
+    valid = ["&&", ["&&", valid, ["!=", "total", minimum]], opposite]
+    decreases = []
+    for row, child in (("leftRow", "first"), ("rightRow", "second")):
+        valid = ["&&", ["&&", valid, ["<=", ["-", row], child]], ["<=", child, row]]
+        decreases.append(["&&", ["<", ["-", row], child], ["<", child, row]])
+    valid = ["&&", valid, ["||", *decreases]]
+    code = ["?:", ["||", ["!=", "request", 2], negative], 1, ["?:", zero, 2, 3]]
+    require(spec.get("unverified") is False and spec.get("arithmetic") == "i64" and spec["uses"] == []
+            and spec["inputs"] == inputs and spec["output"] == [0, 3] and spec.get("requires") is None
+            and not spec.get("updates") and spec.get("ensures") == ["==", "result", ["?:", valid, code, 0]],
+            "shiftPair: incorrect sign or progress contract")
+
+
 def check_term_evidence(procedures):
     """Check the evidence passed from unverified traversal to the term rules."""
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
-    for rule, callers in (("sameTerms", {"knownOrder", "multiply", "sameTermOperand"}),
+    for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
+                                               "symbolic", "readCell", "distinctIndices", "matchCell"}),
+                          ("shiftPair", {"sameTermOperand"}),
+                          ("sameTerms", {"knownOrder", "multiply", "sameTermOperand"}),
                           ("matchBases", {"knownOrder"}), ("orderRoute", {"knownOrder", "refineOrder"}),
                           ("fixedEnd", {"refineOrder"})):
         require({p["proc"] for p in procedures if rule in p["uses"]} == callers, rule + ": unexpected clients")
@@ -5452,8 +5493,10 @@ def check_term_evidence(procedures):
     shift = [
         ["var", "signedRow", "a"], ["var", "first", 0], ["var", "total", 0], ["var", "pass", 0],
         ["while", ["<", "pass", 2], visit],
-        stop(["!", call("shiftPair", "a", "b", "first", "signedRow", "lowerOffset", "total")]),
-        ["set", "lowerOffset", 0], ["set", "a", call("abs", "first")], ["set", "b", call("abs", "signedRow")]]
+        ["var", "candidate", call("shiftPair", "a", "b", "first", "signedRow", "request", "total")],
+        stop(["!", "candidate"]),
+        ["if", ["==", "request", 2], [["set", "proof", "candidate"]], []],
+        ["set", "request", 0], ["set", "a", call("abs", "first")], ["set", "b", call("abs", "signedRow")]]
     eligible = ["&&", ["==", "kind", at("formKind", "y")], recognized("kind", ("+", "-", "*"))]
     shared = call("sharedOperand", call("byte", "kind", 0),
                   *[value_comparison(x, y) for x, y in (("p", "u"), ("q", "v"), ("p", "v"), ("q", "u"))])
@@ -5465,23 +5508,23 @@ def check_term_evidence(procedures):
             ["set", "a", call("earlierOperand", "pair", 1, "a", "p", "q", "u", "v")],
             ["set", "b", call("earlierOperand", "pair", 2, "b", "p", "q", "u", "v")]], []]]
     probe = [
-        stop(value_comparison("a", "b"), 1),
+        stop(value_comparison("a", "b"), "proof"),
         stop(["||", ["<", at("hi", "a"), at("lo", "b")], ["<", at("hi", "b"), at("lo", "a")]]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameTerms", terms("a"), terms("b"))],
-             ["==", at("origin", "a"), at("origin", "b")]),
+             ["?:", ["==", at("origin", "a"), at("origin", "b")], "proof", 0]),
         stop(["!", call("probeLimit", at("termCount", 1), ["||", at("orderCount", 2), ["!", "linear"]])]),
         ["var", "before", at("steps")], ["var", "side", ["?:", at("orderCount", 2), call("knownOrder", "a", "b", 1), 3]],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
-        stop(["==", "side", 0], 1),
+        stop(["==", "side", 0], "proof"),
         ["if", scratch, [
             ["var", "saved", at("top")], ["var", "diff", call("add", "a", "b", -1, 1)],
             ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
-            ["set", at("top"), "saved"], stop("equal", 1)], []],
+            ["set", at("top"), "saved"], stop("equal", "proof")], []],
         ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
         ["var", "kind", at("formKind", "x")], ["if", eligible, match, []]]
-    probe = [["var", "pair", 0], ["if", ["!", "lowerOffset"], probe, []], ["if", ["!", "pair"], shift, []]]
-    require(bodies["sameTermOperand"] == [["while", ["&&", "a", "b"], probe], ["return", 0]],
+    probe = [["var", "pair", 0], ["if", ["!", "request"], probe, []], ["if", ["!", "pair"], shift, []]]
+    require(bodies["sameTermOperand"] == [["var", "proof", 1], ["while", ["&&", "a", "b"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
     # The original form feeds cancellation and division. Only a lookup
@@ -6622,6 +6665,7 @@ def audit_compiler(clc, source=None):
         check_value_arguments(procedures)
         check_interval_rules(parsed["functions"])
         check_interval_calls(procedures)
+        check_shift_contract(parsed["functions"])
         check_term_evidence(procedures)
         check_edge_index(procedures)
         check_partition_rules(parsed["functions"])

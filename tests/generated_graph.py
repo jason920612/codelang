@@ -14,7 +14,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
-                          check_range_flow, check_range_rules, check_format_contracts, check_format_output,
+                          check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
                           check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
@@ -1998,6 +1998,7 @@ def check(source, graph, effects):
     check_value_arguments(graph["procedures"])
     check_interval_rules(graph["functions"])
     check_interval_calls(graph["procedures"])
+    check_shift_contract(graph["functions"])
     check_term_evidence(graph["procedures"])
     check_product_evidence(graph["procedures"], graph["functions"])
     check_edge_index(graph["procedures"])
@@ -2229,6 +2230,9 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
+        for field, value in [("output", [0, 1]), ("arithmetic", "i32"), ("ensures", None)]:
+            changed = [dict(f, **{field: value}) if f["fn"] == "shiftPair" else f for f in graph["functions"]]
+            rejects(lambda: check_shift_contract(changed), "shiftPair: wrong sign contract")
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2685,7 +2689,10 @@ def check(source, graph, effects):
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("sameTermOperand", ["==", "kind", ["at", "formKind", "y"]], 1),
             ("sameTermOperand", ["-", "b"], "b"),
-            ("sameTermOperand", ["!", "lowerOffset"], 1),
+            ("sameTermOperand", ["!", "request"], 1),
+            ("sameTermOperand", ["==", "request", 2], 1),
+            ("sameTermOperand", [["candidate"], "set", "proof", "candidate"], [[], "set", "proof", 2]),
+            ("sameTermOperand", [[], "set", "request", 0], [[], "set", "request", 2]),
             ("sameTermOperand", ["==", "total", str(-(1 << 63))], 0),
             ("sameTermOperand", ["call", "abs", "first"], ["call", "abs", "signedRow"]),
             ("sameTermOperand", ["call", "subtractShift", "signedRow", ["!=", "tag", ["text", "+"]], "fixed"], 0),
@@ -2937,6 +2944,9 @@ def check(source, graph, effects):
                           ["call", "symbolic", ["at", "post", "s"], 0, 1]),
             ("symbolic", ["at", "op", "e"], ["at", "op", 0]),
             ("symbolic", ["call", "symbolic", ["at", "child", ["+", ["*", "e", 8], 1]], "frame", "demand"], 0),
+            ("compareValues", ["call", "sameTermOperand", "a", "b", 2],
+                              ["call", "sameTermOperand", "b", "a", 2]),
+            ("compareValues", ["-", "shifted", 2], ["-", 2, "shifted"]),
             ("compareValues", ["call", "relation", "k", "first"], 1),
             ("compareValues", ["call", "demandEnd", "last", "priorFirst", [">", "demand", 0],
                                "rightTruth", "atZero", "leftTruth"], "last"),

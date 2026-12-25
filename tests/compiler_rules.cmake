@@ -47,7 +47,9 @@ string(REPLACE "return parent < 0 ? 1-negative : negative;" "return parent < 0 ?
 reject("${broken}" "(proof-required|postcondition) SubtractShift")
 string(REPLACE "prior-amount : -9223372036854775808;" "prior-amount : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ShiftTotal")
-string(REPLACE "lowerOffset == 1 && total >= 0" "lowerOffset == 1 && total > 0" broken "${original}")
+string(REPLACE "request == 1 && total >= 0" "request == 1 && total > 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ShiftPair")
+string(REPLACE "total > 0 ? 3 : total < 0 ? 1 : 2" "total > 0 ? 1 : total < 0 ? 3 : 2" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ShiftPair")
 # Equality projection cannot select the shared operand or a non-older row.
 string(REPLACE "return picked < parent ? picked : 0;" "return picked <= parent ? picked : 0;" broken "${original}")

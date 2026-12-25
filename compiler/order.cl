@@ -625,24 +625,29 @@ proc subtractShift implements SubtractShift {
     [parent,negative] return parent < 0 ? 1-negative : negative;
 }
 
-// The original difference is first + second + total, where each row
-// carries its sign. Re-enter equality checking only for opposite signs
-// and a strictly smaller pair of operands. The difference must be zero
-// for equality, or strictly negative to prove a strict upper bound.
+// Each signed row contributes one base to a difference. Accept only
+// opposite signs and a strictly smaller pair. Requests 0 and 1 ask
+// for zero and negative shifts. Request 2 preserves the sign as
+// 1/2/3 for negative/zero/positive. Zero always means no evidence.
 intent ShiftPair<i64>(leftRow: 33..32767, rightRow: 33..32767,
     first: -32767..32767, second: -32767..32767,
-    lowerOffset: 0..1, total: -9223372036854775808..9223372036854775807) -> 0..1 {
+    request: 0..2, total: -9223372036854775808..9223372036854775807) -> 0..3 {
     uses [];
-    ensures result == ((lowerOffset == 1 && total < 0 || lowerOffset == 0 && total == 0) && (first < 0 && second > 0 || first > 0 && second < 0) &&
+    ensures result == ((request == 2 || request == 1 && total < 0 || request == 0 && total == 0) &&
+        total != -9223372036854775808 &&
+        (first < 0 && second > 0 || first > 0 && second < 0) &&
         -leftRow <= first && first <= leftRow && -rightRow <= second && second <= rightRow &&
-        (-leftRow < first && first < leftRow || -rightRow < second && second < rightRow) ? 1 : 0);
+        (-leftRow < first && first < leftRow || -rightRow < second && second < rightRow) ?
+        (request != 2 || total < 0 ? 1 : total == 0 ? 2 : 3) : 0);
 }
 proc shiftPair implements ShiftPair {
-    [total,lowerOffset] if (lowerOffset == 0 && total != 0 || lowerOffset == 1 && total >= 0) { [] return 0; }
+    [total] if (total == -9223372036854775808) { [] return 0; }
+    [total,request] if (request == 0 && total != 0 || request == 1 && total >= 0) { [] return 0; }
     [first,second] if (first <= 0 && second <= 0 || first >= 0 && second >= 0) { [] return 0; }
     [first] var x = first < 0 ? -first : first;
     [second] var y = second < 0 ? -second : second;
-    [x,leftRow,y,rightRow] return x <= leftRow && y <= rightRow && (x < leftRow || y < rightRow) ? 1 : 0;
+    [x,leftRow,y,rightRow] if (x > leftRow || y > rightRow || x == leftRow && y == rightRow) { [] return 0; }
+    [request,total] return request < 2 ? 1 : total > 0 ? 3 : total < 0 ? 1 : 2;
 }
 
 // Positive slope preserves the order, negative slope reverses it.

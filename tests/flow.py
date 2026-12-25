@@ -366,6 +366,26 @@ int main(void) {
         src.write_text(join.replace(old, new), encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # The offsets may be combined only after checking each intermediate.
+    label = (root / "examples/label.cl").read_text(encoding="utf-8")
+    src.write_text(label, encoding="utf-8")
+    assert b"1 symbolic path)" in invoke(clc, "check", src, "--strict")
+    for old, new, error in [
+        ("#name + 2", "#name + 3", "proof-required"),
+        ("#name + 2", "2 - #name", "proof-required"),
+        ("> #name + 1", "< #name + 1", "proof-required"),
+        ("> #name + 1", "> #name + 2", "proof-required"),
+        ("#name + 1", "#name + 2147483647 - 2147483646", "overflow"),
+        ("4094", "4095", "string-length"),
+    ]:
+        src.write_text(label.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "label", "--strict", error=error)
+    # Use the compiler's own formatter to check the combined width.
+    formatter = (root / "compiler/format.cl").read_text(encoding="utf-8")
+    assert "14 + #name + 2" in formatter
+    src.write_text(formatter.replace("14 + #name + 2", "#name + 16"), encoding="utf-8")
+    invoke(clc, "check", src, "--strict")
+
     # The left operand is a prefix. Only a proven nonempty suffix
     # implies strict order. Equal byte counts never establish a prefix.
     prefix_case = (root / "examples/prefix.cl").read_text(encoding="utf-8")

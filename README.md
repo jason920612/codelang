@@ -140,6 +140,13 @@ fn join implements Join {
 
 `join` 會輸出「早安訪客」。`atBoundary` 呼叫 `join` 後讀取 `text[#a]`，輸出 232。它還要求 `#b > 0`，因為右側為空時，該位置正好超出字串末端。字串運算以位元組為單位，每個中間結果也須符合 4,096 位元組的上限。
 
+[標籤範例](examples/label.cl) 會在名稱兩端加上方括號。雖然 `"[" + name + "]"` 分兩次串接，契約仍可直接寫 `#result == #name + 2`。編譯器先檢查兩次串接的容量，再比較長度。只知道兩個名稱的長度在相同範圍內，無法把其中一個名稱的長度代入另一個。
+
+```powershell
+.\build\clc.exe check examples/label.cl --strict
+.\build\clc.exe run examples/label.cl label 訪客 --strict
+```
+
 [前綴範例](examples/prefix.cl) 說明串接後的順序。`a + b` 的開頭就是 `a`，因此 `a + b >= a` 一定成立。若 `#b > 0`，可以進一步證明 `a + b > a`。當 `b` 可能為空時，必須保留相等的可能。這條規則只適用於前段，例如 `"a" + "z"` 排在 `"z"` 之前。
 
 ```powershell

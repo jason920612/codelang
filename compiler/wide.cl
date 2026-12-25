@@ -200,7 +200,7 @@ unverified proc refineOrder(v) uses [formRow,formKind,formA,textPresence,disjoin
 // Preserve both operands for transitive lookup, even if an exact affine
 // difference is also available. A weak premise can exclude one sign
 // while leaving two possible signs for a comparison against equality.
-unverified proc compareValues(a,b,k,at,e,demand) uses [strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
+unverified proc compareValues(a,b,k,at,e,demand) uses [sameTermOperand,strictSide,demandEnd,mergeSigns,orderedUse,currentFn,recordDistinct,disjointCount,disjointLeft,disjointRight,offsetEvidence,mergeRange,entryOrder,collecting,distinctIndices,choiceSite,activeCall,choiceInfo,choiceKind,orderAnswer,chargeSteps,steps,error,interval,orderCount,orderDir,addOrder,min,max,formRow,formKind,formA,formB,byte,sharedOperand,equalValue,identity,lo,hi,operandRow,orderSlope,decideRelation,opaque,add,knownOrder,relation,orderSign,sign,facts,issue,orderLeft,orderRight,recordChoice,direction,corner,copyVal,origin] {
     // Rows are already checked in their original widths. Walk only
     // existing edges. Every rewrite reduces the sum of row indices,
     // follows one pair, and consumes proof budget without expanding a call.
@@ -302,6 +302,15 @@ unverified proc compareValues(a,b,k,at,e,demand) uses [strictSide,demandEnd,merg
                 mergeRange(side,offsetEvidence(formA[lastRoot],formB[lastRoot],formKind[lastRoot]=="+" ? 1 : -1,a),1);
         }
     }
+    // Compare the signed displacement once. Only an equality proof
+    // for the residual bases can publish the saved sign. A miss leaves
+    // all original order evidence intact.
+    [opaque,a,b,orderAnswer,k,side,formKind,formRow] if ((opaque[a] || opaque[b]) && orderAnswer(k,side)==2 &&
+        (formKind[formRow[a]]=="+" || formKind[formRow[a]]=="-" ||
+         formKind[formRow[b]]=="+" || formKind[formRow[b]]=="-")) {
+        [sameTermOperand,a,b] var shifted = sameTermOperand(a,b,2);
+        [shifted] if (shifted) { [shifted] side = shifted-2; }
+    }
     [side] if (side!=3) {
         [orderAnswer,k,side] answer = orderAnswer(k,side);
         [answer] if (answer!=2) { [answer] return answer; }
@@ -379,21 +388,23 @@ buffer termValue[96];
 // Keep direct value equality independent of the order search. It is also the
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
-// A lowerOffset request must first prove a negative displacement.
-// Only the remaining bases can then be compared for equality.
-unverified proc sameTermOperand(a,b,lowerOffset) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
+// Request 0 asks for equality. Request 1 requires a negative shift.
+// Request 2 saves its direction (1/2/3 for less/equal/greater).
+// All later reductions prove only equality of the remaining bases.
+unverified proc sameTermOperand(a,b,request) uses [equalValue,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,earlierOperand,subtractionFits,shiftRow,shiftTotal,shiftPair,subtractShift,abs] {
+    [] var proof = 1;
     [a,b] while (a && b) {
         [] var pair = 0;
-        [lowerOffset] if (!lowerOffset) {
-            [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [] return 1; }
+        [request] if (!request) {
+            [equalValue,identity,lo,hi,a,b] if (equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [proof] return proof; }
             [hi,a,lo,b] if (hi[a]<lo[b] || hi[b]<lo[a]) { [] return 0; }
             [opaque,a,b] var linear = !opaque[a] && !opaque[b];
-            [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b] return origin[a]==origin[b]; }
+            [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b,proof] return origin[a]==origin[b] ? proof : 0; }
             [probeLimit,termCount,orderCount,linear] if (!probeLimit(termCount[1],orderCount[2] || !linear)) { [] return 0; }
             [steps] var before = steps[0];
             [orderCount,knownOrder,a,b] var side = orderCount[2] ? knownOrder(a,b,1) : 3;
             [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
-            [side] if (side==0) { [] return 1; }
+            [side] if (side==0) { [proof] return proof; }
             // A difference for an optional probe may overflow even when both
             // actual operands are valid. Use a scratch row only if it fits.
             [orderCount,linear,facts,top,subtractionFits,lo,a,hi,b] if (orderCount[2] && linear && facts[0] && top[0]<32767 &&
@@ -402,7 +413,7 @@ unverified proc sameTermOperand(a,b,lowerOffset) uses [equalValue,identity,lo,hi
                 [add,a,b] var diff = add(a,b,-1,1);
                 [classifyOffset,lo,diff,hi] var equal = classifyOffset(lo[diff],hi[diff])==1;
                 [top,saved] top[0] = saved;
-                [equal] if (equal) { [] return 1; }
+                [equal] if (equal) { [proof] return proof; }
             }
             // For matching checked operations one identical argument leaves
             // just one pair to prove equal. Never expand both subexpressions.
@@ -457,8 +468,10 @@ unverified proc sameTermOperand(a,b,lowerOffset) uses [equalValue,identity,lo,hi
                     [pass] pass = pass+1;
                 }
             }
-            [shiftPair,a,b,first,signedRow,lowerOffset,total] if (!shiftPair(a,b,first,signedRow,lowerOffset,total)) { [] return 0; }
-            [] lowerOffset = 0;
+            [shiftPair,a,b,first,signedRow,request,total] var candidate = shiftPair(a,b,first,signedRow,request,total);
+            [candidate] if (!candidate) { [] return 0; }
+            [request] if (request==2) { [candidate] proof = candidate; }
+            [] request = 0;
             [abs,first] a = abs(first);
             [abs,signedRow] b = abs(signedRow);
         }
