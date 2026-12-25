@@ -245,8 +245,53 @@ def check_parser():
     assert prove_parser(ast) == checked
 
 
+def check_resolution():
+    from prove_reference import prove_same, prove_resolver
+
+    header = audit_native.syntax(cc, "src/cl.h")
+    checked = prove_same(header)
+    assert set(checked) == {"same"}
+    reject_decl("same", lambda fn: setattr(fn.body.block_items[0].expr, "op", "<="),
+                source=header, checker=prove_same)
+    ast = audit_native.syntax(cc, "src/resolve.c")
+    checked = prove_resolver(ast)
+    entries = audit_native.inspect(cc, "src/resolve.c", {})["declarations"]
+    assert {name for name, d in entries.items() if "proof" in d} == set(checked) == {
+        "find_fn", "require_edge", "exact", "slot_name"}
+    assert all(entries[name]["assumes"] == terms for name, terms in checked.items())
+    assert entries["resolve"].get("proof_required")
+
+    def change(name, edit):
+        reject_decl(name, lambda f: edit(f.body.block_items), source=ast, checker=prove_resolver)
+
+    reject_decl("MAX_FN", lambda item: setattr(item.value, "value", "63"), source=ast, checker=prove_resolver)
+    reject_decl("funcs", lambda item: setattr(item.type.dim, "name", "MAX_ARGS"),
+                source=ast, checker=prove_resolver)
+    change("same", lambda b: setattr(b[0].expr, "op", "!="))
+    change("find_fn", lambda b: setattr(b[0].cond, "op", "<="))
+    change("find_fn", lambda b: setattr(b[0].stmt.iftrue.expr.expr, "subscript", c.Constant("int", "0")))
+    change("find_fn", lambda b: setattr(b[1], "expr", c.ID("funcs")))
+    change("require_edge", lambda b: setattr(b[0].next, "rvalue", c.ID("list")))
+    change("require_edge", lambda b: setattr(b[0].stmt.cond.args.exprs[1].name.name, "name", "list"))
+    change("require_edge", lambda b: setattr(b[0].stmt.iftrue.block_items[0].rvalue, "name", "false"))
+    change("require_edge", lambda b: b[0].stmt.iftrue.block_items.pop())
+    change("require_edge", lambda b: b.pop())
+    change("exact", lambda b: setattr(b[0].stmt, "cond", b[0].stmt.cond.expr))
+    change("exact", lambda b: setattr(b[0].stmt.iftrue.args.exprs[1], "value", '"missing-dependency"'))
+    change("slot_name", lambda b: setattr(b[1].expr.cond, "op", "<="))
+    change("slot_name", lambda b: setattr(b[1].expr.iffalse.name.name.subscript, "op", "+"))
+
+    # Accept equivalent comparisons even if they use the opposite operand order.
+    for name, index, op in (("same", 0, "=="), ("slot_name", 1, ">")):
+        value = declaration(ast, name).body.block_items[index].expr
+        cond = value if index == 0 else value.cond
+        cond.left, cond.right, cond.op = cond.right, cond.left, op
+    assert prove_resolver(ast) == checked
+
+
 check_reference()
 check_parser()
+check_resolution()
 
 
 def reject(name, mutate, reason=None):

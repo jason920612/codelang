@@ -11,7 +11,7 @@ from operator import eq, ge, gt, le, lt, ne
 
 from pycparser import c_ast as c
 from prove_capture_cache import rules, shape
-from prove_runtime import ID as X, LEN as Y, MIN, MAX, ONE, call_args, entails, require, split, decimal
+from prove_runtime import ID as X, LEN as Y, MIN, MAX, N, ONE, call_args, entails, require, split, decimal
 
 ARGS, FACTS, LIMIT = 8, 32, 1 << 54
 HEIGHT, POOL = 64, 8192
@@ -59,7 +59,7 @@ ASSUMPTIONS = {
 def pattern(code):
     # Typedefs only guide the parser. Check the concrete layouts below.
     return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
-                 "typedef int Expr; typedef int Fn;" + code)[6:]
+                 "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;" + code)[8:]
 
 
 def block(items, code, label):
@@ -73,10 +73,7 @@ def declarations(ast, expected):
         require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
 
 
-def expression_layout(ast, *, facts=False):
-    limits = {"MAX_ARGS": ARGS, "MAX_VARS": 32, "MAX_DEPTH": HEIGHT, "MAX_EXPR": POOL}
-    if facts:
-        limits["MAX_FACTS"] = FACTS
+def check_limits(ast, limits):
     values = {}
     for n in ast.ext:
         if isinstance(n, c.Decl) and isinstance(n.type, c.Enum) and n.type.values:
@@ -85,6 +82,26 @@ def expression_layout(ast, *, facts=False):
                     require(v.name not in values, "duplicate reference limit")
                     values[v.name] = decimal(v.value)
     require(values == limits, "reference table sizes")
+
+
+def check_fields(ast, fields, anonymous):
+    for record in fields:
+        name = record.type.name
+        matches = [n for n in ast.ext if isinstance(n, c.Typedef) and n.name == name]
+        require(len(matches) == 1 and isinstance(matches[0].type, c.TypeDecl)
+                and isinstance(matches[0].type.type, c.Struct), "reference struct " + name)
+        found = matches[0].type.type
+        require(found.name == (None if name in anonymous else name), "reference struct tag " + name)
+        for item in record.type.decls:
+            actual = [shape(f) for f in found.decls or [] if f.name == item.name]
+            require(actual == [shape(item)], "reference field " + name + "." + item.name)
+
+
+def expression_layout(ast, *, facts=False):
+    limits = {"MAX_ARGS": ARGS, "MAX_VARS": 32, "MAX_DEPTH": HEIGHT, "MAX_EXPR": POOL}
+    if facts:
+        limits["MAX_FACTS"] = FACTS
+    check_limits(ast, limits)
     # The expression rules access only these fields. Check their signed
     # types, pointer targets and array sizes, independent of field order.
     fields = rules("""
@@ -94,16 +111,7 @@ def expression_layout(ast, *, facts=False):
         struct Intent { int argc; struct Expr *post; };
         struct Fn { Intent *spec; int count; Node nodes[MAX_VARS]; };
     """)[4:]
-    for record in fields:
-        name = record.type.name
-        matches = [n for n in ast.ext if isinstance(n, c.Typedef) and n.name == name]
-        require(len(matches) == 1 and isinstance(matches[0].type, c.TypeDecl)
-                and isinstance(matches[0].type.type, c.Struct), "reference struct " + name)
-        found = matches[0].type.type
-        require(found.name == (None if name == "Node" else name), "reference struct tag " + name)
-        for item in record.type.decls:
-            actual = [shape(f) for f in found.decls or [] if f.name == item.name]
-            require(actual == [shape(item)], "reference field " + name + "." + item.name)
+    check_fields(ast, fields, {"Node"})
     codes = rules("enum { NUM=256, VAR, CALL, EQ, NE, LE, GE, AND, OR, NEG, SELECT };")[0]
     require(sum(shape(n) == shape(codes) for n in ast.ext if isinstance(n, c.Decl)
                 and isinstance(n.type, c.Enum)) == 1, "reference expression codes")
@@ -532,6 +540,115 @@ def proof_bodies(ast, assumptions):
         return fn.body.block_items
 
     return body, verified
+
+
+def prove_same(ast):
+    """C strcmp returns zero exactly on equal byte strings, with no fixed magnitude."""
+    assumptions = {"same": ["readable NUL-terminated arguments and standard strcmp"]}
+    body, checked = proof_bodies(ast, assumptions)
+    items = body("same", "inline bool", "const char *a, const char *b")
+    require(len(items) == 1 and isinstance(items[0], c.Return), "name comparison return")
+    # predicate accepts only comparisons of the given operands and Boolean
+    # combinations. Negative, zero and positive exhaust their order types.
+    for sign in (-1, 0, 1):
+        values = {"strcmp(a,b)": sign, "0": 0}
+        require(predicate(items[0].expr, values) == (sign == 0), "name equality")
+    return checked
+
+
+def prove_resolver(ast):
+    """Prove first-match lookup, dependency accounting and parameter/node selection."""
+    prove_same(ast)
+    limits = {"MAX_FN": 64, "MAX_ARGS": ARGS, "MAX_VARS": 32}
+    check_limits(ast, limits)
+    declarations(ast, pattern("""
+        extern Fn funcs[MAX_FN]; extern int nfunc;
+        _Noreturn void fail(int line, const char *code, const char *fmt, ...);
+    """))
+    fields = rules("""
+        typedef int bool; typedef int Id; typedef int Param; typedef int Node; typedef int Intent;
+        struct Id { const char *name; int line; };
+        struct Ref { Id id; struct Ref *next; bool used; };
+        struct Param { Id id; };
+        struct Intent { Param params[MAX_ARGS]; int argc; };
+        struct Node { Id id; };
+        struct Fn { Id id; Intent *spec; Node nodes[MAX_VARS]; };
+    """)[5:]
+    check_fields(ast, fields, {"Id", "Param", "Node"})
+
+    refs = "finite acyclic list of initialized Ref cells with stable links and readable NUL-terminated names"
+    body, checked = proof_bodies(ast, {
+        "find_fn": ["0 <= nfunc <= 64 and stable funcs prefix with readable NUL-terminated names and query"],
+        "require_edge": [refs, "writable used flags independent of names, readable terminated query and owner", FAIL],
+        "exact": [refs, "readable NUL-terminated owner", FAIL],
+        "slot_name": ["valid Fn and spec, 0 <= argc <= 8, 1 <= count <= 32, 0 <= i < argc + count, initialized names"],
+    })
+
+    # The only early return selects the current index on equality. On
+    # continuation [0,i] has no hit, including when later names repeat.
+    items = body("find_fn", "Fn *", "const char *name")
+    require(len(items) == 2, "function lookup structure")
+    block([loop(items[0], "i", "nfunc"), items[1]], """
+        if (same(name,funcs[i].id.name)) return &funcs[i];
+        return NULL;
+    """, "function lookup")
+
+    # Induction invariant 0 <= i <= nfunc. The increment remains within
+    # the table's one-past index, and a failed guard exhausts the prefix.
+    invariant = interval(N, 0, limits["MAX_FN"]) + (ZERO - X, X - N)
+    for active, facts in compare(items[0].cond, invariant, {"i": X, "nfunc": N}):
+        if active:
+            entails(facts, [X + ONE - N, *interval(X, 0, limits["MAX_FN"] - 1)], "function slot")
+        else:
+            entails(facts, [N - X], "function lookup exhausted")
+
+    # A null cursor checks no field. Otherwise the only continuation
+    # follows one next link without mutating anything. Induct on the
+    # remaining suffix, with a diagnostic or return as terminal actions.
+    def scan(items, mark):
+        require(len(items) == (2 if mark else 1) and isinstance(items[0], c.For), "dependency loop")
+        walk = items[0]
+        header = pattern("void scan(void){for(Ref *r=list;r;r=r->next);}")[0].body.block_items[0]
+        require(all(shape(getattr(walk, k)) == shape(getattr(header, k)) for k in ("init", "cond", "next")),
+                "dependency cursor")
+        branch = walk.stmt
+        require(isinstance(branch, c.If) and branch.iffalse is None, "dependency decision")
+        atom = operand("same(id.name,r->id.name)" if mark else "r->used")
+        condition = branch.cond
+        inverted = False
+        while isinstance(condition, c.UnaryOp) and condition.op == "!":
+            inverted = not inverted
+            condition = condition.expr
+        require(shape(condition) == atom and inverted != mark, "dependency match or unused flag")
+        if mark:
+            block([branch.iftrue, items[1]], """
+                { r->used = true; return; }
+                fail(id.line,"missing-dependency","%s needs '%s'",owner,id.name);
+            """, "first dependency mark and missing name")
+        else:
+            block([branch.iftrue], """
+                fail(r->id.line,"unused-dependency","%s does not use '%s'",owner,r->id.name);
+            """, "first unused dependency")
+
+    scan(body("require_edge", "void", "Ref *list, Id id, const char *owner"), True)
+    scan(body("exact", "void", "Ref *list, const char *owner"), False)
+
+    # Caller supplies i < argc + count. In the node branch this gives
+    # i-argc < count. Check the full physical bounds even for count=32.
+    items = body("slot_name", "const char *", "Fn *f, int i")
+    require(len(items) == 2 and isinstance(items[1], c.Return) and isinstance(items[1].expr, c.TernaryOp),
+            "slot lookup structure")
+    block(items[:1], "int a=f->spec->argc;", "slot argument count")
+    select = items[1].expr
+    require(shape(select.iftrue) == operand("f->spec->params[i].id.name")
+            and shape(select.iffalse) == operand("f->nodes[i-a].id.name"), "slot name sources")
+    bounds = interval(Y, 0, ARGS) + interval(N, 1, limits["MAX_VARS"]) + (ZERO - X, X - Y - N + ONE)
+    for param, facts in compare(select.cond, bounds, {"i": X, "a": Y}):
+        if param:
+            entails(facts, [X - Y + ONE, *interval(X, 0, ARGS - 1)], "parameter slot")
+        else:
+            entails(facts, [X - Y - N + ONE, *interval(X - Y, 0, limits["MAX_VARS"] - 1)], "node slot")
+    return checked
 
 
 def prove_parser(ast):
