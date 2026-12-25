@@ -1,23 +1,23 @@
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
-buffer varLo[16392];
-buffer varHi[16392];
+buffer varLo[24584];
+buffer varHi[24584];
 // extent is the static allocation bound. A named length is an immutable
 // parameter whose actual value is the access bound at every read/write.
-buffer extent[16392];
-buffer lengthName[16392];
-buffer lengthSlot[16392];
-buffer typed[8192];
-buffer varSlot[8192];
+buffer extent[24584];
+buffer lengthName[24584];
+buffer lengthSlot[24584];
+buffer typed[16384];
+buffer varSlot[16384];
 // Temporary descriptors for the current lexical scope only.
 buffer declSlot[64];
-buffer memOffset[8192];
+buffer memOffset[16384];
 buffer cellsUsed[1025];
-buffer invDeps[8192];
-buffer invExpr[8192];
-buffer rankDeps[8192];
-buffer rankExpr[8192];
-buffer scopeAt[8192];
+buffer invDeps[16384];
+buffer invExpr[16384];
+buffer rankDeps[16384];
+buffer rankExpr[16384];
+buffer scopeAt[16384];
 buffer flowScope[1];
 
 unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
@@ -60,8 +60,8 @@ unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthN
     }
     [] return 0;
 }
-buffer invLine[8192];
-buffer rankLine[8192];
+buffer invLine[16384];
+buffer rankLine[16384];
 unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,take,error,invDeps,edges,invExpr,graphExpr,expr,rankDeps,rankExpr,currentToken] {
     [wire] var json = wire[0];
     [invLine,i,row,currentToken] invLine[i] = row(currentToken);
@@ -123,7 +123,7 @@ unverified proc checkFlowNames(i) uses [variable,globalName,len,builtinNames,buf
 }
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
-buffer statementAfter[8192];
+buffer statementAfter[16384];
 unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,bindLength,reserveCells,accessState,transition,bindBranches,max,issue,stLine,fnName,action,flowScope,lhs,op,slot,localIndex,val,target,declSlot,extent,bind,deps,rhs,exact,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
@@ -145,7 +145,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statem
                 [target,l] var d = target[l];
                 [extent,d] if (!extent[d]) { [issue,at,val,l] issue(at,"immutable",val[l]); }
                 [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
-                    loanCount,d,d>=8192 ? updateCount[d-8192] : 0,d>=8192 ? 0 : accessState[slot[l]]);
+                    loanCount,d,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[l]]);
                 [allowed] if (!allowed) {
                     [issue,loc,l,val] issue(loc[l],"read-only",val[l]);
                 }
@@ -205,20 +205,20 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statem
 // A path appends one immutable record per dynamic write, linked to
 // earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
-buffer lastStore[16392];
+buffer lastStore[24584];
 buffer stores[32768];
 buffer axes[1];
-buffer havocTag[8192];
+buffer havocTag[16384];
 buffer epoch[1];
 
-unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
+unverified proc bindLength(f,i) uses [parameterRow,local,nameSlots,lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
     [lengthName,i] var name = lengthName[i];
     [stLine,i] var at = stLine[i];
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [lengthSlot,i,localIndex,local,f,arity,name,nameSlots] lengthSlot[i] = localIndex(local[f*64,64],arity[f],name,nameSlots[name/2]);
     [lengthSlot,i] if (lengthSlot[i]<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [spec,f,lengthSlot,i] var p = spec[f]*8+lengthSlot[i];
-    [extent,p] if (extent[8192+p]) { [issue,at,name] issue(at,"array-length",name); }
+    [parameterRow,extent,p] if (extent[parameterRow(p)]) { [issue,at,name] issue(at,"array-length",name); }
     [lower,p,upper] if (lower[p]<0 || upper[p]<1 || upper[p]>1024) { [issue,at,name] issue(at,"array-size",name); }
     [paramUnit,p,indexUnit,i] if (paramUnit[p] && paramUnit[p]!=indexUnit[i]) { [issue,at,name] issue(at,"index-unit",name); }
     [extent,i,upper,p] extent[i] = upper[p];
@@ -433,7 +433,7 @@ unverified proc resolveRead(v,at) uses [formA,readCount,readSlot,identity,readHe
 // Cursors for region records, ordinary stores and whole-array masks.
 buffer regionCount[3];
 buffer regionHistory[8192];
-buffer loopKind[8192];
+buffer loopKind[16384];
 
 unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
@@ -457,7 +457,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,history
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
         [historyPrevious,entry] i = historyPrevious(entry);
     }
-    [i,d] if (!i && d<8192) { [interval] return interval(0,0,2); }
+    [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
 }
 
@@ -477,7 +477,7 @@ unverified proc savedValue(v,at) uses [copyVal,facts,readCount,resolveRead,ident
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateParam,callWrite,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,literalOffset,val,maskWrite,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -493,13 +493,13 @@ unverified proc havocBlock(i,n,site) uses [rhs,op,spec,target,updateSize,updateP
                 [s,k] var u = s*16+k;
                 [updateParam,u] var p = updateParam[u];
                 [p,s] var j = p-s*8;
-                [callWrite,i,j] d = callWrite[i*8+j];
                 [child,e,j] ref = child[e*8+j];
-                [extent,p] width = extent[8192+p];
+                [target,ref] d = target[ref];
+                [parameterRow,extent,p] width = extent[parameterRow(p)];
                 [updateIndex,u] var idx = updateIndex[u];
                 [literalOffset,op,idx,val] relative = literalOffset(op[idx]=="num",val[idx]);
             }
-            [d,varSlot,n] if (d && d<8192 && varSlot[d]<n) {
+            [d,varSlot,n] if (d && d<16384 && varSlot[d]<n) {
                 [extent,d] if (extent[d]) {
                     [child,ref] var key = child[ref*8];
                     [op,ref,literalOffset,key,val] var left = op[ref]=="id" ? 0 : literalOffset(op[key]=="num",val[key]);
@@ -531,7 +531,7 @@ unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLin
     [lhs,i] var l = lhs[i];
     [l,target,i] var d = l ? target[l] : i;
     [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
-        [d] if (d>=8192) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-value",parameter[d-8192]); }
+        [d] if (d>=16384) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-value",parameter[d-16384]); }
         [issue,stLine,i,variable,d] issue(stLine[i],"local-range",variable[d]);
     }
     [extent,d] if (!extent[d]) { [env,varSlot,d,v] env[varSlot[d]] = v; }
@@ -544,7 +544,7 @@ unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLin
             [id] if (!id) { [error] error("proof-budget"); }
             [recordWrite,remainingWrites,lastStore,d,stores,id,position,x,v] var ok = recordWrite(
                 remainingWrites,lastStore[d,1],stores[id,1],position,id,x,v);
-            [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }
+            [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
         }
     }
     [] return 0;
@@ -638,7 +638,7 @@ unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,
     [j] if (j<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [slot,e,j] slot[e] = j;
     [target,e,declSlot,j] target[e] = declSlot[j];
-    [extent,target,e] if (target[e]>=8192 || !extent[target[e]]) { [issue,at,name] issue(at,"resource",name); }
+    [extent,target,e] if (target[e]>=16384 || !extent[target[e]]) { [issue,at,name] issue(at,"resource",name); }
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [action,i] var sealOnly = action[i]=="seal";
     [changeAccess,accessState,j,sealOnly] var next = changeAccess(accessState[j],sealOnly);

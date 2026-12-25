@@ -76,11 +76,11 @@ unverified proc evaluateGuard(e) uses [spanFits,env,argumentSlot,slot,joinedSize
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [spanPosition,formKind,formA,formB,spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [parameterRow,spanPosition,formKind,formA,formB,spanText,choosePrefix,max,termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,joinText,assembleText,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
-        [extent,s,j] var width = extent[8192+s*8+j];
+        [parameterRow,extent,s,j] var width = extent[parameterRow(s*8+j)];
         [width] if (width) {
             [env,argumentSlot,j,base] env[argumentSlot(64,j)] = base;
             [base,reserveCells,width] base = reserveCells(base,width);

@@ -20,13 +20,13 @@ proc declareWrite implements DeclareWrite {
 
 // Parameter owners are the eight consecutive descriptors of the
 // function being proved. Aliased slices spend the same owner's quota.
-intent WritePosition(owner: 1..1024, descriptor: 1..16391) -> 0..8 {
+intent WritePosition(owner: 1..1024, descriptor: 1..24583) -> 0..8 {
     uses [];
-    requires descriptor < 8192 || 8192 + owner * 8 <= descriptor && descriptor < 8200 + owner * 8;
-    ensures result == (descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8));
+    requires descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8;
+    ensures result == (descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8));
 }
 fn writePosition implements WritePosition {
-    return [descriptor,owner] = descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8);
+    return [descriptor,owner] = descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8);
 }
 
 intent BeginWrites(head[1]: 0..131056, remaining[1]: 0..16, declared: 0..16) -> 0..0 {

@@ -11,8 +11,8 @@ fn inputWidth implements InputWidth {
 // Statements are numbered in source order. A backwards pass encodes
 // each proof-only run as -1-next, with -1 denoting the end of a block.
 // Live statements start at zero. Binding will supply their continuation.
-intent MarkStatement(flowLink[1]: -8192..8191, here: 1..8191, following: 0..8191,
-                     hint: -8192..0, kind: 1..65535, assertion: 1..65535,
+intent MarkStatement(flowLink[1]: -16384..16383, here: 1..16383, following: 0..16383,
+                     hint: -16384..0, kind: 1..65535, assertion: 1..65535,
                      sealKind: 1..65535, releaseKind: 1..65535) -> 0..0 {
     uses [];
     requires flowLink[0] == 0 && (following == 0 ? hint == 0 : following > here) &&
@@ -31,7 +31,7 @@ proc markStatement implements MarkStatement {
 
 // The interpreter, C emitter and incremental key use exactly the same
 // first executable statement. A nonnegative continuation never skips it.
-intent Executable(here: 0..8191, flowLink: -8192..8191) -> 0..8191 {
+intent Executable(here: 0..16383, flowLink: -16384..16383) -> 0..16383 {
     uses [];
     requires here != 0 || flowLink == 0;
     ensures result == (flowLink < 0 ? -1 - flowLink : here);
@@ -42,8 +42,8 @@ fn executable implements Executable {
 
 // Bind the normal exit of a statement. A loop body returns to its own
 // header, but the false exit follows the next statement in the block.
-intent PlanFlow(flowLink[1]: -8192..8191, here: 1..8191, next: 0..8191,
-                tail: 0..8191, isLoop: 0..1) -> 0..8191 {
+intent PlanFlow(flowLink[1]: -16384..16383, here: 1..16383, next: 0..16383,
+                tail: 0..16383, isLoop: 0..1) -> 0..16383 {
     uses [];
     requires flowLink[0] <= 0 && (next == 0 || next > here) && (isLoop == 0 || flowLink[0] == 0);
     updates flowLink[0] = flowLink[0] < 0 ? flowLink[0] : next == 0 ? tail : next;
@@ -57,7 +57,7 @@ proc planFlow implements PlanFlow {
 
 // A call either starts at a real statement or at the first scheduled
 // expression of a dataflow function. Index zero is the latter's cursor.
-intent InitBody(cursorCell[1]: 0..8191, block: 0..8191, head: 0..8191,
+intent InitBody(cursorCell[1]: 0..16383, block: 0..16383, head: 0..16383,
                 statementRoot: 0..65535, dataRoot: 0..65535) -> 1..65535 {
     uses [];
     requires block == 0 ? head == 0 && dataRoot > 0 : head >= block && statementRoot > 0;

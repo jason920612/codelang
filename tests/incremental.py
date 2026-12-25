@@ -1927,6 +1927,50 @@ def verify_capacity(work):
     assert len(list(work.iterdir())) == 2
 
 
+def verify_statement_shift(work):
+    src, cache = work / "shift.cl", work / "shift.clcache"
+    args = (CLC, "emit-c", src, "mixed", "--strict")
+    warm = (*args, "--incremental", cache)
+    mixed = """intent Mixed(items[2]: 0..9, x: 0..9) -> 0..9 {
+    uses []; updates items[0] = x; ensures result == items[1];
+}
+proc mixed implements Mixed {
+    [] var buf[3]: 0..9 = 0;
+    [items] var old = items[1];
+    [buf,old] buf[2] = old;
+    [items,x] items[0] = x;
+    [buf] return buf[2];
+}
+"""
+
+    # Split proof-only padding to stay within the per-procedure row budget.
+    # With two returns before mixed, buf moves from statement 3 to 8216,
+    # exactly the old descriptor of parameter zero in the third intent.
+    def pad(name, count):
+        return (f"intent {name}() -> 0..0 {{ uses []; ensures result == 0; }}\n"
+                f"proc {name.lower()} implements {name} {{ " + "[]assert 0<1;" * count + "[] return 0; }\n")
+
+    src.write_text(pad("Pad", 0) + pad("Fill", 0) + mixed)
+    original, _ = execute(*warm)
+    shifted = pad("Pad", 4096) + pad("Fill", 8216 - 3 - 4096) + mixed
+    src.write_text(shifted)
+    code, log = execute(*warm)
+    assert code == original == execute(*args)[0]
+    assert "verified=2 proof_hits=1 emitted=0 code_hits=3" in log and "verify mixed" not in log, log
+    output, log = execute(CLC, "run", src, "mixed", "4", "7", "2", "--strict", "--incremental", cache)
+    assert output.strip() == b"7 2 7" and "proof_hits=3" in log, (output, log)
+
+    saved = cache.read_bytes(), cache.stat().st_mtime_ns
+    src.write_text(shifted.replace("var old = items[1]", "var old = items[0]"))
+    output, log = execute(*warm, ok=False)
+    assert not output and "proof-required Mixed" in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == saved
+    src.write_text(shifted)
+    code, log = execute(*warm)
+    assert code == original and "proof_hits=3 emitted=0 code_hits=3 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+
 def verify_uniqueness(work):
     # A proof cache hit must still reconstruct the child's public solution
     # in this parse. The expression indices change when the caller moves.
@@ -2335,6 +2379,6 @@ for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_m
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
               verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_stream, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
-              verify_effects, verify_step_budget, verify_capacity, verify_large_output):
+              verify_effects, verify_step_budget, verify_capacity, verify_statement_shift, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
         check(Path(directory))

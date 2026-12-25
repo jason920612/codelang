@@ -1342,6 +1342,8 @@ def check_expression_mutations(procedures, buffers, mutate_body):
          ["call", "parseExpr", 1, ["+", "depth", 1], ["+", "level", 1]]),
         ("parseExpr", ["call", "make", ["text", "?:"], 0, "at"],
          ["call", "make", ["text", "?:"], 0, ["call", "row", "currentToken"]]),
+        ("procBlock", ["call", "storeRow", "stTop", 16383], ["call", "storeRow", "stTop", 16384]),
+        ("graphBlock", ["call", "storeRow", "stTop", 16383], ["call", "storeRow", "stTop", 8191]),
         ("graphExpr", ["-", "depth", 1], "depth"),
         ("expr", ["call", "parseExpr", 1, 0, 0], ["call", "parseExpr", 1, 0, 1]),
     ]:
@@ -1796,10 +1798,10 @@ def check_symbol_writes(procedures, specs, buffers):
                           **{(p, None): {"orderedUse"} for p in ("bind", "bindName", "bindFlow")}}
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
-    require(buffers.get("statementAfter") == 8192 and buffers.get("stepId") == 1025,
+    require(buffers.get("statementAfter") == 16384 and buffers.get("stepId") == 1025,
             "wrong statement table sizes")
     history = {"stores": 32768, "regionHistory": 8192, "regionCount": 3, "remainingWrites": 9,
-               "loanCount": 1, "loopKind": 8192}
+               "loanCount": 1, "loopKind": 16384}
     require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
     store = {"remainingWrites", "lastStore", "stores"}
     history_writers = {("checkStore", "recordWrite"): store, ("applyUpdate", "recordWrite"): store,
@@ -2100,6 +2102,7 @@ def check(source, graph, effects):
                             ("operandShape", "inputs"), ("operandShape", "ensures"), ("operatorType", "ensures"),
                             ("operatorType", "uses"), ("referenceScope", "ensures"), ("retSlot", "ensures"),
                             ("referenceMark", "ensures"), ("referenceView", "ensures"), ("markResult", "ensures"),
+                            ("parameterRow", "output"), ("viewSlot", "uses"), ("traceSiteId", "requires"),
                             ("loanShift", "updates"), ("loanShift", "ensures"), ("loanGuard", "ensures"),
                             ("relativeGuard", "ensures"), ("appendGuard", "ensures"), ("knownAlias", "inputs"),
                             ("publishGuards", "updates"), ("publishGuards", "requires"), ("viewStarts", "uses"),
@@ -2358,7 +2361,7 @@ def check(source, graph, effects):
             ("measure", ["?:", ["==", "k", ["text", "*"]], 1, -1], ["?:", ["==", "k", ["text", "*"]], -1, 1]),
             ("measureBlock", ["at", "lhs", "i"], ["at", "rhs", "i"]),
             ("checkUnits", ["call", "concreteUnit", "u"], "u"),
-            ("bindUpdate", ["at", "indexUnit", ["+", 8192, "p"]], ["at", "paramUnit", "p"]),
+            ("bindUpdate", ["at", "indexUnit", ["call", "parameterRow", "p"]], ["at", "paramUnit", "p"]),
             ("resolve", ["call", "checkUnits", "f", "s"], ["call", "checkUnits", "f", "f"]),
             ("bindLength", ["at", "indexUnit", "i"], ["at", "indexUnit", 0]),
             ("bindName", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
@@ -2391,6 +2394,7 @@ def check(source, graph, effects):
             rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "edgeMode",
+                     "action", "varSlot", "statementAfter", "traceName", "traceVar", "lastStore", "guardPairs",
                      "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
@@ -2611,8 +2615,11 @@ def check(source, graph, effects):
             ("planUpdates", ["call", "viewOffset", ["at", "env", ["-", ["+", "base", "p"], ["*", "s", 8]]]], 0),
             ("applyUpdate", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
             ("applyUpdate", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 2, 1]),
+            ("applyUpdate", ["at", "target", ["at", "child", ["+", ["*", "e", 8], "j"]]], ["at", "target", "e"]),
+            ("havocBlock", [["target", "ref"], "set", "d", ["at", "target", "ref"]], [["target", "e"], "set", "d", ["at", "target", "e"]]),
+            ("bindWriteCall", ["at", "writeSite", "e"], ["at", "writeSite", "i"]),
             ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
-            ("bindWriteCall", ["at", "updateCount", ["-", "d", 8192]], ["at", "updateCount", "p"]),
+            ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
             ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
                              ["call", "loopPlan", "prior", "prior", "left"]),
             ("proveLoop", ["slice", "regionCount", 2, 1], ["slice", "regionCount", 1, 1]),
@@ -2680,7 +2687,7 @@ def check(source, graph, effects):
             ("verifyOne", ["at", "steps", 0], 0),
             ("verifyOne", ["slice", "lower", ["*", "s", 8], 8], ["slice", "upper", ["*", "s", 8], 8]),
             ("verifyOne", [">=", "idx", 0], [">", "idx", 0]),
-            ("verifyOne", ["at", "extent", ["+", 8192, "p"]], 0),
+            ("verifyOne", ["at", "extent", ["call", "parameterRow", "p"]], 0),
             ("verifyOne", ["at", "upper", "p"], ["at", "high", "idx"]),
             ("verifyOne", ["slice", "low", "idx", 1], ["slice", "high", "idx", 1]),
         ]:

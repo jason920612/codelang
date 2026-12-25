@@ -12,8 +12,8 @@ buffer paramUnit[8200];
 buffer outUnit[1025];
 buffer declaredUnit[32800];
 buffer nodeUnit[32800];
-buffer varUnit[16392];
-buffer indexUnit[16392];
+buffer varUnit[24584];
+buffer indexUnit[24584];
 
 unverified proc readUnit() uses [wire,take,dimension] {
     [take,wire] if (take(wire[0] ? "," : "@")) { [dimension] return dimension(); }

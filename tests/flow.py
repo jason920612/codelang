@@ -5041,6 +5041,72 @@ fn probe implements Probe { return [z] = z; }
     assert int(invoke(clc, "run", src, "probe", "0", "1", "1", "--strict")) == 1
 
 
+def check_statement_capacity():
+    src, graph = work / "statements.cl", work / "statements.json"
+    # Keep each path inside its separate proof row budget. The last
+    # assertion jumps to row 16383, where the call writes two cells.
+    def padding(i, count):
+        return (f"intent Pad{i}() -> 0..0 {{ uses []; ensures result == 0; }}\n"
+                f"proc pad{i} implements Pad{i} {{ " + "[] assert 0<1;\n" * (count - 1) + "[] return 0; }\n")
+
+    tail = (root / "examples/segments.cl").read_text(encoding="utf-8")
+    tail = tail.replace("[copyPair,data,to,from] return", "[] assert 0<1;\n    [copyPair,data,to,from] return")
+    program = "".join(padding(i, n) for i, n in enumerate([4095, 4094, 4094, 4094])) + tail
+    src.write_text(program)
+    encoded = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(encoded)
+    model = json.loads(encoded)
+    assert sum(len(f["body"]) for f in model["functions"]) == 16383
+    result = invoke(clc, "emit-c", src, "movePair", "--strict")
+    assert result == invoke(clc, "emit-c", graph, "movePair", "--strict")
+    for path in (src, graph):
+        args = ("1", "2", "3", "4", "5", "6", "0", "3")
+        assert invoke(clc, "run", path, "movePair", *args, "--strict").strip() == b"1 4 5 3 4 5 6"
+    # Both readers reject before writing any C. Keep all later indices legal.
+    src.write_text(program.replace("[] return 0;", "[] assert 0<1; [] return 0;", 1))
+    model["functions"][0]["body"].insert(0, [[], "assert", ["<", 0, 1]])
+    graph.write_text(json.dumps(model, separators=(",", ":")))
+    for path in (src, graph):
+        invoke(clc, "emit-c", path, "movePair", "--strict", error="limit")
+
+    # The last raw statement needs an actual dynamic overlap guard.
+    padding_text = "".join(padding(i, n) for i, n in enumerate([4094, 4094, 4094, 4095]))
+    src.write_text(padding_text + tail.split("intent MovePair")[0] + """buffer data[5];
+unverified proc main() uses [number,arg,data,copyPair] {
+    [number,arg] var x = number(arg(1));
+    [data,x,copyPair] return copyPair(data[x,2],data[0,2]);
+}
+""")
+    code = invoke(clc, "emit-c", src, "main")
+    assert code.count(b'cl_stop("update-alias")') == 1
+
+    # Scopes can reuse a physical local slot, never a graph binding ID.
+    block = "".join(f"[] var val{i} = {i};" for i in range(60))
+    src.write_text("unverified proc main() uses [] { " + ("[] if(1) { " + block + " }\n")*268 +
+                   "[] return 0; }\n")
+    context = json.loads(invoke(clc, "context", src, "main", "--locals"))
+    assert len(context["bindings"]) == 16080 and len(context["sites"]) == 16349
+    assert all(b["id"] == i+1 and b["name"] == f"val{i%60}" and b["location"]["line"] == i//60+1
+               for i, b in enumerate(context["bindings"]))
+
+    # The eighth parameter of signature 1024 uses descriptor 24583.
+    prefix = "".join(f"intent I{i}() -> 0..0 {{ uses []; ensures result == 0; }}\n"
+                     f"fn f{i} implements I{i} {{ return [] = 0; }}\n" for i in range(1023))
+    last = """intent End(a:0..1,b:0..1,c:0..1,d:0..1,e:0..1,f:0..1,x:0..9,box[2]:0..9) -> 0..9 {
+    uses []; updates box[0] = x; ensures result == box[1];
+}
+proc last implements End {
+    [box] var old = box[1];
+    [box,x] box[0] = x;
+    [old] return old;
+}
+"""
+    src.write_text(prefix + last)
+    assert invoke(clc, "run", src, "last", *(["0"]*6), "8", "3", "5", "--strict").strip() == b"5 8 5"
+    src.write_text(prefix + last.replace("updates box", "updates missing"))
+    invoke(clc, "check", src, "--strict", error="update-parameter")
+
+
 def check_tables():
     def forward(i, target):
         return (f"intent I{i}(v: 0..1) -> 0..1 {{ uses [I{target}]; ensures result == v; }} "
@@ -6375,6 +6441,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_local_schedule()
     check_dependency_lists()
     check_expression_capacity()
+    check_statement_capacity()
     check_tables()
     check_literal_order()
     check_deep_source()

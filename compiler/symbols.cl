@@ -85,7 +85,7 @@ fn referenceMark implements ReferenceMark {
 
 // Only a procedure body may have local arrays. A postcondition's result
 // and pure lets never inherit the descriptor of an earlier local.
-intent ReferenceView(ctx: -65536..32799, params: 0..8, position: 0..63, descriptor: 0..16391) -> 0..16391 {
+intent ReferenceView(ctx: -65536..32799, params: 0..8, position: 0..63, descriptor: 0..24583) -> 0..24583 {
     uses [];
     ensures result == (ctx >= -1 && position >= params ? 0 : descriptor);
 }
@@ -221,9 +221,9 @@ proc openEdgeList implements OpenEdgeList {
 }
 
 // Local graphs reuse scratch storage. Only a completed site may hand off
-// to the next definition. At most 8191 statements with two proof clauses
+// to the next definition. At most 16383 statements with two proof clauses
 // each and 18 contract sites fit in one procedure.
-intent StartTrace(bindingCount[1]: 0..8712, siteCount[1]: 0..24591,
+intent StartTrace(bindingCount[1]: 0..16904, siteCount[1]: 0..49167,
                   printed[1]: 0..1, references: 0..577, callees: 0..1056) -> 0..0 {
     uses [];
     requires references == 0 && callees == 0;
@@ -241,9 +241,9 @@ proc startTrace implements StartTrace {
 
 // Each declaration gets a fresh local ID, even if the physical slot was
 // reused. All three cells must be replaced before the ID is published.
-intent PublishBinding(total[1]: 0..8712, nameCell[1]: 0..65535, kindCell[1]: 0..65535,
-                      lineCell[1]: 0..129048577, id: 1..8712, key: 1..65535,
-                      category: 1..65535, position: 1..129048577) -> 1..8712 {
+intent PublishBinding(total[1]: 0..16904, nameCell[1]: 0..65535, kindCell[1]: 0..65535,
+                      lineCell[1]: 0..129048577, id: 1..16904, key: 1..65535,
+                      category: 1..65535, position: 1..129048577) -> 1..16904 {
     uses [];
     requires id == total[0] + 1;
     updates nameCell[0] = key;
@@ -313,9 +313,9 @@ proc traceCall implements TraceCall {
     [seenBefore] return seenBefore;
 }
 
-intent TraceSiteId(siteCount[1]: 0..24591, parent: 0..24591) -> 1..24591 {
+intent TraceSiteId(siteCount[1]: 0..49167, parent: 0..49167) -> 1..49167 {
     uses [];
-    requires parent <= siteCount[0] && siteCount[0] < 24591;
+    requires parent <= siteCount[0] && siteCount[0] < 49167;
     updates siteCount[0] = siteCount[0] + 1;
     ensures result == siteCount[0] + 1 && result > parent;
 }
@@ -354,8 +354,8 @@ proc traceParameterCell implements TraceParameterCell {
     [callee,binding] return callee * 64 + (binding - 1);
 }
 
-intent TraceSlot(slots[64]: 0..8712, position: 0..63, binding: 1..8712,
-                 expected: 0..8) -> 1..8712 {
+intent TraceSlot(slots[64]: 0..16904, position: 0..63, binding: 1..16904,
+                 expected: 0..8) -> 1..16904 {
     uses [];
     requires expected == 0 || expected == binding;
     updates slots[position] = binding;
@@ -533,12 +533,22 @@ proc finishNode implements FinishNode {
     [placed] return placed + 1;
 }
 
-intent ViewSlot(specId: 1..1024, position: 0..7, width: 0..1024) -> 0..16391 {
+// IDs 1..16383 name local declarations. Eight unused slots for
+// signature zero keep every real parameter in 16392..24583.
+intent ParameterRow(position: 8..8199) -> 16392..24583 {
     uses [];
-    ensures result == (width == 0 ? 0 : 8192 + specId * 8 + position);
+    ensures result == position + 16384 && result - 16384 == position && result > 16383;
+}
+fn parameterRow implements ParameterRow {
+    return [position] = position + 16384;
+}
+
+intent ViewSlot(specId: 1..1024, position: 0..7, width: 0..1024) -> 0..24583 {
+    uses [ParameterRow];
+    ensures result == (width == 0 ? 0 : 16384 + specId * 8 + position);
 }
 fn viewSlot implements ViewSlot {
-    return [specId,position,width] = width > 0 ? 8192 + specId * 8 + position : 0;
+    return [specId,position,width,parameterRow] = width > 0 ? parameterRow(specId * 8 + position) : 0;
 }
 
 // Install a block once. Zero denotes an unbound slot, never a valid name.

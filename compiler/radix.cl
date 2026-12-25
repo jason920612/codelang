@@ -120,7 +120,7 @@ proc readSlot implements ReadSlot {
 
 // A hint is only an address to try. Index 64 means no hint. Mixing
 // the array owner keeps adjacent arrays with equal indices apart.
-intent ReadBucket<i64>(owner: 1..16391, minimum: -9223372036854775808..9223372036854775807,
+intent ReadBucket<i64>(owner: 1..24583, minimum: -9223372036854775808..9223372036854775807,
                         maximum: -9223372036854775808..9223372036854775807) -> 0..64 {
     uses [];
     ensures result == (minimum == maximum && minimum >= 0 && minimum <= 1023 ? (owner*17 + minimum) % 64 : 64);
@@ -142,8 +142,8 @@ proc readCandidate implements ReadCandidate {
 
 // A zero start always performs the original scan. A hint is usable
 // only with the same array, version, and an equal singleton index.
-intent ReadStart<i64>(position: 1..1023, ownerA: 1..16391, versionA: -1000000..131056,
-    ownerB: 1..16391, versionB: -1000000..131056, wanted: 0..1023,
+intent ReadStart<i64>(position: 1..1023, ownerA: 1..24583, versionA: -1000000..131056,
+    ownerB: 1..24583, versionB: -1000000..131056, wanted: 0..1023,
     minimum: -9223372036854775808..9223372036854775807,
     maximum: -9223372036854775808..9223372036854775807) -> 0..1023 {
     uses [SameSnapshot];
@@ -158,8 +158,8 @@ proc readStart implements ReadStart {
 
 // Publish the snapshot only after both links and the fixed prefix
 // have been prepared. No other read may run between the two calls.
-intent PublishRead(owners[1]: 0..16391, indices[1]: 0..32767, versions[1]: -1000000..131056,
-    active[1]: 0..1024, owner: 1..16391, index: 33..32767, version: -1000000..131056,
+intent PublishRead(owners[1]: 0..24583, indices[1]: 0..32767, versions[1]: -1000000..131056,
+    active[1]: 0..1024, owner: 1..24583, index: 33..32767, version: -1000000..131056,
     nextCount: 1..1024) -> 0..0 {
     uses [];
     requires nextCount == active[0]+1;

@@ -23,7 +23,7 @@ unverified proc applyValue(e,frame) uses [spanText,joinText,joinedSize,precedes,
             [evalValue,child,e] var width = evalValue[child[e*8+1]];
             [idx,sliceLimit,available,width] if (idx<0 || idx>sliceLimit(available,width)) { [error] error("slice-range"); }
         }
-        [owner,memOffset,env,argumentSlot,frame,slot,e] var base = owner<8192 ? memOffset[owner] : env[argumentSlot(frame,slot[e])];
+        [owner,memOffset,env,argumentSlot,frame,slot,e] var base = owner<16384 ? memOffset[owner] : env[argumentSlot(frame,slot[e])];
         [elementAt,owner,frame,base,available,idx] var address = elementAt(owner,frame,base,available,idx);
         [address] if (address<0) { [error] error("index-range"); }
         [k,address,flowMemory,entryMemory,entrySlot] return k=="at" ?
@@ -52,16 +52,16 @@ unverified proc applyValue(e,frame) uses [spanText,joinText,joinedSize,precedes,
     }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
-unverified proc runPure(f,argc) uses [paramUnit,outUnit,len,entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {
+unverified proc runPure(f,argc) uses [parameterRow,paramUnit,outUnit,len,entryCell,entryEnd,argumentSlot,spec,entryOffset,arity,extent,env,number,arg,lower,upper,issue,fnLine,parameter,entryMemory,entrySlot,steps,num,invoke,put,updateCount] {
     [spec,f] var s = spec[f];
-    [argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[8192+s*8,8])) { [] return 2; }
+    [parameterRow,argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[parameterRow(s*8),8])) { [] return 2; }
     [] var j = 0;
     // Entry arrays occupy the region after all 1024 local frames.
     [] var base = 1048576;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
-        [extent,p] var width = extent[8192+p];
-        [entryOffset,j,extent,s] var offset = entryOffset(4,j,extent[8192+s*8,8]);
+        [parameterRow,extent,p] var width = extent[parameterRow(p)];
+        [parameterRow,entryOffset,j,extent,s] var offset = entryOffset(4,j,extent[parameterRow(s*8),8]);
         [width] if (width) {
             [env,argumentSlot,j,base] env[argumentSlot(0,j)] = base;
             [] var idx = 0;
@@ -91,7 +91,7 @@ unverified proc runPure(f,argc) uses [paramUnit,outUnit,len,entryCell,entryEnd,a
         [s,j] var p = s*8+j;
         [updateCount,p] if (updateCount[p]) {
             [env,argumentSlot,j] base = env[argumentSlot(0,j)];
-            [extent,p] var width = extent[8192+p];
+            [parameterRow,extent,p] var width = extent[parameterRow(p)];
             [] var idx = 0;
             [idx,width] while (idx<width) {
                 [entryCell,base,width,idx] var current = entryCell(base,width,idx);
@@ -138,7 +138,7 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
             [evalValue,child,l] var idx = evalValue[child[l*8]];
             [logicalWidth,argumentSlot,frame,env,lengthSlot,owner,lengthName,extent] var available =
                 logicalWidth(env[argumentSlot(frame,0),8],lengthSlot[owner],lengthName[owner]!=0,extent[owner]);
-            [owner,memOffset,env,argumentSlot,frame,slot,l] var base = owner<8192 ? memOffset[owner] : env[argumentSlot(frame,slot[l])];
+            [owner,memOffset,env,argumentSlot,frame,slot,l] var base = owner<16384 ? memOffset[owner] : env[argumentSlot(frame,slot[l])];
             [elementAt,owner,frame,base,available,idx] var address = elementAt(owner,frame,base,available,idx);
             [address] if (address<0) { [error] error("index-range"); }
             [address] if (address<1048576) { [flowMemory,address,x] flowMemory[address] = x; }
@@ -153,12 +153,12 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
 buffer stepId[1025];
 buffer returnPoint[1025];
 buffer callParent[1025];
-unverified proc loadFrame(f,frame) uses [argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody,stepId,body,rhs,nodeExpr,order,executable,statementAfter] {
+unverified proc loadFrame(f,frame) uses [parameterRow,argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody,stepId,body,rhs,nodeExpr,order,executable,statementAfter] {
     [spec,f] var s = spec[f];
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [env,argumentSlot,frame,j] var x = env[argumentSlot(frame,j)];
-        [x,lower,s,j,upper,extent] if (!extent[8192+s*8+j] && (x<lower[s*8+j] || x>upper[s*8+j])) { [issue,fnLine,f,parameter,s,j] issue(fnLine[f],"argument-range",parameter[s*8+j]); }
+        [parameterRow,x,lower,s,j,upper,extent] if (!extent[parameterRow(s*8+j)] && (x<lower[s*8+j] || x>upper[s*8+j])) { [issue,fnLine,f,parameter,s,j] issue(fnLine[f],"argument-range",parameter[s*8+j]); }
         [j] j = j+1;
     }
     [pre,s] if (pre[s]) { [pre,s] return pre[s]; }

@@ -1,20 +1,20 @@
 // A freestanding C11 entry point. No user pointer, I/O, string parser,
 // mutable globals or runtime header crosses the application boundary.
-unverified proc moduleSignature(f) uses [paramUnit,extent,spec,argType,put,fnName,arity,num] {
+unverified proc moduleSignature(f) uses [parameterRow,paramUnit,extent,spec,argType,put,fnName,arity,num] {
     [put] put("struct cl_result_"); [put,fnName,f] put(fnName[f]);
     [put] put(" cl_api_"); [put,fnName,f] put(fnName[f]); [put] put("(");
     [arity,f] if (!arity[f]) { [put] put("void"); }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(", "); }
-        [extent,spec,f,j] if (extent[8192+spec[f]*8+j]) { [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" input"); }
+        [parameterRow,extent,spec,f,j] if (extent[parameterRow(spec[f]*8+j)]) { [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" input"); }
         else { [put,paramUnit,spec,f,j] put(paramUnit[spec[f]*8+j]=="$string" ? "struct cl_string input" : "long long v"); }
         [num,j] num(j);
         [j] j = j+1;
     }
     [put] return put(")");
 }
-unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+unverified proc moduleHeader(f) uses [parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
     // Check same-unit includes and separate linking against the same layout.
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
@@ -35,7 +35,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [j,arity,f] while (j<arity[f]) {
         [put] put("_");
         [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [put] put("t"); }
-        else { [num,extent,s,j] num(extent[8192+s*8+j]); }
+        else { [parameterRow,num,extent,s,j] num(extent[parameterRow(s*8+j)]); }
         [j] j = j+1;
     }
     [put] put("_"); [put,fnName,f] put(fnName[f]);
@@ -50,7 +50,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [put] put("\n#define cl_api_"); [put,fnName,f] put(fnName[f]); [put] put(" cl_entry_"); [put,layoutName] put(layoutName);
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [extent,s,j] var width = extent[8192+s*8+j];
+        [parameterRow,extent,s,j] var width = extent[parameterRow(s*8+j)];
         [width] if (width) {
             [put] put("\n"); [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
         }
@@ -71,7 +71,7 @@ unverified proc moduleHeader(f) uses [paramUnit,outUnit,strings,writeCount,updat
     [moduleSignature,f] moduleSignature(f);
     [put] return put(";\n#endif\n");
 }
-unverified proc emitModule(f,mode) uses [ownedText,emitJoin,emitSpan,strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,paramUnit,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,lower,upper,pre,showExpr,showNumber] {
     [f,pureCount] if (f>pureCount[0]) { [issue,fnLine,f,fnName] issue(fnLine[f],"unverified-forbidden",fnName[f]); }
     [summarize,f] summarize(f);
     [] var i = 1;
@@ -114,7 +114,7 @@ unverified proc emitModule(f,mode) uses [ownedText,emitJoin,emitSpan,strings,par
             [put] put("    const char *v"); [num,i] num(i); [put] put(" = input"); [num,i] num(i);
             [put] put(".data;\n    if (cl_text_length(v"); [num,i] num(i); [put] put(")<0) return r;\n");
         } else {
-            [extent,p] var width = extent[8192+p];
+            [parameterRow,extent,p] var width = extent[parameterRow(p)];
             [width] if (width) {
                 [put,p,updateCount] put(updateCount[p] ? "    long long *v" : "    const long long *v");
                 [num,i] num(i); [put] put(" = input"); [num,i] num(i);

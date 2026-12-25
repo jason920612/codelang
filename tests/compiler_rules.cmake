@@ -462,8 +462,10 @@ reject("${broken}" "output-range nextWave")
 string(REPLACE "[scheduleCell,rowId] scheduleCell[0] = rowId;"
   "[scheduleCell,rowId] scheduleCell[0] = rowId - 1;" broken "${original}")
 reject("${broken}" "update-value scheduleCell")
-string(REPLACE "[specId,position,width] = width > 0 ? 8192 + specId * 8 + position : 0;"
-  "[specId,position,width] = width > 0 ? 8192 + specId * 8 + 7 - position : 0;" broken "${original}")
+string(REPLACE "return [position] = position + 16384;" "return [position] = position + 8192;" broken "${original}")
+reject("${broken}" "output-range parameterRow")
+string(REPLACE "width > 0 ? parameterRow(specId * 8 + position) : 0;"
+  "width > 0 ? parameterRow(specId * 8 + 7 - position) : 0;" broken "${original}")
 reject("${broken}" "proof-required ViewSlot")
 string(REPLACE "[sourceCell,position] sourceCell[0] = position;" "[sourceCell,position] sourceCell[0] = position - 1;" broken "${original}")
 reject("${broken}" "update-value sourceCell")
@@ -523,7 +525,7 @@ string(REPLACE "[isLoop,here,continuation] return isLoop == 1 ?"
   "[isLoop,here,continuation] return isLoop == 0 ?" broken "${original}")
 reject("${broken}" "proof-required PlanFlow")
 string(REPLACE "[cursorCell,head] cursorCell[0] = head;"
-  "[cursorCell,head] cursorCell[0] = head % 8191;" broken "${original}")
+  "[cursorCell,head] cursorCell[0] = head % 16383;" broken "${original}")
 reject("${broken}" "update-value cursorCell")
 string(REPLACE "[head,dataRoot,statementRoot] return head == 0 ? dataRoot : statementRoot;"
   "[head,dataRoot,statementRoot] return head == 0 ? statementRoot : dataRoot;" broken "${original}")
@@ -644,7 +646,7 @@ reject("${broken}" "update-value saved")
 string(REPLACE "digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1"
                "digitCell[0] = pivot == 32 ? digitCell[0] : digitCell[0] + 1" broken "${original}")
 reject("${broken}" "update-value digitCell")
-string(REPLACE "descriptor >= 8192 && declared > 0 ? 1 : 0" "descriptor >= 8192 && declared > 1 ? 1 : 0" broken "${original}")
+string(REPLACE "descriptor >= 16384 && declared > 0 ? 1 : 0" "descriptor >= 16384 && declared > 1 ? 1 : 0" broken "${original}")
 reject("${broken}" "update-value tally")
 string(REPLACE "rightEnd < 0 ? 0" "rightEnd <= 0 ? 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
@@ -709,8 +711,8 @@ reject("${broken}" "update-value regions")
 string(REPLACE "[tally,borrowed] tally[0] = tally[0] + borrowed;"
                "[tally,borrowed] tally[0] = tally[0] + (1-borrowed);" broken "${original}")
 reject("${broken}" "update-value tally")
-string(REPLACE "descriptor < 8192 && stateCode == 1 ? 1 : borrowed"
-               "descriptor < 8192 && stateCode != 1 ? 1 : borrowed" broken "${original}")
+string(REPLACE "descriptor < 16384 && stateCode == 1 ? 1 : borrowed"
+               "descriptor < 16384 && stateCode != 1 ? 1 : borrowed" broken "${original}")
 reject("${broken}" "proof-required WriteAccess")
 string(REPLACE "return afterBody > before ? 2 : 0;"
                "return afterBody >= before ? 2 : 0;" broken "${original}")
@@ -1590,8 +1592,8 @@ reject("${broken}" "postcondition|proof-required")
 string(REPLACE "countCell[0] == 0 ? owners[0] + 1 : owners[0]"
                "countCell[0] == 0 ? owners[0] : owners[0]" broken "${original}")
 reject("${broken}" "update-value owners")
-string(REPLACE "[descriptor,owner] = descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8);"
-  "[descriptor,owner] = descriptor < 8192 ? 8 : descriptor - (8192 + owner * 8) + 1;" broken "${original}")
+string(REPLACE "[descriptor,owner] = descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8);"
+  "[descriptor,owner] = descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8) + 1;" broken "${original}")
 reject("${broken}" "proof-required WritePosition")
 string(REPLACE "[remaining,declared] remaining[0] = declared;"
                "[remaining,declared] remaining[0] = 16 - declared;" broken "${original}")

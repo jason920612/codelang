@@ -76,8 +76,8 @@ fn appendGuard implements AppendGuard {
 // The emitter reads the mask by expression. The incremental key scans
 // statements through the last guarded site. Publish both views together
 // and never shorten the scan if declarations are visited out of order.
-intent PublishGuards(siteCell[1]: 0..8191, pairCell[1]: 0..268435455,
-                     lastCell[1]: 0..8191, site: 1..8191, mask: 0..268435455) -> 0..8191 {
+intent PublishGuards(siteCell[1]: 0..16383, pairCell[1]: 0..268435455,
+                     lastCell[1]: 0..16383, site: 1..16383, mask: 0..268435455) -> 0..16383 {
     uses [];
     requires siteCell[0] == 0 && pairCell[0] == 0;
     updates siteCell[0] = mask == 0 ? 0 : site;
@@ -86,7 +86,7 @@ intent PublishGuards(siteCell[1]: 0..8191, pairCell[1]: 0..268435455,
     ensures result == (mask == 0 ? 0 : site);
 }
 proc publishGuards implements PublishGuards {
-    [mask,site] var entry: 0..8191 = mask > 0 ? site : 0;
+    [mask,site] var entry: 0..16383 = mask > 0 ? site : 0;
     [entry,siteCell] siteCell[0] = entry;
     [mask,pairCell] pairCell[0] = mask;
     [lastCell,entry] lastCell[0] = entry > lastCell[0] ? entry : lastCell[0];
@@ -192,15 +192,15 @@ proc relativeGuard implements RelativeGuard {
     [right,left,leftWidth,rightWidth] return right - left >= leftWidth || left - right >= rightWidth ? 0 : 1;
 }
 
-// Declaration IDs 8192..8199 belong to the unused signature zero.
+// Declaration IDs 16384..16391 belong to the unused signature zero.
 // Borrowed views must still point into an ancestor or the entry block.
 // ViewAddress prevents the far end from spilling into the next frame.
-intent ElementAt(owner: 1..16391, baseFrame: 0..65472, startCell: 0..1049599,
+intent ElementAt(owner: 1..24583, baseFrame: 0..65472, startCell: 0..1049599,
     width: 0..1024, subscript: -2147483648..2147483647) -> -1..1049599 {
     uses [CellAddress,ViewAddress];
-    requires baseFrame % 64 == 0 && (owner >= 8200 || owner < 8192 && startCell <= 1023);
+    requires baseFrame % 64 == 0 && (owner >= 16392 || owner < 16384 && startCell <= 1023);
     ensures result == (width == 0 ? -1 :
-        owner < 8192 ? (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
+        owner < 16384 ? (subscript >= 0 && subscript < width && startCell + width <= 1024 ?
             baseFrame * 16 + startCell + subscript : -1) :
         (startCell < baseFrame * 16 || startCell >= 1048576) &&
             startCell + width <= 1049600 && startCell % 1024 + width <= 1024 &&
@@ -208,7 +208,7 @@ intent ElementAt(owner: 1..16391, baseFrame: 0..65472, startCell: 0..1049599,
 }
 proc elementAt implements ElementAt {
     [width] if (width == 0) { [] return -1; }
-    [owner] if (owner < 8192) {
+    [owner] if (owner < 16384) {
         [cellAddress,baseFrame,startCell,width,subscript] return cellAddress(baseFrame,startCell,width,subscript);
     }
     [startCell,baseFrame] if (startCell >= baseFrame * 16 && startCell < 1048576) { [] return -1; }

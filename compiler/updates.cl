@@ -9,13 +9,13 @@ buffer updateIndex[16400];
 buffer updateValue[16400];
 buffer updateLine[16400];
 
-unverified proc readClause(s,at,json) uses [updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
+unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,expr,updateValue] {
     [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
     [readWord] var name = readWord(1);
     [] var j = 0;
     [j,inputs,s,parameter,name] while (j<inputs[s] && parameter[s*8+j]!=name) { [j] j = j+1; }
     [s,j] var p = s*8+j;
-    [j,inputs,s,extent,p] if (j==inputs[s] || !extent[8192+p]) { [issue,at,name] issue(at,"update-parameter",name); }
+    [parameterRow,j,inputs,s,extent,p] if (j==inputs[s] || !extent[parameterRow(p)]) { [issue,at,name] issue(at,"update-parameter",name); }
     [declareWrite,updateSize,s,writeCount,updateCount,p] var u =
         declareWrite(updateSize[s,1],writeCount[s,1],updateCount[p,1],s);
     [updateLine,u,at] updateLine[u] = at;
@@ -74,7 +74,7 @@ unverified proc showUpdate(s,json) uses [updateSize,put,updateParam,quote,parame
     [json,n] if (json && n>1) { [put] put("]"); }
     [] return 0;
 }
-unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
@@ -85,7 +85,7 @@ unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentNam
             mentions(height[updateIndex[u]]) || mentions(height[updateValue[u]])) {
             [issue,at] issue(at,"contract","updates requires input expressions");
         }
-        [unitPair,indexUnit,p,measure,updateIndex,u,f,at] unitPair(indexUnit[8192+p],measure(updateIndex[u],f),0,at);
+        [parameterRow,unitPair,indexUnit,p,measure,updateIndex,u,f,at] unitPair(indexUnit[parameterRow(p)],measure(updateIndex[u],f),0,at);
         [unitPair,paramUnit,p,measure,updateValue,u,f,at] unitPair(paramUnit[p],measure(updateValue[u],f),0,at);
         [k] k = k+1;
     }
@@ -97,8 +97,9 @@ unverified proc bindUpdate(f,s) uses [updateSize,body,issue,intentLine,intentNam
 buffer writeRoot[1];
 buffer loanCount[1];
 buffer writeSite[65536];
-buffer callWrite[65536];
-unverified proc bindWriteCall(e,s) uses [loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,callWrite,writeSite] {
+// The bound child already identifies each written array. Only the
+// statement of the fully checked root call needs a separate link.
+unverified proc bindWriteCall(e,s) uses [parameterRow,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [writeRoot] var i = writeRoot[0];
     [i,rhs,e] if (!i || rhs[i]!=e) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
@@ -109,24 +110,23 @@ unverified proc bindWriteCall(e,s) uses [loanCount,accessState,slot,op,writeCoun
             [child,e,j] var argNode = child[e*8+j];
             [target,argNode] var d = target[argNode];
             [requireWrite,loanCount,d,updateCount,accessState,slot,argNode] var allowed = requireWrite(
-                loanCount,d,d>=8192 ? updateCount[d-8192] : 0,d>=8192 ? 0 : accessState[slot[argNode]]);
+                loanCount,d,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[argNode]]);
             [allowed] if (!allowed) {
                 [issue,loc,argNode,val] issue(loc[argNode],"read-only",val[argNode]);
             }
-            [varLo,d,p,varHi] if (varLo[d]!=varLo[8192+p] || varHi[d]!=varHi[8192+p]) {
+            [parameterRow,varLo,d,p,varHi] if (varLo[d]!=varLo[parameterRow(p)] || varHi[d]!=varHi[parameterRow(p)]) {
                 [issue,loc,e,val,argNode] issue(loc[e],"array-range",val[argNode]);
             }
             [] var h = 0;
             [h,inputs,s] while (h<inputs[s]) {
                 // A whole-array loan necessarily overlaps. Two slices
                 // need a proof with the caller's actual path facts.
-                [h,j,extent,s,target,child,e,d,op,argNode] if (h!=j && extent[8192+s*8+h] && target[child[e*8+h]]==d &&
+                [parameterRow,h,j,extent,s,target,child,e,d,op,argNode] if (h!=j && extent[parameterRow(s*8+h)] && target[child[e*8+h]]==d &&
                     (op[argNode]!="slice" || op[child[e*8+h]]!="slice")) {
                     [issue,loc,e,val,argNode] issue(loc[e],"update-alias",val[argNode]);
                 }
                 [h] h = h+1;
             }
-            [callWrite,i,j,d] callWrite[i*8+j] = d;
         }
         [j] j = j+1;
     }
@@ -137,17 +137,17 @@ unverified proc bindWriteCall(e,s) uses [loanCount,accessState,slot,op,writeCoun
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,shiftIndex,interval] {
+unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,shiftIndex,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
     [j,inputs,s] while (j<inputs[s]) {
         [s,j] var p = s*8+j;
-        [extent,p] var w = extent[8192+p];
+        [parameterRow,extent,p] var w = extent[parameterRow(p)];
         [] var i = 0;
         [w,i,j] while (w && i<j) {
             [s,i] var q = s*8+i;
-            [extent,q] var n = extent[8192+q];
+            [parameterRow,extent,q] var n = extent[parameterRow(q)];
             [n,updateCount,p,q,viewOwner,env,base,i,j] if (n && (updateCount[p] || updateCount[q]) &&
                 viewOwner(env[base+i])==viewOwner(env[base+j])) {
                 [viewOffset,env,base,i] var x = viewOffset(env[base+i]);
@@ -182,15 +182,15 @@ unverified proc proveLoans(e,s,base) uses [writeCount,inputs,extent,env,updateCo
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
 buffer plannedValue[16];
-unverified proc planUpdates(s,base) uses [shiftIndex,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
+unverified proc planUpdates(s,base) uses [parameterRow,shiftIndex,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base,0);
-        [inRange,x,extent,p] if (!inRange(x,0,extent[8192+p]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
+        [parameterRow,inRange,x,extent,p] if (!inRange(x,0,extent[parameterRow(p)]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
         [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
-        [inRange,v,varLo,p,varHi] if (!inRange(v,varLo[8192+p],varHi[8192+p])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
+        [parameterRow,inRange,v,varLo,p,varHi] if (!inRange(v,varLo[parameterRow(p)],varHi[parameterRow(p)])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
         [plannedKey,k,base,shiftIndex,viewOffset,env,p,s,x,updateLine,u] plannedKey[k] =
             base ? shiftIndex(viewOffset(env[base+p-s*8]),x,updateLine[u]) : x;
         [plannedValue,k,v] plannedValue[k] = v;
@@ -198,21 +198,21 @@ unverified proc planUpdates(s,base) uses [shiftIndex,viewOffset,env,updateSize,u
     }
     [] return 0;
 }
-unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,callWrite,viewOwner,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,lastStore,stores,stLine,parameter] {
+unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,target,child,viewOwner,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,lastStore,stores,stLine,parameter] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     [writeSite,e] var i = writeSite[e];
     [planUpdates,s,base] planUpdates(s,base);
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [updateParam,s,k] var j = updateParam[s*16+k]-s*8;
-        [callWrite,i,j] var d = callWrite[i*8+j];
+        [target,child,e,j] var d = target[child[e*8+j]];
         [i,d,viewOwner,env,base,j] if (!i || !d || viewOwner(env[base+j])!=d) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
         [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
         [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
         [id] if (!id) { [error] error("proof-budget"); }
         [recordWrite,remainingWrites,lastStore,d,stores,id,position,plannedKey,k,plannedValue] var ok = recordWrite(
             remainingWrites,lastStore[d,1],stores[id,1],position,id,plannedKey[k],plannedValue[k]);
-        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-8192]); }
+        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
         [k] k = k+1;
     }
     [] return 0;
@@ -233,15 +233,15 @@ unverified proc findStore(head,x,a) uses [matchCell,historyFirst,stores,loc,hist
     }
     [] return 0;
 }
-unverified proc proveUpdate(s) uses [matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
+unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     // Restore all entry views together, including for the scalar postcondition.
     [] var j = 0;
     [j,inputs,s] while (j<inputs[s]) {
         [s,j] var paramId = s*8+j;
         [updateCount,paramId] if (updateCount[paramId]) {
-            [finishWrites,lastStore,paramId,updateHead,j,remainingWrites] var fulfilled =
-                finishWrites(lastStore[8192+paramId,1],updateHead[j,1],remainingWrites[j]);
+            [parameterRow,finishWrites,lastStore,paramId,updateHead,j,remainingWrites] var fulfilled =
+                finishWrites(lastStore[parameterRow(paramId),1],updateHead[j,1],remainingWrites[j]);
             [fulfilled] if (!fulfilled) {
                 [issue,intentLine,s,parameter,paramId] issue(intentLine[s],"update-required",parameter[paramId]);
             }

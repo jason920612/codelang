@@ -94,7 +94,7 @@ unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,
     }
     [] return 0;
 }
-unverified proc readParams(s) uses [paramUnit,extent,argLine,row,readView,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
+unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,readView,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
     [wire] var json = wire[0];
     [json] var end = json ? "]" : ")";
     [need,json] need(json ? "[" : "(");
@@ -111,7 +111,7 @@ unverified proc readParams(s) uses [paramUnit,extent,argLine,row,readView,wire,n
             [need,json] need(json ? "," : ":");
             [bounds,s,p] bounds(s,p);
             [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
-            [paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[8192+p]) { [error] error("string-array"); }
+            [parameterRow,paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[parameterRow(p)]) { [error] error("string-array"); }
             [take] more = take(",");
         }
         [need,end] need(end);
@@ -266,7 +266,7 @@ buffer visitParent[1025];
 buffer schedule[1025];
 buffer scheduled[1];
 
-unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
+unverified proc link() uses [parameterRow,nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [intentIndex,contract,f] var s = intentIndex[contract[f]];
@@ -281,7 +281,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
             [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,at,name] issue(at,"reserved",name); }
             [n,arity,f] if (n<arity[f]) {
                 [s,n] var p = s*8+n;
-                [p] var d = 8192+p;
+                [parameterRow,p] var d = parameterRow(p);
                 [extent,d] if (extent[d]) {
                     [linkView,varLo,d,varHi,varUnit,lower,p,upper,paramUnit] linkView(varLo[d,1],varHi[d,1],varUnit[d,1],lower[p],upper[p],paramUnit[p]);
                 }
@@ -385,7 +385,7 @@ unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentI
     }
     [] return 0;
 }
-unverified proc resolve() uses [ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
+unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,exact,uses,sortFn] {
     [link] link();
     // Later statements already know the first live sibling in their block.
     [stTop] var point = stTop[0];
@@ -405,7 +405,7 @@ unverified proc resolve() uses [ownedText,stTop,statementAfter,markStatement,aft
             [local,f,j] var key = local[f*64+j];
             [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
             [j,arity,f] if (j<arity[f]) {
-                [declSlot,j,viewSlot,s,extent] declSlot[j] = viewSlot(s,j,extent[8192+s*8+j]);
+                [parameterRow,declSlot,j,viewSlot,s,extent] declSlot[j] = viewSlot(s,j,extent[parameterRow(s*8+j)]);
             }
             [j] j = j+1;
         }

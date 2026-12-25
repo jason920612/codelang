@@ -6,16 +6,16 @@ buffer bufLine[513];
 buffer size[513];
 buffer body[1025];
 buffer stTop[1];
-buffer action[8192];
-buffer stLine[8192];
-buffer deps[8192];
-buffer lhs[8192];
-buffer rhs[8192];
-buffer yes[8192];
-buffer no[8192];
-buffer after[8192];
-buffer variable[8192];
-buffer varLine[8192];
+buffer action[16384];
+buffer stLine[16384];
+buffer deps[16384];
+buffer lhs[16384];
+buffer rhs[16384];
+buffer yes[16384];
+buffer no[16384];
+buffer after[16384];
+buffer variable[16384];
+buffer varLine[16384];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
@@ -32,7 +32,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,built
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -40,9 +40,8 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
     // At the outer checked block the reader owns the optional proof
     // and closing brace. Every ordinary statement starts with its edges.
     [safe,depth,peek,currentToken,take] while (safe && !depth ? peek(currentToken,"$string")=="[" : !take("}")) {
-        [nextIndex,stTop] var i = nextIndex(stTop[0],8192);
+        [storeRow,stTop] var i = storeRow(stTop,16383);
         [i] if (!i) { [error] error("limit"); }
-        [stTop,i] stTop[0] = i;
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] start = i; }
         [i] tail = i;
         [stLine,i,row,currentToken] stLine[i] = row(currentToken);
@@ -127,9 +126,9 @@ unverified proc readProcs() uses [issue,local,nameSlots,readBuffer,peek,take,rea
 // Eight origins and their signed displacements. Binding all arguments
 // precedes planning. No recursive expression walk can intervene.
 buffer loanTerms[16];
-buffer guardPairs[8192];
+buffer guardPairs[16384];
 buffer lastGuard[1025];
-unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op,literalOffset,loanGuard,relativeGuard,loanTerms,appendGuard,publishGuards,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
+unverified proc planGuards(e,f,s) uses [parameterRow,count,child,extent,updateCount,target,op,literalOffset,loanGuard,relativeGuard,loanTerms,appendGuard,publishGuards,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
     [] var mask = 0;
     // Pack in reverse, including a zero for every pair with a scalar.
     [count,e] var j = count[e]-1;
@@ -142,9 +141,9 @@ unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op
             [s,i] var p = s*8+i;
             [child,e,i] var a = child[e*8+i];
             [] var guard = 0;
-            [extent,p,q] if (extent[8192+p] && extent[8192+q]) {
-                [op,a,extent,p] var leftWidth = op[a]=="slice" ? extent[8192+p] : 0;
-                [op,b,extent,q] var rightWidth = op[b]=="slice" ? extent[8192+q] : 0;
+            [parameterRow,extent,p,q] if (extent[parameterRow(p)] && extent[parameterRow(q)]) {
+                [parameterRow,op,a,extent,p] var leftWidth = op[a]=="slice" ? extent[parameterRow(p)] : 0;
+                [parameterRow,op,b,extent,q] var rightWidth = op[b]=="slice" ? extent[parameterRow(q)] : 0;
                 [child,a] var x = child[a*8];
                 [child,b] var y = child[b*8];
                 [literalOffset,op,val,x] var left = literalOffset(op[x]=="num",val[x]);
@@ -169,7 +168,7 @@ unverified proc planGuards(e,f,s) uses [count,child,extent,updateCount,target,op
 
 // Keep the base buffer ID for effects and alias checks. Only the offset
 // may enter a numeric slot.
-unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
+unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,requireEdge,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
     [] var j = 0;
     // The raw caller can skip a proof, but must keep a write visible.
     [writeCount,s,writeRoot,rhs,e] if (writeCount[s] && (!writeRoot[0] || rhs[writeRoot[0]]!=e)) {
@@ -177,7 +176,7 @@ unverified proc bindBuffers(e,f,d,s) uses [writeCount,writeRoot,rhs,count,extent
     }
     [j,count,e] while (j<count[e]) {
         [s,j] var p = s*8+j;
-        [extent,p] var width = extent[8192+p];
+        [parameterRow,extent,p] var width = extent[parameterRow(p)];
         [width] if (width) {
             [child,e,j] var a = child[e*8+j];
             [val,a] var name = val[a];
@@ -563,7 +562,7 @@ unverified proc emitProcs(entry) uses [streamed,ownedText,emitJoin,emitSpan,stri
 }
 
 // Recheck a contract's inputs when entering from unverified code.
-unverified proc boundary(f,direct) uses [paramUnit,outUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,showNumber] {
+unverified proc boundary(f,direct) uses [parameterRow,paramUnit,outUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,pre,showExpr,showNumber] {
     [spec,f] var s = spec[f];
     [put,cname,direct,fnName,f] stream put(cname(direct ? "static V w_" : "static V z_",fnName[f])); [put] put("(");
     [] var j = 0;
@@ -571,7 +570,7 @@ unverified proc boundary(f,direct) uses [paramUnit,outUnit,rangeGuard,extent,upd
     [j,arity,f] while (j<arity[f]) {
         [j] if (j) { [put] put(","); }
         [s,j] var p = s*8+j;
-        [extent,p] var width = extent[8192+p];
+        [parameterRow,extent,p] var width = extent[parameterRow(p)];
         [width,updateCount,p] if (width && !updateCount[p]) { [put] put("const "); }
         [put,paramUnit,p] put(paramUnit[p]=="$string" ? "V t" : "V v"); [num,j] num(j);
         [width] if (width) { [put] put("["); [num,width] num(width); [put] put("]"); }
@@ -585,7 +584,7 @@ unverified proc boundary(f,direct) uses [paramUnit,outUnit,rangeGuard,extent,upd
             [put] put("const char *v"); [num,j] num(j); [put] put("=cl_ptr(t"); [num,j] num(j);
             [put] put(");if(strlen(v"); [num,j] num(j); [put] put(")>4096) cl_stop(\"string-length\");\n");
         } else { [rangeGuard,lower,upper,p] if (rangeGuard(lower[p],upper[p])) {
-            [extent,p] var width = extent[8192+p];
+            [parameterRow,extent,p] var width = extent[parameterRow(p)];
             [width] if (width) { [put] put("for(int j=0;j<"); [num,width] num(width); [put] put(";++j) "); }
             [put] put("if(v"); [num,j] num(j); [width] if (width) { [put] put("[j]"); }
             [put] put("<"); [showNumber,lower,p] showNumber(lower[p],2); [put] put("||v"); [num,j] num(j);

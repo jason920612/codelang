@@ -1,18 +1,18 @@
 // Each graph is local to one function. IDs are assigned in declaration order,
 // not by token, source line or a reusable storage slot. Build the dictionary
 // before printing anything so an unknown name never emits a partial graph.
-// At most 8 parameters, 8191 statements, 512 buffers and one implicit result.
-buffer traceName[8713];
-buffer traceKind[8713];
-buffer traceLine[8713];
+// At most 8 parameters, 16383 statements, 512 buffers and one implicit result.
+buffer traceName[16905];
+buffer traceKind[16905];
+buffer traceLine[16905];
 buffer traceSlots[64];
 buffer traceGlobal[513];
-buffer traceVar[8192];
+buffer traceVar[16384];
 // Selector and output mode (0 summary, 1 contracted, 2 raw).
 buffer traceFilter[2];
 
 unverified proc traceDeclare(name,k,at) uses [traceName,nextIndex,issue,publishBinding,traceKind,traceLine] {
-    [traceName,nextIndex] var id = nextIndex(traceName[0],8713);
+    [traceName,nextIndex] var id = nextIndex(traceName[0],16905);
     [id] if (!id) { [issue,at,name] issue(at,"limit",name); }
     [publishBinding,traceName,traceKind,traceLine,id,name,k,at] return publishBinding(traceName[0,1],traceName[id,1],traceKind[id,1],traceLine[id,1],id,name,k,at);
 }
@@ -96,7 +96,7 @@ unverified proc traceDictionary(f,name) uses [isExempt,traceFilter,traceName,tra
 // Only clear touched rows between sites. There are at most 64 live slots,
 // 512 direct global buffers and a result. Calls are distinct by name.
 buffer traceRefs[578];
-buffer traceMode[8713];
+buffer traceMode[16905];
 buffer traceCalls[1057];
 // One bit per possible name. The ordered call list also tells us exactly
 // which rows to clear once the site has been consumed, even if filtered.

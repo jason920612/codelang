@@ -482,7 +482,7 @@ proc squareSide implements SquareSide {
 // A checked procedure may use the same expression proof as a pure
 // function only for a single return on the unchanged entry state.
 // Zero explicitly selects full postcondition verification.
-intent ReturnExpression(head: 0..8191, isReturn: 0..1, next: 0..8191,
+intent ReturnExpression(head: 0..16383, isReturn: 0..1, next: 0..16383,
     value: 0..65535, nodeValue: 0..65535, writes: 0..16) -> 0..65535 {
     uses [];
     ensures result == (head == 0 ? nodeValue :

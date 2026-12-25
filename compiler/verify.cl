@@ -628,14 +628,14 @@ unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,
     [l,isolate,a,b,s,r] return l ? isolate(a,b,s,r) : 0;
 }
 // Calls consume a public contract. An exempt postcondition is never assumed.
-unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,proveWindow,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,interval,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
+unverified proc symbolicCall(e,frame) uses [parameterRow,activeCall,callEvidence,hi,proveLoans,proveWindow,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,interval,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
     [target,e] var f = target[e];
     [spec,f] var s = spec[f];
     [nextFrame] var base = nextFrame[0];
     [nextFrame,base] nextFrame[0] = base+8;
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [extent,s,j] if (extent[8192+s*8+j]) {
+        [parameterRow,extent,s,j] if (extent[parameterRow(s*8+j)]) {
             // Calls occur in the body. An imported contract cannot forward
             // another view whose existing offset would have to be composed.
             [frame] if (frame) { [issue,loc,e,fnName,f] issue(loc[e],"contract",fnName[f]); }
@@ -1234,7 +1234,7 @@ unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,del
     [] return 1;
 }
 
-unverified proc checkPath(f,s,byDefinition) uses [paramUnit,storeRow,equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,interval,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,low,high,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
+unverified proc checkPath(f,s,byDefinition) uses [parameterRow,paramUnit,storeRow,equationFact,projectEquations,choiceKind,direction,choiceGroups,dataSlot,orderCount,regionCount,disjointCount,lastStore,beginWrites,remainingWrites,updateCount,proveUpdate,propagateEntry,intentLine,termCount,interval,entryAxis,axisRow,axisSource,axisKey,collecting,entryWitness,proveUnique,extent,viewCells,readCount,paths,issue,fnLine,top,nextFrame,corner,facts,resetPath,axes,body,proveBlock,arity,low,high,env,pre,lo,symbolic,witness,nodeCount,order,nodeExpr,retSlot,inRange,outLo,outHi,fnName,exempt,post,warn,parameter,warnNum,loc,intentName] {
     [storeRow,paths,f] var pathId = storeRow(paths[f,1],1024);
     [pathId] if (!pathId) { [issue,fnLine,f] issue(fnLine[f],"budget","paths"); }
     [resetPath,top,termCount,orderCount,choiceGroups,readCount,regionCount,disjointCount,axes]
@@ -1243,7 +1243,7 @@ unverified proc checkPath(f,s,byDefinition) uses [paramUnit,storeRow,equationFac
     [corner] corner[0] = 1;
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [s,j] var descriptor = 8192+s*8+j;
+        [parameterRow,s,j] var descriptor = parameterRow(s*8+j);
         [extent,descriptor] if (extent[descriptor]) {
             [beginWrites,lastStore,descriptor,remainingWrites,j,updateCount,s] beginWrites(
                 lastStore[descriptor,1],remainingWrites[j,1],updateCount[s*8+j]);
@@ -1381,14 +1381,14 @@ unverified proc verify() uses [resultSides,extremeCount,pendingArms,commonExtrem
     [currentFn] currentFn[0] = 0;
     [] return 0;
 }
-unverified proc verifyOne(f,s) uses [beginProof,proofStart,steps,activeWidth,wide,witness,arity,split,splitSlot,issue,fnLine,loadDomain,low,lower,high,upper,firstBox,cut,extent,checkBox,secondBox,intentLine,intentName] {
+unverified proc verifyOne(f,s) uses [parameterRow,beginProof,proofStart,steps,activeWidth,wide,witness,arity,split,splitSlot,issue,fnLine,loadDomain,low,lower,high,upper,firstBox,cut,extent,checkBox,secondBox,intentLine,intentName] {
     [beginProof,proofStart,activeWidth,witness,steps,wide,s,split,f,splitSlot,arity] var idx =
         beginProof(proofStart,activeWidth,witness,steps[0],wide[s],split[f],splitSlot[f],arity[f]);
     [idx] if (idx == -2) { [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]); }
     [loadDomain,low,high,lower,upper,s] loadDomain(low,high,lower[s*8,8],upper[s*8,8]);
     [idx] if (idx>=0) {
         [s,idx] var p = s*8+idx;
-        [firstBox,high,idx,low,cut,f,extent,p] var valid = firstBox(high[idx,1],low[idx],cut[f],extent[8192+p]);
+        [parameterRow,firstBox,high,idx,low,cut,f,extent,p] var valid = firstBox(high[idx,1],low[idx],cut[f],extent[parameterRow(p)]);
         [valid] if (!valid) {
             [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]);
         }

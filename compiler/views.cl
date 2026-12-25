@@ -1,11 +1,11 @@
 // A fixed-length view is read-only unless its intent declares an update.
-// Parameter declarations use rows 8192..16391, disjoint from statement IDs.
+// Parameter declarations use rows 16392..24583, disjoint from statement IDs.
 buffer viewCells[1025];
-unverified proc readView(s,p) uses [wire,take,need,extent,integer,viewCells,error,indexUnit,readUnit] {
+unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,viewCells,error,indexUnit,readUnit] {
     [wire] var json = wire[0];
     [take,json] if (!take(json ? "," : "[")) { [] return 0; }
     [json] if (json) { [need] need("["); }
-    [p] var d = 8192+p;
+    [parameterRow,p] var d = parameterRow(p);
     [extent,d,integer] extent[d] = integer(0);
     [extent,d] if (extent[d]<1 || extent[d]>1024) { [error] error("array-size"); }
     [viewCells,s,extent,d] viewCells[s] = viewCells[s]+extent[d];
@@ -15,8 +15,8 @@ unverified proc readView(s,p) uses [wire,take,need,extent,integer,viewCells,erro
 }
 // Source (0) and contract JSON (1) retain units. The C body key (2)
 // needs only an array's width. Scalars have no suffix in any mode.
-unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
-    [p] var d = 8192+p;
+unverified proc showView(p,mode) uses [parameterRow,extent,put,num,showUnit,indexUnit] {
+    [parameterRow,p] var d = parameterRow(p);
     [extent,d] if (extent[d]) {
         [put,mode] put(mode ? ",[" : "[");
         [num,extent,d] num(extent[d]);
@@ -28,7 +28,7 @@ unverified proc showView(p,mode) uses [extent,put,num,showUnit,indexUnit] {
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
+unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthName,local,nameSlots,op,val,loc,issue,requireEdge,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -55,7 +55,7 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
         [] var j = 0;
         [j,arity,g] while (j<arity[g]) {
             [child,e,j] var argNode = child[e*8+j];
-            [spec,g,j] var param = 8192+spec[g]*8+j;
+            [parameterRow,spec,g,j] var param = parameterRow(spec[g]*8+j);
             [extent,param] if (extent[param]) { [bindName,argNode,f,ctx,param] bindName(argNode,f,ctx,param); }
             else { [bind,argNode,f,ctx] if (bind(argNode,f,ctx)) { [issue,at,name] issue(at,"type",name); } }
             [j] j = j+1;
@@ -65,7 +65,7 @@ unverified proc bindName(e,f,ctx,expected) uses [orderedUse,lengthName,local,nam
     [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [referenceView,ctx,arity,f,slot,e,declSlot] var d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
     [target,e,d] target[e] = d;
-    [d,accessState,slot,e] if (d && d<8192 && accessState[slot[e]]==3) { [issue,at,name] issue(at,"released",name); }
+    [d,accessState,slot,e] if (d && d<16384 && accessState[slot[e]]==3) { [issue,at,name] issue(at,"released",name); }
     [expected] if (expected) {
         [k,val,child,e,extent,d] var width = k=="slice" ? val[child[e*8+1]] : extent[d];
         [extent,d,expected,width] if (width>extent[d] || width!=extent[expected]) { [issue,at,name] issue(at,"array-length",name); }

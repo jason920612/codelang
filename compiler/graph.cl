@@ -1,6 +1,6 @@
 // Graph v2 represents an ordered block as an array of statements. The
 // 'unverified' tag is mandatory on each exported procedure.
-unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,readWord,action,variable,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
+unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,readWord,action,variable,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("[");
     [] var first = 0;
@@ -9,9 +9,8 @@ unverified proc graphBlock(depth,safe) uses [varLine,nextIndex,readProof,readRan
     [] var more = 1;
     [more] while (more) {
         [need] need("[");
-        [nextIndex,stTop] var i = nextIndex(stTop[0],8192);
+        [storeRow,stTop] var i = storeRow(stTop,16383);
         [i] if (!i) { [error] error("limit"); }
-        [stTop,i] stTop[0] = i;
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] first = i; }
         [i] tail = i;
         [stLine,i,row,currentToken] stLine[i] = row(currentToken);

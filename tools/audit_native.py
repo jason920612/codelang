@@ -339,6 +339,19 @@ def guard_child(position):
     return call("guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", position, "test" if position else 0)
 
 
+# Statement zero is reserved. Each signature, including the unused
+# signature zero, has eight parameter descriptors after the local rows.
+STATEMENT_ROWS = 16384
+LAST_STATEMENT = STATEMENT_ROWS - 1
+DECLARATION_ROWS = STATEMENT_ROWS + 1025 * 8
+LAST_BINDING = LAST_STATEMENT + 8 + 512 + 1
+LAST_SITE = LAST_STATEMENT * 3 + 18
+
+
+def parameter_row(position):
+    return call("parameterRow", position)
+
+
 def check_definition_storage(buffers):
     """Every row includes a sentinel unless it uses a zero-based frame offset."""
     from prove_runtime import require
@@ -351,14 +364,18 @@ def check_definition_storage(buffers):
                "callParent interfaceMatch byName mergedNames"),
         globals_: "bufName bufLine size traceGlobal reachableMode",
         rows * 8: "argLine parameter lower upper updateCount paramUnit",
-        8192 + rows * 8: "varLo varHi extent lengthName lengthSlot lastStore varUnit indexUnit",
+        STATEMENT_ROWS: ("action stLine deps lhs rhs yes no after variable varLine guardPairs typed "
+                         "varSlot memOffset invDeps invExpr rankDeps rankExpr scopeAt invLine rankLine "
+                         "statementAfter havocTag loopKind traceVar"),
+        LAST_BINDING + 1: "traceName traceKind traceLine traceMode",
+        DECLARATION_ROWS: "varLo varHi extent lengthName lengthSlot lastStore varUnit indexUnit",
         rows * 16: "updateParam updateIndex updateValue updateLine",
         rows * 32: "nodeName nodeLine nodeExpr nodeDeps nodeIdLine order wave declaredUnit nodeUnit",
         rows * 64: "local",
         frames * 64: "env edge edgeMode edgeIndex seen",
         frames * 1024: "flowMemory",
         1024: "entryMemory readOwner readHead readIndex readValue",
-        1: "scheduled",
+        1: "scheduled stTop traceSite",
         2: "readCount",
         65: "readHint",
         96: "termOp termA termB termValue termBase termOffset",
@@ -375,11 +392,19 @@ def check_expression_storage(procedures, buffers):
     from prove_runtime import require
     layout = dict.fromkeys(("op", "val", "loc", "height", "count"), 65536)
     layout.update(eTop=1, child=65536 * 8, pendingArgs=64 * 8)
-    guards = dict(loanTerms=16, guardPairs=8192, lastGuard=1025, writeSite=65536)
+    guards = dict(loanTerms=16, guardPairs=STATEMENT_ROWS, lastGuard=1025, writeSite=65536)
     require(all(buffers.get(k) == n for k, n in guards.items()), "incorrect guard table capacity")
     require(all(buffers.get(k) == n for k, n in layout.items()), "incorrect expression table capacity")
     owners = {p["proc"]: p for p in procedures}
     require(set(EXPRESSION_PROCEDURES) <= owners.keys(), "missing expression procedure")
+    reserve = [["var", "i", call("storeRow", "stTop", LAST_STATEMENT)],
+               ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]]
+    for reader, first, prefix in (("procBlock", "start", []), ("graphBlock", "first", [["do", call("need", ["text", "["])]])):
+        sequence = prefix + reserve + [
+            ["if", "tail", [["set", at("after", "tail"), "i"]], [["set", first, "i"]]], ["set", "tail", "i"]]
+        loops = [st for st in operations(owners[reader]["body"]) if st[0] == "while"]
+        require(len(loops) == 1 and loops[0][2][:len(sequence)] == sequence,
+                reader + ": incorrect statement reservation")
 
     def check(name, args, body):
         proc = owners[name]
@@ -875,7 +900,7 @@ def check_definition_rules(functions):
                both(["==", "rightSlot", "ret"], ["==", "left", "solved"])]
     rule("directPost", [["left", row], ["right", row], ["leftSlot", slot], ["rightSlot", slot],
                         ["ret", [0, 63]], ["solved", [-1, 65535]]], bit, ["?:", matched, 1, 0])
-    statement = [0, 8191]
+    statement = [0, LAST_STATEMENT]
     direct = both(["==", "isReturn", 1], ["==", "next", 0], ["==", "writes", 0])
     rule("returnExpression", [["head", statement], ["isReturn", bit], ["next", statement],
                               ["value", optional], ["nodeValue", optional], ["writes", [0, 16]]],
@@ -946,7 +971,7 @@ def check_window_rules(functions):
     # Reserve only zero and live expression rows. The base follows
     # from the symbolic arena size minus the comparison prefix.
     radix = 32768 - 32
-    binding = [["binding", [radix, 16392 * radix - 1]]]
+    binding = [["binding", [radix, DECLARATION_ROWS * radix - 1]]]
     rows = [0, 32767]
     def valid_row(row):
         return ["||", ["==", row, 0], [">=", row, 33]]
@@ -958,9 +983,9 @@ def check_window_rules(functions):
     code = ["?:", ["==", "start", 0], 0, ["-", "start", 32]]
     exact = ["==", "result", ["+", ["*", "owner", radix], code]]
     owner = ["==", ["/", "result", radix], "owner"]
-    rule("symbolicView", [["owner", [1, 16391]], ["start", rows]], binding[0][1],
+    rule("symbolicView", [["owner", [1, DECLARATION_ROWS - 1]], ["start", rows]], binding[0][1],
          ["&&", ["&&", exact, owner], ["==", offset("result"), "start"]], valid_row("start"), full_post=True)
-    rule("viewOwner", binding, [1, 16391], ["/", "binding", radix])
+    rule("viewOwner", binding, [1, DECLARATION_ROWS - 1], ["/", "binding", radix])
     rule("viewOffset", binding, rows, ["&&", ["==", "result", offset("binding")], valid_row("result")],
          full_post=True)
     rule("fullWindow", ends + [width], bit,
@@ -1234,9 +1259,9 @@ def check_windows(procedures):
     require(bodies["proveLoans"] == [
         guard(["!", at("writeCount", "s")], ["return", 0]), ["var", "at", line], ["var", "j", 1],
         ["while", ["<", "j", at("inputs", "s")], [
-            ["var", "p", ["+", first, "j"]], ["var", "w", at("extent", ["+", 8192, "p"])],
+            ["var", "p", ["+", first, "j"]], ["var", "w", at("extent", parameter_row("p"))],
             ["var", "i", 0], ["while", ["&&", "w", ["<", "i", "j"]], [
-                ["var", "q", ["+", first, "i"]], ["var", "n", at("extent", ["+", 8192, "q"])],
+                ["var", "q", ["+", first, "i"]], ["var", "n", at("extent", parameter_row("q"))],
                 pair, step("i")]], step("j")]], ["return", 0]], "proveLoans: incorrect view disjointness")
 
 
@@ -1358,7 +1383,7 @@ def check_lookup_rules(functions):
          ["?:", keep, "prior", oriented("inferred")], uses=["MergeOrder"])
 
     size, index, bucket = [0, 1024], [0, 1023], [0, 64]
-    owner, version = [1, 16391], [-1000000, 131056]
+    owner, version = [1, DECLARATION_ROWS - 1], [-1000000, 131056]
     limits = [["minimum", full], ["maximum", full]]
     literal = ["&&", ["&&", ["==", "minimum", "maximum"], [">=", "minimum", 0]], ["<=", "minimum", 1023]]
     rule("readBucket", [["owner", owner], *limits], bucket,
@@ -1383,7 +1408,7 @@ def check_lookup_rules(functions):
          [1, 1024], next_count, ["&&", ["==", at("backlink"), 0], ["<=", at("fixed"), "position"]],
          [["forward", 0, "rowId"], ["backlink", 0, ["-", -1, "position"]],
           *[[k, 0, ["?:", extend, next_count, at(k)]] for k in ("fixed", "hint")]], ["ReadSlot"])
-    rule("publishRead", [["owners", [0, 16391], [1]], ["indices", [0, 32767], [1]], ["versions", version, [1]],
+    rule("publishRead", [["owners", [0, DECLARATION_ROWS - 1], [1]], ["indices", [0, 32767], [1]], ["versions", version, [1]],
                          ["active", size, [1]], ["owner", owner], ["index", [33, 32767]], ["version", version],
                          ["nextCount", [1, 1024]]], [0, 0], 0, ["==", "nextCount", ["+", at("active"), 1]],
          [["owners", 0, "owner"], ["indices", 0, "index"], ["versions", 0, "version"], ["active", 0, "nextCount"]])
@@ -1749,7 +1774,7 @@ def check_format_output(procedures):
         return ["+", ["*", s, 8], "j"]
 
     def extent(s):
-        return at("extent", ["+", ["+", 8192, ["*", s, 8]], "j"])
+        return at("extent", parameter_row(["+", ["*", s, 8], "j"]))
 
     tag = put(call("argType", at("fnName", "f"), "j"))
     s = at("spec", "f")
@@ -2224,7 +2249,7 @@ def check_unit_storage(procedures, buffers):
               ["set", at("nodeUnit", "i"), call("concreteUnit", "u")]]], step]], ["return", 0]],
         "incorrect contract or dataflow unit")
     require(bodies["bindUpdate"][2][2][-3:-1] == [
-        ["do", pair(at("indexUnit", ["+", 8192, "p"]), measure(at("updateIndex", "u")))],
+        ["do", pair(at("indexUnit", parameter_row("p")), measure(at("updateIndex", "u")))],
         ["do", pair(at("paramUnit", "p"), measure(at("updateValue", "u")))]],
         "incorrect update units")
     reject = do("issue", "at", text("index-unit"), "name")
@@ -2347,7 +2372,7 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind
                  "symbolWidth", "literalWidth", "memberLength", "memberStep")
 
 
-BINDING_FUNCTIONS = ("operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
+BINDING_FUNCTIONS = ("parameterRow", "viewSlot", "traceSiteId", "operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "retSlot", "markResult")
 
 
@@ -2410,7 +2435,17 @@ def check_binding_rules(functions):
          ["?:", ["<", "ctx", -1], "active", ["?:", both(body, ["==", "bare", 1]), ["-", total, 1], "params"]])
     rule("referenceMark", [ctx, ["invoked", bit], ["position", [-1, 63]]], [1, 65],
          ["?:", both(body, ["==", "invoked", 0]), ["+", "position", 2], 1])
-    rule("referenceView", [ctx, params, ["position", [0, 63]], ["descriptor", [0, 16391]]], [0, 16391],
+    rule("parameterRow", [["position", [8, 1025 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
+         both(["==", "result", ["+", "position", STATEMENT_ROWS]],
+              ["==", ["-", "result", STATEMENT_ROWS], "position"], [">", "result", LAST_STATEMENT]), full_post=True)
+    rule("viewSlot", [["specId", [1, 1024]], ["position", [0, 7]], ["width", [0, 1024]]],
+         [0, DECLARATION_ROWS - 1], ["?:", ["==", "width", 0], 0,
+         ["+", ["+", STATEMENT_ROWS, ["*", "specId", 8]], "position"]], uses=["ParameterRow"])
+    sites, next_site = at("siteCount"), ["+", at("siteCount"), 1]
+    rule("traceSiteId", [["siteCount", [0, LAST_SITE], [1]], ["parent", [0, LAST_SITE]]], [1, LAST_SITE],
+         both(["==", "result", next_site], [">", "result", "parent"]),
+         both(["<=", "parent", sites], ["<", sites, LAST_SITE]), ["siteCount", 0, next_site], full_post=True)
+    rule("referenceView", [ctx, params, ["position", [0, 63]], ["descriptor", [0, DECLARATION_ROWS - 1]]], [0, DECLARATION_ROWS - 1],
          ["?:", both([">=", "ctx", -1], [">=", "position", "params"]), 0, "descriptor"])
     symbol, full = [1, 65535], [str(-(1 << 63)), str((1 << 63) - 1)]
     tags = ("identifier", "indexTag", "spanTag")
@@ -2866,7 +2901,7 @@ def check_loan_rules(functions):
     from functools import reduce
     from prove_runtime import require
     rule = contract_rule(functions, LOAN_FUNCTIONS, "slice guard")
-    bit, ident, site = [0, 1], [0, 65535], [0, 8191]
+    bit, ident, site = [0, 1], [0, 65535], [0, LAST_STATEMENT]
     mask, width, capacity = [0, (1 << 28) - 1], [0, 1024], [1, 1 << 20]
     bounded, delta = [-1, (1 << 20) - 1], [1 - (1 << 20), (1 << 20) - 1]
 
@@ -2897,7 +2932,7 @@ def check_loan_rules(functions):
     last = at("lastCell")
     installed = choose(["==", "mask", 0], 0, "site")
     rule("publishGuards", [["siteCell", site, [1]], ["pairCell", mask, [1]], ["lastCell", site, [1]],
-         ["site", [1, 8191]], ["mask", mask]], site, installed,
+         ["site", [1, LAST_STATEMENT]], ["mask", mask]], site, installed,
          both(["==", at("siteCell"), 0], ["==", at("pairCell"), 0]),
          [["siteCell", 0, installed], ["pairCell", 0, "mask"],
           ["lastCell", 0, choose(both(nonzero("mask"), [">", "site", last]), "site", last)]])
@@ -2952,7 +2987,7 @@ def check_guard_plan(bodies):
         return at("child", base if pos is None else ["+", base, pos])
 
     def extent(p):
-        return at("extent", ["+", 8192, p])
+        return at("extent", parameter_row(p))
 
     def param(pos):
         return ["+", ["*", "s", 8], pos]
@@ -3151,11 +3186,11 @@ def check_argument_layout(procedures, functions):
     arity = at("arity", "f")
     row = ["*", "s", 8]
     declaration = ["var", "s", at("spec", "f")]
-    width = at("extent", ["+", 8192, "p"])
+    width = at("extent", parameter_row("p"))
     arg = at("env", call("argumentSlot", 0, "j"))
 
     def offset(header, count):
-        return call("entryOffset", header, count, ["slice", "extent", ["+", 8192, row], 8])
+        return call("entryOffset", header, count, ["slice", "extent", parameter_row(row), 8])
 
     def loop(index, end, *body):
         return ["while", ["<", index, end], [*body, ["set", index, ["+", index, 1]]]]
@@ -3307,7 +3342,7 @@ def check_write_history(procedures):
         ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
         ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "applyUpdate", "proveLoop"}),
-        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval", "checkPath"}),
+        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
@@ -3333,7 +3368,7 @@ def check_write_history(procedures):
     start, base = ["*", "s", 8], ["*", "s", 16]
     param, clause = ["+", start, "j"], ["+", base, "k"]
     inputs, total = at("inputs", "s"), at("updateSize", "s")
-    desc, name = ["+", 8192, "p"], at("parameter", "p")
+    desc, name = parameter_row("p"), at("parameter", "p")
     require(bodies["readClause"][:9] == [
         fail([">=", total, 16], "at", "update-limit", at("intentName", "s")),
         ["var", "name", call("readWord", 1)], ["var", "j", 0],
@@ -3348,7 +3383,7 @@ def check_write_history(procedures):
     path = bodies["checkPath"]
     init = path[6][2]
     require(path[5] == ["var", "j", 0] and path[6][:2] == ["while", ["<", "j", at("arity", "f")]]
-            and len(init) == 3 and init[0] == ["var", "descriptor", ["+", ["+", 8192, start], "j"]]
+            and len(init) == 3 and init[0] == ["var", "descriptor", parameter_row(["+", start, "j"])]
             and init[1][:3] == ["if", at("extent", "descriptor"), [
                 action("beginWrites", cell("lastStore", "descriptor"), cell("remainingWrites", "j"),
                        at("updateCount", param)), ["set", at("env", "j"), "descriptor"]]]
@@ -3362,7 +3397,7 @@ def check_write_history(procedures):
             ["if", ["!", "id"], [action("error", ["text", "proof-budget"])], []],
             ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"),
                                cell("stores", "id"), "position", "id", x, v)],
-            fail(["!", "ok"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", 8192]))]
+            fail(["!", "ok"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", STATEMENT_ROWS]))]
 
     direct = bodies["checkStore"]
     require(direct[:2] == [["var", "l", at("lhs", "i")], ["var", "d", ["?:", "l", at("target", "l"), "i"]]]
@@ -3387,7 +3422,7 @@ def check_write_history(procedures):
     require(bodies["applyUpdate"] == [empty, ["var", "i", at("writeSite", "e")], action("planUpdates", "s", "base"),
         ["var", "k", 0], loop("k", total,
             ["var", "j", ["-", at("updateParam", clause), start]],
-            ["var", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
+            ["var", "d", at("target", at("child", ["+", ["*", "e", 8], "j"]))],
             fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", call("viewOwner", at("env", ["+", "base", "j"])), "d"]],
                  at("loc", "e"), "update-context", ["text", "borrow"]),
             *publish(key, value)), done], "applyUpdate: incorrect forwarded write")
@@ -3400,7 +3435,7 @@ def check_write_history(procedures):
         scan("id", ["==", call("matchCell", call("historyFirst", at("stores", "id")), "x", at("loc", "a")), 1]),
         scan("head", call("compareReads", call("historyFirst", at("stores", "head")), "x", ["text", "=="], at("loc", "a"), "a", 0)),
         done], "findStore: incorrect history match")
-    finish = call("finishWrites", cell("lastStore", ["+", 8192, "paramId"]),
+    finish = call("finishWrites", cell("lastStore", parameter_row("paramId")),
                   cell("updateHead", "j"), at("remainingWrites", "j"))
     restore = loop("j", inputs, ["var", "paramId", param], ["if", at("updateCount", "paramId"), [
         ["var", "fulfilled", finish], fail(["!", "fulfilled"], at("intentLine", "s"), "update-required",
@@ -3436,8 +3471,8 @@ def check_loop_writes(bodies):
         return when(condition, ["return", value])
 
     def permission(expr):
-        borrowed = [">=", "d", 8192]
-        count = ["?:", borrowed, at("updateCount", ["-", "d", 8192]), 0]
+        borrowed = [">=", "d", STATEMENT_ROWS]
+        count = ["?:", borrowed, at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
         status = ["?:", borrowed, 0, at("accessState", at("slot", expr))]
         return [["var", "d", at("target", expr)],
                 ["var", "allowed", call("requireWrite", "loanCount", "d", count, status)],
@@ -3451,13 +3486,21 @@ def check_loop_writes(bodies):
                 when(["!", at("extent", "d")], ["do", call("issue", "at", ["text", "immutable"], at("val", "l"))]),
                 *permission("l")[1:]],
             "bindFlow: wrong direct write permission")
-    forward = bodies["bindWriteCall"][4]
+    # The caller publishes its site after checking all write permissions.
+    # Both proof consumers read the same bound argument via child and target.
+    checked_call = bodies["bindWriteCall"]
+    forward = checked_call[4]
+    require(checked_call[:4] == [
+        leave(["!", at("writeCount", "s")], 0), ["var", "i", at("writeRoot")],
+        when(["||", ["!", "i"], ["!=", at("rhs", "i"), "e"]],
+             ["do", call("issue", at("loc", "e"), ["text", "update-context"], at("val", "e"))]),
+        ["var", "j", 0]] and checked_call[5:] == [["set", at("writeSite", "e"), "i"], ["return", 0]],
+        "bindWriteCall: incomplete write binding")
     arg = ["+", ["*", "e", 8], "j"]
     require(forward[:2] == ["while", ["<", "j", at("inputs", "s")]] and
             forward[2][0] == ["var", "p", ["+", ["*", "s", 8], "j"]] and
             forward[2][1][:2] == ["if", at("updateCount", "p")] and
             forward[2][1][2][:4] == [["var", "argNode", at("child", arg)], *permission("argNode")] and
-            forward[2][1][2][-1] == ["set", at("callWrite", ["+", ["*", "i", 8], "j"]), "d"] and
             forward[2][2:] == [["set", "j", ["+", "j", 1]]],
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
@@ -3521,9 +3564,9 @@ def check_region_history(bodies):
     forwarded = when([">=", "k", 0],
         ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")],
         ["var", "j", ["-", "p", ["*", "s", 8]]],
-        ["set", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
         ["set", "ref", at("child", ["+", ["*", "e", 8], "j"])],
-        ["set", "width", at("extent", ["+", 8192, "p"])],
+        ["set", "d", at("target", "ref")],
+        ["set", "width", at("extent", parameter_row("p"))],
         ["var", "idx", at("updateIndex", "u")], ["set", "relative", literal("idx")])
     array = [
         ["var", "key", at("child", ["*", "ref", 8])],
@@ -3537,7 +3580,7 @@ def check_region_history(bodies):
     tag = at("havocTag", "d")
     scalar = when(["!=", tag, at("epoch")], ["set", tag, at("epoch")],
                   ["set", at("env", slot), call("interval", at("varLo", "d"), at("varHi", "d"), 1)])
-    outer = ["&&", ["&&", "d", ["<", "d", 8192]], ["<", slot, "n"]]
+    outer = ["&&", ["&&", "d", ["<", "d", STATEMENT_ROWS]], ["<", slot, "n"]]
     require(bodies["havocBlock"] == [["while", "i", [
         ["var", "e", at("rhs", "i")],
         ["var", "s", ["?:", ["==", at("op", "e"), ["text", "call"]], at("spec", at("target", "e")), 0]],
@@ -3570,7 +3613,7 @@ def check_region_history(bodies):
             when(["==", "match", 1], ["return", refined("second")]),
             when(["<", "match", 0], ["return", ["?:", "fallback", "fallback", snapshot]]),
             ["set", "i", call("historyPrevious", "entry")]]],
-        when(["&&", ["!", "i"], ["<", "d", 8192]], ["return", constant_row(0)]),
+        when(["&&", ["!", "i"], ["<", "d", STATEMENT_ROWS]], ["return", constant_row(0)]),
         ["return", snapshot]], "storedCell: incorrect history lookup")
 
     def pair(x, y):
@@ -3660,7 +3703,7 @@ def check_frame_access(procedures):
             "incorrect entry cursor")
     require(values("stepFlow", "width") == [width("i")], "incorrect initialization width")
     for name, node in (("applyValue", "e"), ("stepFlow", "l")):
-        base = ["?:", ["<", "owner", 8192], at("memOffset", "owner"), env(arg("frame", at("slot", node)))]
+        base = ["?:", ["<", "owner", STATEMENT_ROWS], at("memOffset", "owner"), env(arg("frame", at("slot", node)))]
         require(values(name, "owner") == [at("target", node)] and values(name, "base") == [base]
                 and values(name, "available") == [width("owner")], f"{name}: wrong array owner or length")
 
@@ -4278,7 +4321,7 @@ def check_contract_import(procedures):
             and body[5][:2] == ["while", ["<", "j", at("arity", "f")]], "wrong symbolic frame")
     binding, advance = strip(body[5][2])
     require(advance == ["set", "j", ["+", "j", 1]] and
-            binding[:2] == ["if", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])] and
+            binding[:2] == ["if", at("extent", parameter_row(["+", ["*", "s", 8], "j"]))] and
             operations(binding[2]) == [
                 ["if", "frame", [["do", call("issue", at("loc", "e"), ["text", "contract"], at("fnName", "f"))]], []],
                 ["set", at("env", dest), call("symbolicView", at("target", child), call("proveWindow", child, "frame"))]],
@@ -5036,7 +5079,7 @@ def check_trace_storage(procedures, functions):
         return [["var", row, ["call", "nextIndex", at(table), capacity + 1]],
                 ["if", ["!", row], [["do", ["call", "issue", *detail]]], []]]
 
-    require(block("traceDeclare") == reserve("traceName", "id", 8712,
+    require(block("traceDeclare") == reserve("traceName", "id", LAST_BINDING,
                                             ["at", ["text", "limit"], "name"]) + [
         ["return", ["call", "publishBinding", cell("traceName"), cell("traceName", "id"),
                     cell("traceKind", "id"), cell("traceLine", "id"), "id", "name", "k", "at"]]],
@@ -6579,7 +6622,7 @@ def check_scope_index(bodies):
         ["var", "name", ["?:", is_arg, at("parameter", param), at("nodeName", node)]],
         ["var", "at", ["?:", is_arg, at("argLine", param), at("nodeIdLine", node)]],
         guard(["||", ["==", "name", ["text", "result"]], at("fnIndex", "name")], issue("at", "reserved", "name")),
-        ["if", is_arg, [["var", "p", param], ["var", "d", ["+", 8192, "p"]],
+        ["if", is_arg, [["var", "p", param], ["var", "d", parameter_row("p")],
             guard(at("extent", "d"), ["do", call("linkView", cell("varLo", "d"), cell("varHi", "d"),
                 cell("varUnit", "d"), at("lower", "p"), at("upper", "p"), at("paramUnit", "p"))])], []],
         ["set", "n", declare("name")], guard(["!", "n"], issue("at", "duplicate", "name"))]],
@@ -6587,7 +6630,7 @@ def check_scope_index(bodies):
         "link: incorrect scope row or view")
 
     def extent(position):
-        return at("extent", ["+", ["+", 8192, ["*", "s", 8]], position])
+        return at("extent", parameter_row(["+", ["*", "s", 8], position]))
 
     require(sequence("resolve", ["var", "s", at("spec", "f")], ["var", "j", 0],
         ["while", ["<", "j", prefix], [key, install,
@@ -6643,7 +6686,7 @@ def check_scope_index(bodies):
     expected = at("extent", "expected")
     invalid = ["&&", ["&&", "expected", ["!=", "k", ["text", "id"]]], ["!=", "k", ["text", "slice"]]]
     result = ["&&", ["==", "ctx", -1], ["==", "name", ["text", "result"]]]
-    closed = ["&&", ["&&", "d", ["<", "d", 8192]], ["==", at("accessState", slot), 3]]
+    closed = ["&&", ["&&", "d", ["<", "d", STATEMENT_ROWS]], ["==", at("accessState", slot), 3]]
     width = at("val", at("child", ["+", base, 1]))
     incompatible = ["||", ["<", at("varLo", "d"), at("varLo", "expected")],
                     [">", at("varHi", "d"), at("varHi", "expected")]]
@@ -6661,7 +6704,7 @@ def check_scope_index(bodies):
             guard(["!=", at("count", "e"), at("arity", "g")], issue("at", "arity", "name")),
             ["set", destination, "g"], ["var", "j", 0],
             ["while", ["<", "j", at("arity", "g")], [
-                ["var", "argNode", arg], ["var", "param", ["+", ["+", 8192, ["*", callee, 8]], "j"]],
+                ["var", "argNode", arg], ["var", "param", parameter_row(["+", ["*", callee, 8], "j"])],
                 ["if", at("extent", "param"), [["do", call("bindName", "argNode", "f", "ctx", "param")]],
                  [guard(call("bind", "argNode", "f", "ctx"), wrong_type)]], advance]],
             ["return", call("bindWriteCall", "e", callee)]], []],
@@ -6988,7 +7031,7 @@ def check_entry_witness(procedures):
     require(bodies["confirmEntry"] == [
         ["var", "j", 0], ["var", "base", 0],
         ["while", ["<", "j", at("inputs", "s")], [
-            ["var", "width", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])],
+            ["var", "width", at("extent", parameter_row(["+", ["*", "s", 8], "j"]))],
             ["if", "width", [
                 ["set", arg("j"), "base"], ["set", "base", call("reserveCells", "base", "width")],
                 reject(["<", "base", 0])], [["set", arg("j"), at("low", "j")]]], step]],
@@ -7093,7 +7136,7 @@ def check_entry_witness(procedures):
         ["do", call("loadDomain", "low", "high", ["slice", "lower", start, 8], ["slice", "upper", start, 8])],
         ["if", [">=", "idx", 0], [
             ["var", "p", ["+", start, "idx"]],
-            ["var", "valid", call("firstBox", cell("high", "idx"), at("low", "idx"), cut, at("extent", ["+", 8192, "p"]))],
+            ["var", "valid", call("firstBox", cell("high", "idx"), at("low", "idx"), cut, at("extent", parameter_row("p")))],
             ["if", ["!", "valid"], invalid, []], run,
             ["do", call("secondBox", cell("low", "idx"), cell("high", "idx"), cut, at("upper", "p"))]], []],
         run, ["if", pending, [["do", call("issue", at("intentLine", "s"), reason, at("intentName", "s"))]], []],

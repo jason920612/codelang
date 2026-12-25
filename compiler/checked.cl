@@ -41,7 +41,7 @@ proc sliceLimit implements SliceLimit {
 // Each caller records a whole view (code 0) or the row of a proven
 // slice start (rows 33..32767). Rows 1..32 are comparison premises.
 // Using a dense encoding prevents a decoded offset from naming a premise.
-intent SymbolicView(owner: 1..16391, start: 0..32767) -> 32736..536608511 {
+intent SymbolicView(owner: 1..24583, start: 0..32767) -> 32736..804781823 {
     uses [];
     requires start == 0 || start >= 33;
     ensures result == owner * 32736 + (start == 0 ? 0 : start - 32) &&
@@ -53,7 +53,7 @@ proc symbolicView implements SymbolicView {
     [owner,startCode] return owner * 32736 + startCode;
 }
 
-intent ViewOwner(binding: 32736..536608511) -> 1..16391 {
+intent ViewOwner(binding: 32736..804781823) -> 1..24583 {
     uses [];
     ensures result == binding / 32736;
 }
@@ -61,7 +61,7 @@ fn viewOwner implements ViewOwner {
     return [binding] = binding / 32736;
 }
 
-intent ViewOffset(binding: 32736..536608511) -> 0..32767 {
+intent ViewOffset(binding: 32736..804781823) -> 0..32767 {
     uses [];
     ensures result == (binding % 32736 == 0 ? 0 : binding % 32736 + 32) &&
         (result == 0 || result >= 33);
@@ -277,18 +277,18 @@ proc advance implements Advance {
 // Only a declared output may be written through a borrowed view.
 // Each site increments the tally once, even inside an inner branch.
 // A local write needs live mutable access and never affects this tally.
-intent WriteAccess(tally[1]: 0..65535, descriptor: 1..16391,
+intent WriteAccess(tally[1]: 0..65535, descriptor: 1..24583,
                    declared: 0..16, stateCode: 0..3) -> 0..1 {
     uses [];
     requires tally[0] < 65535;
-    updates tally[0] = descriptor >= 8192 && declared != 0 ? tally[0] + 1 : tally[0];
-    ensures result == (descriptor < 8192 ? (stateCode == 1 ? 1 : 0) :
+    updates tally[0] = descriptor >= 16384 && declared != 0 ? tally[0] + 1 : tally[0];
+    ensures result == (descriptor < 16384 ? (stateCode == 1 ? 1 : 0) :
                        declared == 0 ? 0 : 1);
 }
 proc requireWrite implements WriteAccess {
-    [descriptor,declared] var borrowed = descriptor >= 8192 && declared > 0 ? 1 : 0;
+    [descriptor,declared] var borrowed = descriptor >= 16384 && declared > 0 ? 1 : 0;
     [tally,borrowed] tally[0] = tally[0] + borrowed;
-    [descriptor,stateCode,borrowed] return descriptor < 8192 && stateCode == 1 ? 1 : borrowed;
+    [descriptor,stateCode,borrowed] return descriptor < 16384 && stateCode == 1 ? 1 : borrowed;
 }
 
 // A difference interval proves equality only at [0,0]. A possible
@@ -400,7 +400,8 @@ proc claimCell implements ClaimCell {
     [selected] return selected;
 }
 
-// A new execution of one statement needs a fresh history version.
+// Source and graph statements, proof rows and store versions each
+// have a dedicated cursor. The caller supplies the last usable index.
 // A failed reservation must leave the cursor unchanged.
 intent StoreRow(cursorCell[1]: 0..32767, rowLimit: 1..32767) -> 0..32767 {
     uses [];
@@ -415,7 +416,7 @@ proc storeRow implements StoreRow {
 
 // Positive versions are individual stores. Negative versions name loop heads.
 // Owner and version must both agree before relating two reads.
-intent SameSnapshot(ownerA: 1..16391, versionA: -1000000..131056, ownerB: 1..16391, versionB: -1000000..131056) -> 0..1 {
+intent SameSnapshot(ownerA: 1..24583, versionA: -1000000..131056, ownerB: 1..24583, versionB: -1000000..131056) -> 0..1 {
     uses [];
     ensures result == (ownerA == ownerB && versionA == versionB ? 1 : 0);
 }
