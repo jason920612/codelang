@@ -1601,24 +1601,16 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
-FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit")
+DECIMAL_DIGITS = ["text", "0123456789"]
+FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "emitBefore")
 FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "checkBlock", "showView", "showRange", "showSource", "showContract")
 
 
 def check_format_contracts(functions):
     """Bind the proved formatters to the source and C representations."""
-    from prove_runtime import require
-
-    specs = {f["fn"]: f for f in functions if f["fn"] in FORMAT_FUNCTIONS}
-    require(specs.keys() == set(FORMAT_FUNCTIONS), "missing formatter contract")
-
-    def rule(name, inputs, output, post, pre=None):
-        spec = specs[name]
-        require(spec.get("unverified") is False and not spec.get("arithmetic")
-                and spec["inputs"] == inputs and spec["output"] == output and spec["uses"] == []
-                and spec.get("requires") == pre and spec.get("ensures") == post and not spec.get("updates"),
-                name + ": incorrect formatter contract")
+    from functools import partial
+    rule = partial(contract_rule(functions, FORMAT_FUNCTIONS, "formatter"), full_post=True)
 
     columns = ["?:", ["<=", "depth", 8], ["*", 4, "depth"], ["+", 32, ["-", "depth", 8]]]
     rule("indent", [["depth", [0, 49]]], [0, 73], ["==", "result", columns])
@@ -1658,6 +1650,36 @@ def check_format_contracts(functions):
     rule("showUnit", [["unit", ["string"]], ["json", bit]], ["string"],
          ["&&", ["==", "result", ["?:", empty, ["text", ""], printed]], ["==", size, width]],
          ["<=", length, 1 + 16 * (63 + 1)])
+
+    # C parses a leading zero as octal. Suppress exactly the places
+    # above the most significant digit, keeping at least the units.
+    def digit(index):
+        return ["span", "digits", index, ["+", index, 1]]
+
+    def slot(index):
+        tens = ["/", index, 10]
+        high = ["?:", ["==", tens, 0], ["text", ""], digit(tens)]
+        return ["+", ["+", ["+", ["text", "t["], high], digit(["%", index, 10])], ["text", "]"]]
+
+    alphabet = ["==", "digits", DECIMAL_DIGITS]
+    digits = ["digits", ["string"]]
+    capacity = ["allocated", [1, 64]]
+    length = ["?:", ["==", ["/", "position", 10], 0], 4, 5]
+    rule("tmp", [digits, ["position", [0, 63]], capacity], ["string"],
+         ["&&", ["==", "result", slot("position")], ["==", size, length]],
+         ["&&", alphabet, ["<", "position", "allocated"]], uses=["TempSlot"], width="i64")
+
+    decimal = ["?:", ["<", "width", 1000], ["text", ""], digit(["/", "width", 1000])]
+    for divisor in (100, 10):
+        place = digit(["%", ["/", "width", divisor], 10])
+        decimal = ["+", decimal, ["?:", ["<", "width", divisor], ["text", ""], place]]
+    decimal = ["+", decimal, digit(["%", "width", 10])]
+    end = ["+", ["+", slot("left"), ["text", "+"]], decimal]
+    test = ["+", ["+", end, ["text", "<="]], slot("right")]
+    rule("emitBefore", [digits, capacity, ["left", [0, 63]], ["width", [1, 1024]], ["right", [0, 63]]],
+         ["string"], ["&&", ["&&", ["==", "result", test], [">=", size, 12]], ["<=", size, 17]],
+         ["&&", ["&&", alphabet, ["<", "left", "allocated"]], ["<", "right", "allocated"]],
+         uses=["Tmp"], width="i64")
 
     # The first octal digit covers bits 6..7. The next two cover bits
     # 3..5 and 0..2. A fixed width prevents an adjacent octal digit
@@ -3190,9 +3212,6 @@ def check_guard_plan(bodies):
     def put(s):
         return ["do", call("put", ["text", s])]
 
-    require(bodies["emitBefore"] == [
-        ["do", call("tmp", "left")], put("+"), ["do", call("num", at("val", child("a", 1)))],
-        put("<="), ["return", call("tmp", "right")]], "emitBefore: incorrect slice endpoint")
     index = at("guardPairs", "i")
     first = at("body", "f")
     # uses points to the first contiguous name. Following edge[d] as
@@ -3233,7 +3252,7 @@ def check_guard_plan(bodies):
 
 
 LITERAL_PROCEDURES = ("checkProcExpr", "emitDefinition", "procExpr", "emitGuards",
-                      "bindBuffers", "planGuards", "emitBefore", "bodyKey")
+                      "bindBuffers", "planGuards", "bodyKey")
 
 
 def check_literal_layout(procedures):
@@ -3263,10 +3282,10 @@ def check_literal_layout(procedures):
         ["if", ["!", value], [put("(0LL)", "return")], []],
         put("cl_literal(&l["), ["do", call("num", position)], put("],"),
         ["do", call("emitBytes", value)], put(")", "return")], []], "incorrect literal address")
-    check_temp_layout(bodies, put)
+    check_temp_layout(procedures, bodies, put)
 
 
-def check_temp_layout(bodies, put):
+def check_temp_layout(procedures, bodies, put):
     """Keep the same argument, tag and binding during planning, saving and reloading."""
     from prove_runtime import require
 
@@ -3293,7 +3312,22 @@ def check_temp_layout(bodies, put):
         ["return", "words"]], "checkProcExpr: incorrect temporary allocation")
 
     emit = bodies["procExpr"]
-    tmp = ["do", call("tmp", "next")]
+    capacity = at("capacity")
+    require(bodies["emitDefinition"][3:5] == [
+        ["set", capacity, at("scratch", "i")],
+        ["if", capacity, [put("V t["), ["do", call("num", capacity)], put("];")], []]],
+        "emitDefinition: incorrect temporary capacity")
+
+    def ref(index):
+        return ["stream", call("put", call("tmp", DECIMAL_DIGITS, index, capacity))]
+
+    def before(node, left, right):
+        width = at("val", at("child", ["+", ["*", node, 8], 1]))
+        return ["stream", call("put", call("emitBefore", DECIMAL_DIGITS, capacity, left, width, right))]
+
+    tmp = ref("next")
+    check_sites(procedures, "tmp", {"procExpr": [tmp, tmp] + [ref("t"), ref("right")] * 3,
+                                    "emitBlock": [ref(0), ref(0)]})
     change = ["set", "next", "end"]
     base = stream_name("b_", at("val", "a"))
     sliced = ["if", ["==", at("op", "a"), ["text", "slice"]], [base, put("+")], []]
@@ -3313,8 +3347,8 @@ def check_temp_layout(bodies, put):
         ["var", "j", 0], ["var", "right", "t"], ["while", "mask", [
             ["var", "b", child("j")], ["var", "i", 0], ["var", "left", "t"],
             ["while", ["<", "i", "j"], [["var", "a", child("i")],
-                ["if", ["%", "mask", 2], [put("(("), ["do", call("emitBefore", "a", "left", "right")],
-                    put("||"), ["do", call("emitBefore", "b", "right", "left")],
+                ["if", ["%", "mask", 2], [put("(("), before("a", "left", "right"),
+                    put("||"), before("b", "right", "left"),
                     put(')?0:cl_stop("update-alias")),')], []],
                 ["set", "mask", ["/", "mask", 2]], ["set", "left", step("left", "a")], ["set", "i", ["+", "i", 1]]]],
             ["set", "right", step("right", "b")], inc]], ["return", 0]], "emitGuards: incorrect temporary pair")

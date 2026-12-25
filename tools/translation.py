@@ -131,7 +131,7 @@ def operation(expr, raw=False):
     return op, args
 
 
-def pure(expr, slots, bits=64, strings=(), *, owned=False):
+def pure(expr, slots, bits=64, strings=(), *, owned=False, contracts=None):
     """Reconstruct the strict core's C expression and validate its result kind."""
     def lower(node):
         if not isinstance(node, list):
@@ -142,12 +142,22 @@ def pure(expr, slots, bits=64, strings=(), *, owned=False):
         if op == "text":
             return ("bytes", args[0].encode("utf-8")), True
         if op == "call":
-            def argument(arg):
+            callee = (contracts or {}).get(args[0])
+            values = []
+            for i, arg in enumerate(args[1:]):
                 if isinstance(arg, list) and arg[:1] == ["slice"]:
                     name, offset = array_argument(arg)
-                    return ("+", slots[name], pure(offset, slots, bits, strings))
-                return pure(arg, slots, bits, strings)
-            return ("call", "f_" + args[0], *map(argument, args[1:])), False
+                    index = pure(offset, slots, bits, strings, contracts=contracts)
+                    values.append(("+", slots[name], index))
+                    continue
+                value, text = lower(arg)
+                if text != bool(callee and callee["inputs"][i][1] == ["string"]):
+                    raise ValueError("unexpected string argument in strict compiler core")
+                values.append(value)
+            result = ("call", "f_" + args[0], *values)
+            if callee and callee.get("output") == ["string"]:
+                return ("data", result), True
+            return result, False
         parts = [lower(x) for x in args]
         values = [value for value, _ in parts]
         kinds = [text for _, text in parts]
@@ -478,6 +488,9 @@ def product_unit(left, right, divide):
     return "/".join([numer or "1", *denom]) if denom else numer or None
 
 
+TEXT = object()  # A scalar string binding in this lexical scope.
+
+
 class ContractGraph:
     """Reconstruct dependencies, array permissions and storage from lexical scopes."""
 
@@ -488,7 +501,6 @@ class ContractGraph:
         self.executable, self.proofs = set(), set()
         self.cells = 0
         self.inputs = {}
-        self.strings = set()
         self.written = Counter()
         self.branched = False
         self.bits = width(contract)
@@ -501,10 +513,8 @@ class ContractGraph:
             access = "write" if name in updates else "read"
             unit = bounds[2] if len(bounds) > 2 else None
             binding = View(size, int(bounds[0]), int(bounds[1]), access, view_units(param)) if size else unit
-            self.declare(scope, name, binding)
+            self.declare(scope, name, TEXT if bounds == ["string"] else binding)
             self.inputs[name] = bounds
-            if bounds == ["string"]:
-                self.strings.add(name)
         self.check(sum(v.length for v in scope.values() if isinstance(v, View)) <= 1024, "input extent limit")
         clauses = update_clauses(contract)
         for name, index, value in clauses:
@@ -514,11 +524,10 @@ class ContractGraph:
             self.expr(value, scope, proof=True)
         if contract.get("requires") is not None:
             self.expr(contract["requires"], scope, proof=True)
-        if contract.get("output") == ["string"]:
-            self.strings.add("result")
+        result = TEXT if contract.get("output") == ["string"] else None
         for key in ("ensures", "allows"):
             if key in contract:
-                self.expr(contract[key], {**scope, "result": None}, proof=True)
+                self.expr(contract[key], {**scope, "result": result}, proof=True)
         self.check(not self.proofs, "call in contract")
         if "body" in contract:
             self.check(self.block(contract["body"], scope), "missing return")
@@ -568,7 +577,7 @@ class ContractGraph:
             out = self.contracts[args[0]]["output"]
             return out[2] if len(out) > 2 else None
         if op == "at":
-            if args[0] in self.strings and args[0] in scope:
+            if scope.get(args[0]) is TEXT:
                 return None
             return scope[args[0]].units[0]
         if op == "-" and len(args) == 1:
@@ -592,11 +601,11 @@ class ContractGraph:
         if op == "text":
             return set()
         if op == "at":
-            if args[0] not in self.strings or args[0] not in scope:
+            if scope.get(args[0]) is not TEXT:
                 self.array(scope, args[0])
             return {args[0]} | self.expr(args[1], scope, proof)
         if op == "span":
-            self.check(args[0] in self.strings and args[0] in scope, f"expected visible string {args[0]}")
+            self.check(scope.get(args[0]) is TEXT, f"expected visible string {args[0]}")
         if op != "call":
             return set().union(*(self.expr(x, scope, proof) for x in args))
         name, *actuals = args
@@ -653,7 +662,7 @@ class ContractGraph:
                     self.check(type(size) is int and size > 0, "invalid array capacity")
                 self.check(type(size) is int and size >= 0 and cells + size <= 1024, "invalid local extent")
                 binding = View(size, int(layout[1]), int(layout[2]), "write", units) if size else units[0]
-                self.declare(scope, name, binding)
+                self.declare(scope, name, TEXT if layout == [0, "string"] else binding)
                 cells += size
                 self.cells = max(self.cells, cells)
             elif kind == "set":
@@ -712,6 +721,12 @@ def text_pointer(decl, *, initialized=False):
     integer_type(decl.type.type, "char", readonly=True)
 
 
+def owned_buffer(ty):
+    expect(isinstance(ty, c.TypeDecl) and not ty.quals and not ty.align
+           and isinstance(ty.type, c.Struct) and ty.type.name == "cl_string" and ty.type.decls is None,
+           ty, "expected an owned string buffer")
+
+
 def signature(function, names, spelling, inputs=None, updates=(), *, owned=False):
     expect(len(names) <= 8, function, "too many parameters")
     if isinstance(function, c.FuncDef):
@@ -722,10 +737,7 @@ def signature(function, names, spelling, inputs=None, updates=(), *, owned=False
     declaration(decl, static=True)
     expect(isinstance(decl.type, c.FuncDecl) and decl.type.args is not None, decl, "function signature")
     if owned:
-        result = decl.type.type
-        expect(isinstance(result, c.TypeDecl) and not result.quals and not result.align
-               and isinstance(result.type, c.Struct) and result.type.name == "cl_string"
-               and result.type.decls is None, result, "expected string returned by value")
+        owned_buffer(decl.type.type)
     else:
         integer_type(decl.type.type, spelling)
     params = decl.type.args.params
@@ -815,10 +827,8 @@ def boundary(function, contract, *, stream=False):
         check_writer(function, contract)
         local = items[-2]
         declaration(local, initialized=True)
-        ty = local.type
-        expect(local.name == "out" and isinstance(ty, c.TypeDecl) and not ty.quals and not ty.align
-               and isinstance(ty.type, c.Struct) and ty.type.name == "cl_string" and ty.type.decls is None,
-               local, "expected an owned output buffer")
+        expect(local.name == "out", local, "expected output slot")
+        owned_buffer(local.type)
         match(local.init, result)
         data = ("data", "out")
         result = ("call", "cl_write", data, ("call", "strlen", data))
@@ -827,16 +837,39 @@ def boundary(function, contract, *, stream=False):
     match(items[-1].expr, result)
 
 
-def block(body, statements, slots, limits, bits, updates, strings=(), owned=False):
+def block(body, statements, slots, limits, bits, updates, strings, owned, contracts):
+    def expression(expr, *, result=False):
+        return pure(expr, slots, bits, strings, owned=result, contracts=contracts)
+
+    def branch(child, code):
+        block(child, code, slots.copy(), limits, bits, updates, strings, owned, contracts)
+
+    strings = set(strings)
     statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
     expect(body is None or isinstance(body, c.Compound), body, "expected block")
     items = (body.block_items or []) if body else []
-    expect(len(items) == len(statements), body, "block length")
-    for item, (_, kind, *operands) in zip(items, statements):
+    cursor = iter(items)
+    for _, kind, *operands in statements:
+        item = next(cursor, None)
+        expect(item is not None, body, "missing statement")
         if kind == "var":
             name, layout, init = operands
             expect(name not in slots, item, "shadowed local")
-            expect(isinstance(item, c.Decl) and item.name == f"v{len(slots)}", item, "local slot")
+            slot = f"v{len(slots)}"
+            if layout == [0, "string"]:
+                # The owned storage and the view must share the same slot.
+                declaration(item, initialized=True)
+                expect(item.name == f"s{len(slots)}", item, "string storage slot")
+                owned_buffer(item.type)
+                match(item.init, expression(init, result=True))
+                view = next(cursor, None)
+                text_pointer(view, initialized=True)
+                expect(view.name == slot, view, "string view slot")
+                match(view.init, ("data", item.name))
+                slots[name] = slot
+                strings.add(name)
+                continue
+            expect(isinstance(item, c.Decl) and item.name == slot, item, "local slot")
             declaration(item, initialized=True)
             if layout[0]:
                 expect(array_length(item.type, "long long") == limits.get(layout[0], layout[0]),
@@ -846,7 +879,7 @@ def block(body, statements, slots, limits, bits, updates, strings=(), owned=Fals
                 match(item.init.exprs[0], ("number", "0"))
             else:
                 integer_type(item.type, "long long")
-                match(item.init, pure(init, slots, bits, strings))
+                match(item.init, expression(init))
             slots[name] = item.name
         elif kind == "set":
             dest, value = operands
@@ -854,21 +887,26 @@ def block(body, statements, slots, limits, bits, updates, strings=(), owned=Fals
             if name in limits:
                 expect(name in updates and isinstance(dest, list) and dest[0] == "at",
                        item, "write to read-only input")
-            match(item, ("=", pure(dest, slots, bits, strings), pure(value, slots, bits, strings)))
+            if name in strings:
+                expect(dest == name, item, "indexed string assignment")
+                match(item, ("=", "s" + slots[name][1:], expression(value, result=True)))
+            else:
+                match(item, ("=", expression(dest), expression(value)))
         elif kind == "return":
             expect(isinstance(item, c.Return), item, "return")
-            match(item.expr, pure(operands[0], slots, bits, strings, owned=owned))
+            match(item.expr, expression(operands[0], result=owned))
         elif kind == "if":
             expect(isinstance(item, c.If), item, "branch")
-            match(item.cond, pure(operands[0], slots, bits, strings))
-            block(item.iftrue, operands[1], slots.copy(), limits, bits, updates, strings, owned)
-            block(item.iffalse, operands[2], slots.copy(), limits, bits, updates, strings, owned)
+            match(item.cond, expression(operands[0]))
+            branch(item.iftrue, operands[1])
+            branch(item.iffalse, operands[2])
         elif kind == "while":
             expect(isinstance(item, c.While), item, "loop")
-            match(item.cond, pure(operands[0], slots, bits, strings))
-            block(item.stmt, operands[2], slots.copy(), limits, bits, updates, strings, owned)
+            match(item.cond, expression(operands[0]))
+            branch(item.stmt, operands[2])
         else:
             raise ValueError(f"invalid checked statement {kind}")
+    expect(next(cursor, None) is None, body, "extra statement")
 
 
 def contracted(function, contract, contracts=None, reserved=()):
@@ -882,7 +920,7 @@ def contracted(function, contract, contracts=None, reserved=()):
     if "body" in contract:
         limits = {v[0]: v[1][1] for v in contract["inputs"] if v[1] != ["string"]}
         strings = set(slots) - limits.keys()
-        block(function.body, contract["body"], slots, limits, bits, updates, strings, owned)
+        block(function.body, contract["body"], slots, limits, bits, updates, strings, owned, contracts)
         return audit
     items = function.body.block_items
     expect(len(items) == len(contract["nodes"]) + 1, function, "node count")

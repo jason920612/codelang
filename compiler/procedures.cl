@@ -358,11 +358,7 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
 }
 
 buffer capacity[1];
-unverified proc tmp(i) uses [tempSlot,capacity,error,put,num] {
-    [tempSlot,i,capacity] var index = tempSlot(i,capacity[0]);
-    [index] if (index<0) { [error] error("internal-temporary-range"); }
-    [put] put("t["); [num,index] num(index); [put] return put("]");
-}
+
 // C11 translates trigraphs before string processing. Fixed-width octal
 // escapes preserve question marks, controls and non-ASCII bytes exactly.
 unverified proc emitBytes(text) uses [put,len,byte,literalDigit,num,part] {
@@ -385,13 +381,8 @@ unverified proc emitBytes(text) uses [put,len,byte,literalDigit,num,part] {
     [start,i] if (start<i) { [put,start,part,text,i] put(start ? part(text,start,i-start) : text); }
     [put] return put("\"");
 }
-// cl_index has already checked both starts. Adding either width is now
-// bounded by the corresponding buffer size.
-unverified proc emitBefore(a,left,right) uses [tmp,put,num,val,child] {
-    [tmp,left] tmp(left); [put] put("+"); [num,val,child,a] num(val[child[a*8+1]]);
-    [put] put("<="); [tmp,right] return tmp(right);
-}
-unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,advanceTemp,op,target] {
+
+unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,capacity,val,advanceTemp,op,target] {
     [] var j = 0;
     [t] var right = t;
     [mask] while (mask) {
@@ -401,8 +392,10 @@ unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,advanceTemp,op,t
         [i,j] while (i<j) {
             [child,e,i] var a = child[e*8+i];
             [mask] if (mask%2) {
-                [put] put("(("); [emitBefore,a,left,right] emitBefore(a,left,right);
-                [put] put("||"); [emitBefore,b,right,left] emitBefore(b,right,left);
+                [put] put("((");
+                [put,emitBefore,capacity,left,val,child,a,right] stream put(emitBefore("0123456789",capacity[0],left,val[child[a*8+1]],right));
+                [put] put("||");
+                [put,emitBefore,capacity,right,val,child,b,left] stream put(emitBefore("0123456789",capacity[0],right,val[child[b*8+1]],left));
                 [put] put(")?0:cl_stop(\"update-alias\")),");
             }
             [mask] mask = mask/2;
@@ -416,7 +409,7 @@ unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,advanceTemp,op,t
 }
 // Lower side effects left-to-right. Only short-circuit operators and
 // conditionals use C evaluation order directly.
-unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,put,showNumber,val,cname,emitBytes,procExpr,tmp,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
+unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,put,showNumber,val,cname,emitBytes,procExpr,tmp,capacity,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
@@ -445,7 +438,8 @@ unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,p
             [child,e,j] var argNode = child[e*8+j];
             [advanceTemp,next,op,target,argNode] var end = advanceTemp(next,op[argNode]=="id",target[argNode]);
             [end,next] if (end!=next) {
-                [tmp,next] tmp(next); [put] put("="); [procExpr,argNode,next] procExpr(argNode,next); [put] put(",");
+                [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0])); [put] put("=");
+                [procExpr,argNode,next] procExpr(argNode,next); [put] put(",");
                 [end] next = end;
             }
             [j] j = j+1;
@@ -462,7 +456,7 @@ unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,p
             [end,next] if (end==next) { [put,cname,val,a] stream put(cname("b_",val[a])); }
             else {
                 [op,a] if (op[a]=="slice") { [put,cname,val,a] stream put(cname("b_",val[a])); [put] put("+"); }
-                [tmp,next] tmp(next); [end] next = end;
+                [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0])); [end] next = end;
             }
             [j] j = j+1;
         }
@@ -480,17 +474,24 @@ unverified proc procExpr(e,t) uses [len,byte,advanceTemp,target,count,op,child,p
         [procExpr,y,t] procExpr(y,t);
         [k] if (k=="?:") { [put] put(":"); [procExpr,child,e,t] procExpr(child[e*8+2],t); }
     } else {
-        [tmp,t] tmp(t); [put] put("="); [procExpr,x,t] procExpr(x,t); [put] put(",");
+        [put,tmp,t,capacity] stream put(tmp("0123456789",t,capacity[0])); [put] put("=");
+        [procExpr,x,t] procExpr(x,t); [put] put(",");
         [advanceTemp,t] var right = advanceTemp(t,0,0);
-        [tmp,right] tmp(right); [put] put("="); [procExpr,y,right] procExpr(y,right); [put] put(",");
+        [put,tmp,right,capacity] stream put(tmp("0123456789",right,capacity[0])); [put] put("=");
+        [procExpr,y,right] procExpr(y,right); [put] put(",");
         [mathOp,len,byte,k] var m = mathOp(len(k),byte(k,0),"cl_add","cl_sub","cl_mul","cl_div","cl_mod");
         [m] if (m) {
-            [put,m] put(m); [put] put("("); [tmp,t] tmp(t); [put] put(","); [tmp,right] tmp(right); [put] put(")");
-        } else { [tmp,t] tmp(t); [put,k] put(k); [tmp,right] tmp(right); }
+            [put,m] put(m); [put] put("(");
+            [put,tmp,t,capacity] stream put(tmp("0123456789",t,capacity[0])); [put] put(",");
+            [put,tmp,right,capacity] stream put(tmp("0123456789",right,capacity[0])); [put] put(")");
+        } else {
+            [put,tmp,t,capacity] stream put(tmp("0123456789",t,capacity[0])); [put,k] put(k);
+            [put,tmp,right,capacity] stream put(tmp("0123456789",right,capacity[0]));
+        }
     }
     [put] return put(")");
 }
-unverified proc emitBlock(i) uses [put,action,lhs,procExpr,rhs,emitBlock,yes,no,cname,variable,op,child,val,after,tmp] {
+unverified proc emitBlock(i) uses [put,action,lhs,procExpr,rhs,emitBlock,yes,no,cname,variable,op,child,val,after,tmp,capacity] {
     [put] put("{\n");
     [i] while (i) {
         [action,i] var k = action[i];
@@ -506,9 +507,11 @@ unverified proc emitBlock(i) uses [put,action,lhs,procExpr,rhs,emitBlock,yes,no,
                 [op,l] if (op[l]=="at") {
                     // Validate the destination in a separate full expression.
                     // C does not order the two operands of an assignment.
-                    [tmp] tmp(0); [put,cname,val,l] stream put(cname("=CL_INDEX(b_",val[l])); [put] put(",");
+                    [put,tmp,capacity] stream put(tmp("0123456789",0,capacity[0]));
+                    [put,cname,val,l] stream put(cname("=CL_INDEX(b_",val[l])); [put] put(",");
                     [procExpr,child,l] procExpr(child[l*8],0); [put] put(");\n");
-                    [put,cname,val,l] stream put(cname("b_",val[l])); [put] put("["); [tmp] tmp(0); [put] put("]=");
+                    [put,cname,val,l] stream put(cname("b_",val[l])); [put] put("[");
+                    [put,tmp,capacity] stream put(tmp("0123456789",0,capacity[0])); [put] put("]=");
                 } else { [put,cname,val,l] stream put(cname("v_",val[l])); [put] put("="); }
             }
             [procExpr,k,child,rhs,i,l,op] procExpr(k=="stream" ? child[rhs[i]*8] : rhs[i],l && op[l]=="at");

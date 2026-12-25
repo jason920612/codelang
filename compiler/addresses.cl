@@ -49,6 +49,43 @@ proc tempSlot implements TempSlot {
     [position] return position;
 }
 
+// C decimal subscripts must have no leading zero. A position is a live
+// slot, never the one-past cursor permitted by AdvanceTemp.
+intent Tmp<i64>(digits: string, position: 0..63, allocated: 1..64) -> string {
+    uses [TempSlot];
+    requires digits == "0123456789" && position < allocated;
+    ensures result == "t[" + (position/10 == 0 ? "" : digits[position/10:position/10+1]) +
+        digits[position%10:position%10+1] + "]" && #result == (position/10 == 0 ? 4 : 5);
+}
+proc tmp implements Tmp {
+    [tempSlot,position,allocated] var index: 0..63 = tempSlot(position,allocated);
+    [digits,index] return "t[" + (index/10 == 0 ? "" : digits[index/10:index/10+1]) +
+        digits[index%10:index%10+1] + "]";
+}
+
+// cl_index has checked both starts. Adding the first width stays
+// within its buffer. Adjacent half-open slices may share an endpoint.
+intent EmitBefore<i64>(digits: string, allocated: 1..64, left: 0..63,
+                       width: 1..1024, right: 0..63) -> string {
+    uses [Tmp];
+    requires digits == "0123456789" && left < allocated && right < allocated;
+    ensures result ==
+        "t[" + (left/10 == 0 ? "" : digits[left/10:left/10+1]) + digits[left%10:left%10+1] + "]" + "+" +
+        ((width < 1000 ? "" : digits[width/1000:width/1000+1]) +
+         (width < 100 ? "" : digits[width/100%10:width/100%10+1]) +
+         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "<=" +
+        ("t[" + (right/10 == 0 ? "" : digits[right/10:right/10+1]) + digits[right%10:right%10+1] + "]") &&
+        #result >= 12 && #result <= 17;
+}
+proc emitBefore implements EmitBefore {
+    [digits,width] var decimal: string =
+        (width < 1000 ? "" : digits[width/1000:width/1000+1]) +
+        (width < 100 ? "" : digits[width/100%10:width/100%10+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1];
+    [tmp,digits,left,allocated,decimal,right] return tmp(digits,left,allocated) + "+" +
+        decimal + "<=" + tmp(digits,right,allocated);
+}
+
 // A whole buffer (window zero) has one legal start only for an exact
 // match. A slice uses the same number of starts as cl_index in emitted C.
 intent ViewStarts(physical: 1..1048576, window: 0..1024, expected: 1..1024) -> 0..1048576 {

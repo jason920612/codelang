@@ -216,10 +216,19 @@ def compare_raw(body, statements, contracts, buffers, visible=(), reserved=()):
 def compare_flow(items, statements, slots, calls, limits):
     """Reconstruct lexical slots independently from the emitted C tree."""
     statements = [s for s in statements if s[1] not in ("seal", "release", "assert")]
-    require(len(items) == len(statements), "contracted procedure length")
-    total = len(items)
-    for item, (expected, action, *args) in zip(items, statements):
-        if action == "var":
+    emitted = iter(items)
+    total = len(statements)
+    for expected, action, *args in statements:
+        item = next(emitted, None)
+        require(item is not None, "missing contracted statement")
+        if action == "var" and args[1] == [0, "string"]:
+            view = next(emitted, None)
+            require(isinstance(item, c.Decl) and item.name == f"s{len(slots)}"
+                    and isinstance(view, c.Decl) and view.name == f"v{len(slots)}"
+                    and refs(view.init) == {item.name}, "wrong string storage or view")
+            read = refs(item.init)
+            slots[view.name] = args[0]
+        elif action == "var":
             require(isinstance(item, c.Decl) and item.name == f"v{len(slots)}", str(item.coord))
             extent = args[1][0]
             if isinstance(extent, str):
@@ -239,7 +248,8 @@ def compare_flow(items, statements, slots, calls, limits):
                         str(item.coord))
                 read |= refs(item.lvalue)
             else:
-                require(slots[item.lvalue.name] == args[0], str(item.coord))
+                target = item.lvalue.name
+                require(slots["v" + target[1:] if target.startswith("s") else target] == args[0], str(item.coord))
         elif action == "return":
             require(isinstance(item, c.Return), str(item.coord))
             read = refs(item.expr)
@@ -258,6 +268,7 @@ def compare_flow(items, statements, slots, calls, limits):
                 # The exact C helper and all operands are checked by translation.contracted.
                 actual.add(slots[symbol])
         require(actual == set(expected), f"{item.coord}: expected {expected}, got {actual}")
+    require(next(emitted, None) is None, "extra contracted statement")
     return total
 
 
@@ -2326,7 +2337,9 @@ def check(source, graph, effects):
                 rejects(lambda: check_shift_contract(changed), name + ": wrong shift contract")
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
-                            ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures")):
+                            ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
+                            ("tmp", "requires"), ("tmp", "ensures"), ("emitBefore", "requires"),
+                            ("emitBefore", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
@@ -2508,7 +2521,9 @@ def check(source, graph, effects):
             ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
             ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("emitGuards", ["at", "target", "b"], ["at", "target", "a"]),
-            ("emitBefore", ["text", "<="], ["text", "<"]),
+            ("emitDefinition", ["at", "scratch", "i"], ["at", "scratch", 0]),
+            ("emitGuards", ["at", "child", ["+", ["*", "a", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 1]]),
+            ("emitGuards", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 0]]),
             ("procExpr", ["text", "cl_index("], ["text", "("]),
             ("bindBuffers", ["slice", "loanTerms", "j", 1], ["slice", "loanTerms", 0, 1]),
             ("bindBuffers", ["?:", ["==", ["at", "op", "lhsId"], ["text", "id"]], ["at", "val", "lhsId"], 0],
@@ -3391,6 +3406,14 @@ def check(source, graph, effects):
         ordering = definitions["f_joinText"]
         ordering.body.block_items[0].expr.args.exprs.reverse()
         rejects(lambda: translation.contracted(ordering, specs["joinText"], specs), "reversed string inputs")
+        before = definitions["f_emitBefore"]
+        storage, view, comparison = before.body.block_items
+        view.init.name.name = "s4"
+        rejects(lambda: translation.contracted(before, specs["emitBefore"], specs), "wrong string storage")
+        view.init.name.name = storage.name
+        right = comparison.expr.args.exprs[1]
+        right.name.args.exprs[1].name = "v2"
+        rejects(lambda: translation.contracted(before, specs["emitBefore"], specs), "wrong temporary in comparison")
         writer = definitions["w_cname"]
         writer.body.block_items[-1].expr.args.exprs[1].args.exprs[0].name.name = "v0"
         rejects(lambda: translation.boundary(writer, specs["cname"], stream=True), "writer uses wrong byte length")
