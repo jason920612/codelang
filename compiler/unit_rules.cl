@@ -279,6 +279,28 @@ proc unitRule implements UnitRule {
     [] return -2;
 }
 
+// At offset zero a leading "1/" starts a reciprocal. A positive
+// offset follows a nonempty factor. Zero ends the product, 2 rejects
+// a malformed separator. Only -1 and 1 may reach exponent arithmetic.
+intent FactorSign(text: string, offset: 0..4096, scaleBy: -1..1) -> -1..2 {
+    uses [];
+    requires scaleBy != 0 && offset <= #text;
+    ensures result == (offset == 0 ?
+        (#text >= 2 && text[0] == 49 && text[1] == 47 ? -scaleBy : scaleBy) :
+        offset == #text ? 0 : text[offset] == 42 ? scaleBy :
+        text[offset] == 47 ? -scaleBy : 2);
+}
+proc factorSign implements FactorSign {
+    [offset] if (offset == 0) {
+        [text] if (#text >= 2 && text[0] == 49 && text[1] == 47) { [scaleBy] return -scaleBy; }
+        [scaleBy] return scaleBy;
+    }
+    [offset,text] if (offset == #text) { [] return 0; }
+    [text,offset] var mark: 1..255 = text[offset];
+    [mark] if (mark == 47) { [scaleBy] return -scaleBy; }
+    [mark,scaleBy] return mark == 42 ? scaleBy : 2;
+}
+
 // Each operand has at most 16 factors. Merge a single occurrence into
 // an existing row before counting the factors that survive cancellation.
 intent AddPower(power[1]: -32..32, change: -1..1) -> -32..32 {

@@ -24,6 +24,22 @@ fn wordByte implements WordByte {
     return [c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c);
 }
 
+// A source token or a unit factor stops before its delimiter. A quoted
+// graph name must consume the entire spelling. Zero is the end sentinel.
+// Positive results advance by one byte. -1 finishes the name, -2 rejects
+// an invalid byte and -3 rejects an otherwise valid 64th name byte.
+intent NameStep(used: 0..63, c: 0..255, quoted: 0..1) -> -3..63 {
+    uses [IdentifierStart,WordByte];
+    ensures result == (c == 95 || 65 <= c && c <= 90 || 97 <= c && c <= 122 ||
+        used > 0 && 48 <= c && c <= 57 ? (used == 63 ? -3 : used + 1) :
+        used == 0 || quoted == 1 && c != 0 ? -2 : -1);
+}
+fn nameStep implements NameStep {
+    let valid [used,alpha,wordByte,c] = used == 0 ? alpha(c) : wordByte(c);
+    return [valid,used,quoted,c] = valid == 1 ? (used < 63 ? used + 1 : -3) :
+        used == 0 ? -2 : quoted == 0 || c == 0 ? -1 : -2;
+}
+
 // Source names already passed the lexer. Graph names require checking
 // the quoted contents before the cursor leaves the offending token.
 intent WordMode(asName: 0..1, json: 0..1, kind: 0..7) -> -2..1 {

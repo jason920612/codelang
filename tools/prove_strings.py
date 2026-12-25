@@ -314,6 +314,47 @@ def prove_join(source, module):
 
 
 @lru_cache(maxsize=1)
+def prove_name_scan():
+    """Cursor induction for the three callers of the checked NameStep rule."""
+    from prove_runtime import ONE, START, LEN, N, POS, entails
+
+    zero, bound = ONE.times(0), ONE.times(63)
+    # START is the absolute offset of the name, N counts accepted bytes.
+    # The byte at LEN is the zero sentinel. Source inputs may be 1 MiB.
+    stream = (zero - START, START - LEN, LEN - ONE.times(1048576))
+
+    def prefix(n):
+        return zero - n, n - bound, START + n - LEN
+
+    entails(stream, prefix(zero), "empty identifier prefix")
+    # scanKind selects the source name branch after consuming its first
+    # byte. The graph and unit readers start with the empty prefix.
+    entails(stream + (START + ONE - LEN,), prefix(ONE), "first source letter")
+    head = stream + prefix(N)
+    entails(head, (zero - (START + N), START + N - ONE.times(1048576)), "bounded identifier probe")
+    # The pinned contract advances only on a nonzero name byte with
+    # room remaining. The distance to the 63-byte limit strictly decreases.
+    more = head + (START + N + ONE - LEN, N + ONE - bound)
+    entails(more, (*prefix(N + ONE), bound - (N + ONE) + ONE - (bound - N)),
+            "identifier progress and next probe")
+    # A successful stop (-1) requires a nonempty prefix. For a whole
+    # graph name only the zero sentinel can stop it successfully.
+    done = head + (ONE - N,)
+    entails(done, (START + ONE - (START + N), START + N - LEN, N - bound), "nonempty identifier extent")
+    entails(done + (LEN - (START + N),), (LEN - START - N, START + N - LEN), "whole quoted identifier")
+
+    # An initial reciprocal skips exactly two bytes. A nonzero factor
+    # sign after a name consumes one delimiter and may reach the end,
+    # where the next empty name must fail before a slice is taken.
+    unit = (zero - LEN, LEN - ONE.times(LIMIT))
+    entails(unit + (ONE.times(2) - LEN,), (ONE.times(2) - ONE.times(LIMIT), ONE - LEN),
+            "reciprocal prefix reads and initial offset")
+    sep = done + unit + (POS - (START + N), START + N - POS, POS + ONE - LEN)
+    entails(sep, (ONE - POS, POS + ONE - LEN, POS + ONE - ONE.times(LIMIT),
+                  LEN - (POS + ONE) + ONE - (LEN - START)), "unit factor progress")
+
+
+@lru_cache(maxsize=1)
 def prove_adjacent():
     """Two spans of one byte sequence meeting at POS form the outer span."""
     from prove_runtime import ONE, LEN, START, LAST, POS, N, entails

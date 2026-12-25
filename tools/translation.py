@@ -47,8 +47,13 @@ def tree(n):
     if isinstance(n, c.Cast):
         expect(isinstance(n.to_type, c.Typename) and not n.to_type.quals and not n.to_type.align,
                n, "unexpected cast")
-        integer_type(n.to_type.type, "long long")
-        return ("length-cast", tree(n.expr))
+        target = n.to_type.type
+        if (isinstance(target, c.TypeDecl) and isinstance(target.type, c.IdentifierType)
+                and target.type.names == ["unsigned", "char"]):
+            integer_type(target, "unsigned char")
+            return ("byte-cast", tree(n.expr))
+        integer_type(target, "long long")
+        return ("integer-cast", tree(n.expr))
     if isinstance(n, c.FuncCall):
         return ("call", tree(n.name), *map(tree, args(n)))
     if isinstance(n, c.ArrayRef):
@@ -149,7 +154,10 @@ def pure(expr, slots, bits=64, strings=(), *, owned=False):
         if op == "#":
             if not kinds[0]:
                 raise ValueError("expected string length operand")
-            return ("length-cast", ("call", "cl_text_length", values[0])), False
+            return ("integer-cast", ("call", "cl_text_length", values[0])), False
+        if op == "at" and kinds == [True, False]:
+            # char may be signed. Recover the byte before widening it.
+            return ("integer-cast", ("byte-cast", ("at", *values))), False
         if op == "span":
             if kinds != [True, False, False]:
                 raise ValueError("expected string and two span indices")
@@ -547,6 +555,8 @@ class ContractGraph:
             out = self.contracts[args[0]]["output"]
             return out[2] if len(out) > 2 else None
         if op == "at":
+            if self.inputs.get(args[0]) == ["string"]:
+                return None
             return scope[args[0]].units[0]
         if op == "-" and len(args) == 1:
             return self.integer_unit(args[0], scope)
@@ -569,7 +579,8 @@ class ContractGraph:
         if op == "text":
             return set()
         if op == "at":
-            self.array(scope, args[0])
+            if self.inputs.get(args[0]) != ["string"]:
+                self.array(scope, args[0])
             return {args[0]} | self.expr(args[1], scope, proof)
         if op != "call":
             return set().union(*(self.expr(x, scope, proof) for x in args))

@@ -2078,6 +2078,7 @@ def check(source, graph, effects):
                             ("pop", "inputs"), ("pop", "updates"), ("pop", "ensures"), ("pop", "uses"),
                             ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures"),
                             ("alpha", "ensures"), ("digit", "ensures"), ("wordByte", "uses"),
+                            ("nameStep", "ensures"), ("nameStep", "inputs"), ("nameStep", "uses"),
                             ("wordMode", "ensures"), ("documentMode", "ensures"), ("scanKind", "ensures"),
                             ("symbolWidth", "inputs"), ("symbolWidth", "ensures"),
                             ("literalWidth", "inputs"), ("literalWidth", "ensures"),
@@ -2278,6 +2279,7 @@ def check(source, graph, effects):
                             ("joinedSide", "ensures"), ("joinedSize", "ensures"),
                             ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
+                            ("factorSign", "requires"), ("factorSign", "ensures"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
@@ -2316,10 +2318,15 @@ def check(source, graph, effects):
             ("bindName", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
             ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
             ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
-            ("parseFactors", ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"], "scaleBy"),
+            ("parseFactors", ["call", "factorSign", "text", 0, "scaleBy"], "scaleBy"),
+            ("parseFactors", ["call", "factorSign", "text", "j", "scaleBy"],
+                             ["call", "factorSign", "text", "start", "scaleBy"]),
+            ("parseFactors", ["+", "start", "used"], ["+", "start", 1]),
+            ("parseFactors", ["!=", "k", 0], 1),
             ("dimension", ["call", "parseFactors", ["call", "readWord", 0], 1, "at"],
              ["call", "parseFactors", ["call", "readWord", 0], -1, "at"]),
-            ("parseFactors", ["call", "wordByte", ["call", "byte", "text", "j"]], 1),
+            ("parseFactors", ["call", "nameStep", "used", ["call", "byte", "text", "j"], 0], -1),
+            ("parseFactors", ["==", "used", -3], ["==", "used", -2]),
             ("canonicalUnit", ["<", "total", 0], ["<=", "total", 0]),
             ("canonicalUnit", ["call", "factorCopies", ["at", "exponent", "j"], "side"],
              ["call", "factorCopies", ["at", "exponent", "j"], 1]),
@@ -2432,7 +2439,13 @@ def check(source, graph, effects):
             ("graphFn", ["call", "error", ["text", "limit"]], ["call", "put", ["text", "limit"]]),
             ("readWord", ["call", "tokenKind", ["at", "currentToken", 0]],
              ["call", "tokenKind", ["at", "tokens", ["at", "cursor", 0]]]),
-            ("readWord", [">", "end", 63], [">", "end", 64]),
+            ("readWord", ["call", "nameStep", "used", ["call", "byte", "id", "used"], 1],
+                         ["call", "nameStep", "used", ["call", "byte", "id", "used"], 0]),
+            ("readWord", [">=", "used", 0], [">", "used", 0]),
+            ("readWord", ["<", "used", -1], ["<", "used", -2]),
+            ("lex", ["call", "nameStep", "used", ["call", "byte", "src", "i"], 0],
+                    ["call", "nameStep", "used", ["call", "byte", "src", "a"], 0]),
+            ("lex", ["+", "a", "used"], ["+", "a", 1]),
             ("lex", ["call", "scanKind", "c"], 4),
             ("lex", ["call", "documentMode", "mode", "c"], ["call", "documentMode", 0, "c"]),
             ("lex", ["call", "symbolWidth", "c", ["call", "byte", "src", "i"], "mode"],
@@ -3171,6 +3184,14 @@ def check(source, graph, effects):
                            ("out.data[n++]", "out.data[++n]"), ("out.data[n] = 0", "out.data[n+1] = 0")):
             require(old in original, "stale span mutation")
             rejects(lambda: prove_span(original.replace(old, wrong)), "invalid span " + wrong)
+        sign = definitions["f_factorSign"]
+        mark = next(item for item in sign.body.block_items if isinstance(item, c.Decl))
+        byte = mark.init.expr
+        mark.init.expr = byte.expr
+        rejects(lambda: translation.contracted(sign, specs["factorSign"], specs), "signed byte read")
+        mark.init.expr = byte
+        byte.expr.subscript.name = "v2"
+        rejects(lambda: translation.contracted(sign, specs["factorSign"], specs), "incorrect separator index")
         sliced = definitions["f_spanText"]
         sliced.body.block_items[0].expr.args.exprs[1:] = sliced.body.block_items[0].expr.args.exprs[1:][::-1]
         rejects(lambda: translation.contracted(sliced, specs["spanText"], specs), "reversed span endpoints")

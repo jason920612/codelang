@@ -1419,6 +1419,21 @@ def check_lexing():
         graph.write_bytes(bad)
         invoke(clc, "emit-c", graph, "a", "--strict", error="syntax")
 
+    # The source reader must stop before punctuation. The graph reader
+    # must account for every byte inside quotes, including at the limit.
+    for name in ("_", "_9", "Z" + "0" * 62):
+        src.write_text(f"intent A()->-1..1 {{uses [];ensures result==-1;}}\n"
+                       f"fn {name} implements A {{return []=-1;}}")
+        emitted = invoke(clc, "graph", src, "--strict")
+        assert json.loads(emitted)["functions"][0]["fn"] == name
+        graph.write_bytes(emitted)
+        assert invoke(clc, "graph", graph, "--strict") == emitted
+    src.write_text(src.read_text().replace("Z", "ZA"))
+    invoke(clc, "emit-c", src, "a", "--strict", error="limit name")
+    for name in ("", "0x", "a-b", "a/", "a*", "a.", "a字", "x" * 64, "A" * 63 + "!"):
+        graph.write_bytes(text.replace(b'"fn":"a",', b'"fn":"' + name.encode() + b'",'))
+        invoke(clc, "emit-c", graph, "a", "--strict", error="identifier")
+
     # The cursor must still point at an invalid identifier even with a
     # newline between it and the following separator.
     graph.write_bytes(text.replace(b'"fn":"a",', b'"fn":"a!"\n,'))
@@ -5035,6 +5050,16 @@ fn mix implements Mix {{ return [a,b] = a {op} b; }}
 
     full = "*".join(["A"] * 16)
     reciprocal = "1" + "/A" * 16
+    longest = "_" + "9" * 62
+    product(longest + "/B", "*", "B", " @" + longest)
+    product(longest + "*B", "/", "B", " @" + longest)
+    product("1/" + longest, "*", longest, "")
+    template = json.loads(ir.read_bytes())
+    for malformed, reason in (("", "unit "), ("1/", "unit "), ("A/", "unit "), ("A**B", "unit "),
+                              ("A/1", "unit "), ("A-B", "unit "), (longest + "a", "unit-limit")):
+        template["functions"][0]["inputs"][0][1][2] = malformed
+        ir.write_text(json.dumps(template))
+        invoke(clc, "emit-c", ir, "mix", "--strict", error=reason)
     product("1/A/B", "/", "1/B/C", " @C/A")
     product("A/B", "/", "A/B", "")
     product(full, "*", reciprocal, "")

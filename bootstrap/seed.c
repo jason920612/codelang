@@ -310,6 +310,16 @@ static long long f_wordByte(long long v0) {
 static V z_wordByte(V v0){
 if(v0<0LL||v0>255LL) cl_stop("argument-range");
 return f_wordByte(v0);}
+static long long f_nameStep(long long v0, long long v1, long long v2) {
+    long long v3 = ((v0 == (0LL)) ? f_alpha(v1) : f_wordByte(v1));
+    long long v4 = ((v3 == (1LL)) ? ((v0 < (63LL)) ? (v0 + (1LL)) : (-3LL)) : ((v0 == (0LL)) ? (-2LL) : (((v2 == (0LL)) || (v1 == (0LL))) ? (-1LL) : (-2LL))));
+    return v4;
+}
+static V z_nameStep(V v0,V v1,V v2){
+if(v0<0LL||v0>63LL) cl_stop("argument-range");
+if(v1<0LL||v1>255LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+return f_nameStep(v0,v1,v2);}
 static long long f_wordMode(long long v0, long long v1, long long v2) {
     long long v3 = (((v1 == (1LL)) || (v0 == (0LL))) ? ((v2 == (3LL)) ? v0 : (-1LL)) : ((v2 != (1LL)) ? (-2LL) : (0LL)));
     return v3;
@@ -5126,6 +5136,28 @@ if(v0<0LL||v0>65536LL) cl_stop("argument-range");
 if(v1<0LL||v1>65536LL) cl_stop("argument-range");
 if(v2<-1LL||v2>1LL) cl_stop("argument-range");
 return f_unitRule(v0,v1,v2);}
+static long long f_factorSign(const char *v0, long long v1, long long v2) {
+if((v1 == (0LL))){
+if((((((long long)cl_text_length(v0)) >= (2LL)) && (((long long)(unsigned char)v0[(0LL)]) == (49LL))) && (((long long)(unsigned char)v0[(1LL)]) == (47LL)))){
+return -(v2);
+}
+return v2;
+}
+if((v1 == ((long long)cl_text_length(v0)))){
+return (0LL);
+}
+long long v3=((long long)(unsigned char)v0[v1]);
+if((v3 == (47LL))){
+return -(v2);
+}
+return ((v3 == (42LL)) ? v2 : (2LL));
+}
+static V z_factorSign(V t0,V v1,V v2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>4096LL) cl_stop("argument-range");
+if(v2<-1LL||v2>1LL) cl_stop("argument-range");
+if(!(((v2 != (0LL)) && (v1 <= ((long long)cl_text_length(v0)))))) cl_stop("precondition");
+return f_factorSign(v0,v1,v2);}
 static long long f_addPower(long long v0[1], long long v1) {
 long long v2=(v0[(0LL)] + v1);
 v0[(0LL)]=v2;
@@ -5471,10 +5503,12 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 else {
 if((t[0]=v_category,t[1]=(1LL),t[0]==t[1])){
-while((t[0]=(t[0]=v_src,t[1]=v_i,z_byte(t[0],t[1])),z_wordByte(t[0]))){
-v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
+V v_used=(1LL);
+while((t[0]=v_used,t[1]=(0LL),t[0]>=t[1])){
+v_i=(t[0]=v_a,t[1]=v_used,cl_add(t[0],t[1]));
+v_used=(t[0]=v_used,t[1]=(t[1]=v_src,t[2]=v_i,z_byte(t[1],t[2])),t[2]=(0LL),z_nameStep(t[0],t[1],t[2]));
 }
-if((t[0]=(t[0]=v_i,t[1]=v_a,cl_sub(t[0],t[1])),t[1]=(63LL),t[0]>t[1])){
+if((t[0]=v_used,t[1]=(-1LL),t[0]<t[1])){
 (t[0]=v_lineNo,t[1]=cl_literal(&l[10],"limit"),t[2]=cl_literal(&l[11],"name"),z_issue(t[0],t[1],t[2]));
 }
 }
@@ -5524,7 +5558,7 @@ if((!(t[0]=v_s,z_take(t[0])))){
 return cl_leave((0LL));
 }
 }
-static V z_readWord(V v_asName){V t[3];static V l[4];cl_enter();
+static V z_readWord(V v_asName){V t[3];static V l[3];cl_enter();
 {
 V v_mode=(t[0]=v_asName,t[1]=(t[1]=AT(b_wire,(0LL)),t[2]=(0LL),t[1]!=t[2]),t[2]=(t[2]=AT(b_currentToken,(0LL)),z_tokenKind(t[2])),z_wordMode(t[0],t[1],t[2]));
 if((t[0]=v_mode,t[1]=(0LL),t[0]<t[1])){
@@ -5532,16 +5566,12 @@ if((t[0]=v_mode,t[1]=(0LL),t[0]<t[1])){
 }
 if(v_mode){
 V v_id=(t[0]=AT(b_currentToken,(0LL)),z_tokenText(t[0]));
-V v_end=(t[0]=v_id,z_len(t[0]));
-if(((!(t[0]=(t[0]=v_id,t[1]=(0LL),z_byte(t[0],t[1])),z_alpha(t[0])))||(t[0]=v_end,t[1]=(63LL),t[0]>t[1]))){
+V v_used=(0LL);
+while((t[0]=v_used,t[1]=(0LL),t[0]>=t[1])){
+v_used=(t[0]=v_used,t[1]=(t[1]=v_id,t[2]=v_used,z_byte(t[1],t[2])),t[2]=(1LL),z_nameStep(t[0],t[1],t[2]));
+}
+if((t[0]=v_used,t[1]=(-1LL),t[0]<t[1])){
 (t[0]=cl_literal(&l[2],"identifier"),z_error(t[0]));
-}
-V v_j=(1LL);
-while((t[0]=v_j,t[1]=v_end,t[0]<t[1])){
-if((!(t[0]=(t[0]=v_id,t[1]=v_j,z_byte(t[0],t[1])),z_wordByte(t[0])))){
-(t[0]=cl_literal(&l[3],"identifier"),z_error(t[0]));
-}
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 return cl_leave((t[0]=(0LL),z_take(t[0])));
@@ -11595,37 +11625,29 @@ return cl_leave((0LL));
 }
 static V z_parseFactors(V v_text,V v_scaleBy,V v_at){V t[4];static V l[4];cl_enter();
 {
-V v_j=(0LL);
-if(((t[0]=(t[0]=v_text,t[1]=(0LL),z_byte(t[0],t[1])),t[1]=(49LL),t[0]==t[1])&&(t[0]=(t[0]=v_text,t[1]=(1LL),z_byte(t[0],t[1])),t[1]=(47LL),t[0]==t[1]))){
-v_j=(1LL);
-}
-V v_k=v_scaleBy;
+V v_k=(t[0]=v_text,t[1]=(0LL),t[2]=v_scaleBy,z_factorSign(t[0],t[1],t[2]));
+V v_j=((t[0]=v_k,t[1]=v_scaleBy,t[0]==t[1])?(0LL):(2LL));
 V v_n=(0LL);
-if(((t[0]=(t[0]=v_text,t[1]=v_j,z_byte(t[0],t[1])),t[1]=(47LL),t[0]==t[1])&&(t[0]=v_j,t[1]=(1LL),t[0]==t[1]))){
-v_k=cl_sub(0,v_scaleBy);
-v_j=(2LL);
-}
-V v_more=(1LL);
-while(v_more){
+while(v_k){
 V v_start=v_j;
-if((!(t[0]=(t[0]=v_text,t[1]=v_j,z_byte(t[0],t[1])),z_alpha(t[0])))){
+V v_used=(0LL);
+while((t[0]=v_used,t[1]=(0LL),t[0]>=t[1])){
+v_j=(t[0]=v_start,t[1]=v_used,cl_add(t[0],t[1]));
+v_used=(t[0]=v_used,t[1]=(t[1]=v_text,t[2]=v_j,z_byte(t[1],t[2])),t[2]=(0LL),z_nameStep(t[0],t[1],t[2]));
+}
+if((t[0]=v_used,t[1]=(-2LL),t[0]==t[1])){
 (t[0]=v_at,t[1]=cl_literal(&l[0],"unit"),t[2]=v_text,z_issue(t[0],t[1],t[2]));
 }
-while((t[0]=(t[0]=v_text,t[1]=v_j,z_byte(t[0],t[1])),z_wordByte(t[0]))){
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
 v_n=(t[0]=v_n,t[1]=(1LL),cl_add(t[0],t[1]));
-if(((t[0]=(t[0]=v_j,t[1]=v_start,cl_sub(t[0],t[1])),t[1]=(63LL),t[0]>t[1])||(t[0]=v_n,t[1]=(16LL),t[0]>t[1]))){
+if(((t[0]=v_used,t[1]=(-3LL),t[0]==t[1])||(t[0]=v_n,t[1]=(16LL),t[0]>t[1]))){
 (t[0]=v_at,t[1]=cl_literal(&l[1],"unit-limit"),t[2]=cl_literal(&l[2],"unit"),z_issue(t[0],t[1],t[2]));
 }
 (t[0]=(t[0]=v_text,t[1]=v_start,t[2]=(t[2]=v_j,t[3]=v_start,cl_sub(t[2],t[3])),z_part(t[0],t[1],t[2])),t[1]=v_k,t[2]=v_at,z_factor(t[0],t[1],t[2]));
-V v_c=(t[0]=v_text,t[1]=v_j,z_byte(t[0],t[1]));
-if(((v_c&&(t[0]=v_c,t[1]=(42LL),t[0]!=t[1]))&&(t[0]=v_c,t[1]=(47LL),t[0]!=t[1]))){
+v_k=(t[0]=v_text,t[1]=v_j,t[2]=v_scaleBy,z_factorSign(t[0],t[1],t[2]));
+if((t[0]=v_k,t[1]=(2LL),t[0]==t[1])){
 (t[0]=v_at,t[1]=cl_literal(&l[3],"unit"),t[2]=v_text,z_issue(t[0],t[1],t[2]));
 }
-v_more=(t[0]=v_c,t[1]=(0LL),t[0]!=t[1]);
-v_k=((t[0]=v_c,t[1]=(47LL),t[0]==t[1])?cl_sub(0,v_scaleBy):v_scaleBy);
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
+v_j=(t[0]=v_j,t[1]=(t[1]=v_k,t[2]=(0LL),t[1]!=t[2]),cl_add(t[0],t[1]));
 }
 return cl_leave((0LL));
 }

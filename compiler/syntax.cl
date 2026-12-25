@@ -14,7 +14,7 @@ unverified proc issue(at,code,detail) uses [diagnostics,diagnosticError,warn,fil
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
-unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,scanKind,documentMode,symbolWidth,literalWidth,wordByte,digit] {
+unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,scanKind,documentMode,symbolWidth,literalWidth,nameStep,digit] {
     [] var i = 0;
     [] var lineIndex = 1;
     [sourcePosition,file,lineIndex] var lineNo = sourcePosition(file,lineIndex);
@@ -59,8 +59,13 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
                     [i] i = i+1;
                 } else {
                     [category] if (category==1) {
-                        [wordByte,byte,src,i] while (wordByte(byte(src,i))) { [i] i = i+1; }
-                        [i,a] if (i-a > 63) { [issue,lineNo] issue(lineNo,"limit","name"); }
+                        // scanKind has already accepted the first byte.
+                        [] var used = 1;
+                        [used] while (used>=0) {
+                            [a,used] i = a+used;
+                            [nameStep,used,byte,src,i] used = nameStep(used,byte(src,i),0);
+                        }
+                        [used] if (used< -1) { [issue,lineNo] issue(lineNo,"limit","name"); }
                     } else {
                         [category] if (category==2) {
                             [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
@@ -92,18 +97,16 @@ unverified proc need(s) uses [take,issue,row,currentToken] {
 buffer wire[1];
 // asName distinguishes identifiers from quoted text such as operators,
 // project paths and field names. Only consume a fully checked word.
-unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,alpha,byte,len,wordByte,take] {
+unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,nameStep,byte,take] {
     [wordMode,asName,wire,tokenKind,currentToken] var mode = wordMode(asName,wire[0]!=0,tokenKind(currentToken[0]));
     [mode] if (mode<0) { [error,mode] error(mode==-2 ? "expected-name" : "graph-string"); }
     [mode] if (mode) {
         [tokenText,currentToken] var id = tokenText(currentToken[0]);
-        [len,id] var end = len(id);
-        [alpha,byte,id,end] if (!alpha(byte(id,0)) || end>63) { [error] error("identifier"); }
-        [] var j = 1;
-        [j,end] while (j<end) {
-            [wordByte,byte,id,j] if (!wordByte(byte(id,j))) { [error] error("identifier"); }
-            [j] j = j+1;
+        [] var used = 0;
+        [used] while (used>=0) {
+            [nameStep,used,byte,id] used = nameStep(used,byte(id,used),1);
         }
+        [used] if (used< -1) { [error] error("identifier"); }
     }
     [take] return take(0);
 }

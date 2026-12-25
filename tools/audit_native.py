@@ -1624,7 +1624,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1677,6 +1677,16 @@ def check_unit_contracts(functions):
                 and spec.get("requires") == pre and spec.get("updates") == writes
                 and spec["uses"] == list(uses) and spec.get("ensures"), name + ": incorrect unit interface")
         return spec["ensures"]
+
+    size = ["#", "text"]
+    reciprocal = ["&&", ["&&", [">=", size, 2], ["==", at("text"), ord("1")]], ["==", at("text", 1), ord("/")]]
+    mark = at("text", "offset")
+    product = ["?:", ["==", mark, ord("*")], "scaleBy", ["?:", ["==", mark, ord("/")], ["-", "scaleBy"], 2]]
+    contract_rule(functions, ("factorSign",), "factor sign")("factorSign",
+        [["text", ["string"]], ["offset", [0, 4096]], ["scaleBy", [-1, 1]]], [-1, 2],
+        ["?:", ["==", "offset", 0], ["?:", reciprocal, ["-", "scaleBy"], "scaleBy"],
+         ["?:", ["==", "offset", size], 0, product]],
+        pre=["&&", ["!=", "scaleBy", 0], ["<=", "offset", size]])
 
     require(contract("precedes", [[x, ["string"]] for x in ("a", "b")], [0, 1]) ==
             ["==", "result", ["?:", ["<", "a", "b"], 1, 0]], "incorrect byte order")
@@ -2058,21 +2068,19 @@ def check_unit_storage(procedures, buffers):
             *[["set", at(field, "n"), at(field, ["-", "n", 1])] for field in ("atoms", "exponent")],
             ["set", "n", ["-", "n", 1]]]], ["set", atom, "name"], ["set", power, "k"], ["return", 0]],
         "incorrect signed factor insertion")
-    factors = bodies["parseFactors"]
-    sign = ["?:", ["==", "c", 47], ["-", "scaleBy"], "scaleBy"]
     limit = do("issue", "at", text("unit-limit"), text("unit"))
-    symbol = call("byte", "text", "j")
-    require(factors[-2][2][1:3] == [
-        guard(["!", call("alpha", symbol)], do("issue", "at", text("unit"), "text")),
-        ["while", call("wordByte", symbol), [["set", "j", ["+", "j", 1]]]]],
-        "incorrect unit factor name")
-    require(factors[2] == ["var", "k", "scaleBy"] and factors[4] == guard(
-        ["&&", ["==", call("byte", "text", "j"), 47], ["==", "j", 1]],
-        ["set", "k", ["-", "scaleBy"]], ["set", "j", 2]) and factors[-2][2][-2:] == [
-            ["set", "k", sign], step] and factors[-2][2][4:6] == [
-            guard(["||", [">", ["-", "j", "start"], 63], [">", "n", 16]], limit),
-            do("factor", call("part", "text", "start", ["-", "j", "start"]), "k", "at")],
-            "incorrect unit factor scale")
+    bad_name = do("issue", "at", text("unit"), "text")
+    require(bodies["parseFactors"] == [
+        ["var", "k", call("factorSign", "text", 0, "scaleBy")],
+        ["var", "j", ["?:", ["==", "k", "scaleBy"], 0, 2]], ["var", "n", 0],
+        ["while", "k", [
+            ["var", "start", "j"], *name_scan("text", "start", "j"),
+            guard(["==", "used", -2], bad_name), ["set", "n", ["+", "n", 1]],
+            guard(["||", ["==", "used", -3], [">", "n", 16]], limit),
+            do("factor", call("part", "text", "start", ["-", "j", "start"]), "k", "at"),
+            ["set", "k", call("factorSign", "text", "j", "scaleBy")], guard(["==", "k", 2], bad_name),
+            ["set", "j", ["+", "j", ["!=", "k", 0]]]]],
+        ["return", 0]], "parseFactors: incorrect unit factor name or scale")
     source = bodies["dimension"]
     require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("readWord", 0), 1, "at")]
             and source[2][3][-1][2][-3:] == [guard([">", "n", 16], limit),
@@ -2153,7 +2161,7 @@ def check_declarations(procedures):
             require(name in declarations, name + ": unexpected symbol registration")
 
 
-LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "wordMode", "scanKind", "documentMode",
+LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind", "documentMode",
                  "symbolWidth", "literalWidth")
 
 
@@ -2248,6 +2256,11 @@ def check_lex_rules(functions):
     rule("alpha", char, bit, ["?:", alpha, 1, 0])
     uses = ["IdentifierStart", "Digit"]
     rule("wordByte", char, bit, ["?:", either(underscore, digit, upper, lower), 1, 0], uses=uses)
+    subsequent_digit = ["&&", ["&&", [">", "used", 0], digit[1]], digit[2]]
+    invalid = ["||", ["==", "used", 0], ["&&", ["==", "quoted", 1], ["!=", "c", 0]]]
+    rule("nameStep", [["used", [0, 63]], *char, ["quoted", bit]], [-3, 63],
+         ["?:", ["||", alpha, subsequent_digit], ["?:", ["==", "used", 63], -3, ["+", "used", 1]],
+          ["?:", invalid, -2, -1]], uses=["IdentifierStart", "WordByte"])
     bare = ["&&", ["==", "asName", 1], ["==", "json", 0]]
     rule("wordMode", [["asName", bit], ["json", bit], ["kind", [0, 7]]], [-2, 1],
          ["?:", bare, ["?:", ["==", "kind", 1], 0, -2], ["?:", ["!=", "kind", 3], -1, "asName"]])
@@ -2330,6 +2343,14 @@ def check_cursor_contracts(functions):
             "incorrect dataflow node contract")
 
 
+def name_scan(source, start=None, cursor=None, initial=0):
+    """Bind the verified step to the same byte offset on every iteration."""
+    offset = cursor or "used"
+    move = [["set", cursor, ["+", start, "used"]]] if cursor else []
+    advance = call("nameStep", "used", call("byte", source, offset), int(cursor is None))
+    return [["var", "used", initial], ["while", [">=", "used", 0], [*move, ["set", "used", advance]]]]
+
+
 def check_lexer(bodies):
     """Check source offsets, token categories, line transitions and quote boundaries."""
     from prove_runtime import require
@@ -2364,7 +2385,7 @@ def check_lexer(bodies):
                 ["set", "i", ["+", "i", "step"]], ["set", "decoded", ["+", "decoded", 1]],
                 ["set", "ch", current]]],
             ["set", "spelling", call("decode", call("part", "src", ["+", "a", 1], ["-", size, 1]))], more]
-    name = [["while", call("wordByte", current), [more]], guard([">", size, 63], issue("limit", "name"))]
+    name = [*name_scan("src", "a", "i", 1), guard(["<", "used", -1], issue("limit", "name"))]
     other = ["if", ["==", "category", 2], [["while", call("digit", current), [more]]],
              [["set", "i", ["+", "a", "width"]]]]
     plain = [["if", ["==", "category", 1], name, [other]], ["set", "spelling", call("part", "src", "a", size)]]
@@ -2385,13 +2406,10 @@ def check_lexer(bodies):
     mode = call("wordMode", "asName", ["!=", at("wire"), 0], call("tokenKind", token))
     error = ["?:", ["==", "mode", -2], ["text", "expected-name"], ["text", "graph-string"]]
     invalid = ["do", call("error", ["text", "identifier"])]
-    bad = ["||", ["!", call("alpha", call("byte", "id", 0))], [">", "end", 63]]
-    tail = ["while", ["<", "j", "end"], [
-        guard(["!", call("wordByte", call("byte", "id", "j"))], invalid), ["set", "j", ["+", "j", 1]]]]
     require(bodies["readWord"] == [
         ["var", "mode", mode], guard(["<", "mode", 0], ["do", call("error", error)]),
-        guard("mode", ["var", "id", call("tokenText", token)], ["var", "end", call("len", "id")],
-              guard(bad, invalid), ["var", "j", 1], tail),
+        guard("mode", ["var", "id", call("tokenText", token)], *name_scan("id"),
+              guard(["<", "used", -1], invalid)),
         ["return", call("take", 0)]], "readWord: incorrect identifier validation")
 
 
@@ -2451,6 +2469,10 @@ def check_token_storage(procedures, buffers):
     require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
     check_lexer(bodies)
     check_token_requests(procedures)
+    from prove_strings import prove_name_scan
+    prove_name_scan()
+    for rule, clients in (("nameStep", {"lex", "readWord", "parseFactors"}), ("factorSign", {"parseFactors"})):
+        require({p["proc"] for p in procedures if rule in p["uses"]} == clients, rule + ": unexpected scan callers")
     for p in procedures:
         if p["proc"] == "lex":
             require(p["args"] == ["src", "start", "file"], "incorrect lexer arguments")

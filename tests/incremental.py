@@ -491,7 +491,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
     from audit_native import (check_join_preamble, check_format_output, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
-                              check_frame_access, check_graph_expression, check_literal_layout, check_token_storage,
+                              check_frame_access, check_graph_expression, check_literal_layout, check_token_storage, check_unit_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_interval_calls, check_term_evidence)
@@ -691,7 +691,12 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_token_storage, "incorrect token match or consumption"),
         ("take", "(value < 0)", "(value <= 0)", check_token_storage, "incorrect token match or consumption"),
         ("readRange", "take(0);", 'take("string");', check_token_storage, "incorrect unconditional token reads"),
-        ("readWord", "(end > 63)", "(end > 64)", check_token_storage, "incorrect identifier validation"),
+        ("readWord", "nameStep(used, byte(id, used), 1)", "nameStep(used, byte(id, used), 0)",
+         check_token_storage, "incorrect identifier validation"),
+        ("lex", "nameStep(used, byte(src, i), 0)", "nameStep(used, byte(src, i), 1)",
+         check_token_storage, "incorrect token scan"),
+        ("parseFactors", "factorSign(text, j, scaleBy)", "factorSign(text, 0 * j, scaleBy)",
+         check_unit_storage, "incorrect unit factor name or scale"),
         ("readDeclaration", "readWord(1)", "readWord(0)", check_graph_expression, "incorrect word input mode"),
         ("integer", "quoteInteger(x)", "quoteInteger(x + 1)",
          check_graph_expression, "incorrect graph integer input"),
@@ -753,7 +758,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            if audit is check_token_storage:
+            if audit in (check_token_storage, check_unit_storage):
                 audit(graph["procedures"], dict(graph["buffers"]))
             elif audit in (check_argument_layout, check_trace_storage, check_product_evidence):
                 audit(graph["procedures"], graph["functions"])

@@ -172,25 +172,24 @@ unverified proc factor(name,k,at) uses [atomCount,atoms,precedes,issue,exponent,
     [exponent,j,k] exponent[j] = k;
     [] return 0;
 }
-unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,alpha,wordByte,part,factor] {
-    [] var j = 0;
-    [byte,text] if (byte(text,0)==49 && byte(text,1)==47) { [] j = 1; }
-    [scaleBy] var k = scaleBy;
+unverified proc parseFactors(text,scaleBy,at) uses [byte,issue,nameStep,factorSign,part,factor] {
+    [factorSign,text,scaleBy] var k = factorSign(text,0,scaleBy);
+    [k,scaleBy] var j = k==scaleBy ? 0 : 2;
     [] var n = 0;
-    [byte,text,j] if (byte(text,j)==47 && j==1) { [scaleBy] k = -scaleBy; [] j = 2; }
-    [] var more = 1;
-    [more] while (more) {
+    [k] while (k) {
         [j] var start = j;
-        [alpha,byte,text,j] if (!alpha(byte(text,j))) { [issue,at,text] issue(at,"unit",text); }
-        [wordByte,byte,text,j] while (wordByte(byte(text,j))) { [j] j = j+1; }
+        [] var used = 0;
+        [used] while (used>=0) {
+            [start,used] j = start+used;
+            [nameStep,used,byte,text,j] used = nameStep(used,byte(text,j),0);
+        }
+        [used] if (used== -2) { [issue,at,text] issue(at,"unit",text); }
         [n] n = n+1;
-        [j,start,n] if (j-start>63 || n>16) { [issue,at] issue(at,"unit-limit","unit"); }
+        [used,n] if (used== -3 || n>16) { [issue,at] issue(at,"unit-limit","unit"); }
         [factor,part,text,start,j,k,at] factor(part(text,start,j-start),k,at);
-        [byte,text,j] var c = byte(text,j);
-        [c] if (c && c!=42 && c!=47) { [issue,at,text] issue(at,"unit",text); }
-        [c] more = c!=0;
-        [c,scaleBy] k = c==47 ? -scaleBy : scaleBy;
-        [j] j = j+1;
+        [factorSign,text,j,scaleBy] k = factorSign(text,j,scaleBy);
+        [k] if (k==2) { [issue,at,text] issue(at,"unit",text); }
+        [j,k] j = j+(k!=0);
     }
     [] return 0;
 }
