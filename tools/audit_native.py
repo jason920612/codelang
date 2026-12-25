@@ -461,12 +461,12 @@ def check_expression_storage(procedures, buffers):
     depth, level = ["+", "depth", 1], ["+", "level", 1]
     subexpr = call("parseExpr", 1, depth, level)
     pending = cell("pendingArgs", "p")
-    family = ["?:", tag("call"), 7, ["?:", tag("at"), 8, ["?:", ["||", tag("slice"), tag("span")], 9,
-              ["?:", tag("#"), 5, call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]]
+    family = ["?:", tag("call"), 8, ["?:", tag("at"), 9, ["?:", ["||", tag("slice"), tag("span")], 10,
+              call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]
     width = at("val", "width")
     check("readOperands", "k name at depth level json", [
         ["var", "family", family], guard(["!", "family"], ["do", call("error", text("operator"))]),
-        ["var", "indexed", [">=", "family", 8]],
+        ["var", "indexed", [">=", "family", 9]],
         ["var", "close", ["?:", ["||", "json", "indexed"], text("]"), text(")")]],
         ["var", "more", ["?:", "json", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
         ["var", "n", 0],
@@ -476,7 +476,7 @@ def check_expression_storage(procedures, buffers):
             ["var", "p", call("pendingSlot", "level", "n")],
             ["set", "n", call("saveOperand", pending, "n", "a", top)],
             ["if", ["&&", ["&&", ["&&", ["!", "json"], tag("at")], ["==", "n", 1]], take(":")],
-             [["set", "k", text("span")], ["set", "family", 9], ["set", "more", 1]],
+             [["set", "k", text("span")], ["set", "family", 10], ["set", "more", 1]],
              [["set", "more", take(",")]]]]],
         ["do", call("need", "close")],
         ["var", "shape", call("operandShape", "family", "n", "json")],
@@ -508,10 +508,11 @@ def check_expression_storage(procedures, buffers):
     check("primary", "depth level", [
         position,
         guard(take("("), ["var", "sub", call("parseExpr", 1, depth, "level")], need(")"), ["return", "sub"]),
-        guard(take("#"), inner, ["return", operator(text("#"), "inner")]),
-        guard(take("!"), inner, ["return", operator(text("!"), "inner")]),
-        guard(take("-"), guard(["==", kind, 2], leaf("num", call("integer", 1))),
-              inner, ["return", operator(text("neg"), "inner")]),
+        ["var", "prefix", call("peek", "currentToken", text("$string"))],
+        ["var", "family", call("operatorClass", call("byte", "prefix", 0), call("byte", "prefix", 1))],
+        guard([">=", "family", 5], ["do", call("take", 0)],
+              guard(["&&", ["==", "family", 6], ["==", kind, 2]], leaf("num", call("integer", 1))),
+              inner, ["return", operator(["?:", ["==", "family", 6], text("neg"), "prefix"], "inner")]),
         guard(["==", kind, 2], leaf("num", call("integer", 0))),
         guard(["==", kind, 3], leaf("text", call("take", 0))),
         ["var", "name", call("readWord", 1)],
@@ -1650,7 +1651,7 @@ TOKEN_READERS = {
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "take": (0, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
-    "primary": (1, 0), "parseExpr": (3, 2), "readDeclaration": (1, 0), "readBuffer": (1, 0),
+    "primary": (1, 1), "parseExpr": (3, 2), "readDeclaration": (1, 0), "readBuffer": (1, 0),
     "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
@@ -2580,9 +2581,9 @@ def check_binding_rules(functions):
     less, equal = pair("<>", "\0="), pair("!=", "=")
     rule("prec", chars, [0, 7], cases([(pair("|", "|"), 2), (pair("&", "&"), 3),
          (pair("=!", "="), 4), (less, 5), (pair("+-"), 6), (pair("*/%"), 7)], 0))
-    rule("operatorClass", chars, [0, 6], cases([(pair("?", ":"), 1),
+    rule("operatorClass", chars, [0, 7], cases([(pair("?", ":"), 1),
          (either(pair("&", "&"), pair("|", "|")), 2), (either(less, equal), 3),
-         (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6)], 0), uses=["Precedence"])
+         (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6), (pair("#"), 7)], 0), uses=["Precedence"])
 
     def tag(n):
         return ["==", "family", n]
@@ -2590,16 +2591,16 @@ def check_binding_rules(functions):
     def width(n):
         return ["==", "width", n]
 
-    binary = either(both([">=", "family", 2], ["<=", "family", 4]), tag(6), tag(9))
-    normal = either(both(tag(1), width(3)), both(either(tag(5), tag(8)), width(1)), both(binary, width(2)))
-    rule("operandShape", [["family", [0, 9]], ["width", count], ["graphInput", bit]], [0, 3],
-         cases([(tag(7), 1), (both(tag(6), width(1)), 2),
-                (both(tag(8), ["==", "graphInput", 0], width(2)), 3), (normal, 1)], 0))
+    binary = either(both([">=", "family", 2], ["<=", "family", 4]), tag(6), tag(10))
+    normal = either(both(tag(1), width(3)), both(either(tag(5), tag(7), tag(9)), width(1)), both(binary, width(2)))
+    rule("operandShape", [["family", [0, 10]], ["width", count], ["graphInput", bit]], [0, 3],
+         cases([(tag(8), 1), (both(tag(6), width(1)), 2),
+                (both(tag(9), ["==", "graphInput", 0], width(2)), 3), (normal, 1)], 0))
     signatures = [(1, 3, 4, 0), (1, 3, 7, 1), (2, 2, 3, 1), (3, 2, 0, 1),
-                  (4, 2, 0, 0), (5, 1, 1, 1), (6, None, 0, 0)]
+                  (4, 2, 0, 0), (5, 1, 1, 1), (6, None, 0, 0), (7, 1, 0, 0)]
     types = [(both(tag(k), width(n) if n else either(width(1), width(2)), ["==", "flags", mask]), result)
              for k, n, mask, result in signatures]
-    rule("operatorType", [["family", [0, 6]], ["width", count], ["flags", byte]], [-1, 1],
+    rule("operatorType", [["family", [0, 7]], ["width", count], ["flags", byte]], [-1, 1],
          cases(types, -1), uses=["OperandShape"])
 
     ctx, params, nodes = ["ctx", [-65536, 32799]], ["params", count], ["nodes", [1, 32]]
@@ -2884,7 +2885,7 @@ def check_token_requests(procedures):
     action = ["set", at("action", "i"), read]
     reads = {
         "readWord": [["return", read]], "integer": [consume], "bounds": [consume], "readRange": [consume],
-        "primary": [["return", call("make", ["text", "text"], read, "at")]],
+        "primary": [consume, ["return", call("make", ["text", "text"], read, "at")]],
         "parseExpr": [["var", "k", read], consume], "procBlock": [action, action],
     }
 
@@ -7291,7 +7292,6 @@ def check_scope_index(bodies):
         ["var", "j", 0], ["var", "bits", 0],
         ["while", ["<", "j", at("count", "e")], [
             ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance]],
-        ["if", tagged("#"), [guard(["||", ["!=", "j", 1], "bits"], issue("at", "type", "k")), ["return", 0]], []],
         ["var", "family", ["?:", tagged("neg"), 6, family]],
         ["var", "category", call("operatorType", "family", "j", "bits")],
         guard(["<", "category", 0], issue("at", "type", "k")), ["return", "category"]],

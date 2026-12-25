@@ -325,10 +325,6 @@ unverified proc bind(e,f,ctx) uses [max,strings,orderedUse,wide,spec,bindName,op
         [bits,bind,child,e,j,f,ctx] bits = bits*2+bind(child[e*8+j],f,ctx);
         [j] j = j+1;
     }
-    [k] if (k=="#") {
-        [j,bits] if (j!=1 || bits) { [issue,at,k] issue(at,"type",k); }
-        [] return 0;
-    }
     [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
     [operatorType,family,j,bits] var category = operatorType(family,j,bits);
     [category] if (category<0) { [issue,at,k] issue(at,"type",k); }

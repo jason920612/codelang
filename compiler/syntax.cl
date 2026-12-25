@@ -238,9 +238,9 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
 unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" || k=="span" ? 9 : k=="#" ? 5 : operatorClass(byte(k,0),byte(k,1));
+    [k,operatorClass,byte] var family = k=="call" ? 8 : k=="at" ? 9 : k=="slice" || k=="span" ? 10 : operatorClass(byte(k,0),byte(k,1));
     [family] if (!family) { [error] error("operator"); }
-    [family] var indexed = family>=8;
+    [family] var indexed = family>=9;
     [json,indexed] var close = json || indexed ? "]" : ")";
     [json,take,peek,close,currentToken] var more = json ? take(",") : peek(currentToken,"$string")!=close;
     [] var n = 0;
@@ -253,7 +253,7 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byt
         // already determines whether the pair means a view or a string.
         [json,k,n,take] if (!json && k=="at" && n==1 && take(":")) {
             [] k = "span";
-            [] family = 9;
+            [] family = 10;
             [] more = 1;
         } else { [take] more = take(","); }
     }
@@ -278,25 +278,22 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byt
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,readWord,currentToken] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,readWord,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
         [need] need(")");
         [sub] return sub;
     }
-    [take] if (take("#")) {
+    [peek,currentToken] var prefix = peek(currentToken,"$string");
+    [operatorClass,byte,prefix] var family = operatorClass(byte(prefix,0),byte(prefix,1));
+    [family] if (family>=5) {
+        [take] take(0);
+        [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
+            [make,integer,at] return make("num",integer(1),at);
+        }
         [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
-        [append,make,at,inner] return append(make("#",0,at),inner);
-    }
-    [take] if (take("!")) {
-        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
-        [append,make,at,inner] return append(make("!",0,at),inner);
-    }
-    [take] if (take("-")) {
-        [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(1),at); }
-        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
-        [append,make,at,inner] return append(make("neg",0,at),inner);
+        [append,make,family,prefix,at,inner] return append(make(family==6 ? "neg" : prefix,0,at),inner);
     }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(0),at); }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,take,at] return make("text",take(0),at); }

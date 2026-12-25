@@ -151,6 +151,15 @@ string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
                "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StringRule")
 # Unary/binary minus, explicit slice tags, operand types and direct edges.
+string(REPLACE "a == 35 && b == 0 ? 7 : a == 63"
+               "a == 35 && b == 0 ? 5 : a == 63" broken "${original}")
+reject("${broken}" "proof-required OperatorClass")
+string(REPLACE "family == 6 ? 2 : family == 5 || family == 7 || family == 9"
+               "family == 6 ? 2 : family == 5 || family == 8 || family == 9" broken "${original}")
+reject("${broken}" "proof-required OperandShape")
+string(REPLACE "[family] if (family == 5) { [flags] return flags == 1 ? 1 : -1; }"
+               "[family] if (family == 5 || family == 7) { [flags] return flags == 1 ? 1 : -1; }" broken "${original}")
+reject("${broken}" "proof-required OperatorType")
 string(REPLACE "priority <= 3 ? 2 : priority <= 5 ? 3"
                "priority <= 4 ? 2 : priority <= 5 ? 3" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) OperatorClass")

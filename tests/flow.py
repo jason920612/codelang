@@ -67,6 +67,23 @@ int main(void) {
 """)
         assert not invoke(exe)
 
+    # A quoted prefix is data. Only a bare minus followed by digits
+    # joins the integer literal, including the signed i64 minimum.
+    src.write_text("""intent Prefix<i64>(text: string) -> -4096..0 {
+    uses [];
+    ensures result == -#text;
+}
+fn prefix implements Prefix {
+    return [text] = !(#"#" != #"!" || #"-" != 1) ? -#text : -9223372036854775808;
+}""", encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    expr = json.loads(graph.read_bytes())["functions"][0]["nodes"][0]["expr"]
+    assert expr == ["?:", ["!", ["||", ["!=", ["#", ["text", "#"]], ["#", ["text", "!"]]],
+                                       ["!=", ["#", ["text", "-"]], 1]]],
+                    ["-", ["#", "text"]], str(-(1 << 63))]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+
     for old, new, error in [
         ("index < #text", "index <= #text", "index-range"),
         ("requires index < #text;", "", "index-range"),
