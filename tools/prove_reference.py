@@ -85,7 +85,8 @@ def pattern(code):
     # Typedefs only guide the parser. Check the concrete layouts below.
     return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
                  "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;"
-                 "typedef int int32_t; typedef int Range; typedef int FILE;" + code)[11:]
+                 "typedef int int32_t; typedef int Range; typedef int FILE;"
+                 "typedef int Intent; typedef int Node;" + code)[13:]
 
 
 def block(items, code, label):
@@ -97,6 +98,19 @@ def declarations(ast, expected):
     for decl in expected:
         found = [item for item in ast.ext if getattr(item, "name", None) == decl.name]
         require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
+
+
+def check_owners(ast, owners):
+    """Allow each cursor or table only in the functions checking its protocol."""
+    class Owners(c.NodeVisitor):
+        def visit_ID(self, node):
+            if node.name in owners:
+                require(self.owner in owners[node.name], "reference private " + node.name)
+
+    private = Owners()
+    for node in ast.ext:
+        private.owner = node.decl.name if isinstance(node, c.FuncDef) else None
+        private.visit(node)
 
 
 def check_limits(ast, limits):
@@ -128,7 +142,7 @@ def expression_layout(ast, *, facts=False):
     if facts:
         limits["MAX_FACTS"] = FACTS
     check_limits(ast, limits)
-    # The expression rules access only these fields. Check their signed
+    # The shared expression rules access these fields. Check their signed
     # types, pointer targets and array sizes, independent of field order.
     fields = rules("""
         typedef int int32_t; typedef int Expr; typedef int Intent; typedef int Node;
@@ -587,28 +601,491 @@ def prove_same(ast):
     return checked
 
 
+PARSED = [
+    "stable funcs/intents prefixes of 0..64 rows, 0..8 parameters, 1..32 nodes, final result, mandatory post",
+    "disjoint writable syntax trees of height 1..64 with valid opcodes and arities, CALL width 0..8",
+    "finite disjoint dependency lists with distinct entries, stable links, writable flags and terminated names",
+    "initialized fields and diagnostic names, no outside writes, standard strcmp, valid operator_name",
+    "sufficient stack for bounded traversal", FAIL,
+]
+BIND = [
+    *PARSED, "unique functions linked bijectively to intents, distinct nonreserved visible names in this scope",
+    "completed nodes exactly fill the ordered prefix, active nodes form the traversal path, others unseen",
+    "dependency flags reflect prior marks and are clear on fresh nodes",
+]
+
+
+def bind_rules(ast, body):
+    """Prove slot selection, dependency effects and the type returned on success."""
+    from prove_runtime import POS, START
+    modes = ("PRE", "POST", "BODY")
+    tag = rules("enum Mode {PRE,POST,BODY};")[0]
+    require(sum(shape(node) == shape(tag) for node in ast.ext if isinstance(node, c.Decl)
+                and isinstance(node.type, c.Enum)) == 1, "reference binding modes")
+    declarations(ast, pattern("static bool saw_result;"))
+    items = body("bind_expr", "bool", "Fn *f, Node *node, Expr *e, enum Mode mode")
+    require(len(items) == 10, "reference binding structure")
+    block(items[:2], "Intent *s=f->spec; bool types[MAX_ARGS];", "binding frame")
+    block([loop(items[2], "i", "e->count")],
+          "types[i]=bind_expr(f,node,e->child[i],mode);", "binding child order and context")
+    # Before child i the prefix [0,i) is initialized. Both later type
+    # loops use the identical count. A fresh visit decreases the number
+    # of unseen nodes even if its expression starts at maximum height.
+    prefix = interval(N, 0, ARGS) + (ZERO - X, X + ONE - N)
+    entails(prefix, (*interval(X, 0, ARGS - 1), X + ONE - N), "bind child and type index")
+    unseen, height, child = POS, START, N
+    descent = interval(unseen, 0, 32) + interval(height, 1, HEIGHT)
+    rank = unseen.times(HEIGHT) + height
+    entails(descent + (ONE - child, child + ONE - height),
+            (unseen.times(HEIGHT) + child + ONE - rank,), "bind child rank")
+    entails(descent + (ONE - unseen,), ((unseen - ONE).times(HEIGHT) + ONE.times(HEIGHT) + ONE - rank,),
+            "bind visit rank")
+
+    def guard(node, condition=None):
+        require(isinstance(node, c.If) and node.iffalse is None and
+                (condition is None or shape(node.cond) == operand(condition)), "reference binding guard")
+        return node.iftrue
+
+    def arm(node, condition, count):
+        branch = guard(node, condition)
+        require(isinstance(branch, c.Compound) and len(branch.block_items or []) == count,
+                "reference binding arm")
+        return branch.block_items
+
+    block([guard(items[3], "e->op==NUM")], "return false;", "integer literal")
+    var = arm(items[4], "e->op==VAR", 4)
+    # Only POST can mark result. Other variable bindings leave the flag
+    # unchanged, so a full POST traversal accumulates existential mention.
+    block(var[:2], """
+        if(mode==POST && same(e->id.name,"result")) {
+            saw_result=true; e->slot=s->argc+f->count-1; return false;
+        }
+        int limit=s->argc+(mode==BODY ? f->count-1 : 0);
+    """, "postcondition result and visible prefix")
+    found = arm(loop(var[2], "i", "limit"), "same(slot_name(f,i),e->id.name)", 3)
+    block([found[0], found[2], var[3]], """
+        e->slot=i; return false; fail(e->line,"unknown-value","%s",e->id.name);
+    """, "first match or exhausted scope")
+    local = arm(found[1], "node", 2)
+    block([local[0], guard(local[1])], """
+        require_edge(node->deps,e->id,node->id.name); visit(f,i-s->argc);
+    """, "local edge before following the producer")
+    # The visit guard may compare only i and argc. Their three order
+    # classes distinguish every possible input, including argc=0.
+    for order in (-1, 0, 1):
+        require(predicate(local[1].cond, {"i": order, "s->argc": 0}) == (order >= 0),
+                "bind parameter versus producer")
+    argc, count, i = Y, N, X
+    bounds = interval(argc, 0, ARGS) + interval(count, 1, 32)
+    result = argc + count - ONE
+    for mode in modes:
+        limit = result if mode == "BODY" else argc
+        entails(bounds, (*interval(limit, 0, ARGS + 31), limit - result), "bind scope size")
+        active = bounds + (ZERO - i, i + ONE - limit)
+        entails(active, (i + ONE - result,), "bind excludes final slot")
+        if mode == "POST":
+            entails(bounds, (*interval(result, 0, ARGS + 31), argc - result), "bind result slot")
+        if mode == "BODY":
+            entails(active + (argc - i,), (i - argc + ONE - (count - ONE), *interval(i - argc, 0, 30)),
+                    "bind visit only non-result nodes")
+        else:
+            entails(active, (i + ONE - argc,), "bind contract parameters only")
+
+    # Each successful call marks the function spelling on this node
+    # and the resolved intent spelling on the caller's spec. The two
+    # namespaces and their diagnostic positions need not coincide.
+    call = arm(items[5], "e->op==CALL", 9)
+    block(call[:3], """
+        if(!node) fail(e->line,"contract","calls are forbidden in contracts");
+        Fn *g=find_fn(e->id.name);
+        if(!g) fail(e->line,"unknown-function","%s",e->id.name);
+    """, "body call and lookup")
+    block(call[3:5], """
+        require_edge(node->deps,e->id,node->id.name);
+        require_edge(s->uses,(Id){g->spec->id.name,e->line},s->id.name);
+    """, "function and intent edges")
+    block([guard(call[5]), loop(call[6], "i", "e->count"), *call[7:]], """
+        fail(e->line,"arity","%s",g->id.name);
+        if(types[i]) fail(e->line,"type","expected integer argument");
+        e->callee=g; return false;
+    """, "check all argument types before publishing the callee")
+    for order in (-1, 0, 1):
+        require(predicate(call[5].cond, {"e->count": order, "g->spec->argc": 0}) == (order != 0),
+                "bind call arity")
+
+    # Evaluate only Boolean combinations of the specified, initialized
+    # operands. Validate both subtrees even if one branch short-circuits.
+    def truth(expr, atoms):
+        key = shape(expr)
+        if key in atoms:
+            return atoms[key]
+        if isinstance(expr, c.UnaryOp) and expr.op == "!":
+            return not truth(expr.expr, atoms)
+        require(isinstance(expr, c.BinaryOp) and expr.op in ("&&", "||", "==", "!="), "bind type test")
+        a, b = truth(expr.left, atoms), truth(expr.right, atoms)
+        return {"&&": a and b, "||": a or b, "==": a == b, "!=": a != b}[expr.op]
+
+    select = arm(items[6], "e->op==SELECT", 2)
+    block([guard(select[0])], 'fail(e->line,"type","?: expects a boolean guard and matching branches");',
+          "conditional type failure")
+    require(isinstance(select[1], c.Return) and select[1].expr is not None, "conditional return")
+    for bits in product((False, True), repeat=3):
+        types = {operand(f"types[{k}]"): bit for k, bit in enumerate(bits)}
+        reject = truth(select[0].cond, types)
+        require(reject == (not bits[0] or bits[1] != bits[2]) and
+                (reject or truth(select[1].expr, types) == bits[1]), "conditional type")
+
+    logical, check, answer = items[7:]
+    require(isinstance(logical, c.Decl) and logical.name == "logical" and logical.init is not None and
+            shape(logical.type) == shape(pattern("bool logical;")[0].type) and
+            not logical.storage and not logical.funcspec and not logical.align and
+            isinstance(answer, c.Return) and answer.expr is not None, "logical type declaration")
+    mismatch = loop(check, "i", "e->count")
+    block([guard(mismatch)], 'fail(e->line,"type","invalid operand of %s",operator_name(e->op));',
+          "operand type failure")
+    boolean = ("AND", "OR", "'!'")
+    relations = ("EQ", "NE", "'<'", "'>'", "LE", "GE")
+    codes = (*boolean, *relations, "NEG", "'+'", "'-'", "'*'", "'/'", "'%'")
+    for op in codes:
+        atoms = {operand("e->op==" + code): op == code for code in codes}
+        requested = truth(logical.init, atoms)
+        require(requested == (op in boolean), "bind operand class")
+        for bit in (False, True):
+            operands = {operand("types[i]"): bit, operand("logical"): requested}
+            require(truth(mismatch.cond, operands) == (bit != requested), "bind operand type")
+        atoms[operand("logical")] = requested
+        require(truth(answer.expr, atoms) == (op in boolean or op in relations), "bind operator result")
+
+
+def ordering_rules(body):
+    """Induct on unseen vertices, sharing the invariant for both DFS tables."""
+    def enter(items, owner, diagnostic, capacity):
+        done, cycle, mark = items[:3]
+        require(all(isinstance(test, c.If) and test.iffalse is None for test in (done, cycle)),
+                "reference traversal guards")
+        state = owner + "->state"
+        for color in range(3):
+            values = {state: color, "0": 0, "1": 1, "2": 2}
+            require(predicate(done.cond, values) == (color == 2), "completed vertex")
+            if color != 2:
+                require(predicate(cycle.cond, values) == (color == 1), "active vertex")
+        block([done.iftrue, cycle.iftrue, mark], "return;" + diagnostic + state + "=1;", "enter traversal")
+
+        # X completed vertices form the output prefix, Y active vertices
+        # form the call path. Initially X=Y=0. No other vertex has a slot.
+        # 0 -> 1 consumes one unseen vertex before any outgoing edge.
+        invariant = interval(N, 1, capacity) + (ZERO-X, ZERO-Y, X+Y-N)
+        unseen = N-X-Y
+        entails(invariant + (ONE-unseen,), (Y+ONE-N, X+Y+ONE-N, N-X-(Y+ONE)+ONE-unseen),
+                "strictly decreasing unseen count")
+        # Recursive continuations preserve this vertex on the path. Reuse
+        # the invariant with arbitrary updated counts on return. 1 -> 2
+        # and one postincrement are consecutive, with no intervening call.
+        entails(invariant + (ONE-Y,), (*interval(X, 0, capacity-1), X+ONE-N,
+                                      ONE-Y, X+ONE+(Y-ONE)-N), "unique bounded publication")
+
+    node = body("visit", "void", "Fn *f, int i")
+    require(len(node) == 8, "node traversal")
+    block(node[:1], "Node *n=&f->nodes[i];", "node selection")
+    enter(node[1:4], "n", 'fail(n->id.line,"cycle","%s.%s",f->id.name,n->id.name);', 32)
+    # bind_expr traverses every local producer, including both arms of
+    # a conditional. A returned producer is already in the prefix.
+    block(node[4:], """
+        if(bind_expr(f,n,n->expr,BODY)) fail(n->id.line,"type","%s must produce an integer",n->id.name);
+        exact(n->deps,n->id.name);
+        n->state=2;
+        f->order[f->ordered++]=i;
+    """, "node dependencies and publication")
+
+    fn = body("order_fn", "void", "Fn *f")
+    require(len(fn) == 6, "function traversal")
+    enter(fn[:3], "f", 'fail(f->id.line,"cycle","recursive intent %s",f->spec->id.name);', 64)
+    # Each used intent was marked by a bound call. Uniqueness and
+    # coverage of implementations make this scan visit exactly its target.
+    block(fn[3:], """
+        for(Ref *r=f->spec->uses;r;r=r->next)
+            for(int i=0;i<nfunc;i++) if(same(r->id.name,funcs[i].spec->id.name)) order_fn(&funcs[i]);
+        schedule[scheduled++]=f;
+        f->state=2;
+    """, "function dependencies and publication")
+
+
+def link_rules(body):
+    """Connect the resolver phases on a successful first invocation."""
+    items = body("resolve", "void", "void", external=True)
+    require(len(items) == 5, "reference resolution phases")
+    # All triangular scans compare each pair once. First-match lookup
+    # must give back this row, excluding duplicate function identities.
+    pairs = loop(loop(items[0], "i", "nintent"), "j", "i")
+    block([pairs], """
+        if(same(intents[i].id.name,intents[j].id.name))
+            fail(intents[i].id.line,"duplicate","intent %s",intents[i].id.name);
+    """, "unique intent names")
+    link = loop(items[1], "i", "nfunc")
+    require(isinstance(link, c.Compound) and len(link.block_items or []) == 6, "reference link structure")
+    row = link.block_items
+    block([*row[:2], loop(row[2], "j", "nintent")], """
+        Fn *f=&funcs[i];
+        if(find_fn(f->id.name)!=f) fail(f->id.line,"duplicate","fn %s",f->id.name);
+        if(same(f->contract.name,intents[j].id.name)) f->spec=&intents[j];
+    """, "resolve implementation names")
+    # A null spec or an occupied inverse slot cannot pass. The coverage
+    # scan establishes the other direction before binding even one call.
+    block([*row[3:], loop(items[2], "i", "nintent")], """
+        if(!f->spec) fail(f->contract.line,"unknown-intent","%s",f->contract.name);
+        if(f->spec->impl) fail(f->id.line,"duplicate","implementation of %s",f->contract.name);
+        f->spec->impl=f;
+        if(!intents[i].impl) fail(intents[i].id.line,"missing-implementation","%s",intents[i].id.name);
+    """, "one implementation per intent")
+
+    scope = loop(items[3], "i", "nfunc")
+    require(isinstance(scope, c.Compound) and len(scope.block_items or []) == 9, "reference scope structure")
+    row = scope.block_items
+    block(row[:2], "Fn *f=&funcs[i]; Intent *s=f->spec;", "resolve scope")
+    names = loop(row[2], "k", "s->argc+f->count-1")
+    require(isinstance(names, c.Compound) and len(names.block_items or []) == 3, "reference namespace")
+    first, reserved, earlier = names.block_items
+    block([first, reserved, loop(earlier, "j", "k")], """
+        const char *name=slot_name(f,k);
+        if(same(name,"result") || find_fn(name)) fail(f->id.line,"reserved","%s",name);
+        if(same(name,slot_name(f,j))) fail(f->id.line,"duplicate","%s",name);
+    """, "distinct visible value names")
+    bounds = interval(Y, 0, ARGS) + interval(N, 1, 32)
+    limit = Y+N-ONE
+    entails(bounds, (*interval(limit, 0, ARGS+31), *interval(N-ONE, 0, 31)), "scope and root")
+    entails(bounds + (ZERO-X, X+ONE-limit), (*interval(X, 0, ARGS+30), X+ONE-Y-N), "visible slot")
+
+    # PRE sees parameters only. POST starts with a cleared marker and
+    # must succeed before that marker is read. Only the result is a root.
+    block(row[3:7], """
+        if(s->pre && !bind_expr(f,NULL,s->pre,PRE)) fail(s->pre->line,"type","requires must be boolean");
+        saw_result=false;
+        if(!bind_expr(f,NULL,s->post,POST) || !saw_result)
+            fail(s->post->line,"contract","ensures must be boolean and mention result");
+        visit(f,f->count-1);
+    """, "contract modes and result root")
+    # After visit returns there are no active nodes. Rejecting all unseen
+    # nodes makes the prefix a permutation. The final scan starts one DFS
+    # at every function, so disconnected functions are also scheduled.
+    block([loop(row[7], "j", "f->count"), row[8], loop(items[4], "i", "nfunc")], """
+        if(!f->nodes[j].state) fail(f->nodes[j].id.line,"dead-node","%s",f->nodes[j].id.name);
+        exact(s->uses,s->id.name);
+        order_fn(&funcs[i]);
+    """, "node coverage, exact call set and complete schedule")
+
+
+def prove_run(ast):
+    """Concrete execution on resolved trees. Does not prove the resolver or a postcondition."""
+    functions, nodes, budget = 64, 32, 1000000
+    expression_layout(ast)
+    check_limits(ast, {"MAX_FN": functions, "MAX_STEPS": budget})
+    check_fields(ast, rules("""
+        typedef int int32_t; typedef int Id; typedef int Range; typedef int Param;
+        struct Id { const char *name; };
+        struct Range { int32_t lo, hi; };
+        struct Param { Id id; Range domain; };
+        struct Intent { Param params[MAX_ARGS]; struct Expr *pre; };
+        struct Fn { Id id, contract; int order[MAX_VARS], ordered; };
+        struct Expr { struct Fn *callee; };
+    """)[4:], {"Id", "Param", "Range"})
+    declarations(ast, pattern("""
+        static size_t steps;
+        static int32_t eval(Expr *e, int32_t *slots);
+        int32_t lookup(Fn *fn, int32_t *args, int line);
+        const char *operator_name(int op);
+    """))
+    # eval checks every statement, with the preincrement as the sole access.
+    check_owners(ast, {"steps": {"eval"}})
+    common = [
+        "stable resolved program, 1..64 functions, 0..8 parameters, 1..32 nodes with result last",
+        "order is a full dependency-first permutation, callees precede callers in a topological order",
+        "initialized typed trees of height 1..64, correct opcode arities, slot bindings and call targets",
+        "integer nodes and arguments, Boolean preconditions over parameters, readable terminated diagnostic names",
+        "sequential run, stack for 4160 lookup/eval frames, int and long cover i32, size_t at least 32 bits",
+        "standard INT32 limits, 8-bit bytes, operator_name returns a readable terminated spelling", FAIL,
+    ]
+    body, checked = proof_bodies(ast, {
+        "lookup": [*common, "valid function and readable argc-element i32 argument prefix"],
+        "eval": [*common, "current tree and frame with parameters and previously scheduled node values"],
+    })
+
+    # Mutual induction. Function rank r is zero based. lookup has rank
+    # (r+1)*(H+1) and eval at height h has rank r*(H+1)+h. Only direct
+    # children, roots in this frame and strictly earlier callees are used.
+    rank = (X + ONE).times(HEIGHT + 1)
+    expr = X.times(HEIGHT + 1) + Y
+    tree = interval(X, 0, functions-1) + interval(Y, 1, HEIGHT)
+    entails(tree, (*interval(rank, 1, functions*(HEIGHT+1)), ONE-expr, expr+ONE-rank), "run tree rank")
+    entails((*tree, ONE-N, N+ONE-Y), (X.times(HEIGHT+1)+N+ONE-expr,), "run child rank")
+    entails((*tree, ZERO-N, N+ONE-X), ((N+ONE).times(HEIGHT+1)+ONE-expr,), "run callee rank")
+
+    frame = body("lookup", "int32_t", "Fn *fn, int32_t *args, int line", external=True)
+    require(len(frame) == 6, "reference lookup structure")
+    block(frame[:2], "int32_t slots[MAX_ARGS+MAX_VARS]; int a=fn->spec->argc;", "lookup frame")
+    params = loop(frame[2], "i", "a")
+    require(isinstance(params, c.Compound) and len(params.block_items or []) == 3, "lookup parameters")
+    param, guard, save = params.block_items
+    decl = pattern("typedef int Param; void f(void){Param p=fn->spec->params[i];}")[1]
+    require(shape(param) == shape(decl.body.block_items[0]) and isinstance(guard, c.If)
+            and guard.iffalse is None, "lookup parameter selection")
+    # Three ranks realize every weak order, including singleton and empty domains.
+    for value, lo, hi in product(range(3), repeat=3):
+        outside = predicate(guard.cond, {"args[i]": value, "p.domain.lo": lo, "p.domain.hi": hi})
+        require(outside == (not lo <= value <= hi), "lookup argument range")
+    block([guard.iftrue, save, frame[3]], """
+        fail(line,"argument-range","%s.%s=%ld outside %ld..%ld",fn->id.name,p.id.name,
+             (long)args[i],(long)p.domain.lo,(long)p.domain.hi);
+        slots[i]=args[i];
+        if(fn->spec->pre && !eval(fn->spec->pre,slots))
+            fail(line,"precondition","call violates %s.requires",fn->contract.name);
+    """, "lookup validation order")
+    block([loop(frame[4], "j", "fn->ordered"), frame[5]], """
+        { int i=fn->order[j]; slots[a+i]=eval(fn->nodes[i].expr,slots); }
+        return slots[a+fn->count-1];
+    """, "lookup schedule")
+    # Induction on the initialized prefix. The first pass fills [0,a).
+    # Each scheduled i consumes only that prefix and earlier node slots,
+    # then initializes one fresh slot. A permutation covers count-1.
+    prefix = (*interval(X, 0, ARGS), ZERO-N, N+ONE-X)
+    entails(prefix, (*interval(N, 0, ARGS-1), N+ONE-X), "run argument and call prefix")
+    extent = interval(X, 0, ARGS) + interval(Y, 1, nodes)
+    entails((*extent, ZERO-N, N+ONE-Y),
+            (*interval(N, 0, nodes-1), X-(X+N), *interval(X+N, 0, ARGS+nodes-1)), "run node slot")
+    entails(extent, (*interval(X+Y-ONE, 0, ARGS+nodes-1), X-(X+Y-ONE)), "run result slot")
+
+    items = body("eval", "int32_t", "Expr *e, int32_t *slots")
+    require(len(items) == 15, "reference eval structure")
+    block(items[:3], """
+        if(++steps>MAX_STEPS) fail(e->line,"budget","runtime exceeded %d expression steps",MAX_STEPS);
+        if(e->op==NUM) return e->value;
+        if(e->op==VAR) return slots[e->slot];
+    """, "eval budget and leaves")
+    entails(interval(X, 0, budget), interval(X+ONE, 1, (1 << 32)-1), "run step increment")
+    entails(interval(X, 0, budget-1), interval(X+ONE, 1, budget), "run admitted step")
+    call = items[3]
+    require(isinstance(call, c.If) and shape(call.cond) == operand("e->op==CALL") and call.iffalse is None
+            and isinstance(call.iftrue, c.Compound) and len(call.iftrue.block_items or []) == 3, "eval call")
+    args, fill, invoke = call.iftrue.block_items
+    block([args, loop(fill, "i", "e->count"), invoke], """
+        int32_t args[MAX_ARGS]={0};
+        args[i]=eval(e->child[i],slots);
+        return lookup(e->callee,args,e->line);
+    """, "eval ordered arguments")
+    # After leaves and calls, every opcode has a first operand. SELECT
+    # consumes exactly one other child. Binary logical RHSs are evaluated
+    # only for true AND or false OR and are normalized by type induction.
+    block([*items[4:8], items[10]], """
+        int64_t x=eval(e->child[0],slots), y=0, z=0;
+        if(e->op==SELECT) return eval(e->child[x?1:2],slots);
+        if(e->count==2) y=eval(e->child[1],slots);
+    """, "eval child selection")
+    for decision, opcode in zip(items[8:10], ("AND", "OR")):
+        require(isinstance(decision, c.If) and decision.iffalse is None and
+                isinstance(decision.iftrue, c.Return) and isinstance(decision.cond, c.BinaryOp)
+                and decision.cond.op == "&&" and shape(decision.cond.left) == operand("e->op==" + opcode),
+                "eval logical guard")
+        test = shape(decision.cond.right)
+        require(test in (operand("x"), operand("!x")), "eval logical input")
+        result = decimal(decision.iftrue.expr)
+        for x, y in product((0, 1), repeat=2):
+            skip = (test == operand("x")) == bool(x)
+            expected = x and y if opcode == "AND" else x or y
+            require(skip == (x == (opcode == "OR")) and (result if skip else y) == expected,
+                    "eval short circuit " + opcode)
+    div = items[11]
+    require(isinstance(div, c.If) and div.iffalse is None, "eval division guard")
+    truth_rule(div.cond, [("e->op", "'/'"), ("e->op", "'%'")],
+               lambda quotient, remainder: quotient or remainder, "eval guarded opcodes")
+    block([div.iftrue], """{
+        if(!y){fail(e->line,"division-by-zero","i32");}
+        if(x==INT32_MIN && y==-1){fail(e->line,"overflow","i32 division");}
+    }""", "eval division exceptional pairs")
+
+    # Exact arithmetic in int64_t before narrowing. Affine and bilinear
+    # extrema on the closed i32 box occur at corners. Truncating division
+    # by |y|>=1 gives |q|<=|x| and |r|<|y|. Only MIN/-1 can exceed i32.
+    lo, hi = -(1 << 31), (1 << 31)-1
+    arithmetic = {"NEG": "-x", "'+'": "x+y", "'-'": "x-y", "'*'": "x*y", "'/'": "x/y", "'%'": "x%y"}
+    relations = {"'<'": lt, "'>'": gt, "LE": le, "GE": ge, "EQ": eq, "NE": ne}
+    labels = ("NEG", "'!'", "'+'", "'-'", "'*'", "'/'", "'%'", *relations, "OR", "AND")
+    switch = items[12]
+    require(isinstance(switch, c.Switch) and shape(switch.cond) == operand("e->op")
+            and isinstance(switch.stmt, c.Compound), "eval dispatch")
+    branches = switch.stmt.block_items or []
+    require(len(branches) == len(labels)+1 and isinstance(branches[-1], c.Default), "eval cases")
+    for label, arm in zip(labels, branches):
+        require(isinstance(arm, c.Case) and shape(arm.expr) == operand(label), "eval opcode " + label)
+        code = arm.stmts or []
+        if label in arithmetic:
+            block(code, "z="+arithmetic[label]+"; break;", "eval arithmetic " + label)
+        elif label in relations:
+            require(len(code) == 1 and isinstance(code[0], c.Return), "eval comparison")
+            for order in (-1, 0, 1):
+                require(predicate(code[0].expr, {"x": order, "y": 0}) == relations[label](order, 0),
+                        "eval relation " + label)
+        elif label == "OR":
+            require(not code, "eval logical fallthrough")
+        else:
+            block(code, "return !x;" if label == "'!'" else "return (int32_t)y;", "eval Boolean result")
+    block(branches[-1].stmts, 'fail(e->line,"internal","bad opcode");', "eval unknown opcode")
+    for x, y in product((lo, hi), repeat=2):
+        require(all(MIN <= v <= MAX for v in (-x, x+y, x-y, x*y)), "eval widened arithmetic")
+    # X=|x|, Y=|y|. A nonzero divisor gives |q|<=X by
+    # X=|q|*Y+|r|. If Y>=2 then 2*|q|<=X. When Y=1,
+    # division is x or -x and -MIN has already been excluded.
+    entails((*interval(Y, 1, -lo), ZERO-N, N+ONE-Y), interval(N, 0, hi), "eval remainder")
+    entails((*interval(X, 0, -lo), ZERO-N, N.times(2)-X), interval(N, 0, hi), "eval quotient")
+    entails(interval(X, lo+1, hi), interval(ZERO-X, lo, hi), "eval negative unit divisor")
+    guard = items[13]
+    require(isinstance(guard, c.If) and guard.iffalse is None, "eval narrowing guard")
+    for z in (lo-1, lo, 0, hi, hi+1):
+        require(predicate(guard.cond, {"INT32_MIN": lo, "INT32_MAX": hi, "z": z}) ==
+                (not lo <= z <= hi), "eval i32 result range")
+    block([guard.iftrue, items[14]], """
+        {fail(e->line,"overflow","i32 %s",operator_name(e->op));}
+        return (int32_t)z;
+    """, "eval checked conversion")
+    return checked
+
+
 def prove_resolver(ast):
-    """Prove first-match lookup, dependency accounting and parameter/node selection."""
+    """Check identity, exact dependency sets and dependency-first permutations."""
+    expression_layout(ast)
     prove_same(ast)
     limits = {"MAX_FN": 64, "MAX_ARGS": ARGS, "MAX_VARS": 32}
     check_limits(ast, limits)
     declarations(ast, pattern("""
         extern Fn funcs[MAX_FN]; extern int nfunc;
-        _Noreturn void fail(int line, const char *code, const char *fmt, ...);
+        extern Intent intents[MAX_FN]; extern int nintent;
+        static int scheduled;
+        static void visit(Fn *, int); static void order_fn(Fn *);
+        const char *operator_name(int op);
     """))
+    check_owners(ast, {"scheduled": {"order_fn"}, "schedule": {"order_fn"},
+                       "saw_result": {"bind_expr", "resolve"}})
+    schedule = [shape(n) for n in ast.ext if getattr(n, "name", None) == "schedule"]
+    require(schedule == list(map(shape, pattern("extern Fn *schedule[MAX_FN]; Fn *schedule[MAX_FN];"))),
+            "reference schedule storage")
     fields = rules("""
         typedef int bool; typedef int Id; typedef int Param; typedef int Node; typedef int Intent;
+        typedef int Ref;
         struct Id { const char *name; int line; };
         struct Ref { Id id; struct Ref *next; bool used; };
         struct Param { Id id; };
-        struct Intent { Param params[MAX_ARGS]; int argc; };
-        struct Node { Id id; };
-        struct Fn { Id id; Intent *spec; Node nodes[MAX_VARS]; };
-    """)[5:]
+        struct Intent { Id id; Param params[MAX_ARGS]; Ref *uses; struct Expr *pre; struct Fn *impl; };
+        struct Expr { Id id; struct Fn *callee; };
+        struct Node { Id id; Ref *deps; int state; };
+        struct Fn { Id id, contract; int order[MAX_VARS], ordered, state; };
+    """)[6:]
     check_fields(ast, fields, {"Id", "Param", "Node"})
 
     refs = "finite acyclic list of initialized Ref cells with stable links and readable NUL-terminated names"
     body, checked = proof_bodies(ast, {
+        "resolve": [*PARSED, "first resolution, null spec/impl links, zero states, order counts and used flags"],
+        "bind_expr": [*BIND, "current tree, null node for PRE/POST or active owner for BODY"],
+        "visit": [*BIND, "valid function and node index in [0,count)"],
+        "order_fn": [*PARSED, "linked program with exact bound calls, valid current function",
+                     "scheduled prefix contains exactly completed functions, active path, others unseen"],
         "find_fn": ["0 <= nfunc <= 64 and stable funcs prefix with readable NUL-terminated names and query"],
         "require_edge": [refs, "writable used flags independent of names, readable terminated query and owner", FAIL],
         "exact": [refs, "readable NUL-terminated owner", FAIL],
@@ -679,6 +1156,9 @@ def prove_resolver(ast):
             entails(facts, [X - Y + ONE, *interval(X, 0, ARGS - 1)], "parameter slot")
         else:
             entails(facts, [X - Y - N + ONE, *interval(X - Y, 0, limits["MAX_VARS"] - 1)], "node slot")
+    bind_rules(ast, body)
+    ordering_rules(body)
+    link_rules(body)
     return checked
 
 
@@ -992,18 +1472,8 @@ def prove_parser(ast):
     operator_rules(ast, body)
     # Static zero initialization and exclusive ownership of each
     # allocation cursor give fresh suffixes in all three pools.
-    owners = {"ne": "make", "pool": "make", "used": "ident", "words": "ident",
-              "nr": "list", "refs": "list"}
-
-    class PrivatePool(c.NodeVisitor):
-        def visit_ID(self, node):
-            if node.name in owners:
-                require(self.owner == owners[node.name], "reference private " + node.name)
-
-    private = PrivatePool()
-    for node in ast.ext:
-        private.owner = node.decl.name if isinstance(node, c.FuncDef) else None
-        private.visit(node)
+    check_owners(ast, {"ne": {"make"}, "pool": {"make"}, "used": {"ident"}, "words": {"ident"},
+                       "nr": {"list"}, "refs": {"list"}})
 
     def full(test, field, limit, line, message):
         require(isinstance(test, c.If) and test.iffalse is None, "reference limit guard")

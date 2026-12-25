@@ -20,7 +20,7 @@ RECORD = ROOT / "bootstrap/native.json"
 EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
-AUDITED_GRAPH = "577e1c895d7a4a62da8e179cd44412bf9be0f93ef2b4d268b921535d3b057aae"
+AUDITED_GRAPH = "fed91928070db7995d40d1d02a5609f1c75e5228a4122830710e6cb7be597657"
 RUNTIME = ["bootstrap/cl_runtime.h", "bootstrap/local_cache.h"]
 REFERENCE = ["src/cl.h", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.c"))]
 
@@ -10350,6 +10350,9 @@ def inspect(cc, name, approved):
     elif name == "src/resolve.c":
         from prove_reference import prove_resolver
         reference_proofs = prove_resolver(ast)
+    elif name == "src/run.c":
+        from prove_reference import prove_run
+        reference_proofs = prove_run(ast)
     elif name == "src/proof.c":
         from prove_reference import prove as prove_reference
         reference_proofs = prove_reference(ast)

@@ -30,6 +30,42 @@ reject("params + (nodes - 1)" "params + nodes" "output-range")
 reject("live > prior ? live : prior" "live > prior ? prior : live" "proof-required|postcondition")
 reject("cost <= 1000000 - used" "cost < 1000000 - used" "proof-required|postcondition")
 
+# Both the callee and the shared local follow their first use in source.
+# The guarded divisions and remainder must never evaluate at zero.
+set(original "intent Route(x:0..1,y:0..1) -> -1..1 {
+  uses [Subtract]; requires x==0 || (1/x==1 && y==0); ensures result==x-y;
+}
+fn route implements Route {
+  let diff [x,sub,tail] = sub(x,tail);
+  let tail [y] = y!=0 && 1/y==1 ? 1%y+1 : 0;
+  return [diff,tail] = diff+tail-tail;
+}
+intent Subtract(a:0..1,b:0..1) -> -1..1 { uses []; ensures result==a-b; }
+fn sub implements Subtract { return [a,b] = a-b; }")
+file(WRITE "${sample}" "${original}")
+function(resolved_case status pattern mode)
+  foreach(exe "${REFERENCE}" "${CLC}")
+    execute_process(COMMAND "${exe}" "${mode}" "${sample}" ${ARGN} RESULT_VARIABLE rc
+      OUTPUT_VARIABLE out ERROR_VARIABLE err OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 10)
+    if(NOT rc STREQUAL "${status}" OR NOT "${out}${err}" MATCHES "${pattern}")
+      message(FATAL_ERROR "${exe} ${mode} ${ARGN} expected ${pattern}, got ${rc}: ${out}${err}")
+    endif()
+  endforeach()
+endfunction()
+resolved_case(0 "sub implements Subtract.*route implements Route" check)
+resolved_case(0 "^-1$" run route 0 1)
+resolved_case(0 "^1$" run route 1 0)
+resolved_case(1 "precondition" run route 1 1)
+resolved_case(1 "argument-range" run route 1 2)
+reject("requires x==0" "requires result==0" "unknown-value")
+reject("result==a-b" "a==b" "contract")
+reject("sub(x,tail)" "sub(x==0,tail)" "type")
+reject("sub(x,tail)" "sub(x)" "arity")
+reject("tail [y] = y!=0 && 1/y==1 ? 1%y+1 : 0" "tail [diff] = diff" "cycle")
+reject("return [a,b]" "let stale [a] = a; return [a,b]" "dead-node")
+string(REPLACE "uses []" "uses [Route]" original "${original}")
+reject("return [a,b] = a-b" "return [route,a,b] = route(a,b)" "cycle")
+
 # Comments are source-only. A quoted 63-byte identifier needs both
 # delimiters in the scanner. Preserve list order and both minus arities.
 string(REPEAT "n" 61 stem)

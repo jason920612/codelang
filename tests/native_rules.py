@@ -17,7 +17,7 @@ from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
-assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 27
+assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 21
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
 cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
 for name, row in cache.items():
@@ -325,9 +325,9 @@ def check_resolution():
     checked = prove_resolver(ast)
     entries = audit_native.inspect(cc, "src/resolve.c", {})["declarations"]
     assert {name for name, d in entries.items() if "proof" in d} == set(checked) == {
-        "find_fn", "require_edge", "exact", "slot_name"}
-    assert all(entries[name]["assumes"] == terms for name, terms in checked.items())
-    assert entries["resolve"].get("proof_required")
+        "find_fn", "require_edge", "exact", "slot_name", "bind_expr", "visit", "order_fn", "resolve"}
+    assert all(entries[n]["proof"] == n and entries[n].get("assumes", []) == terms
+               and "unverified" not in entries[n] for n, terms in checked.items())
 
     def change(name, edit):
         reject_decl(name, lambda f: edit(f.body.block_items), source=ast, checker=prove_resolver)
@@ -349,17 +349,86 @@ def check_resolution():
     change("slot_name", lambda b: setattr(b[1].expr.cond, "op", "<="))
     change("slot_name", lambda b: setattr(b[1].expr.iffalse.name.name.subscript, "op", "+"))
 
+    for flag in ("scheduled", "saw_result"):
+        reject_decl("find_fn", lambda f: f.body.block_items.append(c.ID(flag)), "private " + flag,
+                    source=ast, checker=prove_resolver)
+    # Restrict result to POST and bind both the function and the intent edge.
+    change("bind_expr", lambda b: setattr(b[2].cond, "op", "<="))
+    change("bind_expr", lambda b: setattr(b[4].iftrue.block_items[0].cond.left.right, "name", "PRE"))
+    change("bind_expr", lambda b: setattr(b[4].iftrue.block_items[1].init.right.iftrue.right, "value", "0"))
+    for i in (3, 4, 7):
+        change("bind_expr", lambda b: b[5].iftrue.block_items.pop(i))
+    change("bind_expr", lambda b: setattr(b[5].iftrue.block_items[5].cond, "op", ">"))
+    change("bind_expr", lambda b: setattr(b[6].iftrue.block_items[0].cond.right, "op", "=="))
+    change("bind_expr", lambda b: setattr(b[8].stmt.cond, "op", "=="))
+    change("bind_expr", lambda b: setattr(b[9].expr.right.right, "name", "LE"))
+    # A visit must mark before descending and publish once, in postorder.
+    for name, mark, publish in (("visit", 3, 7), ("order_fn", 2, 4)):
+        change(name, lambda b: setattr(b[mark - 2].cond.right, "value", "1"))
+        change(name, lambda b: b.insert(mark + 1, b.pop(mark)))
+        change(name, lambda b: setattr(b[publish].lvalue.subscript, "op", "++"))
+    change("visit", lambda b: b.pop(5))
+    change("order_fn", lambda b: setattr(b[3].stmt.cond, "op", "<="))
+    change("order_fn", lambda b: b.insert(3, b.pop(4)))
+    change("resolve", lambda b: b[1].stmt.block_items.pop(4))
+    change("resolve", lambda b: b.pop(2))
+    for i in (4, 7, 8):  # reset result, reject unreachable nodes, check unused intent edges
+        change("resolve", lambda b: b[3].stmt.block_items.pop(i))
+    change("resolve", lambda b: b.insert(3, b.pop(4)))
+
     # Accept equivalent comparisons even if they use the opposite operand order.
     for name, index, op in (("same", 0, "=="), ("slot_name", 1, ">")):
         value = declaration(ast, name).body.block_items[index].expr
         cond = value if index == 0 else value.cond
         cond.left, cond.right, cond.op = cond.right, cond.left, op
+    for name, index in (("visit", 1), ("order_fn", 0)):
+        cond = declaration(ast, name).body.block_items[index].cond
+        cond.left, cond.right = cond.right, cond.left
     assert prove_resolver(ast) == checked
+
+
+def check_run():
+    from prove_reference import prove_run
+    ast = audit_native.syntax(cc, "src/run.c")
+    checked = prove_run(ast)
+    entries = audit_native.inspect(cc, "src/run.c", {})["declarations"]
+    assert {name for name, d in entries.items() if "proof" in d} == set(checked) == {"lookup", "eval"}
+    assert all(entries[n]["proof"] == n and entries[n].get("assumes", []) == terms
+               and "unverified" not in entries[n] for n, terms in checked.items())
+
+    def change(name, edit):
+        reject_decl(name, lambda f: edit(f.body.block_items), source=ast, checker=prove_run)
+
+    reject_decl("MAX_STEPS", lambda d: setattr(d.value, "value", "999999"), source=ast, checker=prove_run)
+    reject_decl("lookup", lambda f: f.body.block_items.append(c.ID("steps")), "private steps",
+                source=ast, checker=prove_run)
+    change("lookup", lambda b: setattr(b[0].type, "dim", c.ID("MAX_VARS")))
+    change("lookup", lambda b: setattr(b[2].stmt.block_items[1].cond.left, "op", "<="))
+    change("lookup", lambda b: b.insert(2, b.pop(3)))
+    change("lookup", lambda b: setattr(b[4].stmt.block_items[0], "init", c.ID("j")))
+    change("lookup", lambda b: setattr(b[5].expr.subscript.right, "value", "0"))
+    change("eval", lambda b: setattr(b[0].cond.left, "op", "p++"))
+    change("eval", lambda b: setattr(b[3].iftrue.block_items[1].stmt.lvalue, "subscript", c.Constant("int", "0")))
+    change("eval", lambda b: setattr(b[4].type.type, "names", ["int32_t"]))
+    change("eval", lambda b: setattr(b[7].iftrue.expr.args.exprs[0].subscript.iftrue, "value", "2"))
+    change("eval", lambda b: b.insert(8, b.pop(10)))
+    change("eval", lambda b: setattr(b[11].cond, "op", "&&"))
+    for i in (0, 1):
+        change("eval", lambda b: b[11].iftrue.block_items.pop(i))
+    change("eval", lambda b: setattr(b[12].stmt.block_items[6].stmts[0].rvalue, "op", "/"))
+    change("eval", lambda b: setattr(b[12].stmt.block_items[9].stmts[0].expr, "op", "<"))
+    change("eval", lambda b: setattr(b[13].cond.right, "op", ">="))
+
+    # Reversing the operand order and the inequality preserves all three orders.
+    guard = declaration(ast, "lookup").body.block_items[2].stmt.block_items[1].cond.left
+    guard.left, guard.right, guard.op = guard.right, guard.left, ">"
+    assert prove_run(ast) == checked
 
 
 check_reference()
 check_parser()
 check_resolution()
+check_run()
 
 
 def reject(name, mutate, reason=None):
