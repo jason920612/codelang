@@ -209,7 +209,8 @@ def check_parser():
     ast = audit_native.syntax(cc, "src/parse.c")
     checked = prove_parser(ast)
     entries = audit_native.inspect(cc, "src/parse.c", {})["declarations"]
-    assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {"make", "append"}
+    assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {
+        "take", "need", "field", "number", "bounds", "graph_range", "make", "append"}
     for name in checked:
         assert entries[name]["proof"] == name and entries[name]["assumes"] == checked[name]
     assert entries["expression"].get("proof_required")
@@ -220,6 +221,30 @@ def check_parser():
     def change(name, edit):
         reject_parser(name, lambda f: edit(f.body.block_items))
 
+    reject_parser("token", lambda d: setattr(d.type.dim, "value", "65"))
+    change("take", lambda b: setattr(b[0].cond, "op", "+"))
+    change("take", lambda b: b.insert(0, b.pop(1)))
+    change("need", lambda b: setattr(b[0].cond.expr.name, "name", "same"))
+    change("field", lambda b: b.reverse())
+    change("number", lambda b: setattr(b[0].cond.expr.args.exprs[0].to_type.type.type, "names", ["char"]))
+    change("number", lambda b: setattr(b[1].type.type, "names", ["int"]))
+    change("number", lambda b: setattr(b[1].init.args.exprs[2], "value", "0"))
+    change("number", lambda b: setattr(b[2].iftrue.rvalue, "op", "+"))
+    change("number", lambda b: setattr(b[3].cond.left, "op", "<="))
+    change("number", lambda b: setattr(b[3].cond.right, "op", ">="))
+    change("number", lambda b: setattr(b[3].cond, "op", "&&"))
+    change("number", lambda b: b.insert(3, b.pop(4)))
+    change("number", lambda b: setattr(b[5].expr.expr, "name", "negative"))
+    for name, start in (("bounds", 1), ("graph_range", 2)):
+        change(name, lambda b: setattr(b[start].lvalue.field, "name", "hi"))
+        change(name, lambda b: setattr(b[start + 1].args.exprs[0], "value", '":"'))
+        change(name, lambda b: setattr(b[start + 2].rvalue.args.exprs[0].args.exprs[0], "value", '"+"'))
+        change(name, lambda b: setattr(b[-2].cond, "op", ">="))
+    # Exchanging the operands and reversing the strict comparison
+    # preserves acceptance of both singleton and nonempty ranges.
+    for name in ("bounds", "graph_range"):
+        test = declaration(ast, name).body.block_items[-2].cond
+        test.left, test.right, test.op = test.right, test.left, "<"
     reject_parser("MAX_EXPR", lambda d: setattr(d.value, "value", "8191"))
     reject_parser("MAX_DEPTH", lambda d: setattr(d.value, "value", "63"))
     reject_parser("pool", lambda d: setattr(d.type.dim, "name", "MAX_ARGS"))

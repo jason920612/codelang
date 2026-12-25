@@ -32,7 +32,15 @@ TREES = [
     "readable initialized expression trees of height <= 64, 0..8 children, NUM and VAR leaves, EQ binary",
     "resolved variable slots in one scope and stack space for the bounded descent",
 ]
+TOKEN = ["initialized line and NUL-terminated token, next preserves these and advances or terminates", FAIL]
+DECIMAL = [*TOKEN, "tokens beginning with a digit are decimal magnitudes, C locale isdigit and strtoll"]
 PARSER = {
+    "take": [*TOKEN, "readable NUL-terminated s, standard strcmp"],
+    "need": [*TOKEN, "readable NUL-terminated s, standard strcmp"],
+    "field": [*TOKEN, "readable NUL-terminated key, standard strcmp"],
+    "number": DECIMAL,
+    "bounds": [*DECIMAL, "standard strcmp"],
+    "graph_range": [*DECIMAL, "standard strcmp"],
     "make": ["sequential allocations, no writes through aliases into unallocated pool slots", FAIL],
     "append": ["distinct initialized nodes, writable parent with 0..8 children, both depths in 1..64", FAIL],
 }
@@ -59,7 +67,8 @@ ASSUMPTIONS = {
 def pattern(code):
     # Typedefs only guide the parser. Check the concrete layouts below.
     return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
-                 "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;" + code)[8:]
+                 "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;"
+                 "typedef int int32_t; typedef int Range;" + code)[10:]
 
 
 def block(items, code, label):
@@ -651,6 +660,74 @@ def prove_resolver(ast):
     return checked
 
 
+def token_rules(ast, body):
+    """Check one-token consumption, decimal narrowing and inclusive ranges."""
+    prove_same(ast)
+    declarations(ast, rules("""
+        typedef int int32_t;
+        typedef struct { int32_t lo, hi; } Range;
+        static char token[66];
+        static int line=1;
+    """)[1:])
+
+    def guard(node, effect):
+        require(isinstance(node, c.If) and node.iffalse is None, "reference parser guard")
+        block([node.iftrue], effect, "parser effect")
+        return node.cond
+
+    # The probe can consume input. Require one evaluation, on both the
+    # match and mismatch paths, before any further side effect.
+    def unless(node, probe, effect):
+        test = guard(node, effect)
+        inverted = False
+        while isinstance(test, c.UnaryOp) and test.op == "!":
+            test, inverted = test.expr, not inverted
+        require(inverted and shape(test) == operand(probe), "reference token probe")
+
+    take = body("take", "bool", "const char *s")
+    require(len(take) == 3, "take length")
+    unless(take[0], "same(token,s)", "return false;")
+    block(take[1:], "next(); return true;", "advance on match")
+    need = body("need", "void", "const char *s")
+    require(len(need) == 1, "need length")
+    unless(need[0], "take(s)", """fail(line,"syntax","expected '%s', got '%s'",s,token);""")
+    block(body("field", "void", "const char *key"), 'need(key); need(":");', "graph field")
+
+    number = body("number", "int32_t", "bool negative")
+    require(len(number) == 6, "decimal length")
+    unless(number[0], "isdigit((unsigned char)*token)", 'fail(line,"syntax","expected integer");')
+    block(number[1:3], """
+        long long v=strtoll(token,NULL,10);
+        if (negative) v=-v;
+    """, "decimal magnitude and sign")
+    outside = guard(number[3], 'fail(line,"range","literal outside i32");')
+    # For a decimal magnitude strtoll returns min(magnitude, LLONG_MAX).
+    # Its negation fits. Even a saturated value is outside i32 for both
+    # signs. Only order predicates on v and the endpoints are permitted.
+    low, high = -(1 << 31), (1 << 31) - 1
+    for v in (low - 1, low, 0, high, high + 1):
+        values = {"v": v, "INT32_MIN": low, "INT32_MAX": high}
+        require(predicate(outside, values) == (v < low or v > high), "decimal narrowing")
+    block(number[4:], "next(); return (int32_t)v;", "advance after range check")
+
+    for name, opening, separator, closing in (("bounds", "", "..", ""),
+                                               ("graph_range", 'need("[");', ",", 'need("]");')):
+        items = body(name, "Range", "void")
+        require(len(items) == (6 if name == "bounds" else 8), "range length")
+        block(items[:-2], f"""
+            Range r;
+            {opening}
+            r.lo=number(take("-"));
+            need("{separator}");
+            r.hi=number(take("-"));
+            {closing}
+        """, "ordered range endpoints")
+        empty = guard(items[-2], 'fail(line,"range","empty range");')
+        for order in (-1, 0, 1):
+            require(predicate(empty, {"r.lo": order, "r.hi": 0}) == (order > 0), "inclusive range")
+        block(items[-1:], "return r;", "checked range")
+
+
 def prove_parser(ast):
     expression_layout(ast)
     declarations(ast, pattern("""
@@ -658,6 +735,7 @@ def prove_parser(ast):
         static Expr pool[MAX_EXPR];
     """))
     body, verified = proof_bodies(ast, PARSER)
+    token_rules(ast, body)
     # Static zero initialization starts the cursor at zero. Only make
     # names either object. The remaining premise excludes writes through
     # aliases into the unused suffix of the array.

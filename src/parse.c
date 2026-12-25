@@ -87,7 +87,7 @@ static Ref *list(void) {
 }
 static int32_t number(bool negative) {
     if (!isdigit((unsigned char)*token)) fail(line,"syntax","expected integer");
-    int64_t v=strtoll(token,NULL,10);
+    long long v=strtoll(token,NULL,10);
     if (negative) v=-v;
     if (v<INT32_MIN || v>INT32_MAX) fail(line,"range","literal outside i32");
     next();
