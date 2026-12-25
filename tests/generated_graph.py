@@ -2287,6 +2287,21 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body("snapshotCell", needle, replacement)
             rejects(lambda: check_snapshot_lookup(changed), "snapshotCell: invalid read evidence")
+        for name, needle, replacement in [
+            ("resolveRead", ["call", "readSlot", ["at", "formA", ["at", "identity", "source"]], "j"],
+             ["call", "readSlot", ["at", "formA", ["at", "identity", "source"]], ["at", "readCount", 0]]),
+            ("resolveRead", ["call", "liveHistory", ["at", "readHead", "j"]], 1),
+            ("resolveRead", ["at", "readOwner", "j"], ["at", "readOwner", 0]),
+            ("resolveRead", ["call", "copyVal", "source", 0], "source"),
+            ("resolveRead", ["slice", "lo", "source", 1], ["slice", "lo", "v", 1]),
+            ("resolveRead", ["call", "checked", "source", "at"], "source"),
+            ("readCell", ["call", "resolveRead", "v", ["at", "loc", "e"], 1],
+             ["call", "resolveRead", "v", ["at", "loc", "e"], 0]),
+            ("proveUnique", ["call", "resolveRead", "actual", "at", 0],
+             ["call", "resolveRead", "actual", "at", 1]),
+        ]:
+            changed = mutate_body(name, needle, replacement)
+            rejects(lambda: check_snapshot_lookup(changed), name + ": invalid read replay")
         for needle, replacement in [
             (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
             (["%", "probe", 2], 0),

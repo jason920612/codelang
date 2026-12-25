@@ -224,7 +224,7 @@ unverified proc bindLength(f,i) uses [parameterRow,local,nameSlots,lengthName,st
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     // A pair of adjacent span forms supplies the already checked outer
     // endpoints. Reuse the ordinary span checks and its canonical result.
     [first,extent,target,e] if (first || !extent[target[e]]) {
@@ -409,22 +409,28 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
         [entryAxis,axisRow,axisSource,axisKey,axis,v,e,x] var nextAxis = entryAxis(axisRow,axisSource,axisKey,axis,v,e,x);
         [axes,nextAxis] axes[0] = nextAxis;
     }
-    [savedValue,v,loc,e] return savedValue(v,loc[e]);
+    [resolveRead,v,loc,e] return resolveRead(v,loc[e],1);
 }
-// Recheck an earlier read against its own store chain. Each statement
-// execution gets its own version. A newer write must not participate.
-unverified proc resolveRead(v,at) uses [formA,readCount,readSlot,identity,readHead,storedCell,readOwner,readIndex] {
-    [readCount] if (!readCount[0]) { [v] return v; }
-    // A stored value can itself be an unresolved read. Every such source
-    // predates its consumer. Stop on an unresolved fallback or entry view.
-    [readCount] var limit = readCount[0];
-    [readSlot,formA,identity,v,readCount] var j = readSlot(formA[identity[v]],readCount[0]);
-    [j,limit,readHead] while (j>=0 && j<limit && readHead[j]!=0 && readHead[j]> -8192) {
-        [j] limit = j;
-        [storedCell,readOwner,j,readIndex,readHead,at,v] v = storedCell(readOwner[j],readIndex[j],readHead[j],at,v);
-        [readSlot,formA,identity,v,readCount] j = readSlot(formA[identity[v]],readCount[0]);
+// Compare against the original store chain. Each subsequent backlink
+// must predate the read we just replayed. Slot zero has no predecessor.
+// Value reads keep proven bounds. Comparisons and uniqueness use the
+// resolved source directly, including when no path facts are present.
+unverified proc resolveRead(v,at,retain) uses [readCount,facts,readSlot,formA,identity,liveHistory,readHead,storedCell,readOwner,readIndex,copyRead,lo,hi,copyVal,narrow,checked] {
+    [v] var source = v;
+    [readCount,retain,facts,readSlot,formA,identity,v] var j = readCount[0] && (!retain || facts[0]) ?
+        readSlot(formA[identity[v]],readCount[0]) : -1;
+    [j,liveHistory,readHead] while (j>=0 && liveHistory(readHead[j])) {
+        [storedCell,readOwner,j,readIndex,readHead,at,source] source =
+            storedCell(readOwner[j],readIndex[j],readHead[j],at,source);
+        [readSlot,formA,identity,source,j] j = readSlot(formA[identity[source]],j);
     }
-    [v] return v;
+    [retain,source,v,copyRead,identity,lo,hi] if (retain && source!=v &&
+        copyRead(identity[v],identity[source],lo[v],hi[v],lo[source],hi[source])) {
+        [copyVal,source] source = copyVal(source,0);
+        [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
+    }
+    [retain,source,identity,v,checked,at] return !retain ? source :
+        identity[source]==identity[v] ? v : checked(source,at);
 }
 // Each region records a possible loop write, independently of the
 // actual store executed when proving a step. The table belongs to one
@@ -435,11 +441,11 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
-    [i] while (i!=0 && i> -8192) {
+    [liveHistory,i] while (liveHistory(i)) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
         [i,regionHistory,stores] var entry = i<0 ? regionHistory[-1-i] : stores[i];
@@ -459,19 +465,6 @@ unverified proc storedCell(d,x,i,at,fallback) uses [regionHistory,stores,history
     }
     [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
-}
-
-// Preserve the range already established for this read when a later
-// premise identifies the source. Never narrow the shared source row.
-unverified proc savedValue(v,at) uses [copyVal,facts,readCount,resolveRead,identity,narrow,lo,hi,checked] {
-    [facts,readCount] if (!facts[0] || !readCount[0]) { [v] return v; }
-    [resolveRead,v,at] var source = resolveRead(v,at);
-    [identity,source,v] if (identity[source]==identity[v]) { [v] return v; }
-    [lo,source,v,hi] if (lo[source]<lo[v] || hi[source]>hi[v]) {
-        [copyVal,source] source = copyVal(source,0);
-        [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
-    }
-    [checked,source,at] return checked(source,at);
 }
 
 // A local declaration can survive several iterations. Its declared

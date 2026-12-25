@@ -824,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -833,7 +833,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [k] if (k=="text") { [interval,textRank,len,val,e] return interval(textRank(len(val[e]),val[e]),0,2); }
         [interval,val,e] return interval(val[e],0,2);
     }
-    [k] if (k=="id") { [savedValue,checked,refine,copyVal,env,frame,slot,e,at] return savedValue(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at); }
+    [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
@@ -1128,7 +1128,7 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
         [loc,post,s] var at = loc[post[s]];
         // Align a saved read with the earliest equal cell now known to the
         // postcondition. Never substitute a newer version of that cell.
-        [resolveRead,actual,at] actual = resolveRead(actual,at);
+        [resolveRead,actual,at] actual = resolveRead(actual,at,0);
         [readSlot,formA,identity,actual,readCount] var readId = readSlot(formA[identity[actual]],readCount[0]);
         [readId] if (readId>0) {
             [snapshotCell,readOwner,readId,readIndex,readHead,at] actual = snapshotCell(readOwner[readId],readIndex[readId],readHead[readId],at);

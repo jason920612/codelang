@@ -111,11 +111,36 @@ proc recordOperands implements RecordOperands {
 // reverse links are installed together before publishing the new count.
 intent ReadSlot(backlink: -1024..32767, active: 0..1024) -> -1..1023 {
     uses [];
-    ensures result == (backlink >= -active && backlink < 0 ? -1 - backlink : -1);
+    ensures result == (backlink >= -active && backlink < 0 ? -1 - backlink : -1) && result < active;
 }
 proc readSlot implements ReadSlot {
     [backlink,active] if (backlink >= 0 || -backlink > active) { [] return -1; }
     [backlink] return -backlink - 1;
+}
+
+// A store selects stores[head]. A loop region selects
+// regionHistory[-1-head]. Zero and whole-array masks end the chain.
+intent LiveHistory(head: -16383..32767) -> 0..1 {
+    uses [];
+    ensures result == (head >= 1 || (-1-head >= 0 && -1-head < 8191) ? 1 : 0);
+}
+fn liveHistory implements LiveHistory {
+    return [head] = head != 0 && head > -8192 ? 1 : 0;
+}
+
+// Only a different identity can replace a saved value. Copy before
+// intersecting if either endpoint of that source would change.
+intent CopyRead<i64>(original: 1..32767, candidate: 1..32767,
+    oldLo: -9223372036854775808..9223372036854775807,
+    oldHi: -9223372036854775808..9223372036854775807,
+    newLo: -9223372036854775808..9223372036854775807,
+    newHi: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (original == candidate || newLo >= oldLo && newHi <= oldHi ? 0 : 1);
+}
+proc copyRead implements CopyRead {
+    [original,candidate] if (original == candidate) { [] return 0; }
+    [newLo,oldLo,newHi,oldHi] return newLo < oldLo || newHi > oldHi ? 1 : 0;
 }
 
 // A hint is only an address to try. Index 64 means no hint. Mixing

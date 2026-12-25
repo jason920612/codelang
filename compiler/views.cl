@@ -238,8 +238,8 @@ unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readSta
 // Read identities retain a direct link to the version at the original
 // read. A copy remains usable even across a subsequent write.
 unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,distinctIndices,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
-    [resolveRead,a,at] a = resolveRead(a,at);
-    [resolveRead,b,at] b = resolveRead(b,at);
+    [resolveRead,a,at] a = resolveRead(a,at,0);
+    [resolveRead,b,at] b = resolveRead(b,at,0);
     [k,distinctIndices,a,b] if ((k=="==" || k=="!=") && distinctIndices(a,b)) { [k] return k=="!="; }
     [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
     [readCount,identity,a,b] var possible = readCount[0]>=2 && identity[a]!=identity[b];

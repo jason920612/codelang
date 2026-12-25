@@ -4085,6 +4085,22 @@ proc chain implements Chain {
     invoke(clc, "check", src, "--strict")
     src.write_text(chain.replace("? 5", "? 7"))
     invoke(clc, "check", src, "--strict", error="postcondition")
+    # The last read depends on two earlier unresolved reads. Resolve all
+    # three against their own versions, even after every array has changed.
+    layers = chain.replace("    [a,i] a[i] = 7;", """    [] var b[4]: 0..9 = 0;
+    [] var c[4]: 0..9 = 0;
+    [b,i,saved] b[i] = saved;
+    [b,j] var middle = b[j];
+    [c,i,middle] c[i] = middle;
+    [c,j] var last = c[j];
+    [a,i] a[i] = 7;
+    [b,i] b[i] = 8;
+    [c,i] c[i] = 9;""").replace("[saved] return saved;", "[last] return last;")
+    src.write_text(layers)
+    invoke(clc, "check", src, "--strict")
+    for wrong in (layers.replace("? 5", "? 7"), layers.replace("[last] return last;", "[c,j] return c[j];")):
+        src.write_text(wrong)
+        invoke(clc, "check", src, "--strict", error="postcondition")
     # Two external arrays occupy the entire argument block. The last cell
     # is writable and must not alias the last element of the first input.
     src.write_text("""intent End(src[512]: 0..9, dst[512]: 0..9) -> 0..9 {

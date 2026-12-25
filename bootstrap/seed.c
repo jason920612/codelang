@@ -4201,6 +4201,23 @@ static V z_readSlot(V v0,V v1){
 if(v0<-1024LL||v0>32767LL) cl_stop("argument-range");
 if(v1<0LL||v1>1024LL) cl_stop("argument-range");
 return f_readSlot(v0,v1);}
+static long long f_liveHistory(long long v0) {
+    long long v1 = (((v0 != (0LL)) && (v0 > (-8192LL))) ? (1LL) : (0LL));
+    return v1;
+}
+static V z_liveHistory(V v0){
+if(v0<-16383LL||v0>32767LL) cl_stop("argument-range");
+return f_liveHistory(v0);}
+static long long f_copyRead(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
+if((v0 == v1)){
+return (0LL);
+}
+return (((v4 < v2) || (v5 > v3)) ? (1LL) : (0LL));
+}
+static V z_copyRead(V v0,V v1,V v2,V v3,V v4,V v5){
+if(v0<1LL||v0>32767LL) cl_stop("argument-range");
+if(v1<1LL||v1>32767LL) cl_stop("argument-range");
+return f_copyRead(v0,v1,v2,v3,v4,v5);}
 static long long f_readBucket(long long v0, long long v1, long long v2) {
 if((((v1 != v2) || (v1 < (0LL))) || (v1 > (1023LL)))){
 return (64LL);
@@ -5812,9 +5829,8 @@ static V z_checkFlowNames(V v_i);
 static V z_bindFlow(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_tail);
 static V z_bindLength(V v_f,V v_i);
 static V z_readCell(V v_e,V v_frame,V v_first,V v_last);
-static V z_resolveRead(V v_v,V v_at);
+static V z_resolveRead(V v_v,V v_at,V v_retain);
 static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback);
-static V z_savedValue(V v_v,V v_at);
 static V z_havocBlock(V v_i,V v_n,V v_site);
 static V z_checkStore(V v_i,V v_v);
 static V z_emptyLoop(V v_e);
@@ -9269,7 +9285,7 @@ return cl_leave((t[0]=(t[0]=(t[0]=AT(b_val,v_e),z_len(t[0])),t[1]=AT(b_val,v_e),
 return cl_leave((t[0]=AT(b_val,v_e),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
 }
 if((t[0]=v_k,t[1]=cl_literal(&l[4],"id"),t[0]==t[1])){
-return cl_leave((t[0]=(t[0]=(t[0]=(t[0]=AT(b_env,(t[0]=v_frame,t[1]=AT(b_slot,v_e),cl_add(t[0],t[1]))),t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1])),t[1]=v_at,z_savedValue(t[0],t[1])));
+return cl_leave((t[0]=(t[0]=(t[0]=(t[0]=AT(b_env,(t[0]=v_frame,t[1]=AT(b_slot,v_e),cl_add(t[0],t[1]))),t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1])),t[1]=v_at,t[2]=(1LL),z_resolveRead(t[0],t[1],t[2])));
 }
 if((t[0]=v_k,t[1]=cl_literal(&l[5],"call"),t[0]==t[1])){
 return cl_leave((t[0]=v_e,t[1]=v_frame,z_symbolicCall(t[0],t[1])));
@@ -9539,7 +9555,7 @@ t[0]=CL_INDEX(b_env,v_idx);
 b_env[t[0]]=v_actual;
 if(v_accepts){
 V v_at=AT(b_loc,AT(b_post,v_s));
-v_actual=(t[0]=v_actual,t[1]=v_at,z_resolveRead(t[0],t[1]));
+v_actual=(t[0]=v_actual,t[1]=v_at,t[2]=(0LL),z_resolveRead(t[0],t[1],t[2]));
 V v_readId=(t[0]=AT(b_formA,AT(b_identity,v_actual)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1]));
 if((t[0]=v_readId,t[1]=(0LL),t[0]>t[1])){
 v_actual=(t[0]=AT(b_readOwner,v_readId),t[1]=AT(b_readIndex,v_readId),t[2]=AT(b_readHead,v_readId),t[3]=v_at,z_snapshotCell(t[0],t[1],t[2],t[3]));
@@ -10995,28 +11011,28 @@ V v_nextAxis=(t[0]=v_axis,t[1]=v_v,t[2]=v_e,t[3]=v_x,z_entryAxis(b_axisRow,b_axi
 t[0]=CL_INDEX(b_axes,(0LL));
 b_axes[t[0]]=v_nextAxis;
 }
-return cl_leave((t[0]=v_v,t[1]=AT(b_loc,v_e),z_savedValue(t[0],t[1])));
+return cl_leave((t[0]=v_v,t[1]=AT(b_loc,v_e),t[2]=(1LL),z_resolveRead(t[0],t[1],t[2])));
 }
 }
-static V z_resolveRead(V v_v,V v_at){V t[5];cl_enter();
+static V z_resolveRead(V v_v,V v_at,V v_retain){V t[6];cl_enter();
 {
-if((!AT(b_readCount,(0LL)))){
-return cl_leave(v_v);
+V v_source=v_v;
+V v_j=((AT(b_readCount,(0LL))&&((!v_retain)||AT(b_facts,(0LL))))?(t[0]=AT(b_formA,AT(b_identity,v_v)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1])):(-1LL));
+while(((t[0]=v_j,t[1]=(0LL),t[0]>=t[1])&&(t[0]=AT(b_readHead,v_j),z_liveHistory(t[0])))){
+v_source=(t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readIndex,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_at,t[4]=v_source,z_storedCell(t[0],t[1],t[2],t[3],t[4]));
+v_j=(t[0]=AT(b_formA,AT(b_identity,v_source)),t[1]=v_j,z_readSlot(t[0],t[1]));
 }
-V v_limit=AT(b_readCount,(0LL));
-V v_j=(t[0]=AT(b_formA,AT(b_identity,v_v)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1]));
-while(((((t[0]=v_j,t[1]=(0LL),t[0]>=t[1])&&(t[0]=v_j,t[1]=v_limit,t[0]<t[1]))&&(t[0]=AT(b_readHead,v_j),t[1]=(0LL),t[0]!=t[1]))&&(t[0]=AT(b_readHead,v_j),t[1]=(-8192LL),t[0]>t[1]))){
-v_limit=v_j;
-v_v=(t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readIndex,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_at,t[4]=v_v,z_storedCell(t[0],t[1],t[2],t[3],t[4]));
-v_j=(t[0]=AT(b_formA,AT(b_identity,v_v)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1]));
+if(((v_retain&&(t[0]=v_source,t[1]=v_v,t[0]!=t[1]))&&(t[0]=AT(b_identity,v_v),t[1]=AT(b_identity,v_source),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),t[4]=AT(b_lo,v_source),t[5]=AT(b_hi,v_source),z_copyRead(t[0],t[1],t[2],t[3],t[4],t[5])))){
+v_source=(t[0]=v_source,t[1]=(0LL),z_copyVal(t[0],t[1]));
+(t[0]=cl_index(v_source,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_source,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
 }
-return cl_leave(v_v);
+return cl_leave(((!v_retain)?v_source:((t[0]=AT(b_identity,v_source),t[1]=AT(b_identity,v_v),t[0]==t[1])?v_v:(t[0]=v_source,t[1]=v_at,z_checked(t[0],t[1])))));
 }
 }
 static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback){V t[4];static V l[1];cl_enter();
 {
 V v_revisit=(t[0]=v_fallback,t[1]=(0LL),t[0]!=t[1]);
-while(((t[0]=v_i,t[1]=(0LL),t[0]!=t[1])&&(t[0]=v_i,t[1]=(-8192LL),t[0]>t[1]))){
+while((t[0]=v_i,z_liveHistory(t[0]))){
 V v_charged=(t[0]=(1LL),z_chargeSteps(b_steps,t[0]));
 if((!v_charged)){
 (t[0]=cl_literal(&l[0],"proof-budget"),z_error(t[0]));
@@ -11049,22 +11065,6 @@ if(((!v_i)&&(t[0]=v_d,t[1]=(16384LL),t[0]<t[1]))){
 return cl_leave((t[0]=(0LL),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
 }
 return cl_leave((t[0]=v_d,t[1]=v_x,t[2]=v_i,t[3]=v_at,z_snapshotCell(t[0],t[1],t[2],t[3])));
-}
-}
-static V z_savedValue(V v_v,V v_at){V t[4];cl_enter();
-{
-if(((!AT(b_facts,(0LL)))||(!AT(b_readCount,(0LL))))){
-return cl_leave(v_v);
-}
-V v_source=(t[0]=v_v,t[1]=v_at,z_resolveRead(t[0],t[1]));
-if((t[0]=AT(b_identity,v_source),t[1]=AT(b_identity,v_v),t[0]==t[1])){
-return cl_leave(v_v);
-}
-if(((t[0]=AT(b_lo,v_source),t[1]=AT(b_lo,v_v),t[0]<t[1])||(t[0]=AT(b_hi,v_source),t[1]=AT(b_hi,v_v),t[0]>t[1]))){
-v_source=(t[0]=v_source,t[1]=(0LL),z_copyVal(t[0],t[1]));
-(t[0]=cl_index(v_source,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_source,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
-}
-return cl_leave((t[0]=v_source,t[1]=v_at,z_checked(t[0],t[1])));
 }
 }
 static V z_havocBlock(V v_i,V v_n,V v_site){V t[5];static V l[5];cl_enter();
@@ -11619,8 +11619,8 @@ return cl_leave(v_v);
 }
 static V z_compareReads(V v_a,V v_b,V v_k,V v_at,V v_e,V v_demand){V t[7];static V l[8];cl_enter();
 {
-v_a=(t[0]=v_a,t[1]=v_at,z_resolveRead(t[0],t[1]));
-v_b=(t[0]=v_b,t[1]=v_at,z_resolveRead(t[0],t[1]));
+v_a=(t[0]=v_a,t[1]=v_at,t[2]=(0LL),z_resolveRead(t[0],t[1],t[2]));
+v_b=(t[0]=v_b,t[1]=v_at,t[2]=(0LL),z_resolveRead(t[0],t[1],t[2]));
 if((((t[0]=v_k,t[1]=cl_literal(&l[0],"=="),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[1],"!="),t[0]==t[1]))&&(t[0]=v_a,t[1]=v_b,z_distinctIndices(t[0],t[1])))){
 return cl_leave((t[0]=v_k,t[1]=cl_literal(&l[2],"!="),t[0]==t[1]));
 }

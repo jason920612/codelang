@@ -1280,7 +1280,7 @@ LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "step
                     "orderRoute", "equalValue", "initialOrder", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
-                    "sameSnapshot", "readSlot", "recordRead", "publishRead", "resetPath")
+                    "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
 
 
 def check_lookup_rules(functions):
@@ -1410,8 +1410,17 @@ def check_lookup_rules(functions):
          ["?:", exact, "position", 0], uses=["SameSnapshot"], width="i64")
 
     backlink = [-1024, 32767]
+    valid = ["&&", [">=", "backlink", ["-", "active"]], ["<", "backlink", 0]]
+    slot = ["?:", valid, ["-", -1, "backlink"], -1]
     rule("readSlot", [["backlink", backlink], ["active", size]], [-1, 1023],
-         ["?:", ["&&", [">=", "backlink", ["-", "active"]], ["<", "backlink", 0]], ["-", -1, "backlink"], -1])
+         ["&&", ["==", "result", slot], ["<", "result", "active"]], full_post=True)
+    offset = ["-", -1, "head"]
+    region = ["&&", [">=", offset, 0], ["<", offset, 8191]]
+    rule("liveHistory", [["head", [-16383, 32767]]], bit, ["?:", ["||", [">=", "head", 1], region], 1, 0])
+    contained = ["&&", [">=", "newLo", "oldLo"], ["<=", "newHi", "oldHi"]]
+    rule("copyRead", [["original", row], ["candidate", row]] +
+         [[k, full] for k in ("oldLo", "oldHi", "newLo", "newHi")], bit,
+         ["?:", ["||", ["==", "original", "candidate"], contained], 0, 1], width="i64")
     extend = ["&&", ["==", at("fixed"), "position"], ["<", "bucket", 64]]
     next_count = ["+", "position", 1]
     rule("recordRead", [["forward", [0, 32767], [1]], ["backlink", backlink, [1]], ["position", index],
@@ -1461,6 +1470,40 @@ def check_snapshot_lookup(procedures):
     proc = owners["snapshotCell"]
     require(proc["args"] == ["d", "x", "head", "at"] and operations(proc["body"]) == expected,
             "snapshotCell: incorrect read lookup")
+
+    # Replays start at the original snapshot, never at the current store
+    # head. Each hop must pass its own slot as the next exclusive bound.
+    reads = {p["proc"]: p for p in procedures if p["proc"] == "resolveRead" or "resolveRead" in p["uses"]}
+    require(reads.keys() == {"resolveRead", "readCell", "symbolic", "compareReads", "proveUnique"},
+            "unexpected read replay clients")
+    original, candidate = at("identity", "v"), at("identity", "source")
+    low, high = at("lo", "v"), at("hi", "v")
+    remember = ["&&", at("readCount"), ["||", ["!", "retain"], at("facts")]]
+    first = call("readSlot", at("formA", original), at("readCount"))
+    head = at("readHead", "j")
+    replay = call("storedCell", at("readOwner", "j"), saved, head, "at", "source")
+    copy = call("copyRead", original, candidate, low, high, at("lo", "source"), at("hi", "source"))
+    keep = ["?:", ["==", candidate, original], "v", call("checked", "source", "at")]
+    proc = reads["resolveRead"]
+    require(proc["args"] == ["v", "at", "retain"] and operations(proc["body"]) == [
+        ["var", "source", "v"], ["var", "j", ["?:", remember, first, -1]],
+        ["while", ["&&", [">=", "j", 0], call("liveHistory", head)], [
+            ["set", "source", replay], ["set", "j", call("readSlot", at("formA", candidate), "j")]]],
+        ["if", ["&&", ["&&", "retain", ["!=", "source", "v"]], copy], [
+            ["set", "source", call("copyVal", "source", 0)],
+            ["do", call("narrow", cell("lo", "source"), cell("hi", "source"), low, high)]], []],
+        ["return", ["?:", ["!", "retain"], "source", keep]]], "resolveRead: incorrect read replay")
+
+    # Only value reads preserve the original bounds. The comparison sites
+    # are also checked by check_contract_import.
+    binding = at("env", ["+", "frame", at("slot", "e")])
+    value = call("checked", call("refine", call("copyVal", binding, 0), "at"), "at")
+    unique = operations(reads["proveUnique"]["body"])[6][2]
+    require(operations(reads["readCell"]["body"])[-1] == ["return", call("resolveRead", "v", at("loc", "e"), 1)]
+            and operations(reads["symbolic"]["body"])[5] == ["if", ["==", "k", ["text", "id"]],
+                    [["return", call("resolveRead", value, "at", 1)]], []]
+            and unique[1] == ["set", "actual", call("resolveRead", "actual", "at", 0)],
+            "incorrect read replay mode")
 
 
 def check_order_search(procedures):
@@ -3813,7 +3856,7 @@ def check_region_history(bodies):
     snapshot = call("snapshotCell", "d", "x", "i", "at")
     require(bodies["storedCell"] == [
         ["var", "revisit", ["!=", "fallback", 0]],
-        ["while", ["&&", ["!=", "i", 0], [">", "i", -8192]], [
+        ["while", call("liveHistory", "i"), [
             ["var", "charged", call("chargeSteps", "steps", 1)],
             when(["!", "charged"], ["do", call("error", ["text", "proof-budget"])]),
             ["var", "entry", ["?:", region, at("regionHistory", ["-", -1, "i"]), at("stores", "i")]],
@@ -4253,7 +4296,7 @@ def check_exclusions(bodies):
     equal = call("relation", "predicate", 0)
     reads = operations(bodies["compareReads"])
     require(reads[:3] == [
-        ["set", "a", call("resolveRead", "a", "at")], ["set", "b", call("resolveRead", "b", "at")],
+        ["set", "a", call("resolveRead", "a", "at", 0)], ["set", "b", call("resolveRead", "b", "at", 0)],
         guard(conjunction(eq, call("distinctIndices", "a", "b")), ["return", kind("!=")])]
         and reads[4:9] == [
         ["var", "possible", conjunction([">=", at("readCount"), 2], ["!=", root("a"), root("b")])],
@@ -5964,7 +6007,7 @@ COPY_SOURCES = {
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
     "readCell": [("owner", 0), ("partRow", 0), ("piece", 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
-    "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
+    "resolveRead": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
 }
 
