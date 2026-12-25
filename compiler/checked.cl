@@ -245,6 +245,32 @@ fn reserveCells implements ReserveCells {
     return [prior,needCells] = needCells > 0 && needCells <= 1024 - prior ? prior + needCells : -1;
 }
 
+// Graph locals encode a scalar as width zero. Explicit array widths are
+// nonzero. Only formal arrays contribute to an intent's input cell count.
+intent DeclareWidth<i64>(sizeCell[1]: 0..1024 @Cells, total[1]: 0..1024 @Cells,
+                         width: 0..9223372036854775807 @Cells, ownerId: 0..1024, json: 0..1) -> 0..1 {
+    uses [ReserveCells];
+    updates total[0] = ownerId > 0 && width > 0 && width <= 1024 - total[0] ? total[0] + width : total[0];
+    updates sizeCell[0] = ownerId > 0 ?
+        (width == 0 || width > 1024 - total[0] ? sizeCell[0] : width) :
+        (width > 1024 || width == 0 && json == 0 ? sizeCell[0] : width);
+    ensures result == (ownerId > 0 ?
+        (width == 0 || width > 1024 - total[0] ? 0 : 1) :
+        (width > 1024 || width == 0 && json == 0 ? 0 : 1));
+}
+proc declareWidth implements DeclareWidth {
+    [ownerId] if (ownerId == 0) {
+        [total] total[0] = total[0];
+        [width,json] var valid: 0..1 = width > 1024 || width == 0 && json == 0 ? 0 : 1;
+        [sizeCell,valid,width] sizeCell[0] = valid == 0 ? sizeCell[0] : width;
+        [valid] return valid;
+    }
+    [reserveCells,total,width] var used: -1..1024 @Cells = reserveCells(total[0],width);
+    [total,used] total[0] = used < 0 ? total[0] : used;
+    [sizeCell,used,width] sizeCell[0] = used < 0 ? sizeCell[0] : width;
+    [used] return used < 0 ? 0 : 1;
+}
+
 // Zero is reserved for the root frame. A child has 64 scalar slots.
 intent PushFrame(baseFrame: 0..65472) -> 0..65472 {
     uses [];

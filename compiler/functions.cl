@@ -55,18 +55,16 @@ unverified proc graphExpr(depth) uses [readOperands,parseExpr,graphTag,issue,row
     [readOperands,k,form,readWord,at,depth] return readOperands(k,form>=8 ? readWord(1) : 0,at,depth,depth-1,form);
 }
 buffer intentIndex[65536];
-unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
+unverified proc bounds(s,p) uses [strings,typeToken,currentToken,take,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.
-    [wire] var json = wire[0];
+    [wire] var json = wire[0]!=0;
     [json] if (json) { [need] need("["); }
-    [json,tokenKind,currentToken,tokenText,take] var textType = json ?
-        tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
     [] var lowBound = 0;
     [] var highBound = 536870912;
     [] var tag = "$string";
-    [textType] if (textType) {
-        [json] if (json) { [take] take(0); }
+    [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
+        [take] take(0);
         [strings] strings[0] = 1;
     } else {
         [integer] lowBound = integer(2);
@@ -86,23 +84,23 @@ unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,
     [valid] if (!valid) { [error] error("range"); }
     [] return 0;
 }
-unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,readView,wire,need,take,inputs,storeRow,error,parameter,readWord,bounds,currentToken] {
+unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,readRange,beginParameter,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
     [wire] var json = wire[0];
     [json] var end = json ? "]" : ")";
     [need,json] need(json ? "[" : "(");
     [take,end] if (take(end)) { [] return 0; }
     [inputs,s,take] while (!inputs[s] || take(",")) {
-        [storeRow,inputs,s] var n = storeRow(inputs[s,1],8);
-        [n] if (!n) { [error] error("arity"); }
-        [s,n] var p = s*8+n-1;
+        [beginParameter,s,inputs] var p = beginParameter(s,inputs[s,1]);
+        [p] if (!p) { [error] error("arity"); }
+        [parameterRow,p] var d = parameterRow(p);
         [json] if (json) { [need] need("["); }
         [argLine,p,row,currentToken] argLine[p] = row(currentToken);
         [parameter,p,readWord] parameter[p] = readWord(1);
-        [json] if (!json) { [readView,s,p] readView(s,p); }
+        [json] if (!json) { [readRange,d] readRange(d); }
         [need,json] need(json ? "," : ":");
         [bounds,s,p] bounds(s,p);
-        [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
-        [parameterRow,paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[parameterRow(p)]) { [error] error("string-array"); }
+        [json] if (json) { [readRange,d] readRange(d); [need] need("]"); }
+        [paramUnit,p,extent,d] if (paramUnit[p]=="$string" && extent[d]) { [error] error("string-array"); }
     }
     [need,end] return need(end);
 }

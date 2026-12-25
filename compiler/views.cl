@@ -1,18 +1,7 @@
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
 buffer viewCells[1025];
-unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,viewCells,reserveCells,error,indexUnit,dimension] {
-    [wire] var json = wire[0];
-    [take,json] if (!take(json ? "," : "[")) { [] return 0; }
-    [json] if (json) { [need] need("["); }
-    [parameterRow,p] var d = parameterRow(p);
-    [extent,d,integer] extent[d] = integer(0);
-    [viewCells,s,reserveCells,extent,d] var used = reserveCells(viewCells[s],extent[d]);
-    [used] if (used<0) { [error] error("array-size"); }
-    [viewCells,s,used] viewCells[s] = used;
-    [indexUnit,d,dimension] indexUnit[d] = dimension(1);
-    [need] return need("]");
-}
+
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.

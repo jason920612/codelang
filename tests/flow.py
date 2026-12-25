@@ -3164,6 +3164,34 @@ proc last implements Last {{
 def check_views():
     text = (root / "examples/views.cl").read_text(encoding="utf-8")
     src, graph = work / "views.cl", work / "views.json"
+    # Eight parameters and 1024 input cells are separate limits. A local
+    # array with 1024 cells has its own budget, including in graph input.
+    limits = """intent Wide(left[511 @Slot]: 0..1, right[513]: 0..1, word: string,
+            a: 0..1, b: 0..1, c: 0..1, d: 0..1, e: 0..1) -> string {
+    uses [];
+    ensures result == word;
+}
+proc wide implements Wide {
+    [word] var text: string = word;
+    [] var data[1024 @Slot]: 0..1 = 0;
+    [text] return text;
+}"""
+    src.write_text(limits)
+    packed = invoke(clc, "graph", src, "--strict")
+    graph.write_bytes(packed)
+    assert invoke(clc, "graph", graph, "--strict") == packed
+    report = json.loads(invoke(clc, "effects", graph))["functions"][0]
+    assert report["inputCells"] == report["localCells"] == 1024
+    for size, graph_error in [(0, "array-size"), (514, "array-size"), (9223372036854775807, "range")]:
+        src.write_text(limits.replace("right[513]", f"right[{size}]"))
+        invoke(clc, "check", src, "--strict", error="array-size")
+        data = json.loads(packed)
+        data["functions"][0]["inputs"][1][2][0] = size
+        graph.write_text(json.dumps(data))
+        invoke(clc, "check", graph, "--strict", error=graph_error)
+    src.write_text(limits.replace("e: 0..1)", "e: 0..1, extra: 0..1)"))
+    invoke(clc, "check", src, "--strict", error="arity")
+
     src.write_text(text)
     graph.write_bytes(invoke(clc, "graph", src, "--strict"))
     src.write_bytes(invoke(clc, "source", graph))

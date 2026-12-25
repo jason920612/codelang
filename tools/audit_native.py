@@ -309,7 +309,7 @@ WORD_INPUTS = {
 }
 INTEGER_INPUTS = {
     "primary": [1, 0], "readBuffer": [0], "graphExpr": [2], "bounds": [2, 2],
-    "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "readView": [0], "loadProgram": [3],
+    "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "loadProgram": [3],
 }
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
@@ -1699,8 +1699,7 @@ TOKEN_READERS = {
     "integer": ["tokenText", "tokenKind"],
     "primary": ["tokenKind"] * 3, "procBlock": ["tokenKind", "tokenText", "tokenText"],
     "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
-    "readPure": ["tokenText"], "readRange": ["tokenKind", "tokenKind", "tokenText"],
-    "bounds": ["tokenKind", "tokenText"],
+    "readPure": ["tokenText"],
 }
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
@@ -1712,8 +1711,8 @@ TOKEN_QUERIES = {
     "readUpdate": (5, 1), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
-TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
-TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
+TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", *TOKEN_READERS, *TOKEN_QUERIES)))
+TOKEN_FUNCTIONS = ("row", "peek", "typeToken", "nextToken", "setToken", "pop")
 
 
 # C parses a leading zero as octal. Suppress exactly the places
@@ -2458,7 +2457,7 @@ def check_format_output(procedures):
 
 UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
-                   "factor", "canonicalUnit", "dimension", "bounds", "readParams", "readView", "parseFactors", "bindFlow", "bindName")
+                   "factor", "canonicalUnit", "dimension", "bounds", "readParams", "readRange", "parseFactors", "bindFlow", "bindName")
 
 
 def join_source(spec, module):
@@ -2509,6 +2508,26 @@ def check_unit_contracts(functions):
                 and spec.get("requires") == pre and spec.get("updates") == writes
                 and spec["uses"] == list(uses) and spec.get("ensures"), name + ": incorrect unit interface")
         return spec["ensures"]
+
+    rule = contract_rule(functions, ("cellOwner", "beginParameter", "declareWidth"), "array declaration")
+    rule("cellOwner", [["descriptor", [1, 24583]]], [0, 1024],
+         ["?:", ["<", "descriptor", 16392], 0, ["/", ["-", "descriptor", 16384], 8]])
+    n = at("sizeCell")
+    rule("beginParameter", [["specId", [1, 1024]], ["sizeCell", [0, 8], [1]]], [0, 8199],
+         ["?:", ["==", n, 8], 0, ["+", ["*", "specId", 8], n]],
+         writes=["sizeCell", 0, ["?:", ["<", n, 8], ["+", n, 1], 8]])
+    cells, total, view = [0, 1024, "Cells"], at("total"), [">", "ownerId", 0]
+    free, zero = ["-", 1024, total], ["==", "width", 0]
+    reserve = ["&&", ["&&", view, [">", "width", 0]], ["<=", "width", free]]
+
+    def admit(failure, success):
+        return ["?:", view, ["?:", ["||", zero, [">", "width", free]], failure, success],
+                ["?:", ["||", [">", "width", 1024], ["&&", zero, ["==", "json", 0]]], failure, success]]
+
+    rule("declareWidth", [["sizeCell", cells, [1]], ["total", cells, [1]],
+                          ["width", [0, str((1 << 63) - 1), "Cells"]], ["ownerId", [0, 1024]], ["json", [0, 1]]],
+         [0, 1], admit(0, 1), writes=[["total", 0, ["?:", reserve, ["+", total, "width"], total]],
+                                      ["sizeCell", 0, admit(n, "width")]], uses=["ReserveCells"], width="i64")
 
     size = ["#", "text"]
     reciprocal = ["&&", ["&&", [">=", size, 2], ["==", at("text"), ord("1")]], ["==", at("text", 1), ord("/")]]
@@ -2992,9 +3011,9 @@ def check_unit_storage(procedures, buffers):
 
     check_sites(procedures, "dimension", {
         "bounds": [["set", "tag", call("dimension", 1)]],
-        "readView": [unit("indexUnit", "d", 1)],
-        "readRange": [unit(name, "i", optional) for name, optional in
-                      (("indexUnit", 1), ("varUnit", 0), ("indexUnit", 1), ("varUnit", 1))],
+        "readRange": [unit("indexUnit", "i", 1),
+                      ["set", at("varUnit", "i"), ["?:", take("null"), 0, call("dimension", 0)]],
+                      unit("indexUnit", "i", 1), unit("varUnit", "i", 1)],
         "readFn": [unit("declaredUnit", "i", 1)], "graphFn": [unit("declaredUnit", "i", 0)],
     })
     separator = call("take", ["?:", at("wire"), text(","), text("@")])
@@ -3015,13 +3034,14 @@ def check_unit_storage(procedures, buffers):
         cells = [cell(name, index) for name in names]
         return ["set", "valid", call("storeBounds", *cells, "lowBound", "highBound", "tag", at("wide", "s"))]
 
-    token = at("currentToken")
-    quoted = ["&&", ["==", call("tokenKind", token), 3], ["==", call("tokenText", token), text("string")]]
-    require({p["proc"] for p in procedures if "storeBounds" in p["uses"]} == {"bounds"} and bodies["bounds"] == [
-        ["var", "json", at("wire")], guard("json", do("need", text("["))),
-        ["var", "textType", ["?:", "json", quoted, take("string")]],
+    graph_mode = ["var", "json", ["!=", at("wire"), 0]]
+    is_string = call("typeToken", "currentToken", "json", text("string"))
+    enable = [do("take", 0), ["set", at("strings"), 1]]
+    require({p["proc"] for p in procedures if "storeBounds" in p["uses"]} == {"bounds", "readRange"}
+            and bodies["bounds"] == [
+        graph_mode, guard("json", do("need", text("["))),
         ["var", "lowBound", 0], ["var", "highBound", 4096 * 131072], ["var", "tag", marker],
-        ["if", "textType", [guard("json", do("take", 0)), ["set", at("strings"), 1]], [
+        ["if", is_string, enable, [
             ["set", "lowBound", call("integer", 2)], do("need", ["?:", "json", text(","), text("..")]),
             ["set", "highBound", call("integer", 2)], ["set", "tag", call("dimension", 1)]]],
         guard("json", do("need", text("]"))), ["var", "valid", 0],
@@ -3033,15 +3053,15 @@ def check_unit_storage(procedures, buffers):
     def delimiter(graph, source):
         return ["?:", "json", text(graph), text(source)]
 
-    view = do("readView", "s", "p")
-    array = at("extent", parameter_row("p"))
+    view = do("readRange", "d")
+    array = at("extent", "d")
     require(bodies["readParams"] == [
         ["var", "json", at("wire")], ["var", "end", delimiter("]", ")")],
         do("need", delimiter("[", "(")), guard(call("take", "end"), ["return", 0]),
         ["while", ["||", ["!", at("inputs", "s")], take(",")], [
-            ["var", "n", call("storeRow", cell("inputs", "s"), 8)],
-            guard(["!", "n"], do("error", text("arity"))),
-            ["var", "p", ["-", ["+", ["*", "s", 8], "n"], 1]],
+            ["var", "p", call("beginParameter", "s", cell("inputs", "s"))],
+            guard(["!", "p"], do("error", text("arity"))),
+            ["var", "d", parameter_row("p")],
             guard("json", do("need", text("["))),
             ["set", at("argLine", "p"), call("row", "currentToken")],
             ["set", at("parameter", "p"), call("readWord", 1)],
@@ -3049,15 +3069,36 @@ def check_unit_storage(procedures, buffers):
             guard("json", view, do("need", text("]"))),
             guard(["&&", ["==", at("paramUnit", "p"), marker], array], do("error", text("string-array")))]],
         ["return", call("need", "end")]], "readParams: incorrect parameter allocation or ordering")
-    total, width = at("viewCells", "s"), at("extent", "d")
-    require({p["proc"] for p in procedures if "readView" in p["uses"]} == {"readParams"} and
-            bodies["readView"] == [
-        ["var", "json", at("wire")], guard(["!", call("take", delimiter(",", "["))], ["return", 0]),
-        guard("json", do("need", text("["))), ["var", "d", parameter_row("p")],
-        ["set", width, call("integer", 0)], ["var", "used", call("reserveCells", total, width)],
-        guard(["<", "used", 0], do("error", text("array-size"))), ["set", total, "used"],
-        unit("indexUnit", "d", 1), ["return", call("need", text("]"))]],
-        "readView: incorrect extent or accumulated cell count")
+
+    # A graph local carries a mandatory width (zero for a scalar); an
+    # explicit view must have a positive width in either spelling.
+    check_sites(procedures, "readRange", {"procBlock": [do("readRange", "i")],
+                                         "graphBlock": [do("readRange", "i")], "readParams": [view, view]})
+    local, length, extent, index = ["!", "owner"], at("lengthName", "i"), at("extent", "i"), at("indexUnit", "i")
+    low, high = at("varLo", "i"), at("varHi", "i")
+    named = ["&&", local, call("typeToken", "currentToken", "json", 0)]
+    fixed = [["var", "valid", call("declareWidth", cell("extent", "i"), cell("viewCells", "owner"),
+                                   call("integer", 0), "owner", "json")],
+             guard(["!", "valid"], do("error", text("array-size")))]
+    shape = [guard("json", do("need", text("["))),
+             ["if", named, [["set", length, call("readWord", 1)]], fixed],
+             ["if", ["&&", "json", local], [do("need", text(","))],
+              [unit("indexUnit", "i", 1), do("need", text("]"))]]]
+    string = [guard(["||", ["||", extent, length], index], do("error", text("string-array"))), *enable,
+              do("storeBounds", cell("varLo", "i"), cell("varHi", "i"), cell("varUnit", "i"),
+                 0, 4096 * 131072, marker, 1)]
+    tags = guard(take(","), ["set", at("varUnit", "i"), ["?:", take("null"), 0, call("dimension", 0)]],
+                 unit("indexUnit", "i", 1),
+                 guard(["&&", ["&&", index, ["!", extent]], ["!", length]], do("error", text("index-unit"))))
+    numeric = [["set", low, call("integer", 2)], do("need", delimiter(",", "..")),
+               ["set", high, call("integer", 2)], guard([">", low, high], do("error", text("range"))),
+               ["if", "json", [tags], [unit("varUnit", "i", 1)]]]
+    require(bodies["readRange"] == [
+        graph_mode, ["var", "owner", call("cellOwner", "i")],
+        guard(["?:", "json", ["||", local, take(",")], take("[")], *shape),
+        guard(["&&", local, ["||", "json", take(":")]], ["set", at("typed", "i"), 1],
+              ["if", is_string, string, numeric], guard("json", do("need", text("]")), do("need", text(",")))),
+        ["return", 0]], "readRange: incorrect extent, cell count or type")
     negative = ["<", "side", 0]
     require(bodies["canonicalUnit"] == [
         ["var", "j", 0], ["var", "total", 0], ["while", more, [
@@ -3448,6 +3489,10 @@ def check_cursor_contracts(functions):
     contract("setToken", [pos, ["current", [0, word[1]], [1]], ["index", index], ["word", word]],
              [0, 65535], [], spelling, [["position", 0, "index"], ["current", 0, "word"]])
     contract("row", [cur], [1, 129048577], ["TokenPosition"], ["/", header, 8])
+    matches = ["&&", ["==", kind, ["?:", ["==", "json", 1], 3, 1]],
+               ["||", ["==", "keyword", 0], ["==", spelling, "keyword"]]]
+    contract("typeToken", [cur, ["json", [0, 1]], ["keyword", [0, 65535]]], [0, 1],
+             ["TokenKind", "TokenText"], ["?:", matches, 1, 0])
     contract("peek", [cur, ["marker", [1, 65535]]], [0, 65535], ["TokenKind", "TokenText"],
              ["?:", ["==", kind, 3], "marker", spelling])
 
@@ -3804,6 +3849,8 @@ def check_token_storage(procedures, buffers):
         "lex": [at("tokens", "n")] * 2,
         "traceDictionary": [call(field, at("traceRows", "j")) for field in ("tokenText", "tokenKind", "tokenPosition")],
         "take": [ahead, consume],
+        "bounds": [call("typeToken", "currentToken", "json", ["text", "string"])],
+        "readRange": [call("typeToken", "currentToken", "json", t) for t in (0, ["text", "string"])],
         "procBlock": [at("tokens", ahead), *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
         "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
                         select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
@@ -4493,7 +4540,7 @@ def check_write_history(procedures):
         ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
-        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock", "readParams"}),
+        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopPredicate", {"emptyLoop"}), ("loopOperands", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),

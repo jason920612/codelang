@@ -430,6 +430,18 @@ proc peek implements Peek {
     [tokenText,current] return tokenText(current[0]);
 }
 
+// Named lengths and the string type must be identifiers in source and
+// quoted words in a graph. Zero accepts any spelling of that kind.
+intent TypeToken<i64>(current[1]: 524288..67658620665855, json: 0..1, keyword: 0..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result == ((current[0] / 65536) % 8 == (json == 1 ? 3 : 1) &&
+        (keyword == 0 || current[0] % 65536 == keyword) ? 1 : 0);
+}
+proc typeToken implements TypeToken {
+    [tokenKind,current,json] if (tokenKind(current[0]) != (json == 1 ? 3 : 1)) { [] return 0; }
+    [keyword,tokenText,current] return keyword == 0 || tokenText(current[0]) == keyword ? 1 : 0;
+}
+
 // Zero requests the old spelling, including the empty string. Positive
 // requests match syntax only. A failed match never consumes the token.
 // A requested advance at EOF or the physical limit leaves both cells intact and returns -1.

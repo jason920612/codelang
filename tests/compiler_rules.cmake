@@ -445,6 +445,28 @@ string(REPLACE "valid == 1 ? highValue : highCell[0]" "valid == 0 ? highValue : 
 reject("${broken}" "update-value highCell")
 string(REPLACE "valid == 1 ? tag : unitCell[0]" "valid == 1 ? tag : 0" broken "${original}")
 reject("${broken}" "update-value unitCell")
+# Source and graph declarations use the same checked array layout.
+string(REPLACE "descriptor < 16392 ? 0 : (descriptor - 16384) / 8;"
+               "descriptor < 16393 ? 0 : (descriptor - 16384) / 8;" broken "${original}")
+reject("${broken}" "postcondition.*CellOwner|proof-required.*CellOwner")
+string(REPLACE "return n < 8 ? specId * 8 + n : 0;"
+               "return n < 7 ? specId * 8 + n : 0;" broken "${original}")
+reject("${broken}" "postcondition.*BeginParameter|proof-required.*BeginParameter")
+string(REPLACE "sizeCell[0] = n == 8 ? 8 : n + 1;"
+               "sizeCell[0] = n == 8 ? 0 : n + 1;" broken "${original}")
+reject("${broken}" "update-value sizeCell")
+string(REPLACE "width > 1024 || width == 0 && json == 0 ? 0 : 1;"
+               "width > 1024 || width == 0 && json == 1 ? 0 : 1;" broken "${original}")
+reject("${broken}" "update-value sizeCell|proof-required DeclareWidth|postcondition.*DeclareWidth")
+string(REPLACE "total[0] = used < 0 ? total[0] : used;"
+               "total[0] = used < 0 ? 0 : used;" broken "${original}")
+reject("${broken}" "update-value total")
+string(REPLACE "sizeCell[0] = used < 0 ? sizeCell[0] : width;"
+               "sizeCell[0] = used < 0 ? 0 : width;" broken "${original}")
+reject("${broken}" "update-value sizeCell")
+string(REPLACE "tokenKind(current[0]) != (json == 1 ? 3 : 1)"
+               "tokenKind(current[0]) != (json == 1 ? 1 : 3)" broken "${original}")
+reject("${broken}" "postcondition.*TypeToken|proof-required.*TypeToken")
 string(REPLACE "if (#unit == 0)" "if (#unit == 1)" broken "${original}")
 reject("${broken}" "proof-required ShowUnit")
 string(REPLACE "[json] if (json == 1) { [unit] return" "[json] if (json == 0) { [unit] return" broken "${original}")

@@ -614,6 +614,27 @@ fn parameterRow implements ParameterRow {
     return [position] = position + 16384;
 }
 
+// Zero denotes a local declaration. Each group of eight parameter rows
+// belongs to one intent, starting at parameterRow(8).
+intent CellOwner(descriptor: 1..24583) -> 0..1024 {
+    uses [];
+    ensures result == (descriptor < 16392 ? 0 : (descriptor - 16384) / 8);
+}
+fn cellOwner implements CellOwner {
+    return [descriptor] = descriptor < 16392 ? 0 : (descriptor - 16384) / 8;
+}
+
+intent BeginParameter(specId: 1..1024, sizeCell[1]: 0..8) -> 0..8199 {
+    uses [];
+    updates sizeCell[0] = sizeCell[0] < 8 ? sizeCell[0]+1 : 8;
+    ensures result == (sizeCell[0] == 8 ? 0 : specId * 8 + sizeCell[0]);
+}
+proc beginParameter implements BeginParameter {
+    [sizeCell] var n: 0..8 = sizeCell[0];
+    [sizeCell,n] sizeCell[0] = n == 8 ? 8 : n + 1;
+    [n,specId] return n < 8 ? specId * 8 + n : 0;
+}
+
 intent ViewSlot(specId: 1..1024, position: 0..7, width: 0..1024) -> 0..24583 {
     uses [ParameterRow];
     ensures result == (width == 0 ? 0 : 16384 + specId * 8 + position);

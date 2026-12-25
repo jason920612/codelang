@@ -20,43 +20,44 @@ buffer rankExpr[16384];
 buffer scopeAt[16384];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [strings,tokenText,tokenKind,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
-    [wire] var json = wire[0];
-    [json,take] if (json || take("[")) {
+// A graph local carries its width and type in one bracketed record.
+// Formal views carry a separate width, after the type in a graph and
+// before it in source. Only a local can name a length parameter.
+unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+    [wire] var json = wire[0]!=0;
+    [cellOwner,i] var owner = cellOwner(i);
+    [owner,json,take] if (json ? !owner || take(",") : take("[")) {
         [json] if (json) { [need] need("["); }
-        [tokenKind,json,currentToken] if (tokenKind(currentToken[0])==(json ? 3 : 1)) { [lengthName,i,readWord] lengthName[i] = readWord(1); }
+        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) { [lengthName,i,readWord] lengthName[i] = readWord(1); }
         else {
-            [extent,i,integer] extent[i] = integer(0);
-            [extent,i,json] if (extent[i]>1024 || (!json && !extent[i])) { [error] error("array-size"); }
+            [declareWidth,extent,i,viewCells,owner,integer,json] var valid =
+                declareWidth(extent[i,1],viewCells[owner,1],integer(0),owner,json);
+            [valid] if (!valid) { [error] error("array-size"); }
         }
-        [json] if (!json) { [indexUnit,i,dimension] indexUnit[i] = dimension(1); }
-        [need,json] need(json ? "," : "]");
+        [json,owner] if (json && !owner) { [need] need(","); }
+        else { [indexUnit,i,dimension] indexUnit[i] = dimension(1); [need] need("]"); }
     }
-    [json,take] if (json || take(":")) {
+    [owner,json,take] if (!owner && (json || take(":"))) {
         [typed,i] typed[i] = 1;
-        [json,tokenKind,currentToken,tokenText,take] var textType = json ?
-            tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
-        [textType] if (textType) {
+        [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
             [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
-            [json] if (json) { [take] take(0); [need] need("]"); [need] need(","); }
+            [take] take(0);
             [strings] strings[0] = 1;
-            [varUnit,i] varUnit[i] = "$string";
-            [varLo,i] varLo[i] = 0;
-            [varHi,i] varHi[i] = 536870912;
-            [] return 0;
+            [storeBounds,varLo,i,varHi,varUnit] storeBounds(varLo[i,1],varHi[i,1],varUnit[i,1],0,536870912,"$string",1);
+        } else {
+            [varLo,i,integer] varLo[i] = integer(2);
+            [need,json] need(json ? "," : "..");
+            [varHi,i,integer] varHi[i] = integer(2);
+            [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
+            [json] if (json) {
+                [take] if (take(",")) {
+                    [varUnit,i,take,dimension] varUnit[i] = take("null") ? 0 : dimension(0);
+                    [indexUnit,i,dimension] indexUnit[i] = dimension(1);
+                    [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
+                }
+            } else { [varUnit,i,dimension] varUnit[i] = dimension(1); }
         }
-        [varLo,i,integer] varLo[i] = integer(2);
-        [need,json] need(json ? "," : "..");
-        [varHi,i,integer] varHi[i] = integer(2);
-        [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
-        [json] if (json) {
-            [take] if (take(",")) {
-                [take] if (!take("null")) { [varUnit,i,dimension] varUnit[i] = dimension(0); }
-                [indexUnit,i,dimension] indexUnit[i] = dimension(1);
-                [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
-            }
-            [need] need("]"); [need] need(",");
-        } else { [varUnit,i,dimension] varUnit[i] = dimension(1); }
+        [json] if (json) { [need] need("]"); [need] need(","); }
     }
     [] return 0;
 }
