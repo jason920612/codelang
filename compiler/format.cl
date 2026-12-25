@@ -51,27 +51,58 @@ proc argType implements ArgType {
 }
 
 // Keep printable ASCII except for C delimiters and possible trigraphs.
-// For an escaped byte pack its three octal digits into decimal places.
-intent LiteralCode(c: 1..255) -> -1..377 {
+// A zero byte marks the end of the last literal span.
+intent LiteralCode(c: 0..255) -> -1..255 {
     uses [];
-    ensures result == (c < 32 || c >= 127 || c == 34 || c == 63 || c == 92 ?
-        100 * (c / 64) + 10 * (c / 8 % 8) + c % 8 : -1);
+    ensures result == (c < 32 || c >= 127 || c == 34 || c == 63 || c == 92 ? c : -1);
 }
 proc literalCode implements LiteralCode {
-    [c] if (c >= 32 && c <= 126 && c != 34 && c != 63 && c != 92) { [] return -1; }
-    [c] return 100 * (c / 64) + 10 * (c / 8 % 8) + c % 8;
+    [c] return c >= 32 && c <= 126 && c != 34 && c != 63 && c != 92 ? -1 : c;
 }
 
-// num writes no leading zeroes. Include them with the backslash so the
-// next byte is always outside the three-digit C escape.
-intent OctalPrefix(code: 0..377) -> string {
+// NUL closes the literal. Every other boundary takes exactly three
+// octal digits so the next byte cannot extend the escape.
+intent LiteralEnd(c: 0..255, digits: string) -> string {
     uses [];
-    ensures result == (code < 10 ? "\\00" : code < 100 ? "\\0" : "\\") &&
-        #result + (code >= 100 ? 3 : code >= 10 ? 2 : 1) == 4;
+    requires digits == "01234567";
+    ensures result == (c == 0 ? "\"" : "\\" + digits[c/64:c/64+1] +
+        digits[c/8%8:c/8%8+1] + digits[c%8:c%8+1]) && #result == (c == 0 ? 1 : 4);
 }
-proc octalPrefix implements OctalPrefix {
-    [code] if (code >= 100) { [] return "\\"; }
-    [code] return code >= 10 ? "\\0" : "\\00";
+proc literalEnd implements LiteralEnd {
+    [c] if (c == 0) { [] return "\""; }
+    [digits,c] return "\\" + digits[c/64:c/64+1] + digits[c/8%8:c/8%8+1] + digits[c%8:c%8+1];
+}
+
+// Stream the original bytes without allocating an interned substring.
+intent LiteralRun(text: string, first: 0..4095, end: 1..4096) -> string {
+    uses [];
+    requires first < end && end <= #text;
+    ensures result == text[first:end] && #result == end-first;
+}
+proc literalRun implements LiteralRun {
+    [text,first,end] return text[first:end];
+}
+
+// Source and C calls share their argument list. Only C prefixes the name.
+intent CallHead(name: string, native: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (native == 1 ? "f_" : "") + name + "(" && #result <= 66;
+}
+proc callHead implements CallHead {
+    [native,name] return (native == 1 ? "f_" : "") + name + "(";
+}
+
+// Emit the infix operator, or compare the signed string-order result with zero.
+intent OperatorText(kind: string, comparison: 0..1) -> string {
+    uses [];
+    requires #kind > 0 && #kind <= 2;
+    ensures result == (comparison == 1 ? ")" + kind + "0)" :
+        kind == "?:" ? " ? " : " " + kind + " ") && #result <= 5;
+}
+proc operatorText implements OperatorText {
+    [comparison,kind] return comparison == 1 ? ")" + kind + "0)" :
+        kind == "?:" ? " ? " : " " + kind + " ";
 }
 
 // Sixteen 63-byte names and their separators, with a leading 1 if

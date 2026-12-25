@@ -1413,8 +1413,15 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("make", ["call", "markResult", "k", "v", ["text", "id"], ["text", "at"], ["text", "span"], ["text", "result"]],
          ["call", "markResult", "k", "v", ["text", "id"], ["text", "at"], ["text", "text"], ["text", "result"]]),
         ("readOperands", ["!", "attached"], 0),
-        ("showExpr", ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], 1],
-         ["call", "showExpr", ["at", "child", ["*", "e", 8]], 1]),
+        ("showExpr", ["at", "slot", "e"], ["at", "slot", 0]),
+        ("showExpr", ["call", "showNumber", "v", 2], ["call", "showNumber", "v", 1]),
+        ("showExpr", ["||", ["==", "mode", 1], ["==", "k", ["text", "call"]]], ["==", "mode", 1]),
+        ("showExpr", ["call", "callHead", "v", ["==", "mode", 2]], ["call", "callHead", "v", "mode"]),
+        ("showExpr", ["?:", "j", ["text", ", "], ["text", ""]], ["text", ", "]),
+        ("showExpr", ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], "mode"],
+         ["call", "showExpr", ["at", "child", ["*", "e", 8]], "mode"]),
+        ("showExpr", ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], "mode"],
+         ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], 1]),
         ("showExpr", [">=", ["call", "graphTag", "k"], 8], [">", ["call", "graphTag", "k"], 8]),
         ("showExpr", ["?:", "mode", ["call", "quote", "v"], ["call", "put", "v"]], ["call", "put", "v"]),
         ("showNumber", ["call", "num", "x"], ["call", "num", 0]),
@@ -1433,8 +1440,8 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("loadProgram", ["call", "integer", 3], ["call", "integer", 0]),
         ("readDeclaration", ["call", "readWord", -2], ["call", "readWord", -1]),
         ("field", ["call", "readWord", -1], ["call", "readWord", -2]),
-        ("procExpr", ["call", "showNumber", ["at", "val", "e"], 2],
-         ["call", "showNumber", ["at", "val", "e"], 1]),
+        ("procExpr", [["showExpr", "e"], "return", ["call", "showExpr", "e", 2]],
+         [["showExpr", "e"], "return", ["call", "showExpr", "e", 1]]),
         ("showContract", ["call", "showNumber", ["at", "upper", "p"], "json"],
          ["call", "showNumber", ["at", "lower", "p"], "json"]),
         ("emitModule", ["call", "showNumber", ["at", "lower", "p"], 2],
@@ -2636,7 +2643,11 @@ def check(source, graph, effects):
         for name, field in (("groupHead", "ensures"), ("groupHead", "inputs"), ("indent", "ensures"),
                             ("statementHead", "requires"), ("statementHead", "ensures"), ("proofHead", "ensures"),
                             ("argType", "ensures"), ("argType", "requires"),
-                            ("literalCode", "ensures"), ("octalPrefix", "inputs"), ("octalPrefix", "ensures"),
+                            ("literalCode", "inputs"), ("literalCode", "output"), ("literalCode", "ensures"),
+                            ("literalEnd", "inputs"), ("literalEnd", "requires"), ("literalEnd", "ensures"),
+                            ("literalRun", "inputs"), ("literalRun", "requires"), ("literalRun", "ensures"),
+                            ("operatorText", "requires"), ("operatorText", "ensures"),
+                            ("callHead", "requires"), ("callHead", "ensures"),
                             ("streamTarget", "ensures"), ("cname", "ensures"),
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
                             ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
@@ -2747,15 +2758,27 @@ def check(source, graph, effects):
             ("moduleSignature", ["call", "parameterRow", "p"], ["call", "parameterRow", 0]),
             ("moduleSignature", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
             ("moduleSignature", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
-            ("emitBytes", ["call", "octalPrefix", "code"], ["call", "octalPrefix", "c"]),
-            ("emitBytes", ["call", "num", "code"], ["call", "num", "c"]),
-            ("emitBytes", [["i"], "set", "start", ["+", "i", 1]], [["i"], "set", "start", "i"]),
-            ("emitBytes", [">=", "code", 0], [">", "code", 0]),
-            ("emitBytes", ["<", "i", "sizeInBytes"], ["<=", "i", "sizeInBytes"]),
-            ("showExpr", ["call", "emitBytes", "v"], ["call", "quote", "v"]),
+            ("showExpr", ["!", "mode"], "mode"),
+            ("showExpr", ["<=", "i", ["call", "len", "v"]], ["<", "i", ["call", "len", "v"]]),
+            ("showExpr", ["call", "literalCode", ["call", "byte", "v", "i"]], ["call", "byte", "v", "i"]),
+            ("showExpr", [">=", "code", 0], [">", "code", 0]),
+            ("showExpr", ["<", "start", "i"], ["<=", "start", "i"]),
+            ("showExpr", ["call", "literalRun", "v", "start", "i"], ["call", "literalRun", "v", 0, "i"]),
+            ("showExpr", ["call", "literalEnd", "code", ["text", "01234567"]],
+                         ["call", "literalEnd", "code", ["text", "01234576"]]),
+            ("showExpr", [["i"], "set", "start", ["+", "i", 1]], [["i"], "set", "start", "i"]),
+            ("showExpr", ["call", "operatorText", "k", 0], ["call", "operatorText", "k", 1]),
+            ("showExpr", ["at", "child", ["+", ["*", "e", 8], 2]], ["at", "child", ["+", ["*", "e", 8], 1]]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_format_output(changed), name + ": incorrect formatting")
+        # Preserve the helper calls and their arguments, but move the escape
+        # ahead of the preceding printable bytes or intern the escaped text.
+        printer = next(p["body"] for p in graph["procedures"] if p["proc"] == "showExpr")
+        run, escape, advance = next(s[3] for s in graph_statements(printer) if s[1:3] == ["if", [">=", "code", 0]])
+        for wrong in ([escape, run, advance], [run, [escape[0], "do", escape[2]], advance]):
+            changed = mutate_body("showExpr", [run, escape, advance], wrong)
+            rejects(lambda: check_format_output(changed), "showExpr: altered literal stream")
         usage = next(p["body"][4][3] for p in graph["procedures"] if p["proc"] == "main")
         changed = mutate_body("main", usage, [usage[0], *usage])
         rejects(lambda: check_format_output(changed), "main: extra operation before usage exit")
@@ -2831,6 +2854,10 @@ def check(source, graph, effects):
             ("measure", ["==", "textOp", 2], ["==", "textOp", 1]),
             ("applyValue", ["call", "joinText", "x", "y"], ["call", "joinText", "y", "x"]),
             ("showExpr", ["text", "cl_text_span(v"], ["text", "cl_text_join(v"]),
+            ("showExpr", ["at", "child", ["+", ["*", "e", 8], 1]], ["at", "child", ["*", "e", 8]]),
+            ("showExpr", ["call", "operatorText", "k", 1], ["call", "operatorText", "k", 0]),
+            ("showExpr", ["call", "showExpr", "y", 2], ["call", "showExpr", "x", 2]),
+            ("showExpr", ["!", "own"], "own"),
             ("showExpr", ["call", "operatorClass", ["call", "byte", "k", 0], ["call", "byte", "k", 1]], 3),
             ("showExpr", ["&&", ["==", "k", ["text", "at"]], ["!", ["at", "extent", ["at", "target", "e"]]]], 0),
             ("showExpr", ["text", "((long long)(unsigned char)v"], ["text", "((long long)(char)v"]),
@@ -2999,6 +3026,8 @@ def check(source, graph, effects):
             ("checkProcExpr", ["slice", "literalCount", "f", 1], ["slice", "literalCount", 0, 1]),
             ("showC", ["at", "literalCount", "f"], ["at", "literalCount", 0]),
             ("procExpr", ["call", "num", ["at", "slot", "e"]], ["call", "num", ["at", "slot", 0]]),
+            ("procExpr", [["showExpr", "e"], "do", ["call", "showExpr", "e", 2]],
+                         [["showExpr", "e"], "do", ["call", "showExpr", "e", 1]]),
             ("procExpr", ["?:", ["at", "slot", "e"], ["text", "w_"], ["text", "z_"]],
                          ["?:", ["at", "slot", "e"], ["text", "z_"], ["text", "w_"]]),
             ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),

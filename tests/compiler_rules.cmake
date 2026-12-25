@@ -411,10 +411,21 @@ string(REPLACE "position == 6 ? \"_6\" : \"_7\")))" "position == 6 ? \"_7\" : \"
 reject("${broken}" "(proof-required|postcondition) ArgType")
 string(REPLACE "c != 34 && c != 63 && c != 92" "c != 34 && c != 64 && c != 92" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) LiteralCode")
-string(REPLACE "return 100 * (c / 64) + 10 * (c / 8 % 8)" "return 100 * (c / 64) + 10 * (c / 16 % 8)" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) LiteralCode")
-string(REPLACE "[code] return code >= 10 ?" "[code] return code > 10 ?" broken "${original}")
-reject("${broken}" "(proof-required|postcondition) OctalPrefix")
+# NUL closes the literal. Every other escape needs three octal digits.
+string(REPLACE [=[[digits,c] return "\\" + digits[c/64:c/64+1] + digits[c/8%8:c/8%8+1]]=]
+               [=[[digits,c] return "\\" + digits[c/64:c/64+1] + digits[c/16%8:c/16%8+1]]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralEnd")
+string(REPLACE [=[[c] if (c == 0) { [] return "\""; }]=]
+               [=[[c] if (c == 1) { [] return "\""; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralEnd")
+string(REPLACE "return text[first:end];" "return text[first+1:end];" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LiteralRun")
+string(REPLACE [=[[native,name] return (native == 1 ?]=]
+               [=[[native,name] return (native == 0 ?]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) CallHead")
+string(REPLACE [=[[comparison,kind] return comparison == 1 ?]=]
+               [=[[comparison,kind] return comparison == 0 ?]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OperatorText")
 # A possibly empty suffix gives a weak order. Direction matters.
 string(REPLACE "least == 0 ? 2 : 1" "least == 0 ? 1 : 2" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) PrefixOrder")

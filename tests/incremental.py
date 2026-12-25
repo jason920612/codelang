@@ -573,8 +573,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     sys.path.insert(0, str(ROOT / "tools"))
     from build import partition
     from audit_native import (check_join_preamble, check_format_output, check_argument_layout, check_contract_import, check_declarations, check_edge_index,
-                              check_frame_access, check_graph_expression, check_literal_layout, check_token_storage, check_unit_storage,
-                              check_trace_storage, check_value_arguments, check_write_history, check_entry_witness, check_equation_projection,
+                              check_expression_storage, check_frame_access, check_graph_expression, check_literal_layout,
+                              check_token_storage, check_unit_storage, check_trace_storage, check_value_arguments,
+                              check_write_history, check_entry_witness, check_equation_projection,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
                               check_interval_calls, check_range_flow, check_term_evidence)
     original = {}
@@ -628,7 +629,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_windows, "incorrect window binding"),
         ("readCell", "spanText(sourceId, lo[pos], lo[end])", "spanText(sourceId, lo[end], lo[pos])",
          check_windows, "incorrect window binding"),
-        ("emitBytes", "octalPrefix(code)", "octalPrefix(1 + 0 * code)",
+        ("showExpr", 'literalEnd(code, "01234567")', 'literalEnd(1 + 0 * code, "01234567")',
          check_format_output, "incorrect C literal output"),
         ("showBlock", "(j ? rankDeps[i] : invDeps[i])", "(j ? invDeps[i] : rankDeps[i])",
          check_format_output, "incorrect expression, proof or branch"),
@@ -817,7 +818,9 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_literal_layout, "incorrect temporary pair"),
         ("bindFlow", "executable(after[i], statementAfter[after[i]])",
          "executable(after[i], statementAfter[i])", check_edge_index, "wrong flow continuation"),
-        ("showExpr", "showExpr(child[((e * 8) + j)], 1)", "showExpr(child[((e * 8) + 0 * j)], 1)",
+        ("procExpr", "return showExpr(e, 2);", "return showExpr(e, 1);",
+         check_expression_storage, "incorrect numeric literal forwarding"),
+        ("showExpr", "showExpr(child[((e * 8) + j)], mode)", "showExpr(child[((e * 8) + 0 * j)], mode)",
          check_graph_expression, "incorrect graph expression serialization"),
         ("showNumber", "num(x);", "num(0 * x);", check_graph_expression, "incorrect graph integer serialization"),
         ("showNumber", "(-9223372036854775807LL - 1LL)", "(-9223372036854775807LL - 0LL)",
@@ -910,7 +913,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         assert [k for k in original if altered[k] != original[k]] == ["z_" + owner]
         graph = json.loads(execute(CLC, "graph", source)[0])
         try:
-            if audit in (check_token_storage, check_unit_storage):
+            if audit in (check_expression_storage, check_token_storage, check_unit_storage):
                 audit(graph["procedures"], dict(graph["buffers"]))
             elif audit in (check_argument_layout, check_trace_storage, check_product_evidence):
                 audit(graph["procedures"], graph["functions"])

@@ -319,7 +319,6 @@ INTEGER_INPUTS = {
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
 INTEGER_OUTPUTS = {
-    "procExpr": [(at("val", "e"), 2)],
     "showRange": [(at(k, "i"), "json") for k in ("varLo", "varHi")],
     "showExpr": [("v", 2), ("v", "mode")],
     "showContract": [(at(k, "p"), "json") for k in ("lower", "upper")] +
@@ -336,7 +335,7 @@ GRAPH_ROOTS = {"graphFn": (3, 1), "graphBlock": (2, 1),
                "readIntent": (2, 0), "readFn": (1, 0), "procBlock": (5, 0),
                "readProof": (2, ["!=", "json", 0]), "readClause": (2, ["!=", "json", 0])}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
-                         "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+                         "integer", "showNumber", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand(node="e", position="j"):
@@ -580,6 +579,15 @@ def check_expression_storage(procedures, buffers):
     check_graph_expression(procedures)
 
 
+def call_close():
+    # A graph edge never consults target. A C call borrows .data only
+    # when its result is a string and the enclosing expression borrows.
+    borrowed = ["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
+                ["==", at("outUnit", at("spec", at("target", "e"))), ["text", "$string"]]]
+    return ["return", call("put", ["?:", ["==", "mode", 1], ["text", "]"],
+                                  ["?:", borrowed, ["text", ").data"], ["text", ")"]]])]
+
+
 def check_graph_expression(procedures):
     """Bind serialized proof and C keys to the complete ordered expression tree."""
     from prove_runtime import require
@@ -657,29 +665,37 @@ def check_graph_expression(procedures):
         require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args) for args in sites],
                 name + ": incorrect integer output mode or value")
 
+    raw = operations(owners["procExpr"]["body"])
+    require(raw[3:4] == [guard(tag("num"), ["return", call("showExpr", "e", 2)])],
+            "procExpr: incorrect numeric literal forwarding")
+
     # Each mode-1 path returns within this prefix. Unary minus and binary
     # subtraction share a tag but have distinct operand counts.
     graph, native = ["==", "mode", 1], ["==", "mode", 2]
     named = [">=", call("graphTag", "k"), 8]
     child = at("child", ["+", ["*", "e", 8], "j"])
     expr = owners["showExpr"]
-    require(expr["args"] == ["e", "mode"] and operations(expr["body"][:7]) == [
-        ["var", "k", at("op", "e")], ["var", "v", at("val", "e")],
+    head = ["if", graph, [
+        put("["), ["do", call("quote", ["?:", tag("neg"), ["text", "-"], "k"])],
+        guard(named, put(","), ["do", call("quote", "v")])],
+        [["stream", call("put", call("callHead", "v", native))]]]
+    comma = ["?:", graph, ["text", ","], ["?:", "j", ["text", ", "], ["text", ""]]]
+    require(expr["args"] == ["e", "mode"] and operations(expr["body"][:8]) == [
+        ["var", "k", at("op", "e")], ["var", "idx", at("slot", "e")], ["var", "v", at("val", "e")],
         ["var", "own", ["==", "mode", 3]],
         guard("own",
-              guard(["&&", ["&&", ["!=", "k", ["text", "call"]], ["!=", "k", ["text", "span"]]], ["!", ["&&", tag("+"), ["==", at("slot", "e"), 3]]]],
+              guard(["&&", ["&&", ["!=", "k", ["text", "call"]], ["!=", "k", ["text", "span"]]], ["!", ["&&", tag("+"), ["==", "idx", 3]]]],
                     put("cl_text_join("), ["do", call("showExpr", "e", 2)], ["return", call("put", ["text", ',"")'])]),
               ["set", "mode", 2]),
         guard(tag("num"),
               guard(native, put("("), ["do", call("showNumber", "v", 2)], ["return", call("put", ["text", ")"])]),
               ["return", call("showNumber", "v", "mode")]),
-        guard(tag("id"), guard(native, put("v"), ["return", call("num", at("slot", "e"))]),
+        guard(tag("id"), guard(native, put("v"), ["return", call("num", "idx")]),
               ["return", ["?:", "mode", call("quote", "v"), call("put", "v")]]),
-        guard(graph, put("["), ["do", call("quote", ["?:", tag("neg"), ["text", "-"], "k"])],
-              guard(named, put(","), ["do", call("quote", "v")]),
+        guard(["||", graph, tag("call")], head,
               ["var", "j", 0], ["while", ["<", "j", at("count", "e")], [
-                  put(","), ["do", call("showExpr", child, 1)], ["set", "j", ["+", "j", 1]]]],
-              ["return", call("put", ["text", "]"])])],
+                  ["do", call("put", comma)], ["do", call("showExpr", child, "mode")], ["set", "j", ["+", "j", 1]]]],
+              call_close())],
         "showExpr: incorrect graph expression serialization")
 
 
@@ -1755,9 +1771,10 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "r
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
                     "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
-                    "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "octalPrefix",
+                    "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
+                    "literalRun", "callHead", "operatorText",
                     "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
-FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
+FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "showEdges", "effects")
 
@@ -2034,13 +2051,25 @@ def check_format_contracts(functions):
     escaped = ["||", ["<", "c", 32], [">=", "c", 127]]
     for char in '"?\\':
         escaped = ["||", escaped, ["==", "c", ord(char)]]
-    packed = ["+", ["+", ["*", 100, ["/", "c", 64]], ["*", 10, ["%", ["/", "c", 8], 8]]], ["%", "c", 8]]
-    rule("literalCode", [["c", [1, 255]]], [-1, 377], ["==", "result", ["?:", escaped, packed, -1]])
-    padding = ["?:", ["<", "code", 10], ["text", "\\00"],
-               ["?:", ["<", "code", 100], ["text", "\\0"], ["text", "\\"]]]
-    places = ["?:", [">=", "code", 100], 3, ["?:", [">=", "code", 10], 2, 1]]
-    rule("octalPrefix", [["code", [0, 377]]], ["string"],
-         ["&&", ["==", "result", padding], ["==", ["+", size, places], 4]])
+    byte = ["c", [0, 255]]
+    rule("literalCode", [byte], [-1, 255], ["==", "result", ["?:", escaped, "c", -1]])
+    zero = ["==", "c", 0]
+    octal = join(["text", "\\"], decimal_digit(["/", "c", 64]), decimal_digit(["%", ["/", "c", 8], 8]),
+                 decimal_digit(["%", "c", 8]))
+    rule("literalEnd", [byte, digits], ["string"],
+         ["&&", ["==", "result", ["?:", zero, ["text", '"'], octal]], ["==", size, ["?:", zero, 1, 4]]],
+         ["==", "digits", ["text", "01234567"]])
+    rule("literalRun", [["text", ["string"]], ["first", [0, 4095]], ["end", [1, 4096]]], ["string"],
+         ["&&", ["==", "result", ["span", "text", "first", "end"]], ["==", size, ["-", "end", "first"]]],
+         ["&&", ["<", "first", "end"], ["<=", "end", ["#", "text"]]])
+    header = join(["?:", ["==", "native", 1], ["text", "f_"], ["text", ""]], "name", ["text", "("])
+    rule("callHead", [["name", ["string"]], ["native", bit]], ["string"],
+         ["&&", ["==", "result", header], ["<=", size, 66]], name_limit)
+    operator = ["?:", ["==", "comparison", 1], join(["text", ")"], "kind", ["text", "0)"]),
+                ["?:", ["==", "kind", ["text", "?:"]], ["text", " ? "], join(["text", " "], "kind", ["text", " "])]]
+    rule("operatorText", [["kind", ["string"]], ["comparison", bit]], ["string"],
+         ["&&", ["==", "result", operator], ["<=", size, 5]],
+         ["&&", [">", ["#", "kind"], 0], ["<=", ["#", "kind"], 2]])
 
 
 def check_sites(procedures, callee, expected):
@@ -2402,8 +2431,8 @@ def check_format_output(procedures):
                          ("bufferLabel", {"reportProcs", "effects"}), ("rawHead", {"showSource"}),
                          ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}),
-                         ("literalCode", {"emitBytes"}), ("octalPrefix", {"emitBytes"}),
-                         ("emitBytes", {"procExpr", "showExpr"})):
+                         ("literalCode", {"showExpr"}), ("literalEnd", {"showExpr"}),
+                         ("literalRun", {"showExpr"}), ("callHead", {"showExpr"}), ("operatorText", {"showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
 
     def guard(test, *body):
@@ -2487,23 +2516,28 @@ def check_format_output(procedures):
         put(["?:", "json", ["text", "]"], ["?:", "branch", ["text", "\n"], closing]])],
         "showBlock: incorrect expression, proof or branch")
 
-    # start..i is the pending direct span. Only a completed escape
-    # advances start, and the last span ends at the input length.
-    span = call("part", "text", "start", ["-", "i", "start"])
-    nonempty = ["<", "start", "i"]
-    prefix = ["stream", call("put", call("octalPrefix", "code"))]
+    # At loop entry start..i contains only direct bytes. At i == len,
+    # byte returns zero, flushing the last span and emitting the closing
+    # quote. start can then be 4097 but cannot reach another slice.
+    expr = bodies["showExpr"]
     quote = ["text", '"']
-    require(bodies["emitBytes"] == [
-        put(quote), ["var", "i", 0], ["var", "start", 0], ["var", "sizeInBytes", call("len", "text")],
-        ["while", ["<", "i", "sizeInBytes"], [
-            ["var", "c", call("byte", "text", "i")], ["var", "code", call("literalCode", "c")],
-            guard([">=", "code", 0], guard(nonempty, put(span)), prefix, num("code"),
-                  ["set", "start", ["+", "i", 1]]), ["set", "i", ["+", "i", 1]]]],
-        guard(nonempty, put(["?:", "start", span, "text"])), ["return", call("put", quote)]],
-        "emitBytes: incorrect C literal output")
-    require(bodies["showExpr"][7] == guard(["==", "k", ["text", "text"]],
-            guard(["==", "mode", 2], ["return", call("emitBytes", "v")]), ["return", call("quote", "v")]),
-            "showExpr: incorrect literal target")
+    flush = guard([">=", "code", 0],
+                  guard(["<", "start", "i"], stream("literalRun", "v", "start", "i")),
+                  stream("literalEnd", "code", ["text", "01234567"]), ["set", "start", ["+", "i", 1]])
+    require(expr[8:9] == [guard(["==", "k", ["text", "text"]],
+        guard(["!", "mode"], ["return", call("quote", "v")]), put(quote), ["var", "start", 0], ["var", "i", 0],
+        ["while", ["<=", "i", call("len", "v")], [
+            ["var", "code", call("literalCode", call("byte", "v", "i"))], flush, ["set", "i", ["+", "i", 1]]]],
+        ["return", 0])], "showExpr: incorrect C literal output")
+
+    width = at("count", "e")
+    unary = ["?:", ["==", "k", ["text", "neg"]], ["text", "-("], ["text", "!("]]
+    third = at("child", ["+", ["*", "e", 8], 2])
+    require(expr[14:] == [
+        put(["?:", ["==", width, 1], unary, ["text", "("]]), ["do", call("showExpr", "x", "mode")],
+        guard([">=", width, 2], stream("operatorText", "k", 0), ["do", call("showExpr", "y", "mode")]),
+        guard(["==", width, 3], put(["text", " : "]), ["do", call("showExpr", third, "mode")]),
+        ["return", call("put", ["text", ")"])]], "showExpr: incorrect operator output")
 
     def parameters(*body):
         return ["while", ["<", "j", at("arity", "f")], [*body, ["set", "j", ["+", "j", 1]]]]
@@ -3046,29 +3080,36 @@ def check_unit_storage(procedures, buffers):
     # A string comparison uses the same operator family as parsing and
     # binding. A variable slot on an indexed expression is not a type tag.
     def operand(position, mode):
-        return do("showExpr", at("child", ["+", args, 1] if position else args), mode)
+        return do("showExpr", "y" if position else "x", mode)
 
     def finish(token):
         return ["return", call("put", token)]
 
     family = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
     index_or_slice = ["||", kind("at"), kind("slice")]
-    emit_text = guard(["||", ["||", "comparing", kind("span")], join],
+    emit_text = guard(["||", ["||", "comparing", kind("span")], ["&&", kind("+"), ["==", "idx", 3]]],
         ["if", kind("span"),
-         [do("put", text("cl_text_span(v")), do("num", at("slot", "e")), do("put", text(","))],
+         [do("put", text("cl_text_span(v")), do("num", "idx"), do("put", text(","))],
          [do("put", ["?:", "comparing", text("(cl_text_different("), text("cl_text_join(")])]],
         operand(0, 2), do("put", text(",")), operand(1, 2),
-        guard("comparing", do("put", text(")")), do("put", "k"), finish(text("0)"))),
+        guard("comparing", ["stream", call("put", call("operatorText", "k", 1))], ["return", 0]),
         finish(["?:", "own", text(")"), text(").data")]))
     emit_access = guard(index_or_slice,
         ["var", "byteAt", ["&&", kind("at"), ["!", at("extent", slot)]]],
         do("put", ["?:", "byteAt", text("((long long)(unsigned char)v"), ["?:", kind("slice"), text("(v"), text("v")]]),
-        do("num", at("slot", "e")), do("put", ["?:", kind("slice"), text("+("), text("[")]),
+        do("num", "idx"), do("put", ["?:", kind("slice"), text("+("), text("[")]),
         operand(0, 2), finish(["?:", "byteAt", text("])"), ["?:", kind("slice"), text("))"), text("]")]]))
-    require(bodies["showExpr"][9] == guard(["==", "mode", 2],
-        ["var", "comparing", ["&&", at("slot", "e"), ["==", family, 3]]], emit_text, emit_access),
+    expr = bodies["showExpr"]
+    native = ["==", "mode", 2]
+    require(expr[1:2] == [["var", "idx", at("slot", "e")]] and expr[9:12] == [
+        ["var", "x", at("child", args)], ["var", "y", at("child", ["+", args, 1])],
+        guard(kind("#"), do("put", ["?:", native, text("((long long)cl_text_length("), text("#(")]),
+              do("showExpr", "x", "mode"), finish(["?:", native, text("))"), text(")")]))],
+        "wrong expression slots, operand order or length")
+    require(expr[12] == guard(native,
+        ["var", "comparing", ["&&", "idx", ["==", family, 3]]], emit_text, emit_access),
         "wrong C string comparison, ownership or index")
-    require(bodies["showExpr"][10] == guard(["||", index_or_slice, kind("span")],
+    require(expr[13] == guard(["||", index_or_slice, kind("span")],
         do("put", "v"), do("put", text("[")), operand(0, 0),
         guard(["!=", "k", text("at")], do("put", ["?:", kind("span"), text(":"), text(", ")]), operand(1, 0)),
         finish(text("]"))), "wrong source index or slice")
@@ -3080,9 +3121,7 @@ def check_unit_storage(procedures, buffers):
     require(bodies["emitProcs"][3] == do("put", call("emitJoin", at("ownedText"), 0)) and
             bodies["emitModule"][7] == do("put", call("emitJoin", at("ownedText"), 1)) and
             bodies["emitModule"][-9] == do("put", text("    r.value = f_")), "unowned module result")
-    require(bodies["showExpr"][11][2][-2] == guard(["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
-                ["==", at("outUnit", at("spec", slot)), marker]], ["return", call("put", text(").data"))]),
-            "wrong C string value or lifetime")
+    require(expr[7][2][-1] == call_close(), "wrong C string value or lifetime")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
         guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
@@ -4439,7 +4478,7 @@ def check_literal_layout(procedures):
     require(emit[0] == kind and emit[5] == ["if", text, [
         ["if", ["!", value], [put("(0LL)", "return")], []],
         put("cl_literal(&l["), ["do", call("num", position)], put("],"),
-        ["do", call("emitBytes", value)], put(")", "return")], []], "incorrect literal address")
+        ["do", call("showExpr", "e", 2)], put(")", "return")], []], "incorrect literal address")
     check_temp_layout(procedures, bodies, put)
 
 

@@ -65,34 +65,49 @@ assert_run(1 "(proof-required|postcondition).*Precedence" "${CLC}" check "${work
 string(REPLACE "EXEMPT " "SELFTEST " changed "${compiler}")
 file(WRITE "${work}/probe.cl" "${changed}")
 translate(probe.c emit-c "${work}/probe.cl" main)
-# Reuse the generated compiler. Once the double quote is interned, leave
-# no room to intern any escape, even on the first invocation.
+# Reuse the generated compiler. Only the original literals and the fixed
+# spellings on the text path may be interned, never a run or an escape.
 file(READ "${work}/probe.c" generated)
 file(WRITE "${work}/probe.c" "#define main cl_probe_main\n" "${generated}" [=[
 
 #undef main
+static int check_literal(V id) {
+    const unsigned char *bytes=(const unsigned char *)cl_ptr(id);
+    char expected[4*4096+3];
+    size_t n=0;
+    expected[n++]='"';
+    for (size_t i=0; i<(size_t)cl_len[id]; ++i) {
+        unsigned c=bytes[i];
+        if (c<32 || c>=127 || c=='?' || c=='"' || c=='\\') {
+            snprintf(expected+n,5,"\\%03o",c);
+            n+=4;
+        } else expected[n++]=(char)c;
+    }
+    expected[n++]='"';
+    b_val[1]=id;
+    z_capture();
+    z_showExpr(1,2);
+    char *out=cl_take_capture();
+    int ok=cl_written==n && !memcmp(out,expected,n);
+    free(out);
+    return ok;
+}
 int main(int argc, char **argv) {
     if (argc!=2 || strcmp(argv[1],"full-literal")) return cl_probe_main(argc,argv);
     unsigned char input[4096];
-    for (size_t i=0; i<sizeof input; i++) {
-        int c=i%255+1;
-        input[i]=(c<32 || c>=127 || c=='?' || c=='"' || c=='\\') ? c : '?';
-    }
-    V id=cl_intern((char *)input,sizeof input);
-    cl_s("\"");
+    for (size_t i=0; i<sizeof input; i++) input[i]=(unsigned char)(i%255+1);
+    input[4095]='7'; /* Final one-byte run immediately after an escape. */
+    V mixed=cl_intern((const char *)input,sizeof input);
+    memset(input,'?',sizeof input);
+    V escaped=cl_intern((const char *)input,sizeof input);
+    memset(input,'a',sizeof input);
+    V plain=cl_intern((const char *)input,sizeof input);
+    b_op[1]=cl_s("text");
+    cl_s("num"); cl_s("id"); cl_s("call"); cl_s("\""); cl_s("01234567");
     cl_last=STR_COUNT-1;
     cl_used=STR_BYTES;
-    z_capture();
-    z_emitBytes(id);
-    if (cl_written!=4*sizeof input+2) return 2;
-    char *out=cl_take_capture();
-    if (out[0]!='"' || out[4*sizeof input+1]!='"') return 2;
-    for (size_t i=0; i<sizeof input; i++) {
-        char ref[5];
-        snprintf(ref,sizeof ref,"\\%03o",(unsigned)input[i]);
-        if (memcmp(out+1+i*4,ref,4)) return 2;
-    }
-    free(out);
+    if (!check_literal(mixed) || !check_literal(escaped) ||
+        !check_literal(plain) || !check_literal(0)) return 2;
     puts("full-literal");
     return 0;
 }

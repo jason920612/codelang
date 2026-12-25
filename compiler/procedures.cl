@@ -373,29 +373,6 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
 
 buffer capacity[1];
 
-// C11 translates trigraphs before string processing. Fixed-width octal
-// escapes preserve question marks, controls and non-ASCII bytes exactly.
-unverified proc emitBytes(text) uses [put,len,byte,literalCode,octalPrefix,num,part] {
-    [put] put("\"");
-    [] var i = 0;
-    [] var start = 0;
-    [len,text] var sizeInBytes = len(text);
-    [i,sizeInBytes] while (i<sizeInBytes) {
-        [byte,text,i] var c = byte(text,i);
-        [literalCode,c] var code = literalCode(c);
-        [code] if (code>=0) {
-            [start,i] if (start<i) { [put,part,text,start,i] put(part(text,start,i-start)); }
-            [put,octalPrefix,code] stream put(octalPrefix(code));
-            [num,code] num(code);
-            [i] start = i+1;
-        }
-        [i] i = i+1;
-    }
-    // A plain literal already owns the complete span.
-    [start,i] if (start<i) { [put,start,part,text,i] put(start ? part(text,start,i-start) : text); }
-    [put] return put("\"");
-}
-
 unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,capacity,val,advanceTemp,op,target] {
     [] var j = 0;
     [t] var right = t;
@@ -423,16 +400,16 @@ unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,capacity,val,adv
 }
 // Lower side effects left-to-right. Only short-circuit operators and
 // conditionals use C evaluation order directly.
-unverified proc procExpr(e,t) uses [len,byte,saveOperands,advanceTemp,target,count,op,child,put,showNumber,val,cname,emitBytes,procExpr,tmp,capacity,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
+unverified proc procExpr(e,t) uses [len,byte,saveOperands,advanceTemp,target,count,op,child,put,val,cname,showExpr,procExpr,tmp,capacity,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
     [op,e] var k = op[e];
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
-    [k] if (k=="num") { [put] put("("); [showNumber,val,e] showNumber(val[e],2); [put] return put(")"); }
+    [k] if (k=="num") { [showExpr,e] return showExpr(e,2); }
     [k] if (k=="id") { [put,cname,val,e] stream put(cname("v_",val[e])); [] return 0; }
     [k] if (k=="text") {
         [val,e] if (!val[e]) { [put] return put("(0LL)"); }
         [put] put("cl_literal(&l["); [num,slot,e] num(slot[e]); [put] put("],");
-        [emitBytes,val,e] emitBytes(val[e]); [put] return put(")");
+        [showExpr,e] showExpr(e,2); [put] return put(")");
     }
     [k] if (k=="at") {
         [put,cname,val,e] stream put(cname("AT(b_",val[e])); [put] put(","); [procExpr,x,t] procExpr(x,t); [put] return put(")");
