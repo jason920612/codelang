@@ -2386,7 +2386,9 @@ def check(source, graph, effects):
         for name, field in (("indent", "ensures"), ("argType", "ensures"), ("argType", "requires"),
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
-                            ("tmp", "requires"), ("tmp", "ensures"), ("emitBefore", "requires"),
+                            ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
+                            ("showView", "inputs"), ("showView", "requires"), ("showView", "ensures"),
+                            ("showView", "uses"), ("emitBefore", "uses"), ("emitBefore", "requires"),
                             ("emitBefore", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
@@ -2398,7 +2400,10 @@ def check(source, graph, effects):
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("signature", ["text", "V v_"], ["text", "V b_"]),
             ("emitProcs", ["call", "boundary", "g", 1], ["call", "boundary", "g", 0]),
-            ("showView", ["!=", "mode", 2], ["!=", "mode", 1]),
+            ("showSource", ["at", "indexUnit", ["call", "parameterRow", "p"]], ["at", "indexUnit", "p"]),
+            ("showContract", ["at", "extent", ["call", "parameterRow", "p"]], ["at", "extent", "p"]),
+            ("bodyKey", ["call", "showView", ["text", "0123456789"], ["at", "extent", ["call", "parameterRow", "p"]], ["text", ""], 2],
+                        ["call", "showView", ["text", "0123456789"], ["at", "extent", ["call", "parameterRow", "p"]], ["text", ""], 1]),
             ("showRange", ["call", "showUnit", ["at", "varUnit", "i"], "json"], ["call", "showUnit", ["at", "indexUnit", "i"], "json"]),
             ("showContract", ["call", "showUnit", ["at", "outUnit", "s"], 1], ["call", "showUnit", ["at", "outUnit", "s"], 0]),
             ("showSource", ["call", "showUnit", ["at", "declaredUnit", "n"], 0], 0),

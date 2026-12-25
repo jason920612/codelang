@@ -13,18 +13,6 @@ unverified proc readView(s,p) uses [parameterRow,wire,take,need,extent,integer,v
     [indexUnit,d,dimension] indexUnit[d] = dimension(1);
     [need] return need("]");
 }
-// Source (0) and contract JSON (1) retain units. The C body key (2)
-// needs only an array's width. Scalars have no suffix in any mode.
-unverified proc showView(p,mode) uses [parameterRow,extent,put,num,showUnit,indexUnit] {
-    [parameterRow,p] var d = parameterRow(p);
-    [extent,d] if (extent[d]) {
-        [put,mode] put(mode ? ",[" : "[");
-        [num,extent,d] num(extent[d]);
-        [mode] if (mode!=2) { [put,showUnit,indexUnit,d,mode] stream put(showUnit(indexUnit[d],mode)); }
-        [put] put("]");
-    }
-    [] return 0;
-}
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.

@@ -1325,8 +1325,21 @@ reject("${broken}" "proof-required Tmp")
 # width and the inclusive comparison for adjacent half-open slices.
 string(REPLACE "index/10 == 0 ? \"\"" "index/10 == 1 ? \"\"" broken "${original}")
 reject("${broken}" "proof-required Tmp")
-string(REPLACE "var decimal: string =\n        (width < 1000" "var decimal: string =\n        (width <= 1000" broken "${original}")
-reject("${broken}" "proof-required EmitBefore")
+string(REPLACE "[digits,width] return (width < 1000"
+               "[digits,width] return (width <= 1000" broken "${original}")
+reject("${broken}" "proof-required WidthText")
+string(REPLACE "[mode] return mode == 0 ? \"[1]\" : \",[1]\";"
+               "[mode] return mode == 0 ? \"[1]\" : \"[1]\";" broken "${original}")
+reject("${broken}" "proof-required ShowView")
+string(REPLACE "[decimal] return \",[\" + decimal + \"]\";"
+               "[decimal] return \"[\" + decimal + \"]\";" broken "${original}")
+reject("${broken}" "proof-required ShowView")
+string(REPLACE "+ decimal + showUnit(unit,mode) + \"]\";"
+               "+ decimal + showUnit(unit,0) + \"]\";" broken "${original}")
+reject("${broken}" "proof-required ShowView")
+string(REPLACE "[width] if (width == 0) { [] return \"\"; }"
+               "[width] if (width == 0) { [] return \"[]\"; }" broken "${original}")
+reject("${broken}" "proof-required ShowView")
 string(REPLACE "decimal + \"<=\" + tmp" "decimal + \"<\" + tmp" broken "${original}")
 reject("${broken}" "proof-required EmitBefore")
 string(REPLACE "window != expected"

@@ -1662,9 +1662,9 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
-FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "emitBefore")
+FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
-                     "emitBlock", "emitProcs", "checkBlock", "showView", "showRange", "showSource", "showContract")
+                     "emitBlock", "emitProcs", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
 
 
 def check_format_contracts(functions):
@@ -1707,9 +1707,10 @@ def check_format_contracts(functions):
     empty, graph = ["==", length, 0], ["==", "json", 1]
     printed = ["?:", graph, ["+", ["+", ["text", ',"'], "unit"], ["text", '"']], ["+", ["text", " @"], "unit"]]
     width = ["?:", empty, 0, ["+", length, ["?:", graph, 3, 2]]]
+    unit_limit = ["<=", length, 1 + 16 * (63 + 1)]
     rule("showUnit", [["unit", ["string"]], ["json", bit]], ["string"],
          ["&&", ["==", "result", ["?:", empty, ["text", ""], printed]], ["==", size, width]],
-         ["<=", length, 1 + 16 * (63 + 1)])
+         unit_limit)
 
     # C parses a leading zero as octal. Suppress exactly the places
     # above the most significant digit, keeping at least the units.
@@ -1734,12 +1735,24 @@ def check_format_contracts(functions):
         place = digit(["%", ["/", "width", divisor], 10])
         decimal = ["+", decimal, ["?:", ["<", "width", divisor], ["text", ""], place]]
     decimal = ["+", decimal, digit(["%", "width", 10])]
+    rule("widthText", [digits, ["width", [1, 1024]]], ["string"],
+         ["&&", ["&&", ["==", "result", decimal], [">=", size, 1]], ["<=", size, 4]], alphabet, width="i64")
+
+    # Sources and contracts carry the index unit. C layout uses only the width.
+    opening = ["?:", ["==", "mode", 0], ["text", "["], ["text", ",["]]
+    suffix = ["?:", ["||", ["==", "mode", 2], empty], ["text", ""],
+              ["?:", ["==", "mode", 1], printed[2], printed[3]]]
+    view = ["+", ["+", ["+", opening, decimal], suffix], ["text", "]"]]
+    result = ["?:", ["==", "width", 0], ["text", ""], view]
+    rule("showView", [digits, ["width", [0, 1024]], ["unit", ["string"]], ["mode", [0, 2]]], ["string"],
+         ["&&", ["==", "result", result], ["<=", size, 1035]], ["&&", alphabet, unit_limit],
+         uses=["WidthText", "ShowUnit"], width="i64")
     end = ["+", ["+", slot("left"), ["text", "+"]], decimal]
     test = ["+", ["+", end, ["text", "<="]], slot("right")]
     rule("emitBefore", [digits, capacity, ["left", [0, 63]], ["width", [1, 1024]], ["right", [0, 63]]],
          ["string"], ["&&", ["&&", ["==", "result", test], [">=", size, 12]], ["<=", size, 17]],
          ["&&", ["&&", alphabet, ["<", "left", "allocated"]], ["<", "right", "allocated"]],
-         uses=["Tmp"], width="i64")
+         uses=["Tmp", "WidthText"], width="i64")
 
     # The first octal digit covers bits 6..7. The next two cover bits
     # 3..5 and 0..2. A fixed width prevents an adjacent octal digit
@@ -1794,11 +1807,14 @@ def check_streams(procedures, bodies):
     check_sites(procedures, "showUnit", {
         "showContract": [suffix("paramUnit", "p", 1), suffix("outUnit", "s", 1)],
         "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0), suffix("declaredUnit", "n", 0)],
-        "showView": [suffix("indexUnit", "d", "mode")],
         "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
     })
-    require(bodies["showView"][1][2][2] == ["if", ["!=", "mode", 2], [suffix("indexUnit", "d", "mode")], []],
-            "showView: incorrect unit in body key")
+    def view(mode):
+        row = parameter_row("p")
+        unit = ["text", ""] if mode == 2 else at("indexUnit", row)
+        return ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", row), unit, mode))]
+
+    check_sites(procedures, "showView", {"showSource": [view(0)], "showContract": [view(1)], "bodyKey": [view(2)]})
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
     inner = at("child", ["*", "root", 8])

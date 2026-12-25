@@ -123,7 +123,7 @@ unverified proc showExpr(e,mode) uses [outUnit,spec,extent,target,emitBytes,op,v
     [count,e] if (count[e]==3) { [put] put(" : "); [showExpr,child,e,mode] showExpr(child[e*8+2],mode); }
     [put] return put(")");
 }
-unverified proc showContract(f,s,includeUses) uses [showUpdate,multiResult,showView,showUnit,paramUnit,outUnit,put,quote,fnName,intentName,wide,exempt,showEdges,uses,arity,parameter,showNumber,lower,upper,outLo,outHi,pre,showExpr,post] {
+unverified proc showContract(f,s,includeUses) uses [showUpdate,multiResult,showView,extent,parameterRow,indexUnit,showUnit,paramUnit,outUnit,put,quote,fnName,intentName,wide,exempt,showEdges,uses,arity,parameter,showNumber,lower,upper,outLo,outHi,pre,showExpr,post] {
     [put] put("{\"fn\":"); [quote,fnName,f] quote(fnName[f]);
     [put] put(",\"intent\":"); [quote,intentName,s] quote(intentName[s]);
     [wide,s] if (wide[s]) { [put] put(",\"arithmetic\":\"i64\""); }
@@ -137,7 +137,7 @@ unverified proc showContract(f,s,includeUses) uses [showUpdate,multiResult,showV
         [put] put("["); [quote,parameter,p] quote(parameter[p]); [put] put(",[");
         [paramUnit,p] if (paramUnit[p]=="$string") { [quote] quote("string"); }
         else { [showNumber,lower,p] showNumber(lower[p],1); [put] put(","); [showNumber,upper,p] showNumber(upper[p],1); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],1)); }
-        [put] put("]"); [showView,p] showView(p,1); [put] put("]");
+        [put] put("]"); [put,showView,extent,parameterRow,p,indexUnit] stream put(showView("0123456789",extent[parameterRow(p)],indexUnit[parameterRow(p)],1)); [put] put("]");
         [j] j = j+1;
     }
     [put] put("],\"output\":[");
@@ -170,7 +170,7 @@ unverified proc showGraph(f,s) uses [declaredUnit,body,showBlock,showContract,pu
     [split,f] if (split[f]) { [put] put(",\"split\":["); [quote,split,f] quote(split[f]); [put] put(","); [showNumber,cut,f] showNumber(cut[f],1); [put] put("]"); }
     [put] return put("}");
 }
-unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,paramUnit,outUnit,declaredUnit,body,showBlock,put,intentName,wide,arity,parameter,num,lower,upper,outLo,outHi,showEdges,uses,pre,showExpr,post,exempt,fnName,nodeCount,order,nodeName,nodeDeps,nodeExpr,split,cut] {
+unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,extent,parameterRow,indexUnit,showUnit,paramUnit,outUnit,declaredUnit,body,showBlock,put,intentName,wide,arity,parameter,num,lower,upper,outLo,outHi,showEdges,uses,pre,showExpr,post,exempt,fnName,nodeCount,order,nodeName,nodeDeps,nodeExpr,split,cut] {
     [put] put("intent "); [put,intentName,s] put(intentName[s]);
     [wide,s] if (wide[s]) { [put] put("<i64>"); }
     [put] put("(");
@@ -178,7 +178,7 @@ unverified proc showSource(f,s) uses [showUpdate,multiResult,showView,showUnit,p
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
         [j] if (j) { [put] put(", "); }
-        [put,parameter,p] put(parameter[p]); [showView,p] showView(p,0); [put] put(": ");
+        [put,parameter,p] put(parameter[p]); [put,showView,extent,parameterRow,p,indexUnit] stream put(showView("0123456789",extent[parameterRow(p)],indexUnit[parameterRow(p)],0)); [put] put(": ");
         [paramUnit,p] if (paramUnit[p]=="$string") { [put] put("string"); }
         else { [num,lower,p] num(lower[p]); [put] put(".."); [num,upper,p] num(upper[p]); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],0)); }
         [j] j = j+1;

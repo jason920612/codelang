@@ -48,7 +48,7 @@ unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,int
 // local slot numbers as well as topological order. Each writable parameter
 // changes the signature once, independent of its number of updated cells.
 // Boundary wrappers and entry checks are always fresh.
-unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
+unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,extent,parameterRow,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,signature,showBlock,body,lastGuard,guardPairs] {
     [capture] capture();
     [f,pureCount] if (f<=pureCount[0]) {
         // Input types and direct call results determine every inferred
@@ -74,7 +74,7 @@ unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,s
             [updateCount,p] if (updateCount[p]) { [put] put("!"); }
             // Only the width affects the C layout. Index units remain
             // in the contract and proof keys. Keep names in slot order.
-            [showView,p] showView(p,2);
+            [put,showView,extent,parameterRow,p] stream put(showView("0123456789",extent[parameterRow(p)],"",2));
             [j] j = j+1;
         }
         // Mode 2 omits proof-only clauses and keeps the array layout.

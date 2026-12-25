@@ -297,6 +297,7 @@ proc keep implements Keep {
     symbols = ["pick", "relay", "localPick"]
     emit(views, symbols, symbols, "relay")
     emit(views, [], [], "relay")
+    emit(views.replace("@Slot", "@Bin"), symbols, [], "relay")
     emit(views.replace("[4 @Slot]", "[5 @Slot]"), symbols, symbols, "relay")
 
     # Equal-width parameters still bind a named reference to different C slots.

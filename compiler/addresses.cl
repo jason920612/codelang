@@ -82,7 +82,7 @@ proc tmp implements Tmp {
 // within its buffer. Adjacent half-open slices may share an endpoint.
 intent EmitBefore<i64>(digits: string, allocated: 1..64, left: 0..63,
                        width: 1..1024, right: 0..63) -> string {
-    uses [Tmp];
+    uses [Tmp,WidthText];
     requires digits == "0123456789" && left < allocated && right < allocated;
     ensures result ==
         "t[" + (left/10 == 0 ? "" : digits[left/10:left/10+1]) + digits[left%10:left%10+1] + "]" + "+" +
@@ -93,10 +93,7 @@ intent EmitBefore<i64>(digits: string, allocated: 1..64, left: 0..63,
         #result >= 12 && #result <= 17;
 }
 proc emitBefore implements EmitBefore {
-    [digits,width] var decimal: string =
-        (width < 1000 ? "" : digits[width/1000:width/1000+1]) +
-        (width < 100 ? "" : digits[width/100%10:width/100%10+1]) +
-        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1];
+    [widthText,digits,width] var decimal: string = widthText(digits,width);
     [tmp,digits,left,allocated,decimal,right] return tmp(digits,left,allocated) + "+" +
         decimal + "<=" + tmp(digits,right,allocated);
 }
