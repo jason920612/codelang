@@ -109,6 +109,24 @@ reject("${broken}" "proof-required ImplementationHead")
 string(REPLACE [=[[skipped,block,name,rule] return (skipped == 1 ?]=]
                [=[[skipped,block,name,rule] return (skipped == 0 ?]=] broken "${original}")
 reject("${broken}" "proof-required ImplementationHead")
+string(REPLACE [=[[endRun] if (endRun == 1)]=]
+               [=[[endRun] if (endRun == 0)]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OptionMode")
+string(REPLACE [=[[empty,noCache] return empty == 0 && noCache == 0]=]
+               [=[[empty,noCache] return empty == 0 || noCache == 0]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) OptionMode")
+string(REPLACE [=[[argc] return argc < 4 ? -1 : 1]=]
+               [=[[argc] return argc < 5 ? -1 : 1]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) CommandMode")
+string(REPLACE [=[[command] return command == "emit-c" ? 2]=]
+               [=[[command] return command == "emit-c" ? 3]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) CommandMode")
+string(REPLACE [=[[locals,repeated] if (locals == 1 || repeated == 1)]=]
+               [=[[locals,repeated] if (locals == 1 && repeated == 1)]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ContextMode")
+string(REPLACE [=[[argc] if (argc == 3) { [] return 2; }]=]
+               [=[[argc] if (argc == 3) { [] return 1; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ContextMode")
 string(REPLACE [=[[position,nodes] if (position + 1 == nodes)]=]
                [=[[position,nodes] if (position == nodes)]=] broken "${original}")
 reject("${broken}" "proof-required NodeHead")

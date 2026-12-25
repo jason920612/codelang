@@ -325,20 +325,3 @@ unverified proc localGraph(f,name,links) uses [traceFilter,startTrace,traceRows,
     [s] if (s) { [traceNodes,f] traceNodes(f); }
     [put] return put("]}");
 }
-unverified proc variableContext(owner,name,batch,links) uses [fnIndex,issue,put,nf,localGraph] {
-    [batch] if (batch) {
-        [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
-        [] var i = 1;
-        [i,nf] while (i<=nf[0]) {
-            [i] if (i>1) { [put] put(","); }
-            [localGraph,i,links] localGraph(i,"--locals",links);
-            [i] i = i+1;
-        }
-        [put] return put("]}\n");
-    }
-    [fnIndex,owner] var f = fnIndex[owner];
-    [f] if (!f) { [issue,owner] issue(1,"unknown-symbol",owner); }
-    [localGraph,f,name,links] localGraph(f,name,links);
-    [put] return put("\n");
-}
-

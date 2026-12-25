@@ -2549,7 +2549,8 @@ def check(source, graph, effects):
                             ("literalDigit", "ensures"), ("streamTarget", "ensures"), ("cname", "ensures"),
                             ("cname", "requires"), ("showUnit", "requires"), ("showUnit", "ensures"),
                             ("tmp", "requires"), ("tmp", "ensures"), ("widthText", "requires"), ("widthText", "ensures"),
-                            ("listing", "ensures"), ("reportHead", "requires"), ("reportHead", "ensures"),
+                            ("commandMode", "ensures"), ("contextMode", "ensures"), ("optionMode", "ensures"),
+                            ("reportHead", "requires"), ("reportHead", "ensures"),
                             ("reportPaths", "ensures"), ("rawSummary", "ensures"), ("bufferLabel", "ensures"),
                             ("traceHeader", "requires"), ("traceHeader", "ensures"),
                             ("contractHead", "requires"), ("contractHead", "ensures"),
@@ -2567,7 +2568,13 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
-            ("main", ["call", "listing", "command"], 1),
+            ("main", ["<", "argc", 3], ["<", "argc", 2]),
+            ("main", ["||", "cache", "preview"], "cache"),
+            ("main", ["-", "argc", "links"], "argc"),
+            ("main", ["<", "mode", 0], ["<=", "mode", 0]),
+            ("main", ["-", "mode", 3], ["-", "mode", 2]),
+            ("main", ["==", "option", 4], ["==", "option", 3]),
+            ("main", ["?:", [">", "option", 1], 2, ["!=", "option", 0]], 1),
             ("reportProcs", ["at", "split", "f"], 0),
             ("reportProcs", ["?:", "seq", ["text", ","], ["text", ",\n"]], ["text", ","]),
             ("reportProcs", ["-", ["at", "nf", 0], "i"], ["at", "nf", 0]),
@@ -2645,6 +2652,9 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_format_output(changed), name + ": incorrect formatting")
+        usage = next(p["body"][4][3] for p in graph["procedures"] if p["proc"] == "main")
+        changed = mutate_body("main", usage, [usage[0], *usage])
+        rejects(lambda: check_format_output(changed), "main: extra operation before usage exit")
         key = next(p["body"] for p in graph["procedures"] if p["proc"] == "bodyKey")
         for condition in (["at", "spec", "f"], ["at", "extent", ["call", "parameterRow", "p"]]):
             guard = next(s for s in graph_statements(key) if s[1:3] == ["if", condition])
@@ -3579,7 +3589,11 @@ def check(source, graph, effects):
             ("traceNodes", ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0,
                             ["text", "proof"], 0, 0, 0],
              ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0, ["text", "proof"], 0, 1, 0]),
-            ("variableContext", ["call", "localGraph", "f", "name", "links"], ["call", "localGraph", "f", "name", 0]),
+            ("main", ["call", "localGraph", "i", ["text", "--locals"], "links"],
+                     ["call", "localGraph", "i", ["text", "--locals"], 0]),
+            ("main", ["?:", ["==", "argc", 5], ["call", "arg", 4], ["text", "--locals"]], ["text", "--locals"]),
+            ("main", ["==", "query", 2], ["==", "query", 1]),
+            ("main", ["==", ["call", "arg", 4], ["text", "--links"]], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect expression links")

@@ -129,91 +129,83 @@ unverified proc diagnosticOK() uses [isExempt,multiResult,spec,put,num,pureCount
     [put] return put("]}\n");
 }
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,listing,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
+unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
     [nargs] var argc = nargs();
     [argc] if (argc<3) {
-        [warn] warn("clc check|diagnose|contracts|effects|graph|source FILE\nclc preview-contracts|preview-effects FILE\nclc context FILE SYMBOL|--locals\nclc context FILE FUNCTION VARIABLE|--locals\nclc context FILE [FUNCTION [VARIABLE]] --links\nclc run FILE FUNCTION [ARGS]\nclc emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\n");
-        [warn] warn("Optional suffix: [--strict] [--require-contracts FILE] [--require-effects FILE] [--incremental PATH.clcache]\n");
+        [warn] warn("clc check|diagnose|contracts|effects|graph|source FILE\nclc preview-contracts|preview-effects FILE\nclc context FILE SYMBOL|--locals\nclc context FILE FUNCTION VARIABLE|--locals\nclc context FILE [FUNCTION [VARIABLE]] --links\nclc run FILE FUNCTION [ARGS]\nclc emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\nOptional suffix: [--strict] [--require-contracts FILE] [--require-effects FILE] [--incremental PATH.clcache]\n");
         [] return 2;
     }
     [arg] var command = arg(1);
     [command] var preview = command=="preview-contracts" || command=="preview-effects";
-    [preview] if (preview) { [command] command = command=="preview-contracts" ? "contracts" : "effects"; }
-    [command] var entry = command=="run" || command=="emit-c" || command=="context" || command=="emit-module" || command=="emit-header" || command=="emit-parallel";
+    [preview,command] command = preview ? (command=="preview-contracts" ? "contracts" : "effects") : command;
     [] var strict = 0;
     [] var lock = 0;
     [] var accessLock = 0;
     [] var cache = 0;
-    [] var options = 1;
-    [options,argc] while (options && argc>3) {
+    [] var option = 1;
+    [option,argc] while (option>0 && argc>3) {
         [arg,argc] var last = arg(argc-1);
-        [arg,argc] var flag = arg(argc-2);
-        [command,last] if (command=="run" && last=="--") {
-            [] options = 0;
-            [argc] argc = argc-1;
-        } else { [last] if (last=="--strict") {
-            [] strict = 1;
-            [argc] argc = argc-1;
-        } else {
-            [argc,flag] if (argc>=5 && (flag=="--incremental" || flag=="--require-contracts" || flag=="--require-effects")) {
-                [last] if (!last) { [] return 2; }
-                [flag] if (flag=="--incremental") {
-                    [cache,preview] if (cache || preview) { [] return 2; }
-                    [last] cache = last;
-                } else {
-                    [flag] if (flag=="--require-effects") {
-                        [accessLock] if (accessLock) { [] return 2; }
-                        [last] accessLock = last;
-                    } else {
-                        [lock] if (lock) { [] return 2; }
-                        [last] lock = last;
-                    }
-                }
-                [argc] argc = argc-2;
-            } else { [] options = 0; }
-        } }
+        // A path or run argument can exceed the string bound. Such a word
+        // cannot be a flag. Keep its original value for positional use.
+        [optionMode,argc,len,arg,command,last,cache,preview,lock,accessLock] option =
+            optionMode(argc,len(arg(argc-2))>4096 ? "" : arg(argc-2),command=="run" && last=="--",last=="--strict",
+                !last,cache || preview,lock!=0,accessLock!=0);
+        [option] if (option==-2) { [] return 2; }
+        [option] if (option==1) { [] strict = 1; }
+        [option] if (option==2) { [last] cache = last; }
+        [option] if (option==3) { [last] lock = last; }
+        [option] if (option==4) { [last] accessLock = last; }
+        [argc,option] argc = argc-(option>1 ? 2 : option!=0);
     }
     [cache] if (cache) {
         [incremental,cacheOpen,cache] incremental[0] = cacheOpen(cache);
         [incremental] if (!incremental[0]) { [warn] warn("cache unavailable, full compilation\n"); }
     }
     [command,arg,argc] var links = command=="context" && argc>3 && arg(argc-1)=="--links";
-    [links] if (links) { [argc] argc = argc-1; }
-    [entry] if (entry) {
-        [argc,command,links] if ((argc<4 && !links) || (command!="run" && argc!=4 && !(command=="context" && (argc==5 || (links && argc==3))))) { [] return 2; }
-    } else {
-        [argc,listing,command] if (argc!=3 || !listing(command)) { [] return 2; }
-    }
+    [argc,links] argc = argc-links;
+    // Keep the original length check for a three-word report request.
+    [commandMode,argc,len,command,links] var mode = commandMode(argc!=3 && len(command)>4096 ? "" : command,argc,links);
+    [mode] if (mode<0) { [] return 2; }
     [diagnostics,command] diagnostics[0] = command=="diagnose";
     [loadProgram,arg] var seq = loadProgram(arg(2));
     [enforce,strict,lock,accessLock,preview] enforce(strict,lock,accessLock,preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
     [diagnostics] if (diagnostics[0]) { [complete,diagnosticOK] return complete(diagnosticOK()); }
-    [seq] if (seq) {
-        [command] if (command!="check") {
-            [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
-        }
+    [seq,command] if (seq && command!="check") {
+        [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
     }
     [command] if (command=="effects") { [effects] effects(); [complete,put] return complete(put("\n")); }
     [command] if (command=="contracts") { [contracts] contracts(); [complete,put] return complete(put("\n")); }
-    [command] if (command=="context") {
-        [links] if (links) {
-            [argc] if (argc==3) { [complete,variableContext] return complete(variableContext(0,0,1,1)); }
-            [arg,argc] if (arg(3)=="--locals" || arg(3)=="--links" || (argc==5 && (arg(4)=="--locals" || arg(4)=="--links"))) { [] return 2; }
-            [complete,variableContext,arg,argc] return complete(variableContext(arg(3),argc==5 ? arg(4) : "--locals",0,1));
+    [mode] if (mode==6) {
+        // Argument 3 exists even for a batch --links query. Only the
+        // effective count has changed, the argument vector is intact.
+        [contextMode,argc,links,arg] var query = contextMode(argc,links,arg(3)=="--locals",arg(3)=="--links",
+            argc==5 && (arg(4)=="--locals" || arg(4)=="--links"));
+        [query] if (query<0) { [] return 2; }
+        [query] if (!query) { [complete,context,arg] return complete(context(arg(3))); }
+        [query] if (query==2) {
+            [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
+            [] var i = 1;
+            [i,nf] while (i<=nf[0]) {
+                [i] if (i>1) { [put] put(","); }
+                [localGraph,i,links] localGraph(i,"--locals",links);
+                [i] i = i+1;
+            }
+            [complete,put] return complete(put("]}\n"));
         }
-        [argc] if (argc==5) { [complete,variableContext,arg] return complete(variableContext(arg(3),arg(4),0,0)); }
-        [arg] if (arg(3)=="--locals") { [complete,variableContext] return complete(variableContext(0,0,1,0)); }
-        [complete,context,arg] return complete(context(arg(3)));
     }
-    [entry] if (!entry) { [complete,reportProcs,command,seq] return complete(reportProcs(command=="graph",seq,command=="check")); }
+    [mode] if (!mode) { [complete,reportProcs,command,seq] return complete(reportProcs(command=="graph",seq,command=="check")); }
     [fnIndex,arg] var f = fnIndex[arg(3)];
-    [f] if (!f) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
-    [command] if (command=="emit-module" || command=="emit-header" || command=="emit-parallel") { [complete,emitModule,f,command] return complete(emitModule(f,command=="emit-header" ? 1 : command=="emit-parallel" ? 2 : 0)); }
-    [command] if (command=="emit-c") { [complete,f,pureCount,emitProcs,emitPure] return complete(f>pureCount[0] ? emitProcs(f) : emitPure(f)); }
+    [f] if (!f) { [issue,mode,arg] issue(1,mode==6 ? "unknown-symbol" : "unknown-entry",arg(3)); }
+    [mode] if (mode==6) {
+        [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
+        [complete,put] return complete(put("\n"));
+    }
+    [mode] if (mode>=3) { [complete,emitModule,f,mode] return complete(emitModule(f,mode-3)); }
+    [mode] if (mode==2) { [complete,f,pureCount,emitProcs,emitPure] return complete(f>pureCount[0] ? emitProcs(f) : emitPure(f)); }
     [f,pureCount] if (f>pureCount[0]) { [issue] return issue(1,"emit-c","compile procedures with the runtime"); }
     [complete,runPure,f,argc] return complete(runPure(f,argc));
 }

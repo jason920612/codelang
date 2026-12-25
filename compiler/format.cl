@@ -113,15 +113,69 @@ proc showView implements ShowView {
     [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
 }
 
-// The command has already passed option processing and preview expansion.
-intent Listing(command: string) -> 0..1 {
+// Read suffixes from right to left. A run separator (-1) consumes
+// one word and stops. Invalid options (-2) never reach the cache.
+intent OptionMode(argc: 4..2147483647, flag: string, endRun: 0..1, strictFlag: 0..1,
+                  empty: 0..1, noCache: 0..1, locked: 0..1, access: 0..1) -> -2..4 {
     uses [];
-    ensures result == (command == "check" || command == "diagnose" || command == "contracts" ||
-        command == "effects" || command == "source" || command == "graph" ? 1 : 0);
+    ensures result == (endRun == 1 ? -1 : strictFlag == 1 ? 1 : argc < 5 ? 0 :
+        flag == "--incremental" ? (empty == 1 || noCache == 1 ? -2 : 2) :
+        flag == "--require-contracts" ? (empty == 1 || locked == 1 ? -2 : 3) :
+        flag == "--require-effects" ? (empty == 1 || access == 1 ? -2 : 4) : 0);
 }
-proc listing implements Listing {
+proc optionMode implements OptionMode {
+    [endRun] if (endRun == 1) { [] return -1; }
+    [strictFlag] if (strictFlag == 1) { [] return 1; }
+    [argc] if (argc < 5) { [] return 0; }
+    [flag] if (flag == "--incremental") { [empty,noCache] return empty == 0 && noCache == 0 ? 2 : -2; }
+    [flag] if (flag == "--require-contracts") { [empty,locked] return empty == 0 && locked == 0 ? 3 : -2; }
+    [flag] if (flag == "--require-effects") { [empty,access] return empty == 0 && access == 0 ? 4 : -2; }
+    [] return 0;
+}
+
+// After option processing, select a report (0), run (1), C (2),
+// module, header or parallel output (3..5), or a context query (6).
+// A negative result rejects the invocation before loading the project.
+intent CommandMode(command: string, argc: 3..2147483647, links: 0..1) -> -1..6 {
+    uses [];
+    ensures result == (command == "context" ?
+        (argc == 4 || argc == 5 || (argc == 3 && links == 1) ? 6 : -1) :
+        command == "run" ? (argc >= 4 ? 1 : -1) :
+        argc == 4 ? (command == "emit-c" ? 2 : command == "emit-module" ? 3 :
+            command == "emit-header" ? 4 : command == "emit-parallel" ? 5 : -1) :
+        argc == 3 && (command == "check" || command == "diagnose" || command == "contracts" ||
+            command == "effects" || command == "source" || command == "graph") ? 0 : -1);
+}
+proc commandMode implements CommandMode {
+    [command] if (command == "context") {
+        [argc,links] return argc == 4 || argc == 5 || (links == 1 && argc == 3) ? 6 : -1;
+    }
+    [command] if (command == "run") { [argc] return argc < 4 ? -1 : 1; }
+    [argc] if (argc == 4) {
+        [command] return command == "emit-c" ? 2 : command == "emit-module" ? 3 :
+            command == "emit-header" ? 4 : command == "emit-parallel" ? 5 : -1;
+    }
+    [argc] if (argc != 3) { [] return -1; }
     [command] return command == "check" || command == "diagnose" || command == "contracts" ||
-        command == "effects" || command == "source" || command == "graph" ? 1 : 0;
+        command == "effects" || command == "source" || command == "graph" ? 0 : -1;
+}
+
+// 0 selects a symbol, 1 selects one function, 2 selects all functions.
+// The final --links has already been removed from the argument count.
+intent ContextMode(argc: 3..5, links: 0..1, locals: 0..1, repeated: 0..1, reserved: 0..1) -> -1..2 {
+    uses [];
+    ensures result == (links == 1 ? (argc == 3 ? 2 :
+        locals == 1 || repeated == 1 || (argc == 5 && reserved == 1) ? -1 : 1) :
+        argc == 5 ? 1 : argc == 4 ? (locals == 1 ? 2 : 0) : -1);
+}
+proc contextMode implements ContextMode {
+    [links] if (links == 1) {
+        [argc] if (argc == 3) { [] return 2; }
+        [locals,repeated] if (locals == 1 || repeated == 1) { [] return -1; }
+        [argc,reserved] return argc == 5 && reserved == 1 ? -1 : 1;
+    }
+    [argc] if (argc == 4) { [locals] return locals == 1 ? 2 : 0; }
+    [argc] return argc == 5 ? 1 : -1;
 }
 
 // Keep the choice of label independent of numeric formatting. An

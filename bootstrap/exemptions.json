@@ -80,7 +80,7 @@
     "loadFrame": {"statements": 11, "expressions": 75, "dependencySlots": 71},
     "loadProgram": {"statements": 51, "expressions": 176, "dependencySlots": 166},
     "localGraph": {"statements": 12, "expressions": 55, "dependencySlots": 63},
-    "main": {"statements": 97, "expressions": 428, "dependencySlots": 261},
+    "main": {"statements": 85, "expressions": 384, "dependencySlots": 260},
     "make": {"statements": 4, "expressions": 33, "dependencySlots": 30},
     "manifest": {"statements": 34, "expressions": 110, "dependencySlots": 100},
     "matchCell": {"statements": 27, "expressions": 149, "dependencySlots": 115},
@@ -164,7 +164,6 @@
     "transition": {"statements": 14, "expressions": 81, "dependencySlots": 74},
     "unitPair": {"statements": 15, "expressions": 53, "dependencySlots": 54},
     "unpackDigit": {"statements": 37, "expressions": 200, "dependencySlots": 153},
-    "variableContext": {"statements": 14, "expressions": 40, "dependencySlots": 42},
     "verify": {"statements": 21, "expressions": 69, "dependencySlots": 91},
     "verifyOne": {"statements": 15, "expressions": 93, "dependencySlots": 97},
     "visit": {"statements": 19, "expressions": 94, "dependencySlots": 94}
