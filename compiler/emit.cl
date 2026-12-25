@@ -296,28 +296,6 @@ unverified proc emitPure(f) uses [parameterRow,ownedText,emitJoin,emitSpan,strin
     [put,asText] put(asText ? ").data" : ")");
     [put] return put(")<0 || fflush(stdout) ? 2 : 0;\n}\n");
 }
-unverified proc report(command) uses [multiResult,put,pureCount,schedule,exempt,fnName,contract,num,paths,split,showGraph,spec,showSource] {
-    [command] if (command=="graph") { [put] put("{\"version\":1,\"functions\":[\n"); }
-    [] var i = 0;
-    [i,pureCount] while (i<pureCount[0]) {
-        [schedule,i] var f = schedule[i];
-        [command] if (command=="check") {
-            [put,exempt,f,multiResult,spec] put(exempt[f] ? "EXEMPT " : multiResult[spec[f]] ? "RELATION " : "VERIFIED "); [put,fnName,f] put(fnName[f]); [put] put(" implements "); [put,contract,f] put(contract[f]);
-            [put] put(" ("); [num,paths,f] num(paths[f]); [put,paths,f] put(paths[f]==1 ? " symbolic path" : " symbolic paths");
-            [split,f] if (split[f]) { [put] put(", checked split"); }
-            [put] put(")\n");
-        }
-        [command] if (command=="graph") {
-            [i] if (i) { [put] put(",\n"); }
-            [showGraph,f,spec] showGraph(f,spec[f]);
-        }
-        [command] if (command=="source") { [showSource,f,spec] showSource(f,spec[f]); }
-        [i] i = i+1;
-    }
-    [command] if (command=="graph") { [put] put("\n]}\n"); }
-    [] return 0;
-}
-
 // The entry boundary has checked the contract. Proof-only loop annotations
 // and range constraints generate no runtime instructions.
 unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {

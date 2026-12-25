@@ -159,44 +159,47 @@ unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,us
     [put,json] put(json ? "}" : "}\n");
     [] return 0;
 }
-unverified proc reportProcs(command) uses [report,put,num,nf,pureCount,nb,showGraph,schedule,spec,quote,bufName,size,showProc] {
-    [command] if (command=="check") {
-        [report,command] report(command);
-        [put] put("EXEMPT "); [num,nf,pureCount] num(nf[0]-pureCount[0]); [put] put(" procedures, "); [num,nb] num(nb[0]); [put] return put(" buffers; dependencies checked\n");
-    }
-    [command] var json = command=="graph";
-    [json] if (json) {
-        [put] put("{\"version\":2,\"functions\":[");
-        [] var j = 0;
-        [j,pureCount] while (j<pureCount[0]) {
-            [j] if (j) { [put] put(","); }
-            [showGraph,schedule,j,spec] showGraph(schedule[j],spec[schedule[j]]);
-            [j] j = j+1;
-        }
-        [put] put("],\"buffers\":[");
-    } else { [report,command] report(command); }
-    [] var b = 1;
-    [b,nb] while (b<=nb[0]) {
-        [json] if (json) {
-            [b] if (b>1) { [put] put(","); }
-            [put] put("["); [quote,bufName,b] quote(bufName[b]); [put] put(","); [num,size,b] num(size[b]); [put] put("]");
+// Walk the verified schedule once. Only a version 2 program has
+// a buffer table and a trailing sequence of raw procedures.
+unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,showGraph,schedule,spec,bufName,size,showProc,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
+    [json] if (json) { [put,seq] put(seq ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n"); }
+    [] var i = 0;
+    [i,pureCount] while (i<pureCount[0]) {
+        [schedule,i] var f = schedule[i];
+        [check] if (check) {
+            [put,reportHead,fnName,f,contract,exempt,multiResult,spec]
+                stream put(reportHead(fnName[f],contract[f],exempt[f],multiResult[spec[f]]));
+            [put,reportPaths,paths,f,split] stream put(reportPaths("0123456789",paths[f],split[f]));
         } else {
-            [put] put("buffer "); [put,bufName,b] put(bufName[b]); [put] put("["); [num,size,b] num(size[b]); [put] put("];\n");
+            [json] if (json) {
+                [i] if (i) { [put,seq] put(seq ? "," : ",\n"); }
+                [showGraph,f,spec] showGraph(f,spec[f]);
+            } else { [showSource,f,spec] showSource(f,spec[f]); }
         }
-        [b] b = b+1;
+        [i] i = i+1;
     }
-    [json] if (json) { [put] put("],\"procedures\":[\n"); }
-    [pureCount] var f = pureCount[0]+1;
-    [f,nf] while (f<=nf[0]) {
-        [json,f,pureCount] if (json && f>pureCount[0]+1) { [put] put(",\n"); }
-        [showProc,f,json] showProc(f,json);
-        [f] f = f+1;
+    [seq] if (seq) {
+        [check] if (check) {
+            [put,rawSummary,nf,i,nb] stream put(rawSummary("0123456789",nf[0]-i,nb[0]));
+        } else {
+            [json] if (json) { [put] put("],\"buffers\":["); }
+            [] var b = 1;
+            [b,nb] while (b<=nb[0]) {
+                [put,bufferLabel,bufName,b,json] stream put(bufferLabel(bufName[b],b,json));
+                [num,size,b] num(size[b]);
+                [put,json] put(json ? "]" : "];\n");
+                [b] b = b+1;
+            }
+            [json] if (json) { [put] put("],\"procedures\":[\n"); }
+            [i,nf] while (i<nf[0]) {
+                [json,i,pureCount] if (json && i>pureCount[0]) { [put] put(",\n"); }
+                [i] i = i+1;
+                [showProc,i,json] showProc(i,json);
+            }
+        }
     }
-    [json] if (json) { [put] put("\n]}\n"); }
-    [] return 0;
+    [put,json] return put(json ? "\n]}\n" : "");
 }
-
-
 
 // A one-hop view for an editor. Never expand the bodies of other functions.
 unverified proc showLocation(at) uses [put,files,quote,num,sourceFile,sourceLine] {

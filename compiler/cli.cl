@@ -130,7 +130,7 @@ unverified proc diagnosticOK() uses [isExempt,multiResult,spec,put,num,pureCount
     [put] return put("]}\n");
 }
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,reportProcs,report,fnIndex,issue,emitProcs,emitPure,runPure] {
+unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,variableContext,listing,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -186,7 +186,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
     [entry] if (entry) {
         [argc,command,links] if ((argc<4 && !links) || (command!="run" && argc!=4 && !(command=="context" && (argc==5 || (links && argc==3))))) { [] return 2; }
     } else {
-        [argc,command] if (argc!=3 || (command!="check" && command!="diagnose" && command!="contracts" && command!="effects" && command!="source" && command!="graph")) { [] return 2; }
+        [argc,listing,command] if (argc!=3 || !listing(command)) { [] return 2; }
     }
     [diagnostics,command] diagnostics[0] = command=="diagnose";
     [loadProgram,arg] var seq = loadProgram(arg(2));
@@ -210,7 +210,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
         [arg] if (arg(3)=="--locals") { [complete,variableContext] return complete(variableContext(0,0,1,0)); }
         [complete,context,arg] return complete(context(arg(3)));
     }
-    [entry] if (!entry) { [complete,seq,reportProcs,command,report] return complete(seq ? reportProcs(command) : report(command)); }
+    [entry] if (!entry) { [complete,reportProcs,command,seq] return complete(reportProcs(command=="graph",seq,command=="check")); }
     [fnIndex,arg] var f = fnIndex[arg(3)];
     [f] if (!f) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
     [command] if (command=="emit-module" || command=="emit-header" || command=="emit-parallel") { [complete,emitModule,f,command] return complete(emitModule(f,command=="emit-header" ? 1 : command=="emit-parallel" ? 2 : 0)); }

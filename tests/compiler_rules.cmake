@@ -39,6 +39,31 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Dynamic extents, branch state transfer and the shared report formatters.
+string(REPLACE "width[0] = status == 0 ? maximum : width[0];"
+               "width[0] = status != 0 ? maximum : width[0];" broken "${original}")
+reject("${broken}" "update-value width")
+string(REPLACE "return [depth,position] = depth * 64 + position;"
+               "return [depth,position] = depth * 63 + position;" broken "${original}")
+reject("${broken}" "proof-required AccessRow")
+string(REPLACE "active[0] = restore == 1 ? entry : active[0];"
+               "active[0] = restore == 0 ? entry : active[0];" broken "${original}")
+reject("${broken}" "update-value active")
+string(REPLACE "[b,exitsB,a] b[0] = exitsB == 1 ? a : b[0];"
+               "[b,exitsB,a] b[0] = exitsB == 0 ? a : b[0];" broken "${original}")
+reject("${broken}" "update-value b")
+string(REPLACE "prior[0] = old == 3 || sealing == 0 ? 3 : 2;"
+               "prior[0] = old == 3 || sealing == 1 ? 3 : 2;" broken "${original}")
+reject("${broken}" "update-value prior")
+string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
+               "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
+reject("${broken}" "proof-required ReportPaths")
+string(REPLACE "buffers == 0 ? \"0\" : widthText(digits,buffers);"
+               "buffers == 0 ? \"1\" : widthText(digits,buffers);" broken "${original}")
+reject("${broken}" "proof-required RawSummary")
+string(REPLACE "[index,name] return (index > 1 ?"
+               "[index,name] return (index > 2 ?" broken "${original}")
+reject("${broken}" "proof-required BufferLabel")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

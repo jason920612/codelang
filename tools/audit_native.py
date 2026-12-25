@@ -1664,8 +1664,9 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
-FORMAT_FUNCTIONS = ("indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
-FORMAT_PROCEDURES = ("moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
+FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
+                    "indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
+FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
 
 
@@ -1744,6 +1745,41 @@ def check_format_contracts(functions):
     decimal = ["+", decimal, digit(["%", "width", 10])]
     rule("widthText", [digits, ["width", [1, 1024]]], ["string"],
          ["&&", ["&&", ["==", "result", decimal], [">=", size, 1]], ["<=", size, 4]], alphabet, width="i64")
+
+    def join(*parts):
+        from functools import reduce
+        return reduce(lambda a, b: ["+", a, b], parts)
+
+    def count_text(key):
+        def replace(node):
+            if isinstance(node, list):
+                return [replace(part) for part in node]
+            return key if node == "width" else node
+        return replace(decimal)
+
+    listing = ["==", "command", ["text", "check"]]
+    for cmd in ("diagnose", "contracts", "effects", "source", "graph"):
+        listing = ["||", listing, ["==", "command", ["text", cmd]]]
+    rule("listing", [["command", ["string"]]], bit, ["==", "result", ["?:", listing, 1, 0]])
+    label = ["?:", ["==", "skipped", 1], ["text", "EXEMPT "],
+             ["?:", ["==", "relationOnly", 1], ["text", "RELATION "], ["text", "VERIFIED "]]]
+    name_limit = ["&&", [">", ["#", "name"], 0], ["<=", ["#", "name"], 63]]
+    rule("reportHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit], ["relationOnly", bit]],
+         ["string"], ["==", "result", join(label, "name", ["text", " implements "], "rule", ["text", " ("])],
+         ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]])
+    plural = ["?:", ["==", "pathsDone", 1], ["text", " symbolic path"], ["text", " symbolic paths"]]
+    split = ["?:", ["!=", "divided", 0], ["text", ", checked split"], ["text", ""]]
+    rule("reportPaths", [digits, ["pathsDone", [1, 1024]], ["divided", [0, 65535]]], ["string"],
+         ["==", "result", join(count_text("pathsDone"), plural, split, ["text", ")\n"])],
+         alphabet, uses=["WidthText"], width="i64")
+    summary = join(["text", "EXEMPT "], count_text("raw"), ["text", " procedures, "],
+                   count_text("buffers"), ["text", " buffers; dependencies checked\n"])
+    rule("rawSummary", [digits, ["raw", [1, 1024]], ["buffers", [0, 512]]], ["string"],
+         ["==", "result", summary], alphabet, uses=["WidthText"], width="i64")
+    start = ["?:", [">", "index", 1], ["text", ',["'], ["text", '["']]
+    heading = ["?:", graph, join(start, "name", ["text", '",']), join(["text", "buffer "], "name", ["text", "["])]
+    rule("bufferLabel", [["name", ["string"]], ["index", [1, 512]], ["json", bit]], ["string"],
+         ["&&", ["==", "result", heading], ["<=", size, 71]], name_limit)
 
     # Sources and contracts carry the index unit. C layout uses only the width.
     opening = ["?:", ["==", "mode", 0], ["text", "["], ["text", ",["]]
@@ -1858,12 +1894,62 @@ def check_streams(procedures, bodies):
         require({p["proc"] for p in procedures if key in p["uses"]} == users, key + ": wrong stream clients")
 
 
+def check_reports(procedures, bodies):
+    """Both graph versions follow the same schedule, with distinct separators."""
+    from prove_runtime import require
+
+    def cmd(name):
+        return ["==", "command", ["text", name]]
+
+    def output(value):
+        return ["do", call("put", ["text", value] if isinstance(value, str) else value)]
+
+    def stream(name, *args):
+        return ["stream", call("put", call(name, *args))]
+
+    def when(test, *ops):
+        return ["if", test, list(ops), []]
+
+    def step(name):
+        return ["set", name, ["+", name, 1]]
+
+    main = bodies["main"]
+    report = call("reportProcs", cmd("graph"), "seq", cmd("check"))
+    validate = ["||", ["!=", "argc", 3], ["!", call("listing", "command")]]
+    require([p["args"] for p in procedures if p["proc"] == "reportProcs"] == [["json", "seq", "check"]] and
+            main[18][:2] == ["if", "entry"] and main[18][3] == [when(validate, ["return", 2])] and
+            when(["!", "entry"], ["return", call("complete", report)]) in main, "main: incorrect report mode")
+    version = ["?:", "seq", ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[\n']]
+    separator = ["?:", "seq", ["text", ","], ["text", ",\n"]]
+    spec = at("spec", "f")
+    check = [stream("reportHead", at("fnName", "f"), at("contract", "f"), at("exempt", "f"), at("multiResult", spec)),
+             stream("reportPaths", DECIMAL_DIGITS, at("paths", "f"), at("split", "f"))]
+    render = ["if", "json", [when("i", output(separator)), ["do", call("showGraph", "f", spec)]],
+              [["do", call("showSource", "f", spec)]]]
+    buffers = ["while", ["<=", "b", at("nb")], [
+        stream("bufferLabel", at("bufName", "b"), "b", "json"), ["do", call("num", at("size", "b"))],
+        output(["?:", "json", ["text", "]"], ["text", "];\n"]]), step("b")]]
+    tail = ["while", ["<", "i", at("nf")], [
+        when(["&&", "json", [">", "i", at("pureCount")]], output(",\n")),
+        step("i"), ["do", call("showProc", "i", "json")]]]
+    summary = stream("rawSummary", DECIMAL_DIGITS, ["-", at("nf"), "i"], at("nb"))
+    require(bodies["reportProcs"] == [
+        when("json", output(version)), ["var", "i", 0], ["while", ["<", "i", at("pureCount")], [
+            ["var", "f", at("schedule", "i")], ["if", "check", check, [render]], step("i")]],
+        when("seq", ["if", "check", [summary], [
+            when("json", output('],"buffers":[')), ["var", "b", 1], buffers,
+            when("json", output('],"procedures":[\n')), tail]]),
+        ["return", call("put", ["?:", "json", ["text", "\n]}\n"], ["text", ""]])]],
+        "reportProcs: incorrect report output")
+
+
 def check_format_output(procedures):
     """Match each unverified write with the exact formatter inputs and order."""
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in FORMAT_PROCEDURES}
     require(bodies.keys() == set(FORMAT_PROCEDURES), "missing formatter caller")
     check_streams(procedures, bodies)
+    check_reports(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader", "moduleSignature"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
@@ -2441,10 +2527,17 @@ def check_unit_storage(procedures, buffers):
         "incorrect update units")
     reject = do("issue", "at", text("index-unit"), "name")
     require(guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], reject)
-            in next((op[2] for op in bodies["bindName"] if op[:2] == ["if", "expected"]), [])
-            and bodies["bindLength"][-3] == guard(["&&", at("paramUnit", "p"),
-                ["!=", at("paramUnit", "p"), at("indexUnit", "i")]], reject),
-            "incorrect index unit")
+            in next((op[2] for op in bodies["bindName"] if op[:2] == ["if", "expected"]), []), "incorrect index unit")
+    status = ["?:", ["==", "status", 1], text("array-length"),
+              ["?:", ["==", "status", 2], text("array-size"), text("index-unit")]]
+    require(bodies["bindLength"][-4:] == [
+        ["var", "p", ["+", ["*", at("spec", "f"), 8], at("lengthSlot", "i")]],
+        ["var", "status", call("setExtent", cell("extent", "i"), at("extent", parameter_row("p")),
+                               at("lower", "p"), at("upper", "p"), at("paramUnit", "p"), at("indexUnit", "i"))],
+        guard("status", do("issue", "at", status, "name")), ["return", 0]], "bindLength: incorrect length or unit")
+    require(buffers.get("entryState") == 48 * 64 and buffers.get("accessState") == 64,
+            "incorrect access state dimensions")
+
     require(any(op[0] == "while" and op[2][-3:] == [
         do("checkUnits", "f", "s"), guard(at("ownedText", "f"), ["set", at("ownedText"), 1]), ["set", "f", ["+", "f", 1]]] for op in bodies["resolve"]),
         "unit checks skipped during resolution")
@@ -2597,7 +2690,8 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind
                  "symbolWidth", "literalWidth", "memberLength", "memberStep")
 
 
-BINDING_FUNCTIONS = ("parameterRow", "viewSlot", "traceSiteId", "operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
+BINDING_FUNCTIONS = ("setExtent", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
+                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
                      "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "openEdgeList")
 
@@ -2619,6 +2713,31 @@ def check_binding_rules(functions):
         for condition, value in reversed(items):
             default = ["?:", condition, value, default]
         return default
+
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    valid = both(["==", "cells", 0], [">=", "minimum", 0], [">=", "maximum", 1], ["<=", "maximum", 1024],
+                 either(["==", "unit", 0], ["==", "unit", "index"]))
+    bounds = either(["<", "minimum", 0], ["<", "maximum", 1], [">", "maximum", 1024])
+    mismatch = both(["!=", "unit", 0], ["!=", "unit", "index"])
+    rule("setExtent", [["width", [0, 1024], [1]], ["cells", [0, 1024]], ["minimum", full], ["maximum", full],
+                       ["unit", [0, 65535]], ["index", [0, 65535]]], [0, 3],
+         cases([(["!=", "cells", 0], 1), (bounds, 2), (mismatch, 3)], 0),
+         writes=["width", 0, ["?:", valid, "maximum", at("width")]], width="i64")
+    state = [0, 3, "Access"]
+    offset = ["+", ["*", "depth", 64], "position"]
+    rule("accessRow", [["depth", [0, 47]], ["position", [0, 63]]], [0, 3071],
+         both(["==", "result", offset], ["==", ["/", "result", 64], "depth"],
+              ["==", ["%", "result", 64], "position"]), full_post=True)
+    released, release = ["==", at("prior"), 3], ["==", "sealing", 0]
+    rule("changeAccess", [["prior", [1, 3, "Access"], [1]], ["sealing", bit]], state,
+         cases([(released, 0), (release, 3), (["==", at("prior"), 1], 2)], 0),
+         writes=["prior", 0, ["?:", either(released, release), 3, 2]])
+    rule("saveAccess", [["saved", state, [1]], ["active", state, [1]], ["restore", bit]], [0, 0], 0,
+         writes=[["saved", 0, at("active")], ["active", 0, ["?:", ["==", "restore", 1], at("saved"), at("active")]]])
+    exits = ["==", "exitsB", 1]
+    rule("mergeAccess", [["a", state], ["b", state, [1]], ["exitsA", bit], ["exitsB", bit]], [-1, 3, "Access"],
+         cases([(either(exits, ["==", "a", at("b")]), "a"), (["==", "exitsA", 1], at("b"))], -1),
+         writes=["b", 0, ["?:", exits, "a", at("b")]])
 
     def pair(head, tail="\0"):
         return both(*(either(*[["==", key, ord(c)] for c in options])
@@ -4003,7 +4122,7 @@ def check_loop_writes(bodies):
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
     body = at("yes", "i")
-    require(parent[3:6] == [["var", "prior", at("loanCount")],
+    require(parent[2:5] == [["var", "prior", at("loanCount")],
             ["var", "left", call("bindFlow", "f", body, "n", ["+", "depth", 1], "used", "resume")],
             ["set", at("loopKind", "i"), call("loopPlan", "prior", at("loanCount"), "left")]],
             "bindBranches: incomplete loop write summary")
@@ -7328,10 +7447,34 @@ def check_flow_links(bodies):
             ["set", "exits", call("bindBranches", "f", "i", "n", "depth", "used", "resume")]], []],
         ["if", tag("return"), [["set", "exits", 1]], []], ["set", "i", after]],
         "bindFlow: wrong flow continuation")
-    for index, name, branch in ((4, "left", yes), (8, "right", no)):
-        require(bodies["bindBranches"][index] == ["var", name,
-            call("bindFlow", "f", branch, "n", ["+", "depth", 1], "used", "resume")],
-            "bindBranches: wrong branch continuation")
+    # The checked exchange reuses the entry row only after the left arm.
+    # A deeper recursive call must never overwrite that row.
+    branch = bodies["bindBranches"]
+    pos = call("accessRow", "depth", "j")
+    saved, active = cell("entryState", pos), cell("accessState", "j")
+    reset = ["set", "j", at("arity", "f")]
+
+    def walk(*actions):
+        return ["while", ["<", "j", "n"], [*actions, ["set", "j", ["+", "j", 1]]]]
+
+    def arm(name, edge):
+        return ["var", name, call("bindFlow", "f", at(edge, "i"), "n", ["+", "depth", 1], "used", "resume")]
+
+    failure = ["do", call("issue", at("stLine", "i"), ["text", "state-merge"], at("local", ["+", ["*", "f", 64], "j"]))]
+    require(branch == [
+        ["var", "j", at("arity", "f")], walk(["do", call("saveAccess", saved, active, 0)]),
+        ["var", "prior", at("loanCount")], arm("left", "yes"),
+        ["set", at("loopKind", "i"), call("loopPlan", "prior", at("loanCount"), "left")],
+        reset, walk(["do", call("saveAccess", saved, active, 1)]), arm("right", "no"),
+        reset, walk(["var", "out", call("mergeAccess", at("entryState", pos), active, "left", "right")],
+                    ["if", ["<", "out", 0], [failure], []]),
+        ["return", ["&&", "left", "right"]]], "bindBranches: incorrect state transfer")
+    message = ["?:", ["==", at("accessState", "j"), 3], ["text", "released"], ["text", "read-only"]]
+    require(bodies["transition"][-4:] == [
+        ["var", "sealOnly", ["==", at("action", "i"), ["text", "seal"]]],
+        ["var", "next", call("changeAccess", active, "sealOnly")],
+        ["if", ["!", "next"], [["do", call("issue", "at", message, "name")]], []],
+        ["return", 0]], "transition: incorrect state change")
 
     body, step, start = at("body", "f"), at("stepId", "f"), at("pre", "s")
     roots = [["var", "head", live(body)],

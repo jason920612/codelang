@@ -5739,6 +5739,18 @@ def check_lengths():
         src.write_text(text.replace(old, new))
         invoke(clc, "emit-module", src, "readBack", "--strict", error=err)
 
+    # The declaration uses the scalar upper bound, and retains the order
+    # of diagnostics even when a parameter violates more than one rule.
+    lengths = """intent Size(n: 0..1024 @Slot) -> 0..0 { uses []; ensures result == 0; }
+proc size implements Size { [n] var cells[n @Slot]: 0..1 = 0; [] return 0; }"""
+    for domain in ("0..1024 @Slot", "0..1", "1..1 @Slot"):
+        src.write_text(lengths.replace("0..1024 @Slot", domain))
+        invoke(clc, "check", src, "--strict")
+    for decl, reason in [("n: 0..0 @Other", "array-size"), ("n: 0..1 @Other", "index-unit"),
+                         ("n[1]: -1..1025 @Other", "array-length")]:
+        src.write_text(lengths.replace("n: 0..1024 @Slot", decl))
+        invoke(clc, "check", src, "--strict", error=reason + " n")
+
 
 def check_assertions():
     src = work / "assert.cl"
@@ -6165,6 +6177,26 @@ def check_lifetimes():
                        "[packs] if (packs==0) {" + release + " [] return 0; } else {" + seal + "}"]:
         src.write_text(typed.replace(seal, transition), encoding="utf-8")
         assert invoke(clc, "run", src, "onShelf", "1", "3", "--strict").strip() == b"6"
+    # The outer left arm must survive a nested merge in the right arm.
+    # An exiting right arm cannot replace a continuing sealed state.
+    nested = ("[packs] if (packs>1) {" + seal + "} else { [packs] if (packs>0) {" +
+              seal + "} else {" + release + " [] return 0; } }")
+    src.write_text(typed.replace(seal, nested), encoding="utf-8")
+    for packs in (0, 1, 3):
+        assert int(invoke(clc, "run", src, "onShelf", "1", str(packs), "--strict")) == packs * 2
+    src.write_text(typed.replace(seal, nested.replace(seal, release, 1)), encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="state-merge inventory")
+
+    # The last visible local of the deepest legal branch occupies row 3071.
+    locals_ = "".join(f"[] var v{j} = 0; " for j in range(63))
+    depth = ("intent Last() -> 0..0 { uses []; ensures result == 0; } "
+             "proc last implements Last { " + locals_ + "[] var a[1] = 0; " +
+             "[] if (1==1) {" * 48 + "[a] seal a; " + "} else { [a] seal a; }" * 48 + " [] return 0; }")
+    src.write_text(depth, encoding="utf-8")
+    graph = work / "deep-state.json"
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    invoke(clc, "check", graph, "--strict")
+
     invalid = sample.replace("[] var i:", "[] var data[1] = 0; [] var i:").replace(
         "[i] i = i + 1;", "[data] seal data; [i] i = i + 1;")
     src.write_text(invalid, encoding="utf-8")

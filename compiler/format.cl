@@ -114,6 +114,76 @@ proc showView implements ShowView {
     [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
 }
 
+// The command has already passed option processing and preview expansion.
+intent Listing(command: string) -> 0..1 {
+    uses [];
+    ensures result == (command == "check" || command == "diagnose" || command == "contracts" ||
+        command == "effects" || command == "source" || command == "graph" ? 1 : 0);
+}
+proc listing implements Listing {
+    [command] return command == "check" || command == "diagnose" || command == "contracts" ||
+        command == "effects" || command == "source" || command == "graph" ? 1 : 0;
+}
+
+// Keep the choice of label independent of numeric formatting. An
+// explicit exemption takes precedence over a relational result.
+intent ReportHead(name: string, rule: string, skipped: 0..1, relationOnly: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && #rule > 0 && #rule <= 63;
+    ensures result == (skipped == 1 ? "EXEMPT " : relationOnly == 1 ? "RELATION " : "VERIFIED ") +
+        name + " implements " + rule + " (";
+}
+proc reportHead implements ReportHead {
+    [skipped,relationOnly,name,rule] return
+        (skipped == 1 ? "EXEMPT " : relationOnly == 1 ? "RELATION " : "VERIFIED ") +
+        name + " implements " + rule + " (";
+}
+
+intent ReportPaths<i64>(digits: string, pathsDone: 1..1024, divided: 0..65535) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == ((pathsDone < 1000 ? "" : digits[pathsDone/1000:pathsDone/1000+1]) +
+        (pathsDone < 100 ? "" : digits[pathsDone/100%10:pathsDone/100%10+1]) +
+        (pathsDone < 10 ? "" : digits[pathsDone/10%10:pathsDone/10%10+1]) + digits[pathsDone%10:pathsDone%10+1]) +
+        (pathsDone == 1 ? " symbolic path" : " symbolic paths") +
+        (divided != 0 ? ", checked split" : "") + ")\n";
+}
+proc reportPaths implements ReportPaths {
+    [pathsDone] var word: string = pathsDone == 1 ? " symbolic path" : " symbolic paths";
+    [widthText,digits,pathsDone,word,divided] return widthText(digits,pathsDone) + word +
+        (divided != 0 ? ", checked split" : "") + ")\n";
+}
+
+// A program with a raw tail always has a procedure, but may have no buffers.
+intent RawSummary<i64>(digits: string, raw: 1..1024, buffers: 0..512) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == "EXEMPT " + ((raw < 1000 ? "" : digits[raw/1000:raw/1000+1]) +
+        (raw < 100 ? "" : digits[raw/100%10:raw/100%10+1]) +
+        (raw < 10 ? "" : digits[raw/10%10:raw/10%10+1]) + digits[raw%10:raw%10+1]) +
+        " procedures, " + ((buffers < 1000 ? "" : digits[buffers/1000:buffers/1000+1]) +
+        (buffers < 100 ? "" : digits[buffers/100%10:buffers/100%10+1]) +
+        (buffers < 10 ? "" : digits[buffers/10%10:buffers/10%10+1]) + digits[buffers%10:buffers%10+1]) +
+        " buffers; dependencies checked\n";
+}
+proc rawSummary implements RawSummary {
+    [widthText,digits,raw] var countText: string = widthText(digits,raw);
+    [widthText,digits,buffers] var amount: string = buffers == 0 ? "0" : widthText(digits,buffers);
+    [countText,amount] return "EXEMPT " + countText + " procedures, " + amount + " buffers; dependencies checked\n";
+}
+
+// The parser accepts only identifier bytes in a buffer name.
+intent BufferLabel(name: string, index: 1..512, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (json == 1 ? (index > 1 ? ",[\"" : "[\"") + name + "\"," :
+        "buffer " + name + "[") && #result <= 71;
+}
+proc bufferLabel implements BufferLabel {
+    [json] if (json == 0) { [name] return "buffer " + name + "["; }
+    [index,name] return (index > 1 ? ",[\"" : "[\"") + name + "\",";
+}
+
 // These four words unconditionally start a statement in the source
 // reader. A call or assignment to a name like this needs parentheses.
 intent GroupHead(name: string) -> 0..1 {

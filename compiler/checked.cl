@@ -132,30 +132,77 @@ proc windowRoom implements WindowRoom {
     [needed,lowEnd] return needed > lowEnd ? 0 : 1;
 }
 
-// Access states: 1 mutable, 2 sealed, 3 released. Zero reports an illegal
-// transition. Releasing is permitted from either live state.
-intent ChangeAccess(prior: 1..3 @Access, sealing: 0..1) -> 0..3 @Access {
+// An array length names a scalar parameter. A failed declaration keeps
+// the original width. Reject a view before bounds, and bounds before units.
+intent SetExtent<i64>(width[1]: 0..1024, cells: 0..1024,
+                      minimum: -9223372036854775808..9223372036854775807,
+                      maximum: -9223372036854775808..9223372036854775807,
+                      unit: 0..65535, index: 0..65535) -> 0..3 {
     uses [];
-    ensures result == (prior == 3 ? 0 : sealing == 0 ? 3 : prior == 1 ? 2 : 0);
+    updates width[0] = cells == 0 && minimum >= 0 && maximum >= 1 && maximum <= 1024 &&
+        (unit == 0 || unit == index) ? maximum : width[0];
+    ensures result == (cells != 0 ? 1 : minimum < 0 || maximum < 1 || maximum > 1024 ? 2 :
+        unit != 0 && unit != index ? 3 : 0);
 }
-proc changeAccess implements ChangeAccess {
-    [prior] if (prior == 3) { [] return 0; }
-    [sealing] if (sealing == 0) { [] return 3; }
-    [prior] if (prior == 2) { [] return 0; }
-    [] return 2;
+proc setExtent implements SetExtent {
+    [cells,minimum,maximum,unit,index] var status: 0..3 =
+        cells != 0 ? 1 : minimum < 0 || maximum < 1 || maximum > 1024 ? 2 :
+        unit != 0 && unit != index ? 3 : 0;
+    [width,maximum,status] width[0] = status == 0 ? maximum : width[0];
+    [status] return status;
 }
 
-// A zero state represents a non-resource local. Ignore an exiting arm.
-// The join of two different live states must fail with -1.
-intent MergeAccess(a: 0..3 @Access, b: 0..3 @Access, exitsA: 0..1, exitsB: 0..1) -> -1..3 @Access {
+// Each branch has a distinct row. Its child block can be at depth
+// 48, so the branch statement itself can be at most 47 levels deep.
+intent AccessRow(depth: 0..47, position: 0..63) -> 0..3071 {
     uses [];
-    ensures result == (exitsB == 1 || a == b ? a : exitsA == 1 ? b : -1);
+    ensures result == depth * 64 + position && result / 64 == depth && result % 64 == position;
+}
+fn accessRow implements AccessRow {
+    return [depth,position] = depth * 64 + position;
+}
+
+// Access states are mutable (1), sealed (2) or released (3). On failure
+// leave the prior state visible to the diagnostic and return zero.
+intent ChangeAccess(prior[1]: 1..3 @Access, sealing: 0..1) -> 0..3 @Access {
+    uses [];
+    updates prior[0] = prior[0] == 3 || sealing == 0 ? 3 : 2;
+    ensures result == (prior[0] == 3 ? 0 : sealing == 0 ? 3 : prior[0] == 1 ? 2 : 0);
+}
+proc changeAccess implements ChangeAccess {
+    [prior] var old: 1..3 @Access = prior[0];
+    [prior,old,sealing] prior[0] = old == 3 || sealing == 0 ? 3 : 2;
+    [old] if (old == 3) { [] return 0; }
+    [sealing,old] if (sealing == 1 && old != 1) { [] return 0; }
+    [prior] return prior[0];
+}
+
+// A depth row holds the entry state until the left arm finishes. Reuse
+// that same cell to save the left exit and restore the right entry.
+intent SaveAccess(saved[1]: 0..3 @Access, active[1]: 0..3 @Access, restore: 0..1) -> 0..0 {
+    uses [];
+    updates saved[0] = active[0];
+    updates active[0] = restore == 1 ? saved[0] : active[0];
+    ensures result == 0;
+}
+proc saveAccess implements SaveAccess {
+    [saved] var entry: 0..3 @Access = saved[0];
+    [saved,active] saved[0] = active[0];
+    [active,entry,restore] active[0] = restore == 1 ? entry : active[0];
+    [] return 0;
+}
+
+// Zero represents a non-resource local. Ignore an exiting arm.
+// If two live states differ, leave the right cell intact and report -1.
+intent MergeAccess(a: 0..3 @Access, b[1]: 0..3 @Access, exitsA: 0..1, exitsB: 0..1) -> -1..3 @Access {
+    uses [];
+    updates b[0] = exitsB == 1 ? a : b[0];
+    ensures result == (exitsB == 1 || a == b[0] ? a : exitsA == 1 ? b[0] : -1);
 }
 proc mergeAccess implements MergeAccess {
-    [exitsB] if (exitsB == 1) { [a] return a; }
-    [exitsA] if (exitsA == 1) { [b] return b; }
-    [a,b] if (a != b) { [] return -1; }
-    [a] return a;
+    [b,exitsB,a] b[0] = exitsB == 1 ? a : b[0];
+    [exitsA,a,b] if (exitsA == 0 && a != b[0]) { [] return -1; }
+    [b] return b[0];
 }
 
 // Frame-local storage is lexical. Sibling branches get the same base.

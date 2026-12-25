@@ -202,17 +202,18 @@ buffer axes[1];
 buffer havocTag[16384];
 buffer epoch[1];
 
-unverified proc bindLength(f,i) uses [parameterRow,local,nameSlots,lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
+unverified proc bindLength(f,i) uses [setExtent,parameterRow,local,nameSlots,lengthName,stLine,requireEdge,deps,localIndex,arity,lengthSlot,spec,lower,upper,issue,extent,paramUnit,indexUnit] {
     [lengthName,i] var name = lengthName[i];
     [stLine,i] var at = stLine[i];
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [lengthSlot,i,localIndex,local,f,arity,name,nameSlots] lengthSlot[i] = localIndex(local[f*64,64],arity[f],name,nameSlots[name/2]);
     [lengthSlot,i] if (lengthSlot[i]<0) { [issue,at,name] issue(at,"unknown-value",name); }
     [spec,f,lengthSlot,i] var p = spec[f]*8+lengthSlot[i];
-    [parameterRow,extent,p] if (extent[parameterRow(p)]) { [issue,at,name] issue(at,"array-length",name); }
-    [lower,p,upper] if (lower[p]<0 || upper[p]<1 || upper[p]>1024) { [issue,at,name] issue(at,"array-size",name); }
-    [paramUnit,p,indexUnit,i] if (paramUnit[p] && paramUnit[p]!=indexUnit[i]) { [issue,at,name] issue(at,"index-unit",name); }
-    [extent,i,upper,p] extent[i] = upper[p];
+    [setExtent,extent,i,parameterRow,p,lower,upper,paramUnit,indexUnit] var status = setExtent(
+        extent[i,1],extent[parameterRow(p)],lower[p],upper[p],paramUnit[p],indexUnit[i]);
+    [status] if (status) {
+        [issue,at,status,name] issue(at,status==1 ? "array-length" : status==2 ? "array-size" : "index-unit",name);
+    }
     [] return 0;
 }
 unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,resolveRead,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
@@ -622,8 +623,8 @@ unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,p
 // Branches must agree on every outer resource on paths that rejoin.
 // For loops the fall-through state also represents the zero-trip path.
 buffer accessState[64];
-buffer entryState[3136];
-buffer leftState[3136];
+// A branch at depth d owns one row across both recursive calls.
+buffer entryState[3072];
 unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,op,issue,val,slot,localIndex,target,declSlot,extent,requireEdge,deps,action,accessState] {
     [rhs,i] var e = rhs[i];
     [stLine,i] var at = stLine[i];
@@ -636,16 +637,14 @@ unverified proc transition(f,i,n) uses [local,nameSlots,changeAccess,rhs,stLine,
     [extent,target,e] if (target[e]>=16384 || !extent[target[e]]) { [issue,at,name] issue(at,"resource",name); }
     [requireEdge,deps,i,name,at] requireEdge(deps[i],name,at,1,0);
     [action,i] var sealOnly = action[i]=="seal";
-    [changeAccess,accessState,j,sealOnly] var next = changeAccess(accessState[j],sealOnly);
+    [changeAccess,accessState,j,sealOnly] var next = changeAccess(accessState[j,1],sealOnly);
     [next] if (!next) { [issue,at,name,accessState,j] issue(at,accessState[j]==3 ? "released" : "read-only",name); }
-    [accessState,j,next] accessState[j] = next;
     [] return 0;
 }
-unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,leftState,no,issue,stLine,local] {
-    [depth] var base = depth*64;
+unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,saveAccess,accessRow,no,issue,stLine,local] {
     [arity,f] var j = arity[f];
     [j,n] while (j<n) {
-        [entryState,base,j,accessState] entryState[base+j] = accessState[j];
+        [saveAccess,entryState,accessRow,depth,j,accessState] saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],0);
         [j] j = j+1;
     }
     [loanCount] var prior = loanCount[0];
@@ -653,18 +652,17 @@ unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,l
     [loopPlan,loopKind,i,prior,loanCount,left] loopKind[i] = loopPlan(prior,loanCount[0],left);
     [arity,f] j = arity[f];
     [j,n] while (j<n) {
-        [leftState,base,j,accessState] leftState[base+j] = accessState[j];
-        [accessState,j,entryState,base] accessState[j] = entryState[base+j];
+        [saveAccess,entryState,accessRow,depth,j,accessState] saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],1);
         [j] j = j+1;
     }
     [bindFlow,f,no,i,n,depth,used,resume] var right = bindFlow(f,no[i],n,depth+1,used,resume);
     [arity,f] j = arity[f];
     [j,n] while (j<n) {
-        [mergeAccess,leftState,base,j,accessState,left,right] var out = mergeAccess(leftState[base+j],accessState[j],left,right);
+        [mergeAccess,entryState,accessRow,depth,j,accessState,left,right] var out =
+            mergeAccess(entryState[accessRow(depth,j)],accessState[j,1],left,right);
         [out] if (out<0) {
             [issue,stLine,i,local,f,j] issue(stLine[i],"state-merge",local[f*64+j]);
         }
-        [accessState,j,out] accessState[j] = out;
         [j] j = j+1;
     }
     [left,right] return left && right;
