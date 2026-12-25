@@ -1504,6 +1504,25 @@ fn select implements Select {{ return [x] = x; }}
     check("x:19..100, q:-10..-1", "q == x / -10 && x % -10 == 5", (25, -2))
     check("x:19..24, q:-10..-1", "x % -10 == 5 && x / -10 == q", error=missing)
     check("x:0..95", "x / -10 % 2 == -1 && x % -10 == 5", (95,))
+    # A negative quotient reverses the next digit's traversal. A
+    # negative divisor has no effect on the sign of a remainder.
+    for guard in ("x%-2 == 1 && x/-2%-2 == 0", "x/-2%-2 == 0 && x%-2 == 1"):
+        check("x:0..4", guard, (1,))
+    for guard in ("x%2 == 0 && x/-2%2 == 0", "x/-2%-2 == 0 && x%-2 == 0"):
+        check("x:1..4", guard, (4,))
+        check("x:1..3", guard, error=missing)
+    check("x:-10..-8", "x%-3 == -2 && x/-3 == 2", (-8,))
+    check("x:-7..5", "x/-3 == 0 && x%-3 == 2", (2,))
+    for guard in ("x/10 == 2 && x/-10 < 0 && x%10 == 5", "x%10 == 5 && x/-10 < 0 && x/10%3 == 2",
+                  "x/10 == 2 && x%-10 > 0 && x%10 == 5"):
+        check("x:0..100", guard, (25,))
+    check("x:0..3", "2*x > 2 && x%2 == 1", (3,))
+    check("x:0..100", "160 < 2*x && x%10 == 5", (85,))
+    check("x:0..100", "-2*x < -160 && x%10 == 5", (85,))
+    check("x:0..100, y:0..100", "x+y > 105 && x%10 == 5 && y%99 == 98", (15, 98))
+    negative = "x / -5 == -1844674407370955161 && x % -5 == "
+    check("x:" + full, negative + "1", ((1 << 63) - 2,))
+    check("x:" + full, negative + "3", error=missing)
     low = "x / 10 == -922337203685477580 && x % 10 == "
     high = "x / 10 == 922337203685477580 && x % 10 == "
     check("x:" + full, low + "-7", (-(1 << 63) + 1,))
@@ -3518,6 +3537,26 @@ proc shared implements Shared {
     invoke(clc, "check", src, "--strict", error="update-alias")
     src.write_text(trade + shared.replace("a[7]", "a[3]").replace("0,a[2,3],a[5,2],a[5,2]", "a"))
     invoke(clc, "check", src, "--strict", error="update-alias")
+
+
+def check_sample_cell():
+    def run(name, *args):
+        return list(map(int, invoke(clc, "run", root / "compiler/core.cl", name, *map(str, args), "--strict").split()))
+
+    # The first matching slot can be outside the active prefix.
+    assert run("firstSample", *([-8] * 15 + [65535]), 65535) == [15]
+    assert run("firstSample", 13, *([-1] * 14), 13, 13) == [0]
+    assert run("sampleAxis", 15, 15) == [16]
+    assert run("sampleAxis", 15, 16) == [15]
+    assert run("sampleAddress", 1023, 1, 0) == [1023]
+    assert run("sampleAddress", 1023, 2, 0) == [-1]
+    assert run("sampleAddress", 0, 1024, (1 << 63) - 1) == [-1]
+    assert run("sampleAddress", 65535, 0, -(1 << 63)) == [-2]
+    samples = [-100] * 15 + [42]
+    assert run("sampleCell", 0, 23, *samples, 15, 0, 42, 65535, 7) == [1, 65535, 42]
+    assert run("sampleCell", 0, 23, *samples, 15, 0, 41, 65535, 7) == [0, 65535, 23]
+    assert run("sampleCell", 7, 23, *samples, 15, 0, 41, 65535, 8) == [1, 7, 8]
+    assert run("sampleCell", 0, 23, *samples, 16, 3, 41, 65535, 7) == [1, 65535, 3]
 
 
 def check_array_preconditions():
@@ -6476,6 +6515,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_slices()
     check_window_proofs()
     check_disjoint_slices()
+    check_sample_cell()
     check_array_preconditions()
     check_read_hints()
     check_updates()

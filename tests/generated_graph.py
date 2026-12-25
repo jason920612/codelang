@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
-                          check_edge_index, check_entry_witness, check_expression_storage, check_literal_layout,
+                          check_edge_index, check_entry_contracts, check_entry_witness, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
                           check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
@@ -2037,6 +2037,7 @@ def check(source, graph, effects):
     check_partition_rules(graph["functions"])
     check_range_flow(graph["procedures"])
     check_range_rules(graph["functions"])
+    check_entry_contracts(graph["functions"])
     check_entry_witness(graph["procedures"])
     check_step_meter(graph["procedures"])
     check_lookup_rules(graph["functions"])
@@ -2422,7 +2423,7 @@ def check(source, graph, effects):
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
-                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial"):
+                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial", "termFlip"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
         for name in ("applyValue", "stepFlow"):
@@ -2696,7 +2697,10 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("pinEquations", ["call", "witnessProduct", "by", "u"], ["call", "witnessProduct", "bx", "u"]),
             ("pinEquations", ["slice", "axisOffset", "y", 1], ["slice", "axisOffset", "x", 1]),
-            ("sampleCell", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
+            ("evaluateGuard", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
+            ("evaluateGuard", ["call", "firstSample", "axisSource", "e"], 0),
+            ("evaluateGuard", ["slice", "chosenCell", "address", 1], ["slice", "chosenCell", 0, 1]),
+            ("evaluateGuard", ["at", "extent", "d"], 0),
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
             ("confirmEntry", ["==", ["at", "formKind", "indexRow"], ["text", "ends"]], 1),
@@ -2709,11 +2713,16 @@ def check(source, graph, effects):
                              ["call", "knownOrder", ["at", "termValue", "q"], "orderRow", 0]),
             ("confirmEntry", ["+", ["call", "len", "best"], "strict"], ["call", "len", "best"]),
             ("entryWitness", ["&&", "changed", ["call", "confirmEntry", "n", "s", 0]], "changed"),
-            ("entryWitness", ["call", "productFits", "q", "divisor"], 1),
-            ("entryWitness", ["&&", [">=", "residue", 0], "maxDigit"], [">=", "residue", 0]),
+            ("entryWitness", ["call", "trialProduct", "q", "divisor"], ["*", "q", "divisor"]),
+            ("entryWitness", ["call", "trialPart", "floorValue", "divisor", 0], 0),
             ("entryWitness", ["at", "identity", ["at", "termA", "childPos"]], ["at", "termA", "childPos"]),
-            ("entryWitness", [["termTrial", "quotientPos"], "var", "q", ["at", "termTrial", "quotientPos"]],
-             [["termTrial", "residue"], "var", "q", ["at", "termTrial", "residue"]]),
+            ("entryWitness", ["?:", "isQuotient", "quotientPos", "residue"], "residue"),
+            ("entryWitness", ["at", "termB", "quotientPos"], ["at", "termB", "residue"]),
+            ("entryWitness", ["slice", "termFlip", "quotientPos", 1], ["slice", "termFlip", "residue", 1]),
+            ("entryWitness", ["<", "divisor", 0], [">", "divisor", 0]),
+            ("entryWitness", ["call", "orientTrial", ["at", "termTrial", "quotientPos"], "reverse"], 0),
+            ("entryWitness", ["slice", "axisMin", "single", 1], ["slice", "axisMax", "single", 1]),
+            ("entryWitness", ["?:", ["<", "single", 0], "j", 16], "j"),
             ("entryWitness", ["<", "i", "terms"], ["<", "i", ["-", "terms", 1]]),
             ("entryWitness", ["slice", "axisOffset", "trialPos", 1], ["slice", "axisMin", "trialPos", 1]),
             ("entryWitness", ["!", ["at", "orderDir", "peerEdge"]], 1),
@@ -2986,6 +2995,13 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
+        for name, field in [("sampleAddress", "ensures"), ("firstSample", "ensures"), ("sampleAxis", "ensures"),
+                            ("sampleCell", "updates"), ("sampleCell", "ensures"), ("beginDigit", "updates"),
+                            ("orientTrial", "ensures"), ("trialLink", "ensures"), ("trialProduct", "ensures"),
+                            ("trialPart", "requires"), ("trialPart", "ensures"), ("trialDigit", "ensures"),
+                            ("advanceDigit", "ensures"), ("raiseTrial", "updates"), ("raiseTrial", "requires")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_entry_contracts(changed), name + ": missing entry condition")
         for name, field in [("projectionState", "ensures"), ("applyOrder", "updates"), ("applyOrder", "ensures"),
                             ("quotientStart", "ensures"), ("residueDistance", "ensures"),
                             ("setTrial", "updates"), ("setTrial", "ensures"),

@@ -233,7 +233,7 @@ def check_dispatch_tables(graph):
 
 # A warm native build reuses this check only for the same concrete
 # accessors and the same effects (including all readers and writers).
-FRAME_PROCEDURES = ("evaluateGuard", "sampleCell", "confirmEntry", "runPure", "applyValue", "stepFlow",
+FRAME_PROCEDURES = ("evaluateGuard", "confirmEntry", "runPure", "applyValue", "stepFlow",
                     "loadFrame", "nextRoot", "invoke", "checkPath")
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
@@ -255,7 +255,7 @@ EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "exa
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
                    "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
-                    "sampleCell", "confirmEntry", "checkPath")
+                    "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
 
 
@@ -382,7 +382,7 @@ def check_definition_storage(buffers):
         1: "scheduled stTop traceSite",
         2: "readCount",
         65: "readHint",
-        96: "termOp termA termB termValue termBase termOffset termTrial",
+        96: "termOp termA termB termValue termBase termOffset termTrial termFlip",
         64: "traceSlots",
         64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
@@ -3713,8 +3713,7 @@ def check_frame_access(procedures):
 
     prefix = ["slice", "env", arg("frame", 0), 8]
     positions = {
-        "evaluateGuard": [env(arg(64, at("slot", "e")))],
-        "sampleCell": [env(arg(64, at("slot", "e")))] * 2,
+        "evaluateGuard": [env(arg(64, at("slot", "e")))] * 2,
         "confirmEntry": [env(arg(64, "j")), env(arg(64, "j")), env(arg(64, "param"))],
         "runPure": [env(arg(0, "j"))] * 4,
         "applyValue": [env(scalar("slot", "e"))] * 3 + [prefix, env(arg("frame", at("slot", "e")))],
@@ -7073,6 +7072,96 @@ def proof_selection():
                                at("wide", "s"), at("split", "f"), at("splitSlot", "f"), at("arity", "f"))]
 
 
+ENTRY_FUNCTIONS = ("firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "trialLink",
+                   "orientTrial", "trialDigit", "trialPart", "trialProduct", "advanceDigit", "raiseTrial",
+                   "quotientStart", "residueDistance", "setTrial")
+
+
+def check_entry_contracts(functions):
+    """Pin the meaning of each strict operation used in a concrete trial."""
+    from prove_runtime import require, MIN, MAX
+    specs = {f["fn"]: f for f in functions}
+    low, high = str(MIN), str(MAX)
+    full, bit, axis = [low, high], [0, 1], [0, 16]
+    offset = [0, str(1 << 54)]
+
+    def contract(name, inputs, output, answer, updates=None, pre=None):
+        f = specs.get(name)
+        require(f and f.get("unverified") is False and f["inputs"] == inputs and f["output"] == output
+                and f.get("requires") == pre and f.get("updates") == updates
+                and f.get("ensures") == ["==", "result", answer], name + ": incorrect entry contract")
+
+    def pair(test, yes, no):
+        return ["?:", test, yes, no]
+
+    def both(*items):
+        value = items[0]
+        for term in items[1:]:
+            value = ["&&", value, term]
+        return value
+
+    # A stale match cannot precede an active match. Test the active
+    # prefix before dereferencing the coordinate in the value table.
+    first = 16
+    for i in reversed(range(16)):
+        first = pair(["==", at("sources", i), "e"], i, first)
+    contract("firstSample", [["sources", [-8, 65535], [16]], ["e", [1, 65535]]], axis, first)
+    contract("sampleAxis", [["first", axis], ["active", axis]], axis, pair(["<", "first", "active"], "first", 16))
+    position = ["+", "base", "index"]
+    outside = ["||", ["<", "index", 0], [">=", "index", "width"]]
+    invalid = ["||", ["||", outside, [">", position, 1023]], [">", ["+", "base", "width"], 1024]]
+    contract("sampleAddress", [["base", [0, 65535]], ["width", [0, 1024]], ["index", full]], [-2, 1023],
+             pair(["==", "width", 0], -2, pair(invalid, -1, position)))
+    owner, dest, sample = at("owner"), at("dest"), at("samples", "axis")
+    alias = both(["!=", owner, 0], ["!=", owner, "expressionId"])
+    bad = ["||", ["<", sample, "lowEnd"], [">", sample, "highEnd"]]
+    def pick(prior, fallback, previous, accepted):
+        return pair(alias, previous, pair(["==", "axis", 16], pair(["<=", "lowEnd", "highEnd"], fallback, prior),
+                                          pair(bad, prior, accepted)))
+    contract("sampleCell", [["owner", [0, 65535], [1]], ["dest", full, [1]], ["samples", full, [16]],
+                            ["axis", axis], ["lowEnd", full], ["highEnd", full], ["expressionId", [1, 65535]],
+                            ["previous", full]], bit, pick(0, 1, 1, 1),
+             [["owner", 0, pair(["==", owner, 0], "expressionId", owner)],
+              ["dest", 0, pick(dest, "lowEnd", "previous", sample)]])
+
+    opposite = both(["<", "existing", 0], ["!=", "first", low], ["==", "lowEnd", ["-", "first"]])
+    compatible = ["||", ["||", ["==", "first", 0], ["==", "lowEnd", "first"]], opposite]
+    contract("trialLink", [["first", full], ["existing", [-1, 95]], ["lowEnd", full], ["highEnd", full]], bit,
+             pair(both(["==", "lowEnd", "highEnd"], ["!=", "lowEnd", 0], compatible), 1, 0))
+    ascending = ["==", "descending", "negativeScale"]
+    direction = pair(ascending, 0, 1)
+    contract("beginDigit", [["orderCell", bit, [1]], ["pointCell", full, [1]], ["lowEnd", full],
+                            ["highEnd", full], ["descending", bit], ["negativeScale", bit]], bit, direction,
+             [["orderCell", 0, direction], ["pointCell", 0, pair(ascending, "lowEnd", "highEnd")]])
+    contract("orientTrial", [["v", full], ["descending", bit]], full,
+             pair(["==", "descending", 0], "v", pair(["==", "v", low], high, ["-", "v"])))
+
+    def product(op, x, end, y):
+        return pair([op, x, ["/", end, y]], ["*", "q", "d"], low)
+    contract("trialProduct", [["q", full], ["d", full]], full, pair(["==", "q", 0], 0, pair([">", "q", 0],
+             pair([">", "d", 0], product("<=", "q", high, "d"), product(">=", "d", low, "q")),
+             pair([">", "d", 0], product(">=", "q", low, "d"), product(">=", "d", high, "q")))))
+    mod = ["==", "modulo", 1]
+    contract("trialPart", [["v", full], ["d", full], ["modulo", bit]], full,
+             pair(both(["==", "d", -1], ["==", "v", low]), pair(mod, 0, high),
+                  pair(mod, ["%", "v", "d"], ["/", "v", "d"])), pre=["!=", "d", 0])
+    contract("trialDigit", [[key, full] for key in ("base", "current", "first", "last")], full,
+             pair(both([">=", "current", "first"], ["<=", "current", "last"]), "current",
+                  pair(both([">=", "base", 0], ["<", "first", 0]), 0, "first")))
+    contract("advanceDigit", [[key, full] for key in ("base", "targetDigit", "distance")], full,
+             pair(both(["<", "base", 0], [">", "targetDigit", 0]), "targetDigit",
+                  pair(["<=", "distance", 0], "base",
+                       pair([">", "base", ["-", high, "distance"]], "base", ["+", "base", "distance"]))))
+    def raise_cell(key):
+        applies = both([">=", ["*", "slope", "side"], 0], [">", "bound", at(key)], ["<=", "bound", "maximum"])
+        return [key, 0, pair(applies, "bound", at(key))]
+    contract("raiseTrial", [["minimum", offset, [1]], ["point", offset, [1]], ["maximum", offset],
+                            ["bound", [str(-(1 << 55)-2), str(3*(1 << 54)+1)]],
+                            ["slope", [str(-(1 << 54)), str(1 << 54)]], ["side", [-1, 1]]], [0, 0], 0,
+             [raise_cell("minimum"), raise_cell("point")],
+             both(["<=", at("minimum"), at("point")], ["<=", at("point"), "maximum"]))
+
+
 def check_entry_witness(procedures):
     """A proposed offset cannot itself establish the truth of a precondition."""
     from prove_runtime import require
@@ -7120,20 +7209,16 @@ def check_entry_witness(procedures):
     first = at("evalValue", at("child", index))
     step = ["set", "j", ["+", "j", 1]]
     value = at("evalValue", "e")
-    require(bodies["sampleCell"] == [
-        ["var", "d", at("target", "e")], ["var", "index", first],
-        ["if", ["!", at("extent", "d")], [["set", value, call("byte", arg(at("slot", "e")), "index")],
-                                          ["return", ["!=", value, 0]]], []],
-        reject(["||", ["<", "index", 0], [">=", "index", at("extent", "d")]]),
-        ["var", "address", call("viewAddress", arg(at("slot", "e")), at("extent", "d"), "index")],
-        reject(["||", ["<", "address", 0], [">=", "address", 1024]]),
-        ["var", "earlier", call("claimCell", "chosenCell", "address", "e")],
-        ["if", ["!=", "earlier", "e"], [["set", value, at("evalValue", "earlier")], ["return", 1]], []],
-        ["var", "j", 0],
-        ["while", ["&&", ["<", "j", at("axes")], ["!=", at("axisSource", "j"), "e"]], [step]],
-        ["var", "value", ["?:", ["<", "j", at("axes")], at("axisSample", "j"), at("varLo", "d")]],
-        outside("value", at("varLo", "d"), at("varHi", "d")), ["set", value, "value"], ["return", 1]],
-        "sampleCell: invalid entry array read")
+    sample = [["var", "d", at("target", "e")], ["var", "index", first],
+              ["var", "base", arg(at("slot", "e"))],
+              ["var", "address", call("sampleAddress", "base", at("extent", "d"), "index")],
+              ["if", ["==", "address", -2], [["set", value, call("byte", "base", "index")],
+                                            ["return", ["!=", value, 0]]], []],
+              reject(["<", "address", 0]), ["var", "earlier", at("chosenCell", "address")],
+              ["var", "axis", call("sampleAxis", call("firstSample", "axisSource", "e"), at("axes"))],
+              ["return", call("sampleCell", cell("chosenCell", "address"), cell("evalValue", "e"),
+                              "axisSample", "axis", at("varLo", "d"), at("varHi", "d"), "e",
+                              ["?:", "earlier", at("evalValue", "earlier"), 0])]]
 
     def kind(op):
         return ["==", "k", ["text", op]]
@@ -7164,7 +7249,7 @@ def check_entry_witness(procedures):
                 ["set", "resumeAt", ["+", "pos", 1]]]]]],
         reject(["&&", kind("span"), ["!", call("spanFits", first, at("evalValue", at("child", ["+", index, 1])),
                call("len", at("env", call("argumentSlot", 64, at("slot", "e")))))]]),
-        ["if", kind("at"), [["return", call("sampleCell", "e")]], []],
+        ["if", kind("at"), sample, []],
         reject(["&&", kind("neg"), ["!", call("subtractionFits", 0, first)]]),
         ["if", either(*(kind(op) for op in "+-*/%")), [
             ["var", "x", first], ["var", "y", at("evalValue", at("child", ["+", index, 1]))],
@@ -7297,6 +7382,25 @@ def check_entry_witness(procedures):
             [call("excludeOffset", "span", "width", "gap", distance, at("axisMin", "j"))],
             "separateIndices: wrong excluded position")
 
+    def coefficient(row, col):
+        return at("delta", ["+", ["*", row, 16], col])
+
+    col = coefficient("i", "j")
+    single = ["&&", [">=", "single", 0], ["<", "single", "n"]]
+    scale = call("exactSlope", coefficient("i", "single"), coefficient(at("axisRow", "single"), "single"))
+    tighten = [["var", "multiplier", scale],
+               ["var", "lowerLimit", call("dividedBound", 0, at("origin", "i"), "multiplier", at("direction", "i"))],
+               ["do", call("raiseTrial", cell("axisMin", "single"), cell("axisOffset", "single"), at("axisMax", "single"),
+                           "lowerLimit", "multiplier", at("direction", "i"))]]
+    columns = [["var", "rangeSize", coefficient(at("axisRow", "j"), "j")],
+               ["if", ["&&", "rangeSize", col], [reject(["%", col, "rangeSize"]),
+                   ["set", "single", ["?:", ["<", "single", 0], "j", 16]]], []], step]
+    projection = [["set", "j", 0], ["var", "single", -1], ["while", ["<", "j", "n"], columns],
+                  ["if", single, tighten, []]]
+    require([stmt[2][:4] for loop in bodies["entryWitness"] if loop[0] == "while"
+             for stmt in loop[2] if stmt[:2] == ["if", call("affineFact", at("choiceKind", "i"))]] == [projection],
+            "entryWitness: incorrect single axis lower bound")
+
     # Treat all candidate generation as untrusted. Only confirmation may
     # return success. Keep the original symbolic state for the body.
     confirmed = either(call("confirmEntry", "n", "s", 0), ["&&", "hasWideAxis", call("confirmEntry", "n", "s", 1)])
@@ -7334,53 +7438,66 @@ def check_entry_witness(procedures):
         return ["set", name, ["-", name, 1]]
 
     same = ["==", at("identity", at("termA", "childPos")), "trialRow"]
-    fixed = ["&&", ["&&", "d", ["==", "d", at("hi", "operand")]], either(["!", "divisor"], ["==", "d", "divisor"])]
+    link = call("trialLink", "divisor", ["?:", "isQuotient", "quotientPos", "residue"],
+                at("lo", "operand"), at("hi", "operand"))
     collect = [["var", "trialOp", at("termOp", "childPos")],
                ["if", ["&&", divided("trialOp"), same], [
-                   ["var", "operand", at("termB", "childPos")], ["var", "d", at("lo", "operand")],
-                   ["if", fixed, [["set", "divisor", "d"],
-                        ["if", ["==", "trialOp", ["text", "/"]], [["set", "quotientPos", "childPos"]],
-                         [["set", "residue", "childPos"]]]], []]], []],
+                   ["var", "operand", at("termB", "childPos")],
+                   ["var", "isQuotient", ["==", "trialOp", ["text", "/"]]],
+                   ["if", link, [["if", ["!", "divisor"], [["set", "divisor", at("lo", "operand")]], []],
+                                 ["if", "isQuotient", [["set", "quotientPos", "childPos"]],
+                                                      [["set", "residue", "childPos"]]]], []]], []],
                ["set", "childPos", ["+", "childPos", 1]]]
 
-    # Only multiply a representable pair. maxDigit != 0 excludes both
-    # unit divisors before the raw division or remainder at MIN.
-    def raise_floor(value):
-        return ["set", "floorValue", call("max", "floorValue", value)]
+    # The forward pass propagates orientation and low-digit carries.
+    # Reverse proposals can only affect the trial buffers.
+    def orient(value):
+        return call("orientTrial", value, "reverse")
+
+    def begin(position, row, negative):
+        return ["if", "carry", [["var", row, at("termValue", position)],
+                ["do", call("beginDigit", cell("termFlip", position), cell("termTrial", position),
+                            at("lo", row), at("hi", row), "reverse", negative)]], []]
 
     q, r = at("termTrial", "quotientPos"), at("termTrial", "residue")
-    has_q = [">=", "quotientPos", 0]
-    begin = call("quotientStart", ["*", "q", "divisor"], "maxDigit")
-    rem = ["%", "floorValue", "divisor"]
-    gap = call("shiftTotal", "firstDigit", "currentDigit", 1)
-    move_digit = [["if", ["&&", [">=", "floorValue", 0], ["<", "firstDigit", 0]], [["set", "firstDigit", 0]], []],
-                  ["var", "distance", call("residueDistance", gap, "maxDigit")],
-                  raise_floor(call("shiftTotal", "floorValue", "distance", 0))]
-    misplaced = either(["<", "currentDigit", "firstDigit"], [">", "currentDigit", "lastDigit"])
-    digits = [["var", "firstDigit", r], ["var", "lastDigit", at("hi", at("termValue", "residue"))],
-              ["if", ["&&", ["<", "floorValue", 0], [">", "firstDigit", 0]], [["set", "floorValue", "firstDigit"]],
-               [["var", "currentDigit", rem], ["if", misplaced, move_digit, []]]], ["if", ["!", "carry"], [["set", r, rem]], []]]
-    solve = [["var", "maxDigit", call("remainderBound", "divisor")],
-             ["if", has_q, [["var", "q", q], ["if", call("productFits", "q", "divisor"), [raise_floor(begin)], []]], []],
-             ["if", ["&&", [">=", "residue", 0], "maxDigit"], digits, []],
-             ["if", ["&&", has_q, "maxDigit"], [["set", q, ["/", "floorValue", "divisor"]]], []]]
+    has_q, has_r = [">=", "quotientPos", 0], [">=", "residue", 0]
+    start = call("quotientStart", call("trialProduct", "q", "divisor"), "maxDigit")
+    quotient = [["set", "divisor", at("lo", at("termB", "quotientPos"))],
+                begin("quotientPos", "qRow", ["<", "divisor", 0]), ["var", "q", orient(q)],
+                ["set", "floorValue", call("max", "floorValue", start)]]
+    rem = call("trialPart", "floorValue", "divisor", 1)
+    gap = call("shiftTotal", "wanted", "currentDigit", 1)
+    digits = [["var", "rRow", at("termValue", "residue")],
+              ["if", "carry", [["do", call("beginDigit", cell("termFlip", "residue"), cell("termTrial", "residue"),
+                                        at("lo", "rRow"), at("hi", "rRow"), "reverse", 0)]], []],
+              ["var", "firstDigit", orient(r)],
+              ["var", "lastDigit", orient(["?:", "reverse", at("lo", "rRow"), at("hi", "rRow")])],
+              ["var", "currentDigit", rem],
+              ["var", "wanted", call("trialDigit", "floorValue", "currentDigit", "firstDigit", "lastDigit")],
+              ["var", "distance", call("residueDistance", gap, "maxDigit")],
+              ["set", "floorValue", call("advanceDigit", "floorValue", "wanted", "distance")]]
     idx = ["-", "trialPos", "n"]
     is_axis = ["<", "trialPos", "n"]
-    descending = ["&&", ["&&", ["!", "divisor"], ["==", at("termOp", idx), ["text", "/"]]],
-                  ["<", at("lo", at("termB", idx)), 0]]
-    reconstruct = ["if", [">=", "trialPos", "n"], [["var", "reverse", descending],
-                   ["set", at("termTrial", idx), ["?:", "reverse", at("hi", "trialRow"), "floorValue"]]],
-                   [["if", "divisor", [trial("trialPos", "trialRow", "floorValue")], []]]]
-    use_term = ["&&", "divisor", either(["!", "carry"], ["&&", [">", "divisor", 0], has_q])]
+    descending = ["&&", [">=", "trialPos", "n"], at("termFlip", idx)]
+    reconstruct = ["if", [">=", "trialPos", "n"], [["set", at("termTrial", idx), "floorValue"]],
+                   [trial("trialPos", "trialRow", "floorValue")]]
+    solve = [["var", "maxDigit", call("remainderBound", "divisor")],
+             ["if", has_q, quotient, []], ["if", has_r, digits, []],
+             ["set", "floorValue", orient("floorValue")],
+             ["if", ["&&", ["!", "carry"], has_r], [["set", r, rem]], []],
+             ["if", has_q, [["set", q, call("trialPart", "floorValue", "divisor", 0)]], []],
+             ["if", ["!", "carry"], [reconstruct], []]]
     passes = ["*", 2, "spanRows"]
+    minimum = call("max", at("lo", "trialRow"),
+                   call("shiftTotal", at("axisBase", "trialPos"), at("axisMin", "trialPos"), 0))
     project = [["var", "carry", [">", "visits", "spanRows"]],
                ["var", "trialPos", ["?:", "carry", ["-", passes, "visits"], ["-", "visits", 1]]], back("visits"),
                ["var", "trialRow", ["?:", is_axis, at("axisRow", "trialPos"), at("termValue", idx)]],
-               ["var", "floorValue", ["?:", is_axis, at("lo", "trialRow"), at("termTrial", idx)]], ["var", "divisor", 0],
+               ["var", "reverse", descending],
+               ["var", "floorValue", ["?:", is_axis, minimum, orient(at("termTrial", idx))]], ["var", "divisor", 0],
                ["var", "quotientPos", -1], ["var", "residue", -1],
                ["var", "childPos", ["?:", is_axis, 0, ["+", idx, 1]]],
-               ["while", ["<", "childPos", "terms"], collect], ["if", use_term, solve, []],
-               ["if", ["!", "carry"], [reconstruct], []]]
+               ["while", ["<", "childPos", "terms"], collect], ["if", "divisor", solve, []]]
 
     prev = ["-", "t", 1]
     selected = at("termValue", prev)
@@ -7405,6 +7522,7 @@ def check_entry_witness(procedures):
         ["var", "spanRows", ["+", "terms", "n"]], *debit(STEP_COSTS["entryWitness"][-1], "paid"),
         ["var", "changed", 0], ["set", "i", 0],
         ["while", ["<", "i", "terms"], [["set", at("termTrial", "i"), at("lo", at("termValue", "i"))],
+                                          ["set", at("termFlip", "i"), 0],
                                           ["set", "i", ["+", "i", 1]]]],
         ["var", "visits", passes], ["while", "visits", project],
         ["var", "peerEdge", count], ["while", "peerEdge", peers], ["return", checked]]
@@ -7614,6 +7732,7 @@ def audit_compiler(clc, source=None):
         check_term_evidence(procedures)
         check_edge_index(procedures)
         check_partition_rules(parsed["functions"])
+        check_entry_contracts(parsed["functions"])
         check_entry_witness(procedures)
         check_equation_projection(procedures)
         check_write_history(procedures)

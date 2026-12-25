@@ -86,6 +86,108 @@ proc projectionState implements ProjectionState {
     [firstMove,secondMove] return firstMove == 1 ? 1 : secondMove;
 }
 
+// Prefer a pair using exactly the first divisor. The opposite sign
+// has the same remainder and may supply a missing quotient or digit,
+// but cannot displace the original pair. Avoid negating MIN.
+intent TrialLink<i64>(first: -9223372036854775808..9223372036854775807,
+    existing: -1..95, lowEnd: -9223372036854775808..9223372036854775807,
+    highEnd: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (lowEnd == highEnd && lowEnd != 0 &&
+        (first == 0 || lowEnd == first ||
+         existing < 0 && first != -9223372036854775808 && lowEnd == -first) ? 1 : 0);
+}
+proc trialLink implements TrialLink {
+    [lowEnd,highEnd] if (lowEnd == 0 || lowEnd != highEnd) { [] return 0; }
+    [first,lowEnd] if (first == 0 || first == lowEnd) { [] return 1; }
+    [existing,first] if (existing >= 0 || first == -9223372036854775808) { [] return 0; }
+    [first,lowEnd] return -first == lowEnd ? 1 : 0;
+}
+
+// Choose the end of each child interval in the order of the original
+// dividend. Division by a negative number reverses this order. The
+// remainder retains the dividend's sign and direction in each block.
+intent BeginDigit<i64>(orderCell[1]: 0..1, pointCell[1]: -9223372036854775808..9223372036854775807,
+    lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807, descending: 0..1, negativeScale: 0..1) -> 0..1 {
+    uses [];
+    updates orderCell[0] = descending == negativeScale ? 0 : 1;
+    updates pointCell[0] = descending == negativeScale ? lowEnd : highEnd;
+    ensures result == (descending == negativeScale ? 0 : 1);
+}
+proc beginDigit implements BeginDigit {
+    [descending,negativeScale] var backwards: 0..1 = descending != negativeScale ? 1 : 0;
+    [orderCell,backwards] orderCell[0] = backwards;
+    [pointCell,backwards,highEnd,lowEnd] pointCell[0] = backwards == 1 ? highEnd : lowEnd;
+    [backwards] return backwards;
+}
+
+// Work on a reflected interval when a quotient is decreasing. A
+// reflected MIN cannot be represented. Clip the proposal, never the
+// symbolic interval or an expression evaluated by the program.
+intent OrientTrial<i64>(v: -9223372036854775808..9223372036854775807, descending: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (descending == 0 ? v : v == -9223372036854775808 ? 9223372036854775807 : -v);
+}
+proc orientTrial implements OrientTrial {
+    [descending] if (descending == 0) { [v] return v; }
+    [v] return v > -9223372036854775808 ? -v : 9223372036854775807;
+}
+
+// Overflow cannot raise the proposed starting point. MIN also works
+// for the exact product MIN since its lower endpoint is already MIN.
+intent TrialProduct<i64>(q: -9223372036854775808..9223372036854775807, d: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [ProductFits];
+    ensures result == (q == 0 ? 0 : q > 0 ?
+        (d > 0 ? (q <= 9223372036854775807/d ? q*d : -9223372036854775808) :
+                 (d >= -9223372036854775808/q ? q*d : -9223372036854775808)) :
+        (d > 0 ? (q >= -9223372036854775808/d ? q*d : -9223372036854775808) :
+                 (d >= 9223372036854775807/q ? q*d : -9223372036854775808)));
+}
+proc trialProduct implements TrialProduct {
+    [productFits,q,d] if (productFits(q,d) == 0) { [] return -9223372036854775808; }
+    [q,d] return q*d;
+}
+
+// The split also accepts unit divisors. The minimum divided by -1
+// cannot be an actual program value and is never evaluated.
+intent TrialPart<i64>(v: -9223372036854775808..9223372036854775807, d: -9223372036854775808..9223372036854775807, modulo: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    requires d != 0;
+    ensures result == (d == -1 && v == -9223372036854775808 ? (modulo == 1 ? 0 : 9223372036854775807) :
+        modulo == 1 ? v%d : v/d);
+}
+proc trialPart implements TrialPart {
+    [v,d] if (v == -9223372036854775808 && d == -1) { [modulo] return modulo == 1 ? 0 : 9223372036854775807; }
+    [modulo,v,d] return modulo == 1 ? v%d : v/d;
+}
+
+// Keep the observed digit when permitted, otherwise choose the first
+// available one on this side of zero.
+intent TrialDigit<i64>(base: -9223372036854775808..9223372036854775807, current: -9223372036854775808..9223372036854775807, first: -9223372036854775808..9223372036854775807, last: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (current >= first && current <= last ? current :
+        base >= 0 && first < 0 ? 0 : first);
+}
+proc trialDigit implements TrialDigit {
+    [current,first,last] if (current >= first && current <= last) { [current] return current; }
+    [base,first] return base < 0 || first >= 0 ? first : 0;
+}
+
+// A strictly positive target on a negative half-line starts at the
+// target itself. Ignore any proposed step that cannot advance in i64.
+intent AdvanceDigit<i64>(base: -9223372036854775808..9223372036854775807,
+    targetDigit: -9223372036854775808..9223372036854775807,
+    distance: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [AdditionFits];
+    ensures result == (base < 0 && targetDigit > 0 ? targetDigit :
+        distance <= 0 ? base : base > 9223372036854775807-distance ? base : base+distance);
+}
+proc advanceDigit implements AdvanceDigit {
+    [base,targetDigit] if (base < 0 && targetDigit > 0) { [targetDigit] return targetDigit; }
+    [distance,additionFits,base] if (distance > 0 && additionFits(base,distance) == 1) { [base,distance] return base+distance; }
+    [base] return base;
+}
+
 // A positive multiple is the first dividend with its quotient.
 // A nonpositive one can also have a negative residual. Clip that
 // lower endpoint without forming |MIN| or overflowing subtraction.
@@ -112,6 +214,28 @@ intent ResidueDistance<i64>(gap: -9223372036854775808..9223372036854775807,
 proc residueDistance implements ResidueDistance {
     [gap] if (gap >= 0) { [gap] return gap; }
     [gap,limit] return gap + limit + 1;
+}
+
+// A lower bound on a single free coordinate survives later trials.
+// Keep the offset inside the interval when replacing its minimum.
+intent RaiseTrial<i64>(minimum[1]: 0..18014398509481984, point[1]: 0..18014398509481984,
+    maximum: 0..18014398509481984, bound: -36028797018963970..54043195528445953,
+    slope: -18014398509481984..18014398509481984, side: -1..1) -> 0..0 {
+    uses [];
+    requires minimum[0] <= point[0] && point[0] <= maximum;
+    updates minimum[0] = slope*side >= 0 && bound > minimum[0] && bound <= maximum ? bound : minimum[0];
+    updates point[0] = slope*side >= 0 && bound > point[0] && bound <= maximum ? bound : point[0];
+    ensures result == 0;
+}
+proc raiseTrial implements RaiseTrial {
+    [slope,side,bound,maximum] if (slope*side < 0 || bound > maximum) {
+        [minimum] minimum[0] = minimum[0];
+        [point] point[0] = point[0];
+        [] return 0;
+    }
+    [minimum,bound] minimum[0] = bound > minimum[0] ? bound : minimum[0];
+    [point,bound] point[0] = bound > point[0] ? bound : point[0];
+    [] return 0;
 }
 
 // Use absolute trial values only in the last replay. Reset the old

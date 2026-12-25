@@ -15,32 +15,10 @@ buffer chosenCell[1024];
 // operand order and integer semantics. No path facts or symbolic reads are
 // consulted. All reads of the same concrete address use the first value,
 // including when two symbolic indices turn out to coincide.
-unverified proc sampleCell(e) uses [byte,argumentSlot,claimCell,target,slot,env,viewAddress,extent,evalValue,child,chosenCell,axes,axisSource,axisSample,varLo,varHi] {
-    [target,e] var d = target[e];
-    [evalValue,child,e] var index = evalValue[child[e*8]];
-    [extent,d] if (!extent[d]) {
-        [evalValue,e,byte,env,argumentSlot,slot,index] evalValue[e] = byte(env[argumentSlot(64,slot[e])],index);
-        [evalValue,e] return evalValue[e]!=0;
-    }
-    [index,extent,d] if (index<0 || index>=extent[d]) { [] return 0; }
-    [viewAddress,env,argumentSlot,slot,e,extent,d,index] var address = viewAddress(env[argumentSlot(64,slot[e])],extent[d],index);
-    [address] if (address<0 || address>=1024) { [] return 0; }
-    [claimCell,chosenCell,address,e] var earlier = claimCell(chosenCell,address,e);
-    [earlier,e] if (earlier!=e) {
-        [evalValue,e,earlier] evalValue[e] = evalValue[earlier];
-        [] return 1;
-    }
-    [] var j = 0;
-    [j,axes,axisSource,e] while (j<axes[0] && axisSource[j]!=e) { [j] j = j+1; }
-    [j,axes,axisSample,varLo,d] var value = j<axes[0] ? axisSample[j] : varLo[d];
-    [value,varLo,d,varHi] if (value<varLo[d] || value>varHi[d]) { [] return 0; }
-    [evalValue,e,value] evalValue[e] = value;
-    [] return 1;
-}
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
@@ -59,7 +37,21 @@ unverified proc evaluateGuard(e) uses [spanFits,env,argumentSlot,slot,joinedSize
     }
     [k,spanFits,evalValue,child,e,len,env,argumentSlot,slot] if (k=="span" &&
         !spanFits(evalValue[child[e*8]],evalValue[child[e*8+1]],len(env[argumentSlot(64,slot[e])]))) { [] return 0; }
-    [k] if (k=="at") { [sampleCell,e] return sampleCell(e); }
+    [k] if (k=="at") {
+        [target,e] var d = target[e];
+        [evalValue,child,e] var index = evalValue[child[e*8]];
+        [env,argumentSlot,slot,e] var base = env[argumentSlot(64,slot[e])];
+        [sampleAddress,base,extent,d,index] var address = sampleAddress(base,extent[d],index);
+        [address] if (address== -2) {
+            [evalValue,e,byte,base,index] evalValue[e] = byte(base,index);
+            [evalValue,e] return evalValue[e]!=0;
+        }
+        [address] if (address<0) { [] return 0; }
+        [chosenCell,address] var earlier = chosenCell[address];
+        [sampleAxis,firstSample,axisSource,e,axes] var axis = sampleAxis(firstSample(axisSource,e),axes[0]);
+        [sampleCell,chosenCell,address,evalValue,e,axisSample,axis,varLo,d,varHi,earlier] return
+            sampleCell(chosenCell[address,1],evalValue[e,1],axisSample,axis,varLo[d],varHi[d],e,earlier ? evalValue[earlier] : 0);
+    }
     [k,subtractionFits,evalValue,child,e] if (k=="neg" && !subtractionFits(0,evalValue[child[e*8]])) { [] return 0; }
     [k] if (k=="+" || k=="-" || k=="*" || k=="/" || k=="%") {
         [evalValue,child,e] var x = evalValue[child[e*8]];
@@ -218,8 +210,9 @@ buffer axisMax[16];
 // Only entryValue uses normalized widths. Rebuild every slot on each
 // trial, including any unused tail left by a larger input domain.
 buffer axisWidth[16];
-// One proposed value per live expression, overwritten in reverse order.
+// A proposed value and a traversal direction for each live expression.
 buffer termTrial[96];
+buffer termFlip[96];
 // k = +1 or -1 keeps the single-coordinate sum/difference shortcut.
 // If neither eliminates enough terms, k = 0 keeps both original rows.
 // All offsets refer to the same lower corner, even for negative inputs.
@@ -353,7 +346,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,productFits,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termFlip,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -398,10 +391,24 @@ unverified proc entryWitness(n,s) uses [orderDir,setTrial,termTrial,termCount,te
     [i,facts] while (i<=facts[0]) {
         [affineFact,choiceKind,i] if (affineFact(choiceKind[i])) {
             [] j = 0;
+            [] var single = -1;
             [j,n] while (j<n) {
                 [delta,axisRow,j] var rangeSize = delta[axisRow[j]*16+j];
-                [rangeSize,delta,i,j] if (rangeSize && delta[i*16+j]%rangeSize) { [] return 0; }
+                [rangeSize,delta,i,j] if (rangeSize && delta[i*16+j]) {
+                    [delta,i,j,rangeSize] if (delta[i*16+j]%rangeSize) { [] return 0; }
+                    [single,j] single = single<0 ? j : 16;
+                }
                 [j] j = j+1;
+            }
+            // Project the exact integral slope, including coefficients
+            // larger than one. A multi-axis move is only a proposal.
+            [single,n] if (single>=0 && single<n) {
+                [exactSlope,delta,i,single,axisRow] var multiplier =
+                    exactSlope(delta[i*16+single],delta[axisRow[single]*16+single]);
+                [dividedBound,origin,i,multiplier,direction] var lowerLimit =
+                    dividedBound(0,origin[i],multiplier,direction[i]);
+                [raiseTrial,axisMin,single,axisOffset,axisMax,lowerLimit,multiplier,direction,i] raiseTrial(
+                    axisMin[single,1],axisOffset[single,1],axisMax[single],lowerLimit,multiplier,direction[i]);
             }
             [entryValue,origin,i,delta,axisWidth,axisOffset] var v = entryValue(origin[i],delta[i*16,16],axisWidth,axisOffset);
             [direction,i] var side = direction[i];
@@ -472,6 +479,7 @@ unverified proc entryWitness(n,s) uses [orderDir,setTrial,termTrial,termCount,te
     [] i = 0;
     [i,terms] while (i<terms) {
         [termTrial,i,lo,termValue] termTrial[i] = lo[termValue[i]];
+        [termFlip,i] termFlip[i] = 0;
         [i] i = i+1;
     }
     [spanRows] var visits = 2*spanRows;
@@ -480,7 +488,9 @@ unverified proc entryWitness(n,s) uses [orderDir,setTrial,termTrial,termCount,te
         [carry,spanRows,visits] var trialPos = carry ? 2*spanRows-visits : visits-1;
         [visits] visits = visits-1;
         [trialPos,n,axisRow,termValue] var trialRow = trialPos<n ? axisRow[trialPos] : termValue[trialPos-n];
-        [trialPos,n,lo,trialRow,termTrial] var floorValue = trialPos<n ? lo[trialRow] : termTrial[trialPos-n];
+        [trialPos,n,termFlip] var reverse = trialPos>=n && termFlip[trialPos-n];
+        [trialPos,n,max,lo,trialRow,shiftTotal,axisBase,axisMin,orientTrial,termTrial,reverse] var floorValue = trialPos<n ?
+            max(lo[trialRow],shiftTotal(axisBase[trialPos],axisMin[trialPos],0)) : orientTrial(termTrial[trialPos-n],reverse);
         [] var divisor = 0;
         [] var quotientPos = -1;
         [] var residue = -1;
@@ -489,52 +499,54 @@ unverified proc entryWitness(n,s) uses [orderDir,setTrial,termTrial,termCount,te
             [termOp,childPos] var trialOp = termOp[childPos];
             [trialOp,identity,termA,childPos,trialRow] if ((trialOp=="/" || trialOp=="%") && identity[termA[childPos]]==trialRow) {
                 [termB,childPos] var operand = termB[childPos];
-                [lo,operand] var d = lo[operand];
-                [d,hi,operand,divisor] if (d && d==hi[operand] && (!divisor || d==divisor)) {
-                    [d] divisor = d;
-                    [trialOp] if (trialOp=="/") { [childPos] quotientPos = childPos; }
+                [trialOp] var isQuotient = trialOp=="/";
+                [trialLink,divisor,isQuotient,quotientPos,residue,lo,operand,hi] if (trialLink(
+                        divisor,isQuotient ? quotientPos : residue,lo[operand],hi[operand])) {
+                    [divisor] if (!divisor) { [lo,operand] divisor = lo[operand]; }
+                    [isQuotient] if (isQuotient) { [childPos] quotientPos = childPos; }
                     else { [childPos] residue = childPos; }
                 }
             }
             [childPos] childPos = childPos+1;
         }
-        [divisor,carry,quotientPos] if (divisor && (!carry || divisor>0 && quotientPos>=0)) {
+        [divisor] if (divisor) {
             [remainderBound,divisor] var maxDigit = remainderBound(divisor);
             [quotientPos] if (quotientPos>=0) {
-                [termTrial,quotientPos] var q = termTrial[quotientPos];
-                [productFits,q,divisor] if (productFits(q,divisor)) {
-                    [max,floorValue,quotientStart,q,divisor,maxDigit] floorValue = max(floorValue,quotientStart(q*divisor,maxDigit));
+                [lo,termB,quotientPos] divisor = lo[termB[quotientPos]];
+                [carry] if (carry) {
+                    [termValue,quotientPos] var qRow = termValue[quotientPos];
+                    [beginDigit,termFlip,quotientPos,termTrial,lo,qRow,hi,reverse,divisor] beginDigit(
+                        termFlip[quotientPos,1],termTrial[quotientPos,1],lo[qRow],hi[qRow],reverse,divisor<0);
                 }
+                [orientTrial,termTrial,quotientPos,reverse] var q = orientTrial(termTrial[quotientPos],reverse);
+                [max,floorValue,quotientStart,trialProduct,q,divisor,maxDigit] floorValue =
+                    max(floorValue,quotientStart(trialProduct(q,divisor),maxDigit));
             }
-            // Truncation gives the remainder the sign of the dividend.
-            // A positive requirement can jump across zero immediately.
-            [residue,maxDigit] if (residue>=0 && maxDigit) {
-                [termTrial,residue] var firstDigit = termTrial[residue];
-                [hi,termValue,residue] var lastDigit = hi[termValue[residue]];
-                [floorValue,firstDigit] if (floorValue<0 && firstDigit>0) { [firstDigit] floorValue = firstDigit; }
+            [residue] if (residue>=0) {
+                [termValue,residue] var rRow = termValue[residue];
+                [carry] if (carry) {
+                    [beginDigit,termFlip,residue,termTrial,lo,rRow,hi,reverse] beginDigit(
+                        termFlip[residue,1],termTrial[residue,1],lo[rRow],hi[rRow],reverse,0);
+                }
+                [orientTrial,termTrial,residue,reverse] var firstDigit = orientTrial(termTrial[residue],reverse);
+                [orientTrial,reverse,lo,rRow,hi] var lastDigit = orientTrial(reverse ? lo[rRow] : hi[rRow],reverse);
+                [trialPart,floorValue,divisor] var currentDigit = trialPart(floorValue,divisor,1);
+                [trialDigit,floorValue,currentDigit,firstDigit,lastDigit] var wanted =
+                    trialDigit(floorValue,currentDigit,firstDigit,lastDigit);
+                [residueDistance,shiftTotal,wanted,currentDigit,maxDigit] var distance =
+                    residueDistance(shiftTotal(wanted,currentDigit,1),maxDigit);
+                [advanceDigit,floorValue,wanted,distance] floorValue = advanceDigit(floorValue,wanted,distance);
+            }
+            [orientTrial,floorValue,reverse] floorValue = orientTrial(floorValue,reverse);
+            [carry,residue] if (!carry && residue>=0) {
+                [termTrial,residue,trialPart,floorValue,divisor] termTrial[residue] = trialPart(floorValue,divisor,1);
+            }
+            [quotientPos] if (quotientPos>=0) {
+                [termTrial,quotientPos,trialPart,floorValue,divisor] termTrial[quotientPos] = trialPart(floorValue,divisor,0);
+            }
+            [carry] if (!carry) {
+                [trialPos,n] if (trialPos>=n) { [termTrial,trialPos,n,floorValue] termTrial[trialPos-n] = floorValue; }
                 else {
-                    [floorValue,divisor] var currentDigit = floorValue%divisor;
-                    [currentDigit,firstDigit,lastDigit] if (currentDigit<firstDigit || currentDigit>lastDigit) {
-                        [floorValue,firstDigit] if (floorValue>=0 && firstDigit<0) { [] firstDigit = 0; }
-                        [residueDistance,shiftTotal,firstDigit,currentDigit,maxDigit] var distance =
-                            residueDistance(shiftTotal(firstDigit,currentDigit,1),maxDigit);
-                        [max,floorValue,shiftTotal,distance] floorValue = max(floorValue,shiftTotal(floorValue,distance,0));
-                    }
-                }
-                [carry] if (!carry) { [termTrial,residue,floorValue,divisor] termTrial[residue] = floorValue%divisor; }
-            }
-            [quotientPos,maxDigit] if (quotientPos>=0 && maxDigit) {
-                [termTrial,quotientPos,floorValue,divisor] termTrial[quotientPos] = floorValue/divisor;
-            }
-        }
-        [carry] if (!carry) {
-            [trialPos,n] if (trialPos>=n) {
-                // With a negative divisor the greatest free quotient comes first.
-                [divisor,termOp,trialPos,n,lo,termB] var reverse = !divisor && termOp[trialPos-n]=="/" && lo[termB[trialPos-n]]<0;
-                [termTrial,trialPos,n,reverse,hi,trialRow,floorValue] termTrial[trialPos-n] = reverse ? hi[trialRow] : floorValue;
-            }
-            else {
-                [divisor] if (divisor) {
                     [setTrial,axisBase,trialPos,axisOffset,lo,trialRow,hi,floorValue,changed] changed =
                         setTrial(axisBase[trialPos,1],axisOffset[trialPos,1],lo[trialRow],hi[trialRow],floorValue,changed);
                 }

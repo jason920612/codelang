@@ -386,18 +386,99 @@ proc moveCoordinate implements MoveCoordinate {
     [changed] return changed;
 }
 
-// A concrete candidate has just one source expression per physical cell.
-// Re-reading an alias must preserve the established source, not replace it.
-intent ClaimCell(sources[1024]: 0..65535, address: 0..1023, expressionId: 1..65535) -> 1..65535 {
+// An entry trial has a separate 1024-cell store. A zero width denotes
+// a string handle, which is read with the byte primitive instead.
+intent SampleAddress<i64>(base: 0..65535, width: 0..1024, index: -9223372036854775808..9223372036854775807) -> -2..1023 {
     uses [];
-    updates sources[address] = (sources[address] == 0 ? expressionId : sources[address]);
-    ensures result == (sources[address] == 0 ? expressionId : sources[address]);
+    ensures result == (width == 0 ? -2 : index < 0 || index >= width ||
+        base + index > 1023 || base + width > 1024 ? -1 : base + index);
 }
-proc claimCell implements ClaimCell {
-    [sources,address] var selected: 0..65535 = sources[address];
+proc sampleAddress implements SampleAddress {
+    [width] if (width == 0) { [] return -2; }
+    [base,width,index] if (index < 0 || index >= width || base + width > 1024 || base + index > 1023) { [] return -1; }
+    [base,index] return base + index;
+}
+
+// A match in the inactive suffix can only occur after every live axis.
+// The active length is checked after this first match.
+intent FirstSample(sources[16]: -8..65535, e: 1..65535) -> 0..16 {
+    uses [];
+    ensures result == (
+        sources[0] == e ? 0 :
+        sources[1] == e ? 1 :
+        sources[2] == e ? 2 :
+        sources[3] == e ? 3 :
+        sources[4] == e ? 4 :
+        sources[5] == e ? 5 :
+        sources[6] == e ? 6 :
+        sources[7] == e ? 7 :
+        sources[8] == e ? 8 :
+        sources[9] == e ? 9 :
+        sources[10] == e ? 10 :
+        sources[11] == e ? 11 :
+        sources[12] == e ? 12 :
+        sources[13] == e ? 13 :
+        sources[14] == e ? 14 :
+        sources[15] == e ? 15 : 16);
+}
+proc firstSample implements FirstSample {
+    [sources,e] if (sources[0] == e) { [] return 0; }
+    [sources,e] if (sources[1] == e) { [] return 1; }
+    [sources,e] if (sources[2] == e) { [] return 2; }
+    [sources,e] if (sources[3] == e) { [] return 3; }
+    [sources,e] if (sources[4] == e) { [] return 4; }
+    [sources,e] if (sources[5] == e) { [] return 5; }
+    [sources,e] if (sources[6] == e) { [] return 6; }
+    [sources,e] if (sources[7] == e) { [] return 7; }
+    [sources,e] if (sources[8] == e) { [] return 8; }
+    [sources,e] if (sources[9] == e) { [] return 9; }
+    [sources,e] if (sources[10] == e) { [] return 10; }
+    [sources,e] if (sources[11] == e) { [] return 11; }
+    [sources,e] if (sources[12] == e) { [] return 12; }
+    [sources,e] if (sources[13] == e) { [] return 13; }
+    [sources,e] if (sources[14] == e) { [] return 14; }
+    [sources,e] if (sources[15] == e) { [] return 15; }
+    [] return 16;
+}
+
+intent SampleAxis(first: 0..16, active: 0..16) -> 0..16 {
+    uses [];
+    ensures result == (first < active ? first : 16);
+}
+fn sampleAxis implements SampleAxis {
+    return [active,first] = active <= first ? 16 : first;
+}
+
+// A concrete address has a single source throughout one replay.
+// Preserve its value even if another symbolic index selected a
+// different sample for the same address.
+intent SampleCell<i64>(owner[1]: 0..65535, dest[1]: -9223372036854775808..9223372036854775807, samples[16]: -9223372036854775808..9223372036854775807,
+    axis: 0..16, lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807,
+    expressionId: 1..65535, previous: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    updates owner[0] = owner[0] == 0 ? expressionId : owner[0];
+    updates dest[0] = owner[0] != 0 && owner[0] != expressionId ? previous :
+        axis == 16 ? (lowEnd <= highEnd ? lowEnd : dest[0]) :
+        (samples[axis] < lowEnd || samples[axis] > highEnd ? dest[0] : samples[axis]);
+    ensures result == (owner[0] != 0 && owner[0] != expressionId ? 1 :
+        axis == 16 ? (lowEnd <= highEnd ? 1 : 0) :
+        (samples[axis] < lowEnd || samples[axis] > highEnd ? 0 : 1));
+}
+proc sampleCell implements SampleCell {
+    [owner] var selected: 0..65535 = owner[0];
     [selected] if (selected == 0) { [expressionId] selected = expressionId; }
-    [sources,address,selected] sources[address] = selected;
-    [selected] return selected;
+    [owner,selected] owner[0] = selected;
+    [selected,expressionId] if (selected != expressionId) {
+        [dest,previous] dest[0] = previous;
+        [] return 1;
+    }
+    [samples,axis,lowEnd] var candidate = axis == 16 ? lowEnd : samples[axis];
+    [candidate,lowEnd,highEnd] if (candidate < lowEnd || candidate > highEnd) {
+        [dest] dest[0] = dest[0];
+        [] return 0;
+    }
+    [dest,candidate] dest[0] = candidate;
+    [] return 1;
 }
 
 // Source and graph statements, proof rows and store versions each
