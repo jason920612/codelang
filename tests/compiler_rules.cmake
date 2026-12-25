@@ -97,6 +97,18 @@ reject("${broken}" "proof-required NodeHead")
 string(REPLACE [=[[name] return ",\"split\":[\"" + name + "\",";]=]
                [=[[name] return ",\"split\":[\"" + name + "\"";]=] broken "${original}")
 reject("${broken}" "proof-required SplitHead")
+string(REPLACE [=[[rule,isWide] return "intent " + rule + (isWide == 1 ?]=]
+               [=[[rule,isWide] return "intent " + rule + (isWide == 0 ?]=] broken "${original}")
+reject("${broken}" "proof-required ContractHead")
+string(REPLACE [=[[name] return "{\"unverified\":true,\"proc\":\""]=]
+               [=[[name] return "{\"unverified\":false,\"proc\":\""]=] broken "${original}")
+reject("${broken}" "proof-required RawHead")
+string(REPLACE [=[var prefix: string = position == 0 ?]=]
+               [=[var prefix: string = position == 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required ArgumentLabel")
+string(REPLACE [=[[hasType,prefix,name] return prefix + (hasType == 1 ?]=]
+               [=[[hasType,prefix,name] return prefix + (hasType == 0 ?]=] broken "${original}")
+reject("${broken}" "proof-required ArgumentLabel")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

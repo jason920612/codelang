@@ -123,60 +123,80 @@ unverified proc showExpr(e,mode) uses [operatorClass,byte,outUnit,spec,extent,ta
     [count,e] if (count[e]==3) { [put] put(" : "); [showExpr,child,e,mode] showExpr(child[e*8+2],mode); }
     [put] return put(")");
 }
-unverified proc showContract(f,s,includeUses) uses [showUpdate,multiResult,showView,extent,parameterRow,indexUnit,showUnit,paramUnit,outUnit,put,quote,fnName,intentName,wide,exempt,showEdges,uses,arity,parameter,showNumber,lower,upper,outLo,outHi,pre,showExpr,post] {
-    [put] put("{\"fn\":"); [quote,fnName,f] quote(fnName[f]);
-    [put] put(",\"intent\":"); [quote,intentName,s] quote(intentName[s]);
-    [wide,s] if (wide[s]) { [put] put(",\"arithmetic\":\"i64\""); }
-    [put] put(",\"unverified\":"); [put,exempt,f] put(exempt[f] ? "true" : "false");
-    [includeUses] if (includeUses) { [put] put(",\"uses\":"); [showEdges,uses,s] showEdges(uses[s],1); }
-    [put] put(",\"inputs\":[");
+// Type declarations share one parameter loop. The view precedes its
+// type in source and follows the closed type range in the graph.
+unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,showEdges,uses,arity,argumentLabel,parameter,showView,extent,parameterRow,indexUnit,paramUnit,showNumber,lower,upper,showUnit,outUnit,outLo,outHi] {
+    [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
+        stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
+    [json] if (json) {
+        [includeUses] if (includeUses) { [put] put(",\"uses\":"); [showEdges,uses,s] showEdges(uses[s],1); }
+        [put] put(",\"inputs\":[");
+    }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
-        [j] if (j) { [put] put(","); }
-        [put] put("["); [quote,parameter,p] quote(parameter[p]); [put] put(",[");
-        [paramUnit,p] if (paramUnit[p]=="$string") { [quote] quote("string"); }
-        else { [showNumber,lower,p] showNumber(lower[p],1); [put] put(","); [showNumber,upper,p] showNumber(upper[p],1); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],1)); }
-        [put] put("]"); [put,showView,extent,parameterRow,p,indexUnit] stream put(showView("0123456789",extent[parameterRow(p)],indexUnit[parameterRow(p)],1)); [put] put("]");
+        [put,argumentLabel,parameter,p,j,json] stream put(argumentLabel(parameter[p],j,1,json));
+        [parameterRow,p] var a = parameterRow(p);
+        [json] if (!json) {
+            [put,showView,extent,a,indexUnit] stream put(showView("0123456789",extent[a],indexUnit[a],0));
+            [put] put(": ");
+        }
+        [paramUnit,p] if (paramUnit[p]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
+        else {
+            [showNumber,lower,p,json] showNumber(lower[p],json); [put,json] put(json ? "," : "..");
+            [showNumber,upper,p,json] showNumber(upper[p],json);
+            [put,showUnit,paramUnit,p,json] stream put(showUnit(paramUnit[p],json));
+        }
+        [json] if (json) {
+            [put] put("]");
+            [put,showView,extent,a,indexUnit] stream put(showView("0123456789",extent[a],indexUnit[a],1));
+            [put] put("]");
+        }
         [j] j = j+1;
     }
-    [put] put("],\"output\":[");
-    [outUnit,s] if (outUnit[s]=="$string") { [quote] quote("string"); }
-    else { [showNumber,outLo,s] showNumber(outLo[s],1); [put] put(","); [showNumber,outHi,s] showNumber(outHi[s],1); [put,showUnit,outUnit,s] stream put(showUnit(outUnit[s],1)); }
-    [put] put("],\"requires\":");
-    [pre,s] if (pre[s]) { [showExpr,pre,s] showExpr(pre[s],1); } else { [put] put("null"); }
-    [showUpdate,s] showUpdate(s,1);
-    [put,multiResult,s] put(multiResult[s] ? ",\"allows\":" : ",\"ensures\":"); [showExpr,post,s] showExpr(post[s],1);
+    [put,json] put(json ? "],\"output\":[" : ") -> ");
+    [outUnit,s] if (outUnit[s]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
+    else {
+        [showNumber,outLo,s,json] showNumber(outLo[s],json); [put,json] put(json ? "," : "..");
+        [showNumber,outHi,s,json] showNumber(outHi[s],json);
+        [put,showUnit,outUnit,s,json] stream put(showUnit(outUnit[s],json));
+    }
     [] return 0;
 }
-// Mode 0 emits source. Mode 1 also defines the cached proof's graph key.
-unverified proc showSource(f,json) uses [spec,showContract,implementationHead,nodeHead,splitHead,showNumber,showUpdate,multiResult,showView,extent,parameterRow,indexUnit,showUnit,paramUnit,outUnit,declaredUnit,body,showBlock,put,intentName,wide,arity,parameter,num,lower,upper,outLo,outHi,showEdges,uses,pre,showExpr,post,exempt,fnName,nodeCount,order,nodeName,nodeDeps,nodeExpr,split,cut] {
-    [spec,f] var s = spec[f];
-    [json] if (json) { [showContract,f,s] showContract(f,s,1); }
-    else {
-        [put] put("intent "); [put,intentName,s] put(intentName[s]);
-        [wide,s] if (wide[s]) { [put] put("<i64>"); }
-        [put] put("(");
+
+// 0 source, 1 graph, 2 public contract, 3 interface without imports.
+unverified proc showSource(f,mode) uses [spec,pureCount,showContract,put,showEdges,uses,pre,showExpr,showUpdate,multiResult,post,implementationHead,fnName,intentName,exempt,body,rawHead,arity,argumentLabel,local,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+    // Contract-only clients stop before printing an implementation.
+    [mode] var json = mode!=0;
+    [f,pureCount] var pure = f<=pureCount[0];
+    [pure] if (pure) {
+        [spec,f] var s = spec[f];
+        [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
+        [json] if (json) { [put] put("],\"requires\":"); }
+        else { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n"); }
+        [pre,s] if (pre[s]) {
+            [json] if (!json) { [put] put("    requires "); }
+            [showExpr,pre,s,json] showExpr(pre[s],json);
+            [json] if (!json) { [put] put(";\n"); }
+        } else { [json] if (json) { [put] put("null"); } }
+        [showUpdate,s,json] showUpdate(s,json);
+        [put,json,multiResult,s] put(json ? (multiResult[s] ? ",\"allows\":" : ",\"ensures\":") :
+            (multiResult[s] ? "    allows " : "    ensures "));
+        [showExpr,post,s,json] showExpr(post[s],json);
+        [mode] if (mode>=2) { [put] return put("}"); }
+        [json] if (!json) { [put] put(";\n}\n"); }
+        [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
+            stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json));
+    } else {
+        [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json));
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
-            [s,j] var p = s*8+j;
-            [j] if (j) { [put] put(", "); }
-            [put,parameter,p] put(parameter[p]); [put,showView,extent,parameterRow,p,indexUnit] stream put(showView("0123456789",extent[parameterRow(p)],indexUnit[parameterRow(p)],0)); [put] put(": ");
-            [paramUnit,p] if (paramUnit[p]=="$string") { [put] put("string"); }
-            else { [num,lower,p] num(lower[p]); [put] put(".."); [num,upper,p] num(upper[p]); [put,showUnit,paramUnit,p] stream put(showUnit(paramUnit[p],0)); }
+            [put,argumentLabel,local,f,j,json] stream put(argumentLabel(local[f*64+j],j,0,json));
             [j] j = j+1;
         }
-        [put] put(") -> ");
-        [outUnit,s] if (outUnit[s]=="$string") { [put] put("string"); }
-        else { [num,outLo,s] num(outLo[s]); [put] put(".."); [num,outHi,s] num(outHi[s]); [put,showUnit,outUnit,s] stream put(showUnit(outUnit[s],0)); }
-        [put] put(" {\n    uses ");
-        [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n");
-        [pre,s] if (pre[s]) { [put] put("    requires "); [showExpr,pre,s] showExpr(pre[s],0); [put] put(";\n"); }
-        [showUpdate,s] showUpdate(s,0);
-        [put,multiResult,s] put(multiResult[s] ? "    allows " : "    ensures "); [showExpr,post,s] showExpr(post[s],0); [put] put(";\n}\n");
+        [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
+        [put,json] put(json ? ",\"body\":" : " ");
     }
-    [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
-        stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json));
     [body,f] if (body[f]) {
         [showBlock,body,f,json] showBlock(body[f],json,0);
     } else {
@@ -198,7 +218,7 @@ unverified proc showSource(f,json) uses [spec,showContract,implementationHead,no
         [showNumber,cut,f,json] showNumber(cut[f],json);
         [put,json] put(json ? "]" : "; }\n");
     }
-    [put,json] return put(json ? "}" : "}\n\n");
+    [put,json,pure] return put(json ? "}" : pure ? "}\n\n" : "}\n");
 }
 unverified proc showC(f,concurrent) uses [parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
     [exempt,f] if (exempt[f]) { [put] put("/* unverified */\n"); }

@@ -141,27 +141,9 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
     [put,part,lead,indent,d] put(part(lead,0,indent(d)));
     [put] return put("}");
 }
-unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,uses,showBlock,body] {
-    [json] if (json) {
-        [put] put("{\"unverified\":true,\"proc\":"); [quote,fnName,f] quote(fnName[f]); [put] put(",\"args\":[");
-    } else {
-        [put] put("\nunverified proc "); [put,fnName,f] put(fnName[f]); [put] put("(");
-    }
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [j] if (j) { [put] put(","); }
-        [json] if (json) { [quote,local,f,j] quote(local[f*64+j]); } else { [put,local,f,j] put(local[f*64+j]); }
-        [j] j = j+1;
-    }
-    [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
-    [put,json] put(json ? ",\"body\":" : " ");
-    [showBlock,body,f,json] showBlock(body[f],json,0);
-    [put,json] put(json ? "}" : "}\n");
-    [] return 0;
-}
 // Walk the verified schedule once. Only a version 2 program has
 // a buffer table and a trailing sequence of raw procedures.
-unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,showProc,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
+unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
     [json] if (json) { [put,seq] put(seq ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n"); }
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
@@ -192,7 +174,7 @@ unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCoun
             [i,nf] while (i<nf[0]) {
                 [json,i,pureCount] if (json && i>pureCount[0]) { [put] put(",\n"); }
                 [i] i = i+1;
-                [showProc,i,json] showProc(i,json);
+                [showSource,i,json] showSource(i,json);
             }
         }
     }
@@ -205,14 +187,14 @@ unverified proc showLocation(at) uses [put,files,quote,num,sourceFile,sourceLine
     [put] put(",\"line\":"); [num,sourceLine,at] num(sourceLine(at));
     [put] return put("}");
 }
-unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,fnLine,spec,intentLine,showContract,bufLine,num,size] {
+unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,fnLine,spec,intentLine,showSource,bufLine,num,size] {
     [put] put("{\"name\":"); [quote,name] quote(name);
     [put] put(",\"kind\":"); [quote,f,pureCount,b,body] quote(f ? (f<=pureCount[0] && !body[f] ? "fn" : "proc") : (b ? "buffer" : "builtin"));
     [f] if (f) {
         [put] put(",\"location\":"); [showLocation,fnLine,f] showLocation(fnLine[f]);
         [f,pureCount] if (f<=pureCount[0]) {
             [put] put(",\"intentLocation\":"); [showLocation,intentLine,spec,f] showLocation(intentLine[spec[f]]);
-            [put] put(",\"contract\":"); [showContract,f,spec] showContract(f,spec[f],0); [put] put("}");
+            [put] put(",\"contract\":"); [showSource,f] showSource(f,3);
         } else { [put] put(",\"unverified\":true"); }
     }
     [b] if (b) {
@@ -221,7 +203,7 @@ unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,f
     }
     [put] return put("}");
 }
-unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,showProc,uses,edge,impl,seen,fnName,nf,has,contract] {
+unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,uses,edge,impl,seen,fnName,nf,has,contract] {
     [fnIndex,name] var f = fnIndex[name];
     [bufIndex,name] var b = bufIndex[name];
     [f,b] if (!f && !b) { [issue,name] issue(1,"unknown-symbol",name); }
@@ -230,10 +212,7 @@ unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex
     [f,pureCount] var pure = f && f<=pureCount[0];
     [pure,body,f] if (pure && !body[f]) { [showWaves,f] showWaves(f); }
     [put] put(",\"definition\":");
-    [pure] if (pure) { [showSource,f] showSource(f,1); }
-    else {
-        [f] if (f) { [showProc,f] showProc(f,1); } else { [put] put("null"); }
-    }
+    [f] if (f) { [showSource,f] showSource(f,1); } else { [put] put("null"); }
     [put] put(",\"dependencies\":[");
     [uses,pure,spec,f] var list = uses[pure ? spec[f] : f];
     [list] var d = list;

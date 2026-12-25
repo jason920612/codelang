@@ -324,8 +324,8 @@ INTEGER_OUTPUTS = {
     "procExpr": [(at("val", "e"), 2)],
     "showRange": [(at(k, "i"), "json") for k in ("varLo", "varHi")],
     "showExpr": [("v", 2), ("v", "mode")],
-    "showContract": [(at(k, "p"), 1) for k in ("lower", "upper")] +
-                    [(at(k, "s"), 1) for k in ("outLo", "outHi")],
+    "showContract": [(at(k, "p"), "json") for k in ("lower", "upper")] +
+                    [(at(k, "s"), "json") for k in ("outLo", "outHi")],
     "showSource": [(at("cut", "f"), "json")],
     "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
@@ -1702,7 +1702,7 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
-                    "implementationHead", "nodeHead", "splitHead",
+                    "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
@@ -1804,6 +1804,24 @@ def check_format_contracts(functions):
         return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
 
     names = ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]]
+    record = join(["text", '{"fn":"'], "name", ["text", '","intent":"'], "rule", ["text", '"'],
+                  choice("isWide", ',"arithmetic":"i64"', ""), ["text", ',"unverified":'],
+                  choice("skipped", "true", "false"))
+    source = join(["text", "intent "], "rule", choice("isWide", "<i64>(", "("))
+    rule("contractHead", [["name", ["string"]], ["rule", ["string"]], ["isWide", bit],
+                          ["skipped", bit], ["json", bit]], ["string"],
+         ["==", "result", ["?:", graph, record, source]], names)
+    rule("rawHead", [["name", ["string"]], ["json", bit]], ["string"],
+         ["==", "result", ["?:", graph, join(["text", '{"unverified":true,"proc":"'], "name", ["text", '","args":[']),
+                           join(["text", "\nunverified proc "], "name", ["text", "("])]], name_limit)
+    named = ["==", "hasType", 1]
+    plain = ["==", "json", 0]
+    prefix = ["?:", ["==", "position", 0], ["text", ""],
+              ["?:", ["&&", named, plain], ["text", ", "], ["text", ","]]]
+    label = ["?:", plain, "name", ["?:", named, join(["text", '["'], "name", ["text", '",[']),
+                                  join(["text", '"'], "name", ["text", '"'])]]
+    rule("argumentLabel", [["name", ["string"]], ["position", [0, 7]], ["hasType", bit], ["json", bit]],
+         ["string"], ["==", "result", join(prefix, label)], name_limit)
     source = join(choice("skipped", "unverified ", ""), choice("block", "proc ", "fn "),
                   "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
     record = choice("block", ',"body":', ',"nodes":[')
@@ -1953,16 +1971,15 @@ def check_streams(procedures, bodies):
         start, ["while", pending, [["do", call("emitUnit", "i")], advance]]],
         "emitProcs: inconsistent declaration and definition ranges")
     check_sites(procedures, "showUnit", {
-        "showContract": [suffix("paramUnit", "p", 1), suffix("outUnit", "s", 1)],
-        "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0)],
+        "showContract": [suffix("paramUnit", "p", "json"), suffix("outUnit", "s", "json")],
         "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
     })
     def view(mode):
-        row = parameter_row("p")
+        row = parameter_row("p") if mode == 2 else "a"
         unit = ["text", ""] if mode == 2 else at("indexUnit", row)
         return ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", row), unit, mode))]
 
-    check_sites(procedures, "showView", {"showSource": [view(0)], "showContract": [view(1)], "bodyKey": [view(2)]})
+    check_sites(procedures, "showView", {"showContract": [view(0), view(1)], "bodyKey": [view(2)]})
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
     inner = at("child", ["*", "root", 8])
@@ -2035,7 +2052,7 @@ def check_reports(procedures, bodies):
         output(["?:", "json", ["text", "]"], ["text", "];\n"]]), step("b")]]
     tail = ["while", ["<", "i", at("nf")], [
         when(["&&", "json", [">", "i", at("pureCount")]], output(",\n")),
-        step("i"), ["do", call("showProc", "i", "json")]]]
+        step("i"), ["do", call("showSource", "i", "json")]]]
     summary = stream("rawSummary", DECIMAL_DIGITS, ["-", at("nf"), "i"], at("nb"))
     require(bodies["reportProcs"] == [
         when("json", output(version)), ["var", "i", 0], ["while", ["<", "i", at("pureCount")], [
@@ -2046,13 +2063,41 @@ def check_reports(procedures, bodies):
         ["return", call("put", ["?:", "json", ["text", "\n]}\n"], ["text", ""]])]],
         "reportProcs: incorrect report output")
 
-    # All three graph clients must use the same implementation and node order.
+    # Graph keys contain imports, interface keys exclude them. Both end
+    # immediately after the postcondition when requested without a body.
     check_sites(procedures, "showSource", {
-        owner: [["do", call("showSource", "f", mode)]] for owner, mode in (
-            ("reportProcs", "json"), ("context", 1), ("reuseProof", 1))})
+        "reportProcs": [["do", call("showSource", key, "json")] for key in ("f", "i")],
+        "context": [["do", call("showSource", "f", 1)]],
+        "describe": [["do", call("showSource", "f", 3)]],
+        "contracts": [["do", call("showSource", "f", 2)]],
+        "reuseProof": [["do", call("showSource", "f", mode)] for mode in (3, 1)]})
 
     def spelling(graph, source):
         return ["?:", "json", ["text", graph], ["text", source]]
+
+    def type_range(unit, key, low, high):
+        return ["if", ["==", at(unit, key), ["text", "$string"]], [output(spelling('"string"', "string"))], [
+            ["do", call("showNumber", at(low, key), "json")], output(spelling(",", "..")),
+            ["do", call("showNumber", at(high, key), "json")], stream("showUnit", at(unit, key), "json")]]
+
+    def view(flag):
+        return stream("showView", DECIMAL_DIGITS, at("extent", "a"), at("indexUnit", "a"), flag)
+
+    name, rule, skip = at("fnName", "f"), at("intentName", "s"), at("exempt", "f")
+    contract_uses = ["do", call("showEdges", at("uses", "s"), 1)]
+    inputs = ["<", "j", at("arity", "f")]
+    require([p["args"] for p in procedures if p["proc"] == "showContract"] == [["f", "s", "json", "includeUses"]]
+            and bodies["showContract"] == [
+                stream("contractHead", name, rule, at("wide", "s"), skip, "json"),
+                when("json", when("includeUses", output(',"uses":'), contract_uses), output(',"inputs":[')),
+                ["var", "j", 0], ["while", inputs, [
+                    ["var", "p", ["+", ["*", "s", 8], "j"]],
+                    stream("argumentLabel", at("parameter", "p"), "j", 1, "json"),
+                    ["var", "a", parameter_row("p")], when(["!", "json"], view(0), output(": ")),
+                    type_range("paramUnit", "p", "lower", "upper"), when("json", output("]"), view(1), output("]")),
+                    step("j")]],
+                output(spelling('],"output":[', ") -> ")), type_range("outUnit", "s", "outLo", "outHi"),
+                ["return", 0]], "showContract: inconsistent input, output or arithmetic mode")
 
     walk = bodies["showSource"]
     body = at("body", "f")
@@ -2064,16 +2109,29 @@ def check_reports(procedures, bodies):
         ["do", call("showExpr", at("nodeExpr", "n"), "json")], output(spelling("}", ";\n")), step("j")]],
         when("json", output("]"))]
     split = at("split", "f")
-    require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "json"]]
-            and walk[0] == ["var", "s", spec]
-            and walk[1][:3] == ["if", "json", [["do", call("showContract", "f", "s", 1)]]]
-            and walk[2:] == [
-                stream("implementationHead", at("fnName", "f"), at("intentName", "s"), at("exempt", "f"),
-                       ["!=", body, 0], "json"),
+    pre, multiple = at("pre", "s"), at("multiResult", "s")
+    post = ["?:", "json", ["?:", multiple, ["text", ',"allows":'], ["text", ',"ensures":']],
+            ["?:", multiple, ["text", "    allows "], ["text", "    ensures "]]]
+    typed = [["var", "s", spec], ["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])],
+             ["if", "json", [output('],"requires":')], [
+                 output(" {\n    uses "), ["do", call("showEdges", at("uses", "s"), 0)], output(";\n")]],
+             ["if", pre, [when(["!", "json"], output("    requires ")), ["do", call("showExpr", pre, "json")],
+                          when(["!", "json"], output(";\n"))], [when("json", output("null"))]],
+             ["do", call("showUpdate", "s", "json")], output(post), ["do", call("showExpr", at("post", "s"), "json")],
+             when([">=", "mode", 2], ["return", call("put", ["text", "}"])]), when(["!", "json"], output(";\n}\n")),
+             stream("implementationHead", name, rule, skip, ["!=", body, 0], "json")]
+    raw = [stream("rawHead", name, "json"), ["var", "j", 0], ["while", inputs, [
+        stream("argumentLabel", at("local", ["+", ["*", "f", 64], "j"]), "j", 0, "json"), step("j")]],
+        output(spelling('],"uses":', ") uses ")), ["do", call("showEdges", at("uses", "f"), "json")],
+        output(spelling(',"body":', " "))]
+    end = ["?:", "json", ["text", "}"], ["?:", "pure", ["text", "}\n\n"], ["text", "}\n"]]]
+    require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "mode"]]
+            and walk == [["var", "json", ["!=", "mode", 0]], ["var", "pure", ["<=", "f", at("pureCount")]],
+                ["if", "pure", typed, raw],
                 ["if", body, [["do", call("showBlock", body, "json", 0)]], nodes],
                 when(split, stream("splitHead", split, "json"), ["do", call("showNumber", at("cut", "f"), "json")],
                      output(spelling("]", "; }\n"))),
-                ["return", call("put", spelling("}", "}\n\n"))]], "showSource: inconsistent graph or source traversal")
+                ["return", call("put", end)]], "showSource: inconsistent graph or source traversal")
 
 
 def check_format_output(procedures):
@@ -2086,6 +2144,8 @@ def check_format_output(procedures):
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
+                         ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
+                         ("argumentLabel", {"showContract", "showSource"}), ("rawHead", {"showSource"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
@@ -5386,9 +5446,9 @@ def check_contract_import(procedures):
     # The proof key encodes the caller's body. Independently verify
     # every direct imported interface before restoring any counters.
     reuse = operations(bodies["reuseProof"])
-    require(len(reuse) == 16 and reuse[:14] == [
-        ["var", "name", at("fnName", "f")], ["do", call("capture")], ["do", call("showContract", "f", "s", 0)],
-        ["do", call("put", ["text", "}"])], ["var", "own", ["!=", call("cacheGet", 1, "name", 0), 0]],
+    require(len(reuse) == 15 and reuse[:13] == [
+        ["var", "name", at("fnName", "f")], ["do", call("capture")], ["do", call("showSource", "f", 3)],
+        ["var", "own", ["!=", call("cacheGet", 1, "name", 0), 0]],
         ["do", call("cachePut", 1, "name", 0, ["text", "1"])], ["do", call("capture")],
         ["do", call("showSource", "f", 1)], ["var", "proof", call("cacheGet", 2, "name", 0)],
         ["var", "d", ["?:", ["&&", "proof", "own"], at("uses", "s"), -1]],
@@ -5399,12 +5459,12 @@ def check_contract_import(procedures):
         ["var", "decision", call("restoreProof", ["slice", "paths", "f", 1], "steps", "proofHits",
                                 ["slice", "interfaceMatch", "s", 1], "own", "d", "packed")],
         ["if", ["<", "decision", 0], [["do", call("error", ["text", "proof-budget"])]], []]]
-        and reuse[14][:2] == ["if", ["!", "decision"]] and not reuse[14][3]
-        and reuse[14][2][3:] == [
+        and reuse[13][:2] == ["if", ["!", "decision"]] and not reuse[13][3]
+        and reuse[13][2][3:] == [
             ["do", call("verifyOne", "f", "s")], ["do", call("capture")],
             ["do", call("num", call("packProof", at("paths", "f"), at("proofStart"), at("steps")))],
             ["set", "proof", call("finish")]]
-        and reuse[15] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
+        and reuse[14] == ["return", call("cachePut", 2, "name", 0, "proof")], "unchecked proof reuse")
 
     # Keep the same zero hypothesis for each selected child.
     def rec(node):

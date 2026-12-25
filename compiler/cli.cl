@@ -4,7 +4,7 @@ buffer byName[1025];
 buffer mergedNames[1025];
 // Sort the index, never the declarations. Ten merge passes suffice
 // even for 1024 reverse-ordered names with a long common prefix.
-unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnName,put,showContract,spec] {
+unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnName,put,showSource] {
     [] var i = 1;
     [i,pureCount] while (i<=pureCount[0]) {
         [byName,i] byName[i] = i;
@@ -41,8 +41,7 @@ unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnNa
     [i,pureCount] while (i<=pureCount[0]) {
         [i] if (i>1) { [put] put(","); }
         [byName,i] var f = byName[i];
-        [showContract,f,spec] showContract(f,spec[f],1);
-        [put] put("}");
+        [showSource,f] showSource(f,2);
         [i] i = i+1;
     }
     [put] return put("]}");

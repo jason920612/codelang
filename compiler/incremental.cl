@@ -10,11 +10,10 @@ buffer emitted[1];
 
 // Contract and proof records always move together. A caller depends only
 // on the contracts it actually imports, never on their internal proofs.
-unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
+unverified proc reuseProof(f,s) uses [fnName,capture,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
     [fnName,f] var name = fnName[f];
     [capture] capture();
-    [showContract,f,s] showContract(f,s,0);
-    [put] put("}");
+    [showSource,f] showSource(f,3);
     // Zero transfers the captured key for the next record only.
     [cacheGet,name] var own = cacheGet(1,name,0)!=0;
     [cachePut,name] cachePut(1,name,0,"1");

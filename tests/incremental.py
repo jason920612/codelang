@@ -795,7 +795,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("loadProgram", "integer(3)", "integer(0)", check_graph_expression, "incorrect integer input mode"),
         ("emitModule", "showNumber(lower[p], 2)", "showNumber(lower[p], 1)",
          check_graph_expression, "incorrect integer output mode or value"),
-        ("showContract", "showNumber(upper[p], 1)", "showNumber(upper[p], 0)",
+        ("showContract", "showNumber(upper[p], json)", "showNumber(upper[p], !json)",
          check_graph_expression, "incorrect integer output mode or value"),
         ("bindBuffers", "loanTerms[(8 + j)] = shift;", "loanTerms[(7 + j)] = shift;",
          check_literal_layout, "incorrect slice arguments"),

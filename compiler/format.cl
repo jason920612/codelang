@@ -286,3 +286,43 @@ proc splitHead implements SplitHead {
     [json] if (json == 0) { [name] return "    proof { split " + name + " at "; }
     [name] return ",\"split\":[\"" + name + "\",";
 }
+
+// Contract headings use validated identifiers and a fixed arithmetic tag.
+intent ContractHead(name: string, rule: string, isWide: 0..1, skipped: 0..1, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && #rule > 0 && #rule <= 63;
+    ensures result == (json == 1 ?
+        "{\"fn\":\"" + name + "\",\"intent\":\"" + rule + "\"" +
+        (isWide == 1 ? ",\"arithmetic\":\"i64\"" : "") +
+        ",\"unverified\":" + (skipped == 1 ? "true" : "false") :
+        "intent " + rule + (isWide == 1 ? "<i64>(" : "("));
+}
+proc contractHead implements ContractHead {
+    [json] if (json == 0) { [rule,isWide] return "intent " + rule + (isWide == 1 ? "<i64>(" : "("); }
+    [name,rule,isWide,skipped] return "{\"fn\":\"" + name + "\",\"intent\":\"" + rule + "\"" +
+        (isWide == 1 ? ",\"arithmetic\":\"i64\"" : "") +
+        ",\"unverified\":" + (skipped == 1 ? "true" : "false");
+}
+
+intent RawHead(name: string, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (json == 1 ? "{\"unverified\":true,\"proc\":\"" + name + "\",\"args\":[" :
+        "\nunverified proc " + name + "(");
+}
+proc rawHead implements RawHead {
+    [json] if (json == 1) { [name] return "{\"unverified\":true,\"proc\":\"" + name + "\",\"args\":["; }
+    [name] return "\nunverified proc " + name + "(";
+}
+
+intent ArgumentLabel(name: string, position: 0..7, hasType: 0..1, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (position == 0 ? "" : hasType == 1 && json == 0 ? ", " : ",") +
+        (json == 0 ? name : hasType == 1 ? "[\"" + name + "\",[" : "\"" + name + "\"");
+}
+proc argumentLabel implements ArgumentLabel {
+    [position,hasType,json] var prefix: string = position == 0 ? "" : hasType == 1 && json == 0 ? ", " : ",";
+    [json] if (json == 0) { [prefix,name] return prefix + name; }
+    [hasType,prefix,name] return prefix + (hasType == 1 ? "[\"" + name + "\",[" : "\"" + name + "\"");
+}
