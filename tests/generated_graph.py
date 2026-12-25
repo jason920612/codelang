@@ -9,7 +9,8 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
+from audit_native import (BUILTINS, check_argument_layout, check_choice_rules, check_coefficient, check_contract_import,
+                          check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, compare_exemptions,
                           check_expression_storage, check_literal_layout,
@@ -2065,6 +2066,7 @@ def check(source, graph, effects):
     check_definition_storage(buffers)
     check_frame_access(graph["procedures"])
     check_argument_layout(graph["procedures"], graph["functions"])
+    check_choice_rules(graph["functions"])
     check_contract_import(graph["procedures"])
     check_trace_storage(graph["procedures"], graph["functions"])
     check_expression_storage(graph["procedures"], buffers)
@@ -2362,6 +2364,11 @@ def check(source, graph, effects):
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
+        for name, field in [("expandChoice", "requires"), ("expandChoice", "updates"), ("expandChoice", "ensures"),
+                            ("choicePeer", "inputs"), ("choicePeer", "updates"), ("choicePeer", "ensures"),
+                            ("selectPeers", "ensures"), ("selectPeers", "updates")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_choice_rules(changed), name + ": altered choice rule")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
                             ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
                             ("projectWrite", "ensures"), ("projectWrite", "inputs"),
@@ -3399,14 +3406,17 @@ def check(source, graph, effects):
             else:
                 body[19][3][0][3][4] = -1
             rejects(lambda: check_contract_import(changed), "importBounds: incorrect affine " + change)
-        changed = json.loads(json.dumps(graph["procedures"]))
-        body = next(p["body"] for p in changed if p["proc"] == "collectChoices")
-        arm = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "pendingNodes", "amount"]])
-        arm[3] = "l"
-        rejects(lambda: check_contract_import(changed), "collectChoices: duplicated first alternative")
         for needle, replacement in [
-            (["call", "choicePeer", "a", "b", "second"], ["call", "choicePeer", "a", "b", "first"]),
-            ([">", "second", "first"], ["<", "second", "first"]),
+            (["call", "expandChoice", "pendingNodes", 0, 1, "x", "y"],
+             ["call", "expandChoice", "pendingNodes", 0, 1, "x", "x"]),
+            (["call", "expandChoice", "pendingNodes", "pos", "amount", "l", "r"],
+             ["call", "expandChoice", "pendingNodes", "pos", "amount", "l", "l"]),
+            (["call", "choicePeer", "b", "a", "second", "pos", ["slice", "pendingNodes", "pos", 1]],
+             ["call", "choicePeer", "a", "b", "second", "pos", ["slice", "pendingNodes", "pos", 1]]),
+            (["slice", "pendingArms", "pos", 1], ["slice", "pendingArms", 0, 1]),
+            (["call", "selectPeers", "first", "second", "choiceTarget"],
+             ["call", "selectPeers", "second", "first", "choiceTarget"]),
+            ([[], "set", "pos", 0], [[], "set", "pos", 1]),
             (["at", "identity", ["at", "env", ["+", "frame", ["at", "slot", "l"]]]], ["at", "slot", "l"]),
         ]:
             changed = mutate_body("collectChoices", needle, replacement)

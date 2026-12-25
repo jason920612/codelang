@@ -294,18 +294,55 @@ proc choiceInput implements ChoiceInput {
     [position] return position;
 }
 
-// A query compares symbolic rows, not parameter numbers. The same row
-// must occur in every equality. Zero rejects a missing endpoint, a
-// reserved path-fact row or an already eliminated candidate.
-intent ChoicePeer(left: 0..32767, right: 0..32767, anchor: 0..32767) -> 0..32767 {
+// Expanding a disjunction replaces just the current arm with its
+// left child and appends the right one. Start the first pair at 0,1.
+intent ExpandChoice(nodes[8]: 0..65535, position: 0..6, amount: 1..7,
+                    left: 1..65535, right: 1..65535) -> 2..8 {
     uses [];
-    ensures result == (left >= 33 && right >= 33 && anchor == left ? right :
-        left >= 33 && right >= 33 && anchor == right ? left : 0);
+    requires position < amount;
+    updates nodes[position] = left;
+    updates nodes[amount] = right;
+    ensures result == amount + 1 && position < result && amount < result;
+}
+proc expandChoice implements ExpandChoice {
+    [nodes,position,left] nodes[position] = left;
+    [nodes,amount,right] nodes[amount] = right;
+    [amount] return amount + 1;
+}
+
+// Only the first equality can introduce a candidate. Once an arm
+// eliminates it, the zero row cannot match a later valid endpoint.
+// The output cell can be a consumed expression ID (up to 65535).
+intent ChoicePeer(left: 0..32767, right: 0..32767, prior: 0..32767,
+                  position: 0..7, peer[1]: 0..65535) -> 0..32767 {
+    uses [];
+    updates peer[0] = left < 33 || right < 33 ? 0 :
+        position == 0 || prior == left ? right : prior == right ? left : 0;
+    ensures result == (left < 33 || right < 33 ? 0 : position == 0 ? left :
+        prior == left || prior == right ? prior : 0);
 }
 proc choicePeer implements ChoicePeer {
-    [left,right] if (left < 33 || right < 33) { [] return 0; }
-    [anchor,left] if (anchor == left) { [right] return right; }
-    [anchor,right,left] return anchor == right ? left : 0;
+    [position,left,prior] var anchor = position == 0 ? left : prior;
+    [left,right,anchor] var other = left < 33 || right < 33 ? 0 :
+        anchor == left ? right : anchor == right ? left : 0;
+    [peer,other] peer[0] = other;
+    [anchor,other] return other == 0 ? 0 : anchor;
+}
+
+// A choice row follows its inputs in symbolic order. If both anchors
+// survive, take the later row and its own peers. Ties keep column zero.
+intent SelectPeers(first: 0..32767, second: 0..32767, winner[1]: 0..32767) -> 0..1 {
+    uses [];
+    updates winner[0] = first >= second ? first : second;
+    ensures result == (second > first ? 1 : 0);
+}
+proc selectPeers implements SelectPeers {
+    [second,first] if (second > first) {
+        [winner,second] winner[0] = second;
+        [] return 1;
+    }
+    [winner,first] winner[0] = first;
+    [] return 0;
 }
 
 // Both alternatives name existing input rows. A proof step may only

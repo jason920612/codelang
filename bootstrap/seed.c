@@ -3017,20 +3017,45 @@ if(v0<-1LL||v0>39LL) cl_stop("argument-range");
 if(v1<-1LL||v1>39LL) cl_stop("argument-range");
 if(v2<0LL||v2>39LL) cl_stop("argument-range");
 return f_choiceInput(v0,v1,v2);}
-static long long f_choicePeer(long long v0, long long v1, long long v2) {
-if(((v0 < (33LL)) || (v1 < (33LL)))){
-return (0LL);
+static long long f_expandChoice(long long v0[8], long long v1, long long v2, long long v3, long long v4) {
+v0[v1]=v3;
+v0[v2]=v4;
+return (v2 + (1LL));
 }
-if((v2 == v0)){
-return v1;
+static V z_expandChoice(V v0[8],V v1,V v2,V v3,V v4){
+for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>65535LL) cl_stop("argument-range");
+if(v1<0LL||v1>6LL) cl_stop("argument-range");
+if(v2<1LL||v2>7LL) cl_stop("argument-range");
+if(v3<1LL||v3>65535LL) cl_stop("argument-range");
+if(v4<1LL||v4>65535LL) cl_stop("argument-range");
+if(!((v1 < v2))) cl_stop("precondition");
+return f_expandChoice(v0,v1,v2,v3,v4);}
+static long long f_choicePeer(long long v0, long long v1, long long v2, long long v3, long long v4[1]) {
+long long v5=((v3 == (0LL)) ? v0 : v2);
+long long v6=(((v0 < (33LL)) || (v1 < (33LL))) ? (0LL) : ((v5 == v0) ? v1 : ((v5 == v1) ? v0 : (0LL))));
+v4[(0LL)]=v6;
+return ((v6 == (0LL)) ? (0LL) : v5);
 }
-return ((v2 == v1) ? v0 : (0LL));
-}
-static V z_choicePeer(V v0,V v1,V v2){
+static V z_choicePeer(V v0,V v1,V v2,V v3,V v4[1]){
 if(v0<0LL||v0>32767LL) cl_stop("argument-range");
 if(v1<0LL||v1>32767LL) cl_stop("argument-range");
 if(v2<0LL||v2>32767LL) cl_stop("argument-range");
-return f_choicePeer(v0,v1,v2);}
+if(v3<0LL||v3>7LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v4[j]<0LL||v4[j]>65535LL) cl_stop("argument-range");
+return f_choicePeer(v0,v1,v2,v3,v4);}
+static long long f_selectPeers(long long v0, long long v1, long long v2[1]) {
+if((v1 > v0)){
+v2[(0LL)]=v1;
+return (1LL);
+}
+v2[(0LL)]=v0;
+return (0LL);
+}
+static V z_selectPeers(V v0,V v1,V v2[1]){
+if(v0<0LL||v0>32767LL) cl_stop("argument-range");
+if(v1<0LL||v1>32767LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
+return f_selectPeers(v0,v1,v2);}
 static long long f_choiceRow(long long v0, long long v1, long long v2, long long v3) {
     long long v4 = ((v3 == (1LL)) ? v2 : v1);
     return v4;
@@ -8771,13 +8796,9 @@ v_b=(t[0]=v_b,t[1]=(1LL),cl_sub(t[0],t[1]));
 return cl_leave((1LL));
 }
 }
-static V z_collectChoices(V v_x,V v_y,V v_frame,V v_resultSlot){V t[4];static V l[4];cl_enter();
+static V z_collectChoices(V v_x,V v_y,V v_frame,V v_resultSlot){V t[5];static V l[4];cl_enter();
 {
-t[0]=CL_INDEX(b_pendingNodes,(0LL));
-b_pendingNodes[t[0]]=v_x;
-t[0]=CL_INDEX(b_pendingNodes,(1LL));
-b_pendingNodes[t[0]]=v_y;
-V v_amount=(2LL);
+V v_amount=(t[0]=(0LL),t[1]=(1LL),t[2]=v_x,t[3]=v_y,z_expandChoice(b_pendingNodes,t[0],t[1],t[2],t[3]));
 V v_pos=(0LL);
 V v_first=(0LL);
 V v_second=(0LL);
@@ -8789,11 +8810,7 @@ if((t[0]=AT(b_op,v_arm),t[1]=cl_literal(&l[0],"||"),t[0]==t[1])){
 if((t[0]=v_amount,t[1]=(8LL),t[0]>=t[1])){
 return cl_leave((0LL));
 }
-t[0]=CL_INDEX(b_pendingNodes,v_pos);
-b_pendingNodes[t[0]]=v_l;
-t[0]=CL_INDEX(b_pendingNodes,v_amount);
-b_pendingNodes[t[0]]=v_r;
-v_amount=(t[0]=v_amount,t[1]=(1LL),cl_add(t[0],t[1]));
+v_amount=(t[0]=v_pos,t[1]=v_amount,t[2]=v_l,t[3]=v_r,z_expandChoice(b_pendingNodes,t[0],t[1],t[2],t[3]));
 }
 else {
 if((((t[0]=AT(b_op,v_arm),t[1]=cl_literal(&l[1],"=="),t[0]!=t[1])||(t[0]=AT(b_op,v_l),t[1]=cl_literal(&l[2],"id"),t[0]!=t[1]))||(t[0]=AT(b_op,v_r),t[1]=cl_literal(&l[3],"id"),t[0]!=t[1]))){
@@ -8805,20 +8822,8 @@ return cl_leave((0LL));
 }
 V v_a=AT(b_identity,AT(b_env,(t[0]=v_frame,t[1]=AT(b_slot,v_l),cl_add(t[0],t[1]))));
 V v_b=AT(b_identity,AT(b_env,(t[0]=v_frame,t[1]=AT(b_slot,v_r),cl_add(t[0],t[1]))));
-if((!v_pos)){
-v_first=v_a;
-v_second=v_b;
-}
-t[0]=CL_INDEX(b_pendingArms,v_pos);
-b_pendingArms[t[0]]=(t[1]=v_a,t[2]=v_b,t[3]=v_first,z_choicePeer(t[1],t[2],t[3]));
-t[0]=CL_INDEX(b_pendingNodes,v_pos);
-b_pendingNodes[t[0]]=(t[1]=v_a,t[2]=v_b,t[3]=v_second,z_choicePeer(t[1],t[2],t[3]));
-if((!AT(b_pendingArms,v_pos))){
-v_first=(0LL);
-}
-if((!AT(b_pendingNodes,v_pos))){
-v_second=(0LL);
-}
+v_first=(t[0]=v_a,t[1]=v_b,t[2]=v_first,t[3]=v_pos,t[4]=cl_index(v_pos,sizeof(b_pendingArms)/sizeof(b_pendingArms[0])-1+1),z_choicePeer(t[0],t[1],t[2],t[3],b_pendingArms+t[4]));
+v_second=(t[0]=v_b,t[1]=v_a,t[2]=v_second,t[3]=v_pos,t[4]=cl_index(v_pos,sizeof(b_pendingNodes)/sizeof(b_pendingNodes[0])-1+1),z_choicePeer(t[0],t[1],t[2],t[3],b_pendingNodes+t[4]));
 if(((!v_first)&&(!v_second))){
 return cl_leave((0LL));
 }
@@ -8845,8 +8850,8 @@ v_pos=(t[0]=v_pos,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 if((t[0]=v_resultSlot,t[1]=(0LL),t[0]<t[1])){
-if((t[0]=v_second,t[1]=v_first,t[0]>t[1])){
-v_first=v_second;
+V v_useSecond=(t[0]=v_first,t[1]=v_second,z_selectPeers(t[0],t[1],b_choiceTarget));
+if(v_useSecond){
 v_pos=(0LL);
 while((t[0]=v_pos,t[1]=v_amount,t[0]<t[1])){
 t[0]=CL_INDEX(b_pendingArms,v_pos);
@@ -8854,8 +8859,6 @@ b_pendingArms[t[0]]=AT(b_pendingNodes,v_pos);
 v_pos=(t[0]=v_pos,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
-t[0]=CL_INDEX(b_choiceTarget,(0LL));
-b_choiceTarget[t[0]]=v_first;
 }
 return cl_leave(v_amount);
 }

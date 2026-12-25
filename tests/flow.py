@@ -3030,6 +3030,13 @@ fn probe implements Probe {{
 }}"""
     src.write_text(program)
     assert invoke(clc, "check", src).count(b"(1 symbolic path)") == 2
+    # The target is the second endpoint of the first equality. The
+    # final peer is essential even when the two columns alternate.
+    swapped = " || ".join(f"{x} == v" if i % 2 == 0 else f"v == {x}" for i, x in enumerate(names))
+    src.write_text(program.replace(member, swapped))
+    assert invoke(clc, "check", src).count(b"(1 symbolic path)") == 2
+    src.write_text(program.replace(member, swapped.replace("v == h", "v == a")).replace("[v,a,b,c,d,e,f,g,h]", "[v,a,b,c,d,e,f,g]"))
+    invoke(clc, "check", src, error="output-range probe")
     # Splitting the OR into a conjunction of disequalities exercises
     # ordinary replay, including the final candidate, independently of
     # the membership shortcut.

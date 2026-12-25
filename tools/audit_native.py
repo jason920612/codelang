@@ -4669,6 +4669,28 @@ def check_replay(bodies):
                 owner + ": unexpected replay state write")
 
 
+def check_choice_rules(functions):
+    """Both the chosen symbolic row and its peer column must survive the same equalities."""
+    rule = contract_rule(functions, ("expandChoice", "choicePeer", "selectPeers"), "choice")
+    row = [0, 32767]
+    expanded = ["&&", ["&&", ["==", "result", ["+", "amount", 1]], ["<", "position", "result"]],
+                ["<", "amount", "result"]]
+    rule("expandChoice", [["nodes", [0, 65535], [8]], ["position", [0, 6]], ["amount", [1, 7]],
+                          ["left", [1, 65535]], ["right", [1, 65535]]], [2, 8], expanded,
+         ["<", "position", "amount"], [["nodes", "position", "left"], ["nodes", "amount", "right"]],
+         full_post=True)
+    invalid = ["||", ["<", "left", 33], ["<", "right", 33]]
+    initial = ["==", "position", 0]
+    left, right = ["==", "prior", "left"], ["==", "prior", "right"]
+    survivor = ["?:", invalid, 0, ["?:", initial, "left", ["?:", ["||", left, right], "prior", 0]]]
+    opposite = ["?:", invalid, 0, ["?:", ["||", initial, left], "right", ["?:", right, "left", 0]]]
+    rule("choicePeer", [["left", row], ["right", row], ["prior", row], ["position", [0, 7]],
+                        ["peer", [0, 65535], [1]]], row, survivor, writes=["peer", 0, opposite])
+    rule("selectPeers", [["first", row], ["second", row], ["winner", row, [1]]], [0, 1],
+         ["?:", [">", "second", "first"], 1, 0],
+         writes=["winner", 0, ["?:", [">=", "first", "second"], "first", "second"]])
+
+
 def check_contract_import(procedures):
     """Check the proof source, entry state and operands at the unverified call sites."""
     from prove_runtime import require
@@ -4813,8 +4835,8 @@ def check_contract_import(procedures):
 
     left, right = at("slot", "l"), at("slot", "r")
     nodes, scratch = "pendingNodes", "pendingArms"
-    expand = [stop([">=", "amount", 8]), ["set", at(nodes, "pos"), "l"],
-              ["set", at(nodes, "amount"), "r"], advance("amount")]
+    expand = [stop([">=", "amount", 8]),
+              ["set", "amount", call("expandChoice", nodes, "pos", "amount", "l", "r")]]
     # In query mode [0,pos) is already consumed, so its node slots can
     # hold the second column. Both columns refer to the same equalities.
     # A rejected anchor (zero) can never re-enter the intersection.
@@ -4822,11 +4844,8 @@ def check_contract_import(procedures):
     querying = ["<", "resultSlot", 0]
     peers = [stop(["||", ["||", ["<", "frame", 0], [">", left, 63]], [">", right, 63]]),
              ["var", "a", row(left)], ["var", "b", row(right)],
-             ["if", ["!", "pos"], [["set", "first", "a"], ["set", "second", "b"]], []],
-             ["set", col_a, call("choicePeer", "a", "b", "first")],
-             ["set", col_b, call("choicePeer", "a", "b", "second")],
-             ["if", ["!", col_a], [["set", "first", 0]], []],
-             ["if", ["!", col_b], [["set", "second", 0]], []],
+             ["set", "first", call("choicePeer", "a", "b", "first", "pos", ["slice", scratch, "pos", 1])],
+             ["set", "second", call("choicePeer", "b", "a", "second", "pos", ["slice", nodes, "pos", 1])],
              stop(["&&", ["!", "first"], ["!", "second"]])]
     inputs = [stop(["||", [">", left, 39], [">", right, 39]]),
               ["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
@@ -4840,12 +4859,11 @@ def check_contract_import(procedures):
             ["var", "r", at("child", ["+", arm, 1])],
             ["if", ["==", at("op", "arm"), ["text", "||"]], expand, leaf]]
     target = at("choiceTarget", 0)
-    publish = [["if", [">", "second", "first"], [
-        ["set", "first", "second"], ["set", "pos", 0],
-        ["while", ["<", "pos", "amount"], [["set", col_a, col_b], advance("pos")]]], []],
-        ["set", target, "first"]]
+    publish = [["var", "useSecond", call("selectPeers", "first", "second", "choiceTarget")],
+               ["if", "useSecond", [["set", "pos", 0],
+                ["while", ["<", "pos", "amount"], [["set", col_a, col_b], advance("pos")]]], []]]
     require(operations(bodies["collectChoices"]) == [
-        ["set", at(nodes, 0), "x"], ["set", at(nodes, 1), "y"], ["var", "amount", 2], ["var", "pos", 0],
+        ["var", "amount", call("expandChoice", nodes, 0, 1, "x", "y")], ["var", "pos", 0],
         ["var", "first", 0], ["var", "second", 0],
         ["while", ["<", "pos", "amount"], scan],
         ["if", querying, publish, []], ["return", "amount"]],
@@ -8300,6 +8318,7 @@ def audit_compiler(clc, source=None):
         check_coefficient(procedures)
         check_frame_access(procedures)
         check_argument_layout(procedures, parsed["functions"])
+        check_choice_rules(parsed["functions"])
         check_contract_import(procedures)
         check_range_flow(procedures)
         check_range_rules(parsed["functions"])

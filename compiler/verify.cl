@@ -327,10 +327,8 @@ unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matc
 // This walk never evaluates an expression or reads an array cell.
 buffer choiceTarget[1];
 buffer pendingNodes[8];
-unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingArms,child,op,choiceInput,choicePeer,slot,identity,env,choiceTarget] {
-    [pendingNodes,x] pendingNodes[0] = x;
-    [pendingNodes,y] pendingNodes[1] = y;
-    [] var amount = 2;
+unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingArms,child,op,choiceInput,choicePeer,slot,identity,env,choiceTarget,expandChoice,selectPeers] {
+    [expandChoice,pendingNodes,x,y] var amount = expandChoice(pendingNodes,0,1,x,y);
     [] var pos = 0;
     [] var first = 0;
     [] var second = 0;
@@ -340,22 +338,16 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
         [child,arm] var r = child[arm*8+1];
         [op,arm] if (op[arm]=="||") {
             [amount] if (amount>=8) { [] return 0; }
-            [pendingNodes,pos,l] pendingNodes[pos] = l;
-            [pendingNodes,amount,r] pendingNodes[amount] = r;
-            [amount] amount = amount+1;
+            [expandChoice,pendingNodes,pos,amount,l,r] amount = expandChoice(pendingNodes,pos,amount,l,r);
         } else {
             [op,arm,l,r] if (op[arm]!="==" || op[l]!="id" || op[r]!="id") { [] return 0; }
             [resultSlot] if (resultSlot<0) {
                 [frame,slot,l,r] if (frame<0 || slot[l]>63 || slot[r]>63) { [] return 0; }
                 [identity,env,frame,slot,l] var a = identity[env[frame+slot[l]]];
                 [identity,env,frame,slot,r] var b = identity[env[frame+slot[r]]];
-                [pos] if (!pos) { [a] first = a; [b] second = b; }
-                // The expanded prefix no longer contains pending nodes.
-                // Reuse its slots for the second column of peer rows.
-                [pendingArms,pos,choicePeer,a,b,first] pendingArms[pos] = choicePeer(a,b,first);
-                [pendingNodes,pos,choicePeer,a,b,second] pendingNodes[pos] = choicePeer(a,b,second);
-                [pendingArms,pos] if (!pendingArms[pos]) { [] first = 0; }
-                [pendingNodes,pos] if (!pendingNodes[pos]) { [] second = 0; }
+                // The second column reuses the consumed node position.
+                [choicePeer,a,b,first,pos,pendingArms] first = choicePeer(a,b,first,pos,pendingArms[pos,1]);
+                [choicePeer,b,a,second,pos,pendingNodes] second = choicePeer(b,a,second,pos,pendingNodes[pos,1]);
                 [first,second] if (!first && !second) { [] return 0; }
             } else {
                 [slot,l,r] if (slot[l]>39 || slot[r]>39) { [] return 0; }
@@ -372,17 +364,14 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
         }
     }
     [resultSlot] if (resultSlot<0) {
-        // If both survive, every pair was identical up to orientation.
-        // An imported choice always follows its inputs in symbolic order.
-        [second,first] if (second>first) {
-            [second] first = second;
+        [selectPeers,first,second,choiceTarget] var useSecond = selectPeers(first,second,choiceTarget);
+        [useSecond] if (useSecond) {
             [] pos = 0;
             [pos,amount] while (pos<amount) {
                 [pendingArms,pos,pendingNodes] pendingArms[pos] = pendingNodes[pos];
                 [pos] pos = pos+1;
             }
         }
-        [choiceTarget,first] choiceTarget[0] = first;
     }
     [amount] return amount;
 }

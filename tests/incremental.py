@@ -83,6 +83,13 @@ intent Goal(x:0..10, y:0..10) -> 1..1 { uses [Choice]; ensures result == 1; }
     one_path()
     assert first != code == execute(*emit)[0]
     reject(moved.replace("t0 == y", "t0 == a"), "output-range goal")
+    # A common input on both sides does not imply either equation.
+    # The two positive queries differ only in the surviving column.
+    for query in ("a == t0 || t0 == y", "t0 == a || y == t0"):
+        src.write_text(moved.replace("t0 == a || t0 == y", query))
+        one_path()
+    for query in ("t0 == a || y == a", "a == t0 || a == y"):
+        reject(moved.replace("t0 == a || t0 == y", query), "output-range goal")
 
     # The last three locals occupy slots 61..63. A saved copy is the
     # same symbolic choice only until its binding changes.
