@@ -1083,11 +1083,13 @@ def check_windows(procedures):
         return call("sameTermOperand", i, j, 0)
 
     split_size = call("checked", call("arithmeticTerm", length_row("front"), ["text", "#"], "front", "front"), "at")
-    route = call("joinedPart", ["?:", "baseRow", matches("pos", "baseRow"), ["!", at("hi", "pos")]],
+    at_zero = ["&&", ["!", at("lo", "pos")], ["!", at("hi", "pos")]]
+    route = call("joinedPart", ["?:", "baseRow", matches("pos", "baseRow"), at_zero],
                  matches("end", "cutRow"), matches("pos", "cutRow"), matches("end", "limitRow"),
                  call("joinedSide", call("knownOrder", "pos", "cutRow", 0)))
     descend = ["while", ["&&", "source", ["==", at("formKind", "source"), ["text", "join"]]], [
         *debit(1), ["var", "front", at("formA", "source")], ["var", "cutRow", split_size],
+        guard(["!", "joinCut"], ["set", "joinCut", "cutRow"]),
         guard("baseRow", ["set", "cutRow", shifted("baseRow", "cutRow", 1)]),
         ["var", "route", route],
         ["var", "partRow", ["?:", ["<", "route", 0], "front", at("formB", "source")]],
@@ -1095,12 +1097,38 @@ def check_windows(procedures):
               ["return", call("checked", call("refine", call("copyVal", "partRow", 0), "at"), "at")]),
         ["if", ["<", "route", 0], [["set", "limitRow", "cutRow"]], [["set", "baseRow", "cutRow"]]],
         ["set", "source", ["?:", "route", at("formRow", "partRow"), 0]]]]
+    # Absolute and local indices must refer to the same original
+    # concatenation, even after an unsuccessful search of a nested join.
+    def ordered(i, j):
+        return call("spanOrdered", at("hi", i), at("lo", j), call("knownOrder", i, j, 0))
+
+    def residual(index, split, same, when_equal):
+        return ["?:", matches(index, same), when_equal, call("rejoinParts", ["text", "-"], index, split, "at")]
+
+    tail_length = call("checked", call("arithmeticTerm", length_row("tailRow"),
+                       ["text", "#"], "tailRow", "tailRow"), "at")
+    fits_tail = call("relativeSpan", at("lo", "beginAt"), at("hi", "endAt"),
+                     ordered("beginAt", "endAt"), ordered("endAt", "tailSize"))
+    project = guard("joinCut",
+        ["if", ordered("end", "joinCut"), [
+            ["set", "text", at("formA", at("formRow", "whole"))], ["set", "width", "joinCut"]], [
+            ["var", "beginAt", residual("pos", "joinCut", "joinCut", constant_row(0))],
+            guard("beginAt", ["var", "tailRow", at("formB", at("formRow", "whole"))],
+                  ["var", "tailSize", tail_length],
+                  ["var", "endAt", residual("end", "joinCut", "width", "tailSize")],
+                  guard(["&&", "endAt", fits_tail], ["set", "text", "tailRow"], ["set", "width", "tailSize"],
+                        ["set", "pos", "beginAt"], ["set", "end", "endAt"]))]])
+    cross = call("acrossJoin", "sequence", call("knownOrder", "pos", "joinCut", 0),
+                 call("knownOrder", "end", "joinCut", 0), matches("end", "width"))
+    outer = call("arithmeticTerm", call("interval", 0, 4097 ** 2 - 1, 0), ["text", "ends"], "outerPos", "outerEnd")
     span = guard(["||", "last", ["==", at("op", "e"), ["text", "span"]]],
         ["var", "end", ["?:", "last", at("formB", at("formB", "last")),
                         call("symbolic", at("child", ["+", base, 1]), "frame", 0)]],
+        ["var", "joinCut", 0], ["var", "source", row], ["var", "baseRow", 0], ["var", "limitRow", "width"], descend,
+        ["var", "whole", "text"], ["var", "outerPos", "pos"], ["var", "outerEnd", "end"], project,
         guard(["||", ["!", call("inRange", "pos", 0, 4096)], ["!", call("inRange", "end", 0, 4096)]], bad_span),
-        ["var", "source", row], ["var", "baseRow", 0], ["var", "limitRow", "width"], descend,
         ["var", "sequence", call("knownOrder", "pos", "end", 0)],
+        guard(["&&", ["&&", ["==", "sequence", 3], "joinCut"], ["==", "text", "whole"]], ["set", "sequence", cross]),
         ["var", "sizeInBytes", shifted("end", "pos", -1)],
         guard(["||", reversed_, exceeds], bad_span),
         ["do", call("narrow", cell("lo", "sizeInBytes"), cell("hi", "sizeInBytes"),
@@ -1115,7 +1143,11 @@ def check_windows(procedures):
                     ["return", constant_row(call("textRank", call("len", "literal"), "literal"))])),
         ["var", "ends", call("arithmeticTerm", call("interval", 0, 4097 ** 2 - 1, 0), ["text", "ends"], "pos", "end")],
         ["var", "resultRow", size], ["set", at("joinSize", "resultRow"), "sizeInBytes"],
-        ["return", call("checked", call("arithmeticTerm", "resultRow", ["text", "span"], "text", "ends"), "at")])
+        ["var", "piece", call("checked", call("arithmeticTerm", "resultRow", ["text", "span"], "text", "ends"), "at")],
+        guard(["!=", "whole", "text"], ["var", "outerPair", outer], ["var", "outerRow", call("copyVal", "piece", 0)],
+              ["set", at("joinSize", "outerRow"), "sizeInBytes"],
+              ["return", call("checked", call("arithmeticTerm", "outerRow", ["text", "span"], "whole", "outerPair"), "at")]),
+        ["return", "piece"])
     from_span = ["==", at("formKind", row), ["text", "span"]]
     byte_read = guard(["||", "first", ["!", at("extent", at("target", "e"))]],
         ["var", "at", line], ["var", "pos", ["?:", "first", at("formA", at("formB", "first")),
@@ -1128,6 +1160,8 @@ def check_windows(procedures):
               guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]]),
               guard(["!", "safe"], ["set", "safe", call("sameTermOperand", "pos", "width", 1)])),
         guard(["!", "safe"], ["do", call("issue", "at", ["text", "index-range"], at("val", "e"))]),
+        guard(["&&", from_span, ["==", at("formKind", at("identity", "text")), ["text", "span"]]],
+              ["set", "text", at("identity", "text")]),
         ["while", ["||", ["==", at("formKind", row), ["text", "join"]], from_span], [
             *debit(1), ["if", from_span, [
                 ["var", "start", at("formA", at("formB", row))],
@@ -1643,7 +1677,7 @@ def check_format_output(procedures):
             put(["text", ";"])))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1801,7 +1835,22 @@ def check_unit_contracts(functions):
             end = ["#", "result"] if param == parts[-1] else ["+", begin, ["#", param]] if begin else ["#", param]
             expected = ["&&", expected, ["==", ["span", "result", begin, end], param]]
             begin = end
+        if name == "joinText":
+            for part, start, stop in (("a", 0, 1), ("b", ["#", "a"], ["+", ["#", "a"], 1])):
+                same = ["==", ["span", "result", start, stop], ["span", part, 0, 1]]
+                expected = ["&&", expected, ["||", ["==", ["#", part], 0], same]]
         require(rule == expected, name + ": incorrect ordered contents, length or recovered parts")
+
+    relation = [-2, 3]
+    proof = contract_rule(functions, ("spanOrdered", "relativeSpan", "acrossJoin"), "partial span")
+    proof("spanOrdered", [["leftHigh", full], ["rightLow", full], ["side", relation]], [0, 1],
+          ["?:", ["||", ["<=", "side", 0], ["<=", "leftHigh", "rightLow"]], 1, 0], width="i64")
+    fitting = ["&&", ["&&", ["<=", 0, "firstLow"], ["<=", "firstLow", "lastHigh"]], ["<=", "lastHigh", 4096]]
+    proof("relativeSpan", [["firstLow", full], ["lastHigh", full], ["ordered", [0, 1]], ["within", [0, 1]]], [0, 1],
+          ["?:", ["&&", ["&&", fitting, ["==", "ordered", 1]], ["==", "within", 1]], 1, 0], width="i64")
+    right = ["||", ["==", "endsAtWidth", 1], ["&&", [">=", "lastToCut", 0], ["<", "lastToCut", 3]]]
+    proof("acrossJoin", [["prior", relation], ["firstToCut", relation], ["lastToCut", relation], ["endsAtWidth", [0, 1]]],
+          relation, ["?:", ["&&", ["&&", ["==", "prior", 3], ["<=", "firstToCut", 0]], right], -2, "prior"])
     flags = ("fromBase", "toSplit", "fromSplit", "toEnd")
     left, cut, right, finish = (["==", field, 1] for field in flags)
     route = contract("joinedPart", [[field, [0, 1]] for field in flags] + [["hint", [-1, 1]]], [-2, 2])
@@ -5316,7 +5365,7 @@ COPY_SOURCES = {
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
-    "readCell": [("owner", 0), ("partRow", 0)],
+    "readCell": [("owner", 0), ("partRow", 0), ("piece", 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
     "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
@@ -5593,11 +5642,12 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "readCell": ("e frame first last", [length_row("text"), length_row("front"), zero, point(call("textRank", call("len", "literal"), "literal")),
+        "readCell": ("e frame first last", [length_row("text"), length_row("front"), zero, length_row("tailRow"),
+                                 zero, point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", 0, 16785408, 0),
                                  call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                                       call("textEndpoint", at("hi", "sizeInBytes"), 1), 0),
-                                 length_row("left"), call("interval", 1, 255, 0),
+                                 call("interval", 0, 16785408, 0), length_row("left"), call("interval", 1, 255, 0),
                                  point(call("byte", "handle", at("lo", "pos"))),
                                  call("interval", 1, 255, 0)]),
         "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),

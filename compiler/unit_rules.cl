@@ -138,7 +138,9 @@ intent JoinText(a: string, b: string) -> string {
     uses [];
     requires #a + #b <= 4096;
     ensures result == a + b && #result == #a + #b &&
-        result[0:#a] == a && result[#a:#result] == b;
+        result[0:#a] == a && result[#a:#result] == b &&
+        (#a == 0 || result[0:1] == a[0:1]) &&
+        (#b == 0 || result[#a:#a+1] == b[0:1]);
 }
 proc joinText implements JoinText {
     [a,b] return a + b;
@@ -247,6 +249,47 @@ proc joinedPart implements JoinedPart {
     [fromBase,toSplit] if (fromBase == 1 || toSplit == 1) { [] return -2; }
     [toEnd,fromSplit] if (toEnd == 1 || fromSplit == 1) { [] return 2; }
     [hint] return hint + hint;
+}
+
+// A proved weak order suffices even when the intervals overlap.
+// Disjoint or touching intervals also prove the comparison directly.
+intent SpanOrdered<i64>(leftHigh: -9223372036854775808..9223372036854775807,
+                         rightLow: -9223372036854775808..9223372036854775807,
+                         side: -2..3) -> 0..1 {
+    uses [];
+    ensures result == (side <= 0 || leftHigh <= rightLow ? 1 : 0);
+}
+proc spanOrdered implements SpanOrdered {
+    [side] if (side <= 0) { [] return 1; }
+    [leftHigh,rightLow] return leftHigh > rightLow ? 0 : 1;
+}
+
+// After cancelling the same split, keep both local endpoints inside
+// the string domain. The order flags belong to start <= end <= size.
+intent RelativeSpan<i64>(firstLow: -9223372036854775808..9223372036854775807,
+                         lastHigh: -9223372036854775808..9223372036854775807,
+                         ordered: 0..1, within: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (0 <= firstLow && firstLow <= lastHigh && lastHigh <= 4096 &&
+        ordered == 1 && within == 1 ? 1 : 0);
+}
+proc relativeSpan implements RelativeSpan {
+    [ordered,within] if (ordered == 0 || within == 0) { [] return 0; }
+    [firstLow,lastHigh] return firstLow < 0 || lastHigh < firstLow || lastHigh > 4096 ? 0 : 1;
+}
+
+// The split lies in the closed interval [0,#text]. For ranges crossing
+// it, establish order without requiring a separate comparison with #text.
+intent AcrossJoin(prior: -2..3, firstToCut: -2..3, lastToCut: -2..3,
+                  endsAtWidth: 0..1) -> -2..3 {
+    uses [];
+    ensures result == (prior == 3 && firstToCut <= 0 &&
+        (endsAtWidth == 1 || lastToCut >= 0 && lastToCut < 3) ? -2 : prior);
+}
+proc acrossJoin implements AcrossJoin {
+    [prior,firstToCut] if (prior != 3 || firstToCut > 0) { [prior] return prior; }
+    [endsAtWidth] if (endsAtWidth == 1) { [] return -2; }
+    [lastToCut] return lastToCut < 0 || lastToCut == 3 ? 3 : -2;
 }
 
 // A known strict order points into the left part. Equality with

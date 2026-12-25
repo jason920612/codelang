@@ -514,6 +514,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         else:
             raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("readCell", 'rejoinParts("-", end, joinCut, at)', 'rejoinParts("-", width, joinCut, at)',
+         check_windows, "incorrect window binding"),
+        ("readCell", '"ends", outerPos, outerEnd', '"ends", outerEnd, outerPos',
+         check_windows, "incorrect window binding"),
         ("readCell", "sameTermOperand(end, limitRow, 0)", "sameTermOperand(pos, limitRow, 0)",
          check_windows, "incorrect window binding"),
         ("bindName", '(ctx == -1) && (name == "result")', '(ctx == 0) && (name == "result")',
@@ -2188,6 +2192,23 @@ fn same implements Same {
         output, log = execute(*args, "--incremental", cache, ok=False)
         assert reason in log and not output and cache.read_bytes() == before, log
     src.write_text(joined, encoding="utf-8")
+    warm, log = execute(*args, "--incremental", cache)
+    assert warm == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
+    assert set(work.iterdir()) == {src, cache}
+
+    # The cached proof must include both relative endpoints, even if
+    # the dependency set and the total size of the joined text stay put.
+    segment = (ROOT / "examples/message_segment.cl").read_text(encoding="utf-8")
+    args = (CLC, "emit-c", src, "segment", "--strict")
+    src.write_text(segment, encoding="utf-8")
+    cold = execute(*args)[0]
+    assert execute(*args, "--incremental", cache)[0] == cold
+    before = cache.read_bytes()
+    for changed in ("#tag+end:#tag+begin", "#tag+begin:#tag+end+1"):
+        src.write_text(segment.replace("#tag+begin:#tag+end", changed), encoding="utf-8")
+        output, log = execute(*args, "--incremental", cache, ok=False)
+        assert "slice-range joined" in log and not output and cache.read_bytes() == before, log
+    src.write_text(segment, encoding="utf-8")
     warm, log = execute(*args, "--incremental", cache)
     assert warm == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
     assert set(work.iterdir()) == {src, cache}

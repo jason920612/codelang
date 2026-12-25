@@ -402,6 +402,32 @@ def prove_join_parts():
                         index - N, N - index), "joined child byte from root coordinate")
 
 
+@lru_cache(maxsize=1)
+def prove_partial_spans():
+    """A relative and an absolute span denote the same sequence of bytes."""
+    from prove_runtime import ONE, START, LAST, POS, N, LEN, OFF, entails
+
+    zero, cap = ONE.times(0), ONE.times(LIMIT)
+    # POS is the checked join boundary. Original endpoint expressions
+    # have already passed overflow checks. Only exact cancellation of
+    # POS (or the actual end of the join) can produce right coordinates.
+    joined = (zero - POS, POS - LEN, LEN - cap)
+    for base, width in ((zero, POS), (POS, LEN - POS)):
+        local = joined + (zero - START, START - LAST, LAST - width)
+        begin, end = base + START, base + LAST
+        size = LAST - START
+        entails(local, (zero - begin, begin - end, end - LEN, end - cap,
+                        end - begin - size, size - (end - begin)),
+                "original endpoints and projected length")
+        # OFF denotes any actual source position in the original slice.
+        byte = local + (zero - N, N + ONE - size, begin + N - OFF, OFF - begin - N)
+        index = START + N
+        entails(byte, (zero - index, index + ONE - width, zero - OFF, OFF + ONE - LEN,
+                       index - (OFF - base), OFF - base - index), "projected byte in the same child")
+    entails(joined + (START - POS, POS - LAST), (START - LAST,), "span crosses a join")
+    entails(joined + (START - POS, LEN - LAST, LAST - LEN), (START - LAST,), "span reaches join end")
+
+
 def prove_span(source):
     """Pin every C token before proving the copy loop for arbitrary allowed offsets."""
     from prove_runtime import ONE, LEN, START, LAST, POS, N, entails, require
@@ -420,6 +446,7 @@ static inline struct cl_string cl_text_span(const char *s, long long start, long
 """, "unexpected byte span implementation")
     prove_adjacent()
     prove_join_parts()
+    prove_partial_spans()
     zero, cap = ONE.times(0), ONE.times(LIMIT)
     # START and LAST are the original endpoints. POS denotes the current
     # value of start. n counts the initialized output excluding the zero.

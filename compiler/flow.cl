@@ -224,7 +224,7 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     // A pair of adjacent span forms supplies the already checked outer
     // endpoints. Reuse the ordinary span checks and its canonical result.
     [first,extent,target,e] if (first || !extent[target[e]]) {
@@ -238,9 +238,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
         [last,op,e] if (last || op[e]=="span") {
             [last,formB,symbolic,child,e,frame] var end =
                 last ? formB[formB[last]] : symbolic(child[e*8+1],frame,0);
-            [inRange,pos,end] if (!inRange(pos,0,4096) || !inRange(end,0,4096)) {
-                [issue,at,val,e] issue(at,"slice-range",val[e]);
-            }
+            [] var joinCut = 0;
             // Keep the absolute bounds of one checked part of the join.
             // A hint can only guide descent. Return an operand only after
             // matching both of its endpoints, including in nested joins.
@@ -253,12 +251,13 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
                 [formA,source] var front = formA[source];
                 [checked,arithmeticTerm,interval,textBytes,lo,front,hi,at] var cutRow =
                     checked(arithmeticTerm(interval(textBytes(lo[front]),textBytes(hi[front]),0),"#",front,front),at);
+                [joinCut] if (!joinCut) { [cutRow] joinCut = cutRow; }
                 [baseRow] if (baseRow) {
                     [checked,arithmeticTerm,add,baseRow,cutRow,at] cutRow =
                         checked(arithmeticTerm(add(baseRow,cutRow,1,at),"+",baseRow,cutRow),at);
                 }
-                [joinedPart,baseRow,sameTermOperand,pos,hi,end,cutRow,limitRow,joinedSide,knownOrder] var route =
-                    joinedPart(baseRow ? sameTermOperand(pos,baseRow,0) : !hi[pos],sameTermOperand(end,cutRow,0),
+                [joinedPart,baseRow,sameTermOperand,pos,lo,hi,end,cutRow,limitRow,joinedSide,knownOrder] var route =
+                    joinedPart(baseRow ? sameTermOperand(pos,baseRow,0) : !lo[pos] && !hi[pos],sameTermOperand(end,cutRow,0),
                         sameTermOperand(pos,cutRow,0),sameTermOperand(end,limitRow,0),joinedSide(knownOrder(pos,cutRow,0)));
                 [route,front,formB,source] var partRow = route<0 ? front : formB[source];
                 [route] if (route== -1 || route==1) {
@@ -268,7 +267,45 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
                 else { [cutRow] baseRow = cutRow; }
                 [route,formRow,partRow] source = route ? formRow[partRow] : 0;
             }
+            // A direct child also gives a second coordinate system for
+            // partial ranges. Only cancel the actual length of the left
+            // operand. Both translated endpoints must belong to the right.
+            [text] var whole = text;
+            [pos] var outerPos = pos;
+            [end] var outerEnd = end;
+            [joinCut] if (joinCut) {
+                [spanOrdered,hi,end,lo,joinCut,knownOrder] if (spanOrdered(hi[end],lo[joinCut],knownOrder(end,joinCut,0))) {
+                    [formA,formRow,whole] text = formA[formRow[whole]];
+                    [joinCut] width = joinCut;
+                } else {
+                    [sameTermOperand,pos,joinCut,interval,rejoinParts,at] var beginAt =
+                        sameTermOperand(pos,joinCut,0) ? interval(0,0,2) : rejoinParts("-",pos,joinCut,at);
+                    [beginAt] if (beginAt) {
+                        [formB,formRow,whole] var tailRow = formB[formRow[whole]];
+                        [checked,arithmeticTerm,interval,textBytes,lo,tailRow,hi,at] var tailSize =
+                            checked(arithmeticTerm(interval(textBytes(lo[tailRow]),textBytes(hi[tailRow]),0),"#",tailRow,tailRow),at);
+                        [sameTermOperand,end,width,tailSize,rejoinParts,joinCut,at] var endAt =
+                            sameTermOperand(end,width,0) ? tailSize : rejoinParts("-",end,joinCut,at);
+                        [endAt,relativeSpan,lo,beginAt,hi,spanOrdered,knownOrder,tailSize] if (endAt &&
+                            relativeSpan(lo[beginAt],hi[endAt],
+                                spanOrdered(hi[beginAt],lo[endAt],knownOrder(beginAt,endAt,0)),
+                                spanOrdered(hi[endAt],lo[tailSize],knownOrder(endAt,tailSize,0)))) {
+                            [tailRow] text = tailRow;
+                            [tailSize] width = tailSize;
+                            [beginAt] pos = beginAt;
+                            [endAt] end = endAt;
+                        }
+                    }
+                }
+            }
+            [inRange,pos,end] if (!inRange(pos,0,4096) || !inRange(end,0,4096)) {
+                [issue,at,val,e] issue(at,"slice-range",val[e]);
+            }
             [knownOrder,pos,end] var sequence = knownOrder(pos,end,0);
+            [sequence,joinCut,text,whole] if (sequence==3 && joinCut && text==whole) {
+                [acrossJoin,sequence,knownOrder,pos,joinCut,end,sameTermOperand,width] sequence =
+                    acrossJoin(sequence,knownOrder(pos,joinCut,0),knownOrder(end,joinCut,0),sameTermOperand(end,width,0));
+            }
             [checked,arithmeticTerm,add,end,pos,at] var sizeInBytes =
                 checked(arithmeticTerm(add(end,pos,-1,at),"-",end,pos),at);
             [sequence,lo,sizeInBytes,knownOrder,end,width,hi,add,at] if (
@@ -295,7 +332,17 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
             [interval,textEndpoint,lo,sizeInBytes,hi] var resultRow =
                 interval(textEndpoint(lo[sizeInBytes],0),textEndpoint(hi[sizeInBytes],1),0);
             [joinSize,resultRow,sizeInBytes] joinSize[resultRow] = sizeInBytes;
-            [checked,arithmeticTerm,resultRow,text,ends,at] return checked(arithmeticTerm(resultRow,"span",text,ends),at);
+            [checked,arithmeticTerm,resultRow,text,ends,at] var piece = checked(arithmeticTerm(resultRow,"span",text,ends),at);
+            [whole,text] if (whole!=text) {
+                // Preserve the identity of the local slice and the original
+                // span form, so adjacent ranges can still reassemble.
+                [arithmeticTerm,interval,outerPos,outerEnd] var outerPair =
+                    arithmeticTerm(interval(0,16785408,0),"ends",outerPos,outerEnd);
+                [copyVal,piece] var outerRow = copyVal(piece,0);
+                [joinSize,outerRow,sizeInBytes] joinSize[outerRow] = sizeInBytes;
+                [checked,arithmeticTerm,outerRow,whole,outerPair,at] return checked(arithmeticTerm(outerRow,"span",whole,outerPair),at);
+            }
+            [piece] return piece;
         }
         // A length used as an index may still have upper bound 4096.
         // The strict comparison below excludes the one-past endpoint.
@@ -309,6 +356,11 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
             [safe] if (!safe) { [sameTermOperand,pos,width] safe = sameTermOperand(pos,width,1); }
         }
         [safe] if (!safe) { [issue,at,val,e] issue(at,"index-range",val[e]); }
+        // A projected span retains its absolute form for reconstruction.
+        // Resolve bytes using its equivalent, component-relative identity.
+        [formKind,formRow,text,identity] if (formKind[formRow[text]]=="span" && formKind[identity[text]]=="span") {
+            [identity,text] text = identity[text];
+        }
         // Walk a single proved path to a component. A position with
         // unknown side still denotes a valid byte of the entire string.
         [formKind,formRow,text] while (formKind[formRow[text]]=="join" || formKind[formRow[text]]=="span") {

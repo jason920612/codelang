@@ -366,6 +366,78 @@ int main(void) {
         src.write_text(join.replace(old, new), encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # A range inside either operand has its own coordinate system.
+    # The two additions must keep separate references to the same tag.
+    segment = (root / "examples/message_segment.cl").read_text(encoding="utf-8")
+    src.write_text(segment, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    for path in (src, graph):
+        refs = json.loads(invoke(clc, "context", path, "segment", "tag", "--links", "--strict"))
+        site = next(s for s in refs["sites"] if s["kind"] == "return")
+        assert site["depends"] == ["joined", "tag", "begin", "end"] and site["reads"] == [5, 1, 3, 4]
+        nodes = site["links"]["nodes"]
+        assert [v["op"] for v in nodes] == ["id", "#", "id", "+"] * 2 + ["span"]
+        assert [v["binding"] for v in nodes if "binding" in v] == [1, 3, 1, 4, 5]
+        assert nodes[-1]["inputs"] == [nodes[3]["id"], nodes[7]["id"]]
+    for entry in ("segment", "plainSegment"):
+        exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
+        for tag, message, i, j in [("", "", 0, 0), ("前", "甲🙂乙", 3, 7),
+                                  ("abc", "訪客", 1, 4), ("", limit, 0, 4096),
+                                  (limit, "", 0, 0), ("x"*4095, "a", 0, 1),
+                                  ("xyz", "abc", 3, 3)]:
+            args = [tag, message] if entry == "segment" else [message, tag]
+            args.extend([str(i), str(j)])
+            expected = message.encode()[i:j] + b"\n"
+            assert invoke(clc, "run", graph, entry, *args, "--strict").replace(b"\r\n", b"\n") == expected
+            assert invoke(exe, *args).replace(b"\r\n", b"\n") == expected
+    for mode in ("emit-module", "emit-parallel"):
+        exe = build(invoke(clc, mode, graph, "segment", "--strict") + br"""
+#include <string.h>
+int main(void) {
+    struct cl_string tag = {{"abc"}}, msg = {{"xyz"}};
+    struct cl_result_segment r = cl_api_segment(tag, msg, 1, 3);
+    if (r.status || strcmp(r.value.data, "yz")) return 1;
+    if (!cl_api_segment(tag, msg, 1, 4).status || !cl_api_segment(tag, msg, 2, 1).status) return 2;
+    memset(tag.data, 'a', 4093);
+    if (cl_api_segment(tag, msg, 3, 3).status) return 3;
+    tag.data[4093] = 'x';
+    return cl_api_segment(tag, msg, 0, 0).status == 0;
+}
+""")
+        assert not invoke(exe)
+    for old, new, error in [
+        ("#tag+begin:#tag+end", "begin+#tag:end+#tag", None),
+        ("#tag+begin:#tag+end", "#tag+end:#tag+begin", "slice-range joined"),
+        ("#tag+begin:#tag+end", "#tag+begin:#tag+end+1", "slice-range joined"),
+        ("end <= #message", "end <= #tag", "slice-range joined"),
+        ("begin == end || ", "", "index-range result"),
+        ("[joined,tag,begin,end]", "[joined,begin,end]", "missing-dependency tag"),
+        ("end - begin", "end", "proof-required Segment"),
+    ]:
+        src.write_text(segment.replace(old, new, 1), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # Keep the absolute form even when one piece is projected and the
+    # other crosses the join. No upper bound on i other than #a is needed.
+    across = """intent Pieces(a: string, b: string, i: 0..4096) -> string {
+    uses []; requires #a + #b <= 4096 && i <= #a;
+    ensures result == a + b;
+}
+fn pieces implements Pieces {
+    let combined [a,b] = a + b;
+    return [combined,i] = combined[0:i] + combined[i:#combined];
+}"""
+    src.write_text(across)
+    invoke(clc, "check", src, "--strict")
+    src.write_text(across.replace(" && i <= #a", ""))
+    invoke(clc, "check", src, "--strict", error="slice-range combined")
+    # An upper bound of zero does not imply that the index is zero.
+    src.write_text(across.replace("0..4096", "-1..0").replace("result == a + b", "result == a")
+                   .replace("[combined,i] = combined[0:i] + combined[i:#combined]", "[combined,i,a] = combined[i:#a]"))
+    invoke(clc, "check", src, "--strict", error="slice-range combined")
+
     # A span is a value. Keep the two endpoint dependencies separate
     # and do not allow an empty or full range to bypass their checks.
     excerpt = (root / "examples/excerpt.cl").read_text(encoding="utf-8")
