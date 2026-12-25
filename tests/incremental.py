@@ -670,6 +670,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "return (changed || confirmEntry(n, s, 0));", check_entry_witness, "unconfirmed candidate"),
         ("confirmEntry", "spanText(sample, (index + len(patch)), width)",
          "spanText(sample, (index + len(sample)), width)", check_entry_witness, "missing concrete precondition"),
+        ("entryWitness", "trialPart(termTrial[(parent - 1)],", "trialPart(termTrial[parent],",
+         check_entry_witness, "unconfirmed candidate"),
         ("entryWitness", "entryValue(origin[i],", "entryValue(origin[i * 0],",
          check_entry_witness, "incorrect affine evaluation"),
         ("compareValues", "sameTermOperand(a, b, 2)", "sameTermOperand(b, a, 2)",
@@ -1337,7 +1339,7 @@ def verify_cc_identity(work):
                  "tools/prove_stream.py", "tools/prove_capture.py", "tools/prove_strings.py",
                  "tools/prove_capture_cache.py",
                  "tools/prove_cache_file.py", "tools/prove_cache_rows.py", "tools/prove_cache_commit.py",
-                 "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json",
+                 "tools/prove_intern.py", "tools/translation.py", "bootstrap/native.json", "bootstrap/exemptions.json",
                  "bootstrap/cl_runtime.h", "bootstrap/local_cache.h", "bootstrap/utf8.rc",
                  "bootstrap/utf8.manifest", "examples/checkout.cl"):
         (work / name).parent.mkdir(exist_ok=True)
@@ -1383,6 +1385,7 @@ def verify_cc_identity(work):
     for item, suffix in [(source, ""), (contracts, ".clcache"), (effects, ".clpack"),
                          (work / "bootstrap/cl_runtime.h", ""), (driver, ".clpack"),
                          (work / "bootstrap/native.json", ".clcache"),
+                         (work / "bootstrap/exemptions.json", ".clpack"),
                          (work / "bootstrap/utf8.rc", ".clpack"),
                          (work / "bootstrap/utf8.manifest", ".clcache"),
                          (work / "tools/prove_runtime.py", ".clcache"),
@@ -1423,6 +1426,14 @@ def verify_checker_update(work, translator):
         return [(f.read_bytes(), f.stat().st_mtime_ns) for f in (exe, cache, pack)]
 
     before = snapshot()
+    limits = work / "bootstrap/exemptions.json"
+    reviewed = limits.read_bytes()
+    reduced = json.loads(reviewed)
+    reduced["entryWitness"] -= 1
+    limits.write_text(json.dumps(reduced), encoding="utf-8")
+    assert "entryWitness: exemption grew" in execute(*command, ok=False)[1]
+    assert snapshot() == before
+    limits.write_bytes(reviewed)
     checker.write_bytes(original.replace(b"6_074_000_999", b"6_074_001_000"))
     assert "largest span" in execute(*command, ok=False)[1]
     assert snapshot() == before

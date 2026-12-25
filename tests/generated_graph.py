@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from audit_native import (BUILTINS, check_argument_layout, check_coefficient, check_contract_import, check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
-                          check_edge_index, check_entry_contracts, check_entry_witness, check_expression_storage, check_literal_layout,
+                          check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
                           check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
@@ -2009,6 +2009,7 @@ def check(source, graph, effects):
         require(buffers.get(name) == 96, name + ": wrong arithmetic table capacity")
     require(buffers.get("axisWidth") == buffers.get("axisOffset") == 16, "wrong coordinate table size")
     specs, access = tables(graph, effects)
+    check_exemptions(graph)
     check_symbol_writes(graph["procedures"], specs, buffers)
     check_dispatch_tables(graph)
     check_exclusion_contracts(graph["functions"])
@@ -2113,6 +2114,16 @@ def check(source, graph, effects):
         check_i64()
         check_operator_pairs()
         check_dispatch_mutations(graph)
+        # Keep the same aggregate count while moving a waiver or a statement.
+        first, second, *others = graph["procedures"]
+        for procs in ([dict(first, proc="anotherWaiver"), second, *others],
+                      [dict(first, body=first["body"] + second["body"][:1]),
+                       dict(second, body=second["body"][1:]), *others],
+                      [second, *others], [dict(first, body=first["body"][1:]), second, *others]):
+            rejects(lambda: check_exemptions(dict(graph, procedures=procs)), "changed exemption limits")
+        head, *rest = graph["functions"]
+        for changed in (dict(head, unverified=True), dict(head, allows=[])):
+            rejects(lambda: check_exemptions(dict(graph, functions=[changed, *rest])), "weakened strict definition")
         for name, field in (("nextToken", "ensures"), ("setToken", "updates"), ("setToken", "ensures"),
                             ("pop", "inputs"), ("pop", "updates"), ("pop", "ensures"), ("pop", "uses"),
                             ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures"),
@@ -2423,7 +2434,7 @@ def check(source, graph, effects):
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
-                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial", "termFlip"):
+                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial", "termChain"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
         for name in ("applyValue", "stepFlow"):
@@ -2713,17 +2724,20 @@ def check(source, graph, effects):
                              ["call", "knownOrder", ["at", "termValue", "q"], "orderRow", 0]),
             ("confirmEntry", ["+", ["call", "len", "best"], "strict"], ["call", "len", "best"]),
             ("entryWitness", ["&&", "changed", ["call", "confirmEntry", "n", "s", 0]], "changed"),
-            ("entryWitness", ["call", "trialProduct", "q", "divisor"], ["*", "q", "divisor"]),
-            ("entryWitness", ["call", "trialPart", "floorValue", "divisor", 0], 0),
+            ("entryWitness", ["call", "trialProduct", "endpoint", "d"], ["*", "endpoint", "d"]),
+            ("entryWitness", ["call", "trialPart", "floorValue", "divisor", 1], 0),
             ("entryWitness", ["at", "identity", ["at", "termA", "childPos"]], ["at", "termA", "childPos"]),
-            ("entryWitness", ["?:", "isQuotient", "quotientPos", "residue"], "residue"),
-            ("entryWitness", ["at", "termB", "quotientPos"], ["at", "termB", "residue"]),
-            ("entryWitness", ["slice", "termFlip", "quotientPos", 1], ["slice", "termFlip", "residue", 1]),
-            ("entryWitness", ["<", "divisor", 0], [">", "divisor", 0]),
-            ("entryWitness", ["call", "orientTrial", ["at", "termTrial", "quotientPos"], "reverse"], 0),
+            ("entryWitness", ["at", "termB", "digitHead"], ["at", "termB", "childPos"]),
+            ("entryWitness", ["slice", "termChain", "childPos", 1], ["slice", "termChain", "digitHead", 1]),
+            ("entryWitness", ["slice", "termChain", "digitHead", 1], ["slice", "termTrial", "digitHead", 1]),
+            ("entryWitness", ["<", "d", 0], [">", "d", 0]),
+            ("entryWitness", ["call", "orientTrial", ["at", "termTrial", "childPos"], "reverse"], 0),
+            ("entryWitness", ["call", "max", "firstDigit", "endpoint"], "endpoint"),
+            ("entryWitness", [">=", "digitHead", 0], [">", "digitHead", 0]),
+            ("entryWitness", ["at", "termTrial", ["-", "parent", 1]], ["at", "termTrial", "i"]),
             ("entryWitness", ["slice", "axisMin", "single", 1], ["slice", "axisMax", "single", 1]),
             ("entryWitness", ["?:", ["<", "single", 0], "j", 16], "j"),
-            ("entryWitness", ["<", "i", "terms"], ["<", "i", ["-", "terms", 1]]),
+            ("entryWitness", ["&&", "peerEdge", ["<", "i", "terms"]], ["<", "i", ["-", "terms", 1]]),
             ("entryWitness", ["slice", "axisOffset", "trialPos", 1], ["slice", "axisMin", "trialPos", 1]),
             ("entryWitness", ["!", ["at", "orderDir", "peerEdge"]], 1),
             ("entryWitness", ["&&", "adjusted", ["call", "confirmEntry", "n", "s", 0]], "adjusted"),
@@ -2997,6 +3011,7 @@ def check(source, graph, effects):
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
         for name, field in [("sampleAddress", "ensures"), ("firstSample", "ensures"), ("sampleAxis", "ensures"),
                             ("sampleCell", "updates"), ("sampleCell", "ensures"), ("beginDigit", "updates"),
+                            ("carryDigit", "updates"), ("carryDigit", "requires"), ("carryDigit", "ensures"),
                             ("orientTrial", "ensures"), ("trialLink", "ensures"), ("trialProduct", "ensures"),
                             ("trialPart", "requires"), ("trialPart", "ensures"), ("trialDigit", "ensures"),
                             ("advanceDigit", "ensures"), ("raiseTrial", "updates"), ("raiseTrial", "requires")]:

@@ -1467,6 +1467,7 @@ fn guard implements Guard { return [a,b] = a < b ? 1 : 0; }
 
 
 def check_division_witness():
+    from itertools import permutations
     src = work / "division-entry.cl"
     full = "-9223372036854775808..9223372036854775807"
 
@@ -1513,9 +1514,31 @@ fn select implements Select {{ return [x] = x; }}
         check("x:1..3", guard, error=missing)
     check("x:-10..-8", "x%-3 == -2 && x/-3 == 2", (-8,))
     check("x:-7..5", "x/-3 == 0 && x%-3 == 2", (2,))
-    for guard in ("x/10 == 2 && x/-10 < 0 && x%10 == 5", "x%10 == 5 && x/-10 < 0 && x/10%3 == 2",
-                  "x/10 == 2 && x%-10 > 0 && x%10 == 5"):
-        check("x:0..100", guard, (25,))
+    # Both signs belong to one magnitude. The order of equalities and
+    # inequalities must not select a different subset of the children.
+    for parts in (("x/10 == 2", "x%-10 > 0", "x%10 == 5"),
+                  ("x/-10 == -2", "x%10 > 0", "x%-10 == 5"),
+                  ("x%10 == 5", "x/-10 < 0", "x/10 == 2"),
+                  ("x%-10 == 5", "x/10 > 0", "x/-10 == -2"),
+                  ("x%10 == 5", "x/-10 < 0", "x/10%3 == 2")):
+        for order in permutations(parts):
+            check("x:0..100", " && ".join(order), (25,))
+    for bounds, narrow, parts, args in (
+            ("x:18..29", "x:18..24", ("x%10 < 7", "x%-10 > 4"), (25,)),
+            ("x:0..59", "x:0..54", ("x/10%3 == 2", "x/-10 <= -3", "x%10 == 5"), (55,)),
+            ("x:-100..-50, k:4..7", "x:-100..-50, k:6..7", ("x/10%3 == -2", "x/-10 == k", "x%10 == -5"), (-55, 5))):
+        for order in permutations(parts):
+            guard = " && ".join(order)
+            check(bounds, guard, args)
+            check(narrow, guard, error=missing)
+    # A sibling changes the quotient after its own children were visited.
+    for sign, bounds, point in ((1, "0..4", 4), (-1, "-4..0", -4)):
+        digit, quotient = f"x/{3*sign}%5", f"x/{-3*sign}/2"
+        for left in (f"{digit} == s", f"s == {digit}"):
+            for right in (f"{quotient} == {-2*sign}", f"{-2*sign} == {quotient}"):
+                for order in permutations((left, right)):
+                    check("x:0..99, s:" + bounds, " && ".join(order), (12, point))
+    check("x:4..18, q:-6..0, r:0..6", "x/3==r && x/-3==q && x%3==0", (6, -2, 2))
     check("x:0..3", "2*x > 2 && x%2 == 1", (3,))
     check("x:0..100", "160 < 2*x && x%10 == 5", (85,))
     check("x:0..100", "-2*x < -160 && x%10 == 5", (85,))

@@ -102,8 +102,9 @@ def partition(code, dispatch=None):
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           *audit_native.FORMAT_FUNCTIONS, *audit_native.SHIFT_FUNCTIONS,
                                                           *audit_native.TRACE_REFERENCES, "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
-        symbols.extend(name for name in sorted(definitions) if name.startswith("w_"))
-        for name in symbols:
+        # A waived body can grow without changing its dependencies or contract.
+        symbols.extend(name for name in sorted(definitions) if name.startswith(("w_", "z_")))
+        for name in dict.fromkeys(symbols):
             if name not in definitions:
                 raise ValueError("missing audited compiler procedure " + name)
             dispatch[name] = digest(definitions[name])
@@ -241,7 +242,7 @@ def run(args):
     # Resolve verification tools from the project even when this driver
     # was started through a launcher symlink in another directory.
     inputs = {args.source.resolve(), clc.resolve(), cc_file, Path(sys.executable),
-              Path(__file__), Path(audit_native.__file__), audit_native.RECORD,
+              Path(__file__), Path(audit_native.__file__), audit_native.RECORD, audit_native.EXEMPTIONS,
               TOOLS / "prove_runtime.py", TOOLS / "prove_products.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
               TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
               TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
@@ -290,6 +291,7 @@ def run(args):
             # even if none of the known frame procedures was edited.
             dispatch["effects"] = digest(effects.read_bytes())
             dispatch["contracts"] = digest(contract.read_bytes())
+            dispatch["exemptions"] = digest(audit_native.EXEMPTIONS.read_bytes())
             dispatch["products"] = digest((TOOLS / "prove_products.py").read_bytes())
             dispatch["checker"] = digest((TOOLS / "audit_native.py").read_bytes())
             dispatch["rules"] = digest((TOOLS / "prove_runtime.py").read_bytes())

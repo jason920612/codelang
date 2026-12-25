@@ -16,6 +16,7 @@ from prove_strings import TEXT_HEADER
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "bootstrap/native.json"
+EXEMPTIONS = ROOT / "bootstrap/exemptions.json"
 # C-only builds may reuse exactly this checked graph. A changed graph
 # requires the AST checker, even when the C file fingerprints match.
 AUDITED_GRAPH = "82d0dfddca8a983563c4cd66968bd84b065b190bacb13a8d63432943f2c59c55"
@@ -382,7 +383,7 @@ def check_definition_storage(buffers):
         1: "scheduled stTop traceSite",
         2: "readCount",
         65: "readHint",
-        96: "termOp termA termB termValue termBase termOffset termTrial termFlip",
+        96: "termOp termA termB termValue termBase termOffset termTrial termChain",
         64: "traceSlots",
         64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
@@ -7072,7 +7073,7 @@ def proof_selection():
                                at("wide", "s"), at("split", "f"), at("splitSlot", "f"), at("arity", "f"))]
 
 
-ENTRY_FUNCTIONS = ("firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "trialLink",
+ENTRY_FUNCTIONS = ("firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "carryDigit", "trialLink",
                    "orientTrial", "trialDigit", "trialPart", "trialProduct", "advanceDigit", "raiseTrial",
                    "quotientStart", "residueDistance", "setTrial")
 
@@ -7085,11 +7086,14 @@ def check_entry_contracts(functions):
     full, bit, axis = [low, high], [0, 1], [0, 16]
     offset = [0, str(1 << 54)]
 
-    def contract(name, inputs, output, answer, updates=None, pre=None):
+    def contract(name, inputs, output, answer, updates=None, pre=None, extra=None):
         f = specs.get(name)
+        post = ["==", "result", answer]
+        if extra is not None:
+            post = ["&&", post, extra]
         require(f and f.get("unverified") is False and f["inputs"] == inputs and f["output"] == output
                 and f.get("requires") == pre and f.get("updates") == updates
-                and f.get("ensures") == ["==", "result", answer], name + ": incorrect entry contract")
+                and f.get("ensures") == post, name + ": incorrect entry contract")
 
     def pair(test, yes, no):
         return ["?:", test, yes, no]
@@ -7124,15 +7128,17 @@ def check_entry_contracts(functions):
              [["owner", 0, pair(["==", owner, 0], "expressionId", owner)],
               ["dest", 0, pick(dest, "lowEnd", "previous", sample)]])
 
-    opposite = both(["<", "existing", 0], ["!=", "first", low], ["==", "lowEnd", ["-", "first"]])
+    opposite = both(["!=", "first", low], ["==", "lowEnd", ["-", "first"]])
     compatible = ["||", ["||", ["==", "first", 0], ["==", "lowEnd", "first"]], opposite]
-    contract("trialLink", [["first", full], ["existing", [-1, 95]], ["lowEnd", full], ["highEnd", full]], bit,
-             pair(both(["==", "lowEnd", "highEnd"], ["!=", "lowEnd", 0], compatible), 1, 0))
+    contract("trialLink", [["first", full], ["lowEnd", full], ["highEnd", full]], full,
+             pair(both(["==", "lowEnd", "highEnd"], ["!=", "lowEnd", 0], compatible), "lowEnd", 0))
     ascending = ["==", "descending", "negativeScale"]
-    direction = pair(ascending, 0, 1)
-    contract("beginDigit", [["orderCell", bit, [1]], ["pointCell", full, [1]], ["lowEnd", full],
-                            ["highEnd", full], ["descending", bit], ["negativeScale", bit]], bit, direction,
-             [["orderCell", 0, direction], ["pointCell", 0, pair(ascending, "lowEnd", "highEnd")]])
+    link = ["+", "prior", 2]
+    contract("beginDigit", [["orderCell", [-96, 96], [1]], ["pointCell", full, [1]], ["lowEnd", full],
+                            ["highEnd", full], ["descending", bit], ["negativeScale", bit],
+                            ["prior", [-1, 94]], ["carry", bit]], [0, 0], 0,
+             [["orderCell", 0, pair(ascending, link, ["-", link])],
+              ["pointCell", 0, pair(["==", "carry", 0], at("pointCell"), pair(ascending, "lowEnd", "highEnd"))]])
     contract("orientTrial", [["v", full], ["descending", bit]], full,
              pair(["==", "descending", 0], "v", pair(["==", "v", low], high, ["-", "v"])))
 
@@ -7142,9 +7148,19 @@ def check_entry_contracts(functions):
              pair([">", "d", 0], product("<=", "q", high, "d"), product(">=", "d", low, "q")),
              pair([">", "d", 0], product(">=", "q", low, "d"), product(">=", "d", high, "q")))))
     mod = ["==", "modulo", 1]
-    contract("trialPart", [["v", full], ["d", full], ["modulo", bit]], full,
-             pair(both(["==", "d", -1], ["==", "v", low]), pair(mod, 0, high),
-                  pair(mod, ["%", "v", "d"], ["/", "v", "d"])), pre=["!=", "d", 0])
+    part = pair(both(["==", "d", -1], ["==", "v", low]), pair(mod, 0, high),
+                pair(mod, ["%", "v", "d"], ["/", "v", "d"]))
+    args = [["v", full], ["d", full], ["modulo", bit]]
+    contract("trialPart", args, full, part, pre=["!=", "d", 0])
+    code = at("chainCode")
+    contract("carryDigit", [["pointCell", full, [1]], *args, ["carry", bit], ["position", [0, 95]],
+                            ["chainCode", [-96, 96], [1]], ["parent", [0, 95]]], [-1, 94],
+             pair(["<", code, 0], ["-", ["-", code], 2], ["-", code, 2]),
+             [["chainCode", 0, pair(["==", "carry", 0], "parent", code)],
+              ["pointCell", 0, pair(both(mod, ["==", "carry", 1]), at("pointCell"), part)]],
+             pre=both(["!=", "d", 0], ["!=", code, 0], [">=", code, ["-", -1, "position"]],
+                      ["<=", code, ["+", "position", 1]], ["<=", "parent", "position"]),
+             extra=["<", "result", "position"])
     contract("trialDigit", [[key, full] for key in ("base", "current", "first", "last")], full,
              pair(both([">=", "current", "first"], ["<=", "current", "last"]), "current",
                   pair(both([">=", "base", 0], ["<", "first", 0]), 0, "first")))
@@ -7164,7 +7180,7 @@ def check_entry_contracts(functions):
 
 def check_entry_witness(procedures):
     """A proposed offset cannot itself establish the truth of a precondition."""
-    from prove_runtime import require
+    from prove_runtime import require, MIN, MAX
     raw = {p["proc"]: p["body"] for p in procedures if p["proc"] in ENTRY_PROCEDURES}
     require(raw.keys() == set(ENTRY_PROCEDURES), "missing entry procedure")
     bodies = {name: operations(body) for name, body in raw.items()}
@@ -7438,55 +7454,52 @@ def check_entry_witness(procedures):
         return ["set", name, ["-", name, 1]]
 
     same = ["==", at("identity", at("termA", "childPos")), "trialRow"]
-    link = call("trialLink", "divisor", ["?:", "isQuotient", "quotientPos", "residue"],
-                at("lo", "operand"), at("hi", "operand"))
-    collect = [["var", "trialOp", at("termOp", "childPos")],
-               ["if", ["&&", divided("trialOp"), same], [
-                   ["var", "operand", at("termB", "childPos")],
-                   ["var", "isQuotient", ["==", "trialOp", ["text", "/"]]],
-                   ["if", link, [["if", ["!", "divisor"], [["set", "divisor", at("lo", "operand")]], []],
-                                 ["if", "isQuotient", [["set", "quotientPos", "childPos"]],
-                                                      [["set", "residue", "childPos"]]]], []]], []],
-               ["set", "childPos", ["+", "childPos", 1]]]
-
-    # The forward pass propagates orientation and low-digit carries.
-    # Reverse proposals can only affect the trial buffers.
     def orient(value):
         return call("orientTrial", value, "reverse")
 
-    def begin(position, row, negative):
-        return ["if", "carry", [["var", row, at("termValue", position)],
-                ["do", call("beginDigit", cell("termFlip", position), cell("termTrial", position),
-                            at("lo", row), at("hi", row), "reverse", negative)]], []]
+    quotient = ["==", "trialOp", ["text", "/"]]
+    link = call("trialLink", "divisor", at("lo", "operand"), at("hi", "operand"))
+    begin = call("beginDigit", cell("termChain", "childPos"), cell("termTrial", "childPos"),
+                 at("lo", "partRow"), at("hi", "partRow"), "reverse",
+                 ["&&", quotient, ["<", "d", 0]], "digitHead", "carry")
+    start = call("quotientStart", call("trialProduct", "endpoint", "d"), call("remainderBound", "d"))
+    end = orient(["?:", "reverse", at("lo", "partRow"), at("hi", "partRow")])
+    attach = [["set", "divisor", "d"], ["var", "partRow", at("termValue", "childPos")],
+              ["do", begin], ["set", "digitHead", "childPos"],
+              ["var", "endpoint", orient(at("termTrial", "childPos"))],
+              ["if", quotient, [["set", "floorValue", call("max", "floorValue", start)]],
+               [["set", "firstDigit", call("max", "firstDigit", "endpoint")],
+                ["set", "lastDigit", call("min", "lastDigit", end)]]]]
+    collect = [["var", "trialOp", at("termOp", "childPos")],
+               ["if", ["&&", divided("trialOp"), same], [
+                   ["var", "operand", at("termB", "childPos")], ["var", "d", link], ["if", "d", attach, []]], []],
+               ["set", "childPos", ["+", "childPos", 1]]]
 
-    q, r = at("termTrial", "quotientPos"), at("termTrial", "residue")
-    has_q, has_r = [">=", "quotientPos", 0], [">=", "residue", 0]
-    start = call("quotientStart", call("trialProduct", "q", "divisor"), "maxDigit")
-    quotient = [["set", "divisor", at("lo", at("termB", "quotientPos"))],
-                begin("quotientPos", "qRow", ["<", "divisor", 0]), ["var", "q", orient(q)],
-                ["set", "floorValue", call("max", "floorValue", start)]]
-    rem = call("trialPart", "floorValue", "divisor", 1)
-    gap = call("shiftTotal", "wanted", "currentDigit", 1)
-    digits = [["var", "rRow", at("termValue", "residue")],
-              ["if", "carry", [["do", call("beginDigit", cell("termFlip", "residue"), cell("termTrial", "residue"),
-                                        at("lo", "rRow"), at("hi", "rRow"), "reverse", 0)]], []],
-              ["var", "firstDigit", orient(r)],
-              ["var", "lastDigit", orient(["?:", "reverse", at("lo", "rRow"), at("hi", "rRow")])],
-              ["var", "currentDigit", rem],
-              ["var", "wanted", call("trialDigit", "floorValue", "currentDigit", "firstDigit", "lastDigit")],
-              ["var", "distance", call("residueDistance", gap, "maxDigit")],
-              ["set", "floorValue", call("advanceDigit", "floorValue", "wanted", "distance")]]
+    # Each child follows its parent. The head therefore decreases on
+    # writeback. Reuse the consumed links as one-based parent positions.
     idx = ["-", "trialPos", "n"]
     is_axis = ["<", "trialPos", "n"]
-    descending = ["&&", [">=", "trialPos", "n"], at("termFlip", idx)]
+    parent = ["?:", is_axis, 0, ["+", idx, 1]]
+    descending = ["&&", [">=", "trialPos", "n"], ["<", at("termChain", idx), 0]]
     reconstruct = ["if", [">=", "trialPos", "n"], [["set", at("termTrial", idx), "floorValue"]],
                    [trial("trialPos", "trialRow", "floorValue")]]
-    solve = [["var", "maxDigit", call("remainderBound", "divisor")],
-             ["if", has_q, quotient, []], ["if", has_r, digits, []],
-             ["set", "floorValue", orient("floorValue")],
-             ["if", ["&&", ["!", "carry"], has_r], [["set", r, rem]], []],
-             ["if", has_q, [["set", q, call("trialPart", "floorValue", "divisor", 0)]], []],
+    gap = call("shiftTotal", "wanted", "currentDigit", 1)
+
+    def operands(index):
+        return at("lo", at("termB", index)), ["==", at("termOp", index), ["text", "%"]]
+
+    write = call("carryDigit", cell("termTrial", "digitHead"), "floorValue", *operands("digitHead"),
+                 "carry", "digitHead", cell("termChain", "digitHead"), parent)
+    solve = [["var", "currentDigit", call("trialPart", "floorValue", "divisor", 1)],
+             ["var", "wanted", call("trialDigit", "floorValue", "currentDigit", "firstDigit", "lastDigit")],
+             ["var", "distance", call("residueDistance", gap, call("remainderBound", "divisor"))],
+             ["set", "floorValue", orient(call("advanceDigit", "floorValue", "wanted", "distance"))],
+             ["while", [">=", "digitHead", 0], [["set", "digitHead", write]]],
              ["if", ["!", "carry"], [reconstruct], []]]
+    part = call("trialPart", at("termTrial", ["-", "parent", 1]), *operands("i"))
+    refresh = [["var", "parent", at("termChain", "i")],
+               ["if", [">", "parent", 0], [["set", at("termTrial", "i"), part]], []],
+               ["set", "i", ["+", "i", 1]]]
     passes = ["*", 2, "spanRows"]
     minimum = call("max", at("lo", "trialRow"),
                    call("shiftTotal", at("axisBase", "trialPos"), at("axisMin", "trialPos"), 0))
@@ -7495,8 +7508,8 @@ def check_entry_witness(procedures):
                ["var", "trialRow", ["?:", is_axis, at("axisRow", "trialPos"), at("termValue", idx)]],
                ["var", "reverse", descending],
                ["var", "floorValue", ["?:", is_axis, minimum, orient(at("termTrial", idx))]], ["var", "divisor", 0],
-               ["var", "quotientPos", -1], ["var", "residue", -1],
-               ["var", "childPos", ["?:", is_axis, 0, ["+", idx, 1]]],
+               ["var", "digitHead", -1], ["var", "firstDigit", str(MIN)], ["var", "lastDigit", str(MAX)],
+               ["var", "childPos", parent],
                ["while", ["<", "childPos", "terms"], collect], ["if", "divisor", solve, []]]
 
     prev = ["-", "t", 1]
@@ -7522,10 +7535,11 @@ def check_entry_witness(procedures):
         ["var", "spanRows", ["+", "terms", "n"]], *debit(STEP_COSTS["entryWitness"][-1], "paid"),
         ["var", "changed", 0], ["set", "i", 0],
         ["while", ["<", "i", "terms"], [["set", at("termTrial", "i"), at("lo", at("termValue", "i"))],
-                                          ["set", at("termFlip", "i"), 0],
+                                          ["set", at("termChain", "i"), 0],
                                           ["set", "i", ["+", "i", 1]]]],
         ["var", "visits", passes], ["while", "visits", project],
-        ["var", "peerEdge", count], ["while", "peerEdge", peers], ["return", checked]]
+        ["var", "peerEdge", count], ["set", "i", 0], ["while", ["&&", "peerEdge", ["<", "i", "terms"]], refresh],
+        ["while", "peerEdge", peers], ["return", checked]]
     require(bodies["entryWitness"][-len(tail):] == tail and returns("entryWitness") == [0, 0, 1, 1, 1, 0, checked],
             "entryWitness: unconfirmed candidate")
 
@@ -7693,6 +7707,29 @@ def check_join_preamble(source, spec, span):
     require(source.startswith(expected), "compiler C preamble differs from verified string helper")
 
 
+def check_exemptions(graph):
+    """Pin each bootstrap waiver independently of regenerable contract and effect locks."""
+    from prove_runtime import require
+    limits = json.loads(EXEMPTIONS.read_bytes())
+    require(isinstance(limits, dict) and all(type(n) is int and n > 0 for n in limits.values()),
+            "invalid compiler exemption limits")
+    for f in graph["functions"]:
+        require(f["unverified"] is False and "allows" not in f, f["fn"] + ": new compiler exemption")
+    actual = {}
+    for proc in graph["procedures"]:
+        name = proc["proc"]
+        require(proc["unverified"] is True and name not in actual and name in limits,
+                name + ": unreviewed compiler exemption")
+        count = sum(1 for _ in graph_statements(proc["body"]))
+        require(count <= limits[name], f"{name}: exemption grew from {limits[name]} to {count} statements")
+        actual[name] = count
+    # Keep no spare allowance after a reduction, including a full conversion.
+    for name, limit in limits.items():
+        require(actual.get(name) == limit,
+                f"{name}: lower exemption limit from {limit} to {actual.get(name, 0)} (remove if zero)")
+    return len(actual), sum(actual.values())
+
+
 def audit_compiler(clc, source=None):
     project = ROOT / "compiler"
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
@@ -7747,25 +7784,15 @@ def audit_compiler(clc, source=None):
         check_snapshot_lookup(procedures)
         check_propagation(procedures)
         check_copy_sources(procedures)
-        strict = exempt = statements = allows = 0
-        for definition in (*parsed["functions"], *procedures):
-            if definition["unverified"]:
-                exempt += 1
-                if "nodes" in definition:
-                    statements += len(definition["nodes"])
-                else:
-                    statements += sum(1 for _ in graph_statements(definition["body"]))
-            elif "allows" in definition:
-                allows += 1
-            else:
-                strict += 1
+        exempt, statements = check_exemptions(parsed)
+        strict = len(parsed["functions"])
     except (IndexError, KeyError, TypeError) as exc:
         raise ValueError("unexpected compiler graph structure") from exc
     print("Checked compiler dispatch, nominal units, string joins, output formatters, packed tokens, signed coefficients, literal layout, concrete frame accesses, argument layout, contract imports, local graph storage, "
           "symbolic comparisons, arithmetic terms, product bounds, dependency lists, local scopes and schedules, "
           "entry witnesses, scaled ranges, versioned read hints, equation projections, "
           "expression construction, array window bounds, write histories and step charges.")
-    print(f"Compiler graph: {strict} strict definitions, {allows} allows definitions, "
+    print(f"Compiler graph: {strict} strict definitions, 0 allows definitions, "
           f"{exempt} exempt definitions, {statements} statements or nodes in exempt bodies.")
 
 

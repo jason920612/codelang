@@ -86,39 +86,37 @@ proc projectionState implements ProjectionState {
     [firstMove,secondMove] return firstMove == 1 ? 1 : secondMove;
 }
 
-// Prefer a pair using exactly the first divisor. The opposite sign
-// has the same remainder and may supply a missing quotient or digit,
-// but cannot displace the original pair. Avoid negating MIN.
-intent TrialLink<i64>(first: -9223372036854775808..9223372036854775807,
-    existing: -1..95, lowEnd: -9223372036854775808..9223372036854775807,
-    highEnd: -9223372036854775808..9223372036854775807) -> 0..1 {
+// Return each fixed divisor in this group, with its original sign.
+// Opposite divisors share the same remainder but reverse the quotient.
+intent TrialLink<i64>(first: -9223372036854775808..9223372036854775807, lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
     uses [];
     ensures result == (lowEnd == highEnd && lowEnd != 0 &&
-        (first == 0 || lowEnd == first ||
-         existing < 0 && first != -9223372036854775808 && lowEnd == -first) ? 1 : 0);
+        (first == 0 || lowEnd == first || first != -9223372036854775808 && lowEnd == -first) ? lowEnd : 0);
 }
 proc trialLink implements TrialLink {
     [lowEnd,highEnd] if (lowEnd == 0 || lowEnd != highEnd) { [] return 0; }
-    [first,lowEnd] if (first == 0 || first == lowEnd) { [] return 1; }
-    [existing,first] if (existing >= 0 || first == -9223372036854775808) { [] return 0; }
-    [first,lowEnd] return -first == lowEnd ? 1 : 0;
+    [first,lowEnd] if (first == 0 || first == lowEnd) { [lowEnd] return lowEnd; }
+    [first] if (first == -9223372036854775808) { [] return 0; }
+    [first,lowEnd] return -first == lowEnd ? lowEnd : 0;
 }
 
-// Choose the end of each child interval in the order of the original
-// dividend. Division by a negative number reverses this order. The
-// remainder retains the dividend's sign and direction in each block.
-intent BeginDigit<i64>(orderCell[1]: 0..1, pointCell[1]: -9223372036854775808..9223372036854775807,
-    lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807, descending: 0..1, negativeScale: 0..1) -> 0..1 {
+// Each live child borrows one signed link. Its sign gives traversal
+// direction. Magnitude one ends the chain, larger values store the
+// previous position plus two. Only the forward pass seeds a bound.
+intent BeginDigit<i64>(orderCell[1]: -96..96, pointCell[1]: -9223372036854775808..9223372036854775807,
+    lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807,
+    descending: 0..1, negativeScale: 0..1, prior: -1..94, carry: 0..1) -> 0..0 {
     uses [];
-    updates orderCell[0] = descending == negativeScale ? 0 : 1;
-    updates pointCell[0] = descending == negativeScale ? lowEnd : highEnd;
-    ensures result == (descending == negativeScale ? 0 : 1);
+    updates orderCell[0] = descending == negativeScale ? prior+2 : -(prior+2);
+    updates pointCell[0] = carry == 0 ? pointCell[0] : descending == negativeScale ? lowEnd : highEnd;
+    ensures result == 0;
 }
 proc beginDigit implements BeginDigit {
     [descending,negativeScale] var backwards: 0..1 = descending != negativeScale ? 1 : 0;
-    [orderCell,backwards] orderCell[0] = backwards;
-    [pointCell,backwards,highEnd,lowEnd] pointCell[0] = backwards == 1 ? highEnd : lowEnd;
-    [backwards] return backwards;
+    [orderCell,backwards,prior] orderCell[0] = backwards == 0 ? 2+prior : -2-prior;
+    [pointCell,backwards,highEnd,lowEnd,carry] pointCell[0] =
+        carry == 1 ? (backwards == 1 ? highEnd : lowEnd) : pointCell[0];
+    [] return 0;
 }
 
 // Work on a reflected interval when a quotient is decreasing. A
@@ -159,6 +157,29 @@ intent TrialPart<i64>(v: -9223372036854775808..9223372036854775807, d: -92233720
 proc trialPart implements TrialPart {
     [v,d] if (v == -9223372036854775808 && d == -1) { [modulo] return modulo == 1 ? 0 : 9223372036854775807; }
     [modulo,v,d] return modulo == 1 ? v%d : v/d;
+}
+
+// Every writeback follows a strictly decreasing position. Forward
+// remainders keep their own bounds until reconstruction. Quotients
+// always receive the carry with the sign of their actual divisor.
+// Once consumed in reverse, a link records the one-based parent
+// term for a final forward evaluation. Zero denotes a root.
+intent CarryDigit<i64>(pointCell[1]: -9223372036854775808..9223372036854775807, v: -9223372036854775808..9223372036854775807, d: -9223372036854775808..9223372036854775807,
+    modulo: 0..1, carry: 0..1, position: 0..95, chainCode[1]: -96..96, parent: 0..95) -> -1..94 {
+    uses [TrialPart];
+    requires d != 0 && chainCode[0] != 0 && chainCode[0] >= -1-position && chainCode[0] <= position+1 && parent <= position;
+    updates chainCode[0] = carry == 0 ? parent : chainCode[0];
+    updates pointCell[0] = modulo == 1 && carry == 1 ? pointCell[0] :
+        d == -1 && v == -9223372036854775808 ? (modulo == 1 ? 0 : 9223372036854775807) :
+        modulo == 1 ? v%d : v/d;
+    ensures result == (chainCode[0] < 0 ? -chainCode[0]-2 : chainCode[0]-2) && result < position;
+}
+proc carryDigit implements CarryDigit {
+    [pointCell,modulo,carry,trialPart,v,d] pointCell[0] =
+        modulo == 1 && carry == 1 ? pointCell[0] : trialPart(v,d,modulo);
+    [chainCode] var code = chainCode[0];
+    [chainCode,carry,parent,code] chainCode[0] = carry == 1 ? code : parent;
+    [code] return (code > 0 ? code : -code) - 2;
 }
 
 // Keep the observed digit when permitted, otherwise choose the first

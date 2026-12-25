@@ -210,9 +210,9 @@ buffer axisMax[16];
 // Only entryValue uses normalized widths. Rebuild every slot on each
 // trial, including any unused tail left by a larger input domain.
 buffer axisWidth[16];
-// A proposed value and a traversal direction for each live expression.
+// A proposed value and a signed predecessor for each live expression.
 buffer termTrial[96];
-buffer termFlip[96];
+buffer termChain[96];
 // k = +1 or -1 keeps the single-coordinate sum/difference shortcut.
 // If neither eliminates enough terms, k = 0 keeps both original rows.
 // All offsets refer to the same lower corner, even for negative inputs.
@@ -346,7 +346,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termFlip,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,abs,moveCoordinate,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -479,7 +479,7 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
     [] i = 0;
     [i,terms] while (i<terms) {
         [termTrial,i,lo,termValue] termTrial[i] = lo[termValue[i]];
-        [termFlip,i] termFlip[i] = 0;
+        [termChain,i] termChain[i] = 0;
         [i] i = i+1;
     }
     [spanRows] var visits = 2*spanRows;
@@ -488,61 +488,51 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
         [carry,spanRows,visits] var trialPos = carry ? 2*spanRows-visits : visits-1;
         [visits] visits = visits-1;
         [trialPos,n,axisRow,termValue] var trialRow = trialPos<n ? axisRow[trialPos] : termValue[trialPos-n];
-        [trialPos,n,termFlip] var reverse = trialPos>=n && termFlip[trialPos-n];
+        [trialPos,n,termChain] var reverse = trialPos>=n && termChain[trialPos-n]<0;
         [trialPos,n,max,lo,trialRow,shiftTotal,axisBase,axisMin,orientTrial,termTrial,reverse] var floorValue = trialPos<n ?
             max(lo[trialRow],shiftTotal(axisBase[trialPos],axisMin[trialPos],0)) : orientTrial(termTrial[trialPos-n],reverse);
         [] var divisor = 0;
-        [] var quotientPos = -1;
-        [] var residue = -1;
+        [] var digitHead = -1;
+        [] var firstDigit = -9223372036854775808;
+        [] var lastDigit = 9223372036854775807;
         [trialPos,n] var childPos = trialPos<n ? 0 : trialPos-n+1;
         [childPos,terms] while (childPos<terms) {
             [termOp,childPos] var trialOp = termOp[childPos];
             [trialOp,identity,termA,childPos,trialRow] if ((trialOp=="/" || trialOp=="%") && identity[termA[childPos]]==trialRow) {
                 [termB,childPos] var operand = termB[childPos];
-                [trialOp] var isQuotient = trialOp=="/";
-                [trialLink,divisor,isQuotient,quotientPos,residue,lo,operand,hi] if (trialLink(
-                        divisor,isQuotient ? quotientPos : residue,lo[operand],hi[operand])) {
-                    [divisor] if (!divisor) { [lo,operand] divisor = lo[operand]; }
-                    [isQuotient] if (isQuotient) { [childPos] quotientPos = childPos; }
-                    else { [childPos] residue = childPos; }
+                [trialLink,divisor,lo,operand,hi] var d = trialLink(divisor,lo[operand],hi[operand]);
+                [d] if (d) {
+                    [d] divisor = d;
+                    [termValue,childPos] var partRow = termValue[childPos];
+                    [beginDigit,termChain,childPos,termTrial,lo,partRow,hi,reverse,trialOp,d,digitHead,carry] beginDigit(
+                        termChain[childPos,1],termTrial[childPos,1],lo[partRow],hi[partRow],reverse,trialOp=="/" && d<0,digitHead,carry);
+                    [childPos] digitHead = childPos;
+                    [orientTrial,termTrial,childPos,reverse] var endpoint = orientTrial(termTrial[childPos],reverse);
+                    [trialOp] if (trialOp=="/") {
+                        [max,floorValue,quotientStart,trialProduct,endpoint,d,remainderBound] floorValue =
+                            max(floorValue,quotientStart(trialProduct(endpoint,d),remainderBound(d)));
+                    } else {
+                        [max,firstDigit,endpoint] firstDigit = max(firstDigit,endpoint);
+                        [min,lastDigit,orientTrial,reverse,lo,partRow,hi] lastDigit =
+                            min(lastDigit,orientTrial(reverse ? lo[partRow] : hi[partRow],reverse));
+                    }
                 }
             }
             [childPos] childPos = childPos+1;
         }
         [divisor] if (divisor) {
-            [remainderBound,divisor] var maxDigit = remainderBound(divisor);
-            [quotientPos] if (quotientPos>=0) {
-                [lo,termB,quotientPos] divisor = lo[termB[quotientPos]];
-                [carry] if (carry) {
-                    [termValue,quotientPos] var qRow = termValue[quotientPos];
-                    [beginDigit,termFlip,quotientPos,termTrial,lo,qRow,hi,reverse,divisor] beginDigit(
-                        termFlip[quotientPos,1],termTrial[quotientPos,1],lo[qRow],hi[qRow],reverse,divisor<0);
-                }
-                [orientTrial,termTrial,quotientPos,reverse] var q = orientTrial(termTrial[quotientPos],reverse);
-                [max,floorValue,quotientStart,trialProduct,q,divisor,maxDigit] floorValue =
-                    max(floorValue,quotientStart(trialProduct(q,divisor),maxDigit));
-            }
-            [residue] if (residue>=0) {
-                [termValue,residue] var rRow = termValue[residue];
-                [carry] if (carry) {
-                    [beginDigit,termFlip,residue,termTrial,lo,rRow,hi,reverse] beginDigit(
-                        termFlip[residue,1],termTrial[residue,1],lo[rRow],hi[rRow],reverse,0);
-                }
-                [orientTrial,termTrial,residue,reverse] var firstDigit = orientTrial(termTrial[residue],reverse);
-                [orientTrial,reverse,lo,rRow,hi] var lastDigit = orientTrial(reverse ? lo[rRow] : hi[rRow],reverse);
-                [trialPart,floorValue,divisor] var currentDigit = trialPart(floorValue,divisor,1);
-                [trialDigit,floorValue,currentDigit,firstDigit,lastDigit] var wanted =
-                    trialDigit(floorValue,currentDigit,firstDigit,lastDigit);
-                [residueDistance,shiftTotal,wanted,currentDigit,maxDigit] var distance =
-                    residueDistance(shiftTotal(wanted,currentDigit,1),maxDigit);
-                [advanceDigit,floorValue,wanted,distance] floorValue = advanceDigit(floorValue,wanted,distance);
-            }
-            [orientTrial,floorValue,reverse] floorValue = orientTrial(floorValue,reverse);
-            [carry,residue] if (!carry && residue>=0) {
-                [termTrial,residue,trialPart,floorValue,divisor] termTrial[residue] = trialPart(floorValue,divisor,1);
-            }
-            [quotientPos] if (quotientPos>=0) {
-                [termTrial,quotientPos,trialPart,floorValue,divisor] termTrial[quotientPos] = trialPart(floorValue,divisor,0);
+            // Intersect all remainder intervals before advancing once.
+            [trialPart,floorValue,divisor] var currentDigit = trialPart(floorValue,divisor,1);
+            [trialDigit,floorValue,currentDigit,firstDigit,lastDigit] var wanted =
+                trialDigit(floorValue,currentDigit,firstDigit,lastDigit);
+            [residueDistance,shiftTotal,wanted,currentDigit,remainderBound,divisor] var distance =
+                residueDistance(shiftTotal(wanted,currentDigit,1),remainderBound(divisor));
+            [orientTrial,advanceDigit,floorValue,wanted,distance,reverse] floorValue =
+                orientTrial(advanceDigit(floorValue,wanted,distance),reverse);
+            [digitHead] while (digitHead>=0) {
+                [carryDigit,termTrial,digitHead,floorValue,lo,termB,termOp,carry,termChain,trialPos,n] digitHead =
+                    carryDigit(termTrial[digitHead,1],floorValue,lo[termB[digitHead]],termOp[digitHead]=="%",carry,digitHead,
+                               termChain[digitHead,1],trialPos<n ? 0 : trialPos-n+1);
             }
             [carry] if (!carry) {
                 [trialPos,n] if (trialPos>=n) { [termTrial,trialPos,n,floorValue] termTrial[trialPos-n] = floorValue; }
@@ -556,6 +546,17 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
     // A parameter equated to a digit needs the selected value, which
     // can differ from the low end of its interval after a carry.
     [orderCount] var peerEdge = orderCount[0];
+    // A sibling may have raised the common dividend after reconstruction.
+    // Refresh descendants once in parent order before copying to parameters.
+    [] i = 0;
+    [peerEdge,i,terms] while (peerEdge && i<terms) {
+        [termChain,i] var parent = termChain[i];
+        [parent] if (parent>0) {
+            [termTrial,i,trialPart,parent,lo,termB,termOp] termTrial[i] =
+                trialPart(termTrial[parent-1],lo[termB[i]],termOp[i]=="%");
+        }
+        [i] i = i+1;
+    }
     [peerEdge] while (peerEdge) {
         [orderLeft,peerEdge] var leftPeer = orderLeft[peerEdge];
         [leftPeer,orderDir,peerEdge] if (leftPeer && !orderDir[peerEdge]) {
