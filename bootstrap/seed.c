@@ -2251,19 +2251,6 @@ return (1LL);
 }
 static V z_sameTerms(const V v0[16],const V v1[16]){
 return f_sameTerms(v0,v1);}
-static long long f_fitsCoefficient(long long v0) {
-    long long v1 = (((v0 < (-18014398509481984LL)) || (v0 > (18014398509481984LL))) ? (0LL) : (1LL));
-    return v1;
-}
-static V z_fitsCoefficient(V v0){
-return f_fitsCoefficient(v0);}
-static long long f_excessBit(long long v0) {
-    long long v1 = ((1LL) - f_fitsCoefficient(v0));
-    return v1;
-}
-static V z_excessBit(V v0){
-if(v0<-36028797018963968LL||v0>36028797018963968LL) cl_stop("argument-range");
-return f_excessBit(v0);}
 static long long f_residualTerm(long long v0, long long v1, long long v2, long long v3, long long v4) {
     long long v5 = ((v0 - (v3 * v1)) - (v4 * v2));
     return v5;
@@ -2275,13 +2262,45 @@ if(v2<-18014398509481984LL||v2>18014398509481984LL) cl_stop("argument-range");
 if(v3<-1LL||v3>1LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
 return f_residualTerm(v0,v1,v2,v3,v4);}
-static long long f_differenceTerms(long long v0[16], const long long v1[16], const long long v2[16], long long v3) {
-long long v4=(0LL);
-while((v4 < (16LL))){
-v0[v4]=f_residualTerm(v1[v4], v2[v4], (0LL), v3, (0LL));
-v4=(v4 + (1LL));
+static long long f_residualTerms(long long v0[16], const long long v1[16], const long long v2[16], const long long v3[16], long long v4, long long v5) {
+long long v6=(0LL);
+while((v6 < (16LL))){
+v0[v6]=f_residualTerm(v1[v6], v2[v6], v3[v6], v4, v5);
+v6=(v6 + (1LL));
 }
-return (((((((((((((((((f_excessBit(v0[(0LL)]) + f_excessBit(v0[(1LL)])) + f_excessBit(v0[(2LL)])) + f_excessBit(v0[(3LL)])) + f_excessBit(v0[(4LL)])) + f_excessBit(v0[(5LL)])) + f_excessBit(v0[(6LL)])) + f_excessBit(v0[(7LL)])) + f_excessBit(v0[(8LL)])) + f_excessBit(v0[(9LL)])) + f_excessBit(v0[(10LL)])) + f_excessBit(v0[(11LL)])) + f_excessBit(v0[(12LL)])) + f_excessBit(v0[(13LL)])) + f_excessBit(v0[(14LL)])) + f_excessBit(v0[(15LL)])) == (0LL)) ? (0LL) : (1LL));
+return (0LL);
+}
+static V z_residualTerms(V v0[16],const V v1[16],const V v2[16],const V v3[16],V v4,V v5){
+for(int j=0;j<16;++j) if(v1[j]<-18014398509481984LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v2[j]<-18014398509481984LL||v2[j]>18014398509481984LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v3[j]<-18014398509481984LL||v3[j]>18014398509481984LL) cl_stop("argument-range");
+if(v4<-1LL||v4>1LL) cl_stop("argument-range");
+if(v5<-1LL||v5>1LL) cl_stop("argument-range");
+return f_residualTerms(v0,v1,v2,v3,v4,v5);}
+static long long f_fitsCoefficient(long long v0) {
+    long long v1 = (((v0 < (-18014398509481984LL)) || (v0 > (18014398509481984LL))) ? (0LL) : (1LL));
+    return v1;
+}
+static V z_fitsCoefficient(V v0){
+return f_fitsCoefficient(v0);}
+static long long f_coefficientExcess(long long v0) {
+if((f_fitsCoefficient(v0) == (1LL))){
+return (0LL);
+}
+long long v1=(v0 / (18014398509481985LL));
+return (v1 * v1);
+}
+static V z_coefficientExcess(V v0){
+return f_coefficientExcess(v0);}
+static long long f_rowExcess(long long v0, const long long v1[16]) {
+    long long v2 = ((((((((((((((((f_coefficientExcess(v0) + f_coefficientExcess(v1[(0LL)])) + f_coefficientExcess(v1[(1LL)])) + f_coefficientExcess(v1[(2LL)])) + f_coefficientExcess(v1[(3LL)])) + f_coefficientExcess(v1[(4LL)])) + f_coefficientExcess(v1[(5LL)])) + f_coefficientExcess(v1[(6LL)])) + f_coefficientExcess(v1[(7LL)])) + f_coefficientExcess(v1[(8LL)])) + f_coefficientExcess(v1[(9LL)])) + f_coefficientExcess(v1[(10LL)])) + f_coefficientExcess(v1[(11LL)])) + f_coefficientExcess(v1[(12LL)])) + f_coefficientExcess(v1[(13LL)])) + f_coefficientExcess(v1[(14LL)])) + f_coefficientExcess(v1[(15LL)]));
+    return v2;
+}
+static V z_rowExcess(V v0,const V v1[16]){
+return f_rowExcess(v0,v1);}
+static long long f_differenceTerms(long long v0[16], const long long v1[16], const long long v2[16], long long v3) {
+long long v4=f_residualTerms(v0, v1, v2, v2, v3, (0LL));
+return ((f_rowExcess((0LL), v0) == (0LL)) ? (0LL) : (1LL));
 }
 static V z_differenceTerms(V v0[16],const V v1[16],const V v2[16],V v3){
 for(int j=0;j<16;++j) if(v1[j]<-18014398509481984LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
@@ -2410,22 +2429,6 @@ static V z_premiseSign(V v0,V v1){
 if(v0<-1LL||v0>1LL) cl_stop("argument-range");
 if(v1<-1LL||v1>1LL) cl_stop("argument-range");
 return f_premiseSign(v0,v1);}
-static long long f_residualTerms(long long v0[16], const long long v1[16], const long long v2[16], const long long v3[16], long long v4, long long v5) {
-long long v6=(0LL);
-while((v6 < (16LL))){
-v0[v6]=f_residualTerm(v1[v6], v2[v6], v3[v6], v4, v5);
-v6=(v6 + (1LL));
-}
-return (0LL);
-}
-static V z_residualTerms(V v0[16],const V v1[16],const V v2[16],const V v3[16],V v4,V v5){
-for(int j=0;j<16;++j) if(v0[j]<-54043195528445952LL||v0[j]>54043195528445952LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v1[j]<-18014398509481984LL||v1[j]>18014398509481984LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v2[j]<-18014398509481984LL||v2[j]>18014398509481984LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v3[j]<-18014398509481984LL||v3[j]>18014398509481984LL) cl_stop("argument-range");
-if(v4<-1LL||v4>1LL) cl_stop("argument-range");
-if(v5<-1LL||v5>1LL) cl_stop("argument-range");
-return f_residualTerms(v0,v1,v2,v3,v4,v5);}
 static long long f_negativePart(long long v0) {
     long long v1 = ((v0 < (0LL)) ? v0 : (0LL));
     return v1;
@@ -2441,21 +2444,6 @@ static V z_lowerEnvelope(const V v0[16],V v1){
 for(int j=0;j<16;++j) if(v0[j]<-54043195528445952LL||v0[j]>54043195528445952LL) cl_stop("argument-range");
 if(v1<-54043195528445952LL||v1>54043195528445952LL) cl_stop("argument-range");
 return f_lowerEnvelope(v0,v1);}
-static long long f_positivePart(long long v0) {
-    long long v1 = ((v0 > (0LL)) ? v0 : (0LL));
-    return v1;
-}
-static V z_positivePart(V v0){
-if(v0<-54043195528445952LL||v0>54043195528445952LL) cl_stop("argument-range");
-return f_positivePart(v0);}
-static long long f_upperEnvelope(const long long v0[16], long long v1) {
-    long long v2 = ((((((((((((((((v1 + f_positivePart(v0[(0LL)])) + f_positivePart(v0[(1LL)])) + f_positivePart(v0[(2LL)])) + f_positivePart(v0[(3LL)])) + f_positivePart(v0[(4LL)])) + f_positivePart(v0[(5LL)])) + f_positivePart(v0[(6LL)])) + f_positivePart(v0[(7LL)])) + f_positivePart(v0[(8LL)])) + f_positivePart(v0[(9LL)])) + f_positivePart(v0[(10LL)])) + f_positivePart(v0[(11LL)])) + f_positivePart(v0[(12LL)])) + f_positivePart(v0[(13LL)])) + f_positivePart(v0[(14LL)])) + f_positivePart(v0[(15LL)]));
-    return v2;
-}
-static V z_upperEnvelope(const V v0[16],V v1){
-for(int j=0;j<16;++j) if(v0[j]<-54043195528445952LL||v0[j]>54043195528445952LL) cl_stop("argument-range");
-if(v1<-54043195528445952LL||v1>54043195528445952LL) cl_stop("argument-range");
-return f_upperEnvelope(v0,v1);}
 static long long f_rangeState(long long v0, long long v1, long long v2, long long v3) {
 if((v0 > v1)){
 return (-1LL);
@@ -9011,25 +8999,16 @@ if((!v_b)){
 return cl_leave(v_b);
 }
 }
-static V z_refine(V v_v,V v_at){V t[7];static V l[4];cl_enter();
+static V z_refine(V v_v,V v_at){V t[8];static V l[2];cl_enter();
 {
 if(AT(b_opaque,v_v)){
 return cl_leave((t[0]=v_v,z_refineOrder(t[0])));
 }
-if((!(t[0]=AT(b_origin,v_v),z_fitsCoefficient(t[0])))){
+if((t[0]=AT(b_origin,v_v),t[1]=cl_index((t[1]=v_v,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_rowExcess(t[0],b_delta+t[1]))){
 (t[0]=v_at,t[1]=cl_literal(&l[0],"proof-required"),t[2]=cl_literal(&l[1],"coefficient limit"),z_issue(t[0],t[1],t[2]));
 }
-V v_j=(0LL);
-while((t[0]=v_j,t[1]=(16LL),t[0]<t[1])){
-if((!(t[0]=AT(b_delta,(t[0]=(t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),z_fitsCoefficient(t[0])))){
-(t[0]=v_at,t[1]=cl_literal(&l[2],"proof-required"),t[2]=cl_literal(&l[3],"coefficient limit"),z_issue(t[0],t[1],t[2]));
-}
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-V v_a=(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=AT(b_origin,v_v),z_lowerEnvelope(b_delta+t[0],t[1]));
-V v_b=(t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=AT(b_origin,v_v),z_upperEnvelope(b_delta+t[0],t[1]));
-(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=v_a,t[3]=v_b,z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
-v_j=(1LL);
+(t[0]=cl_index(v_v,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_v,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=cl_index((t[2]=v_v,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=AT(b_origin,v_v),t[4]=(0LL),t[5]=(0LL),t[6]=(0LL),t[7]=(0LL),z_projectFact(b_lo+t[0],b_hi+t[1],b_delta+t[2],t[3],t[4],t[5],t[6],t[7]));
+V v_j=(1LL);
 while((t[0]=v_j,t[1]=AT(b_facts,(0LL)),t[0]<=t[1])){
 if((t[0]=AT(b_choiceKind,v_j),z_affineFact(t[0]))){
 (t[0]=cl_index((t[0]=v_v,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_j,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[2]=cl_index((t[2]=v_j,t[3]=(16LL),cl_mul(t[2],t[3])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[3]=(1LL),t[4]=(0LL),z_residualTerms(b_residualRow,b_delta+t[0],b_delta+t[1],b_delta+t[2],t[3],t[4]));

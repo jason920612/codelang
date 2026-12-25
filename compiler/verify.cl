@@ -61,18 +61,14 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
 // Private scratch shared by the two nonrecursive callers. Each use
 // overwrites all sixteen entries before passing the row to ProjectFact.
 buffer residualRow[16];
-unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,fitsCoefficient,origin,delta,issue,lowerEnvelope,upperEnvelope,narrow,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
+unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,rowExcess,origin,delta,issue,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
     [opaque,v] if (opaque[v]) { [refineOrder,v] return refineOrder(v); }
-    [fitsCoefficient,origin,v] if (!fitsCoefficient(origin[v])) { [issue,at] issue(at,"proof-required","coefficient limit"); }
-    [] var j = 0;
-    [j] while (j<16) {
-        [fitsCoefficient,delta,v,j] if (!fitsCoefficient(delta[v*16+j])) { [issue,at] issue(at,"proof-required","coefficient limit"); }
-        [j] j = j+1;
+    [rowExcess,origin,v,delta] if (rowExcess(origin[v],delta[v*16,16])) {
+        [issue,at] issue(at,"proof-required","coefficient limit");
     }
-    [lowerEnvelope,delta,v,origin] var a = lowerEnvelope(delta[v*16,16],origin[v]);
-    [upperEnvelope,delta,v,origin] var b = upperEnvelope(delta[v*16,16],origin[v]);
-    [narrow,lo,hi,v,a,b] narrow(lo[v,1],hi[v,1],a,b);
-    [] j = 1;
+    // With both multipliers zero this projects the row itself.
+    [projectFact,lo,v,hi,delta,origin] projectFact(lo[v,1],hi[v,1],delta[v*16,16],origin[v],0,0,0,0);
+    [] var j = 1;
     [j,facts] while (j<=facts[0]) {
         [affineFact,choiceKind,j] if (affineFact(choiceKind[j])) {
             [residualTerms,residualRow,delta,v,j] residualTerms(

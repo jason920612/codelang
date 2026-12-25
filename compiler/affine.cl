@@ -155,26 +155,13 @@ proc sameTerms implements SameTerms {
     [] return 1;
 }
 
-// For a difference in [-2M,2M], M = 2^54, truncation by M+1
-// gives -1, 0 or 1. Its square is exactly the out-of-range bit.
-// Sum those bits so that opposite signs cannot cancel. The executable
-// checks the bound directly, without dividing any coefficients.
-intent ExcessBit<i64>(x: -36028797018963968..36028797018963968) -> 0..1 {
-    uses [FitsCoefficient];
-    ensures result == (x / 18014398509481985) * (x / 18014398509481985);
-}
-fn excessBit implements ExcessBit {
-    return [fitsCoefficient,x] = 1 - fitsCoefficient(x);
-}
-
 // A - k*B is a residual with a zero second weight. Every coordinate
-// fits in [-2M,2M]. Overwrite the destination regardless of its prior
-// contents. An out-of-budget row returns the opaque flag before projection.
-// Constant zero operands let the C compiler omit the unused product.
+// fits in [-2M,2M]. Overwrite the destination before checking its budget.
+// The caller has already checked the origin. Both input views of b are read-only.
 intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
                             a[16]: -18014398509481984..18014398509481984,
                             b[16]: -18014398509481984..18014398509481984, k: -1..1) -> 0..1 {
-    uses [ResidualTerm,ExcessBit];
+    uses [ResidualTerms,RowExcess];
     updates dst[0] = a[0] - k*b[0];
     updates dst[1] = a[1] - k*b[1];
     updates dst[2] = a[2] - k*b[2];
@@ -210,30 +197,9 @@ intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
         ((a[15] - k*b[15]) / 18014398509481985) * ((a[15] - k*b[15]) / 18014398509481985) == 0 ? 0 : 1);
 }
 proc differenceTerms implements DifferenceTerms {
-    [] var axis: 0..16 = 0;
-    [axis] while (axis < 16)
-        invariant [axis] axis <= 16;
-        decreases [axis] 16-axis;
-    {
-        [dst,residualTerm,a,axis,b,k] dst[axis] = residualTerm(a[axis],b[axis],0,k,0);
-        [axis] axis = axis+1;
-    }
-    [excessBit,dst] return excessBit(dst[0]) +
-        excessBit(dst[1]) +
-        excessBit(dst[2]) +
-        excessBit(dst[3]) +
-        excessBit(dst[4]) +
-        excessBit(dst[5]) +
-        excessBit(dst[6]) +
-        excessBit(dst[7]) +
-        excessBit(dst[8]) +
-        excessBit(dst[9]) +
-        excessBit(dst[10]) +
-        excessBit(dst[11]) +
-        excessBit(dst[12]) +
-        excessBit(dst[13]) +
-        excessBit(dst[14]) +
-        excessBit(dst[15]) == 0 ? 0 : 1;
+    [residualTerms,dst,a,b,k] var status = residualTerms(dst,a,b,b,k,0);
+    [status] assert status == 0;
+    [rowExcess,dst] return rowExcess(0,dst) == 0 ? 0 : 1;
 }
 
 // Both endpoints of the accepted interval must already be safe for

@@ -560,7 +560,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
                               check_frame_access, check_graph_expression, check_literal_layout, check_token_storage, check_unit_storage,
                               check_trace_storage, check_value_arguments, check_write_history, check_entry_witness, check_equation_projection,
                               check_copy_sources, check_order_search, check_product_evidence, check_propagation, check_windows,
-                              check_interval_calls, check_term_evidence)
+                              check_interval_calls, check_range_flow, check_term_evidence)
     original = {}
     normalized = result.replace(b"\r\n", b"\n")
     partition(normalized, original)
@@ -709,6 +709,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_term_evidence, "unproved operand equality"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
          check_contract_import, "wrong comparison choice"),
+        ("refine", "origin[v], 0, 0, 0, 0);", "origin[v], 1, 0, 1, 0);",
+         check_range_flow, "incorrect range projection"),
         ("emptyLoop", "loopPredicate(op[e], (slot[e] == 2))", "loopPredicate(op[e], (slot[e] == 1))",
          check_write_history, "incorrect initial guard comparison"),
         ("proveLoop", "loopTurn(mode, completed,", "loopTurn(mode, completed * 0,",

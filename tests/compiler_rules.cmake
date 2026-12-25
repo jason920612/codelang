@@ -1586,13 +1586,12 @@ reject("${broken}" "update-value.*hits")
 string(REPLACE "eligible == 1 && accepted == 0 ? 0 : own"
                "eligible == 0 && accepted == 0 ? 0 : own" broken "${original}")
 reject("${broken}" "update-value.*published")
-# Corrupt the last coordinate and the scale boundary while retaining dependencies.
-string(REPLACE "excessBit(dst[15]) == 0"
-  "excessBit(dst[14]) == 0" broken "${original}")
+# Keep the dependencies while changing the row, sign or last column checked.
+string(REPLACE "[rowExcess,dst] return rowExcess(0,dst)"
+               "[rowExcess,b] return rowExcess(0,b)" broken "${original}")
 reject("${broken}" "proof-required DifferenceTerms")
-string(REPLACE "[fitsCoefficient,x] = 1 - fitsCoefficient(x);"
-  "[fitsCoefficient,x] = fitsCoefficient(x);" broken "${original}")
-reject("${broken}" "proof-required ExcessBit")
+string(REPLACE "[q] return q*q;" "[q] return q-q;" broken "${original}")
+reject("${broken}" "proof-required CoefficientExcess")
 # Change one axis, order, signed bound or candidate at a time.
 string(REPLACE "small == 1 && countCell[0] < 16 && left != right ? 1 : 0"
   "small == 1 && countCell[0] < 15 && left != right ? 1 : 0" broken "${original}")
@@ -1641,8 +1640,8 @@ string(REPLACE [=[rest + slope * moved;]=] [=[rest - slope * moved;]=] broken "$
 reject("${broken}" "proof-required TrialResidual")
 string(REPLACE [=[value - slope * prior;]=] [=[value + slope * prior;]=] broken "${original}")
 reject("${broken}" "output-range trialResidual")
-string(REPLACE "residualTerm(a[axis],b[axis],0,k,0)"
-               "residualTerm(a[axis],b[axis],0,-k,0)" broken "${original}")
+string(REPLACE "residualTerms(dst,a,b,b,k,0)"
+               "residualTerms(dst,a,b,b,-k,0)" broken "${original}")
 reject("${broken}" "update-value.*dst")
 string(REPLACE "abs(base) > cap"
                "abs(base) >= cap" broken "${original}")
@@ -1845,8 +1844,10 @@ string(REPLACE "residualTerm(v[axis],a[axis],b[axis],ka,kb)"
 reject("${broken}" "update-value")
 string(REPLACE "+ negativePart(terms[15])" "+ negativePart(terms[14])" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "+ positivePart(terms[15])" "" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "coefficientExcess(terms[15]);" "coefficientExcess(terms[14]);" broken "${original}")
+reject("${broken}" "proof-required RowExcess")
+string(REPLACE "= coefficientExcess(base) +" "= coefficientExcess(0*base) +" broken "${original}")
+reject("${broken}" "proof-required RowExcess")
 string(REPLACE "if (same == 0) { [prior] return prior; }" "if (same == 1) { [prior] return prior; }" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "return left < -limit ? 0 : 1;" "return left <= -limit ? 0 : 1;" broken "${original}")
@@ -2168,7 +2169,7 @@ file(REMOVE "${sample}")
 # Exercise the projection kernels with their strict dependencies and
 # without the project locks. Reuse the sample file for every invocation.
 file(WRITE "${sample}" "")
-foreach(unit checked numbers projection transfers residuals)
+foreach(unit checked numbers order projection transfers residuals affine uniqueness)
   file(READ "${ROOT}/compiler/${unit}.cl" content)
   file(APPEND "${sample}" "${content}\n")
 endforeach()
@@ -2201,13 +2202,29 @@ foreach(i RANGE 1 15)
   list(APPEND negative -${residual})
 endforeach()
 check_residual(lowerEnvelope -918734323983581184 ${negative} -${residual} -${residual})
-check_residual(upperEnvelope 918734323983581184 ${positive} ${residual} ${residual})
+check_residual(projectFact "0 ${residual} 918734323983581184" -9223372036854775808 9223372036854775807
+  ${positive} ${residual} ${residual} 0 0 0 0)
+check_residual(projectFact "0 -918734323983581184 -${residual}" -9223372036854775808 9223372036854775807
+  ${negative} -${residual} -${residual} 0 0 0 0)
+# Include the origin and last coefficient. Opposite violations cannot cancel.
+set(extremes)
+foreach(i RANGE 1 8)
+  list(APPEND extremes -9223372036854775808 9223372036854775807)
+endforeach()
+check_residual(rowExcess 4439057 -9223372036854775808 ${extremes})
+check_residual(rowExcess 0 -${coefficient} ${zeros} ${coefficient})
+check_residual(rowExcess 2 18014398509481985 ${zeros} -18014398509481985)
+string(JOIN " " diff ${zeros} 36028797018963968)
+check_residual(differenceTerms "1 ${diff}" ${extremes} ${zeros} ${coefficient} ${zeros} -${coefficient} 1)
+string(JOIN " " diff ${zeros} 0)
+check_residual(differenceTerms "0 ${diff}" ${extremes} ${zeros} ${coefficient} ${zeros} -${coefficient} -1)
 # All destination cells start nonzero. Only axis 15 has a contribution.
 string(JOIN " " last_axis 0 ${zeros} ${residual})
 check_residual(residualTerms "${last_axis}" ${negative} -${residual}
   ${zeros} ${coefficient} ${zeros} -${coefficient} ${zeros} ${coefficient} 1 -1)
 check_residual(lowerEnvelope -10 ${zeros} -17 7)
-check_residual(upperEnvelope 10 ${zeros} 17 -7)
+check_residual(projectFact "0 -7 10" -100 100 ${zeros} 17 -7 0 0 0 0)
+check_residual(projectFact "0 -3 4" -3 4 ${zeros} 17 -7 0 0 0 0)
 check_residual(projectFact "0 -10 7" -100 100 ${zeros} -17 7 1 -1 0 0)
 check_residual(projectFact "0 -8 100" -100 100 ${zeros} -17 7 1 -1 1 -1)
 check_residual(projectFact "0 -100 5" -100 100 ${zeros} -17 7 1 -1 -1 1)

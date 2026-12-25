@@ -126,7 +126,7 @@
     "readView": {"statements": 14, "expressions": 48, "dependencySlots": 49},
     "readWord": {"statements": 11, "expressions": 41, "dependencySlots": 40},
     "reducedFormula": {"statements": 25, "expressions": 172, "dependencySlots": 122},
-    "refine": {"statements": 21, "expressions": 156, "dependencySlots": 108},
+    "refine": {"statements": 14, "expressions": 132, "dependencySlots": 83},
     "refineOrder": {"statements": 32, "expressions": 180, "dependencySlots": 147},
     "rejoinParts": {"statements": 26, "expressions": 275, "dependencySlots": 153},
     "reportProcs": {"statements": 31, "expressions": 111, "dependencySlots": 117},

@@ -5556,7 +5556,7 @@ RANGE_PROCEDURES = ("refine", "inRange")
 def check_range_flow(procedures):
     """Only project affine rows, with the source, orientation and budget of each projection fixed."""
     from prove_runtime import require
-    projection = {"projectFact", "residualRow", "residualTerms"}
+    projection = {"projectFact", "residualRow", "residualTerms", "rowExcess"}
     clients = {p["proc"] for p in procedures if projection.intersection(p["uses"])}
     raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
     require(clients == {"inRange", "refine"} and raw.keys() == set(RANGE_PROCEDURES),
@@ -5591,17 +5591,13 @@ def check_range_flow(procedures):
             ["do", call("projectFact", *endpoints, "residualRow", base, ka, kb,
                         at("direction", a), at("direction", b))]]
 
-    def check_limit(value):
-        message = call("issue", "at", ["text", "proof-required"], ["text", "coefficient limit"])
-        return ["if", ["!", call("fitsCoefficient", value)], [["do", message]], []]
-
+    message = call("issue", "at", ["text", "proof-required"], ["text", "coefficient limit"])
     finish = ["return", call("refineOrder", "v")]
     body("refine", "v at", [
-        ["if", at("opaque", "v"), [finish], []], check_limit(at("origin", "v")),
-        ["var", "j", 0], ["while", ["<", "j", 16], [check_limit(slope("v")), advance("j")]],
-        ["var", "a", call("lowerEnvelope", terms("v"), at("origin", "v"))],
-        ["var", "b", call("upperEnvelope", terms("v"), at("origin", "v"))],
-        ["do", call("narrow", *endpoints, "a", "b")], ["set", "j", 1],
+        ["if", at("opaque", "v"), [finish], []],
+        ["if", call("rowExcess", at("origin", "v"), terms("v")), [["do", message]], []],
+        ["do", call("projectFact", *endpoints, terms("v"), at("origin", "v"), 0, 0, 0, 0)],
+        ["var", "j", 1],
         ["while", ["<=", "j", at("facts")], [
             affine("j", [*project(1, 0), *project(-1, 0)]), advance("j")]], finish])
 
@@ -5643,7 +5639,7 @@ def check_range_flow(procedures):
 RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
                    "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "premiseSign", "projectRange",
                    "projectBound", "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
-                   "projectionFactor", "projectFact")
+                   "projectionFactor", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
 
 
 def check_range_rules(functions):
@@ -5666,7 +5662,27 @@ def check_range_rules(functions):
         first = choose(["!=", at("terms", j), 0], j, first)
     rule("firstAxis", [["terms", coef, [16]]], [0, 16], first)
     rule("abs", [["x", [str(1 - (1 << 63)), full[1]]]], [0, full[1]], choose(["<", "x", 0], ["-", "x"], "x"))
-    rule("fitsCoefficient", [["x", full]], bit, choose(["&&", [">=", "x", coef[0]], ["<=", "x", coef[1]]]))
+    fits = choose(["&&", [">=", "x", coef[0]], ["<=", "x", coef[1]]])
+    rule("fitsCoefficient", [["x", full]], bit, fits)
+
+    def square(x):
+        q = ["/", x, str(m + 1)]
+        return ["*", q, q]
+
+    def score(row):
+        return reduce(lambda a, b: ["+", a, b], map(square, row))
+
+    peak = ((1 << 63) // (m + 1)) ** 2
+    rule("coefficientExcess", [["x", full]], [0, peak],
+         ["&&", ["==", "result", square("x")], ["==", choose(["==", "result", 0]), fits]],
+         uses=["FitsCoefficient"], full_post=True)
+    rule("rowExcess", [["base", full], ["terms", full, [16]]], [0, 17 * peak],
+         score(["base"] + [at("terms", j) for j in range(16)]), uses=["CoefficientExcess"])
+    diffs = [["-", at("a", j), ["*", "k", at("b", j)]] for j in range(16)]
+    rule("differenceTerms", [["dst", full, [16]], ["a", coef, [16]], ["b", coef, [16]], ["k", sign]], bit,
+         choose(["==", score(diffs), 0], 0, 1), writes=[["dst", j, d] for j, d in enumerate(diffs)],
+         uses=["ResidualTerms", "RowExcess"])
+
     quotient, invalid = ["/", "fact", "wanted"], str(m + 1)
     exact = ["&&", ["!=", "fact", 0], ["==", ["%", "fact", "wanted"], 0]]
     compatible = ["||", ["==", "prior", 0], ["==", "prior", quotient]]
@@ -5741,7 +5757,7 @@ def check_range_rules(functions):
     rule("residualTerm", [[n, coef] for n in ("value", "a", "b")] + factors, component,
          subtract("value", "a", "b"))
     vectors = [[n, coef, [16]] for n in ("v", "a", "b")]
-    rule("residualTerms", [["dst", component, [16]], *vectors, *factors], [0, 0], 0,
+    rule("residualTerms", [["dst", full, [16]], *vectors, *factors], [0, 0], 0,
          writes=[["dst", j, subtract(at("v", j), at("a", j), at("b", j))] for j in range(16)],
          uses=["ResidualTerm"])
     same = ["||", ["==", "second", 0], ["==", "signs", 1]]

@@ -279,7 +279,16 @@ def compare_flow(items, statements, slots, calls, limits):
 def check_vector_loop(spec):
     """Independently enumerate the signed row kernels used in the compiler."""
     name = spec["fn"]
-    if name not in {"clearTerms", "copyTerms", "residualTerms", "differenceTerms"}:
+    if name == "differenceTerms":
+        # The shared residual loop subtracts k*b and a second, zero-weight b.
+        store, check, result = spec["body"]
+        require(store[1:3] == ["var", "status"] and
+                store[-1] == ["call", "residualTerms", "dst", "a", "b", "b", "k", 0] and
+                check[1:] == ["assert", ["==", "status", 0]] and
+                result[1:] == ["return", ["?:", ["==", ["call", "rowExcess", 0, "dst"], 0], 0, 1]],
+                "differenceTerms: inconsistent row composition")
+        return
+    if name not in {"clearTerms", "copyTerms", "residualTerms"}:
         return
     init, loop, result = spec["body"]
     require(init[1:] == ["var", "axis", [0, 0, 16], 0] and result[1] == "return" and
@@ -3124,6 +3133,9 @@ def check(source, graph, effects):
             ("inRange", ["?:", "signs", 2, 4], 2),
             ("inRange", ["?:", "inverse", "a", "v"], ["?:", "inverse", "v", "a"]),
             ("inRange", ["==", "verdict", 1], "verdict"),
+            ("refine", ["call", "rowExcess", ["at", "origin", "v"], ["slice", "delta", ["*", "v", 16], 16]], 0),
+            ("refine", ["call", "projectFact", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1],
+                        ["slice", "delta", ["*", "v", 16], 16], ["at", "origin", "v"], 0, 0, 0, 0], 0),
             ("refine", ["call", "affineFact", ["at", "choiceKind", "j"]], 1),
             ("inRange", ["slice", "delta", ["*", "b", 16], 16], ["slice", "delta", ["*", "a", 16], 16]),
             ("inRange", ["at", "origin", "b"], ["at", "origin", "a"]),
@@ -3134,6 +3146,7 @@ def check(source, graph, effects):
             rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
         for name, field in (("zeroMultiple", "requires"), ("firstAxis", "ensures"), ("rangeState", "ensures"),
                             ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
+                            ("coefficientExcess", "ensures"), ("rowExcess", "ensures"), ("differenceTerms", "updates"),
                             ("premiseSign", "ensures"), ("projectRange", "updates"), ("projectBound", "inputs"),
                             ("residualTerms", "updates"), ("residualTerm", "ensures"), ("negativePart", "output"),
                             ("lowerEnvelope", "uses"), ("projectionFactor", "requires"), ("projectFact", "updates")):

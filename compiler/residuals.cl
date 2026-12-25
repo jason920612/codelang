@@ -29,7 +29,7 @@ fn residualTerm implements ResidualTerm {
     return [value,ka,a,kb,b] = value - ka*a - kb*b;
 }
 
-intent ResidualTerms<i64>(dst[16]: -54043195528445952..54043195528445952, v[16]: -18014398509481984..18014398509481984,
+intent ResidualTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807, v[16]: -18014398509481984..18014398509481984,
                           a[16]: -18014398509481984..18014398509481984, b[16]: -18014398509481984..18014398509481984,
                           ka: -1..1, kb: -1..1) -> 0..0 {
     uses [ResidualTerm];
@@ -63,10 +63,8 @@ proc residualTerms implements ResidualTerms {
     [] return 0;
 }
 
-// For -R <= x <= R, both numerators lie in [0, 2R]. Their integer
-// quotients by R+1 are exactly the indicators x<0 and x>0 respectively.
-// This identity lets a caller sum all contributions without expanding
-// their independent signs into paths. Only comparisons run in native code.
+// For -R <= x <= R, (R-x)/(R+1) is the indicator x<0.
+// The upper envelope follows from x - min(0,x) in ProjectFact.
 intent NegativePart<i64>(x: -54043195528445952..54043195528445952) -> -54043195528445952..0 {
     uses [];
     ensures result == x * ((54043195528445952 - x) / 54043195528445953);
@@ -116,53 +114,59 @@ fn lowerEnvelope implements LowerEnvelope {
         + negativePart(terms[15]);
 }
 
-intent PositivePart<i64>(x: -54043195528445952..54043195528445952) -> 0..54043195528445952 {
-    uses [];
-    ensures result == x * ((54043195528445952 + x) / 54043195528445953);
+// With M = 2^54, truncating x/(M+1) gives zero exactly on [-M,M].
+// Even at INT64_MIN its magnitude is at most 511. Squaring prevents
+// cancellation. The sum fits in 17 * 511^2 and valid rows skip division.
+intent CoefficientExcess<i64>(x: -9223372036854775808..9223372036854775807) -> 0..261121 {
+    uses [FitsCoefficient];
+    ensures result == (x / 18014398509481985) * (x / 18014398509481985) &&
+        (result == 0 ? 1 : 0) == (x >= -18014398509481984 && x <= 18014398509481984 ? 1 : 0);
 }
-fn positivePart implements PositivePart {
-    return [x] = x > 0 ? x : 0;
+proc coefficientExcess implements CoefficientExcess {
+    [fitsCoefficient,x] if (fitsCoefficient(x) == 1) { [] return 0; }
+    [x] var q = x / 18014398509481985;
+    [q] return q*q;
 }
 
-intent UpperEnvelope<i64>(terms[16]: -54043195528445952..54043195528445952, base: -54043195528445952..54043195528445952)
-    -> -54043195528445952..918734323983581184 {
-    uses [PositivePart];
-    ensures result == base
-        + terms[0] * ((54043195528445952 + terms[0]) / 54043195528445953)
-        + terms[1] * ((54043195528445952 + terms[1]) / 54043195528445953)
-        + terms[2] * ((54043195528445952 + terms[2]) / 54043195528445953)
-        + terms[3] * ((54043195528445952 + terms[3]) / 54043195528445953)
-        + terms[4] * ((54043195528445952 + terms[4]) / 54043195528445953)
-        + terms[5] * ((54043195528445952 + terms[5]) / 54043195528445953)
-        + terms[6] * ((54043195528445952 + terms[6]) / 54043195528445953)
-        + terms[7] * ((54043195528445952 + terms[7]) / 54043195528445953)
-        + terms[8] * ((54043195528445952 + terms[8]) / 54043195528445953)
-        + terms[9] * ((54043195528445952 + terms[9]) / 54043195528445953)
-        + terms[10] * ((54043195528445952 + terms[10]) / 54043195528445953)
-        + terms[11] * ((54043195528445952 + terms[11]) / 54043195528445953)
-        + terms[12] * ((54043195528445952 + terms[12]) / 54043195528445953)
-        + terms[13] * ((54043195528445952 + terms[13]) / 54043195528445953)
-        + terms[14] * ((54043195528445952 + terms[14]) / 54043195528445953)
-        + terms[15] * ((54043195528445952 + terms[15]) / 54043195528445953);
+intent RowExcess<i64>(base: -9223372036854775808..9223372036854775807,
+        terms[16]: -9223372036854775808..9223372036854775807) -> 0..4439057 {
+    uses [CoefficientExcess];
+    ensures result == (base / 18014398509481985) * (base / 18014398509481985) +
+        (terms[0] / 18014398509481985) * (terms[0] / 18014398509481985) +
+        (terms[1] / 18014398509481985) * (terms[1] / 18014398509481985) +
+        (terms[2] / 18014398509481985) * (terms[2] / 18014398509481985) +
+        (terms[3] / 18014398509481985) * (terms[3] / 18014398509481985) +
+        (terms[4] / 18014398509481985) * (terms[4] / 18014398509481985) +
+        (terms[5] / 18014398509481985) * (terms[5] / 18014398509481985) +
+        (terms[6] / 18014398509481985) * (terms[6] / 18014398509481985) +
+        (terms[7] / 18014398509481985) * (terms[7] / 18014398509481985) +
+        (terms[8] / 18014398509481985) * (terms[8] / 18014398509481985) +
+        (terms[9] / 18014398509481985) * (terms[9] / 18014398509481985) +
+        (terms[10] / 18014398509481985) * (terms[10] / 18014398509481985) +
+        (terms[11] / 18014398509481985) * (terms[11] / 18014398509481985) +
+        (terms[12] / 18014398509481985) * (terms[12] / 18014398509481985) +
+        (terms[13] / 18014398509481985) * (terms[13] / 18014398509481985) +
+        (terms[14] / 18014398509481985) * (terms[14] / 18014398509481985) +
+        (terms[15] / 18014398509481985) * (terms[15] / 18014398509481985);
 }
-fn upperEnvelope implements UpperEnvelope {
-    return [base,positivePart,terms] = base
-        + positivePart(terms[0])
-        + positivePart(terms[1])
-        + positivePart(terms[2])
-        + positivePart(terms[3])
-        + positivePart(terms[4])
-        + positivePart(terms[5])
-        + positivePart(terms[6])
-        + positivePart(terms[7])
-        + positivePart(terms[8])
-        + positivePart(terms[9])
-        + positivePart(terms[10])
-        + positivePart(terms[11])
-        + positivePart(terms[12])
-        + positivePart(terms[13])
-        + positivePart(terms[14])
-        + positivePart(terms[15]);
+fn rowExcess implements RowExcess {
+    return [coefficientExcess,base,terms] = coefficientExcess(base) +
+        coefficientExcess(terms[0]) +
+        coefficientExcess(terms[1]) +
+        coefficientExcess(terms[2]) +
+        coefficientExcess(terms[3]) +
+        coefficientExcess(terms[4]) +
+        coefficientExcess(terms[5]) +
+        coefficientExcess(terms[6]) +
+        coefficientExcess(terms[7]) +
+        coefficientExcess(terms[8]) +
+        coefficientExcess(terms[9]) +
+        coefficientExcess(terms[10]) +
+        coefficientExcess(terms[11]) +
+        coefficientExcess(terms[12]) +
+        coefficientExcess(terms[13]) +
+        coefficientExcess(terms[14]) +
+        coefficientExcess(terms[15]);
 }
 
 // A contradictory interval is not a successful range proof.
