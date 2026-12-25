@@ -1701,10 +1701,10 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
-                    "traceHeader", "traceFields",
+                    "traceHeader", "traceFields", "signatureHead", "moduleArgument",
                     "indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
-                     "emitBlock", "emitProcs", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
+                     "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
 
 
 def check_format_contracts(functions):
@@ -1787,6 +1787,18 @@ def check_format_contracts(functions):
         from functools import reduce
         return reduce(lambda a, b: ["+", a, b], parts)
 
+    heading = ["?:", ["==", "exported", 1],
+               join(["text", "struct cl_result_"], "name", ["text", " cl_api_"], "name"),
+               join(["text", "static V z_"], "name")]
+    opened = ["?:", ["==", "countArgs", 0], ["text", "(void"], ["text", "("]]
+    name_limit = ["&&", [">", ["#", "name"], 0], ["<=", ["#", "name"], 63]]
+    rule("signatureHead", [["name", ["string"]], ["countArgs", [0, 8]], ["exported", bit]],
+         ["string"], ["==", "result", join(heading, opened)], name_limit)
+    scalar = ["?:", ["==", "asText", 1], ["text", "struct cl_string input"], ["text", "long long v"]]
+    parameter = ["?:", ["==", "width", 0], scalar, join(tag, ["text", " input"])]
+    rule("moduleArgument", [["name", ["string"]], ["position", [0, 7]], ["width", [0, 1024]],
+                            ["asText", bit]], ["string"], ["==", "result", parameter], name_limit, uses=["ArgType"])
+
     def count_text(key):
         def replace(node):
             if isinstance(node, list):
@@ -1800,7 +1812,6 @@ def check_format_contracts(functions):
     rule("listing", [["command", ["string"]]], bit, ["==", "result", ["?:", listing, 1, 0]])
     label = ["?:", ["==", "skipped", 1], ["text", "EXEMPT "],
              ["?:", ["==", "relationOnly", 1], ["text", "RELATION "], ["text", "VERIFIED "]]]
-    name_limit = ["&&", [">", ["#", "name"], 0], ["<=", ["#", "name"], 63]]
     rule("reportHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit], ["relationOnly", bit]],
          ["string"], ["==", "result", join(label, "name", ["text", " implements "], "rule", ["text", " ("])],
          ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]])
@@ -1880,7 +1891,7 @@ def check_streams(procedures, bodies):
                     [(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], value)] +
                     [("b_", at("val", "a"))] * 2,
         "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
-        "signature": [("static V z_", at("fnName", "f")), ("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
+        "moduleSignature": [("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
         "emitProcs": [("static V b_", at("bufName", "i")), ("z_", at("fnName", "entry"))],
         "boundary": [(["?:", "direct", ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
     }
@@ -1895,6 +1906,27 @@ def check_streams(procedures, bodies):
     def suffix(table, index, mode):
         return ["stream", call("put", call("showUnit", at(table, index), mode))]
 
+    # Declarations, definitions and incremental keys must name the same owner.
+    check_sites(procedures, "moduleSignature", {
+        owner: [["do", call("moduleSignature", source)]] for owner, source in (
+            ("emitProcs", "i"), ("emitDefinition", "i"), ("bodyKey", "f"),
+            ("moduleHeader", "f"), ("emitModule", "f"))})
+    limit = at("pureCount")
+    key = bodies["bodyKey"][1]
+    require(key[:2] == ["if", ["<=", "f", limit]]
+            and key[3][:1] == [["do", call("moduleSignature", "f")]],
+            "bodyKey: incorrect signature selection")
+    require(bodies["emitDefinition"][:2] == [
+        ["if", ["<=", "i", limit], [["return", call("showC", "i", 0)]], []],
+        ["do", call("moduleSignature", "i")]], "emitDefinition: incorrect signature selection")
+    start = ["set", "i", ["+", limit, 1]]
+    pending = ["<=", "i", at("nf")]
+    advance = ["set", "i", ["+", "i", 1]]
+    require(bodies["emitProcs"][9:13] == [
+        start, ["while", pending, [["do", call("moduleSignature", "i")],
+                                    ["do", call("put", ["text", ";\n"])], advance]],
+        start, ["while", pending, [["do", call("emitUnit", "i")], advance]]],
+        "emitProcs: inconsistent declaration and definition ranges")
     check_sites(procedures, "showUnit", {
         "showContract": [suffix("paramUnit", "p", 1), suffix("outUnit", "s", 1)],
         "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0), suffix("declaredUnit", "n", 0)],
@@ -1998,7 +2030,8 @@ def check_format_output(procedures):
     require(bodies.keys() == set(FORMAT_PROCEDURES), "missing formatter caller")
     check_streams(procedures, bodies)
     check_reports(procedures, bodies)
-    for name, owners in (("argType", {"moduleHeader", "moduleSignature"}),
+    for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
+                         ("moduleArgument", {"moduleSignature"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
@@ -2084,12 +2117,16 @@ def check_format_output(procedures):
 
     tag = put(call("argType", at("fnName", "f"), "j"))
     s = at("spec", "f")
-    scalar = ["?:", ["==", at("paramUnit", index(s)), ["text", "$string"]],
-              ["text", "struct cl_string input"], ["text", "long long v"]]
-    require(bodies["moduleSignature"][6:8] == [["var", "j", 0], parameters(
-        guard("j", put(["text", ", "])),
-        ["if", extent(s), [tag, put(["text", " input"])], [put(scalar)]], num("j"))],
-        "moduleSignature: incorrect parameter type")
+    heading = call("signatureHead", at("fnName", "f"), at("arity", "f"), "exported")
+    argument = call("moduleArgument", at("fnName", "f"), "j", at("extent", parameter_row("p")),
+                    ["==", at("paramUnit", "p"), ["text", "$string"]])
+    raw_arg = stream_name("V v_", at("local", ["+", ["*", "f", 64], "j"]))
+    require(bodies["moduleSignature"] == [
+        ["var", "exported", ["<=", "f", at("pureCount")]], ["stream", call("put", heading)],
+        ["var", "j", 0], parameters(
+            guard("j", put(["?:", "exported", ["text", ", "], ["text", ","]])),
+            ["if", "exported", [["var", "p", index(s)], ["stream", call("put", argument)], num("j")], [raw_arg]]),
+        ["return", call("put", ["text", ")"])]], "moduleSignature: incorrect parameter type")
     header = bodies["moduleHeader"]
     require(header[0] == ["var", "s", s] and header[25:27] == [["set", "j", 0], parameters(
         ["var", "width", extent("s")], guard("width", put(["text", "\n"]), tag,

@@ -70,6 +70,21 @@ reject("${broken}" "proof-required TraceHeader")
 string(REPLACE [=[[name,kind] return ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";]=]
                [=[[name,kind] return ",\"name\":\"" + kind + "\",\"kind\":\"" + name + "\",\"location\":";]=] broken "${original}")
 reject("${broken}" "proof-required TraceFields")
+string(REPLACE [=[[name,countArgs,exported] return (exported == 0 ?]=]
+               [=[[name,countArgs,exported] return (exported == 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required SignatureHead")
+string(REPLACE [=[" cl_api_" + name) + (countArgs == 0 ?]=]
+               [=[" cl_api_" + name) + (countArgs == 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required SignatureHead")
+string(REPLACE [=[[width] if (width > 0) { [argType,name,position]]=]
+               [=[[width] if (width > 1) { [argType,name,position]]=] broken "${original}")
+reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE [=[[argType,name,position] return argType(name,position) + " input";]=]
+               [=[[argType,name,position] return argType(name,7-position) + " input";]=] broken "${original}")
+reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE [=[[asText] return asText == 1 ? "struct cl_string input"]=]
+               [=[[asText] return asText == 0 ? "struct cl_string input"]=] broken "${original}")
+reject("${broken}" "proof-required ModuleArgument")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

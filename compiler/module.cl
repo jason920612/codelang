@@ -1,15 +1,19 @@
 // A freestanding C11 entry point. No user pointer, I/O, string parser,
 // mutable globals or runtime header crosses the application boundary.
-unverified proc moduleSignature(f) uses [parameterRow,paramUnit,extent,spec,argType,put,fnName,arity,num] {
-    [put] put("struct cl_result_"); [put,fnName,f] put(fnName[f]);
-    [put] put(" cl_api_"); [put,fnName,f] put(fnName[f]); [put] put("(");
-    [arity,f] if (!arity[f]) { [put] put("void"); }
+// The same parameter walk emits the declaration and definition. Raw
+// procedures follow pureCount and use the runtime's V convention.
+unverified proc moduleSignature(f) uses [pureCount,parameterRow,paramUnit,extent,spec,signatureHead,moduleArgument,put,fnName,arity,num,cname,local] {
+    [pureCount,f] var exported = f<=pureCount[0];
+    [put,signatureHead,fnName,f,arity,exported] stream put(signatureHead(fnName[f],arity[f],exported));
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [j] if (j) { [put] put(", "); }
-        [parameterRow,extent,spec,f,j] if (extent[parameterRow(spec[f]*8+j)]) { [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" input"); }
-        else { [put,paramUnit,spec,f,j] put(paramUnit[spec[f]*8+j]=="$string" ? "struct cl_string input" : "long long v"); }
-        [num,j] num(j);
+        [j] if (j) { [put,exported] put(exported ? ", " : ","); }
+        [exported] if (exported) {
+            [spec,f,j] var p = spec[f]*8+j;
+            [put,moduleArgument,fnName,f,j,extent,parameterRow,p,paramUnit] stream put(
+                moduleArgument(fnName[f],j,extent[parameterRow(p)],paramUnit[p]=="$string"));
+            [num,j] num(j);
+        } else { [put,cname,local,f,j] stream put(cname("V v_",local[f*64+j])); }
         [j] j = j+1;
     }
     [put] return put(")");

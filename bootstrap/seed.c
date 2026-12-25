@@ -6164,6 +6164,41 @@ const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 const char *v1=cl_ptr(t1);if(strlen(v1)>4096) cl_stop("string-length");
 if(!(((((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))) && (((long long)cl_text_length(v1)) > (0LL))) && (((long long)cl_text_length(v1)) <= (16LL))))) cl_stop("precondition");
 struct cl_string out=f_traceFields(v0,v1);return cl_write(out.data,strlen(out.data));}
+static struct cl_string f_signatureHead(const char *v0, long long v1, long long v2) {
+return cl_text_join(((v2 == (0LL)) ? cl_text_join("static V z_",v0).data : cl_text_join(cl_text_join(cl_text_join("struct cl_result_",v0).data," cl_api_").data,v0).data),((v1 == (0LL)) ? "(void" : "("));
+}
+static V z_signatureHead(V t0,V v1,V v2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>8LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+return cl_s(f_signatureHead(v0,v1,v2).data);}
+static V w_signatureHead(V t0,V v1,V v2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>8LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+struct cl_string out=f_signatureHead(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
+static struct cl_string f_moduleArgument(const char *v0, long long v1, long long v2, long long v3) {
+if((v2 > (0LL))){
+return cl_text_join(f_argType(v0, v1).data," input");
+}
+return cl_text_join(((v3 == (1LL)) ? "struct cl_string input" : "long long v"),"");
+}
+static V z_moduleArgument(V t0,V v1,V v2,V v3){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>7LL) cl_stop("argument-range");
+if(v2<0LL||v2>1024LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+return cl_s(f_moduleArgument(v0,v1,v2,v3).data);}
+static V w_moduleArgument(V t0,V v1,V v2,V v3){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>7LL) cl_stop("argument-range");
+if(v2<0LL||v2>1024LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+struct cl_string out=f_moduleArgument(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
 static V z_issue(V v_at,V v_code,V v_detail);
 static V z_lex(V v_src,V v_start,V v_file);
 static V z_error(V v_code);
@@ -6194,7 +6229,6 @@ static V z_emitBytes(V v_text);
 static V z_emitGuards(V v_e,V v_t,V v_mask);
 static V z_procExpr(V v_e,V v_t);
 static V z_emitBlock(V v_i);
-static V z_signature(V v_f);
 static V z_emitProcs(V v_entry);
 static V z_boundary(V v_f,V v_direct);
 static V z_field(V v_key,V v_lead);
@@ -7442,24 +7476,6 @@ v_i=AT(b_after,v_i);
 return cl_leave((t[0]=cl_literal(&l[28],"}\012"),z_put(t[0])));
 }
 }
-static V z_signature(V v_f){V t[3];static V l[6];cl_enter();
-{
-(t[0]=cl_literal(&l[0],"static V z_"),t[1]=AT(b_fnName,v_f),w_cname(t[0],t[1]));
-(t[0]=cl_literal(&l[1],"("),z_put(t[0]));
-if((!AT(b_arity,v_f))){
-(t[0]=cl_literal(&l[2],"void"),z_put(t[0]));
-}
-V v_j=(0LL);
-while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
-if(v_j){
-(t[0]=cl_literal(&l[3],","),z_put(t[0]));
-}
-(t[0]=cl_literal(&l[4],"V v_"),t[1]=AT(b_local,(t[1]=(t[1]=v_f,t[2]=(64LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),w_cname(t[0],t[1]));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-return cl_leave((t[0]=cl_literal(&l[5],")"),z_put(t[0])));
-}
-}
 static V z_emitProcs(V v_entry){V t[2];static V l[10];cl_enter();
 {
 if(AT(b_arity,v_entry)){
@@ -7491,7 +7507,7 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 v_i=(t[0]=AT(b_pureCount,(0LL)),t[1]=(1LL),cl_add(t[0],t[1]));
 while((t[0]=v_i,t[1]=AT(b_nf,(0LL)),t[0]<=t[1])){
-(t[0]=v_i,z_signature(t[0]));
+(t[0]=v_i,z_moduleSignature(t[0]));
 (t[0]=cl_literal(&l[6],";\012"),z_put(t[0]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
@@ -12688,7 +12704,7 @@ static V z_emitDefinition(V v_i){V t[2];static V l[7];cl_enter();
 if((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])){
 return cl_leave((t[0]=v_i,t[1]=(0LL),z_showC(t[0],t[1])));
 }
-(t[0]=v_i,z_signature(t[0]));
+(t[0]=v_i,z_moduleSignature(t[0]));
 (t[0]=cl_literal(&l[0],"{"),z_put(t[0]));
 t[0]=CL_INDEX(b_capacity,(0LL));
 b_capacity[t[0]]=AT(b_scratch,v_i);
@@ -13323,32 +13339,26 @@ if(v_width){
 return cl_leave((0LL));
 }
 }
-static V z_moduleSignature(V v_f){V t[2];static V l[10];cl_enter();
+static V z_moduleSignature(V v_f){V t[5];static V l[5];cl_enter();
 {
-(t[0]=cl_literal(&l[0],"struct cl_result_"),z_put(t[0]));
-(t[0]=AT(b_fnName,v_f),z_put(t[0]));
-(t[0]=cl_literal(&l[1]," cl_api_"),z_put(t[0]));
-(t[0]=AT(b_fnName,v_f),z_put(t[0]));
-(t[0]=cl_literal(&l[2],"("),z_put(t[0]));
-if((!AT(b_arity,v_f))){
-(t[0]=cl_literal(&l[3],"void"),z_put(t[0]));
-}
+V v_exported=(t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1]);
+(t[0]=AT(b_fnName,v_f),t[1]=AT(b_arity,v_f),t[2]=v_exported,w_signatureHead(t[0],t[1],t[2]));
 V v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
 if(v_j){
-(t[0]=cl_literal(&l[4],", "),z_put(t[0]));
+(t[0]=(v_exported?cl_literal(&l[0],", "):cl_literal(&l[1],",")),z_put(t[0]));
 }
-if(AT(b_extent,(t[0]=(t[0]=(t[0]=AT(b_spec,v_f),t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])),z_parameterRow(t[0])))){
-(t[0]=(t[0]=AT(b_fnName,v_f),t[1]=v_j,z_argType(t[0],t[1])),z_put(t[0]));
-(t[0]=cl_literal(&l[5]," input"),z_put(t[0]));
+if(v_exported){
+V v_p=(t[0]=(t[0]=AT(b_spec,v_f),t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
+(t[0]=AT(b_fnName,v_f),t[1]=v_j,t[2]=AT(b_extent,(t[2]=v_p,z_parameterRow(t[2]))),t[3]=(t[3]=AT(b_paramUnit,v_p),t[4]=cl_literal(&l[2],"$string"),t[3]==t[4]),w_moduleArgument(t[0],t[1],t[2],t[3]));
+(t[0]=v_j,z_num(t[0]));
 }
 else {
-(t[0]=((t[0]=AT(b_paramUnit,(t[0]=(t[0]=AT(b_spec,v_f),t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),t[1]=cl_literal(&l[6],"$string"),t[0]==t[1])?cl_literal(&l[7],"struct cl_string input"):cl_literal(&l[8],"long long v")),z_put(t[0]));
+(t[0]=cl_literal(&l[3],"V v_"),t[1]=AT(b_local,(t[1]=(t[1]=v_f,t[2]=(64LL),cl_mul(t[1],t[2])),t[2]=v_j,cl_add(t[1],t[2]))),w_cname(t[0],t[1]));
 }
-(t[0]=v_j,z_num(t[0]));
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-return cl_leave((t[0]=cl_literal(&l[9],")"),z_put(t[0])));
+return cl_leave((t[0]=cl_literal(&l[4],")"),z_put(t[0])));
 }
 }
 static V z_moduleHeader(V v_f){V t[2];static V l[30];cl_enter();
@@ -15050,7 +15060,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 else {
-(t[0]=v_f,z_signature(t[0]));
+(t[0]=v_f,z_moduleSignature(t[0]));
 (t[0]=AT(b_body,v_f),t[1]=(2LL),t[2]=(0LL),z_showBlock(t[0],t[1],t[2]));
 V v_i=AT(b_body,v_f);
 while((t[0]=v_i,t[1]=AT(b_lastGuard,v_f),t[0]<=t[1])){

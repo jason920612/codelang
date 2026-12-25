@@ -219,3 +219,28 @@ intent TraceFields(name: string, kind: string) -> string {
 proc traceFields implements TraceFields {
     [name,kind] return ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";
 }
+
+intent SignatureHead(name: string, countArgs: 0..8, exported: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (exported == 1 ? "struct cl_result_" + name + " cl_api_" + name :
+        "static V z_" + name) + (countArgs == 0 ? "(void" : "(");
+}
+proc signatureHead implements SignatureHead {
+    [name,countArgs,exported] return (exported == 0 ? "static V z_" + name :
+        "struct cl_result_" + name + " cl_api_" + name) + (countArgs == 0 ? "(void" : "(");
+}
+
+intent ModuleArgument(name: string, position: 0..7, width: 0..1024, asText: 0..1) -> string {
+    uses [ArgType];
+    requires #name > 0 && #name <= 63;
+    ensures result == (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
+        "struct cl_arg_" + name +
+        (position == 0 ? "_0" : position == 1 ? "_1" : position == 2 ? "_2" :
+         position == 3 ? "_3" : position == 4 ? "_4" : position == 5 ? "_5" :
+         position == 6 ? "_6" : "_7") + " input");
+}
+proc moduleArgument implements ModuleArgument {
+    [width] if (width > 0) { [argType,name,position] return argType(name,position) + " input"; }
+    [asText] return asText == 1 ? "struct cl_string input" : "long long v";
+}
