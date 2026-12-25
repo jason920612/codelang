@@ -144,21 +144,20 @@ buffer edgeTop[1];
 // Keep both indexes live without changing the original declaration order.
 buffer edgeIndex[65536];
 buffer edgeWindow[4];
-unverified proc has(list,name,owner) uses [edgeWindow,edge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
-    [list] if (!list) { [] return 0; }
+unverified proc has(list,name,owner) uses [edgeWindow,edge,scanEdge,indexEdge,edgeIndex,openEdgeList,indexedEdge,error] {
+    [list,name] if (!list || !name) { [] return 0; }
     [edgeWindow,owner,list] if (edgeWindow[owner]!=list) {
         // Most lists are short. Stop at their own sentinel, even when
         // that sentinel occupies the last cell of the entire table.
         [list] var d = list;
-        [d,list,edge] while (d<list+8 && edge[d]) {
-            [edge,d,name] if (edge[d]==name) { [d] return d; }
-            [d] d = d+1;
+        [d,list] while (d>0 && d<list+8) {
+            [scanEdge,edge,d,name] d = scanEdge(d,edge[d],name,0);
         }
+        [d] if (d<=0) { [d] return -d; }
         [edge,d] if (!edge[d]) { [] return 0; }
         [list] d = list;
         [edge,d] while (edge[d]) {
-            [indexEdge,edgeIndex,edge,d,owner] indexEdge(edgeIndex[edge[d],1],owner,d);
-            [d] d = d+1;
+            [indexEdge,edgeIndex,edge,d,owner] d = indexEdge(edgeIndex[edge[d],1],owner,d);
         }
         [openEdgeList,edgeWindow,owner,list,d] openEdgeList(edgeWindow,owner,list,d);
     }
@@ -167,7 +166,7 @@ unverified proc has(list,name,owner) uses [edgeWindow,edge,indexEdge,edgeIndex,o
     [slotId,edge,name] if (slotId && edge[slotId]!=name) { [error] error("internal-edge"); }
     [slotId] return slotId;
 }
-unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken] {
+unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken,finishEdges,seen] {
     [need] need("[");
     [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
     [base] if (!base) { [error] error("limit"); }
@@ -186,8 +185,7 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,take,readWord,declare
         }
         [need] need("]");
     }
-    [edgeTop,i] edgeTop[0] = i;
-    [base] return base;
+    [finishEdges,edgeTop,base,i,edge,seen] return finishEdges(edgeTop,base,i,edge[i],seen[i]);
 }
 unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,edge,recordDependency] {
     [has,list,name,owner] var k = has(list,name,owner);
@@ -195,11 +193,11 @@ unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,e
     [ok] if (!ok) { [issue,at,name] issue(at,"missing-dependency",name); }
     [k] return k;
 }
-unverified proc exact(list,at) uses [edge,seen,issue] {
-    [edge,list] while (edge[list]) {
-        [seen,list] if (!seen[list]) { [issue,at,edge,list] issue(at,"unused-dependency",edge[list]); }
-        [list] list = list+1;
+unverified proc exact(list,at) uses [edge,seen,issue,scanEdge] {
+    [list] while (list>0) {
+        [scanEdge,list,edge,seen] list = scanEdge(list,edge[list],0,seen[list]);
     }
+    [list] if (list<0) { [issue,at,edge,list] issue(at,"unused-dependency",edge[-list]); }
     [] return 0;
 }
 unverified proc showEdges(list,json) uses [put,edge,quote] {

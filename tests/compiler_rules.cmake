@@ -1130,6 +1130,20 @@ reject("${broken}" "update-value used")
 string(REPLACE "[modulo,firstRow] return modulo == 0 ? firstRow : -1;"
                "[modulo,firstRow] return modulo == 1 ? firstRow : -1;" broken "${original}")
 reject("${broken}" "proof-required.*DoubleDivision")
+# A clean sentinel terminates both kinds of lookup. A hit must retain
+# its own row, and a miss must advance by exactly one row.
+string(REPLACE "[cursorCell,stop] cursorCell[0] = stop;"
+               "[cursorCell,stop] cursorCell[0] = stop-1;" broken "${original}")
+reject("${broken}" "update-value cursorCell")
+string(REPLACE "if (declared == 0) { [] return 0; }"
+               "if (declared == 0) { [] return 1; }" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "binding != 0 ? position + 1 : -position"
+               "binding == 0 ? position + 1 : -position" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "declared != requested ? position + 1 : -position"
+               "declared != requested ? position : -position" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ScanEdge")
 # Keep both positions independent and the list's exclusive upper bound intact.
 string(REPLACE "owner == 0 ? ownerPos * 65536 + position"
                "owner == 1 ? ownerPos * 65536 + position" broken "${original}")

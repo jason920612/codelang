@@ -149,22 +149,54 @@ proc recordDependency implements RecordDependency {
     [binding,reference] return binding[0] == reference ? 1 : 0;
 }
 
+// Publish a disjoint list only when its sentinel is still clean. The
+// empty list and the last legal sentinel both use the same rule.
+intent FinishEdges(cursorCell[1]: 0..65535, first: 1..65535, stop: 1..65535,
+                   terminal: 0..65535, marker: 0..1024) -> 1..65535 {
+    uses [];
+    requires first == cursorCell[0] + 1 && first <= stop && terminal == 0 && marker == 0;
+    updates cursorCell[0] = stop;
+    ensures result == first && result > cursorCell[0] && result <= stop;
+}
+proc finishEdges implements FinishEdges {
+    [cursorCell,stop] cursorCell[0] = stop;
+    [first] return first;
+}
+
+// A nonzero request looks for a name. Zero looks for the first unused
+// declaration. Negative results identify a hit, zero ends the scan,
+// and the only continuation is the immediately following legal cell.
+intent ScanEdge(position: 1..65535, declared: 0..65535, requested: 0..65535,
+                binding: 0..1024) -> -65534..65535 {
+    uses [];
+    requires (position < 65535 || declared == 0) && (declared != 0 || binding == 0);
+    ensures result == (declared == 0 ? 0 :
+        (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1);
+}
+proc scanEdge implements ScanEdge {
+    [declared] if (declared == 0) { [] return 0; }
+    [requested] if (requested == 0) {
+        [binding,position] return binding != 0 ? position + 1 : -position;
+    }
+    [declared,requested,position] return declared != requested ? position + 1 : -position;
+}
+
 // One word per interned name. The low half tracks the current statement
 // or list being parsed. The high half tracks the current function's uses.
 // Both positions are absolute. Zero denotes an empty index.
 intent IndexEdge<i64>(positions[1]: 0..4294967295, owner: 0..1,
-                      position: 1..65535) -> 0..65535 {
+                      position: 1..65534) -> 2..65535 {
     uses [];
     updates positions[0] = owner == 1 ? position * 65536 + positions[0] % 65536 :
         (positions[0] / 65536) * 65536 + position;
-    ensures result == (owner == 1 ? positions[0] / 65536 : positions[0] % 65536);
+    ensures result == position + 1;
 }
 proc indexEdge implements IndexEdge {
     [positions] var localPos: 0..65535 = positions[0] % 65536;
     [positions] var ownerPos: 0..65535 = positions[0] / 65536;
     [positions,owner,position,localPos,ownerPos] positions[0] =
         owner == 0 ? ownerPos * 65536 + position : position * 65536 + localPos;
-    [owner,ownerPos,localPos] return owner == 0 ? localPos : ownerPos;
+    [position] return position + 1;
 }
 
 // Parsing advances monotonically. Any earlier position for this name

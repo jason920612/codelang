@@ -4904,6 +4904,8 @@ def check_dependency_lists():
         (0, uses[:-1] + ["b0"], "duplicate b0"),
         (2, sites[1] + ["b8"], "unused-dependency b8"),
         (0, uses + ["spare"], "unused-dependency spare"),
+        (0, uses[:8] + ["first", uses[8], "second", uses[9]], "unused-dependency first"),
+        (1, ["first", *sites[0], "second"], "unused-dependency first"),
     ]:
         lists[index][:] = changed
         graph.write_text(json.dumps(doc))
@@ -4939,6 +4941,10 @@ def check_dependency_lists():
     full = "\n".join(f"unverified proc f{i}(t)" + body for i in range(255))
     src.write_text(full)
     invoke(clc, "check", src)
+    # Keep all 65535 slots occupied. Only the name at the very last
+    # real position becomes unused, immediately before the sentinel.
+    src.write_text(full[:-len(tail)] + tail.replace("(v)", "(0)"))
+    invoke(clc, "check", src, error="unused-dependency v")
     src.write_text(full + "\nunverified proc extra() uses [] { [] return 0; }")
     invoke(clc, "check", src, error="limit")
     src.write_text(full[:-len(tail)] + f"[{','.join(right)}] {chain(right, '0')}; [] return 0; }}")

@@ -129,6 +129,26 @@ fn top implements Top { return [x,middle] = middle(x); }
     stamp = cache.stat().st_mtime_ns
     assert "cache=unchanged" in emit("// formatting\n" + program, [], [])
     assert cache.stat().st_mtime_ns == stamp
+
+    # Source and graph share the proof and C snapshots. Changing only
+    # declared edges must still produce the cold diagnostic in each format.
+    wire = json.dumps(json.loads(execute(CLC, "graph", source)[0]))
+    assert "cache=unchanged" in emit(wire, [], [])
+    saved = cache.read_bytes()
+    for original, broken, reason in [
+            (["Leaf"], [], "missing-dependency Leaf"),
+            (["x", "leaf"], ["x", "leaf", "spare"], "unused-dependency spare"),
+            (["x", "leaf"], ["x", "leaf", "x"], "duplicate x")]:
+        bad_graph = wire.replace(json.dumps(original), json.dumps(broken))
+        bad_source = program.replace(f"[{','.join(original)}]", f"[{','.join(broken)}]")
+        for invalid in (bad_source, bad_graph):
+            source.write_text(invalid)
+            args = (CLC, "emit-c", source, "top")
+            out, log = execute(*args, "--incremental", cache, ok=False)
+            assert not out and reason in log and (out, log) == execute(*args, ok=False), log
+            assert cache.read_bytes() == saved and cache.stat().st_mtime_ns == stamp
+    assert "cache=unchanged" in emit(wire, [], [])
+
     changed = program.replace("return [x] = x;", "return [x] = 0 + x;")
     emit(changed, ["leaf"], ["leaf"])
     proof = changed.replace("0 + x;", "0 + x; proof { split x at 50; }")
