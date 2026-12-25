@@ -245,14 +245,14 @@ TRACE_RECORDS = ("traceDeclare", "traceKind", "traceMatch", "traceSlot",
 TRACE_REFERENCES = ("traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceLocals", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
-                    "main", "context", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
+                    "main", "context", "effects", "effectRecord", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "visit", "resolve", "link",
                    "bind", "bindName", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
-                   "bindBuffers", "accessList", "summarize",
+                   "bindBuffers", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
                    "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
@@ -5380,13 +5380,22 @@ def check_reachability(procedures, functions, block, record):
                                       ["set", "found", 1]], []], advance(i)]]
 
     start = ["do", call("summarize", "f")]
-    show = block("showEffects")
-    require(show[:5] == [["do", call("put", ["text", ',"directEffects":'])], ["do", call("effectRecord", "f")],
-                         start, ["do", call("accessList", 1, 0)], ["do", call("accessList", 1, 1)]]
-            and show[6:8] == [
-        ["var", "j", 1], ["while", ["<=", "j", at("traceCalls")], [
-            comma([">", "j", 1]), ["do", call("quote", at("traceCalls", "j"))], advance("j")]]]
-        and show[9:12] == [["set", "j", 1], ["var", "found", 0], listing("j", at("reached", "j"))],
+    buffers = ["<", "section", 2]
+    builtins = ["==", "section", 2]
+    count = ["?:", buffers, at("nb"), ["?:", builtins, at("traceCalls"), at("nf")]]
+    name = ["?:", buffers, at("bufName", "j"), ["?:", builtins, at("traceCalls", "j"), at("fnName", "j")]]
+    take = call("takeAccess", cell("listedMode", "j"), "section")
+    select = ["||", builtins, exempt("j", at("reached", "j"))]
+    prefix = call("accessPrefix", ["!=", "f", 0], "section")
+    rows = [["var", "selected", 0], ["if", buffers, [["set", "selected", take]], [["set", "selected", select]]],
+            ["if", "selected", [comma("found"), ["do", call("quote", name)], ["set", "found", 1]], []],
+            advance("j")]
+    require(block("showEffects") == [
+        ["if", "f", [start], []], ["var", "section", 0],
+        ["while", ["<", "section", ["?:", "f", 4, 2]], [
+            ["stream", call("put", prefix)], ["var", "sizeOfList", count], ["var", "j", 1], ["var", "found", 0],
+            ["while", ["<=", "j", "sizeOfList"], rows], ["do", call("put", ["text", "]"])], advance("section")]],
+        ["return", ["?:", "f", call("put", ["text", "}"]), 0]]],
         "showEffects: wrong reachable builtin or exemption list")
     require(block("diagnosticOK")[3:6] == [["var", "f", 1], ["var", "found", 0], listing("f", 1)]
             and block("traceDictionary")[9] == ["do", call("put", ["?:", exempt("f"),
@@ -5407,10 +5416,10 @@ def check_reachability(procedures, functions, block, record):
     # of main returns immediately. No other caller can cross the two walks.
     routes = {"context", "variableContext", "emitModule"}
     owners = {"main": set(), **{n: {"main"} for n in routes},
-              "summarize": {"showEffects", "emitModule"}, "showEffects": {"context"},
-              "listedMode": {"effectRecord", "accessList", "summarize"},
+              "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord"},
+              "listedMode": {"effectRecord", "showEffects", "summarize"},
               "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
-              "accessList": {"effectRecord", "showEffects"},
+              "effectRecord": {"context", "effects"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
               "traceDeclare": {"traceBindings", "traceLocals"},
@@ -5470,9 +5479,12 @@ def check_trace_references(functions):
     rule("takeAccess", [["modeCell", [0, 3], [1]], ["writing", bit]], bit,
          ["?:", writing, ["/", mode_cell, 2], ["%", mode_cell, 2]],
          writes=["modeCell", 0, ["?:", writing, 0, mode_cell]])
-    rule("accessPrefix", [["reachable", bit], ["writing", bit]], ["string"],
-         ["?:", writing, ["text", ',"writes":['],
-          ["?:", ["==", "reachable", 1], ["text", ',"reachableEffects":{"reads":['], ["text", '],"reads":[']]])
+    reachable = ["==", "reachable", 1]
+    label = ["?:", reachable, ["text", ',"reachableEffects":{"reads":['], ["text", '],"reads":[']]
+    for section, name in enumerate(("writes", "builtins", "exemptions"), 1):
+        label = ["?:", ["==", "section", section], ["text", ',"' + name + '":['], label]
+    rule("accessPrefix", [["reachable", bit], ["section", [0, 3]]], ["string"], label,
+         ["||", reachable, ["<", "section", 2]])
     rule("startTrace", [["bindingCount", value, [1]], ["siteCount", [0, LAST_SITE], [1]], ["printed", [0, 1], [1]],
                         ["references", count], ["callees", [0, 1056]]], [0, 0], 0,
          ["&&", ["==", "references", 0], ["==", "callees", 0]],
@@ -5650,6 +5662,11 @@ def check_trace_storage(procedures, functions):
                 yield from walk(part)
         return list(walk(block(owner)))
 
+    ordered = ["?:", ["<=", "f", at("pureCount")], at("schedule", ["-", "f", 1]), "f"]
+    require(calls("effects", "effectRecord") == [[ordered, 0]]
+            and calls("context", "effectRecord") == [["f", 1]]
+            and calls("effectRecord", "showEffects") == [[0], ["f"]],
+            "incorrect direct or reachable effect request")
     access = at("traceMode", "id")
     require(block("traceAccess") == [
         ["var", "j", 1], ["var", "printed", 0], ["while", ["<=", "j", at("traceRefs")], [
@@ -7191,28 +7208,34 @@ def check_scope_index(bodies):
     def append_name(name):
         return [guard("found", put(",")), ["do", call("quote", name)], ["set", "found", 1]]
 
-    require(bodies["accessList"] == [
-        ["stream", call("put", call("accessPrefix", "reachable", "writing"))],
-        ["var", "b", 1], ["var", "found", 0], ["while", ["<=", "b", at("nb")], [
-            ["var", "selected", call("takeAccess", cell("listedMode", "b"), "writing")],
-            ["if", "selected", append_name(at("bufName", "b")), []], advance("b")]],
-        put("]", "return")], "wrong effect selection")
-
     record_body = bodies["effectRecord"]
     key = at("edge", "dep")
     copy = ["do", call("mergeUse", cell("listedMode", "b"), at("edgeMode", "dep"))]
-    require(record_body[2] == ["var", "pure", ["<=", "f", at("pureCount")]]
-            and record_body[3][:2] == ["if", "pure"] and record_body[3][3][-4:] == [
+    update_label = ["?:", [">", "writes", 1], ["text", ',"updates":['], ["text", ',"updates":']]
+    update_name = ["if", at("updateCount", "p"), [guard("listed", put(",")),
+                    ["do", call("quote", at("parameter", "p"))], ["set", "listed", 1]], []]
+    updates = [["var", "writes", at("writeCount", at("spec", "f"))],
+               ["if", "writes", [["do", call("put", update_label)], ["var", "pos", 0], ["var", "listed", 0],
+                ["while", ["<", "pos", at("arity", "f")], [
+                    ["var", "p", ["+", ["*", at("spec", "f"), 8], "pos"]], update_name, advance("pos")]],
+                guard([">", "writes", 1], put("]"))], []]]
+    require(record_body[:4] == [guard("query", put(',"directEffects":')), put('{"name":'),
+                                 ["do", call("quote", at("fnName", "f"))],
+                                 ["var", "pure", ["<=", "f", at("pureCount")]]]
+            and record_body[4][:2] == ["if", "pure"]
+            and record_body[4][2][3:5] == updates
+            and record_body[4][3][-3:] == [
                 ["var", "dep", at("uses", "f")],
                 ["while", key, [["var", "b", at("bufIndex", key)], guard("b", copy), advance("dep")]],
-                ["do", call("accessList", 0, 0)], ["do", call("accessList", 0, 1)]],
+                ["do", call("showEffects", 0)]],
             "effectRecord: wrong direct effect projection")
     key = at("edge", "d")
     target_name = ["?:", "pure", at("fnName", at("impl", at("seen", "d"))), key]
     emit_call = ["if", ["||", "pure", ["!", at("bufIndex", key)]], append_name(target_name), []]
-    require(record_body[4:] == [
+    require(record_body[5:] == [
         put(',"calls":['), ["var", "d", at("uses", ["?:", "pure", at("spec", "f"), "f"])],
-        ["var", "found", 0], ["while", key, [emit_call, advance("d")]], put("]}", "return")],
+        ["var", "found", 0], ["while", key, [emit_call, advance("d")]], put("]}"),
+        ["return", ["?:", "query", call("showEffects", "f"), 0]]],
         "effectRecord: wrong dependency order")
     require(any(block[i] == ["var", "b", at("bufIndex", key)] and
                 block[i + 1][:3] == ["if", "b", [

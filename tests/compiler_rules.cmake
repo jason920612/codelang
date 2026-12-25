@@ -807,6 +807,8 @@ string(REPLACE "return writing == 0 ? bits % 2" "return writing == 1 ? bits % 2"
 reject("${broken}" "proof-required TakeAccess")
 string(REPLACE "[reachable] return reachable == 0" "[reachable] return reachable == 1" broken "${original}")
 reject("${broken}" "postcondition AccessPrefix")
+string(REPLACE "[section] return section == 2" "[section] return section == 3" broken "${original}")
+reject("${broken}" "proof-required AccessPrefix")
 # Each change below keeps the declared graph intact. The executable proof
 # kernels must reject errors in sign selection, aliasing and tightening.
 string(REPLACE "head == 62 ? 4 : 1" "head == 62 ? 1 : 4" broken "${original}")

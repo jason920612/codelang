@@ -11,16 +11,20 @@ proc takeAccess implements TakeAccess {
     [writing,bits] return writing == 0 ? bits % 2 : bits / 2;
 }
 
-// Direct reads follow the arguments. Reachable reads open a separate
-// object. In either case writes follow the complete read list.
-intent AccessPrefix(reachable: 0..1, writing: 0..1) -> string {
+// The two direct lists follow the arguments. Reachable effects add
+// the ordered builtin calls and all reachable exemptions.
+intent AccessPrefix(reachable: 0..1, section: 0..3) -> string {
     uses [];
-    ensures result == (writing == 1 ? ",\"writes\":[" :
-        reachable == 1 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
+    requires reachable == 1 || section < 2;
+    ensures result == (section == 3 ? ",\"exemptions\":[" : section == 2 ? ",\"builtins\":[" :
+        section == 1 ? ",\"writes\":[" : reachable == 1 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
 }
 proc accessPrefix implements AccessPrefix {
-    [writing] if (writing == 1) { [] return ",\"writes\":["; }
-    [reachable] return reachable == 0 ? "],\"reads\":[" : ",\"reachableEffects\":{\"reads\":[";
+    [section] if (section == 0) {
+        [reachable] return reachable == 0 ? "],\"reads\":[" : ",\"reachableEffects\":{\"reads\":[";
+    }
+    [section] if (section == 1) { [] return ",\"writes\":["; }
+    [section] return section == 2 ? ",\"builtins\":[" : ",\"exemptions\":[";
 }
 
 // A function is unseen (0), scanning its next declared edge (positive),

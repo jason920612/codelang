@@ -216,12 +216,12 @@ unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,f
     }
     [put] return put("}");
 }
-unverified proc context(name) uses [showWaves,body,showEffects,fnIndex,bufIndex,issue,put,describe,pureCount,showGraph,spec,showProc,uses,edge,impl,seen,fnName,nf,has,contract] {
+unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showGraph,spec,showProc,uses,edge,impl,seen,fnName,nf,has,contract] {
     [fnIndex,name] var f = fnIndex[name];
     [bufIndex,name] var b = bufIndex[name];
     [f,b] if (!f && !b) { [issue,name] issue(1,"unknown-symbol",name); }
     [put] put("{\"symbol\":"); [describe,name,f,b] describe(name,f,b);
-    [f] if (f) { [showEffects,f] showEffects(f); }
+    [f] if (f) { [effectRecord,f] effectRecord(f,1); }
     [f,pureCount] var pure = f && f<=pureCount[0];
     [pure,body,f] if (pure && !body[f]) { [showWaves,f] showWaves(f); }
     [put] put(",\"definition\":");

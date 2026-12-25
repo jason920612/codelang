@@ -791,7 +791,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("enforce", "isExempt(1, f,", "isExempt(0, f,", check_trace_storage, "wrong strict exemption gate"),
         ("emitModule", "isExempt(reached[i], i,", "isExempt(reached[i * 0], i,",
          check_trace_storage, "wrong module exemption gate"),
-        ("showEffects", "quote(traceCalls[j])", "quote(traceCalls[0 * j])",
+        ("showEffects", "traceCalls[j]", "traceCalls[0 * j]",
          check_trace_storage, "wrong reachable builtin or exemption list"),
         ("bind", "operatorType(family, j, bits)", "operatorType(family, bits, j)",
          check_edge_index, "incorrect operator typing"),

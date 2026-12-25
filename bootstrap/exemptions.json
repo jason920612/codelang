@@ -1,5 +1,4 @@
 {
-  "accessList": 12,
   "add": 24,
   "append": 8,
   "applyUpdate": 19,
@@ -146,7 +145,7 @@
   "showC": 49,
   "showContract": 45,
   "showEdges": 9,
-  "showEffects": 23,
+  "showEffects": 22,
   "showExpr": 125,
   "showGraph": 29,
   "showLocation": 5,

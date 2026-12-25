@@ -5,22 +5,8 @@ buffer edgeMode[65536];
 buffer listedMode[513];
 buffer peakCells[1025];
 
-unverified proc accessList(reachable,writing) uses [put,accessPrefix,nb,listedMode,takeAccess,quote,bufName] {
-    [put,accessPrefix,reachable,writing] stream put(accessPrefix(reachable,writing));
-    [] var b = 1;
-    [] var found = 0;
-    [b,nb] while (b<=nb[0]) {
-        [takeAccess,listedMode,b,writing] var selected = takeAccess(listedMode[b,1],writing);
-        [selected] if (selected) {
-            [found] if (found) { [put] put(","); }
-            [quote,bufName,b] quote(bufName[b]);
-            [] found = 1;
-        }
-        [b] b = b+1;
-    }
-    [put] return put("]");
-}
-unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,accessList,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
+unverified proc effectRecord(f,query) uses [viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
+    [query] if (query) { [put] put(",\"directEffects\":"); }
     [put] put("{\"name\":"); [quote,fnName,f] quote(fnName[f]);
     [f,pureCount] var pure = f<=pureCount[0];
     [pure] if (pure) {
@@ -29,8 +15,7 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
         // List each writable parameter once in signature order.
         [writeCount,spec,f] var writes = writeCount[spec[f]];
         [writes] if (writes) {
-            [put] put(",\"updates\":");
-            [writes] if (writes>1) { [put] put("["); }
+            [put,writes] put(writes>1 ? ",\"updates\":[" : ",\"updates\":");
             [] var pos = 0;
             [] var listed = 0;
             [pos,arity,f] while (pos<arity[f]) {
@@ -61,8 +46,7 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
             [b] if (b) { [mergeUse,listedMode,b,edgeMode,dep] mergeUse(listedMode[b,1],edgeMode[dep]); }
             [dep] dep = dep+1;
         }
-        [accessList] accessList(0,0);
-        [accessList] accessList(0,1);
+        [showEffects] showEffects(0);
     }
     // Calls keep their declared dependency order in both dialects.
     [put] put(",\"calls\":[");
@@ -76,7 +60,8 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
         }
         [d] d = d+1;
     }
-    [put] return put("]}");
+    [put] put("]}");
+    [query,showEffects,f] return query ? showEffects(f) : 0;
 }
 // Store direct edges once. The whole surface is checked before publishing
 // any result. No transitive lists are duplicated in this file.
@@ -94,7 +79,7 @@ unverified proc effects() uses [put,nb,quote,bufName,num,size,nf,pureCount,sched
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [f] if (f>1) { [put] put(","); }
-        [effectRecord,f,pureCount,schedule] effectRecord(f<=pureCount[0] ? schedule[f-1] : f);
+        [effectRecord,f,pureCount,schedule] effectRecord(f<=pureCount[0] ? schedule[f-1] : f,0);
         [f] f = f+1;
     }
     [put] return put("]}");
@@ -133,29 +118,32 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
     }
     [] return 0;
 }
-unverified proc showEffects(f) uses [isExempt,summarize,put,effectRecord,accessList,traceCalls,quote,nf,reached,pureCount,exempt,fnName] {
-    // Finish the direct lists before reusing the table for the union.
-    [put] put(",\"directEffects\":"); [effectRecord,f] effectRecord(f);
-    [summarize,f] summarize(f);
-    [accessList] accessList(1,0);
-    [accessList] accessList(1,1);
-    [put] put(",\"builtins\":[");
-    [] var j = 1;
-    [j,traceCalls] while (j<=traceCalls[0]) {
-        [j] if (j>1) { [put] put(","); }
-        [quote,traceCalls,j] quote(traceCalls[j]);
-        [j] j = j+1;
-    }
-    [put] put("],\"exemptions\":[");
-    [] j = 1;
-    [] var found = 0;
-    [j,nf] while (j<=nf[0]) {
-        [isExempt,reached,j,pureCount,exempt] if (isExempt(reached[j],j,pureCount[0],exempt[j])) {
-            [found] if (found) { [put] put(","); }
-            [quote,fnName,j] quote(fnName[j]);
-            [] found = 1;
+// Zero emits only direct accesses. The write pass always drains
+// listedMode before a transitive walk can reuse it for another set.
+unverified proc showEffects(f) uses [summarize,put,accessPrefix,nb,traceCalls,nf,takeAccess,listedMode,isExempt,reached,pureCount,exempt,quote,bufName,fnName] {
+    [f] if (f) { [summarize,f] summarize(f); }
+    [] var section = 0;
+    [section,f] while (section<(f ? 4 : 2)) {
+        [put,accessPrefix,f,section] stream put(accessPrefix(f!=0,section));
+        [section,nb,traceCalls,nf] var sizeOfList = section<2 ? nb[0] : section==2 ? traceCalls[0] : nf[0];
+        [] var j = 1;
+        [] var found = 0;
+        [j,sizeOfList] while (j<=sizeOfList) {
+            [] var selected = 0;
+            [section] if (section<2) {
+                [takeAccess,listedMode,j,section] selected = takeAccess(listedMode[j,1],section);
+            } else {
+                [section,isExempt,reached,j,pureCount,exempt] selected = section==2 || isExempt(reached[j],j,pureCount[0],exempt[j]);
+            }
+            [selected] if (selected) {
+                [found] if (found) { [put] put(","); }
+                [quote,section,bufName,j,traceCalls,fnName] quote(section<2 ? bufName[j] : section==2 ? traceCalls[j] : fnName[j]);
+                [] found = 1;
+            }
+            [j] j = j+1;
         }
-        [j] j = j+1;
+        [put] put("]");
+        [section] section = section+1;
     }
-    [put] return put("]}");
+    [f,put] return f ? put("}") : 0;
 }

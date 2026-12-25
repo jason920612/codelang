@@ -1870,7 +1870,7 @@ def check_symbol_writes(procedures, specs, buffers):
                       "checkProcExpr": ("mergeUse", "edgeMode", "idx"),
                       "effectRecord": ("mergeUse", "listedMode", "b"),
                       "summarize": ("mergeUse", "listedMode", "b"),
-                      "accessList": ("takeAccess", "listedMode", "b")}
+                      "showEffects": ("takeAccess", "listedMode", "j")}
     schedule = {"state", "visitParent", "scheduled", "schedule", "cellsUsed", "peakCells"}
     schedule_writers = [
         ("sortFn", "startVisit", {"state", "visitParent"}),
@@ -2702,11 +2702,9 @@ def check(source, graph, effects):
             ("bindBuffers", ["call", "requireEdge", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
              ["call", "requireEdge", "d", "name", ["at", "loc", "a"], 1, 0]),
             ("summarize", ["at", "edgeMode", "d"], ["at", "edgeMode", "b"]),
-            ("accessList", ["slice", "listedMode", "b", 1], ["slice", "listedMode", 0, 1]),
-            ("accessList", ["call", "accessPrefix", "reachable", "writing"], ["call", "accessPrefix", "reachable", 1]),
-            ("accessList", ["at", "bufName", "b"], ["at", "bufName", 0]),
             ("effectRecord", ["at", "edgeMode", "dep"], ["at", "edgeMode", "b"]),
-            ("effectRecord", ["call", "accessList", 0, 1], ["call", "accessList", 0, 0]),
+            ("effectRecord", ["call", "showEffects", 0], ["call", "showEffects", "f"]),
+            ("effectRecord", ["?:", "query", ["call", "showEffects", "f"], 0], 0),
             ("effectRecord", ["at", "seen", "d"], ["at", "seen", "f"]),
             ("sortFn", ["at", "peakCells", "g"], ["at", "cellsUsed", "g"]),
             ("sortFn", ["slice", "peakCells", ["at", "visitParent", "f"], 1], ["slice", "peakCells", 0, 1]),
@@ -3212,7 +3210,13 @@ def check(source, graph, effects):
             ("summarize", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
              ["slice", "traceBits", ["/", "key", 32], 1]),
             ("summarize", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
-            ("showEffects", ["call", "accessList", 1, 0], ["call", "accessList", 1, 1]),
+            ("context", ["call", "effectRecord", "f", 1], ["call", "effectRecord", "f", 0]),
+            ("showEffects", ["?:", "f", 4, 2], 4),
+            ("showEffects", ["slice", "listedMode", "j", 1], ["slice", "listedMode", 0, 1]),
+            ("showEffects", ["call", "accessPrefix", ["!=", "f", 0], "section"], ["call", "accessPrefix", 1, 1]),
+            ("showEffects", ["call", "takeAccess", ["slice", "listedMode", "j", 1], "section"], 1),
+            ("showEffects", ["at", "bufName", "j"], ["at", "bufName", 0]),
+            ("showEffects", ["at", "traceCalls", 0], ["at", "nf", 0]),
             ("showEffects", ["at", "traceCalls", "j"], ["at", "traceCalls", 0]),
             ("showEffects", ["at", "reached", "j"], ["at", "reached", "f"]),
             ("emitModule", ["at", "reached", "i"], ["at", "reached", "f"]),
@@ -3256,7 +3260,7 @@ def check(source, graph, effects):
         for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
                             ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures"),
                             ("mergeUse", "updates"), ("takeAccess", "updates"), ("takeAccess", "ensures"),
-                            ("accessPrefix", "ensures"),
+                            ("accessPrefix", "ensures"), ("accessPrefix", "requires"),
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
