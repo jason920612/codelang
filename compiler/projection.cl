@@ -387,11 +387,11 @@ fn entryValue implements EntryValue {
 // Only exact equality facts carry affine coefficients. Discrete choices
 // also use direction zero and must never be treated as equations.
 intent EquationFact(factType: 0..3, side: -1..7) -> 0..1 {
-    uses [];
+    uses [AffineFact];
     ensures result == ((factType == 0 || factType == 2) && side == 0 ? 1 : 0);
 }
 fn equationFact implements EquationFact {
-    return [factType,side] = side != 0 || factType == 1 || factType == 3 ? 0 : 1;
+    return [side,affineFact,factType] = side == 0 ? affineFact(factType) : 0;
 }
 
 // Count the union of the two rows' nonzero columns. A third column or

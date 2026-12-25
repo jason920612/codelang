@@ -70,17 +70,16 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
     [projectFact,lo,v,hi,delta,origin] projectFact(lo[v,1],hi[v,1],delta[v*16,16],origin[v],0,0,0,0);
     [] var j = 1;
     [j,facts] while (j<=facts[0]) {
-        [affineFact,choiceKind,j] if (affineFact(choiceKind[j])) {
-            [residualTerms,residualRow,delta,v,j] residualTerms(
-                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],1,0);
-            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,direction] projectFact(
-                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],1,0),
-                1,0,direction[j],direction[j]);
-            [residualTerms,residualRow,delta,v,j] residualTerms(
-                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],-1,0);
-            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,direction] projectFact(
-                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],-1,0),
-                -1,0,direction[j],direction[j]);
+        // An affine fact contributes once with each sign. Use the same
+        // weight for the entire row, its constant and the premise.
+        [affineFact,choiceKind,j] var weight = affineFact(choiceKind[j]);
+        [weight] while (weight) {
+            [residualTerms,residualRow,delta,v,j,weight] residualTerms(
+                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],weight,0);
+            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,weight,direction] projectFact(
+                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],weight,0),
+                weight,0,direction[j],direction[j]);
+            [weight] weight = weight==1 ? -1 : 0;
         }
         [j] j = j+1;
     }

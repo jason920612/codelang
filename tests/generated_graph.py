@@ -3188,6 +3188,10 @@ def check(source, graph, effects):
             ("pinEquations", ["slice", "axisOffset", "y", 1], ["slice", "axisOffset", "x", 1]),
             ("evaluateGuard", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
             ("evaluateGuard", ["==", "k", ["text", "&&"]], ["==", "k", ["text", "||"]]),
+            ("evaluateGuard", ["+", "resumeAt", 1], "resumeAt"),
+            ("entryWitness", ["call", "equationFact", ["at", "choiceKind", "b"], ["at", "direction", "b"]], 1),
+            ("entryWitness", ["call", "pinEquations", "a", "b", 0, "n"], 0),
+            ("separateIndices", ["call", "equationFact", ["at", "choiceKind", "linked"], ["at", "direction", "linked"]], 0),
             ("evaluateGuard", ["call", "firstSample", "axisSource", "e"], 0),
             ("evaluateGuard", ["slice", "chosenCell", "address", 1], ["slice", "chosenCell", 0, 1]),
             ("evaluateGuard", ["at", "extent", "d"], 0),
@@ -3313,12 +3317,14 @@ def check(source, graph, effects):
             ("inRange", ["slice", "delta", ["*", "b", 16], 16], ["slice", "delta", ["*", "a", 16], 16]),
             ("inRange", ["at", "origin", "b"], ["at", "origin", "a"]),
             ("refine", ["call", "residualTerm", ["at", "origin", "v"], ["at", "origin", "j"],
-                        ["at", "origin", "j"], -1, 0], 0),
+                        ["at", "origin", "j"], "weight", 0], 0),
+            ("refine", ["?:", ["==", "weight", 1], -1, 0], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
         for name, field in (("zeroMultiple", "requires"), ("zeroMultiple", "ensures"), ("zeroMultiple", "inputs"),
                             ("firstAxis", "ensures"), ("rangeState", "ensures"),
+                            ("equationFact", "ensures"), ("equationFact", "uses"),
                             ("scaledBound", "output"), ("dividedBound", "requires"), ("applyBound", "updates"),
                             ("coefficientExcess", "ensures"), ("rowExcess", "ensures"), ("differenceTerms", "updates"),
                             ("premiseSign", "ensures"), ("projectRange", "updates"), ("projectBound", "inputs"),

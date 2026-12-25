@@ -1620,8 +1620,8 @@ string(REPLACE "[offset,chosen] offset[0] = chosen;"
                "[offset,chosen] offset[0] = chosen+1;" broken "${original}")
 reject("${broken}" "update-value offset")
 # Equation proofs require current exact facts and a complete support check.
-string(REPLACE "side != 0 || factType == 1"
-               "side == 0 || factType == 1" broken "${original}")
+string(REPLACE "side == 0 ? affineFact(factType) : 0"
+               "side != 0 ? affineFact(factType) : 0" broken "${original}")
 reject("${broken}" "postcondition.*EquationFact")
 string(REPLACE "[axis,active] if (axis >= active)"
                "[axis,active] if (axis > active)" broken "${original}")

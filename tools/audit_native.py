@@ -4814,7 +4814,8 @@ def check_region_history(bodies):
         "distinctIndices: incorrect index pair")
 
 
-def operand_choice(first="firstTrue"):
+def operand_choice():
+    first = ["&&", "resumeAt", at("evalValue", at("child", ["*", "e", 8]))]
     def kind(token):
         return ["==", "k", ["text", token]]
     return call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), first, kind("&&"), kind("||"))
@@ -4844,8 +4845,7 @@ def check_invocation(body):
                                    cell("evalValue", "savedNode"), value, "frame")],
              ["set", "e", "savedNode"], ["set", "f", "savedParent"]]
     fresh = ["set", "resumeAt", 0]
-    first = ["&&", "resumeAt", at("evalValue", at("child", ["*", "e", 8]))]
-    descend = [["var", "k", at("op", "e")], ["set", "resumeAt", operand_choice(first)],
+    descend = [["var", "k", at("op", "e")], ["set", "resumeAt", operand_choice()],
         ["if", [">=", "resumeAt", 0], [
             ["set", "linkIndex", call("childEdge", "e", "resumeAt")],
             ["set", "e", at("child", "linkIndex")], fresh], [
@@ -5983,7 +5983,9 @@ def check_range_flow(procedures):
         ["do", call("projectFact", *endpoints, terms("v"), at("origin", "v"), 0, 0, 0, 0)],
         ["var", "j", 1],
         ["while", ["<=", "j", at("facts")], [
-            affine("j", [*project(1, 0), *project(-1, 0)]), advance("j")]], finish])
+            ["var", "weight", call("affineFact", at("choiceKind", "j"))],
+            ["while", "weight", [*project("weight", 0),
+                ["set", "weight", ["?:", ["==", "weight", 1], -1, 0]]]], advance("j")]], finish])
 
     state = call("rangeState", at("lo", "v"), at("hi", "v"), "left", "right")
     refresh = ["set", "verdict", state]
@@ -6021,7 +6023,7 @@ def check_range_flow(procedures):
 
 
 RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
-                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "premiseSign", "projectRange",
+                   "abs", "fitsCoefficient", "ratioStep", "zeroMultiple", "affineFact", "equationFact", "premiseSign", "projectRange",
                    "projectBound", "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
                    "projectionFactor", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
 
@@ -6120,6 +6122,9 @@ def check_range_rules(functions):
     rule("applyBound", cells + [["limit", domain]] + params[2:], [0, 0], 0, ["!=", k, 0], writes)
     rule("affineFact", [["factKind", [0, 3]]], bit,
          choose(["||", ["==", "factKind", 0], ["==", "factKind", 2]]), width="i32")
+    affine = ["||", ["==", "factType", 0], ["==", "factType", 2]]
+    rule("equationFact", [["factType", [0, 3]], ["side", [-1, 7]]], bit,
+         choose(["&&", affine, ["==", "side", 0]]), uses=["AffineFact"], width="i32")
     rule("premiseSign", [["coefficient", sign], ["originalSign", sign]], sign,
          ["*", "coefficient", "originalSign"], width="i32")
     r = 3*m
@@ -8920,6 +8925,10 @@ def check_entry_contracts(functions):
                 name + ": incorrect coordinate arithmetic")
 
 
+def equation(row):
+    return call("equationFact", at("choiceKind", row), at("direction", row))
+
+
 def check_entry_witness(procedures):
     """A proposed offset cannot itself establish the truth of a precondition."""
     from prove_runtime import require, MIN, MAX
@@ -8997,13 +9006,12 @@ def check_entry_witness(procedures):
     require(bodies["evaluateGuard"] == [
         *debit(1),
         ["var", "k", at("op", "e")], ["if", kind("call"), fail("contract"), []],
-        ["var", "resumeAt", 0], ["var", "more", 1],
-        ["while", "more", [
-            ["var", "firstTrue", ["&&", "resumeAt", ["!=", first, 0]]],
-            ["var", "pos", operand_choice()],
-            ["if", ["<", "pos", 0], [["set", "more", 0]], [
-                reject(["!", call("evaluateGuard", at("child", ["+", index, "pos"]))]),
-                ["set", "resumeAt", ["+", "pos", 1]]]]]],
+        ["var", "resumeAt", 0],
+        ["while", [">=", "resumeAt", 0], [
+            ["set", "resumeAt", operand_choice()],
+            ["if", [">=", "resumeAt", 0], [
+                reject(["!", call("evaluateGuard", at("child", ["+", index, "resumeAt"]))]),
+                ["set", "resumeAt", ["+", "resumeAt", 1]]], []]]],
         reject(["&&", kind("span"), ["!", call("spanFits", first, at("evalValue", at("child", ["+", index, 1])),
                call("len", at("env", call("argumentSlot", 64, at("slot", "e")))))]]),
         ["if", kind("at"), sample, []],
@@ -9139,6 +9147,22 @@ def check_entry_witness(procedures):
     def coefficient(row, col):
         return at("delta", ["+", ["*", row, 16], col])
 
+    def pin(sign):
+        return call("pinEquations", "a", "b", sign, "n")
+
+    pair = [["var", "plus", pin(1)], ["var", "minus", pin(-1)],
+            ["if", ["&&", ["<", "plus", 0], ["<", "minus", 0]], [["do", pin(0)]], []]]
+    for row, start in (("b", ["+", "a", 1]), ("a", 1)):
+        pair = [["var", row, start], ["while", ["<=", row, at("facts")], [
+            ["if", equation(row), pair, []], ["set", row, ["+", row, 1]]]]]
+    require(bodies["entryWitness"][4:6] == pair, "entryWitness: incorrect equation pairs")
+    require(bodies["separateIndices"][2][2][:3] == [
+        ["var", "width", coefficient(at("axisRow", "j"), "j")],
+        ["var", "linked", at("facts")],
+        ["while", "linked", [
+            ["if", ["&&", equation("linked"), coefficient("linked", "j")], [["set", "width", 0]], []],
+            ["set", "linked", ["-", "linked", 1]]]]], "separateIndices: incorrect linked equations")
+
     col = coefficient("i", "j")
     single = ["&&", [">=", "single", 0], ["<", "single", "n"]]
     scale = call("exactSlope", coefficient("i", "single"), coefficient(at("axisRow", "single"), "single"))
@@ -9180,8 +9204,7 @@ def check_entry_witness(procedures):
               ["var", "mode", ["?:", plus, 0, ["?:", "first", 1, -1]]],
               ["var", "peer", at("lo", ["?:", "first", "right", "left"])],
               ["var", "point", call("inverseEnd", total, total, "peer", "peer", "mode", 0)],
-              ["var", "moved", call("alignTrial", cell("axisBase", "j"), at("axisCeil", "j"), "point", "adjusted")],
-              ["set", "adjusted", "moved"]]
+              ["set", "adjusted", call("alignTrial", cell("axisBase", "j"), at("axisCeil", "j"), "point", "adjusted")]]
     choose = [["var", "left", at("identity", at("formA", "root"))],
               ["var", "right", at("identity", at("formB", "root"))], ["set", "j", 0],
               ["while", ["&&", ["<", "j", "n"], unfit], [step]], ["if", ["<", "j", "n"], adjust, []]]
@@ -9339,9 +9362,6 @@ def check_equation_projection(procedures):
         if not isinstance(tree, list):
             return 0
         return int(tree[:2] == ["call", "projectEquations"]) + sum(occurrences(node) for node in tree)
-
-    def equation(row):
-        return call("equationFact", at("choiceKind", row), at("direction", row))
 
     def advance(name):
         return ["set", name, ["+", name, 1]]

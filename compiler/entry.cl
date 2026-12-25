@@ -24,14 +24,12 @@ unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joine
     [op,e] var k = op[e];
     [k] if (k=="call") { [error] error("contract"); }
     [] var resumeAt = 0;
-    [] var more = 1;
-    [more] while (more) {
-        [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;
-        [nextOperand,count,e,resumeAt,k,firstTrue] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,k=="&&",k=="||");
-        [pos] if (pos<0) { [] more = 0; }
-        else {
-            [evaluateGuard,child,e,pos] if (!evaluateGuard(child[e*8+pos])) { [] return 0; }
-            [pos] resumeAt = pos+1;
+    [resumeAt] while (resumeAt>=0) {
+        [nextOperand,count,e,resumeAt,k,evalValue,child] resumeAt = nextOperand(count[e],resumeAt,k=="?:",
+            resumeAt && evalValue[child[e*8]],k=="&&",k=="||");
+        [resumeAt] if (resumeAt>=0) {
+            [evaluateGuard,child,e,resumeAt] if (!evaluateGuard(child[e*8+resumeAt])) { [] return 0; }
+            [resumeAt] resumeAt = resumeAt+1;
         }
     }
     [k,spanFits,evalValue,child,e,len,env,argumentSlot,slot] if (k=="span" &&
@@ -283,7 +281,7 @@ unverified proc pinEquations(a,b,k,n) uses [chargeSteps,steps,error,origin,delta
 // This only proposes another witness, never a premise for the body.
 buffer excluded[121];
 buffer projected[16];
-unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,chargeSteps,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
+unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,equationFact,facts,choiceKind,direction,axisRow,axisMin,axisMax,axisOffset,chargeSteps,steps,error,axisKey,opaque,projected,entryValue,excluded,axisSample,target,axisSource,delta] {
     [] var changed = 0;
     [] var j = 0;
     [j,n] while (j<n) {
@@ -292,7 +290,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
         // would break that equality. Prefer an independent index.
         [facts] var linked = facts[0];
         [linked] while (linked) {
-            [affineFact,choiceKind,linked,direction,delta,j] if (affineFact(choiceKind[linked]) && !direction[linked] && delta[linked*16+j]) { [] width = 0; }
+            [equationFact,choiceKind,linked,direction,delta,j] if (equationFact(choiceKind[linked],direction[linked]) && delta[linked*16+j]) { [] width = 0; }
             [linked] linked = linked-1;
         }
         [width,axisMin,j,axisMax] if (width && axisMin[j]<axisMax[j]) {
@@ -342,7 +340,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,affineFa
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,trialMove,moveCoordinate,trialResidual,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,equationFact,separateIndices,readCount,axisCeil,pinEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,trialMove,moveCoordinate,trialResidual,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -366,10 +364,10 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
     }
     [] var a = 1;
     [a,facts] while (a<=facts[0]) {
-        [affineFact,choiceKind,a,direction] if (affineFact(choiceKind[a]) && !direction[a]) {
+        [equationFact,choiceKind,a,direction] if (equationFact(choiceKind[a],direction[a])) {
             [a] var b = a+1;
             [b,facts] while (b<=facts[0]) {
-                [affineFact,choiceKind,b,direction] if (affineFact(choiceKind[b]) && !direction[b]) {
+                [equationFact,choiceKind,b,direction] if (equationFact(choiceKind[b],direction[b])) {
                     [pinEquations,a,b,n] var plus = pinEquations(a,b,1,n);
                     [pinEquations,a,b,n] var minus = pinEquations(a,b,-1,n);
                     [plus,minus] if (plus<0 && minus<0) {
@@ -452,8 +450,7 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
                 [formKind,root,first] var mode = formKind[root]=="+" ? 0 : first ? 1 : -1;
                 [lo,first,left,right] var peer = lo[first ? right : left];
                 [inverseEnd,lo,total,peer,mode] var point = inverseEnd(lo[total],lo[total],peer,peer,mode,0);
-                [alignTrial,axisBase,axisCeil,j,point,adjusted] var moved = alignTrial(axisBase[j,1],axisCeil[j],point,adjusted);
-                [moved] adjusted = moved;
+                [alignTrial,axisBase,axisCeil,j,point,adjusted] adjusted = alignTrial(axisBase[j,1],axisCeil[j],point,adjusted);
             }
         }
     }
