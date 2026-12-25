@@ -93,7 +93,7 @@
     "moduleSignature": {"statements": 18, "expressions": 61, "dependencySlots": 65},
     "multiply": {"statements": 57, "expressions": 345, "dependencySlots": 264},
     "need": {"statements": 3, "expressions": 9, "dependencySlots": 14},
-    "nextRoot": {"statements": 20, "expressions": 111, "dependencySlots": 113},
+    "nextRoot": {"statements": 19, "expressions": 109, "dependencySlots": 110},
     "offsetEvidence": {"statements": 27, "expressions": 211, "dependencySlots": 158},
     "parseExpr": {"statements": 19, "expressions": 80, "dependencySlots": 77},
     "parseFactors": {"statements": 20, "expressions": 78, "dependencySlots": 68},

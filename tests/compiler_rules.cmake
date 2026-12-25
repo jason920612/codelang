@@ -724,6 +724,24 @@ string(REPLACE "needCells <= 1024 - prior" "needCells < 1024 - prior" broken "${
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "baseFrame <= 65408" "baseFrame < 65408" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[resultCell,value] resultCell[0] = value;"
+               "[resultCell,value] resultCell[0] = value / 2;" broken "${original}")
+reject("${broken}" "update-value resultCell")
+string(REPLACE "[cursorCell] cursorCell[0] = cursorCell[0] + 1;"
+               "[cursorCell] cursorCell[0] = cursorCell[0] + 0;" broken "${original}")
+reject("${broken}" "update-value cursorCell")
+string(REPLACE "cursorCell[0] < nodes ? orderedRows[cursorCell[0]] : 0;"
+               "cursorCell[0] < nodes ? orderedRows[cursorCell[0]] : 1;" broken "${original}")
+reject("${broken}" "proof-required PublishPure")
+string(REPLACE "cursorCell[0] < nodes ? orderedRows[cursorCell[0]] : 0;"
+               "cursorCell[0] < nodes ? orderedRows[0] : 0;" broken "${original}")
+reject("${broken}" "output-range publishPure")
+string(REPLACE "cursorCell[0] < nodes ? orderedRows[cursorCell[0]] : 0;"
+               "cursorCell[0] <= nodes ? orderedRows[cursorCell[0]] : 0;" broken "${original}")
+reject("${broken}" "index-range orderedRows")
+string(REPLACE "orderedRows[cursorCell[0]+1] < functionId*32+nodes"
+               "orderedRows[cursorCell[0]+1] <= functionId*32+nodes" broken "${original}")
+reject("${broken}" "output-range publishPure")
 string(REPLACE "firstTrue == 0 ? 2 : 1" "firstTrue == 0 ? 1 : 2" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "firstTrue == 1 ? orOp : andOp"

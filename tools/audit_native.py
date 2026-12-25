@@ -876,11 +876,11 @@ def check_integer_rules(functions):
 
 
 DEFINITION_FUNCTIONS = ("sameNode", "extendMatch", "matchOperands", "directPost", "returnExpression",
-                        "advanceTemp", "tempUse", "saveOperands")
+                        "advanceTemp", "tempUse", "saveOperands", "initBody", "finishNode", "dataSlot", "publishPure")
 
 
 def check_definition_rules(functions):
-    """Contract gates for skipping a repeated check and for saving raw C arguments."""
+    """Definition shortcuts, argument saves and execution of scheduled nodes."""
     from functools import reduce
 
     def both(*tests):
@@ -889,6 +889,42 @@ def check_definition_rules(functions):
     rule = contract_rule(functions, DEFINITION_FUNCTIONS, "definition")
     bit, row, optional = [0, 1], [1, 65535], [0, 65535]
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    # A pure call starts at cursor zero. The order table stores absolute
+    # row IDs, while the destination in the current frame is relative.
+    statements, block = [0, 16383], ["==", "block", 0]
+    rule("initBody", [["cursorCell", statements, [1]], ["block", statements], ["head", statements],
+                      ["statementRoot", optional], ["dataRoot", optional]], row,
+         ["?:", block, "dataRoot", "statementRoot"],
+         ["?:", block, both(["==", "head", 0], [">", "dataRoot", 0]),
+          both([">=", "head", "block"], [">", "statementRoot", 0])], ["cursorCell", 0, "head"])
+    fn, node, count, position = [1, 1024], [32, 32799], [1, 32], [0, 32799]
+    start, end = ["*", "owner", 32], ["+", "placed", 1]
+    rule("finishNode", [["status", [-1, 32], [1]], ["scheduleCell", position, [1]], ["owner", fn],
+                        ["rowId", node], ["placed", [0, 31]], ["total", count], ["level", count]], count,
+         both(["==", "result", end], ["<=", "level", "result"], ["<=", "result", "total"]),
+         both(["==", at("status"), -1], ["==", at("scheduleCell"), 0], ["<", "placed", "total"],
+              [">=", "rowId", start], ["<", "rowId", ["+", start, "total"]], ["<=", "level", end]),
+         [["status", 0, "level"], ["scheduleCell", 0, "rowId"]], full_post=True)
+    base, local = ["*", "functionId", 32], ["+", "baseFrame", "params"]
+    rule("dataSlot", [["baseFrame", [0, 65472]], ["params", [0, 8]], ["functionId", fn], ["rowId", node],
+                      ["nodes", count]], [0, 65511],
+         both(["==", "result", ["-", ["+", local, "rowId"], base]], [">=", "result", local],
+              ["<", "result", ["+", local, "nodes"]]),
+         both(["==", ["%", "baseFrame", 64], 0], [">=", "rowId", base], ["<", "rowId", ["+", base, "nodes"]]),
+         uses=["FrameSlot"], full_post=True)
+    cursor = at("cursorCell")
+    following = ["+", cursor, 1]
+    done, selected = ["==", following, "nodes"], at("orderedRows", following)
+
+    def owned(value):
+        return ["||", done, both([">=", value, base], ["<", value, ["+", base, "nodes"]])]
+
+    rule("publishPure", [["cursorCell", [0, 32], [1]], ["resultCell", full, [1]], ["value", full],
+                         ["nodes", count], ["orderedRows", full, [32]], ["functionId", fn]], position,
+         both(["==", "result", ["?:", done, 0, selected]], owned("result")),
+         both(["<", cursor, "nodes"], owned(selected)),
+         [["resultCell", 0, "value"], ["cursorCell", 0, following]], width="i64", full_post=True)
+
     fields = [("kind", row), ("value", full), ("slot", [0, 63]), ("arity", [0, 8])]
     same = both(*[["==", name + "A", name + "B"] for name, _ in fields])
     rule("sameNode", [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"],
@@ -4309,7 +4345,7 @@ def check_frame_access(procedures):
         "stepFlow": [prefix, env(scalar("varSlot", "i")), prefix,
                      env(arg("frame", at("slot", "l"))), env(scalar("slot", "l"))],
         "loadFrame": [env(arg("frame", "j"))],
-        "nextRoot": [env(data("frame"))],
+        "nextRoot": [cell("env", data("frame"))],
         "invoke": [env(arg("frame", "j"))],
     }
     bodies = {p["proc"]: p["body"] for p in procedures}
@@ -7547,6 +7583,15 @@ def check_flow_links(bodies):
                         at("nodeExpr", at("order", ["*", "f", 32])))]]
     require(bodies["loadFrame"][-3:] == [["if", start, [["return", start]], []], *roots],
             "loadFrame: wrong initial root")
+    base, count = ["*", "f", 32], at("nodeCount", "f")
+    slot = call("dataSlot", "frame", at("arity", "f"), "f", "n", count)
+    publish = call("publishPure", cell("stepId", "f"), cell("env", slot), at("evalValue", "e"),
+                   count, ["slice", "order", base, 32], "f")
+    require(bodies["nextRoot"][1:3] == [
+        ["var", "i", step], ["if", ["!", body], [
+            ["var", "n", at("order", ["+", base, "i"])], ["var", "next", publish],
+            ["return", ["?:", "next", at("nodeExpr", "next"), 0]]], []]],
+        "nextRoot: incorrect result slot or schedule")
     require(bodies["nextRoot"][0] == ["if", ["==", "e", at("pre", at("spec", "f"))], [
         ["if", ["!", at("evalValue", "e")], [["do", call("issue", at("fnLine", "f"),
             ["text", "precondition"], at("contract", "f"))]], []], *roots], []]

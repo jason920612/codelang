@@ -1895,7 +1895,8 @@ def check_symbol_writes(procedures, specs, buffers):
     loan_writers = {("bindFlow", "requireWrite"), ("bindWriteCall", "requireWrite"),
                     ("bindBranches", None)}
     link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
-    cursor_writers = {("loadFrame", "initBody"), ("nextRoot", "initBody")}
+    cursor_writers = {("loadFrame", "initBody"): {"stepId"}, ("nextRoot", "initBody"): {"stepId"},
+                      ("nextRoot", "publishPure"): {"stepId", "env"}, ("nextRoot", None): {"stepId"}}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
     domain_writers = {("verifyOne", "beginProof"): {"proofStart", "activeWidth", "witness"},
@@ -1980,13 +1981,10 @@ def check_symbol_writes(procedures, specs, buffers):
                     f"{caller}: unexpected flow link write")
             link_writers.remove((caller, callee))
         if "stepId" in writes:
+            require(cursor_writers.pop((caller, callee), None) == writes,
+                    f"{caller}: unexpected cursor update")
             if callee is None:
-                require(caller == "nextRoot" and stmt[2] == ["at", "stepId", "f"],
-                        f"{caller}: wrong active cursor")
-            else:
-                require((caller, callee) in cursor_writers and writes == {"stepId"},
-                        f"{caller}: unexpected cursor update")
-                cursor_writers.remove((caller, callee))
+                require(stmt[2] == ["at", "stepId", "f"], f"{caller}: wrong active cursor")
         if writes & exclusions.keys():
             require(exclusions_by_site.pop((caller, callee), None) == writes & exclusions.keys(),
                     caller + ": unexpected exclusion target")
@@ -2423,6 +2421,9 @@ def check(source, graph, effects):
             rejects(lambda: check_integer_rules(changed), name + ": altered spelling rule")
         for name, field in [("sameNode", "inputs"), ("extendMatch", "ensures"), ("matchOperands", "ensures"),
                             ("returnExpression", "ensures"), ("directPost", "ensures"),
+                            ("initBody", "updates"), ("finishNode", "requires"), ("finishNode", "updates"),
+                            ("dataSlot", "ensures"), ("dataSlot", "requires"), ("publishPure", "inputs"),
+                            ("publishPure", "updates"), ("publishPure", "requires"), ("publishPure", "ensures"),
                             ("saveOperands", "ensures"), ("saveOperands", "inputs"),
                             ("advanceTemp", "inputs"), ("advanceTemp", "requires"), ("tempUse", "requires")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2683,7 +2684,15 @@ def check(source, graph, effects):
             ("bindBranches", ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", "resume"],
              ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", 0]),
             ("loadFrame", ["at", "rhs", "head"], ["at", "rhs", 1]),
-            ("nextRoot", ["slice", "stepId", "f", 1], ["slice", "stepId", 1, 1]),
+            ("nextRoot", ["call", "initBody", ["slice", "stepId", "f", 1], ["at", "body", "f"], "head",
+                          ["at", "rhs", "head"], ["at", "nodeExpr", ["at", "order", ["*", "f", 32]]]],
+             ["call", "initBody", ["slice", "stepId", 1, 1], ["at", "body", "f"], "head",
+              ["at", "rhs", "head"], ["at", "nodeExpr", ["at", "order", ["*", "f", 32]]]]),
+            ("nextRoot", ["slice", "order", ["*", "f", 32], 32], ["slice", "order", 32, 32]),
+            ("nextRoot", ["at", "order", ["+", ["*", "f", 32], "i"]], ["at", "order", ["*", "f", 32]]),
+            ("nextRoot", ["at", "nodeExpr", "next"], ["at", "nodeExpr", "n"]),
+            ("nextRoot", ["call", "dataSlot", "frame", ["at", "arity", "f"], "f", "n", ["at", "nodeCount", "f"]],
+             ["call", "dataSlot", 0, ["at", "arity", "f"], "f", "n", ["at", "nodeCount", "f"]]),
             ("stepFlow", ["?:", "x", ["at", "yes", "i"], ["at", "no", "i"]],
              ["?:", "x", ["at", "no", "i"], ["at", "yes", "i"]]),
             ("emitFlow", ["at", "statementAfter", ["at", "no", "i"]], ["at", "statementAfter", "i"]),

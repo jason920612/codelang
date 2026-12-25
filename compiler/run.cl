@@ -167,7 +167,7 @@ unverified proc loadFrame(f,frame) uses [parameterRow,argumentSlot,extent,spec,a
         stepId[f,1],body[f],head,rhs[head],nodeExpr[order[f*32]]);
 }
 // After evaluating a root, return the next root. Zero completes the call.
-unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,executable,statementAfter,stepId,body,order,env,arity,nodeCount,nodeExpr,action,lhs,rhs,op,child,stepFlow,error] {
+unverified proc nextRoot(f,frame,e) uses [publishPure,dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,executable,statementAfter,stepId,body,order,env,arity,nodeCount,nodeExpr,action,lhs,rhs,op,child,stepFlow,error] {
     [e,pre,spec,f] if (e==pre[spec[f]]) {
         [evalValue,e] if (!evalValue[e]) { [issue,fnLine,f,contract] issue(fnLine[f],"precondition",contract[f]); }
         [executable,body,f,statementAfter] var head = executable(body[f],statementAfter[body[f]]);
@@ -177,9 +177,9 @@ unverified proc nextRoot(f,frame,e) uses [dataSlot,pre,spec,evalValue,issue,fnLi
     [stepId,f] var i = stepId[f];
     [body,f] if (!body[f]) {
         [order,f,i] var n = order[f*32+i];
-        [env,dataSlot,frame,arity,f,n,nodeCount,evalValue,e] env[dataSlot(frame,arity[f],f,n,nodeCount[f])] = evalValue[e];
-        [stepId,f,i] stepId[f] = i+1;
-        [stepId,f,nodeCount,nodeExpr,order] return stepId[f]==nodeCount[f] ? 0 : nodeExpr[order[f*32+stepId[f]]];
+        [publishPure,stepId,env,dataSlot,frame,arity,f,n,nodeCount,evalValue,e,order] var next = publishPure(
+            stepId[f,1],env[dataSlot(frame,arity[f],f,n,nodeCount[f]),1],evalValue[e],nodeCount[f],order[f*32,32],f);
+        [next,nodeExpr] return next ? nodeExpr[next] : 0;
     }
     [action,i] if (action[i]=="return") { [] return 0; }
     [lhs,i] var l = lhs[i];

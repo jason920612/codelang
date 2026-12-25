@@ -5088,6 +5088,26 @@ unverified proc main() uses [Twice,cell] { [Twice,cell] return Twice(cell[0]); }
 
 
 def check_local_schedule():
+    # Execution uses absolute row IDs in a function-local order table.
+    # A full table must finish without needing a 33rd entry.
+    def publish(cursor, count, row_id, value, *, error=None):
+        # Unused cells need no range check, even on the last step.
+        rows = [-(1 << 63)] * 32
+        if cursor + 1 < count:
+            rows[cursor + 1] = row_id
+        args = [cursor, 91, value, count, *rows, 1024]
+        out = invoke(clc, "run", root / "compiler/core.cl", "publishPure", *map(str, args), "--strict", error=error)
+        if error is None:
+            assert list(map(int, out.split())) == [row_id, cursor + 1, value]
+
+    publish(0, 1, 0, -(1 << 63))
+    publish(0, 2, 32768, 7)
+    publish(30, 32, 32799, (1 << 63) - 1)
+    publish(31, 32, 0, 0)
+    publish(32, 32, 0, 0, error="precondition PublishPure")
+    publish(0, 2, 32767, 7, error="precondition PublishPure")
+    publish(0, 2, 32770, 7, error="precondition PublishPure")
+
     src, graph = work / "schedule.cl", work / "schedule.json"
     # Fill all 32 nodes. The edges run opposite to declaration and expression
     # order, with one callee, one parameter and two references to v0.

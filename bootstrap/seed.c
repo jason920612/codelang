@@ -4086,6 +4086,17 @@ if(v3<0LL||v3>65535LL) cl_stop("argument-range");
 if(v4<0LL||v4>65535LL) cl_stop("argument-range");
 if(!(((v1 == (0LL)) ? ((v2 == (0LL)) && (v4 > (0LL))) : ((v2 >= v1) && (v3 > (0LL)))))) cl_stop("precondition");
 return f_initBody(v0,v1,v2,v3,v4);}
+static long long f_publishPure(long long v0[1], long long v1[1], long long v2, long long v3, const long long v4[32], long long v5) {
+v1[(0LL)]=v2;
+v0[(0LL)]=(v0[(0LL)] + (1LL));
+return ((v0[(0LL)] < v3) ? v4[v0[(0LL)]] : (0LL));
+}
+static V z_publishPure(V v0[1],V v1[1],V v2,V v3,const V v4[32],V v5){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>32LL) cl_stop("argument-range");
+if(v3<1LL||v3>32LL) cl_stop("argument-range");
+if(v5<1LL||v5>1024LL) cl_stop("argument-range");
+if(!(((v0[(0LL)] < v3) && (((v0[(0LL)] + (1LL)) == v3) || ((v4[(v0[(0LL)] + (1LL))] >= (v5 * (32LL))) && (v4[(v0[(0LL)] + (1LL))] < ((v5 * (32LL)) + v3))))))) cl_stop("precondition");
+return f_publishPure(v0,v1,v2,v3,v4,v5);}
 static long long f_entryOffset(long long v0, long long v1, const long long v2[8]) {
     long long v3 = ((((((((v0 + ((v1 <= (0LL)) ? (0LL) : f_inputWidth(v2[(0LL)]))) + ((v1 <= (1LL)) ? (0LL) : f_inputWidth(v2[(1LL)]))) + ((v1 <= (2LL)) ? (0LL) : f_inputWidth(v2[(2LL)]))) + ((v1 <= (3LL)) ? (0LL) : f_inputWidth(v2[(3LL)]))) + ((v1 <= (4LL)) ? (0LL) : f_inputWidth(v2[(4LL)]))) + ((v1 <= (5LL)) ? (0LL) : f_inputWidth(v2[(5LL)]))) + ((v1 <= (6LL)) ? (0LL) : f_inputWidth(v2[(6LL)]))) + ((v1 <= (7LL)) ? (0LL) : f_inputWidth(v2[(7LL)])));
     return v3;
@@ -13896,11 +13907,8 @@ return cl_leave((t[0]=cl_index(v_f,sizeof(b_stepId)/sizeof(b_stepId[0])-1+1),t[1
 V v_i=AT(b_stepId,v_f);
 if((!AT(b_body,v_f))){
 V v_n=AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_i,cl_add(t[0],t[1])));
-t[0]=CL_INDEX(b_env,(t[0]=v_frame,t[1]=AT(b_arity,v_f),t[2]=v_f,t[3]=v_n,t[4]=AT(b_nodeCount,v_f),z_dataSlot(t[0],t[1],t[2],t[3],t[4])));
-b_env[t[0]]=AT(b_evalValue,v_e);
-t[0]=CL_INDEX(b_stepId,v_f);
-b_stepId[t[0]]=(t[1]=v_i,t[2]=(1LL),cl_add(t[1],t[2]));
-return cl_leave(((t[0]=AT(b_stepId,v_f),t[1]=AT(b_nodeCount,v_f),t[0]==t[1])?(0LL):AT(b_nodeExpr,AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=AT(b_stepId,v_f),cl_add(t[0],t[1]))))));
+V v_next=(t[0]=cl_index(v_f,sizeof(b_stepId)/sizeof(b_stepId[0])-1+1),t[1]=cl_index((t[1]=v_frame,t[2]=AT(b_arity,v_f),t[3]=v_f,t[4]=v_n,t[5]=AT(b_nodeCount,v_f),z_dataSlot(t[1],t[2],t[3],t[4],t[5])),sizeof(b_env)/sizeof(b_env[0])-1+1),t[2]=AT(b_evalValue,v_e),t[3]=AT(b_nodeCount,v_f),t[4]=cl_index((t[4]=v_f,t[5]=(32LL),cl_mul(t[4],t[5])),sizeof(b_order)/sizeof(b_order[0])-32+1),t[5]=v_f,z_publishPure(b_stepId+t[0],b_env+t[1],t[2],t[3],b_order+t[4],t[5]));
+return cl_leave((v_next?AT(b_nodeExpr,v_next):(0LL)));
 }
 if((t[0]=AT(b_action,v_i),t[1]=cl_literal(&l[1],"return"),t[0]==t[1])){
 return cl_leave((0LL));
