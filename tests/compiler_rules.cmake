@@ -83,6 +83,11 @@ string(REPLACE "[a,b,c] return (a + b) + c;" "[a,b,c] return (a + c) + b;" broke
 reject("${broken}" "(proof-required|postcondition) AssembleText")
 string(REPLACE "+ (module == 0 ?" "+ (module == 1 ?" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EmitJoin")
+# A possibly empty suffix gives a weak order. Direction matters.
+string(REPLACE "least == 0 ? 2 : 1" "least == 0 ? 1 : 2" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) PrefixOrder")
+string(REPLACE "reverse == 0 ? strength" "reverse == 1 ? strength" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) PrefixOrder")
 # Keep the last valid capacity and the exact join boundary.
 string(REPLACE "if (b > 4096 - a)" "if (b >= 4096 - a)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) JoinedSize")

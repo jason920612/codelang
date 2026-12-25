@@ -692,7 +692,7 @@ VALUE_PAIRS = {
     "add": [("a", "b")],
     "offsetEvidence": [("w", "b"), ("w", "a"), ("u", "b"), ("u", "a"), ("n", "wanted")],
     "multiply": [("d", "b"), ("d", "a"), ("a", "b")],
-    "symbolic": [("x", "y")],
+    "symbolic": [("x", "y"), ("prefixX", "y"), ("prefixY", "x")],
     "matchCell": [("x", "y")],
 }
 
@@ -1461,7 +1461,7 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1509,6 +1509,14 @@ def check_unit_contracts(functions):
     require(side == ["==", "result", ["?:", ["||", ["==", "predicate", 3],
             ["==", "predicate", 4]], -1, 1]], "incorrect strict sign for distinct strings")
 
+    # A proper extension is strictly greater in byte order. With a
+    # possibly empty suffix, preserve both the equal and greater cases.
+    rule = contract("prefixOrder", [["reverse", [0, 1]], ["least", [0, 4096]], ["most", [0, 4096]]],
+                    [-2, 2], pre=["<=", "least", "most"])
+    nonempty = [">", "least", 0]
+    orientation = ["?:", ["==", "reverse", 1], ["?:", nonempty, -1, -2], ["?:", nonempty, 1, 2]]
+    require(rule == ["==", "result", ["?:", ["==", "most", 0], 0, orientation]],
+            "incorrect order of a string and its extension")
     # Positions have just three relevant classes: zero, the smaller
     # positive value and the greater one. Relative order and membership
     # in zero are unchanged by compressing any two nonnegative values.
@@ -5085,6 +5093,37 @@ def lex_interval(row):
                 ["?:", [">", at("hi", row), 0], 2147483647, 0], 0)
 
 
+def prefix_comparison():
+    """Only an exact left operand can be peeled from either side of a comparison."""
+    def guard(test, *body):
+        return ["if", test, list(body), []]
+
+    def joined(index):
+        return ["==", at("formKind", index), ["text", "join"]]
+
+    def match(row, name, peer, reverse):
+        test = joined(row)
+        tail = at("formB", row)
+        if reverse:
+            test = ["&&", ["!", "extension"], test]
+            tail = ["-", tail]
+        same = value_comparison(name, peer)
+        return guard(test, ["var", name, at("formA", row)], guard(same, ["set", "extension", tail]))
+
+    text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
+    x, y = at("formRow", "x"), at("formRow", "y")
+    width = call("arithmeticTerm", length_row("suffix"), ["text", "#"], "suffix", "suffix")
+    order = call("prefixOrder", ["<", "extension", 0], at("lo", "suffixSize"), at("hi", "suffixSize"))
+    predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
+    return guard(["&&", text, ["||", joined(x), joined(y)]],
+        ["var", "extension", 0], ["var", "sourceX", x], ["var", "sourceY", y],
+        match("sourceX", "prefixX", "y", False), match("sourceY", "prefixY", "x", True),
+        guard("extension", ["var", "suffix", call("abs", "extension")],
+            ["var", "suffixSize", call("checked", width, "at")], ["var", "prefixSide", order],
+            ["var", "verdict", call("orderAnswer", predicate, "prefixSide")],
+            guard(["!=", "verdict", 2], ["return", constant_row("verdict")])))
+
+
 def lex_position(row):
     return call("checked", call("arithmeticTerm", lex_interval(row), ["text", "lex"], row, row), "at")
 
@@ -5169,7 +5208,7 @@ def interval_sources():
                                  point(call("textRank", call("joinedSize", call("len", "firstId"), call("len", "lastId")), "literal")),
                                  call("interval", call("textEndpoint", at("lo", "total"), 0),
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
-                                 point(call("relation", "predicate", 0)),
+                                 length_row("suffix"), point("verdict"), point(call("relation", "predicate", 0)),
                                  point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
@@ -5538,6 +5577,7 @@ def check_term_evidence(procedures):
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
         ["if", ["||", ["==", "k", ["text", "/"]], mod], division, []],
+        prefix_comparison(),
         ["var", "prior", ["?:", ["&&", ["==", at("slot", "e"), 1], at("orderCount")], at("termCount"), 0]],
         ["while", ["&&", "prior", ["!=", at("termOp", ["-", "prior", 1]), ["text", "lex"]]],
          [["set", "prior", ["-", "prior", 1]]]],

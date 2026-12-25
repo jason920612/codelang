@@ -600,6 +600,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          "nextWalk(reverse, equalityOnly, fromB, tail)", check_order_search, "incorrect order search"),
         ("offsetEvidence", "mergeRange(best, way, 0)", "mergeRange(best, way, 1)",
          check_product_evidence, "incorrect offset evidence"),
+        ("symbolic", "extension = -(formB[sourceY]);", "extension = formB[sourceY];",
+         check_term_evidence, "inconsistent arithmetic evidence"),
         ("symbolic", "knownOrder(y, d, 0)", "knownOrder(d, y, 0)",
          check_term_evidence, "inconsistent arithmetic evidence"),
         ("propagateEntry", "inverseEnd(lo[x], hi[x], lo[right], hi[right], diff, 0)",

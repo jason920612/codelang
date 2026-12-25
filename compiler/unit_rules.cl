@@ -58,6 +58,20 @@ proc textConsequence implements TextConsequence {
     [prior] return prior == -2 ? -1 : 3;
 }
 
+// Compare an extension with its exact prefix. The suffix's byte
+// count determines equality. A weak order admits both possibilities.
+intent PrefixOrder(reverse: 0..1, least: 0..4096, most: 0..4096) -> -2..2 {
+    uses [];
+    requires least <= most;
+    ensures result == (most == 0 ? 0 :
+        reverse == 1 ? (least > 0 ? -1 : -2) : (least > 0 ? 1 : 2));
+}
+proc prefixOrder implements PrefixOrder {
+    [most] if (most == 0) { [] return 0; }
+    [least] var strength: 1..2 = least == 0 ? 2 : 1;
+    [reverse,strength] return reverse == 0 ? strength : -strength;
+}
+
 // Pick the strongest known lower bound for a concrete string trial.
 // A strict bound wins a tie. An upper bound or unknown direction is
 // never a lower bound. 0 keeps the old choice, 1 includes the candidate,

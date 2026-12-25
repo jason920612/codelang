@@ -824,7 +824,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -960,6 +960,34 @@ unverified proc symbolic(e,frame,demand) uses [joinSize,joinedSize,compareValues
         [original] if (!original) { [interval] return interval(0,0,2); }
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
+    }
+    // Appending bytes cannot move a prefix backwards. Check the
+    // actual left operand of the join, never its length or its suffix.
+    [slot,e,formKind,formRow,x,y] if ((slot[e]==1 || slot[e]==2) &&
+        (formKind[formRow[x]]=="join" || formKind[formRow[y]]=="join")) {
+        [] var extension = 0;
+        [formRow,x] var sourceX = formRow[x];
+        [formRow,y] var sourceY = formRow[y];
+        [formKind,sourceX] if (formKind[sourceX]=="join") {
+            [formA,sourceX] var prefixX = formA[sourceX];
+            [equalValue,identity,lo,hi,prefixX,y] if (equalValue(identity[prefixX],identity[y],lo[prefixX],hi[prefixX],lo[y],hi[y])) {
+                [formB,sourceX] extension = formB[sourceX];
+            }
+        }
+        [extension,formKind,sourceY] if (!extension && formKind[sourceY]=="join") {
+            [formA,sourceY] var prefixY = formA[sourceY];
+            [equalValue,identity,lo,hi,prefixY,x] if (equalValue(identity[prefixY],identity[x],lo[prefixY],hi[prefixY],lo[x],hi[x])) {
+                [formB,sourceY] extension = -formB[sourceY];
+            }
+        }
+        [extension] if (extension) {
+            [abs,extension] var suffix = abs(extension);
+            [checked,arithmeticTerm,interval,textBytes,lo,suffix,hi,at] var suffixSize =
+                checked(arithmeticTerm(interval(textBytes(lo[suffix]),textBytes(hi[suffix]),0),"#",suffix,suffix),at);
+            [prefixOrder,extension,lo,suffixSize,hi] var prefixSide = prefixOrder(extension<0,lo[suffixSize],hi[suffixSize]);
+            [orderAnswer,comparisonCode,byte,k,prefixSide] var verdict = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),prefixSide);
+            [verdict] if (verdict!=2) { [interval,verdict] return interval(verdict,0,2); }
+        }
     }
     // Byte length encodings have no lexicographic meaning. Give each
     // string a separate position in the finite order of this proof path.

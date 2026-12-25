@@ -366,6 +366,25 @@ int main(void) {
         src.write_text(join.replace(old, new), encoding="utf-8")
         invoke(clc, "check", src, "--strict", error=error)
 
+    # The left operand is a prefix. Only a proven nonempty suffix
+    # implies strict order. Equal byte counts never establish a prefix.
+    prefix_case = (root / "examples/prefix.cl").read_text(encoding="utf-8")
+    src.write_text(prefix_case, encoding="utf-8")
+    assert b"2 symbolic paths" in invoke(clc, "check", src, "--strict")
+    for old, new in [
+        ("result >= prefix", "result > prefix"),
+        ("result >= prefix", "result >= suffix"),
+        ("prefix < result", "prefix > result"),
+        ("result >= prefix", "result != prefix"),
+        ("result >= prefix", "prefix > result"),
+        ("result >= prefix", "(#prefix != #suffix || result >= suffix)"),
+    ]:
+        src.write_text(prefix_case.replace(old, new), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error="proof-required")
+    src.write_text(prefix_case.replace("result >= prefix", "prefix <= result")
+                   .replace("prefix < result", "result > prefix && result != prefix"), encoding="utf-8")
+    invoke(clc, "check", src, "--strict")
+
     # A return value must own its bytes through later calls, branch
     # temporaries and assignment to the same variable in an outer scope.
     src.write_text(join + """
