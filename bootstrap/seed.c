@@ -602,14 +602,14 @@ static V z_pushFrame(V v0){
 if(v0<0LL||v0>65472LL) cl_stop("argument-range");
 if(!(((v0 % (64LL)) == (0LL)))) cl_stop("precondition");
 return f_pushFrame(v0);}
-static long long f_nextOperand(long long v0, long long v1, long long v2, long long v3, long long v4) {
+static long long f_nextOperand(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 if((v0 <= v1)){
 return (-1LL);
 }
 if((v1 == (0LL))){
 return (0LL);
 }
-if((v4 == (1LL))){
+if((((v3 == (1LL)) ? v5 : v4) == (1LL))){
 return (-1LL);
 }
 if(((v2 == (0LL)) || (v0 != (3LL)))){
@@ -620,13 +620,14 @@ return (-1LL);
 }
 return ((v3 == (0LL)) ? (2LL) : (1LL));
 }
-static V z_nextOperand(V v0,V v1,V v2,V v3,V v4){
+static V z_nextOperand(V v0,V v1,V v2,V v3,V v4,V v5){
 if(v0<0LL||v0>8LL) cl_stop("argument-range");
 if(v1<0LL||v1>8LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
-return f_nextOperand(v0,v1,v2,v3,v4);}
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+return f_nextOperand(v0,v1,v2,v3,v4,v5);}
 static long long f_affineFact(long long v0) {
     long long v1 = (((v0 == (1LL)) || (v0 == (3LL))) ? (0LL) : (1LL));
     return v1;
@@ -663,22 +664,23 @@ if(v4<1LL||v4>4294967295LL) cl_stop("argument-range");
 if(v5<-1LL||v5>7LL) cl_stop("argument-range");
 if(v6<-1LL||v6>7LL) cl_stop("argument-range");
 if(v7<0LL||v7>3LL) cl_stop("argument-range");
-if(!((((((v0[(0LL)] < (32LL)) && (v0[(2LL)] <= v0[(0LL)])) && (v5 <= v6)) && ((v7 == (3LL)) ? ((v5 == (0LL)) && (v6 >= (1LL))) : ((v6 <= (1LL)) && ((v7 != (2LL)) || (v5 == v6))))) && ((v0[(0LL)] >= v0[(1LL)]) || ((((((v1[(0LL)] == v4) && (v1[(1LL)] == v5)) && (v1[(2LL)] == v6)) && (v2[(0LL)] == v7)) && (v5 <= v3[(0LL)])) && (v3[(0LL)] <= v6)))))) cl_stop("precondition");
+if(!((((((v0[(0LL)] < (32LL)) && (v0[(2LL)] < (v0[(0LL)] + (1LL)))) && (v5 < (v6 + (1LL)))) && ((v7 == (3LL)) ? ((v5 == (0LL)) && (v6 > (0LL))) : ((v6 < (2LL)) && ((v7 != (2LL)) || (v5 == v6))))) && ((v0[(0LL)] >= v0[(1LL)]) || ((((((v1[(0LL)] == v4) && (v1[(1LL)] == v5)) && (v1[(2LL)] == v6)) && (v2[(0LL)] == v7)) && (v5 < (v3[(0LL)] + (1LL)))) && (v3[(0LL)] < (v6 + (1LL)))))))) cl_stop("precondition");
 return f_recordChoice(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_advance(long long v0[3], long long v1[1], const long long v2[3], long long v3) {
 long long v4=v0[(2LL)];
-v1[(0LL)]=((v4 == (0LL)) ? v1[(0LL)] : (v1[(0LL)] + (1LL)));
-v0[(0LL)]=(0LL);
-v0[(1LL)]=v4;
-v0[(2LL)]=(0LL);
-return ((v4 > (0LL)) ? (1LL) : (0LL));
+long long v5=((v0[(0LL)] < v0[(1LL)]) ? (1LL) : (0LL));
+v1[(0LL)]=(((v5 == (1LL)) || (v4 == (0LL))) ? v1[(0LL)] : (v1[(0LL)] + (1LL)));
+v0[(0LL)]=((v5 == (1LL)) ? v0[(0LL)] : (0LL));
+v0[(1LL)]=((v5 == (1LL)) ? v0[(1LL)] : v4);
+v0[(2LL)]=((v5 == (1LL)) ? v4 : (0LL));
+return ((v5 == (1LL)) ? (-1LL) : ((v4 > (0LL)) ? (1LL) : (0LL)));
 }
 static V z_advance(V v0[3],V v1[1],const V v2[3],V v3){
 for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>32LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<-1LL||v1[j]>7LL) cl_stop("argument-range");
 for(int j=0;j<3;++j) if(v2[j]<-1LL||v2[j]>4294967295LL) cl_stop("argument-range");
 if(v3<0LL||v3>3LL) cl_stop("argument-range");
-if(!((((v0[(1LL)] <= v0[(0LL)]) && (v0[(2LL)] <= v0[(0LL)])) && ((v0[(2LL)] == (0LL)) || ((((v3 != (2LL)) && (v2[(1LL)] <= v1[(0LL)])) && (v1[(0LL)] < v2[(2LL)])) && (v2[(2LL)] <= (7LL))))))) cl_stop("precondition");
+if(!(((v0[(0LL)] < v0[(1LL)]) || ((v0[(2LL)] < (v0[(0LL)] + (1LL))) && ((v0[(2LL)] == (0LL)) || ((((v3 != (2LL)) && (v2[(1LL)] < (v1[(0LL)] + (1LL)))) && (v1[(0LL)] < v2[(2LL)])) && (v2[(2LL)] < (8LL)))))))) cl_stop("precondition");
 return f_advance(v0,v1,v2,v3);}
 static long long f_requireWrite(long long v0[1], long long v1, long long v2, long long v3) {
 long long v4=(((v1 >= (16384LL)) && (v2 > (0LL))) ? (1LL) : (0LL));
@@ -1930,7 +1932,7 @@ if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>95LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v6[j]<-96LL||v6[j]>96LL) cl_stop("argument-range");
 if(v7<0LL||v7>95LL) cl_stop("argument-range");
-if(!((((((v2 != (0LL)) && (v6[(0LL)] != (0LL))) && (v6[(0LL)] >= ((-1LL) - v5))) && (v6[(0LL)] <= (v5 + (1LL)))) && (v7 <= v5)))) cl_stop("precondition");
+if(!((((((v2 != (0LL)) && (v6[(0LL)] != (0LL))) && (v6[(0LL)] > ((-2LL) - v5))) && (v6[(0LL)] < (v5 + (2LL)))) && (v7 < (v5 + (1LL)))))) cl_stop("precondition");
 return f_carryDigit(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_trialDigit(long long v0, long long v1, long long v2, long long v3) {
 if(((v1 >= v2) && (v1 <= v3))){
@@ -10104,11 +10106,11 @@ v_byDefinition=((v_returned&&(t[0]=v_a,t[1]=v_b,t[2]=v_x,t[3]=v_y,t[4]=(t[4]=AT(
 V v_more=(1LL);
 while(v_more){
 (t[0]=v_f,t[1]=AT(b_spec,v_f),t[2]=v_byDefinition,z_checkPath(t[0],t[1],t[2]));
-if((t[0]=AT(b_facts,(0LL)),t[1]=AT(b_facts,(1LL)),t[0]<t[1])){
-(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[4],"proof-required"),t[2]=cl_literal(&l[5],"incomplete proof replay"),z_issue(t[0],t[1],t[2]));
-}
 V v_pivot=AT(b_facts,(2LL));
 v_more=(t[0]=cl_index(v_pivot,sizeof(b_direction)/sizeof(b_direction[0])-1+1),t[1]=cl_index((t[1]=v_pivot,t[2]=(3LL),cl_mul(t[1],t[2])),sizeof(b_choiceInfo)/sizeof(b_choiceInfo[0])-3+1),t[2]=AT(b_choiceKind,v_pivot),z_advance(b_facts,b_direction+t[0],b_choiceInfo+t[1],t[2]));
+if((t[0]=v_more,t[1]=(0LL),t[0]<t[1])){
+(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[4],"proof-required"),t[2]=cl_literal(&l[5],"incomplete proof replay"),z_issue(t[0],t[1],t[2]));
+}
 }
 return cl_leave((0LL));
 }
@@ -10188,8 +10190,7 @@ V v_resumeAt=(0LL);
 V v_more=(1LL);
 while(v_more){
 V v_firstTrue=(v_resumeAt&&(t[0]=AT(b_evalValue,AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])))),t[1]=(0LL),t[0]!=t[1]));
-V v_stop=(((t[0]=v_k,t[1]=cl_literal(&l[3],"&&"),t[0]==t[1])&&(!v_firstTrue))||((t[0]=v_k,t[1]=cl_literal(&l[4],"||"),t[0]==t[1])&&v_firstTrue));
-V v_pos=(t[0]=AT(b_count,v_e),t[1]=v_resumeAt,t[2]=(t[2]=v_k,t[3]=cl_literal(&l[5],"\077:"),t[2]==t[3]),t[3]=v_firstTrue,t[4]=v_stop,z_nextOperand(t[0],t[1],t[2],t[3],t[4]));
+V v_pos=(t[0]=AT(b_count,v_e),t[1]=v_resumeAt,t[2]=(t[2]=v_k,t[3]=cl_literal(&l[3],"\077:"),t[2]==t[3]),t[3]=v_firstTrue,t[4]=(t[4]=v_k,t[5]=cl_literal(&l[4],"&&"),t[4]==t[5]),t[5]=(t[5]=v_k,t[6]=cl_literal(&l[5],"||"),t[5]==t[6]),z_nextOperand(t[0],t[1],t[2],t[3],t[4],t[5]));
 if((t[0]=v_pos,t[1]=(0LL),t[0]<t[1])){
 v_more=(0LL);
 }
@@ -13889,7 +13890,7 @@ if((!AT(b_stepId,v_f))){
 return cl_leave(AT(b_rhs,AT(b_stepId,v_f)));
 }
 }
-static V z_invoke(V v_f){V t[5];static V l[7];cl_enter();
+static V z_invoke(V v_f){V t[7];static V l[7];cl_enter();
 {
 V v_frame=(0LL);
 V v_e=(t[0]=v_f,t[1]=(0LL),z_loadFrame(t[0],t[1]));
@@ -13906,8 +13907,7 @@ if((!v_charged)){
 }
 V v_k=AT(b_op,v_e);
 V v_firstTrue=(v_resumeAt&&(t[0]=AT(b_evalValue,AT(b_child,(t[0]=v_e,t[1]=(8LL),cl_mul(t[0],t[1])))),t[1]=(0LL),t[0]!=t[1]));
-V v_stop=(((t[0]=v_k,t[1]=cl_literal(&l[1],"&&"),t[0]==t[1])&&(!v_firstTrue))||((t[0]=v_k,t[1]=cl_literal(&l[2],"||"),t[0]==t[1])&&v_firstTrue));
-V v_pos=(t[0]=AT(b_count,v_e),t[1]=v_resumeAt,t[2]=(t[2]=v_k,t[3]=cl_literal(&l[3],"\077:"),t[2]==t[3]),t[3]=v_firstTrue,t[4]=v_stop,z_nextOperand(t[0],t[1],t[2],t[3],t[4]));
+V v_pos=(t[0]=AT(b_count,v_e),t[1]=v_resumeAt,t[2]=(t[2]=v_k,t[3]=cl_literal(&l[1],"\077:"),t[2]==t[3]),t[3]=v_firstTrue,t[4]=(t[4]=v_k,t[5]=cl_literal(&l[2],"&&"),t[4]==t[5]),t[5]=(t[5]=v_k,t[6]=cl_literal(&l[3],"||"),t[5]==t[6]),z_nextOperand(t[0],t[1],t[2],t[3],t[4],t[5]));
 if((t[0]=v_pos,t[1]=(0LL),t[0]>=t[1])){
 V v_linkIndex=(t[0]=v_e,t[1]=v_pos,z_childEdge(t[0],t[1]));
 V v_nextChild=AT(b_child,v_linkIndex);

@@ -4250,6 +4250,12 @@ def check_region_history(bodies):
         "distinctIndices: incorrect index pair")
 
 
+def operand_choice():
+    def kind(token):
+        return ["==", "k", ["text", token]]
+    return call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), "firstTrue", kind("&&"), kind("||"))
+
+
 def check_frame_access(procedures):
     """Bind each concrete access to its frame, parameter or local declaration."""
     from prove_runtime import require
@@ -4316,6 +4322,12 @@ def check_frame_access(procedures):
         return call("logicalWidth", prefix, at("lengthSlot", owner),
                     ["!=", at("lengthName", owner), 0], at("extent", owner))
 
+    first = at("evalValue", at("child", ["*", "e", 8]))
+    require(values("invoke", "k") == [at("op", "e")]
+            and values("invoke", "back") == [at("parentEdge", "e")]
+            and values("invoke", "resumeAt") == [0, 0, 0, call("resumePosition", "back"), 0]
+            and values("invoke", "firstTrue") == [["&&", "resumeAt", ["!=", first, 0]]]
+            and values("invoke", "pos") == [operand_choice()], "wrong operand selection")
     require(values("invoke", "frame") == [
         0, call("pushFrame", "frame"),
         call("leaveCall", ["slice", "callParent", "f", 1], ["slice", "returnPoint", "f", 1],
@@ -4803,12 +4815,12 @@ def check_replay(bodies):
     require(len(box) == 7 and box[4:] == [
         ["var", "more", 1], ["while", "more", [
             ["do", call("checkPath", "f", at("spec", "f"), "byDefinition")],
-            ["if", ["<", at("facts"), at("facts", 1)], [
-                ["do", call("issue", at("fnLine", "f"), ["text", "proof-required"],
-                            ["text", "incomplete proof replay"])]], []],
             ["var", "pivot", at("facts", 2)],
             ["set", "more", call("advance", "facts", cell("direction", "pivot"),
-                                  ["slice", "choiceInfo", ["*", "pivot", 3], 3], at("choiceKind", "pivot"))]]],
+                                  ["slice", "choiceInfo", ["*", "pivot", 3], 3], at("choiceKind", "pivot"))],
+            ["if", ["<", "more", 0], [
+                ["do", call("issue", at("fnLine", "f"), ["text", "proof-required"],
+                            ["text", "incomplete proof replay"])]], []]]],
         ["return", 0]], "checkBox: incorrect replay prefix")
     signed = operations(bodies["compareValues"])
     reduced = ["||", ["!=", "a", "originalLeft"], ["!=", "b", "originalRight"]]
@@ -7852,11 +7864,13 @@ def minor(a, b, c, d):
     return call("witnessDifference", call("witnessProduct", a, b), call("witnessProduct", c, d))
 
 
-PROOF_FUNCTIONS = ("beginProof", "loadDomain", "firstBox", "secondBox", "storeRow")
+PROOF_FUNCTIONS = ("beginProof", "loadDomain", "firstBox", "secondBox", "storeRow",
+                   "recordChoice", "advance", "nextOperand")
 
 
 def check_partition_rules(functions):
-    """A split must cover the full integer interval, including the cut."""
+    """Check domain coverage, replay boundaries and lazy operand selection."""
+    from functools import reduce
     from prove_runtime import require
     specs = {f["fn"]: f for f in functions if f["fn"] in PROOF_FUNCTIONS}
     require(specs.keys() == set(PROOF_FUNCTIONS), "missing proof domain rule")
@@ -7893,6 +7907,50 @@ def check_partition_rules(functions):
     rule("storeRow", [["cursorCell", [0, 32767], [1]], ["rowLimit", [1, 32767]]], [0, 32767],
          ["?:", [">=", prior, "rowLimit"], 0, ["+", prior, 1]],
          ["cursorCell", 0, ["?:", ["<", prior, "rowLimit"], ["+", prior, 1], prior]])
+
+    def both(*terms):
+        return reduce(lambda a, b: ["&&", a, b], terms)
+
+    progress = ["progress", [0, 32], [3]]
+    saved = ["saved", [-1, 4294967295], [3]]
+    kind = ["factKind", [0, 3]]
+    live, prefix, pivot = (at("progress", i) for i in range(3))
+    following = ["+", live, 1]
+    pending = ["<", live, prefix]
+    digit = at("digits")
+    selected = ["?:", pending, digit, "first"]
+    bounds = ["?:", ["==", "factKind", 3], both(["==", "first", 0], [">", "last", 0]),
+              both(["<", "last", 2], ["||", ["!=", "factKind", 2], ["==", "first", "last"]])]
+    identity = [["saved", 0, "siteId"], ["saved", 1, "first"], ["saved", 2, "last"], ["kinds", 0, "factKind"]]
+    matching = both(*[["==", at(buf, offset), value] for buf, offset, value in identity],
+                    ["<", "first", ["+", digit, 1]], ["<", digit, ["+", "last", 1]])
+    rule("recordChoice", [progress, saved, ["kinds", [0, 3], [1]], ["digits", [-1, 7], [1]],
+                          ["siteId", [1, 4294967295]], ["first", [-1, 7]], ["last", [-1, 7]], kind],
+         [1, 32], following, [*identity, ["digits", 0, selected],
+         ["progress", 2, ["?:", ["<", selected, "last"], following, pivot]], ["progress", 0, following]],
+         both(["<", live, 32], ["<", pivot, following], ["<", "first", ["+", "last", 1]], bounds,
+              ["||", [">=", live, prefix], matching]), "i64")
+
+    digit = at("digitCell")
+    terminal = ["==", pivot, 0]
+    step = ["+", digit, 1]
+    available = both(["!=", "factKind", 2], ["<", at("saved", 1), step],
+                     ["<", digit, at("saved", 2)], ["<", at("saved", 2), 8])
+    rule("advance", [progress, ["digitCell", [-1, 7], [1]], saved, kind], [-1, 1],
+         ["?:", pending, -1, ["?:", terminal, 0, 1]],
+         [["digitCell", 0, ["?:", ["||", pending, terminal], digit, step]],
+          ["progress", 0, ["?:", pending, live, 0]], ["progress", 1, ["?:", pending, prefix, pivot]],
+          ["progress", 2, ["?:", pending, pivot, 0]]],
+         ["||", pending, both(["<", pivot, following], ["||", terminal, available])], "i64")
+
+    first = ["==", "firstTrue", 1]
+    stop = ["||", both(["==", "andOp", 1], ["==", "firstTrue", 0]), both(["==", "orOp", 1], first)]
+    arm = ["?:", ["==", "resumeAt", 1], ["?:", first, 1, 2], -1]
+    choice = ["?:", both(["==", "selection", 1], ["==", "total", 3]), arm, "resumeAt"]
+    rule("nextOperand", [["total", [0, 8]], ["resumeAt", [0, 8]],
+                         *[[k, [0, 1]] for k in ("selection", "firstTrue", "andOp", "orOp")]], [-1, 7],
+         ["?:", [">=", "resumeAt", "total"], -1, ["?:", ["==", "resumeAt", 0], 0,
+          ["?:", stop, -1, choice]]], None)
 
 
 def proof_selection():
@@ -7985,8 +8043,8 @@ def check_entry_contracts(functions):
              pair(["<", code, 0], ["-", ["-", code], 2], ["-", code, 2]),
              [["chainCode", 0, pair(["==", "carry", 0], "parent", code)],
               ["pointCell", 0, pair(both(mod, ["==", "carry", 1]), at("pointCell"), part)]],
-             pre=both(["!=", "d", 0], ["!=", code, 0], [">=", code, ["-", -1, "position"]],
-                      ["<=", code, ["+", "position", 1]], ["<=", "parent", "position"]),
+             pre=both(["!=", "d", 0], ["!=", code, 0], [">", code, ["-", -2, "position"]],
+                      ["<", code, ["+", "position", 2]], ["<", "parent", ["+", "position", 1]]),
              extra=["<", "result", "position"])
     contract("trialDigit", [[key, full] for key in ("base", "current", "first", "last")], full,
              pair(both([">=", "current", "first"], ["<=", "current", "last"]), "current",
@@ -8085,8 +8143,7 @@ def check_entry_witness(procedures):
         ["var", "resumeAt", 0], ["var", "more", 1],
         ["while", "more", [
             ["var", "firstTrue", ["&&", "resumeAt", ["!=", first, 0]]],
-            ["var", "stop", either(["&&", kind("&&"), ["!", "firstTrue"]], ["&&", kind("||"), "firstTrue"])],
-            ["var", "pos", call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), "firstTrue", "stop")],
+            ["var", "pos", operand_choice()],
             ["if", ["<", "pos", 0], [["set", "more", 0]], [
                 reject(["!", call("evaluateGuard", at("child", ["+", index, "pos"]))]),
                 ["set", "resumeAt", ["+", "pos", 1]]]]]],

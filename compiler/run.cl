@@ -204,8 +204,7 @@ unverified proc invoke(f) uses [argumentSlot,loadFrame,enterNode,parentEdge,char
             }
             [op,e] var k = op[e];
             [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;
-            [k,firstTrue] var stop = (k=="&&" && !firstTrue) || (k=="||" && firstTrue);
-            [nextOperand,count,e,resumeAt,k,firstTrue,stop] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,stop);
+            [nextOperand,count,e,resumeAt,k,firstTrue] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,k=="&&",k=="||");
             [pos] if (pos>=0) {
                 [childEdge,e,pos] var linkIndex = childEdge(e,pos);
                 [child,linkIndex] var nextChild = child[linkIndex];

@@ -3004,7 +3004,15 @@ proc repeated implements Repeated {
     core("recordChoice", [31, 32, 19, key, 0, 7, 3, 7, key, 0, 7, 3],
          [32, 32, 32, 19, key, 0, 7, 3, 7])
     core("advance", [32, 32, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0])
-    core("advance", [31, 32, 12, 0, key, -1, 1, 0])  # Lost replay suffix.
+    # An incomplete prefix is a distinct failure. Even a terminal pivot cannot
+    # turn it into success or discard the remaining replay state.
+    core("advance", [31, 32, 12, 0, key, -1, 1, 0], [-1, 31, 32, 12, 0])
+    core("advance", [0, 32, 0, -1, key, -1, -1, 2], [-1, 0, 32, 0, -1])
+    core("advance", [31, 31, 32, 0, key, -1, 1, 0])  # Pivot past the live choices.
+    for truth in (0, 1):
+        core("nextOperand", [2, 1, 0, truth, 1, 0], [1 if truth else -1])
+        core("nextOperand", [2, 1, 0, truth, 0, 1], [-1 if truth else 1])
+        core("nextOperand", [3, 1, 1, truth, 0, 0], [1 if truth else 2])
     core("advance", [32, 32, 32, 7, key, 0, 7, 3])  # Exhausted alternative.
     for site, first, last, form in [(key-65536, 0, 7, 3), (key, 0, 6, 3),
                                      (key, 0, 1, 2), (key, 1, 7, 3)]:

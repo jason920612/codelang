@@ -27,8 +27,7 @@ unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joine
     [] var more = 1;
     [more] while (more) {
         [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;
-        [k,firstTrue] var stop = (k=="&&" && !firstTrue) || (k=="||" && firstTrue);
-        [nextOperand,count,e,resumeAt,k,firstTrue,stop] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,stop);
+        [nextOperand,count,e,resumeAt,k,firstTrue] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,k=="&&",k=="||");
         [pos] if (pos<0) { [] more = 0; }
         else {
             [evaluateGuard,child,e,pos] if (!evaluateGuard(child[e*8+pos])) { [] return 0; }

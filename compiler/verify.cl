@@ -1299,10 +1299,10 @@ unverified proc checkBox(f) uses [returnExpression,action,after,rhs,writeCount,f
     [] var more = 1;
     [more] while (more) {
         [checkPath,f,spec,byDefinition] checkPath(f,spec[f],byDefinition);
-        [facts] if (facts[0]<facts[1]) { [issue,fnLine,f] issue(fnLine[f],"proof-required","incomplete proof replay"); }
         [facts] var pivot = facts[2];
         [advance,facts,direction,pivot,choiceInfo,choiceKind] more =
             advance(facts,direction[pivot,1],choiceInfo[pivot*3,3],choiceKind[pivot]);
+        [more] if (more<0) { [issue,fnLine,f] issue(fnLine[f],"proof-required","incomplete proof replay"); }
     }
     [] return 0;
 }

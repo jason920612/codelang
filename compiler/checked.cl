@@ -226,15 +226,16 @@ fn pushFrame implements PushFrame {
 
 // The resume slot is one past the last visited operand. For a conditional,
 // visit exactly one arm. A short-circuit operator may end after operand 0.
-intent NextOperand(total: 0..8, resumeAt: 0..8, selection: 0..1, firstTrue: 0..1, stop: 0..1) -> -1..7 {
+intent NextOperand(total: 0..8, resumeAt: 0..8, selection: 0..1, firstTrue: 0..1, andOp: 0..1, orOp: 0..1) -> -1..7 {
     uses [];
-    ensures result == (resumeAt >= total ? -1 : resumeAt == 0 ? 0 : stop == 1 ? -1 :
+    ensures result == (resumeAt >= total ? -1 : resumeAt == 0 ? 0 :
+        (andOp == 1 && firstTrue == 0 || orOp == 1 && firstTrue == 1) ? -1 :
         selection == 1 && total == 3 ? (resumeAt == 1 ? (firstTrue == 1 ? 1 : 2) : -1) : resumeAt);
 }
 proc nextOperand implements NextOperand {
     [total,resumeAt] if (total <= resumeAt) { [] return -1; }
     [resumeAt] if (resumeAt == 0) { [] return 0; }
-    [stop] if (stop == 1) { [] return -1; }
+    [andOp,orOp,firstTrue] if ((firstTrue == 1 ? orOp : andOp) == 1) { [] return -1; }
     [selection,total] if (selection == 0 || total != 3) { [resumeAt] return resumeAt; }
     [resumeAt] if (resumeAt != 1) { [] return -1; }
     [firstTrue] return firstTrue == 0 ? 2 : 1;
@@ -266,16 +267,18 @@ fn choiceSite implements ChoiceSite {
 // progress = [live length, replay prefix, rightmost nonterminal choice].
 // A fresh slot starts at the lower endpoint. Replaying a slot requires
 // the same expression, kind and bounds, and a direction still in range.
+// The exclusive upper bounds below are at most 33 for progress and
+// 8 for digits. They avoid a separate equality path at each endpoint.
 intent RecordChoice<i64>(progress[3]: 0..32, saved[3]: -1..4294967295,
                     kinds[1]: 0..3, digits[1]: -1..7,
                     siteId: 1..4294967295, first: -1..7, last: -1..7, factKind: 0..3) -> 1..32 {
     uses [];
-    requires progress[0] < 32 && progress[2] <= progress[0] &&
-        first <= last && (factKind == 3 ? first == 0 && last >= 1 :
-        last <= 1 && (factKind != 2 || first == last)) &&
+    requires progress[0] < 32 && progress[2] < progress[0] + 1 &&
+        first < last + 1 && (factKind == 3 ? first == 0 && last > 0 :
+        last < 2 && (factKind != 2 || first == last)) &&
         (progress[0] >= progress[1] ||
             (saved[0] == siteId && saved[1] == first && saved[2] == last &&
-             kinds[0] == factKind && first <= digits[0] && digits[0] <= last));
+             kinds[0] == factKind && first < digits[0] + 1 && digits[0] < last + 1));
     updates saved[0] = siteId;
     updates saved[1] = first;
     updates saved[2] = last;
@@ -301,24 +304,26 @@ proc recordChoice implements RecordChoice {
 
 // The last unfinished choice determines the next replay prefix.
 // Empty prefix means every digit was at its final selection.
-intent Advance<i64>(progress[3]: 0..32, digitCell[1]: -1..7, saved[3]: -1..4294967295, factKind: 0..3) -> 0..1 {
+// An incomplete prefix returns -1 and leaves all replay state intact.
+intent Advance<i64>(progress[3]: 0..32, digitCell[1]: -1..7, saved[3]: -1..4294967295, factKind: 0..3) -> -1..1 {
     uses [];
-    requires progress[1] <= progress[0] && progress[2] <= progress[0] &&
-        (progress[2] == 0 || (factKind != 2 && saved[1] <= digitCell[0] &&
-         digitCell[0] < saved[2] && saved[2] <= 7));
-    updates digitCell[0] = progress[2] == 0 ? digitCell[0] : digitCell[0] + 1;
-    updates progress[0] = 0;
-    updates progress[1] = progress[2];
-    updates progress[2] = 0;
-    ensures result == (progress[2] == 0 ? 0 : 1);
+    requires progress[0] < progress[1] || (progress[2] < progress[0] + 1 &&
+        (progress[2] == 0 || (factKind != 2 && saved[1] < digitCell[0] + 1 &&
+         digitCell[0] < saved[2] && saved[2] < 8)));
+    updates digitCell[0] = progress[0] < progress[1] || progress[2] == 0 ? digitCell[0] : digitCell[0] + 1;
+    updates progress[0] = progress[0] < progress[1] ? progress[0] : 0;
+    updates progress[1] = progress[0] < progress[1] ? progress[1] : progress[2];
+    updates progress[2] = progress[0] < progress[1] ? progress[2] : 0;
+    ensures result == (progress[0] < progress[1] ? -1 : progress[2] == 0 ? 0 : 1);
 }
 proc advance implements Advance {
     [progress] var pivot = progress[2];
-    [digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1;
-    [progress] progress[0] = 0;
-    [progress,pivot] progress[1] = pivot;
-    [progress] progress[2] = 0;
-    [pivot] return pivot > 0 ? 1 : 0;
+    [progress] var incomplete = progress[0] < progress[1] ? 1 : 0;
+    [digitCell,incomplete,pivot] digitCell[0] = incomplete == 1 || pivot == 0 ? digitCell[0] : digitCell[0] + 1;
+    [progress,incomplete] progress[0] = incomplete == 1 ? progress[0] : 0;
+    [progress,pivot,incomplete] progress[1] = incomplete == 1 ? progress[1] : pivot;
+    [progress,incomplete,pivot] progress[2] = incomplete == 1 ? pivot : 0;
+    [incomplete,pivot] return incomplete == 1 ? -1 : pivot > 0 ? 1 : 0;
 }
 
 // Only a declared output may be written through a borrowed view.

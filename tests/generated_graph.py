@@ -2961,6 +2961,7 @@ def check(source, graph, effects):
             ("pinEquations", ["call", "witnessProduct", "by", "u"], ["call", "witnessProduct", "bx", "u"]),
             ("pinEquations", ["slice", "axisOffset", "y", 1], ["slice", "axisOffset", "x", 1]),
             ("evaluateGuard", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
+            ("evaluateGuard", ["==", "k", ["text", "&&"]], ["==", "k", ["text", "||"]]),
             ("evaluateGuard", ["call", "firstSample", "axisSource", "e"], 0),
             ("evaluateGuard", ["slice", "chosenCell", "address", 1], ["slice", "chosenCell", 0, 1]),
             ("evaluateGuard", ["at", "extent", "d"], 0),
@@ -3389,7 +3390,10 @@ def check(source, graph, effects):
                     for f in graph["functions"]]
         rejects(lambda: check_trace_storage(graph["procedures"], writable), "writable expression view")
         for name, field in (("beginProof", "ensures"), ("loadDomain", "updates"), ("firstBox", "ensures"),
-                            ("secondBox", "requires"), ("storeRow", "updates")):
+                            ("secondBox", "requires"), ("storeRow", "updates"),
+                            ("recordChoice", "requires"), ("recordChoice", "updates"),
+                            ("advance", "requires"), ("advance", "updates"), ("advance", "ensures"),
+                            ("nextOperand", "inputs"), ("nextOperand", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_partition_rules(changed), name + ": missing proof domain rule")
         for name, field in (("traceCall", "updates"), ("traceCall", "requires"), ("callMask", "ensures"),
@@ -3424,7 +3428,7 @@ def check(source, graph, effects):
             ("checkBox", ["at", "facts", 2], ["at", "facts", 1]),
             ("checkBox", ["slice", "direction", "pivot", 1], ["slice", "direction", 0, 1]),
             ("checkBox", ["at", "choiceKind", "pivot"], ["at", "choiceKind", 0]),
-            ("checkBox", ["<", ["at", "facts", 0], ["at", "facts", 1]], ["<", ["at", "facts", 0], 0]),
+            ("checkBox", ["<", "more", 0], ["<=", "more", 0]),
             ("checkPath", ["call", "resetPath", "top", "termCount", "orderCount", "choiceGroups",
                             "readCount", "regionCount", "disjointCount", "axes"],
                           ["call", "resetPath", "top", "termCount", "orderCount", "choiceGroups",
@@ -3585,6 +3589,10 @@ def check(source, graph, effects):
         choice = next(s for s in graph_statements(body) if s[1] == "do" and s[2][:2] == ["call", "recordChoice"])
         choice[2][-2] = 0
         rejects(lambda: check_contract_import(changed), "compareReads: skipped second alternative")
+        changed = mutate_body("invoke", ["==", "k", ["text", "||"]], ["==", "k", ["text", "&&"]])
+        rejects(lambda: check_frame_access(changed), "invoke: reversed lazy operator")
+        changed = mutate_body("invoke", ["call", "resumePosition", "back"], 1)
+        rejects(lambda: check_frame_access(changed), "invoke: repeated conditional arm")
         for name, tag in (("invoke", "argumentSlot"), ("stepFlow", "elementAt")):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)

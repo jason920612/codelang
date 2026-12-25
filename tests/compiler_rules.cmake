@@ -720,6 +720,9 @@ string(REPLACE "baseFrame <= 65408" "baseFrame < 65408" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "firstTrue == 0 ? 2 : 1" "firstTrue == 0 ? 1 : 2" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
+string(REPLACE "firstTrue == 1 ? orOp : andOp"
+               "firstTrue == 1 ? andOp : orOp" broken "${original}")
+reject("${broken}" "proof-required NextOperand")
 string(REPLACE "b < a ? b : a" "b > a ? b : a" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "a > 9223372036854775807 / b ? 0" "a >= 9223372036854775807 / b ? 0" broken "${original}")
@@ -752,15 +755,15 @@ reject("${broken}" "(proof-required|postcondition) DecimalValue")
 string(REPLACE "[saved,siteId] saved[0] = siteId;"
                "[saved,siteId] saved[0] = siteId % 65536;" broken "${original}")
 reject("${broken}" "update-value saved")
-string(REPLACE "digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1"
-               "digitCell[0] = pivot == 32 ? digitCell[0] : digitCell[0] + 1" broken "${original}")
+string(REPLACE "digitCell[0] = incomplete == 1 || pivot == 0 ? digitCell[0] : digitCell[0] + 1"
+               "digitCell[0] = incomplete == 1 || pivot == 32 ? digitCell[0] : digitCell[0] + 1" broken "${original}")
 reject("${broken}" "update-value digitCell")
 string(REPLACE "descriptor >= 16384 && declared > 0 ? 1 : 0" "descriptor >= 16384 && declared > 1 ? 1 : 0" broken "${original}")
 reject("${broken}" "update-value tally")
 string(REPLACE "rightEnd < 0 ? 0" "rightEnd <= 0 ? 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "[progress,pivot] progress[1] = pivot;"
-               "[progress,pivot] progress[0] = pivot;" broken "${original}")
+string(REPLACE "[progress,pivot,incomplete] progress[1] = incomplete == 1 ? progress[1] : pivot;"
+               "[progress,pivot,incomplete] progress[2] = incomplete == 1 ? progress[1] : pivot;" broken "${original}")
 reject("${broken}" "update-index progress")
 string(REPLACE "[digits,selected] digits[0] = selected;"
                "[digits,selected] digits[0] = -selected;" broken "${original}")
@@ -840,8 +843,8 @@ string(REPLACE "return completed < 16 ? 2 : -1;"
 reject("${broken}" "proof-required LoopTurn")
 string(REPLACE "viewBase % 1024 + width > 1024" "viewBase % 1024 + width >= 1024" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "digitCell[0] < saved[2] && saved[2] <= 7"
-               "digitCell[0] < saved[2] && saved[2] <= 8" broken "${original}")
+string(REPLACE "digitCell[0] < saved[2] && saved[2] < 8"
+               "digitCell[0] < saved[2] && saved[2] < 9" broken "${original}")
 reject("${broken}" "update-value digitCell")
 string(REPLACE "offsets[position] = changed;" "offsets[15-position] = changed;" broken "${original}")
 reject("${broken}" "update-index")
@@ -1016,17 +1019,26 @@ reject("${broken}" "update-value saved")
 string(REPLACE "progress[2] = selected < last ? pos : progress[2];"
                "progress[2] = selected <= last ? pos : progress[2];" broken "${original}")
 reject("${broken}" "update-value progress")
-string(REPLACE "[progress,pivot] progress[1] = pivot;"
-               "[progress,pivot] progress[1] = pivot % 32;" broken "${original}")
+string(REPLACE "progress[1] = incomplete == 1 ? progress[1] : pivot;"
+               "progress[1] = incomplete == 1 ? progress[1] : pivot % 32;" broken "${original}")
 reject("${broken}" "update-value progress")
-string(REPLACE "[digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 1;"
-               "[digitCell,pivot] digitCell[0] = pivot == 0 ? digitCell[0] : digitCell[0] + 0;" broken "${original}")
+string(REPLACE "pivot == 0 ? digitCell[0] : digitCell[0] + 1;"
+               "pivot == 0 ? digitCell[0] : digitCell[0] + 0;" broken "${original}")
 reject("${broken}" "update-value digitCell")
-string(REPLACE "[progress] progress[2] = 0;"
-               "[progress] progress[2] = progress[2];" broken "${original}")
+string(REPLACE "progress[2] = incomplete == 1 ? pivot : 0;"
+               "progress[2] = incomplete == 1 ? pivot : pivot;" broken "${original}")
 reject("${broken}" "update-value progress")
-string(REPLACE "[pivot] return pivot > 0 ? 1 : 0;"
-               "[pivot] return pivot > 1 ? 1 : 0;" broken "${original}")
+string(REPLACE "incomplete == 1 ? -1 : pivot > 0 ? 1 : 0;"
+               "incomplete == 1 ? -1 : pivot > 1 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required Advance")
+string(REPLACE "incomplete == 1 ? -1 : pivot > 0 ? 1 : 0;"
+               "incomplete == 1 ? 0 : pivot > 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required Advance")
+string(REPLACE "progress[0] = incomplete == 1 ? progress[0] : 0;"
+               "progress[0] = incomplete == 1 ? 0 : 0;" broken "${original}")
+reject("${broken}" "update-value progress")
+string(REPLACE "var incomplete = progress[0] < progress[1] ? 1 : 0;"
+               "var incomplete = progress[0] <= progress[1] ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required Advance")
 string(REPLACE "[orders] orders[2] = 0;"
                "[orders] orders[2] = 1;" broken "${original}")

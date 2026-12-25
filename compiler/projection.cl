@@ -164,10 +164,11 @@ proc trialPart implements TrialPart {
 // always receive the carry with the sign of their actual divisor.
 // Once consumed in reverse, a link records the one-based parent
 // term for a final forward evaluation. Zero denotes a root.
+// With position in 0..95 the exclusive bounds stay within -97..97.
 intent CarryDigit<i64>(pointCell[1]: -9223372036854775808..9223372036854775807, v: -9223372036854775808..9223372036854775807, d: -9223372036854775808..9223372036854775807,
     modulo: 0..1, carry: 0..1, position: 0..95, chainCode[1]: -96..96, parent: 0..95) -> -1..94 {
     uses [TrialPart];
-    requires d != 0 && chainCode[0] != 0 && chainCode[0] >= -1-position && chainCode[0] <= position+1 && parent <= position;
+    requires d != 0 && chainCode[0] != 0 && chainCode[0] > -2-position && chainCode[0] < position+2 && parent < position+1;
     updates chainCode[0] = carry == 0 ? parent : chainCode[0];
     updates pointCell[0] = modulo == 1 && carry == 1 ? pointCell[0] :
         d == -1 && v == -9223372036854775808 ? (modulo == 1 ? 0 : 9223372036854775807) :
