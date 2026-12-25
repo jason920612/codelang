@@ -18,7 +18,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
-                          check_value_arguments, check_write_history, check_windows, check_window_rules, graph_statements,
+                          check_value_arguments, check_write_history, check_write_rules, check_windows, check_window_rules, graph_statements,
                           choice_record, refs, value_comparison, operations, lex_exclusion, join_source, span_source, TEXT_HEADER, TEXT_HELPERS)
 import translation
 
@@ -1832,10 +1832,9 @@ def check_symbol_writes(procedures, specs, buffers):
     history = {"stores": 32768, "regionHistory": 8192, "regionCount": 3, "remainingWrites": 9,
                "loanCount": 1, "loopKind": 16384}
     require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
-    store = {"remainingWrites", "lastStore", "stores"}
-    history_writers = {("checkStore", "recordWrite"): store, ("applyUpdate", "recordWrite"): store,
+    history_writers = {("checkStore", "recordWrite"): {"remainingWrites", "lastStore", "stores", "regionCount"},
                        ("havocBlock", "maskWrite"): {"regionCount", "lastStore", "regionHistory"}}
-    cursors = {("checkStore", "storeRow"), ("applyUpdate", "storeRow"), ("proveLoop", "storeRow"),
+    cursors = {("checkStore", "recordWrite"), ("proveLoop", "storeRow"),
                ("checkPath", "resetPath"), ("havocBlock", "maskWrite")}
     loan_writers = {("bindFlow", "requireWrite"), ("bindWriteCall", "requireWrite"),
                     ("bindBranches", None)}
@@ -2080,6 +2079,7 @@ def check(source, graph, effects):
     check_definition_rules(graph["functions"])
     check_snapshot_lookup(graph["procedures"])
     check_equation_projection(graph["procedures"])
+    check_write_rules(graph["functions"])
     check_write_history(graph["procedures"])
     check_windows(graph["procedures"])
     check_window_rules(graph["functions"])
@@ -2352,6 +2352,10 @@ def check(source, graph, effects):
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
+        for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
+                            ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures")]:
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
         for name, field in [("symbolicView", "requires"), ("symbolicView", "ensures"), ("viewOffset", "ensures"),
                             ("viewOwner", "output"), ("fullWindow", "inputs"), ("sliceGap", "ensures"),
                             ("sliceLimit", "ensures"), ("windowPrefix", "inputs"), ("windowNeed", "ensures"),
@@ -2746,12 +2750,16 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
-            ("checkStore", ["slice", "stores", "id", 1], ["slice", "stores", "i", 1]),
+            ("proveBlock", ["call", "checkStore", "i", "v", 0, 0, 0, 0], ["call", "checkStore", "i", "v", "i", 0, 0, 0]),
+            ("checkStore", ["call", "writeBorrow", "i", "d", "x", "binding"], 1),
+            ("checkStore", ["call", "nextIndex", ["at", "regionCount", 1], 32768], ["at", "regionCount", 1]),
             ("checkStore", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 0, 1]),
-            ("applyUpdate", ["call", "viewOwner", ["at", "env", ["+", "base", "j"]]], "d"),
-            ("planUpdates", ["call", "viewOffset", ["at", "env", ["-", ["+", "base", "p"], ["*", "s", 8]]]], 0),
-            ("applyUpdate", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
-            ("applyUpdate", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 2, 1]),
+            ("checkStore", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
+            ("checkStore", ["<", "ok", 0], ["<=", "ok", 0]),
+            ("applyUpdate", ["at", "env", ["+", "base", "j"]], ["at", "env", "j"]),
+            ("applyUpdate", ["call", "viewOffset", ["at", "env", ["-", ["+", "base", "p"], ["*", "s", 8]]]], 0),
+            ("applyUpdate", ["&&", "base", ["<", "k", ["at", "updateSize", "s"]]], "base"),
+            ("proveUpdate", ["call", "applyUpdate", 0, "s", 0], ["call", "applyUpdate", 0, "s", 1]),
             ("applyUpdate", ["at", "target", ["at", "child", ["+", ["*", "e", 8], "j"]]], ["at", "target", "e"]),
             ("havocBlock", [["target", "ref"], "set", "d", ["at", "target", "ref"]], [["target", "e"], "set", "d", ["at", "target", "e"]]),
             ("bindWriteCall", ["at", "writeSite", "e"], ["at", "writeSite", "i"]),
@@ -2777,8 +2785,9 @@ def check(source, graph, effects):
             ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
             ("storedCell", ["<", "match", 0], [">", "match", 0]),
             ("distinctIndices", ["call", "sameTermOperand", "b", "y", 0], ["call", "sameTermOperand", "b", "x", 0]),
-            ("planUpdates", ["at", "plannedValue", "k"], ["at", "plannedValue", 0]),
-            ("applyUpdate", ["at", "plannedKey", "k"], ["at", "plannedKey", "j"]),
+            ("applyUpdate", [["plannedValue", "k", "v"], "set", ["at", "plannedValue", "k"], "v"],
+                            [["plannedValue", "k", "v"], "set", ["at", "plannedValue", 0], "v"]),
+            ("applyUpdate", ["at", "writeSite", "e"], 0),
             ("findStore", ["call", "historyPrevious", ["at", "stores", "head"]],
                           ["call", "historyPrevious", ["at", "stores", "id"]]),
             ("proveUpdate", ["at", "remainingWrites", "j"], 0),

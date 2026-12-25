@@ -20,7 +20,7 @@ proc declareWrite implements DeclareWrite {
 
 // Parameter owners are the eight consecutive descriptors of the
 // function being proved. Aliased slices spend the same owner's quota.
-intent WritePosition(owner: 1..1024, descriptor: 1..24583) -> 0..8 {
+intent WritePosition<i64>(owner: 1..1024, descriptor: 1..24583) -> 0..8 {
     uses [];
     requires descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8;
     ensures result == (descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8));
@@ -78,28 +78,46 @@ fn historySecond implements HistorySecond {
     return [entry] = entry % 32768;
 }
 
-// Local stores use position 8 and spend no external quota. A rejected
-// store leaves the quota, history record and public head unchanged.
-intent RecordWrite<i64>(remaining[9]: 0..16, head[1]: -16383..131056,
-                 record[1]: 0..158313568272383, position: 0..8,
-                 rowId: 1..131056, indexId: 33..32767, valueId: 33..32767) -> 0..1 {
-    uses [HistoryEntry];
-    requires head[0] < rowId;
-    updates remaining[position] = position < 8 && remaining[position] > 0 ?
-        remaining[position] - 1 : remaining[position];
-    updates record[0] = position == 8 || remaining[position] != 0 ?
+// Forwarded stores must name the same owner as the caller's view.
+// Only live symbolic indices can enter the history.
+intent WriteBorrow(site: 0..16383, descriptor: 0..24583, indexId: 0..32767, binding: 32736..804781823) -> 0..1 {
+    uses [ViewOwner];
+    ensures result == (site > 0 && descriptor == binding / 32736 && indexId >= 33 ? 1 : 0);
+}
+proc writeBorrow implements WriteBorrow {
+    [site,indexId] if (site == 0 || indexId < 33) { [] return 0; }
+    [viewOwner,binding,descriptor] return viewOwner(binding) == descriptor ? 1 : 0;
+}
+
+// Reserve the next history row and charge its owner together. Local
+// stores use position 8. Full history (-1) precedes exhausted quota (0).
+// Neither failure can consume a row or change the history or quota.
+intent RecordWrite<i64>(remaining[9]: 0..16, head[1]: -16383..32767, record[1]: 0..158313568272383,
+        used[1]: 0..32767, owner: 1..1024, descriptor: 1..24583, indexId: 33..32767, valueId: 33..32767) -> -1..1 {
+    uses [HistoryEntry,WritePosition];
+    requires head[0] <= used[0] && (descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8);
+    updates remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] = used[0] < 32767 && descriptor >= 16384 &&
+        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] > 0 ?
+        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] - 1 :
+        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)];
+    updates record[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
         (head[0] + 16384) * 1073741824 + indexId * 32768 + valueId : record[0];
-    updates head[0] = position == 8 || remaining[position] != 0 ? rowId : head[0];
-    ensures result == (position < 8 && remaining[position] == 0 ? 0 : 1);
+    updates head[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
+        used[0]+1 : head[0];
+    updates used[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
+        used[0]+1 : used[0];
+    ensures result == (used[0] == 32767 ? -1 : descriptor >= 16384 && remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] == 0 ? 0 : 1);
 }
 proc recordWrite implements RecordWrite {
+    [writePosition,owner,descriptor] var position: 0..8 = writePosition(owner,descriptor);
     [remaining,position] var available = remaining[position];
-    [position,available] var accepted = position == 8 || available > 0 ? 1 : 0;
-    [remaining,position,available,accepted] remaining[position] = position == 8 || accepted == 0 ? available : available - 1;
-    [record,accepted,historyEntry,head,indexId,valueId] record[0] = accepted == 1 ?
+    [used,position,available] var status: -1..1 = used[0] == 32767 ? -1 : position == 8 || available > 0 ? 1 : 0;
+    [remaining,position,available,status] remaining[position] = position == 8 || status != 1 ? available : available - 1;
+    [record,status,historyEntry,head,indexId,valueId] record[0] = status == 1 ?
         historyEntry(head[0],indexId,valueId) : record[0];
-    [head,accepted,rowId] head[0] = accepted == 1 ? rowId : head[0];
-    [accepted] return accepted;
+    [head,status,used] head[0] = status == 1 ? used[0]+1 : head[0];
+    [used,status] used[0] = status == 1 ? used[0]+1 : used[0];
+    [status] return status;
 }
 
 // Save the completed history and restore the input view before the

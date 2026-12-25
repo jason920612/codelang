@@ -520,25 +520,29 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
     }
     [] return 0;
 }
-unverified proc checkStore(i,v) uses [lhs,target,inRange,varLo,varHi,issue,stLine,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,parameter,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,stores] {
-    [lhs,i] var l = lhs[i];
-    [l,target,i] var d = l ? target[l] : i;
-    [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
-        [d] if (d>=16384) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-value",parameter[d-16384]); }
-        [issue,stLine,i,variable,d] issue(stLine[i],"local-range",variable[d]);
-    }
-    [extent,d] if (!extent[d]) { [env,varSlot,d,v] env[varSlot[d]] = v; }
-    else {
-        [l] if (!l) { [lastStore,d] lastStore[d] = 0; }
-        else {
-            [proveWindow,l] var x = proveWindow(l,0);
-            [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
-            [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
-            [id] if (!id) { [error] error("proof-budget"); }
-            [recordWrite,remainingWrites,lastStore,d,stores,id,position,x,v] var ok = recordWrite(
-                remainingWrites,lastStore[d,1],stores[id,1],position,id,x,v);
-            [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
+// A direct statement supplies i,v. A forwarded write also supplies the
+// call, owner, translated index and binding from the caller's frame.
+unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn,error] {
+    [e] if (e) {
+        [writeBorrow,i,d,x,binding] if (!writeBorrow(i,d,x,binding)) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
+    } else {
+        [lhs,i] var l = lhs[i];
+        [l,target,i] d = l ? target[l] : i;
+        [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
+            [issue,stLine,i,d,parameter,variable] issue(stLine[i],d>=16384?"update-value":"local-range",d>=16384?parameter[d-16384]:variable[d]);
         }
+        [extent,d] if (!extent[d]) { [env,varSlot,d,v] env[varSlot[d]] = v; }
+        else {
+            [l] if (!l) { [lastStore,d] lastStore[d] = 0; }
+            else { [proveWindow,l] x = proveWindow(l,0); }
+        }
+    }
+    [x] if (x) {
+        // nextIndex selects the unused row zero when the table is full.
+        [recordWrite,remainingWrites,lastStore,d,stores,nextIndex,regionCount,spec,currentFn,x,v] var ok = recordWrite(
+            remainingWrites,lastStore[d,1],stores[nextIndex(regionCount[1],32768),1],regionCount[1,1],spec[currentFn[0]],d,x,v);
+        [ok] if (ok<0) { [error] error("proof-budget"); }
+        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
     }
     [] return 0;
 }
@@ -608,7 +612,7 @@ unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,p
                     [proveBlock,lo,v,yes,i,no] var out = proveBlock(lo[v] ? yes[i] : no[i]);
                     [out] if (out) { [out] return out; }
                 }
-                [k] if (k=="var" || k=="set") { [checkStore,i,v] checkStore(i,v); }
+                [k] if (k=="var" || k=="set") { [checkStore,i,v] checkStore(i,v,0,0,0,0); }
             }
         }
         [after,i] i = after[i];

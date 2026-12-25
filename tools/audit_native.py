@@ -1035,9 +1035,9 @@ def check_windows(procedures):
         ("proveWindow", {"readCell", "symbolicCall", "checkStore"}), ("readCell", {"symbolic"}),
         ("symbolicView", {"symbolicCall"}), ("fullWindow", {"proveWindow"}),
         ("proveLoans", {"symbolicCall"}), ("sliceGap", {"proveLoans"}),
-        ("shiftIndex", {"readCell", "planUpdates", "proveLoans"}),
-        ("viewOffset", {"readCell", "planUpdates", "proveLoans"}),
-        ("viewOwner", {"readCell", "applyUpdate", "proveLoans"})):
+        ("shiftIndex", {"readCell", "applyUpdate", "proveLoans"}),
+        ("viewOffset", {"readCell", "applyUpdate", "proveLoans"}),
+        ("viewOwner", {"readCell", "proveLoans"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
                 resource + ": incorrect window callers")
 
@@ -3594,7 +3594,47 @@ def check_argument_layout(procedures, functions):
         "boundary: incorrect argument guards")
 
 
-HISTORY_PROCEDURES = ("readClause", "checkPath", "checkStore", "planUpdates", "applyUpdate",
+HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite")
+
+
+def check_write_rules(functions):
+    """Both write paths must reserve and publish exactly the same row."""
+    rule = contract_rule(functions, HISTORY_FUNCTIONS, "write history")
+    candidate = ["+", "used", 1]
+    rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
+         [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
+    radix = 32768 - 32
+    matches = ["==", "descriptor", ["/", "binding", radix]]
+    rule("writeBorrow", [["site", [0, STATEMENT_ROWS - 1]], ["descriptor", [0, DECLARATION_ROWS - 1]],
+                         ["indexId", [0, 32767]], ["binding", [radix, DECLARATION_ROWS * radix - 1]]], [0, 1],
+         ["?:", ["&&", ["&&", [">", "site", 0], matches], [">=", "indexId", 33]], 1, 0], uses=["ViewOwner"])
+
+    owner = [["owner", [1, 1024]], ["descriptor", [1, DECLARATION_ROWS - 1]]]
+    local, external = ["<", "descriptor", STATEMENT_ROWS], [">=", "descriptor", STATEMENT_ROWS]
+    base = ["+", STATEMENT_ROWS, ["*", "owner", 8]]
+    end = ["+", STATEMENT_ROWS + 8, ["*", "owner", 8]]
+    valid = ["||", local, ["&&", ["<=", base, "descriptor"], ["<", "descriptor", end]]]
+    pos = ["?:", local, 8, ["-", "descriptor", base]]
+    rule("writePosition", owner, [0, 8], pos, valid, width="i64")
+
+    head, used, quota = at("head"), at("used"), at("remaining", pos)
+    space = ["<", used, 32767]
+    spent = ["&&", ["&&", space, external], [">", quota, 0]]
+    accepted = ["&&", space, ["||", local, ["!=", quota, 0]]]
+    exhausted = ["&&", external, ["==", quota, 0]]
+    status = ["?:", ["==", used, 32767], -1, ["?:", exhausted, 0, 1]]
+    entry = ["+", ["+", ["*", ["+", head, STATEMENT_ROWS], 1 << 30], ["*", "indexId", 32768]], "valueId"]
+    writes = [["remaining", pos, ["?:", spent, ["-", quota, 1], quota]],
+              ["record", 0, ["?:", accepted, entry, at("record")]],
+              ["head", 0, ["?:", accepted, ["+", used, 1], head]],
+              ["used", 0, ["?:", accepted, ["+", used, 1], used]]]
+    rule("recordWrite", [["remaining", [0, 16], [9]], ["head", [1 - STATEMENT_ROWS, 32767], [1]],
+                         ["record", [0, 158313568272383], [1]], ["used", [0, 32767], [1]], *owner,
+                         ["indexId", [33, 32767]], ["valueId", [33, 32767]]], [-1, 1], status,
+         ["&&", ["<=", head, used], valid], writes, ["HistoryEntry", "WritePosition"], width="i64")
+
+
+HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
                       "findStore", "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
                       "bindFlow", "bindWriteCall", "bindBranches", "proveLoop")
 
@@ -3605,16 +3645,17 @@ def check_write_history(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in HISTORY_PROCEDURES}
     require(bodies.keys() == set(HISTORY_PROCEDURES), "missing write history procedure")
     for resource, owners in (
-        ("remainingWrites", {"checkPath", "checkStore", "applyUpdate", "proveUpdate"}),
-        ("stores", {"checkStore", "applyUpdate", "storedCell", "findStore", "proveUpdate"}),
-        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "applyUpdate", "proveLoop"}),
-        ("storeRow", {"checkStore", "applyUpdate", "proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
+        ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
+        ("stores", {"checkStore", "storedCell", "findStore", "proveUpdate"}),
+        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
+        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
         ("historyFirst", {"storedCell", "findStore"}), ("historyPrevious", {"storedCell", "findStore"}),
         ("historySecond", {"storedCell", "proveUpdate"}),
-        ("recordWrite", {"checkStore", "applyUpdate"}), ("planUpdates", {"applyUpdate", "proveUpdate"}),
+        ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
+        ("checkStore", {"proveBlock", "applyUpdate"}), ("applyUpdate", {"symbolicCall", "proveUpdate"}),
         ("updateHead", {"proveUpdate"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
                 resource + ": incorrect write history dependencies")
@@ -3656,42 +3697,54 @@ def check_write_history(procedures):
             and init[2] == advance("j") and path[15] == action("proveUpdate", "s"),
             "checkPath: incorrect write initialization or exit")
 
-    def publish(x, v):
-        return [
-            ["var", "position", call("writePosition", at("spec", at("currentFn")), "d")],
-            ["var", "id", call("storeRow", cell("regionCount", 1), 32767)],
-            ["if", ["!", "id"], [action("error", ["text", "proof-budget"])], []],
-            ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"),
-                               cell("stores", "id"), "position", "id", x, v)],
-            fail(["!", "ok"], at("stLine", "i"), "update-multiple", at("parameter", ["-", "d", STATEMENT_ROWS]))]
+    params = {p["proc"]: p["args"] for p in procedures if p["proc"] in HISTORY_PROCEDURES}
+    require(params["checkStore"] == ["i", "v", "e", "d", "x", "binding"] and
+            params["applyUpdate"] == ["e", "s", "base"], "incorrect write parameters")
+    gate = bodies["proveBlock"][0][2][1][3][0]
+    assignment = ["||", ["==", "k", ["text", "var"]], ["==", "k", ["text", "set"]]]
+    require(gate[2][4:] == [["if", assignment, [action("checkStore", "i", "v", 0, 0, 0, 0)], []]],
+            "proveBlock: incorrect direct store arguments")
 
-    direct = bodies["checkStore"]
-    require(direct[:2] == [["var", "l", at("lhs", "i")], ["var", "d", ["?:", "l", at("target", "l"), "i"]]]
-            and direct[3] == ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
-                [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [
-                    ["var", "x", call("proveWindow", "l", 0)],
-                    *publish("x", "v")]]]], "checkStore: incorrect direct store")
+    forwarded = fail(["!", call("writeBorrow", "i", "d", "x", "binding")], at("loc", "e"),
+                     "update-context", ["text", "borrow"])
+    external = [">=", "d", STATEMENT_ROWS]
+    parameter = at("parameter", ["-", "d", STATEMENT_ROWS])
+    bad_value = action("issue", at("stLine", "i"),
+                       ["?:", external, ["text", "update-value"], ["text", "local-range"]],
+                       ["?:", external, parameter, at("variable", "d")])
+    direct = [
+        ["var", "l", at("lhs", "i")], ["set", "d", ["?:", "l", at("target", "l"), "i"]],
+        ["if", ["!", call("inRange", "v", at("varLo", "d"), at("varHi", "d"))], [bad_value], []],
+        ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
+            [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [["set", "x", call("proveWindow", "l", 0)]]]]]]
+    candidate = call("nextIndex", at("regionCount", 1), 32768)
+    publish = [
+        ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"), cell("stores", candidate),
+                           cell("regionCount", 1), at("spec", at("currentFn")), "d", "x", "v")],
+        ["if", ["<", "ok", 0], [action("error", ["text", "proof-budget"])], []],
+        fail(["!", "ok"], at("stLine", "i"), "update-multiple", parameter)]
+    require(bodies["checkStore"] == [["if", "e", [forwarded], direct], ["if", "x", publish, []], ["return", 0]],
+            "checkStore: incorrect direct store or forwarding guard")
 
     # Resolve every index and value before recording any callee write.
     line, key, value = at("updateLine", "u"), at("plannedKey", "k"), at("plannedValue", "k")
     header = [["var", "u", clause], ["var", "p", at("updateParam", "u")]]
     done = ["return", 0]
     empty = ["if", ["!", total], [done], []]
-    require(bodies["planUpdates"] == [["var", "k", 0], loop("k", total, *header,
+    require(bodies["applyUpdate"][:2] == [["var", "k", 0], loop("k", total, *header,
         ["var", "x", call("symbolic", at("updateIndex", "u"), "base", 0)],
         fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
         ["var", "v", call("symbolic", at("updateValue", "u"), "base", 0)],
         fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
         ["set", key, ["?:", "base", call("shiftIndex", call("viewOffset", at("env", ["-", ["+", "base", "p"], start])),
                                           "x", line), "x"]],
-        ["set", value, "v"]), done], "planUpdates: incorrect entry expression or offset")
-    require(bodies["applyUpdate"] == [empty, ["var", "i", at("writeSite", "e")], action("planUpdates", "s", "base"),
-        ["var", "k", 0], loop("k", total,
+        ["set", value, "v"])], "applyUpdate: incorrect entry expression or offset")
+    target = at("target", at("child", ["+", ["*", "e", 8], "j"]))
+    require(bodies["applyUpdate"][2:] == [["set", "k", 0],
+        ["while", ["&&", "base", ["<", "k", total]], [
             ["var", "j", ["-", at("updateParam", clause), start]],
-            ["var", "d", at("target", at("child", ["+", ["*", "e", 8], "j"]))],
-            fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", call("viewOwner", at("env", ["+", "base", "j"])), "d"]],
-                 at("loc", "e"), "update-context", ["text", "borrow"]),
-            *publish(key, value)), done], "applyUpdate: incorrect forwarded write")
+            action("checkStore", at("writeSite", "e"), value, "e", target, key, at("env", ["+", "base", "j"])),
+            advance("k")]], done], "applyUpdate: incorrect forwarded write")
 
     def scan(i, match):
         return ["while", [">", i, 0], [["if", match, [["return", i]], []],
@@ -3720,7 +3773,7 @@ def check_write_history(procedures):
                  fail(["!", "id"], at("loc", "a"), "update-index", name),
                  fail(["!", call("compareReads", call("historySecond", at("stores", "id")), value, ["text", "=="], at("loc", "b"), "b", 0)],
                       at("loc", "b"), "update-value", name))
-    require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("planUpdates", "s", 0),
+    require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("applyUpdate", 0, "s", 0),
             ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
     check_region_history(bodies)
     check_loop_writes(bodies)
@@ -4380,7 +4433,7 @@ def symbolic_left():
 # A new caller needs review before it can assume any comparison result.
 DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 2, "proveUnique": 1, "checkPath": 2,
                   "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
-                  "proveLoans": 3, "planUpdates": 2, "findStore": 1, "proveUpdate": 2}
+                  "proveLoans": 3, "applyUpdate": 2, "findStore": 1, "proveUpdate": 2}
 
 
 def check_demands(procedures):
@@ -8086,6 +8139,7 @@ def audit_compiler(clc, source=None):
         check_entry_contracts(parsed["functions"])
         check_entry_witness(procedures)
         check_equation_projection(procedures)
+        check_write_rules(parsed["functions"])
         check_write_history(procedures)
         check_step_meter(procedures)
         check_order_search(procedures)

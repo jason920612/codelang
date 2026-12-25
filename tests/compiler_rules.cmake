@@ -1732,9 +1732,18 @@ reject("${broken}" "proof-required HistoryFirst")
 string(REPLACE "[entry] = entry % 32768;"
   "[entry] = entry / 32768 % 32768;" broken "${original}")
 reject("${broken}" "proof-required HistorySecond")
+string(REPLACE "return viewOwner(binding) == descriptor ? 1 : 0;"
+  "return viewOwner(binding) != descriptor ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required WriteBorrow")
+string(REPLACE "site == 0 || indexId < 33"
+  "site == 0 || indexId < 32" broken "${original}")
+reject("${broken}" "proof-required WriteBorrow")
 string(REPLACE "position == 8 || available > 0 ? 1 : 0"
   "position == 7 || available > 0 ? 1 : 0" broken "${original}")
-reject("${broken}" "update-value remaining")
+reject("${broken}" "update-value record")
+string(REPLACE "used[0] == 32767 ? -1 : position"
+  "used[0] == 32767 ? 0 : position" broken "${original}")
+reject("${broken}" "proof-required RecordWrite")
 string(REPLACE "available : available - 1;"
   "available : available;" broken "${original}")
 reject("${broken}" "update-value remaining")
@@ -1744,9 +1753,15 @@ reject("${broken}" "update-value record")
 string(REPLACE "historyEntry(head[0],indexId,valueId) : record[0];"
   "historyEntry(head[0],indexId,valueId) : 0;" broken "${original}")
 reject("${broken}" "update-value record")
-string(REPLACE "accepted == 1 ? rowId : head[0];"
-  "accepted == 1 ? rowId : 0 * head[0];" broken "${original}")
+string(REPLACE "status == 1 ? used[0]+1 : head[0];"
+  "status == 1 ? used[0]+1 : 0 * head[0];" broken "${original}")
 reject("${broken}" "update-value head")
+string(REPLACE "[used,status] used[0] = status == 1 ? used[0]+1 : used[0];"
+  "[used,status] used[0] = status != -1 ? used[0]+1 : used[0];" broken "${original}")
+reject("${broken}" "update-value used")
+string(REPLACE "[used,status] used[0] = status == 1 ? used[0]+1 : used[0];"
+  "[used,status] used[0] = status == 1 ? used[0] : used[0];" broken "${original}")
+reject("${broken}" "update-value used")
 string(REPLACE "[saved,remaining] return saved[0] > 0 && remaining == 0"
                "[saved,remaining] return saved[0] > 0 || remaining == 0" broken "${original}")
 reject("${broken}" "proof-required FinishWrites")

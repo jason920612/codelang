@@ -104,7 +104,6 @@
   "parseFactors": 20,
   "pinEquations": 57,
   "planGuards": 27,
-  "planUpdates": 14,
   "primary": 26,
   "procBlock": 52,
   "procExpr": 83,

@@ -182,7 +182,7 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
 buffer plannedValue[16];
-unverified proc planUpdates(s,base) uses [parameterRow,shiftIndex,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
+unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,parameterRow,shiftIndex,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
@@ -196,23 +196,12 @@ unverified proc planUpdates(s,base) uses [parameterRow,shiftIndex,viewOffset,env
         [plannedValue,k,v] plannedValue[k] = v;
         [k] k = k+1;
     }
-    [] return 0;
-}
-unverified proc applyUpdate(e,s,base) uses [updateSize,writeSite,planUpdates,updateParam,target,child,viewOwner,env,issue,loc,recordWrite,plannedKey,plannedValue,writePosition,spec,currentFn,storeRow,regionCount,error,remainingWrites,lastStore,stores,stLine,parameter] {
-    [updateSize,s] if (!updateSize[s]) { [] return 0; }
-    [writeSite,e] var i = writeSite[e];
-    [planUpdates,s,base] planUpdates(s,base);
-    [] var k = 0;
-    [k,updateSize,s] while (k<updateSize[s]) {
+    // With base zero the caller only needs the staged entry expressions.
+    [] k = 0;
+    [base,k,updateSize,s] while (base && k<updateSize[s]) {
         [updateParam,s,k] var j = updateParam[s*16+k]-s*8;
-        [target,child,e,j] var d = target[child[e*8+j]];
-        [i,d,viewOwner,env,base,j] if (!i || !d || viewOwner(env[base+j])!=d) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
-        [writePosition,spec,currentFn,d] var position = writePosition(spec[currentFn[0]],d);
-        [storeRow,regionCount] var id = storeRow(regionCount[1,1],32767);
-        [id] if (!id) { [error] error("proof-budget"); }
-        [recordWrite,remainingWrites,lastStore,d,stores,id,position,plannedKey,k,plannedValue] var ok = recordWrite(
-            remainingWrites,lastStore[d,1],stores[id,1],position,id,plannedKey[k],plannedValue[k]);
-        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
+        [checkStore,writeSite,e,plannedValue,k,target,child,j,plannedKey,env,base] checkStore(
+            writeSite[e],plannedValue[k],e,target[child[e*8+j]],plannedKey[k],env[base+j]);
         [k] k = k+1;
     }
     [] return 0;
@@ -233,7 +222,7 @@ unverified proc findStore(head,x,a) uses [matchCell,historyFirst,stores,loc,hist
     }
     [] return 0;
 }
-unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,planUpdates,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
+unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     // Restore all entry views together, including for the scalar postcondition.
     [] var j = 0;
@@ -248,7 +237,7 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,up
         }
         [j] j = j+1;
     }
-    [planUpdates,s] planUpdates(s,0);
+    [applyUpdate,s] applyUpdate(0,s,0);
     // Rule out overlapping declarations before attempting to choose an
     // actual store, even if the competing updates give different values.
     [] var k = 1;
