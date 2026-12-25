@@ -1940,8 +1940,8 @@ def check_symbol_writes(procedures, specs, buffers):
     loan_writers = {("bindFlow", "requireWrite"), ("bindWriteCall", "requireWrite"),
                     ("bindBranches", None)}
     link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
-    cursor_writers = {("loadFrame", "initBody"): {"stepId"}, ("nextRoot", "initBody"): {"stepId"},
-                      ("nextRoot", "publishPure"): {"stepId", "env"}, ("nextRoot", None): {"stepId"}}
+    cursor_writers = {("nextRoot", "initBody"): {"stepId"},
+                      ("nextRoot", "publishPure"): {"stepId", "env"}, ("stepFlow", None): {"stepId"}}
     replay_writers = {("compareValues", "recordChoice"), ("compareReads", "recordChoice"),
                       ("importBounds", "recordChoice"), ("checkBox", "advance")}
     domain_writers = {("verifyOne", "beginProof"): {"proofStart", "activeWidth", "witness"},
@@ -2050,6 +2050,7 @@ def check_symbol_writes(procedures, specs, buffers):
             require(domain_writers.pop((caller, callee), None) == writes, f"{caller}: unexpected proof domain write")
         if "steps" in writes:
             require(callee == "chargeSteps" or (caller, callee) == ("reuseProof", "restoreProof") or
+                    ((caller, callee) == ("invoke", "enterNode") and writes == {"parentEdge", "steps"}) or
                     (caller == "runPure" and stmt[1:] == ["set", ["at", "steps", 0], 0]),
                     f"{caller}: unchecked step counter write")
         if "activeWidth" in writes and caller != "verifyOne":
@@ -2845,7 +2846,9 @@ def check(source, graph, effects):
                               ["slice", "accessState", "j", 1], 1], 0),
             ("bindBranches", ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", "resume"],
              ["call", "bindFlow", "f", ["at", "no", "i"], "n", ["+", "depth", 1], "used", 0]),
-            ("loadFrame", ["at", "rhs", "head"], ["at", "rhs", 1]),
+            ("nextRoot", ["at", "rhs", "head"], ["at", "rhs", 1]),
+            ("nextRoot", ["&&", ["!", "e"], "guard"], "guard"),
+            ("nextRoot", ["call", "stepFlow", "f", "i", "frame", "l"], ["call", "stepFlow", "f", "i", "frame", 0]),
             ("nextRoot", ["call", "initBody", ["slice", "stepId", "f", 1], ["at", "body", "f"], "head",
                           ["at", "rhs", "head"], ["at", "nodeExpr", ["at", "order", ["*", "f", 32]]]],
              ["call", "initBody", ["slice", "stepId", 1, 1], ["at", "body", "f"], "head",
@@ -3258,6 +3261,8 @@ def check(source, graph, effects):
             ("propagateEntry", ["!", "sweepCharged"], ["!", "charged"]),
             ("propagateEntry", ["call", "chargeSteps", "steps", 4], ["call", "chargeSteps", "steps", 0]),
             ("invoke", ["text", "runtime-budget"], ["text", "proof-budget"]),
+            ("invoke", ["!", "resumeAt"], "resumeAt"),
+            ("invoke", ["||", "e", "resumeAt"], "e"),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_step_meter(changed), name + ": missing or incorrect step charge")
@@ -3866,15 +3871,18 @@ def check(source, graph, effects):
         rejects(lambda: check_frame_access(changed), "invoke: reversed lazy operator")
         changed = mutate_body("invoke", ["call", "resumePosition", "back"], 1)
         rejects(lambda: check_frame_access(changed), "invoke: repeated conditional arm")
-        for name, tag in (("invoke", "argumentSlot"), ("stepFlow", "elementAt")):
-            changed = json.loads(json.dumps(graph["procedures"]))
-            body = next(p["body"] for p in changed if p["proc"] == name)
-            for stmt in graph_statements(body):
-                if name == "invoke" and stmt[1:3] == ["set", ["at", "env", ["call", tag, "frame", "j"]]]:
-                    stmt[2][2][-1] = 0
-                if name == "stepFlow" and stmt[1:3] == ["var", "address"] and stmt[3][:2] == ["call", tag]:
-                    stmt[3][3] = 0
-            rejects(lambda: check_frame_access(changed), f"{name}: redirected to another frame or argument")
+        for name, before, after in [
+            ("invoke", ["call", "argumentSlot", "frame", "j"], ["call", "argumentSlot", "frame", 0]),
+            ("invoke", ["call", "childEdge", ["at", "returnPoint", "f"], "j"], ["call", "childEdge", "e", "j"]),
+            ("invoke", ["at", "upper", "p"], ["at", "lower", "p"]),
+            ("invoke", ["!", "ok"], "ok"),
+            ("stepFlow", ["?:", "l", 1, "width"], 1),
+            ("stepFlow", ["?:", "l", "x", 0], "x"),
+            ("stepFlow", ["call", "elementAt", "owner", "frame", "base", "width",
+                          ["?:", "l", ["at", "evalValue", ["at", "child", ["*", "l", 8]]], "remaining"]], 0),
+        ]:
+            changed = mutate_body(name, before, after)
+            rejects(lambda: check_frame_access(changed), f"{name}: redirected argument or array access")
         changed = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in changed if p["proc"] == "stepFlow")
         for stmt in graph_statements(body):

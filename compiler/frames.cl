@@ -146,6 +146,23 @@ fn frameSlot implements FrameSlot {
     return [baseFrame,position] = baseFrame + position;
 }
 
+// The entry frame already holds the decoded inputs. A nested call takes
+// its value from a completed operand. Array inputs carry a checked base.
+intent FrameArgument<i64>(cell[1]: -9223372036854775808..9223372036854775807, baseFrame: 0..65472,
+        passed: -9223372036854775808..9223372036854775807, width: 0..1024,
+        minValue: -9223372036854775808..9223372036854775807, maxValue: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    requires baseFrame % 64 == 0 && minValue <= maxValue;
+    updates cell[0] = baseFrame == 0 ? cell[0] : passed;
+    ensures result == (width > 0 ? 1 : baseFrame == 0 ?
+        (minValue <= cell[0] && cell[0] <= maxValue ? 1 : 0) : (minValue <= passed && passed <= maxValue ? 1 : 0));
+}
+proc frameArgument implements FrameArgument {
+    [cell,baseFrame,passed] cell[0] = baseFrame != 0 ? passed : cell[0];
+    [width] if (width != 0) { [] return 1; }
+    [cell,minValue,maxValue] return cell[0] < minValue || cell[0] > maxValue ? 0 : 1;
+}
+
 intent ArgumentSlot(baseFrame: 0..65472, position: 0..7) -> 0..65479 {
     uses [FrameSlot];
     requires baseFrame % 64 == 0;
@@ -336,15 +353,18 @@ proc takeOperand implements TakeOperand {
 
 // A pending expression cannot be entered a second time. Completing a
 // child releases its edge. A root never needs an edge to return through.
-intent EnterNode(edgeSlot[1]: 0..524287, nodeId: 1..65535, linkId: 0..524287) -> 1..65535 {
-    uses [];
+// Rejecting a fresh node consumes no steps and leaves no pending edge.
+intent EnterNode(edgeSlot[1]: 0..524287, nodeId: 1..65535, linkId: 0..524287, meter[1]: 0..1000000) -> 0..65535 {
+    uses [ChargeSteps];
     requires edgeSlot[0] == 0 && (linkId == 0 || linkId >= 8 && linkId / 8 != nodeId);
-    updates edgeSlot[0] = linkId;
-    ensures result == nodeId;
+    updates edgeSlot[0] = meter[0] < 1000000 ? linkId : 0;
+    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 1000000 ? 0 : nodeId);
 }
 proc enterNode implements EnterNode {
-    [edgeSlot,linkId] edgeSlot[0] = linkId;
-    [nodeId] return nodeId;
+    [chargeSteps,meter] var accepted = chargeSteps(meter,1);
+    [edgeSlot,linkId,accepted] edgeSlot[0] = accepted == 1 ? linkId : 0;
+    [accepted,nodeId] return accepted == 1 ? nodeId : 0;
 }
 
 intent ResumePosition(linkId: 8..524287) -> 1..8 {

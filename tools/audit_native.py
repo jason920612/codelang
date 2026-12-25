@@ -228,7 +228,7 @@ def check_dispatch_tables(graph):
 # A warm native build reuses this check only for the same concrete
 # accessors and the same effects (including all readers and writers).
 FRAME_PROCEDURES = ("evaluateGuard", "confirmEntry", "runPure", "applyValue", "stepFlow",
-                    "loadFrame", "nextRoot", "invoke", "checkPath")
+                    "nextRoot", "invoke", "checkPath")
 CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compareReads",
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
@@ -248,7 +248,7 @@ EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit",
                    "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showC", "bindBranches",
-                   "stepFlow", "loadFrame", "nextRoot", "showBlock", "emitFlow")
+                   "stepFlow", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
                     "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
@@ -291,7 +291,6 @@ STEP_COSTS = {
     "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
     "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]], ["*", "pos", ["+", "n", 1]],
                      ["*", ["+", "spanRows", 1], ["+", ["+", ["*", 2, "terms"], 3], at("orderCount")]]],
-    "invoke": [1],
 }
 
 
@@ -685,20 +684,21 @@ def check_graph_expression(procedures):
 def check_step_meter(procedures):
     from prove_runtime import require
 
-    # The compiler enforces exact statement dependencies. The other four
+    # The compiler enforces exact statement dependencies. The other five
     # readers have their individual accesses checked with the corresponding
     # entry, term, reuse and interpreter rules below.
-    other = {"verifyOne": 1, "reuseProof": 2, "sameTermOperand": 2, "runPure": 1}
+    other = {"verifyOne": 1, "reuseProof": 2, "sameTermOperand": 2, "runPure": 1, "invoke": 1}
     clients = {p["proc"]: p for p in procedures if {"steps", "proofStart"} & set(p["uses"])}
     require(clients.keys() == STEP_COSTS.keys() | other.keys(), "unexpected step meter client")
     for name, proc in clients.items():
         sites = [s for s in graph_statements(proc["body"]) if "steps" in s[0] or "proofStart" in s[0]]
         if name in other:
             require(len(sites) == other[name], name + ": unexpected meter access")
+            if name == "invoke":
+                check_invocation(proc["body"])
             continue
         costs = STEP_COSTS[name]
         require(len(sites) == len(costs), name + ": missing or repeated step charge")
-        reason = "runtime-budget" if name == "invoke" else "proof-budget"
         for stmt, cost in zip(sites, costs):
             require(stmt[1:] == ["var", stmt[2], call("chargeSteps", "steps", cost)],
                     name + ": incorrect step charge")
@@ -709,7 +709,7 @@ def check_step_meter(procedures):
                     for branch in stmt[3:]:
                         guard(branch)
                 elif "steps" in stmt[0]:
-                    require(i + 1 < len(block) and operations(block[i:i+2]) == debit(stmt[3][-1], stmt[2], reason),
+                    require(i + 1 < len(block) and operations(block[i:i+2]) == debit(stmt[3][-1], stmt[2]),
                             name + ": unchecked step charge")
 
         guard(proc["body"])
@@ -4812,10 +4812,56 @@ def check_region_history(bodies):
         "distinctIndices: incorrect index pair")
 
 
-def operand_choice():
+def operand_choice(first="firstTrue"):
     def kind(token):
         return ["==", "k", ["text", token]]
-    return call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), "firstTrue", kind("&&"), kind("||"))
+    return call("nextOperand", at("count", "e"), "resumeAt", kind("?:"), first, kind("&&"), kind("||"))
+
+
+def check_invocation(body):
+    """Only a fresh node spends a step. Calls return to a completed node."""
+    from prove_runtime import require
+    value, callee = at("evalValue", "e"), at("target", "e")
+    passed = at("evalValue", at("child", call("childEdge", at("returnPoint", "f"), "j")))
+    dest = cell("env", call("argumentSlot", "frame", "j"))
+    arguments = ["if", ["!", "e"], [
+        ["var", "j", 0], ["while", ["<", "j", at("arity", "f")], [
+            ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
+            ["var", "ok", call("frameArgument", dest, "frame", ["?:", "frame", passed, 0],
+                               at("extent", call("parameterRow", "p")), at("lower", "p"), at("upper", "p"))],
+            ["if", ["!", "ok"], [["do", call("issue", at("fnLine", "f"),
+                ["text", "argument-range"], at("parameter", "p"))]], []],
+            ["set", "j", ["+", "j", 1]]]]], []]
+    enter = [["set", "frame", call("pushFrame", "frame")],
+             ["if", ["!", "frame"], [["do", call("error", ["text", "runtime-depth"])]], []],
+             ["set", "f", call("enterCall", cell("callParent", callee), cell("returnPoint", callee),
+                               "f", callee, "e")], ["set", "e", 0]]
+    leave = [["if", ["!", "frame"], [["return", value]], []],
+             ["var", "savedNode", at("returnPoint", "f")], ["var", "savedParent", at("callParent", "f")],
+             ["set", "frame", call("leaveCall", cell("callParent", "f"), cell("returnPoint", "f"),
+                                   cell("evalValue", "savedNode"), value, "frame")],
+             ["set", "e", "savedNode"], ["set", "f", "savedParent"]]
+    fresh = ["set", "resumeAt", 0]
+    first = ["&&", "resumeAt", at("evalValue", at("child", ["*", "e", 8]))]
+    descend = [["var", "k", at("op", "e")], ["set", "resumeAt", operand_choice(first)],
+        ["if", [">=", "resumeAt", 0], [
+            ["set", "linkIndex", call("childEdge", "e", "resumeAt")],
+            ["set", "e", at("child", "linkIndex")], fresh], [
+            ["if", ["==", "k", ["text", "call"]], enter,
+             [["set", value, call("applyValue", "e", "frame")]]]]]]
+    finish = [["var", "back", at("parentEdge", "e")], ["if", "back", [
+        ["set", "resumeAt", call("resumePosition", "back")],
+        ["set", "e", call("resumeNode", cell("parentEdge", "e"))]], [
+        arguments, ["var", "next", call("nextRoot", "f", "frame", "e")],
+        ["if", "next", [["set", "e", "next"], fresh], leave]]]]
+    charge = ["set", "e", call("enterNode", cell("parentEdge", "e"), "e", "linkIndex", "steps")]
+    require(operations(body) == [
+        ["var", "frame", 0], ["var", "e", 0], ["var", "resumeAt", -1],
+        ["while", ["||", "e", "resumeAt"], [
+            ["var", "linkIndex", 0], ["if", [">=", "resumeAt", 0], descend, finish],
+            ["if", ["!", "resumeAt"], [charge], []]]],
+        ["return", call("error", ["text", "runtime-budget"])]],
+        "invoke: wrong operand, frame transition or step charge")
 
 
 def check_frame_access(procedures):
@@ -4856,11 +4902,10 @@ def check_frame_access(procedures):
         "confirmEntry": [env(arg(64, "j")), env(arg(64, "j")), env(arg(64, "param"))],
         "runPure": [env(arg(0, "j"))] * 4,
         "applyValue": [env(scalar("slot", "e"))] * 3 + [prefix, env(arg("frame", at("slot", "e")))],
-        "stepFlow": [prefix, env(scalar("varSlot", "i")), prefix,
-                     env(arg("frame", at("slot", "l"))), env(scalar("slot", "l"))],
-        "loadFrame": [env(arg("frame", "j"))],
+        "stepFlow": [prefix, env(arg("frame", at("slot", "l"))),
+                     env(call("frameSlot", "frame", ["?:", "l", at("slot", "l"), at("varSlot", "i")]))],
         "nextRoot": [cell("env", data("frame"))],
-        "invoke": [env(arg("frame", "j"))],
+        "invoke": [cell("env", arg("frame", "j"))],
     }
     bodies = {p["proc"]: p["body"] for p in procedures}
     require((positions.keys() | {"checkPath"}) == set(FRAME_PROCEDURES), "incomplete frame audit list")
@@ -4870,8 +4915,7 @@ def check_frame_access(procedures):
                   for field in (stmt[2:3] if stmt[1] in ("if", "while") else stmt[2:])
                   for a in accesses(field) if a[1] == "env"]
         require(actual == expected, f"{name}: incorrect frame or slot")
-    copy = ["set", env(arg("frame", "j")), at("evalValue", at("child", call("childEdge", "e", "j")))]
-    require(copy in [s[1:] for s in graph_statements(bodies["invoke"])], "wrong argument source")
+    check_invocation(bodies["invoke"])
     assignment = ["set", env(data(0)), call("symbolic", at("nodeExpr", "n"), 0, 0)]
     require(assignment in [s[1:] for s in graph_statements(bodies["checkPath"])], "wrong proof slot")
 
@@ -4884,24 +4928,14 @@ def check_frame_access(procedures):
         return call("logicalWidth", prefix, at("lengthSlot", owner),
                     ["!=", at("lengthName", owner), 0], at("extent", owner))
 
-    first = at("evalValue", at("child", ["*", "e", 8]))
-    require(values("invoke", "k") == [at("op", "e")]
-            and values("invoke", "back") == [at("parentEdge", "e")]
-            and values("invoke", "resumeAt") == [0, 0, 0, call("resumePosition", "back"), 0]
-            and values("invoke", "firstTrue") == [["&&", "resumeAt", ["!=", first, 0]]]
-            and values("invoke", "pos") == [operand_choice()], "wrong operand selection")
-    require(values("invoke", "frame") == [
-        0, call("pushFrame", "frame"),
-        call("leaveCall", ["slice", "callParent", "f", 1], ["slice", "returnPoint", "f", 1],
-             ["slice", "evalValue", "savedNode", 1], at("evalValue", "e"), "frame")],
-        "unexpected frame transition")
     require(values("runPure", "base") == [1048576, call("entryEnd", "base", "width"), env(arg(0, "j"))],
             "incorrect entry cursor")
-    require(values("stepFlow", "width") == [width("i")], "incorrect initialization width")
-    for name, node in (("applyValue", "e"), ("stepFlow", "l")):
-        base = ["?:", ["<", "owner", STATEMENT_ROWS], at("memOffset", "owner"), env(arg("frame", at("slot", node)))]
-        require(values(name, "owner") == [at("target", node)] and values(name, "base") == [base]
-                and values(name, "available") == [width("owner")], f"{name}: wrong array owner or length")
+    def base(node):
+        return ["?:", ["<", "owner", STATEMENT_ROWS], at("memOffset", "owner"), env(arg("frame", at("slot", node)))]
+
+    require(values("applyValue", "owner") == [at("target", "e")]
+            and values("applyValue", "base") == [base("e")]
+            and values("applyValue", "available") == [width("owner")], "applyValue: wrong array owner or length")
 
     # Reject unguarded aliases anywhere in the project, including slices.
     # check_argument_layout separately checks both runPure cursor loops.
@@ -4917,7 +4951,7 @@ def check_frame_access(procedures):
                     if a[1] != "env":
                         seen.setdefault(name, []).append(a)
     require(seen == {"runPure": [external, entry("current")], "applyValue": [local, external],
-                     "stepFlow": [local, local, external]}, "unexpected memory access")
+                     "stepFlow": [local, external]}, "unexpected memory access")
 
     # The nonnegative test must dominate the split. A borrowed view can
     # point to a caller's local frame, so ownership alone cannot select it.
@@ -4928,13 +4962,23 @@ def check_frame_access(procedures):
                    for i in range(len(block))) == 1
 
     element = call("elementAt", "owner", "frame", "base", "available", "idx")
-    init = call("cellAddress", "frame", at("memOffset", "i"), "width", "j")
     test = ["<", "address", 1048576]
     read = ["?:", ["==", "k", ["text", "at"]], ["?:", test, local, external], "address"]
-    write = ["if", test, [["set", local, "x"]], [["set", external, "x"]]]
-    require(checked("applyValue", element, ["return", read])
-            and checked("stepFlow", init, ["set", local, 0])
-            and checked("stepFlow", element, write), "unchecked or misdirected array access")
+    require(checked("applyValue", element, ["return", read]), "unchecked or misdirected array read")
+    # A declaration has no lhs. It clears exactly the active prefix, while
+    # an assignment writes one evaluated index through the same guard.
+    index = ["?:", "l", at("evalValue", at("child", ["*", "l", 8])), "remaining"]
+    update = [["var", "width", width("owner")], ["var", "base", base("l")],
+              ["var", "remaining", ["?:", "l", 1, "width"]], ["while", "remaining", [
+                  ["set", "remaining", ["-", "remaining", 1]],
+                  ["var", "address", call("elementAt", "owner", "frame", "base", "width", index)],
+                  ["if", ["<", "address", 0], [["do", call("error", ["text", "index-range"])]], []],
+                  ["if", test, [["set", local, ["?:", "l", "x", 0]]], [["set", external, "x"]]]]]]
+    store = ["||", ["==", "k", ["text", "var"]], ["==", "k", ["text", "set"]]]
+    require(operations(bodies["stepFlow"])[5:6] == [["if", store, [
+        ["var", "owner", ["?:", "l", at("target", "l"), "i"]],
+        ["if", at("extent", "owner"), update, [["set", positions["stepFlow"][-1], "x"]]]], []]],
+        "stepFlow: incorrect initialization or assignment")
 
 
 def choice_record(position, first, last, kind):
@@ -8162,34 +8206,37 @@ def check_flow_links(bodies):
             ["if", check_value, [["do", call("issue", "at", ["text", "type"], "k")]], []],
             ["set", at("writeRoot"), 0]], []]], "bindFlow: wrong call update context")
 
-    body, step, start = at("body", "f"), at("stepId", "f"), at("pre", "s")
+    body, step = at("body", "f"), at("stepId", "f")
     roots = [["var", "head", live(body)],
         ["return", call("initBody", cell("stepId", "f"), body, "head", at("rhs", "head"),
                         at("nodeExpr", at("order", ["*", "f", 32])))]]
-    require(bodies["loadFrame"][-3:] == [["if", start, [["return", start]], []], *roots],
-            "loadFrame: wrong initial root")
     base, count = ["*", "f", 32], at("nodeCount", "f")
     slot = call("dataSlot", "frame", at("arity", "f"), "f", "n", count)
     publish = call("publishPure", cell("stepId", "f"), cell("env", slot), at("evalValue", "e"),
                    count, ["slice", "order", base, 32], "f")
-    require(bodies["nextRoot"][1:3] == [
+    require(bodies["nextRoot"][2:4] == [
         ["var", "i", step], ["if", ["!", body], [
             ["var", "n", at("order", ["+", base, "i"])], ["var", "next", publish],
             ["return", ["?:", "next", at("nodeExpr", "next"), 0]]], []]],
         "nextRoot: incorrect result slot or schedule")
-    require(bodies["nextRoot"][0] == ["if", ["==", "e", at("pre", at("spec", "f"))], [
-        ["if", ["!", at("evalValue", "e")], [["do", call("issue", at("fnLine", "f"),
-            ["text", "precondition"], at("contract", "f"))]], []], *roots], []]
-        and bodies["nextRoot"][-3:] == [
-            ["set", step, call("stepFlow", "i", "frame")],
-            ["if", ["!", step], [["do", call("error", ["text", "missing-return"])]], []],
-            ["return", at("rhs", step)]], "nextRoot: incorrect statement root")
-    require(bodies["stepFlow"][:3] == [kind, ["var", "x", at("evalValue", at("rhs", "i"))],
+    require(bodies["nextRoot"][:2] == [
+        ["var", "guard", at("pre", at("spec", "f"))],
+        ["if", ["||", ["!", "e"], ["==", "e", "guard"]], [
+            ["if", ["&&", ["!", "e"], "guard"], [["return", "guard"]], []],
+            ["if", ["&&", "e", ["!", at("evalValue", "e")]], [["do", call("issue", at("fnLine", "f"),
+                ["text", "precondition"], at("contract", "f"))]], []], *roots], []]]
+        and bodies["nextRoot"][4:] == [
+            ["var", "l", at("lhs", "i")],
+            ["if", ["&&", ["&&", "l", ["==", "e", at("rhs", "i")]], ["==", at("op", "l"), ["text", "at"]]],
+             [["return", at("child", ["*", "l", 8])]], []],
+            ["return", call("stepFlow", "f", "i", "frame", "l")]], "nextRoot: incorrect statement root")
+    require(bodies["stepFlow"][:5] == [kind, ["if", tag("return"), [["return", 0]], []],
+        ["var", "x", at("evalValue", at("rhs", "i"))], ["var", "next", at("statementAfter", "i")],
         ["if", ["||", tag("if"), tag("while")], [
             ["var", "start", ["?:", "x", yes, no]], ["var", "branch", live("start")],
-            ["if", "branch", [["return", "branch"]], []],
-            ["if", ["&&", tag("while"), "x"], [["return", "i"]], []]], []]]
-        and bodies["stepFlow"][-1] == ["return", at("statementAfter", "i")],
+            ["set", "next", ["?:", "branch", "branch", ["?:", ["&&", tag("while"), "x"], "i", "next"]]]], []]]
+        and bodies["stepFlow"][6:] == [["set", step, "next"],
+            ["return", ["?:", "next", at("rhs", "next"), call("error", ["text", "missing-return"])]]],
         "stepFlow: wrong branch or fall-through")
     emit = bodies["emitFlow"]
     require(emit[1] == ["set", "i", live("i")] and emit[2][:2] == ["while", "i"] and

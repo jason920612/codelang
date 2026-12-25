@@ -109,43 +109,37 @@ unverified proc runPure(f,argc) uses [parameterRow,paramUnit,outUnit,len,entryCe
 buffer flowMemory[1048576];
 buffer entryMemory[1024];
 
-unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,executable,action,evalValue,rhs,yes,no,extent,flowMemory,entryMemory,entrySlot,cellAddress,memOffset,lengthSlot,lengthName,error,elementAt,env,varSlot,lhs,target,child,slot,statementAfter] {
+// An array declaration clears every logical cell, an indexed assignment
+// visits one cell. Both use the same checked addressing path.
+unverified proc stepFlow(f,i,frame,l) uses [frameSlot,argumentSlot,logicalWidth,executable,action,evalValue,rhs,yes,no,extent,flowMemory,entryMemory,entrySlot,memOffset,lengthSlot,lengthName,error,elementAt,env,varSlot,target,child,slot,statementAfter,stepId] {
     [action,i] var k = action[i];
+    [k] if (k=="return") { [] return 0; }
     [evalValue,rhs,i] var x = evalValue[rhs[i]];
+    [statementAfter,i] var next = statementAfter[i];
     [k] if (k=="if" || k=="while") {
         [x,yes,i,no] var start = x ? yes[i] : no[i];
         [executable,start,statementAfter] var branch = executable(start,statementAfter[start]);
-        [branch] if (branch) { [branch] return branch; }
-        [k,x] if (k=="while" && x) { [i] return i; }
+        [branch,k,x,i,next] next = branch ? branch : k=="while" && x ? i : next;
     }
-    [k] if (k=="var") {
-        [extent,i] if (extent[i]) {
-            [] var j = 0;
-            [logicalWidth,argumentSlot,env,frame,lengthSlot,i,lengthName,extent] var width =
-                logicalWidth(env[argumentSlot(frame,0),8],lengthSlot[i],lengthName[i]!=0,extent[i]);
-            [j,width] while (j<width) {
-                [cellAddress,frame,memOffset,i,width,j] var address = cellAddress(frame,memOffset[i],width,j);
-                [address] if (address<0) { [error] error("index-range"); }
-                [flowMemory,address] flowMemory[address] = 0;
-                [j] j = j+1;
-            }
-        } else { [env,frameSlot,frame,varSlot,i,x] env[frameSlot(frame,varSlot[i])] = x; }
-    }
-    [k] if (k=="set") {
-        [lhs,i] var l = lhs[i];
-        [target,l] var owner = target[l];
+    [k] if (k=="var" || k=="set") {
+        [l,target,i] var owner = l ? target[l] : i;
         [extent,owner] if (extent[owner]) {
-            [evalValue,child,l] var idx = evalValue[child[l*8]];
-            [logicalWidth,argumentSlot,frame,env,lengthSlot,owner,lengthName,extent] var available =
+            [logicalWidth,argumentSlot,frame,env,lengthSlot,owner,lengthName,extent] var width =
                 logicalWidth(env[argumentSlot(frame,0),8],lengthSlot[owner],lengthName[owner]!=0,extent[owner]);
             [owner,memOffset,env,argumentSlot,frame,slot,l] var base = owner<16384 ? memOffset[owner] : env[argumentSlot(frame,slot[l])];
-            [elementAt,owner,frame,base,available,idx] var address = elementAt(owner,frame,base,available,idx);
-            [address] if (address<0) { [error] error("index-range"); }
-            [address] if (address<1048576) { [flowMemory,address,x] flowMemory[address] = x; }
-            else { [entryMemory,entrySlot,address,x] entryMemory[entrySlot(address)] = x; }
-        } else { [env,frameSlot,frame,slot,l,x] env[frameSlot(frame,slot[l])] = x; }
+            [l,width] var remaining = l ? 1 : width;
+            [remaining] while (remaining) {
+                [remaining] remaining = remaining-1;
+                [elementAt,owner,frame,base,width,l,evalValue,child,remaining] var address =
+                    elementAt(owner,frame,base,width,l ? evalValue[child[l*8]] : remaining);
+                [address] if (address<0) { [error] error("index-range"); }
+                [address] if (address<1048576) { [flowMemory,address,x,l] flowMemory[address] = l ? x : 0; }
+                else { [entryMemory,entrySlot,address,x] entryMemory[entrySlot(address)] = x; }
+            }
+        } else { [env,frameSlot,frame,l,slot,varSlot,i,x] env[frameSlot(frame,l ? slot[l] : varSlot[i])] = x; }
     }
-    [statementAfter,i] return statementAfter[i];
+    [stepId,f,next] stepId[f] = next;
+    [next,rhs,error] return next ? rhs[next] : error("missing-return");
 }
 
 // Acyclic calls have at most one live activation per function. The caller
@@ -153,23 +147,14 @@ unverified proc stepFlow(i,frame) uses [frameSlot,argumentSlot,logicalWidth,exec
 buffer stepId[1025];
 buffer returnPoint[1025];
 buffer callParent[1025];
-unverified proc loadFrame(f,frame) uses [parameterRow,argumentSlot,extent,spec,arity,env,lower,upper,issue,fnLine,parameter,pre,initBody,stepId,body,rhs,nodeExpr,order,executable,statementAfter] {
-    [spec,f] var s = spec[f];
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [env,argumentSlot,frame,j] var x = env[argumentSlot(frame,j)];
-        [parameterRow,x,lower,s,j,upper,extent] if (!extent[parameterRow(s*8+j)] && (x<lower[s*8+j] || x>upper[s*8+j])) { [issue,fnLine,f,parameter,s,j] issue(fnLine[f],"argument-range",parameter[s*8+j]); }
-        [j] j = j+1;
-    }
-    [pre,s] if (pre[s]) { [pre,s] return pre[s]; }
-    [executable,body,f,statementAfter] var head = executable(body[f],statementAfter[body[f]]);
-    [initBody,stepId,f,body,head,rhs,nodeExpr,order] return initBody(
-        stepId[f,1],body[f],head,rhs[head],nodeExpr[order[f*32]]);
-}
-// After evaluating a root, return the next root. Zero completes the call.
-unverified proc nextRoot(f,frame,e) uses [publishPure,dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,executable,statementAfter,stepId,body,order,env,arity,nodeCount,nodeExpr,action,lhs,rhs,op,child,stepFlow,error] {
-    [e,pre,spec,f] if (e==pre[spec[f]]) {
-        [evalValue,e] if (!evalValue[e]) { [issue,fnLine,f,contract] issue(fnLine[f],"precondition",contract[f]); }
+
+// With e == 0, start the guard or body. Completing a guard enters the
+// same body path. Only a completed body returns zero to the caller.
+unverified proc nextRoot(f,frame,e) uses [publishPure,dataSlot,pre,spec,evalValue,issue,fnLine,contract,initBody,executable,statementAfter,stepId,body,order,env,arity,nodeCount,nodeExpr,rhs,lhs,op,child,stepFlow] {
+    [pre,spec,f] var guard = pre[spec[f]];
+    [e,guard] if (!e || e==guard) {
+        [e,guard] if (!e && guard) { [guard] return guard; }
+        [evalValue,e] if (e && !evalValue[e]) { [issue,fnLine,f,contract] issue(fnLine[f],"precondition",contract[f]); }
         [executable,body,f,statementAfter] var head = executable(body[f],statementAfter[body[f]]);
         [initBody,stepId,f,body,head,rhs,nodeExpr,order] return initBody(
             stepId[f,1],body[f],head,rhs[head],nodeExpr[order[f*32]]);
@@ -181,52 +166,38 @@ unverified proc nextRoot(f,frame,e) uses [publishPure,dataSlot,pre,spec,evalValu
             stepId[f,1],env[dataSlot(frame,arity[f],f,n,nodeCount[f]),1],evalValue[e],nodeCount[f],order[f*32,32],f);
         [next,nodeExpr] return next ? nodeExpr[next] : 0;
     }
-    [action,i] if (action[i]=="return") { [] return 0; }
     [lhs,i] var l = lhs[i];
     [l,e,rhs,i,op] if (l && e==rhs[i] && op[l]=="at") { [child,l] return child[l*8]; }
-    [stepId,f,stepFlow,i,frame] stepId[f] = stepFlow(i,frame);
-    [stepId,f] if (!stepId[f]) { [error] error("missing-return"); }
-    [rhs,stepId,f] return rhs[stepId[f]];
+    [stepFlow,f,i,frame,l] return stepFlow(f,i,frame,l);
 }
 
 buffer parentEdge[65536];
-unverified proc invoke(f) uses [argumentSlot,loadFrame,enterNode,parentEdge,chargeSteps,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
+// resumeAt is negative when entering a frame (e == 0) or finishing a
+// node. Zero starts a fresh node, positive positions resume after a child.
+// Only a failed enterNode leaves both e and resumeAt zero.
+unverified proc invoke(f) uses [frameArgument,parameterRow,spec,arity,extent,lower,upper,issue,fnLine,parameter,argumentSlot,enterNode,parentEdge,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
     [] var frame = 0;
-    [loadFrame,f] var e = loadFrame(f,0);
-    [enterNode,parentEdge,e] e = enterNode(parentEdge[e,1],e,0);
-    [] var resumeAt = 0;
-    [] var completeNode = 0;
-    [e] while (e) {
-        [completeNode] if (!completeNode) {
-            [resumeAt] if (!resumeAt) {
-                [chargeSteps,steps] var charged = chargeSteps(steps,1);
-                [charged] if (!charged) { [error] error("runtime-budget"); }
-            }
+    [] var e = 0;
+    [] var resumeAt = -1;
+    [e,resumeAt] while (e || resumeAt) {
+        [] var linkIndex = 0;
+        [resumeAt] if (resumeAt>=0) {
             [op,e] var k = op[e];
-            [resumeAt,evalValue,child,e] var firstTrue = resumeAt && evalValue[child[e*8]]!=0;
-            [nextOperand,count,e,resumeAt,k,firstTrue] var pos = nextOperand(count[e],resumeAt,k=="?:",firstTrue,k=="&&",k=="||");
-            [pos] if (pos>=0) {
-                [childEdge,e,pos] var linkIndex = childEdge(e,pos);
-                [child,linkIndex] var nextChild = child[linkIndex];
-                [enterNode,parentEdge,nextChild,linkIndex] e = enterNode(parentEdge[nextChild,1],nextChild,linkIndex);
+            [nextOperand,count,e,resumeAt,k,evalValue,child] resumeAt = nextOperand(count[e],resumeAt,k=="?:",
+                resumeAt && evalValue[child[e*8]],k=="&&",k=="||");
+            [resumeAt] if (resumeAt>=0) {
+                [childEdge,e,resumeAt] linkIndex = childEdge(e,resumeAt);
+                [child,linkIndex] e = child[linkIndex];
                 [] resumeAt = 0;
             } else {
                 [k] if (k=="call") {
                     [pushFrame,frame] frame = pushFrame(frame);
                     [frame] if (!frame) { [error] error("runtime-depth"); }
-                    [] var j = 0;
-                    [j,count,e] while (j<count[e]) {
-                        [env,argumentSlot,frame,j,evalValue,child,childEdge,e] env[argumentSlot(frame,j)] = evalValue[child[childEdge(e,j)]];
-                        [j] j = j+1;
-                    }
-                    [target,e] var g = target[e];
-                    [enterCall,callParent,returnPoint,g,f,e] f = enterCall(callParent[g,1],returnPoint[g,1],f,g,e);
-                    [loadFrame,f,frame] e = loadFrame(f,frame);
-                    [enterNode,parentEdge,e] e = enterNode(parentEdge[e,1],e,0);
-                    [] resumeAt = 0;
+                    [enterCall,callParent,returnPoint,target,f,e] f = enterCall(
+                        callParent[target[e],1],returnPoint[target[e],1],f,target[e],e);
+                    [] e = 0;
                 } else {
                     [evalValue,e,applyValue,frame] evalValue[e] = applyValue(e,frame);
-                    [] completeNode = 1;
                 }
             }
         } else {
@@ -234,13 +205,22 @@ unverified proc invoke(f) uses [argumentSlot,loadFrame,enterNode,parentEdge,char
             [back] if (back) {
                 [resumePosition,back] resumeAt = resumePosition(back);
                 [resumeNode,parentEdge,e] e = resumeNode(parentEdge[e,1]);
-                [] completeNode = 0;
             } else {
+                [e] if (!e) {
+                    [] var j = 0;
+                    [j,arity,f] while (j<arity[f]) {
+                        [spec,f,j] var p = spec[f]*8+j;
+                        [frameArgument,env,argumentSlot,frame,j,evalValue,child,childEdge,returnPoint,f,extent,parameterRow,p,lower,upper] var ok =
+                            frameArgument(env[argumentSlot(frame,j),1],frame,frame ? evalValue[child[childEdge(returnPoint[f],j)]] : 0,
+                                extent[parameterRow(p)],lower[p],upper[p]);
+                        [ok] if (!ok) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]); }
+                        [j] j = j+1;
+                    }
+                }
                 [nextRoot,f,frame,e] var next = nextRoot(f,frame,e);
                 [next] if (next) {
-                    [enterNode,parentEdge,next] e = enterNode(parentEdge[next,1],next,0);
+                    [next] e = next;
                     [] resumeAt = 0;
-                    [] completeNode = 0;
                 } else {
                     [frame] if (!frame) { [evalValue,e] return evalValue[e]; }
                     [returnPoint,f] var savedNode = returnPoint[f];
@@ -252,6 +232,9 @@ unverified proc invoke(f) uses [argumentSlot,loadFrame,enterNode,parentEdge,char
                 }
             }
         }
+        [resumeAt] if (!resumeAt) {
+            [enterNode,parentEdge,e,linkIndex,steps] e = enterNode(parentEdge[e,1],e,linkIndex,steps);
+        }
     }
-    [error] return error("missing-return");
+    [error] return error("runtime-budget");
 }

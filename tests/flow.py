@@ -5140,6 +5140,35 @@ unverified proc main() uses [Twice,cell] { [Twice,cell] return Twice(cell[0]); }
     invoke(clc, "check", graph, error="duplicate")
 
 
+def check_frame_entry():
+    def run(name, *args):
+        result = invoke(clc, "run", root / "compiler/core.cl", name, *map(str, args), "--strict")
+        return list(map(int, result.split()))
+
+    # Entry parameters keep their decoded values. A nested frame copies
+    # the argument before validation. Borrowed bases are not scalar data.
+    assert run("frameArgument", -2, 0, 7, 0, -2, 3) == [1, -2]
+    assert run("frameArgument", 9, 65472, 3, 0, -2, 3) == [1, 3]
+    assert run("frameArgument", 0, 64, 4, 0, -2, 3) == [0, 4]
+    assert run("frameArgument", 0, 64, 1048576, 1, -2, 3) == [1, 1048576]
+    assert run("enterNode", 0, 65535, 8, 999999) == [65535, 8, 1000000]
+    assert run("enterNode", 0, 65535, 8, 1000000) == [0, 0, 1000000]
+
+    # countTo visits 6*n+5 nodes. The two paths in limit add 11 and
+    # 12 nodes respectively, including the call but not the untaken arm.
+    src = work / "meter.cl"
+    src.write_text(sample + """
+intent Limit(n: 0..1000000000, x: 0..1) -> 0..1000000000 {
+    uses [Count]; ensures result == n;
+}
+proc limit implements Limit {
+    [countTo,n,x] return countTo(n) + (x == 0 ? -x : x-1) + 0;
+}
+""")
+    assert int(invoke(clc, "run", src, "limit", "166664", "0", "--strict")) == 166664
+    invoke(clc, "run", src, "limit", "166664", "1", "--strict", error="runtime-budget")
+
+
 def check_local_schedule():
     # Execution uses absolute row IDs in a function-local order table.
     # A full table must finish without needing a 33rd entry.
@@ -7038,6 +7067,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_lengths()
     check_dimensions()
     check_name_binding()
+    check_frame_entry()
     check_local_schedule()
     check_dependency_lists()
     check_expression_capacity()

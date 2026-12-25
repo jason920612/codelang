@@ -2199,6 +2199,19 @@ reject("${broken}" "update-value saved")
 string(REPLACE "[head,j] head[j] = 0;"
                "[head,j] head[j] = 1;" broken "${original}")
 reject("${broken}" "update-value head")
+# The root keeps decoded values, a nested frame receives the exact operand.
+string(REPLACE "baseFrame != 0 ? passed : cell[0]" "baseFrame == 0 ? passed : cell[0]" broken "${original}")
+reject("${broken}" "update-value cell")
+string(REPLACE "cell[0] < minValue || cell[0] > maxValue" "cell[0] <= minValue || cell[0] > maxValue" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FrameArgument")
+# A failed node entry can neither spend a step nor install an edge.
+string(REPLACE "chargeSteps(meter,1)" "chargeSteps(meter,0)" broken "${original}")
+reject("${broken}" "update-value meter")
+string(REPLACE "accepted == 1 ? linkId : 0" "accepted == 1 ? linkId : 8" broken "${original}")
+reject("${broken}" "update-value edgeSlot")
+string(REPLACE "accepted == 1 ? nodeId : 0" "accepted == 1 ? nodeId : 1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EnterNode")
+
 # Keep contracts fixed. Change frame ownership, entry bounds and the
 # packing of alias checks independently of their declarations.
 string(REPLACE "[baseFrame,position] = baseFrame + position;"
