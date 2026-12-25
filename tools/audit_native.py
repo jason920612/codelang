@@ -902,8 +902,9 @@ def check_peak_rules(functions):
          uses=["IncludePeak"])
 
 
-WINDOW_FUNCTIONS = ("sliceLimit", "windowSource", "windowPrefix", "windowNeed", "windowRoom")
-WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore")
+WINDOW_FUNCTIONS = ("sliceLimit", "windowSource", "windowPrefix", "windowNeed", "windowRoom",
+                    "symbolicView", "viewOwner", "viewOffset", "fullWindow", "sliceGap")
+WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore", "shiftIndex", "proveLoans")
 
 
 def check_window_rules(functions):
@@ -914,6 +915,33 @@ def check_window_rules(functions):
     ends = [["lowEnd", full], ["highEnd", full]]
     width = ["width", [1, 1024]]
     bit = [0, 1]
+    # Reserve only zero and live expression rows. The base follows
+    # from the symbolic arena size minus the comparison prefix.
+    radix = 32768 - 32
+    binding = [["binding", [radix, 16392 * radix - 1]]]
+    rows = [0, 32767]
+    def valid_row(row):
+        return ["||", ["==", row, 0], [">=", row, 33]]
+
+    def offset(encoded):
+        code = ["%", encoded, radix]
+        return ["?:", ["==", code, 0], 0, ["+", code, 32]]
+
+    code = ["?:", ["==", "start", 0], 0, ["-", "start", 32]]
+    exact = ["==", "result", ["+", ["*", "owner", radix], code]]
+    owner = ["==", ["/", "result", radix], "owner"]
+    rule("symbolicView", [["owner", [1, 16391]], ["start", rows]], binding[0][1],
+         ["&&", ["&&", exact, owner], ["==", offset("result"), "start"]], valid_row("start"), full_post=True)
+    rule("viewOwner", binding, [1, 16391], ["/", "binding", radix])
+    rule("viewOffset", binding, rows, ["&&", ["==", "result", offset("binding")], valid_row("result")],
+         full_post=True)
+    rule("fullWindow", ends + [width], bit,
+         ["?:", ["&&", ["==", "lowEnd", "width"], ["==", "highEnd", "width"]], 1, 0], width="i64")
+    apart = ["||", [">=", "lowGap", "widthA"], ["<=", "highGap", ["-", "widthB"]]]
+    overlap = ["&&", [">", "lowGap", ["-", "widthB"]], ["<", "highGap", "widthA"]]
+    rule("sliceGap", [[k, [-1023, 1023]] for k in ("lowGap", "highGap")] +
+         [[k, [1, 1024]] for k in ("widthA", "widthB")], [-1, 1],
+         ["?:", apart, 1, ["?:", overlap, 0, -1]], ["<=", "lowGap", "highGap"])
     valid = ["<=", "lowEnd", "highEnd"]
     rule("sliceLimit", [["available", [0, 1048576]], width], [-1, 1048575],
          ["?:", ["<", "available", "width"], -1, ["-", "available", "width"]])
@@ -934,9 +962,20 @@ def check_windows(procedures):
     from prove_runtime import require
 
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in WINDOW_PROCEDURES}
+    params = {p["proc"]: p["args"] for p in procedures if p["proc"] in WINDOW_PROCEDURES}
     require(bodies.keys() == set(WINDOW_PROCEDURES) and
-            {p["proc"] for p in procedures if "proveWindow" in p["uses"]} ==
-            {"readCell", "symbolicCall", "checkStore"}, "incorrect window callers")
+            params["proveWindow"] == params["readCell"] == ["e", "frame"] and
+            params["shiftIndex"] == ["start", "x", "at"] and params["proveLoans"] == ["e", "s", "base"],
+            "incorrect window parameters")
+    for resource, owners in (
+        ("proveWindow", {"readCell", "symbolicCall", "checkStore"}),
+        ("symbolicView", {"symbolicCall"}), ("fullWindow", {"proveWindow"}),
+        ("proveLoans", {"symbolicCall"}), ("sliceGap", {"proveLoans"}),
+        ("shiftIndex", {"readCell", "planUpdates", "proveLoans"}),
+        ("viewOffset", {"readCell", "planUpdates", "proveLoans"}),
+        ("viewOwner", {"readCell", "applyUpdate", "proveLoans"})):
+        require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
+                resource + ": incorrect window callers")
 
     def guard(condition, *actions):
         return ["if", condition, list(actions), []]
@@ -967,27 +1006,78 @@ def check_windows(procedures):
               guard(call("windowRoom", *ends("room"), "needed"),
                     ["do", call("narrow", cell("lo", "start"), cell("hi", "start"), 0, "limit")], done)),
         ["set", "j", ["+", "j", 1]]]
+    length = at("env", ["+", "frame", at("lengthSlot", "d")])
+    exact = guard(at("lengthName", "d"),
+        ["var", "actual", call("refine", call("copyVal", length, 0), line)],
+        guard(["!", call("fullWindow", *ends("actual"), capacity)],
+              ["do", call("issue", line, ["text", "array-length"], at("val", "e"))]))
     require(bodies["proveWindow"] == [
-        guard(["==", at("op", "e"), ["text", "id"]], ["return", 0]),
-        ["var", "d", at("target", "e")], ["var", "slice", ["==", at("op", "e"), ["text", "slice"]]],
+        ["var", "d", at("target", "e")],
+        guard(["==", at("op", "e"), ["text", "id"]], exact, ["return", 0]),
+        ["var", "slice", ["==", at("op", "e"), ["text", "slice"]]],
         ["var", "code", ["?:", "slice", ["text", "slice-range"], ["text", "index-range"]]],
         ["var", "width", ["?:", "slice", at("val", at("child", ["+", base, 1])), 1]],
         ["var", "start", call("symbolic", at("child", base), "frame", 0)],
         ["var", "limit", call("sliceLimit", capacity, "width")],
         ["var", "physical", call("inRange", "start", 0, "limit")],
         guard(["!", at("lengthName", "d")], guard(["!", "physical"], fail), done),
-        ["var", "n", at("env", ["+", "frame", at("lengthSlot", "d")])], proof,
+        ["var", "n", length], proof,
         guard(fallback, ["var", "root", at("formRow", "start")],
               ["var", "tries", ["?:", ["==", at("formKind", "root"), ["text", "+"]], 3, 1]],
               ["var", "j", 0], ["while", ["<", "j", "tries"], candidate]), fail, ["return", 0]],
         "proveWindow: incorrect window proof")
-    shift = call("shiftIndex", ["+", "frame", at("slot", "e")], "x", line)
+    shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
     require(bodies["symbolic"][8:10] == [
         guard(["==", "k", ["text", "at"]], ["return", call("readCell", "e", "frame")]),
         ["var", "x", symbolic_left()]] and
-        bodies["readCell"][:3] == [["var", "x", call("proveWindow", "e", "frame")],
-            ["var", "d", call("symbolicView", "e", "frame")], guard("frame", ["set", "x", shift])],
+        bodies["readCell"][:6] == [["var", "x", call("proveWindow", "e", "frame")],
+            ["var", "d", at("target", "e")],
+            guard("frame", ["var", "binding", at("env", ["+", "frame", at("slot", "e")])],
+                  ["set", "d", call("viewOwner", "binding")], ["set", "x", shift]),
+            ["var", "axis", at("axes")], ["var", "prior", at("readCount")],
+            ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), line, 0)]],
         "readCell: incorrect window binding")
+    translated = call("arithmeticTerm", call("add", "start", "x", 1, "at"), ["text", "+"], "start", "x")
+    require(bodies["shiftIndex"] == [["return", ["?:", "start", translated, "x"]]],
+            "shiftIndex: incorrect relative index")
+
+    # Check every pair with a writer, including two different bindings of
+    # one array. A comparison of the encoded words would miss overlaps.
+    def part(fn, index):
+        return call(fn, at("env", ["+", "base", index]))
+
+    def step(index):
+        return ["set", index, ["+", index, 1]]
+
+    def compare(x, y, op):
+        return call("compareReads", x, y, ["text", op], "at", "e", 0)
+
+    def end(start, width):
+        return call("shiftIndex", start, constant_row(width), "at")
+
+    writer = ["||", at("updateCount", "p"), at("updateCount", "q")]
+    shared = ["==", part("viewOwner", "i"), part("viewOwner", "j")]
+    reject = ["do", call("issue", "at", ["text", "update-alias"], at("parameter", "p"))]
+    single = ["&&", ["==", "n", 1], ["==", "w", 1]]
+    separate = ["||", compare(end("x", "n"), "y", "<="), compare(end("y", "w"), "x", "<=")]
+    unknown = ["<", "apart", 0]
+    bounded = ["||", call("inRange", "gap", "n", 1023), call("inRange", "gap", -1023, ["-", "w"])]
+    pair = guard(["&&", ["&&", "n", writer], shared],
+        ["var", "x", part("viewOffset", "i")], ["var", "y", part("viewOffset", "j")],
+        guard(["||", ["!", "x"], ["!", "y"]], reject),
+        ["var", "gap", call("checked", call("add", "y", "x", -1, "at"), "at")],
+        ["var", "apart", call("sliceGap", *ends("gap"), "n", "w")],
+        guard(["&&", unknown, bounded], ["set", "apart", 1]),
+        guard(unknown, ["if", single, [["set", "apart", compare("x", "y", "!=")]], [["set", "apart", separate]]]),
+        guard(["!=", "apart", 1], reject))
+    first = ["*", "s", 8]
+    require(bodies["proveLoans"] == [
+        guard(["!", at("writeCount", "s")], ["return", 0]), ["var", "at", line], ["var", "j", 1],
+        ["while", ["<", "j", at("inputs", "s")], [
+            ["var", "p", ["+", first, "j"]], ["var", "w", at("extent", ["+", 8192, "p"])],
+            ["var", "i", 0], ["while", ["&&", "w", ["<", "i", "j"]], [
+                ["var", "q", ["+", first, "i"]], ["var", "n", at("extent", ["+", 8192, "q"])],
+                pair, step("i")]], step("j")]], ["return", 0]], "proveLoans: incorrect view disjointness")
 
 
 LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
@@ -2427,13 +2517,14 @@ def check_write_history(procedures):
         fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
         ["var", "v", call("symbolic", at("updateValue", "u"), "base", 0)],
         fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
-        ["set", key, ["?:", "base", call("shiftIndex", ["-", ["+", "base", "p"], start], "x", line), "x"]],
+        ["set", key, ["?:", "base", call("shiftIndex", call("viewOffset", at("env", ["-", ["+", "base", "p"], start])),
+                                          "x", line), "x"]],
         ["set", value, "v"]), done], "planUpdates: incorrect entry expression or offset")
     require(bodies["applyUpdate"] == [empty, ["var", "i", at("writeSite", "e")], action("planUpdates", "s", "base"),
         ["var", "k", 0], loop("k", total,
             ["var", "j", ["-", at("updateParam", clause), start]],
             ["var", "d", at("callWrite", ["+", ["*", "i", 8], "j"])],
-            fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", at("env", ["+", "base", "j"]), "d"]],
+            fail(["||", ["||", ["!", "i"], ["!", "d"]], ["!=", call("viewOwner", at("env", ["+", "base", "j"])), "d"]],
                  at("loc", "e"), "update-context", ["text", "borrow"]),
             *publish(key, value)), done], "applyUpdate: incorrect forwarded write")
 
@@ -3296,10 +3387,10 @@ def check_contract_import(procedures):
     binding, advance = strip(body[5][2])
     require(advance == ["set", "j", ["+", "j", 1]] and
             binding[:2] == ["if", at("extent", ["+", ["+", 8192, ["*", "s", 8]], "j"])] and
-            strip(binding[2]) == [
-                ["set", at("env", dest), call("symbolicView", child, "frame")],
-                ["set", at("viewStart", dest), call("proveWindow", child, "frame")]],
-            "incorrect symbolic view argument")
+            operations(binding[2]) == [
+                ["if", "frame", [["do", call("issue", at("loc", "e"), ["text", "contract"], at("fnName", "f"))]], []],
+                ["set", at("env", dest), call("symbolicView", at("target", child), call("proveWindow", child, "frame"))]],
+            "symbolicCall: incorrect symbolic view argument")
     value, guard, assign = strip(binding[3])
     require(value == ["var", "v", call("symbolic", child, "frame", 0)] and
             guard[:2] == ["if", ["!", call("inRange", "v", at("lower", param), at("upper", param))]]
@@ -4555,7 +4646,7 @@ COPY_SOURCES = {
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
-    "savedValue": [("source", 0)], "symbolicView": [(at("env", at("lengthSlot", "d")), 0)],
+    "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
 }
 

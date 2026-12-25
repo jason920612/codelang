@@ -211,10 +211,14 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame) uses [savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,symbolicView,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame) uses [savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
     [proveWindow,e,frame] var x = proveWindow(e,frame);
-    [symbolicView,e,frame] var d = symbolicView(e,frame);
-    [frame] if (frame) { [shiftIndex,frame,slot,e,x,loc] x = shiftIndex(frame+slot[e],x,loc[e]); }
+    [target,e] var d = target[e];
+    [frame] if (frame) {
+        [env,frame,slot,e] var binding = env[frame+slot[e]];
+        [viewOwner,binding] d = viewOwner(binding);
+        [shiftIndex,viewOffset,binding,x,loc,e] x = shiftIndex(viewOffset(binding),x,loc[e]);
+    }
     [axes] var axis = axes[0];
     [readCount] var prior = readCount[0];
     [storedCell,d,x,lastStore,loc,e] var v = storedCell(d,x,lastStore[d],loc[e],0);

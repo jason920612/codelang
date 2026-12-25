@@ -2391,6 +2391,32 @@ proc local implements Local {
         src.write_text(trade + swap.replace(old, new))
         invoke(clc, "check", src, "--strict", error=error)
 
+    # Reuse one call frame for two slices, then for a slice and a
+    # whole dynamic local. Neither the prior owner nor offset may leak.
+    mixed = """intent Mixed(n: 1..3) -> 0..9 {
+    uses [Trade]; requires n == 3; ensures result == 7;
+}
+proc mixed implements Mixed {
+    [] var a[6]: 0..9 = 0;
+    [n] var b[n]: 0..9 = 0;
+    [a] a[1] = 4;
+    [a] a[5] = 2;
+    [trade,a] var first = trade(a[1,2],a[3,3]);
+    [first,a] assert first == 2 && a[5] == 4;
+    [b] b[2] = 7;
+    [trade,a,b] var second = trade(a[3,2],b);
+    [second,a,b] assert second == 7 && b[2] == 0 && a[3] == 7;
+    [a] return a[3];
+}
+"""
+    src.write_text(trade + mixed)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert invoke(clc, "run", graph, "mixed", "3", "--strict").strip() == b"7"
+    src.write_text(trade + mixed.replace("n == 3", "n >= 2").replace("[b] b[2] = 7", "[b,n] b[n-1] = 7"))
+    invoke(clc, "check", src, "--strict", error="array-length b")
+    src.write_text(trade + mixed.replace("[trade,a,b]", "[trade,a]").replace("a[3,2],b", "a[3,2],a[2,3]"))
+    invoke(clc, "check", src, "--strict", error="update-alias y")
+
     # Each path owes two writes to a and one to b. On just one path,
     # both writes to a come from a single call through disjoint slices.
     split = """intent Split(a[5]: 0..9, k: 0..1, b[2]: 0..9) -> 0..9 {

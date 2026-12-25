@@ -91,24 +91,20 @@ buffer readOwner[1024];
 buffer readIndex[1024];
 buffer readValue[1024];
 buffer readHead[1024];
-unverified proc symbolicView(e,frame) uses [op,target,env,slot,lengthName,refine,copyVal,lengthSlot,loc,lo,hi,extent,issue,val] {
+// A cell is a window of width one. Whole dynamic locals must have
+// exactly the promised width. In all other cases prove the relative
+// start before exposing it to the caller or shifting a borrowed read.
+unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,refine,copyVal,fullWindow,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
     [target,e] var d = target[e];
-    [d] if (d>=8192) { [env,frame,slot,e] return env[frame+slot[e]]; }
-    [lengthName,d,op,e] if (lengthName[d] && op[e]=="id") {
-        [refine,copyVal,env,lengthSlot,d,loc,e] var width = refine(copyVal(env[lengthSlot[d]],0),loc[e]);
-        [lo,width,hi,extent,d] if (lo[width]!=extent[d] || hi[width]!=extent[d]) { [issue,loc,e,val] issue(loc[e],"array-length",val[e]); }
+    [op,e] if (op[e]=="id") {
+        [lengthName,d] if (lengthName[d]) {
+            [refine,copyVal,env,frame,lengthSlot,d,loc,e] var actual = refine(copyVal(env[frame+lengthSlot[d]],0),loc[e]);
+            [fullWindow,lo,actual,hi,extent,d] if (!fullWindow(lo[actual],hi[actual],extent[d])) {
+                [issue,loc,e,val] issue(loc[e],"array-length",val[e]);
+            }
+        }
+        [] return 0;
     }
-    [d] return d;
-}
-// Contract reads and writes use a relative index. Preserve the original
-// array owner and the pre-call start separately, so two read-only views
-// of the same buffer can overlap without inventing distinct cells.
-buffer viewStart[8192];
-// Whole views are checked by symbolicView. A cell is a window of width
-// one. Evaluate the start once, before any view shift or write.
-unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
-    [op,e] if (op[e]=="id") { [] return 0; }
-    [target,e] var d = target[e];
     [op,e] var slice = op[e]=="slice";
     [slice] var code = slice ? "slice-range" : "index-range";
     [slice,val,child,e] var width = slice ? val[child[e*8+1]] : 1;
@@ -154,8 +150,7 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     [issue,loc,e,code,val] issue(loc[e],code,val[e]);
     [] return 0;
 }
-unverified proc shiftIndex(j,x,at) uses [viewStart,arithmeticTerm,add] {
-    [viewStart,j] var start = viewStart[j];
+unverified proc shiftIndex(start,x,at) uses [arithmeticTerm,add] {
     [start,arithmeticTerm,add,x,at] return start ? arithmeticTerm(add(start,x,1,at),"+",start,x) : x;
 }
 // A pair excludes equality on this path. It can come directly from a

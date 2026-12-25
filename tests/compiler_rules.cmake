@@ -156,6 +156,27 @@ string(REPLACE "loY == lowEnd || loY == highEnd ? y : 0;"
   "loY == lowEnd && loY == highEnd ? y : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) FixedEnd")
 
+# Whole views never address comparison rows. Every slice must recover
+# the exact owner and start, including the first live symbolic row.
+string(REPLACE "start > 0 ? start - 32 : 0"
+  "start > 0 ? start - 33 : 0" broken "${original}")
+reject("${broken}" "proof-required SymbolicView")
+string(REPLACE "return owner * 32736 + startCode;"
+  "return owner * 32736 + 0 * startCode;" broken "${original}")
+reject("${broken}" "proof-required SymbolicView")
+string(REPLACE "return [binding] = binding / 32736;"
+  "return [binding] = binding / 32737;" broken "${original}")
+reject("${broken}" "output-range viewOwner")
+string(REPLACE "if (startCode == 0) { [] return 0; }"
+  "if (startCode <= 1) { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required ViewOffset")
+string(REPLACE "return 32 + startCode;"
+  "return 31 + startCode;" broken "${original}")
+reject("${broken}" "proof-required ViewOffset")
+string(REPLACE "lowEnd != width || highEnd != width"
+  "lowEnd != width && highEnd != width" broken "${original}")
+reject("${broken}" "proof-required FullWindow")
+
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
 string(REPLACE "first < 0 || last < first || first > limit"

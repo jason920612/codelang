@@ -38,6 +38,51 @@ proc sliceLimit implements SliceLimit {
     [lastStart] return lastStart;
 }
 
+// Each caller records a whole view (code 0) or the row of a proven
+// slice start (rows 33..32767). Rows 1..32 are comparison premises.
+// Using a dense encoding prevents a decoded offset from naming a premise.
+intent SymbolicView(owner: 1..16391, start: 0..32767) -> 32736..536608511 {
+    uses [];
+    requires start == 0 || start >= 33;
+    ensures result == owner * 32736 + (start == 0 ? 0 : start - 32) &&
+        result / 32736 == owner &&
+        (result % 32736 == 0 ? 0 : result % 32736 + 32) == start;
+}
+proc symbolicView implements SymbolicView {
+    [start] var startCode: 0..32735 = start > 0 ? start - 32 : 0;
+    [owner,startCode] return owner * 32736 + startCode;
+}
+
+intent ViewOwner(binding: 32736..536608511) -> 1..16391 {
+    uses [];
+    ensures result == binding / 32736;
+}
+fn viewOwner implements ViewOwner {
+    return [binding] = binding / 32736;
+}
+
+intent ViewOffset(binding: 32736..536608511) -> 0..32767 {
+    uses [];
+    ensures result == (binding % 32736 == 0 ? 0 : binding % 32736 + 32) &&
+        (result == 0 || result >= 33);
+}
+proc viewOffset implements ViewOffset {
+    [binding] var startCode: 0..32735 = binding % 32736;
+    [startCode] if (startCode == 0) { [] return 0; }
+    [startCode] return 32 + startCode;
+}
+
+// Passing all of a dynamic local as a fixed view needs an exact length.
+intent FullWindow<i64>(lowEnd: -9223372036854775808..9223372036854775807,
+                       highEnd: -9223372036854775808..9223372036854775807,
+                       width: 1..1024) -> 0..1 {
+    uses [];
+    ensures result == (lowEnd == width && highEnd == width ? 1 : 0);
+}
+fn fullWindow implements FullWindow {
+    return [lowEnd,highEnd,width] = lowEnd != width || highEnd != width ? 0 : 1;
+}
+
 // Before subtracting an index from a length, both must be nonnegative
 // and their intervals nonempty. The length cannot exceed the allocation.
 intent WindowSource<i64>(first: -9223372036854775808..9223372036854775807,

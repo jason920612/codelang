@@ -618,7 +618,7 @@ unverified proc reducedFormula(e,s,r) uses [resultSides,resultBound,choiceInput,
     [l,isolate,a,b,s,r] return l ? isolate(a,b,s,r) : 0;
 }
 // Calls consume a public contract. An exempt postcondition is never assumed.
-unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,viewStart,proveWindow,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,interval,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
+unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoans,proveWindow,solution,applyUpdate,activeWidth,wide,extent,symbolicView,target,spec,nextFrame,arity,symbolic,child,lo,lower,inRange,upper,issue,loc,fnName,env,pre,contract,interval,outLo,outHi,exempt,narrow,checked,corner,post,retSlot,nodeCount,importBounds,refine] {
     [target,e] var f = target[e];
     [spec,f] var s = spec[f];
     [nextFrame] var base = nextFrame[0];
@@ -626,8 +626,11 @@ unverified proc symbolicCall(e,frame) uses [activeCall,callEvidence,hi,proveLoan
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [extent,s,j] if (extent[8192+s*8+j]) {
-            [env,base,j,symbolicView,child,e,frame] env[base+j] = symbolicView(child[e*8+j],frame);
-            [viewStart,base,j,proveWindow,child,e,frame] viewStart[base+j] = proveWindow(child[e*8+j],frame);
+            // Calls occur in the body. An imported contract cannot forward
+            // another view whose existing offset would have to be composed.
+            [frame] if (frame) { [issue,loc,e,fnName,f] issue(loc[e],"contract",fnName[f]); }
+            [env,base,j,symbolicView,target,child,e,proveWindow,frame] env[base+j] =
+                symbolicView(target[child[e*8+j]],proveWindow(child[e*8+j],frame));
         } else {
             [symbolic,child,e,j,frame] var v = symbolic(child[e*8+j],frame,0);
             [inRange,v,lower,s,j,upper] if (!inRange(v,lower[s*8+j],upper[s*8+j])) { [issue,loc,e,fnName,f] issue(loc[e],"argument-range",fnName[f]); }

@@ -2075,7 +2075,22 @@ def check(source, graph, effects):
         for name, needle, replacement in [
             ("readCell", ["call", "proveWindow", "e", "frame"], ["call", "proveWindow", "e", 0]),
             ("symbolic", ["call", "readCell", "e", "frame"], ["call", "readCell", "e", 0]),
-            ("proveWindow", ["+", "frame", ["at", "lengthSlot", "d"]], ["at", "lengthSlot", "d"]),
+            ("readCell", ["call", "viewOffset", "binding"], 0),
+            ("readCell", ["call", "viewOwner", "binding"], ["at", "target", "e"]),
+            ("readCell", ["at", "lastStore", "d"], ["at", "lastStore", 0]),
+            ("shiftIndex", ["call", "add", "start", "x", 1, "at"], ["call", "add", "start", "x", -1, "at"]),
+            ("proveWindow", [["env", "frame", "lengthSlot", "d"], "var", "n",
+                             ["at", "env", ["+", "frame", ["at", "lengthSlot", "d"]]]],
+                            [["env", "lengthSlot", "d"], "var", "n", ["at", "env", ["at", "lengthSlot", "d"]]]),
+            ("proveWindow", ["call", "copyVal", ["at", "env", ["+", "frame", ["at", "lengthSlot", "d"]]], 0],
+                            ["call", "copyVal", ["at", "env", "frame"], 0]),
+            ("proveWindow", ["call", "fullWindow", ["at", "lo", "actual"], ["at", "hi", "actual"], ["at", "extent", "d"]], 1),
+            ("proveLoans", ["call", "viewOwner", ["at", "env", ["+", "base", "i"]]], ["at", "env", ["+", "base", "i"]]),
+            ("proveLoans", ["call", "viewOffset", ["at", "env", ["+", "base", "j"]]], ["call", "viewOffset", ["at", "env", ["+", "base", "i"]]]),
+            ("proveLoans", ["||", ["at", "updateCount", "p"], ["at", "updateCount", "q"]], ["at", "updateCount", "p"]),
+            ("proveLoans", ["call", "add", "y", "x", -1, "at"], ["call", "add", "x", "y", -1, "at"]),
+            ("proveLoans", ["call", "shiftIndex", "x", ["call", "interval", "n", 0, 2], "at"], "x"),
+            ("proveLoans", ["!=", "apart", 1], ["==", "apart", 0]),
             ("proveWindow", ["call", "sliceLimit", ["at", "extent", "d"], "width"], 1023),
             ("proveWindow", ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], 0, 0],
                             ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], "e", 0]),
@@ -2146,7 +2161,9 @@ def check(source, graph, effects):
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
-        for name, field in [("sliceLimit", "ensures"), ("windowPrefix", "inputs"), ("windowNeed", "ensures"),
+        for name, field in [("symbolicView", "requires"), ("symbolicView", "ensures"), ("viewOffset", "ensures"),
+                            ("viewOwner", "output"), ("fullWindow", "inputs"), ("sliceGap", "ensures"),
+                            ("sliceLimit", "ensures"), ("windowPrefix", "inputs"), ("windowNeed", "ensures"),
                             ("windowSource", "ensures"), ("windowRoom", "ensures"), ("windowRoom", "output")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_window_rules(changed), name + ": altered window rule")
@@ -2387,6 +2404,8 @@ def check(source, graph, effects):
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
             ("checkStore", ["slice", "stores", "id", 1], ["slice", "stores", "i", 1]),
             ("checkStore", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 0, 1]),
+            ("applyUpdate", ["call", "viewOwner", ["at", "env", ["+", "base", "j"]]], "d"),
+            ("planUpdates", ["call", "viewOffset", ["at", "env", ["-", ["+", "base", "p"], ["*", "s", 8]]]], 0),
             ("applyUpdate", ["slice", "lastStore", "d", 1], ["slice", "lastStore", "i", 1]),
             ("applyUpdate", ["slice", "regionCount", 1, 1], ["slice", "regionCount", 2, 1]),
             ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
@@ -2785,6 +2804,8 @@ def check(source, graph, effects):
             ("compareValues", ["call", "distinctIndices", "a", "b"], ["call", "distinctIndices", "a", "a"]),
             ("compareValues", ["||", ["==", "k", 2], ["==", "k", 5]], ["||", ["==", "k", 2], ["==", "k", 4]]),
             ("compareReads", ["at", "activeCall", 0], 0),
+            ("symbolicCall", ["at", "target", ["at", "child", ["+", ["*", "e", 8], "j"]]], ["at", "target", "e"]),
+            ("symbolicCall", ["call", "proveWindow", ["at", "child", ["+", ["*", "e", 8], "j"]], "frame"], 0),
             ("symbolicCall", ["call", "symbolic", ["at", "pre", "s"], "base", 0],
                              ["call", "symbolic", ["at", "pre", "s"], "base", 1]),
             ("checkPath", ["call", "symbolic", ["at", "post", "s"], 0, 0],
