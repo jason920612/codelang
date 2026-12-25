@@ -2010,11 +2010,14 @@ reject("${broken}" "proof-required Tmp")
 # width and the inclusive comparison for adjacent half-open slices.
 string(REPLACE "index/10 == 0 ? \"\"" "index/10 == 1 ? \"\"" broken "${original}")
 reject("${broken}" "proof-required Tmp")
-string(REPLACE "[digits,width] return (width >= 1000"
-               "[digits,width] return (width > 1000" broken "${original}")
+string(REPLACE [=[[digits,width] return (width < 100 ? "" : width >= 1000]=]
+               [=[[digits,width] return (width < 100 ? "" : width > 1000]=] broken "${original}")
 reject("${broken}" "slice-range digits")
-string(REPLACE [=[[digits,width] return (width >= 1000 ? "10"]=]
-               [=[[digits,width] return (width >= 1000 ? "11"]=] broken "${original}")
+string(REPLACE [=[[digits,width] return (width < 100 ? "" : width >= 1000]=]
+               [=[[digits,width] return (width <= 100 ? "" : width >= 1000]=] broken "${original}")
+reject("${broken}" "proof-required WidthText")
+string(REPLACE [=[[digits,width] return (width < 100 ? "" : width >= 1000 ? "10"]=]
+               [=[[digits,width] return (width < 100 ? "" : width >= 1000 ? "11"]=] broken "${original}")
 reject("${broken}" "proof-required WidthText")
 string(REPLACE "[mode] return mode == 0 ? \"[1]\" : \",[1]\";"
                "[mode] return mode == 0 ? \"[1]\" : \"[1]\";" broken "${original}")

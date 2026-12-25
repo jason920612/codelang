@@ -3669,7 +3669,7 @@ if(v2<0LL||v2>21LL) cl_stop("argument-range");
 if(v3<0LL||v3>1024LL) cl_stop("argument-range");
 return f_reportSize(v0,v1,v2,v3);}
 static struct cl_string f_widthText(const char *v0, long long v1) {
-return cl_text_join(cl_text_join(((v1 >= (1000LL)) ? "10" : ((v1 < (100LL)) ? "" : cl_text_span(v0,(v1 / (100LL)),((v1 / (100LL)) + (1LL))).data)),((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
+return cl_text_join(cl_text_join(((v1 < (100LL)) ? "" : ((v1 >= (1000LL)) ? "10" : cl_text_span(v0,(v1 / (100LL)),((v1 / (100LL)) + (1LL))).data)),((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
 }
 static struct cl_string f_accessPrefix(const char *v0, long long v1, long long v2, long long v3) {
 if((v2 == (0LL))){

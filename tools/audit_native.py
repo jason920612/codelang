@@ -1761,9 +1761,11 @@ def decimal_digit(index):
 # Values through 1024 have at most the prefix "10". Buffer counts
 # stop at 512 and never reach that case.
 def count_text(key):
-    high = ["?:", ["<", key, 100], ["text", ""], decimal_digit(["/", key, 100])]
+    hundreds = ["/", key, 100]
+    prefix = decimal_digit(hundreds)
     if key != "buffers":
-        high = ["?:", [">=", key, 1000], ["text", "10"], high]
+        prefix = ["?:", ["==", hundreds, 10], ["text", "10"], prefix]
+    high = ["?:", ["<", key, 100], ["text", ""], prefix]
     tens = ["?:", ["<", key, 10], ["text", ""], decimal_digit(["%", ["/", key, 10], 10])]
     return ["+", ["+", high, tens], decimal_digit(["%", key, 10])]
 

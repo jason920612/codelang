@@ -119,18 +119,18 @@ proc showUnit implements ShowUnit {
     [unit] return " @" + unit;
 }
 
-// Decimal widths and counts are in 0..1024. Above 999 the first
-// two digits are always "10". Smaller values need at most one
-// hundreds digit, and the units digit also covers zero.
+// Below 100 there is no prefix. For widths up to 1024 the quotient
+// by 100 is a single digit or exactly 10. Compare widths directly
+// at runtime. The units digit also covers zero.
 intent WidthText<i64>(digits: string, width: 0..1024) -> string {
     uses [];
     requires digits == "0123456789";
-    ensures result == (width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+    ensures result == (width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1] &&
         #result >= 1 && #result <= 4;
 }
 proc widthText implements WidthText {
-    [digits,width] return (width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+    [digits,width] return (width < 100 ? "" : width >= 1000 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1];
 }
 
@@ -140,7 +140,7 @@ intent ShowView<i64>(digits: string, width: 0..1024, unit: string, mode: 0..2) -
     uses [WidthText,ShowUnit];
     requires digits == "0123456789" && #unit <= 1025;
     ensures result == (width == 0 ? "" :
-        (mode == 0 ? "[" : ",[") + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (mode == 0 ? "[" : ",[") + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
         (mode == 2 || #unit == 0 ? "" : mode == 1 ? ",\"" + unit + "\"" : " @" + unit) + "]") &&
         #result <= 1035;
@@ -243,7 +243,7 @@ proc reportHead implements ReportHead {
 intent ReportPaths<i64>(digits: string, pathsDone: 1..1024, divided: 0..65535) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == ((pathsDone >= 1000 ? "10" : pathsDone < 100 ? "" : digits[pathsDone/100:pathsDone/100+1]) +
+    ensures result == ((pathsDone < 100 ? "" : pathsDone/100 == 10 ? "10" : digits[pathsDone/100:pathsDone/100+1]) +
         (pathsDone < 10 ? "" : digits[pathsDone/10%10:pathsDone/10%10+1]) + digits[pathsDone%10:pathsDone%10+1]) +
         (pathsDone == 1 ? " symbolic path" : " symbolic paths") +
         (divided != 0 ? ", checked split" : "") + ")\n";
@@ -259,7 +259,7 @@ intent RawSummary<i64>(digits: string, raw: 0..1024, buffers: 0..512, mode: 0..3
     uses [WidthText];
     requires digits == "0123456789";
     ensures result == (mode == 3 ? "]}" : mode == 1 ? "\n]}\n" : mode != 2 || raw == 0 ? "" :
-        "EXEMPT " + ((raw >= 1000 ? "10" : raw < 100 ? "" : digits[raw/100:raw/100+1]) +
+        "EXEMPT " + ((raw < 100 ? "" : raw/100 == 10 ? "10" : digits[raw/100:raw/100+1]) +
         (raw < 10 ? "" : digits[raw/10%10:raw/10%10+1]) + digits[raw%10:raw%10+1]) +
         " procedures, " + ((buffers < 100 ? "" : digits[buffers/100:buffers/100+1]) +
         (buffers < 10 ? "" : digits[buffers/10%10:buffers/10%10+1]) + digits[buffers%10:buffers%10+1]) +
@@ -623,7 +623,7 @@ intent RangeHead<i64>(digits: string, width: 0..1024, unit: string, named: strin
     ensures result == (json == 1 && formal == 1 ? "" :
         json == 0 && width == 0 ? ": " :
         "[" + (#named > 0 ? (json == 1 ? "\"" + named + "\"" : named) :
-        (width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
         (json == 1 ? "," : (#unit == 0 ? "" : " @" + unit) + "]: "));
 }
@@ -639,7 +639,7 @@ intent RangeTail<i64>(digits: string, width: 0..1024, unit: string, plain: 0..1,
     uses [ShowView,ShowUnit];
     requires digits == "0123456789" && #unit <= 1025;
     ensures result == (formal == 0 ? (plain == 1 && #unit > 0 ? ",null" : "") + (#unit == 0 ? "" : ",\"" + unit + "\"") + "]," :
-        "]" + (width == 0 ? "" : ",[" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        "]" + (width == 0 ? "" : ",[" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
         (#unit == 0 ? "" : ",\"" + unit + "\"") + "]") + "]");
 }
@@ -678,16 +678,16 @@ proc textInput implements TextInput {
 intent NumberInput<i64>(digits: string, position: 0..7, width: 0..1024, writes: 0..16, mode: 0..3) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == (mode >= 2 ? (width == 0 ? "" : "for(int j=0;j<" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+    ensures result == (mode >= 2 ? (width == 0 ? "" : "for(int j=0;j<" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + ";++j) ") + "if(v" :
         mode == 1 ? "    long long v" + digits[position:position+1] +
-        (width == 0 ? ";\n" : "[" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
-        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "];\n    for(int j=0; j<" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width == 0 ? ";\n" : "[" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "];\n    for(int j=0; j<" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "; ++j) {\n") +
         "    errno=0;\n    v" + digits[position:position+1] + (width == 0 ? "" : "[j]") + "=strtoll(argv[" :
         (width == 0 ? "" : (writes > 0 ? "    long long *v" : "    const long long *v") +
         digits[position:position+1] + " = input" + digits[position:position+1] + ".data;\n    for (int j=0; j<" +
-        ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
         (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "; ++j)\n") + "    if (v");
 }
 proc numberInput implements NumberInput {
