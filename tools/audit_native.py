@@ -241,7 +241,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
 TRACE_RECORDS = ("traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
-TRACE_REFERENCES = ("traceRef", "mergeUse", "startTrace", *TRACE_RECORDS)
+TRACE_REFERENCES = ("traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceLocals", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
                     "main", "context", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
@@ -366,7 +366,7 @@ def check_definition_storage(buffers):
                "cut splitLine preLine postLine state visitParent schedule orderedUse paths solution cellsUsed "
                "viewCells updateSize writeCount outUnit peakCells reached pending stepId returnPoint "
                "callParent interfaceMatch byName mergedNames"),
-        globals_: "bufName bufLine size traceGlobal reachableMode",
+        globals_: "bufName bufLine size traceGlobal listedMode",
         rows * 8: "argLine parameter lower upper updateCount paramUnit",
         STATEMENT_ROWS: ("action stLine deps lhs rhs yes no after variable varLine guardPairs typed "
                          "varSlot memOffset invDeps invExpr rankDeps rankExpr scopeAt invLine rankLine "
@@ -3176,7 +3176,7 @@ def check_guard_plan(bodies):
                    ["var", "lhsId", child("start")], ["var", "rhsId", child("start", 1)],
                    ["var", "shift", shift], ["set", at("loanTerms", ["+", 8, "j"]), "shift"])
     pos = at("loc", "a")
-    mode = at("edgeMode", "idx")
+    mode = cell("edgeMode", "idx")
     bind = [
         ["var", "a", child("e", "j")], ["var", "name", at("val", "a")], ["var", "sliced", kind("a", "slice")],
         ["var", "b", ["?:", ["||", kind("a", "id"), "sliced"], at("bufIndex", "name"), 0]],
@@ -3185,7 +3185,7 @@ def check_guard_plan(bodies):
         guard(["!", call("viewStarts", at("size", "b"), "window", "width")], issue("a", "array-length", "name")),
         offset, ["do", call("requireEdge", "d", "name", pos, 1, 0)],
         ["var", "idx", call("requireEdge", at("uses", "f"), "name", pos, 1, 1)],
-        ["set", left, "b"], ["set", mode, call("mergeUse", mode, ["?:", at("updateCount", "p"), 3, 1])]]
+        ["set", left, "b"], ["do", call("mergeUse", mode, ["?:", at("updateCount", "p"), 3, 1])]]
     invalid = ["||", ["!", root], ["!=", at("rhs", root), "e"]]
     require(bodies["bindBuffers"] == [
         ["var", "j", 0], guard(["&&", write, invalid], issue("e", "update-context", at("val", "e"))),
@@ -5183,10 +5183,10 @@ def check_reachability(procedures, functions, block, record):
     # The initial entry consumes one slot. Each subsequent push consumes
     # a slot iff previously unseen. The spare slot is valid at tail 1024.
     edge = at("edge", "d")
-    mode = at("reachableMode", "b")
+    mode = cell("listedMode", "b")
     builtin = [["var", "key", edge], ["var", "rowId", ["+", at("traceCalls"), 1]], record]
     other = [["var", "b", at("bufIndex", edge)],
-             ["if", "b", [["set", mode, call("mergeUse", mode, at("edgeMode", "d"))]], builtin]]
+             ["if", "b", [["do", call("mergeUse", mode, at("edgeMode", "d"))]], builtin]]
     scan = [["var", "g", ["?:", "pure", at("impl", at("seen", "d")), at("fnIndex", edge)]],
             ["if", "g", [["set", "tail", enqueue("g", "tail")]], other], advance("d")]
     require(block("summarize") == [
@@ -5214,7 +5214,9 @@ def check_reachability(procedures, functions, block, record):
 
     start = ["do", call("summarize", "f")]
     show = block("showEffects")
-    require(show[0] == start and show[6:8] == [
+    require(show[:5] == [["do", call("put", ["text", ',"directEffects":'])], ["do", call("effectRecord", "f")],
+                         start, ["do", call("accessList", 1, 0)], ["do", call("accessList", 1, 1)]]
+            and show[6:8] == [
         ["var", "j", 1], ["while", ["<=", "j", at("traceCalls")], [
             comma([">", "j", 1]), ["do", call("quote", at("traceCalls", "j"))], advance("j")]]]
         and show[9:12] == [["set", "j", 1], ["var", "found", 0], listing("j", at("reached", "j"))],
@@ -5239,6 +5241,9 @@ def check_reachability(procedures, functions, block, record):
     routes = {"context", "variableContext", "emitModule"}
     owners = {"main": set(), **{n: {"main"} for n in routes},
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"context"},
+              "listedMode": {"effectRecord", "accessList", "summarize"},
+              "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
+              "accessList": {"effectRecord", "showEffects"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
               "traceDeclare": {"traceBindings", "traceLocals"},
@@ -5283,9 +5288,24 @@ def check_trace_references(functions):
          [["entry", 0, ["?:", first, "id", at("entry")]],
           ["total", 0, ["?:", first, ["+", at("total"), 1], at("total")]],
           ["access", 0, merged]], uses=["MergeUse"])
-    rule("mergeUse", [["priorMode", [0, 3]], ["accessMode", [0, 3]]], [0, 3],
-         ["?:", ["==", "accessMode", 0], "priorMode",
-          ["?:", ["||", ["==", "priorMode", 0], ["==", "priorMode", "accessMode"]], "accessMode", 3]])
+    state = ["?:", ["==", "accessMode", 0], access,
+             ["?:", ["||", first, ["==", access, "accessMode"]], "accessMode", 3]]
+    post = ["==", "result", state]
+    for op in ("%", "/"):
+        present = ["||", ["!=", [op, access, 2], 0], ["!=", [op, "accessMode", 2], 0]]
+        post = ["&&", post, ["==", [op, "result", 2], ["?:", present, 1, 0]]]
+    rule("mergeUse", [["access", [0, 3], [1]], ["accessMode", [0, 3]]], [0, 3],
+         post, writes=["access", 0, state], full_post=True)
+
+    writing = ["==", "writing", 1]
+    mode_cell = at("modeCell")
+    bit = [0, 1]
+    rule("takeAccess", [["modeCell", [0, 3], [1]], ["writing", bit]], bit,
+         ["?:", writing, ["/", mode_cell, 2], ["%", mode_cell, 2]],
+         writes=["modeCell", 0, ["?:", writing, 0, mode_cell]])
+    rule("accessPrefix", [["reachable", bit], ["writing", bit]], ["string"],
+         ["?:", writing, ["text", ',"writes":['],
+          ["?:", ["==", "reachable", 1], ["text", ',"reachableEffects":{"reads":['], ["text", '],"reads":[']]])
     rule("startTrace", [["bindingCount", value, [1]], ["siteCount", [0, LAST_SITE], [1]], ["printed", [0, 1], [1]],
                         ["references", count], ["callees", [0, 1056]]], [0, 0], 0,
          ["&&", ["==", "references", 0], ["==", "callees", 0]],
@@ -6914,8 +6934,7 @@ def check_scope_index(bodies):
         return ["var", "idx", call("requireEdge", at("uses", "f"), "name", at("loc", node), 1, 1)]
 
     def merge(mode):
-        dest = at("edgeMode", "idx")
-        return ["set", dest, call("mergeUse", dest, ["?:", *mode])]
+        return ["do", call("mergeUse", cell("edgeMode", "idx"), ["?:", *mode])]
 
     require(sequence("bindBuffers", record("a"), ["set", at("target", "a"), "b"],
                      merge([at("updateCount", "p"), 3, 1])), "wrong loan effect")
@@ -6927,16 +6946,43 @@ def check_scope_index(bodies):
             merge(["writing", 2, 1])]]
         for block in blocks(bodies["checkProcExpr"]) for i in range(len(block) - 1)),
         "wrong buffer effect")
-    union = at("reachableMode", "b")
-    direct = at("edgeMode", call("has", at("uses", "f"), at("bufName", "b"), 1))
-    listing = bodies["accessList"][3]
-    require(listing[:2] == ["while", ["<=", "b", at("nb")]] and
-            listing[2][0] == ["var", "mode", ["?:", "f", direct, union]] and
-            listing[2][1][:2] == ["if", call("includesUse", "mode", "writing")],
-            "wrong effect selection")
-    require(any(block[i] == ["var", "b", at("bufIndex", at("edge", "d"))] and
+    # The first pass preserves the entire table, including read-only
+    # entries. The second consumes all of it, not just selected names.
+    def advance(key):
+        return ["set", key, ["+", key, 1]]
+
+    def put(text, op="do"):
+        return [op, call("put", ["text", text])]
+
+    def append_name(name):
+        return [guard("found", put(",")), ["do", call("quote", name)], ["set", "found", 1]]
+
+    require(bodies["accessList"] == [
+        ["stream", call("put", call("accessPrefix", "reachable", "writing"))],
+        ["var", "b", 1], ["var", "found", 0], ["while", ["<=", "b", at("nb")], [
+            ["var", "selected", call("takeAccess", cell("listedMode", "b"), "writing")],
+            ["if", "selected", append_name(at("bufName", "b")), []], advance("b")]],
+        put("]", "return")], "wrong effect selection")
+
+    record_body = bodies["effectRecord"]
+    key = at("edge", "dep")
+    copy = ["do", call("mergeUse", cell("listedMode", "b"), at("edgeMode", "dep"))]
+    require(record_body[2] == ["var", "pure", ["<=", "f", at("pureCount")]]
+            and record_body[3][:2] == ["if", "pure"] and record_body[3][3][-4:] == [
+                ["var", "dep", at("uses", "f")],
+                ["while", key, [["var", "b", at("bufIndex", key)], guard("b", copy), advance("dep")]],
+                ["do", call("accessList", 0, 0)], ["do", call("accessList", 0, 1)]],
+            "effectRecord: wrong direct effect projection")
+    key = at("edge", "d")
+    target_name = ["?:", "pure", at("fnName", at("impl", at("seen", "d"))), key]
+    emit_call = ["if", ["||", "pure", ["!", at("bufIndex", key)]], append_name(target_name), []]
+    require(record_body[4:] == [
+        put(',"calls":['), ["var", "d", at("uses", ["?:", "pure", at("spec", "f"), "f"])],
+        ["var", "found", 0], ["while", key, [emit_call, advance("d")]], put("]}", "return")],
+        "effectRecord: wrong dependency order")
+    require(any(block[i] == ["var", "b", at("bufIndex", key)] and
                 block[i + 1][:3] == ["if", "b", [
-                    ["set", union, call("mergeUse", union, at("edgeMode", "d"))]]]
+                    ["do", call("mergeUse", cell("listedMode", "b"), at("edgeMode", "d"))]]]
                 for block in blocks(bodies["summarize"]) for i in range(len(block) - 1)),
             "wrong reachable effects")
 

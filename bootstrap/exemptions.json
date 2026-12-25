@@ -1,6 +1,5 @@
 {
   "accessList": 12,
-  "accessSummary": 4,
   "add": 24,
   "append": 8,
   "applyUpdate": 19,
@@ -43,7 +42,7 @@
   "distinctIndices": 8,
   "divide": 28,
   "edges": 18,
-  "effectRecord": 59,
+  "effectRecord": 56,
   "effects": 19,
   "emitBlock": 37,
   "emitBytes": 19,

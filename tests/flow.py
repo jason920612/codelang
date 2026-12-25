@@ -6348,6 +6348,36 @@ def check_effects():
     for args in (("0", "0", "1024"), ("1", "0", "0"), ("0", "1", "0")):
         invoke(clc, "run", core, "pushEffect", *args, "1", "--strict", error="precondition")
 
+    # Across adjacent records all four modes occur. Read-only and
+    # write-only cells must be empty for the next record and after
+    # replaying the entire effects lock. Buffer and call order differ.
+    src.write_text("""
+buffer zed[1];
+buffer hold[1];
+buffer alpha[1];
+buffer extra[1];
+unverified proc leaf() uses [alpha,hold] {
+    [alpha,hold] alpha[0] = hold[0]; [] return 0;
+}
+unverified proc main() uses [alpha,leaf,hold,zed,num] {
+    [hold,alpha] hold[0] = alpha[0];
+    [zed] zed[0] = zed[0]+1;
+    [num,leaf] num(leaf()); [] return 0;
+}
+unverified proc unused() uses [extra] { [extra] return extra[0]; }
+""")
+    lock.write_bytes(invoke(clc, "effects", src))
+    assert invoke(clc, "effects", src, "--require-effects", lock) == lock.read_bytes()
+    leaf, main, unused = json.loads(lock.read_bytes())["functions"]
+    assert leaf["reads"] == ["hold"] and leaf["writes"] == ["alpha"]
+    assert unused["reads"] == ["extra"] and unused["writes"] == []
+    ctx = json.loads(invoke(clc, "context", src, "main", "--require-effects", lock))
+    assert ctx["directEffects"] == main
+    assert main["reads"] == ["zed", "alpha"] and main["writes"] == ["zed", "hold"]
+    assert main["calls"] == ["leaf", "num"]
+    union = ctx["reachableEffects"]
+    assert union["reads"] == union["writes"] == ["zed", "hold", "alpha"]
+
     # These declarations are inspected, never executed. Builtins are listed
     # in breadth-first dependency order, distinct from source and call order.
     calls = {"capture": 0, "finish": 0, "cacheCommit": 0, "cacheOpen": 1, "matchFile": 1,

@@ -1845,8 +1845,11 @@ def check_symbol_writes(procedures, specs, buffers):
     reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
     reference_clears = {"traceMode", "traceRefs"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
-    effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
-                      "summarize": ("reachableMode", "b")}
+    effect_writers = {"bindBuffers": ("mergeUse", "edgeMode", "idx"),
+                      "checkProcExpr": ("mergeUse", "edgeMode", "idx"),
+                      "effectRecord": ("mergeUse", "listedMode", "b"),
+                      "summarize": ("mergeUse", "listedMode", "b"),
+                      "accessList": ("takeAccess", "listedMode", "b")}
     schedule = {"state", "visitParent", "scheduled", "schedule", "cellsUsed", "peakCells"}
     schedule_writers = [
         ("sortFn", "startVisit", {"state", "visitParent"}),
@@ -1887,10 +1890,11 @@ def check_symbol_writes(procedures, specs, buffers):
                 require(stmt[1:] == ["set", ["at", "nodeCount", "f"], 1], "wrong procedure node count")
             else:
                 require(writes == {"nodeCount", "nodeLine"}, "incomplete node reservation")
-        if writes & {"edgeMode", "reachableMode"}:
+        if writes & {"edgeMode", "listedMode"}:
             expected = effect_writers.pop(caller, None)
-            require(expected and callee is None and writes == {expected[0]} and
-                    stmt[1:3] == ["set", ["at", *expected]], f"{caller}: unexpected effect writer")
+            require(expected and callee == expected[0] and writes == {expected[1]} and
+                    stmt[-1][:3] == ["call", callee, ["slice", *expected[1:], 1]],
+                    f"{caller}: unexpected effect writer")
         if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
             require(history_writers.pop((caller, callee), None) == writes,
                     f"{caller}: unexpected write history targets")
@@ -2466,7 +2470,7 @@ def check(source, graph, effects):
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
-                     "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset", "termTrial", "termChain"):
+                     "env", "flowMemory", "entryMemory", "listedMode", "termValue", "termBase", "termOffset", "termTrial", "termChain"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
         for name in ("applyValue", "stepFlow"):
@@ -2638,9 +2642,12 @@ def check(source, graph, effects):
             ("bindBuffers", ["call", "requireEdge", ["at", "uses", "f"], "name", ["at", "loc", "a"], 1, 1],
              ["call", "requireEdge", "d", "name", ["at", "loc", "a"], 1, 0]),
             ("summarize", ["at", "edgeMode", "d"], ["at", "edgeMode", "b"]),
-            ("accessList", ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 1],
-             ["call", "has", ["at", "uses", "f"], ["at", "bufName", "b"], 0]),
-            ("accessList", ["at", "reachableMode", "b"], ["at", "reachableMode", 0]),
+            ("accessList", ["slice", "listedMode", "b", 1], ["slice", "listedMode", 0, 1]),
+            ("accessList", ["call", "accessPrefix", "reachable", "writing"], ["call", "accessPrefix", "reachable", 1]),
+            ("accessList", ["at", "bufName", "b"], ["at", "bufName", 0]),
+            ("effectRecord", ["at", "edgeMode", "dep"], ["at", "edgeMode", "b"]),
+            ("effectRecord", ["call", "accessList", 0, 1], ["call", "accessList", 0, 0]),
+            ("effectRecord", ["at", "seen", "d"], ["at", "seen", "f"]),
             ("sortFn", ["at", "peakCells", "g"], ["at", "cellsUsed", "g"]),
             ("sortFn", ["slice", "peakCells", ["at", "visitParent", "f"], 1], ["slice", "peakCells", 0, 1]),
             ("sortFn", ["slice", "schedule", ["at", "scheduled", 0], 1], ["slice", "schedule", "f", 1]),
@@ -3117,6 +3124,7 @@ def check(source, graph, effects):
             ("summarize", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
              ["slice", "traceBits", ["/", "key", 32], 1]),
             ("summarize", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
+            ("showEffects", ["call", "accessList", 1, 0], ["call", "accessList", 1, 1]),
             ("showEffects", ["at", "traceCalls", "j"], ["at", "traceCalls", 0]),
             ("showEffects", ["at", "reached", "j"], ["at", "reached", "f"]),
             ("emitModule", ["at", "reached", "i"], ["at", "reached", "f"]),
@@ -3159,6 +3167,8 @@ def check(source, graph, effects):
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
         for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
                             ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures"),
+                            ("mergeUse", "updates"), ("takeAccess", "updates"), ("takeAccess", "ensures"),
+                            ("accessPrefix", "ensures"),
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):

@@ -317,12 +317,9 @@ intent TraceRef(total[1]: 0..576, entry[1]: 0..16904, access[1]: 0..3,
     ensures result == (access[0] == 0 || access[0] == mode ? mode : 3);
 }
 proc traceRef implements TraceRef {
-    [access] var oldMode: 0..3 = access[0];
-    [mergeUse,oldMode,mode] var combined: 1..3 = mergeUse(oldMode,mode);
-    [entry,oldMode,id] entry[0] = oldMode == 0 ? id : entry[0];
-    [total,oldMode] total[0] = oldMode == 0 ? total[0] + 1 : total[0];
-    [access,combined] access[0] = combined;
-    [combined] return combined;
+    [entry,access,id] entry[0] = access[0] == 0 ? id : entry[0];
+    [total,access] total[0] = access[0] == 0 ? total[0] + 1 : total[0];
+    [mergeUse,access,mode] return mergeUse(access,mode);
 }
 
 // Each of the five binary digits of bit contributes a factor of

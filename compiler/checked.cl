@@ -507,16 +507,20 @@ fn sameSnapshot implements SameSnapshot {
 
 // Access information follows the declared edge. Modes are 0 unseen,
 // 1 read, 2 write, 3 both. Reads and writes must survive the union independently.
-intent MergeUse(priorMode: 0..3, accessMode: 0..3) -> 0..3 {
+intent MergeUse(access[1]: 0..3, accessMode: 0..3) -> 0..3 {
     uses [];
-    ensures result == (accessMode == 0 ? priorMode :
-        priorMode == 0 || priorMode == accessMode ? accessMode : 3);
+    updates access[0] = accessMode == 0 ? access[0] :
+        access[0] == 0 || access[0] == accessMode ? accessMode : 3;
+    ensures result == (accessMode == 0 ? access[0] :
+        access[0] == 0 || access[0] == accessMode ? accessMode : 3) &&
+        result % 2 == (access[0] % 2 != 0 || accessMode % 2 != 0 ? 1 : 0) &&
+        result / 2 == (access[0] / 2 != 0 || accessMode / 2 != 0 ? 1 : 0);
 }
 proc mergeUse implements MergeUse {
-    [accessMode] if (accessMode == 0) { [priorMode] return priorMode; }
-    [priorMode] if (priorMode == 0) { [accessMode] return accessMode; }
-    [accessMode,priorMode] if (accessMode != priorMode) { [] return 3; }
-    [accessMode] return accessMode;
+    [access,accessMode] var combined: 0..3 = accessMode == 0 || access[0] == 3 ? access[0] :
+        access[0] == 0 || accessMode == 3 || access[0] == accessMode ? accessMode : 3;
+    [access,combined] access[0] = combined;
+    [combined] return combined;
 }
 
 // The gap is startB - startA for two already bounded, nonempty windows.

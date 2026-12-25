@@ -199,7 +199,7 @@ unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs
             [requireEdge,d,name,loc,a] requireEdge(d,name,loc[a],1,0);
             [requireEdge,uses,f,name,loc,a] var idx = requireEdge(uses[f],name,loc[a],1,1);
             [target,a,b] target[a] = b;
-            [edgeMode,idx,mergeUse,updateCount,p] edgeMode[idx] = mergeUse(edgeMode[idx],updateCount[p] ? 3 : 1);
+            [edgeMode,idx,mergeUse,updateCount,p] mergeUse(edgeMode[idx,1],updateCount[p] ? 3 : 1);
         }
         [j] j = j+1;
     }
@@ -236,7 +236,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
             [k] if (k=="at") {
                 [target,e,bufIndex,name] target[e] = bufIndex[name];
                 [target,e] if (!target[e]) { [issue,loc,e,name] issue(loc[e],"unknown-buffer",name); }
-                [edgeMode,idx,mergeUse,writing] edgeMode[idx] = mergeUse(edgeMode[idx],writing ? 2 : 1);
+                [edgeMode,idx,mergeUse,writing] mergeUse(edgeMode[idx,1],writing ? 2 : 1);
             } else {
                 [fnIndex,name] var g = fnIndex[name];
                 [builtin,len,builtinNames,name] var a = builtin(name,len(name),builtinNames);

@@ -1,16 +1,17 @@
-// Direct accesses use the exact dependency slot returned by requireEdge.
-// Slot zero is always empty. The context command accumulates its own union.
+// A direct access belongs to the owning procedure's dependency slot.
+// List one record at a time in buffer declaration order. The write pass
+// drains listedMode, including cells which were only read.
 buffer edgeMode[65536];
-buffer reachableMode[513];
+buffer listedMode[513];
 buffer peakCells[1025];
 
-unverified proc accessList(f,writing) uses [put,nb,edgeMode,has,uses,bufName,reachableMode,includesUse,quote] {
-    [put] put("[");
+unverified proc accessList(reachable,writing) uses [put,accessPrefix,nb,listedMode,takeAccess,quote,bufName] {
+    [put,accessPrefix,reachable,writing] stream put(accessPrefix(reachable,writing));
     [] var b = 1;
     [] var found = 0;
     [b,nb] while (b<=nb[0]) {
-        [f,edgeMode,has,uses,bufName,b,reachableMode] var mode = f ? edgeMode[has(uses[f],bufName[b],1)] : reachableMode[b];
-        [includesUse,mode,writing] if (includesUse(mode,writing)) {
+        [takeAccess,listedMode,b,writing] var selected = takeAccess(listedMode[b,1],writing);
+        [selected] if (selected) {
             [found] if (found) { [put] put(","); }
             [quote,bufName,b] quote(bufName[b]);
             [] found = 1;
@@ -19,13 +20,10 @@ unverified proc accessList(f,writing) uses [put,nb,edgeMode,has,uses,bufName,rea
     }
     [put] return put("]");
 }
-unverified proc accessSummary(f) uses [put,accessList] {
-    [put] put("\"reads\":"); [accessList,f] accessList(f,0);
-    [put] put(",\"writes\":"); [accessList,f] return accessList(f,1);
-}
-unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,accessSummary,uses,edge,bufIndex] {
+unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,accessList,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
     [put] put("{\"name\":"); [quote,fnName,f] quote(fnName[f]);
-    [f,pureCount] if (f<=pureCount[0]) {
+    [f,pureCount] var pure = f<=pureCount[0];
+    [pure] if (pure) {
         [put] put(",\"unverified\":"); [put,exempt,f] put(exempt[f] ? "true" : "false");
         [viewCells,spec,f] if (viewCells[spec[f]]) { [put] put(",\"inputCells\":"); [num,viewCells,spec,f] num(viewCells[spec[f]]); }
         // List each writable parameter once in signature order.
@@ -48,15 +46,6 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
         }
         [put] put(",\"localCells\":"); [num,cellsUsed,f] num(cellsUsed[f]);
         [put] put(",\"peakCells\":"); [num,peakCells,f] num(peakCells[f]);
-        [put] put(",\"calls\":[");
-        [uses,spec,f] var linkStart = uses[spec[f]];
-        [linkStart] var offset = linkStart;
-        [edge,offset] while (edge[offset]) {
-            [offset,linkStart] if (offset!=linkStart) { [put] put(","); }
-            [quote,fnName,impl,seen,offset] quote(fnName[impl[seen[offset]]]);
-            [offset] offset = offset+1;
-        }
-        [put] put("]");
     } else {
         [put] put(",\"unverified\":true,\"args\":[");
         [] var j = 0;
@@ -65,21 +54,29 @@ unverified proc effectRecord(f) uses [viewCells,spec,writeCount,updateCount,para
             [quote,local,f,j] quote(local[f*64+j]);
             [j] j = j+1;
         }
-        [put] put("],"); [accessSummary,f] accessSummary(f);
-        [put] put(",\"calls\":[");
-        [uses,f] var d = uses[f];
-        [] var found = 0;
-        [edge,d] while (edge[d]) {
-            [bufIndex,edge,d] if (!bufIndex[edge[d]]) {
-                [found] if (found) { [put] put(","); }
-                [quote,edge,d] quote(edge[d]);
-                [] found = 1;
-            }
-            [d] d = d+1;
+        // Project declared buffer edges once for both access lists.
+        [uses,f] var dep = uses[f];
+        [edge,dep] while (edge[dep]) {
+            [bufIndex,edge,dep] var b = bufIndex[edge[dep]];
+            [b] if (b) { [mergeUse,listedMode,b,edgeMode,dep] mergeUse(listedMode[b,1],edgeMode[dep]); }
+            [dep] dep = dep+1;
         }
-        [put] put("]");
+        [accessList] accessList(0,0);
+        [accessList] accessList(0,1);
     }
-    [put] return put("}");
+    // Calls keep their declared dependency order in both dialects.
+    [put] put(",\"calls\":[");
+    [uses,pure,spec,f] var d = uses[pure ? spec[f] : f];
+    [] var found = 0;
+    [edge,d] while (edge[d]) {
+        [pure,bufIndex,edge,d] if (pure || !bufIndex[edge[d]]) {
+            [found] if (found) { [put] put(","); }
+            [quote,pure,fnName,impl,seen,d,edge] quote(pure ? fnName[impl[seen[d]]] : edge[d]);
+            [] found = 1;
+        }
+        [d] d = d+1;
+    }
+    [put] return put("]}");
 }
 // Store direct edges once. The whole surface is checked before publishing
 // any result. No transitive lists are duplicated in this file.
@@ -108,7 +105,7 @@ buffer pending[1025];
 // the same ordered name set for builtins and for calls at a local site.
 // Module output traverses contracted definitions only.
 // Follow only declared edges, once per reachable function, including cycles.
-unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,reachableMode,mergeUse,edgeMode,traceCall,traceBits,callMask,traceCalls] {
+unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses,spec,edge,impl,seen,fnIndex,bufIndex,listedMode,mergeUse,edgeMode,traceCall,traceBits,callMask,traceCalls] {
     [] var head = 0;
     [pushEffect,reached,entry,pending] var tail = pushEffect(reached[entry,1],pending[0,1],0,entry);
     [head,tail] while (head<tail) {
@@ -123,7 +120,7 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
             } else {
                 [bufIndex,edge,d] var b = bufIndex[edge[d]];
                 [b] if (b) {
-                    [reachableMode,b,mergeUse,edgeMode,d] reachableMode[b] = mergeUse(reachableMode[b],edgeMode[d]);
+                    [mergeUse,listedMode,b,edgeMode,d] mergeUse(listedMode[b,1],edgeMode[d]);
                 } else {
                     [edge,d] var key = edge[d];
                     [traceCalls] var rowId = traceCalls[0]+1;
@@ -136,10 +133,12 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,pureCount,uses
     }
     [] return 0;
 }
-unverified proc showEffects(f) uses [isExempt,summarize,put,effectRecord,accessSummary,traceCalls,quote,nf,reached,pureCount,exempt,fnName] {
-    [summarize,f] summarize(f);
+unverified proc showEffects(f) uses [isExempt,summarize,put,effectRecord,accessList,traceCalls,quote,nf,reached,pureCount,exempt,fnName] {
+    // Finish the direct lists before reusing the table for the union.
     [put] put(",\"directEffects\":"); [effectRecord,f] effectRecord(f);
-    [put] put(",\"reachableEffects\":{"); [accessSummary] accessSummary(0);
+    [summarize,f] summarize(f);
+    [accessList] accessList(1,0);
+    [accessList] accessList(1,1);
     [put] put(",\"builtins\":[");
     [] var j = 1;
     [j,traceCalls] while (j<=traceCalls[0]) {

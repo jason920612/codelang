@@ -1,9 +1,26 @@
-intent IncludesUse(mode: 0..3, writing: 0..1) -> 0..1 {
+// A read pass preserves both bits. The write pass returns the last
+// bit and clears the cell before the next record uses the same table.
+intent TakeAccess(modeCell[1]: 0..3, writing: 0..1) -> 0..1 {
     uses [];
-    ensures result == (writing == 1 ? mode / 2 : mode % 2);
+    updates modeCell[0] = writing == 1 ? 0 : modeCell[0];
+    ensures result == (writing == 1 ? modeCell[0] / 2 : modeCell[0] % 2);
 }
-fn includesUse implements IncludesUse {
-    return [mode,writing] = writing == 1 ? mode / 2 : mode % 2;
+proc takeAccess implements TakeAccess {
+    [modeCell] var bits: 0..3 = modeCell[0];
+    [modeCell,writing,bits] modeCell[0] = writing == 1 ? 0 : bits;
+    [writing,bits] return writing == 0 ? bits % 2 : bits / 2;
+}
+
+// Direct reads follow the arguments. Reachable reads open a separate
+// object. In either case writes follow the complete read list.
+intent AccessPrefix(reachable: 0..1, writing: 0..1) -> string {
+    uses [];
+    ensures result == (writing == 1 ? ",\"writes\":[" :
+        reachable == 1 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
+}
+proc accessPrefix implements AccessPrefix {
+    [writing] if (writing == 1) { [] return ",\"writes\":["; }
+    [reachable] return reachable == 0 ? "],\"reads\":[" : ",\"reachableEffects\":{\"reads\":[";
 }
 
 // A function is unseen (0), scanning its next declared edge (positive),
