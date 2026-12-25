@@ -1755,7 +1755,8 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "r
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
                     "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
-                    "indent", "groupHead", "statementHead", "proofHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
+                    "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "octalPrefix",
+                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "showEdges", "effects")
@@ -2033,10 +2034,13 @@ def check_format_contracts(functions):
     escaped = ["||", ["<", "c", 32], [">=", "c", 127]]
     for char in '"?\\':
         escaped = ["||", escaped, ["==", "c", ord(char)]]
-    digit = ["?:", ["==", "place", 0], ["/", "c", 64],
-             ["?:", ["==", "place", 1], ["%", ["/", "c", 8], 8], ["%", "c", 8]]]
-    rule("literalDigit", [["c", [1, 255]], ["place", [0, 2]]], [-1, 7],
-         ["==", "result", ["?:", escaped, digit, -1]])
+    packed = ["+", ["+", ["*", 100, ["/", "c", 64]], ["*", 10, ["%", ["/", "c", 8], 8]]], ["%", "c", 8]]
+    rule("literalCode", [["c", [1, 255]]], [-1, 377], ["==", "result", ["?:", escaped, packed, -1]])
+    padding = ["?:", ["<", "code", 10], ["text", "\\00"],
+               ["?:", ["<", "code", 100], ["text", "\\0"], ["text", "\\"]]]
+    places = ["?:", [">=", "code", 100], 3, ["?:", [">=", "code", 10], 2, 1]]
+    rule("octalPrefix", [["code", [0, 377]]], ["string"],
+         ["&&", ["==", "result", padding], ["==", ["+", size, places], 4]])
 
 
 def check_sites(procedures, callee, expected):
@@ -2397,7 +2401,8 @@ def check_format_output(procedures):
                          ("argumentLabel", {"showContract", "showSource", "showEdges", "effectRecord"}),
                          ("bufferLabel", {"reportProcs", "effects"}), ("rawHead", {"showSource"}),
                          ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
-                         ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
+                         ("indent", {"showBlock"}), ("groupHead", {"showBlock"}),
+                         ("literalCode", {"emitBytes"}), ("octalPrefix", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
 
@@ -2486,13 +2491,13 @@ def check_format_output(procedures):
     # advances start, and the last span ends at the input length.
     span = call("part", "text", "start", ["-", "i", "start"])
     nonempty = ["<", "start", "i"]
-    digits = [num("first"), num(call("literalDigit", "c", 1)), num(call("literalDigit", "c", 2))]
+    prefix = ["stream", call("put", call("octalPrefix", "code"))]
     quote = ["text", '"']
     require(bodies["emitBytes"] == [
         put(quote), ["var", "i", 0], ["var", "start", 0], ["var", "sizeInBytes", call("len", "text")],
         ["while", ["<", "i", "sizeInBytes"], [
-            ["var", "c", call("byte", "text", "i")], ["var", "first", call("literalDigit", "c", 0)],
-            guard([">=", "first", 0], guard(nonempty, put(span)), put(["text", "\\"]), *digits,
+            ["var", "c", call("byte", "text", "i")], ["var", "code", call("literalCode", "c")],
+            guard([">=", "code", 0], guard(nonempty, put(span)), prefix, num("code"),
                   ["set", "start", ["+", "i", 1]]), ["set", "i", ["+", "i", 1]]]],
         guard(nonempty, put(["?:", "start", span, "text"])), ["return", call("put", quote)]],
         "emitBytes: incorrect C literal output")

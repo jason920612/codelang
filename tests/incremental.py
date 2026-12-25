@@ -628,7 +628,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_windows, "incorrect window binding"),
         ("readCell", "spanText(sourceId, lo[pos], lo[end])", "spanText(sourceId, lo[end], lo[pos])",
          check_windows, "incorrect window binding"),
-        ("emitBytes", "literalDigit(c, 2)", "literalDigit(c, 1)",
+        ("emitBytes", "octalPrefix(code)", "octalPrefix(1 + 0 * code)",
          check_format_output, "incorrect C literal output"),
         ("showBlock", "(j ? rankDeps[i] : invDeps[i])", "(j ? invDeps[i] : rankDeps[i])",
          check_format_output, "incorrect expression, proof or branch"),

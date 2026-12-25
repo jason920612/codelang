@@ -39,7 +39,7 @@
     "effectRecord": {"statements": 51, "expressions": 162, "dependencySlots": 173},
     "effects": {"statements": 15, "expressions": 52, "dependencySlots": 49},
     "emitBlock": {"statements": 37, "expressions": 129, "dependencySlots": 127},
-    "emitBytes": {"statements": 19, "expressions": 63, "dependencySlots": 63},
+    "emitBytes": {"statements": 17, "expressions": 55, "dependencySlots": 58},
     "emitFlow": {"statements": 42, "expressions": 148, "dependencySlots": 145},
     "emitGuards": {"statements": 20, "expressions": 88, "dependencySlots": 73},
     "emitInput": {"statements": 56, "expressions": 111, "dependencySlots": 143},

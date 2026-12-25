@@ -65,7 +65,40 @@ assert_run(1 "(proof-required|postcondition).*Precedence" "${CLC}" check "${work
 string(REPLACE "EXEMPT " "SELFTEST " changed "${compiler}")
 file(WRITE "${work}/probe.cl" "${changed}")
 translate(probe.c emit-c "${work}/probe.cl" main)
+# Reuse the generated compiler. Once the double quote is interned, leave
+# no room to intern any escape, even on the first invocation.
+file(READ "${work}/probe.c" generated)
+file(WRITE "${work}/probe.c" "#define main cl_probe_main\n" "${generated}" [=[
+
+#undef main
+int main(int argc, char **argv) {
+    if (argc!=2 || strcmp(argv[1],"full-literal")) return cl_probe_main(argc,argv);
+    unsigned char input[4096];
+    for (size_t i=0; i<sizeof input; i++) {
+        int c=i%255+1;
+        input[i]=(c<32 || c>=127 || c=='?' || c=='"' || c=='\\') ? c : '?';
+    }
+    V id=cl_intern((char *)input,sizeof input);
+    cl_s("\"");
+    cl_last=STR_COUNT-1;
+    cl_used=STR_BYTES;
+    z_capture();
+    z_emitBytes(id);
+    if (cl_written!=4*sizeof input+2) return 2;
+    char *out=cl_take_capture();
+    if (out[0]!='"' || out[4*sizeof input+1]!='"') return 2;
+    for (size_t i=0; i<sizeof input; i++) {
+        char ref[5];
+        snprintf(ref,sizeof ref,"\\%03o",(unsigned)input[i]);
+        if (memcmp(out+1+i*4,ref,4)) return 2;
+    }
+    free(out);
+    puts("full-literal");
+    return 0;
+}
+]=])
 native(probe)
+assert_run(0 "^full-literal" "${work}/probe.exe" full-literal)
 assert_run(0 "SELFTEST" "${work}/probe.exe" check "${source}")
 
 # A stored destination, an earlier argument, then two operands. The lazy

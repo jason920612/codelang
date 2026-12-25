@@ -6085,19 +6085,24 @@ const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 if(v1<0LL||v1>7LL) cl_stop("argument-range");
 if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
 return cl_s(f_argType(v0,v1).data);}
-static long long f_literalDigit(long long v0, long long v1) {
+static long long f_literalCode(long long v0) {
 if((((((v0 >= (32LL)) && (v0 <= (126LL))) && (v0 != (34LL))) && (v0 != (63LL))) && (v0 != (92LL)))){
 return (-1LL);
 }
-if((v1 == (0LL))){
-return (v0 / (64LL));
+return ((((100LL) * (v0 / (64LL))) + ((10LL) * ((v0 / (8LL)) % (8LL)))) + (v0 % (8LL)));
 }
-return ((v1 == (2LL)) ? (v0 % (8LL)) : ((v0 / (8LL)) % (8LL)));
-}
-static V z_literalDigit(V v0,V v1){
+static V z_literalCode(V v0){
 if(v0<1LL||v0>255LL) cl_stop("argument-range");
-if(v1<0LL||v1>2LL) cl_stop("argument-range");
-return f_literalDigit(v0,v1);}
+return f_literalCode(v0);}
+static struct cl_string f_octalPrefix(long long v0) {
+if((v0 >= (100LL))){
+return cl_text_join("\134","");
+}
+return cl_text_join(((v0 >= (10LL)) ? "\1340" : "\13400"),"");
+}
+static V w_octalPrefix(V v0){
+if(v0<0LL||v0>377LL) cl_stop("argument-range");
+struct cl_string out=f_octalPrefix(v0);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_showUnit(const char *v0, long long v1) {
 if((((long long)cl_text_length(v0)) == (0LL))){
 return cl_text_join("","");
@@ -7402,7 +7407,7 @@ b_currentFn[t[0]]=(0LL);
 return cl_leave((0LL));
 }
 }
-static V z_emitBytes(V v_text){V t[4];static V l[3];cl_enter();
+static V z_emitBytes(V v_text){V t[4];static V l[2];cl_enter();
 {
 (t[0]=cl_literal(&l[0],"\042"),z_put(t[0]));
 V v_i=(0LL);
@@ -7410,15 +7415,13 @@ V v_start=(0LL);
 V v_sizeInBytes=(t[0]=v_text,z_len(t[0]));
 while((t[0]=v_i,t[1]=v_sizeInBytes,t[0]<t[1])){
 V v_c=(t[0]=v_text,t[1]=v_i,z_byte(t[0],t[1]));
-V v_first=(t[0]=v_c,t[1]=(0LL),z_literalDigit(t[0],t[1]));
-if((t[0]=v_first,t[1]=(0LL),t[0]>=t[1])){
+V v_code=(t[0]=v_c,z_literalCode(t[0]));
+if((t[0]=v_code,t[1]=(0LL),t[0]>=t[1])){
 if((t[0]=v_start,t[1]=v_i,t[0]<t[1])){
 (t[0]=(t[0]=v_text,t[1]=v_start,t[2]=(t[2]=v_i,t[3]=v_start,cl_sub(t[2],t[3])),z_part(t[0],t[1],t[2])),z_put(t[0]));
 }
-(t[0]=cl_literal(&l[1],"\134"),z_put(t[0]));
-(t[0]=v_first,z_num(t[0]));
-(t[0]=(t[0]=v_c,t[1]=(1LL),z_literalDigit(t[0],t[1])),z_num(t[0]));
-(t[0]=(t[0]=v_c,t[1]=(2LL),z_literalDigit(t[0],t[1])),z_num(t[0]));
+(t[0]=v_code,w_octalPrefix(t[0]));
+(t[0]=v_code,z_num(t[0]));
 v_start=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
@@ -7426,7 +7429,7 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 if((t[0]=v_start,t[1]=v_i,t[0]<t[1])){
 (t[0]=(v_start?(t[0]=v_text,t[1]=v_start,t[2]=(t[2]=v_i,t[3]=v_start,cl_sub(t[2],t[3])),z_part(t[0],t[1],t[2])):v_text),z_put(t[0]));
 }
-return cl_leave((t[0]=cl_literal(&l[2],"\042"),z_put(t[0])));
+return cl_leave((t[0]=cl_literal(&l[1],"\042"),z_put(t[0])));
 }
 }
 static V z_emitGuards(V v_e,V v_t,V v_mask){V t[5];static V l[7];cl_enter();

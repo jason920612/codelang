@@ -50,17 +50,28 @@ proc argType implements ArgType {
         (position < 6 ? (position == 4 ? "_4" : "_5") : (position == 6 ? "_6" : "_7")));
 }
 
-// -1 permits a direct source byte. All other bytes are escaped with
-// exactly three octal digits so a following digit cannot extend them.
-intent LiteralDigit(c: 1..255, place: 0..2) -> -1..7 {
+// Keep printable ASCII except for C delimiters and possible trigraphs.
+// For an escaped byte pack its three octal digits into decimal places.
+intent LiteralCode(c: 1..255) -> -1..377 {
     uses [];
     ensures result == (c < 32 || c >= 127 || c == 34 || c == 63 || c == 92 ?
-        (place == 0 ? c / 64 : place == 1 ? c / 8 % 8 : c % 8) : -1);
+        100 * (c / 64) + 10 * (c / 8 % 8) + c % 8 : -1);
 }
-proc literalDigit implements LiteralDigit {
+proc literalCode implements LiteralCode {
     [c] if (c >= 32 && c <= 126 && c != 34 && c != 63 && c != 92) { [] return -1; }
-    [place] if (place == 0) { [c] return c / 64; }
-    [c,place] return place == 2 ? c % 8 : c / 8 % 8;
+    [c] return 100 * (c / 64) + 10 * (c / 8 % 8) + c % 8;
+}
+
+// num writes no leading zeroes. Include them with the backslash so the
+// next byte is always outside the three-digit C escape.
+intent OctalPrefix(code: 0..377) -> string {
+    uses [];
+    ensures result == (code < 10 ? "\\00" : code < 100 ? "\\0" : "\\") &&
+        #result + (code >= 100 ? 3 : code >= 10 ? 2 : 1) == 4;
+}
+proc octalPrefix implements OctalPrefix {
+    [code] if (code >= 100) { [] return "\\"; }
+    [code] return code >= 10 ? "\\0" : "\\00";
 }
 
 // Sixteen 63-byte names and their separators, with a leading 1 if

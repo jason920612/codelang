@@ -375,18 +375,18 @@ buffer capacity[1];
 
 // C11 translates trigraphs before string processing. Fixed-width octal
 // escapes preserve question marks, controls and non-ASCII bytes exactly.
-unverified proc emitBytes(text) uses [put,len,byte,literalDigit,num,part] {
+unverified proc emitBytes(text) uses [put,len,byte,literalCode,octalPrefix,num,part] {
     [put] put("\"");
     [] var i = 0;
     [] var start = 0;
     [len,text] var sizeInBytes = len(text);
     [i,sizeInBytes] while (i<sizeInBytes) {
         [byte,text,i] var c = byte(text,i);
-        [literalDigit,c] var first = literalDigit(c,0);
-        [first] if (first>=0) {
+        [literalCode,c] var code = literalCode(c);
+        [code] if (code>=0) {
             [start,i] if (start<i) { [put,part,text,start,i] put(part(text,start,i-start)); }
-            [put] put("\\"); [num,first] num(first);
-            [num,literalDigit,c] num(literalDigit(c,1)); [num,literalDigit,c] num(literalDigit(c,2));
+            [put,octalPrefix,code] stream put(octalPrefix(code));
+            [num,code] num(code);
             [i] start = i+1;
         }
         [i] i = i+1;
