@@ -39,6 +39,25 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Declaration phases, history rows, and the single retry with path splitting.
+string(REPLACE "if (pass >= total)"
+               "if (pass > total)" broken "${original}")
+reject("${broken}" "output-range updatePosition")
+string(REPLACE "current > 32768 ? current - 32768 : current"
+               "current > 32768 ? current - 32767 : current" broken "${original}")
+reject("${broken}" "output-range storeIndex")
+string(REPLACE "if (verdict == 1) { [rowId] return -rowId; }"
+               "if (verdict != 0) { [rowId] return -rowId; }" broken "${original}")
+reject("${broken}" "proof-required StoreStep")
+string(REPLACE "if (first == 0) { [prior] return prior; }"
+               "if (first == 1) { [prior] return prior; }" broken "${original}")
+reject("${broken}" "proof-required StoreStep")
+string(REPLACE "return prior == 0 ? saved : 32768 + prior;"
+               "return prior == 0 ? saved : prior;" broken "${original}")
+reject("${broken}" "proof-required StoreStep")
+string(REPLACE "return prior == 0 ? saved : 32768 + prior;"
+               "return prior == 0 ? saved - 1 : 32768 + prior;" broken "${original}")
+reject("${broken}" "proof-required StoreStep")
 # Strict decisions and the four ordered baseline selections.
 string(REPLACE "isExempt(1,definition,contractsEnd,optedOut) == 1"
                "isExempt(1,definition,contractsEnd,optedOut) == 0" broken "${original}")

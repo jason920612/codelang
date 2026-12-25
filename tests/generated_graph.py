@@ -2398,6 +2398,11 @@ def check(source, graph, effects):
             rejects(lambda: check_choice_rules(changed), name + ": altered choice rule")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
                             ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
+                            ("beginWrites", "updates"), ("finishWrites", "ensures"), ("finishWrites", "updates"),
+                            ("historyPrevious", "ensures"), ("historyFirst", "ensures"), ("historySecond", "ensures"),
+                            ("storeStep", "requires"), ("storeStep", "ensures"), ("storeStep", "inputs"),
+                            ("storeIndex", "requires"), ("storeIndex", "ensures"),
+                            ("updatePosition", "requires"), ("updatePosition", "ensures"),
                             ("writeBound", "ensures"), ("writeBound", "inputs"), ("writeBound", "uses"),
                             ("projectWrite", "ensures"), ("projectWrite", "inputs"),
                             ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
@@ -2871,11 +2876,15 @@ def check(source, graph, effects):
             ("applyUpdate", [["plannedValue", "k", "v"], "set", ["at", "plannedValue", "k"], "v"],
                             [["plannedValue", "k", "v"], "set", ["at", "plannedValue", 0], "v"]),
             ("applyUpdate", ["at", "writeSite", "e"], 0),
-            ("findStore", ["call", "historyPrevious", ["at", "stores", "head"]],
-                          ["call", "historyPrevious", ["at", "stores", "id"]]),
+            ("proveUpdate", ["call", "historyPrevious", ["at", "stores", "rowId"]],
+                            ["call", "historyPrevious", ["at", "stores", "id"]]),
+            ("proveUpdate", ["call", "storeIndex", "id"], "id"),
+            ("proveUpdate", ["+", 32768, ["at", "updateHead", ["-", "p", ["*", "s", 8]]]], 1),
+            ("proveUpdate", ["<", "pass", ["at", "updateSize", "s"]], 0),
+            ("proveUpdate", ["call", "updatePosition", "pass", ["at", "updateSize", "s"]], "pass"),
             ("proveUpdate", ["at", "remainingWrites", "j"], 0),
             ("proveUpdate", ["<", "h", "k"], ["<", "h", 0]),
-            ("proveUpdate", ["at", "stores", "id"], ["at", "stores", "k"]),
+            ("proveUpdate", ["at", "stores", ["-", "id"]], ["at", "stores", "id"]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_write_history(changed), name + ": invalid update proof")

@@ -1,6 +1,6 @@
 {
-  "expressions": 28960,
-  "dependencySlots": 24594,
+  "expressions": 28953,
+  "dependencySlots": 24567,
   "procedures": {
     "add": 24,
     "append": 8,
@@ -63,7 +63,6 @@
     "expr": 1,
     "factor": 17,
     "field": 3,
-    "findStore": 10,
     "graphBlock": 53,
     "graphExpr": 20,
     "graphFn": 81,

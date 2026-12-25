@@ -120,6 +120,42 @@ proc recordWrite implements RecordWrite {
     [status] return status;
 }
 
+// The first pass checks pairs (1..n-1), then every declaration
+// (0..n-1) is matched to a recorded write.
+intent UpdatePosition(pass: 1..31, total: 1..16) -> 0..15 {
+    uses [];
+    requires pass < 2 * total;
+    ensures result == (pass < total ? pass : pass - total) && result < total;
+}
+proc updatePosition implements UpdatePosition {
+    [pass,total] if (pass >= total) { [pass,total] return pass - total; }
+    [pass] return pass;
+}
+
+// The upper half searches for a known equality before the lower half
+// may split paths. Negative results identify a match. Zero is exhaustion.
+intent StoreIndex(current: 1..65535) -> 1..32767 {
+    uses [];
+    requires current != 32768;
+    ensures result == (current < 32768 ? current : current - 32768);
+}
+fn storeIndex implements StoreIndex {
+    return [current] = current > 32768 ? current - 32768 : current;
+}
+
+intent StoreStep(first: 0..1, rowId: 1..32767, saved: 1..32767, prior: 0..32767, verdict: -1..1) -> -32767..65535 {
+    uses [];
+    requires prior < rowId && rowId <= saved;
+    ensures result == (verdict == 1 ? -rowId : first == 0 ? prior : prior == 0 ? saved : 32768 + prior)
+        && result < first * 32768 + rowId && result != 32768
+        && (result > 32768 ? result - 32768 : result) <= saved && -result <= saved;
+}
+proc storeStep implements StoreStep {
+    [verdict] if (verdict == 1) { [rowId] return -rowId; }
+    [first] if (first == 0) { [prior] return prior; }
+    [prior,saved] return prior == 0 ? saved : 32768 + prior;
+}
+
 // Save the completed history and restore the input view before the
 // specification reads any array, including those written by the body.
 intent FinishWrites(head[1]: 0..131056, saved[1]: 0..131056, remaining: 0..16) -> 0..1 {

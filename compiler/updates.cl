@@ -210,19 +210,7 @@ unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,pa
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc findStore(head,x,a) uses [matchCell,historyFirst,stores,loc,historyPrevious,compareReads] {
-    [head] var id = head;
-    [id] while (id>0) {
-        [matchCell,historyFirst,stores,id,x,loc,a] if (matchCell(historyFirst(stores[id]),x,loc[a])==1) { [id] return id; }
-        [historyPrevious,stores,id] id = historyPrevious(stores[id]);
-    }
-    [head] while (head>0) {
-        [compareReads,historyFirst,stores,head,x,loc,a] if (compareReads(historyFirst(stores[head]),x,"==",loc[a],a,0)) { [head] return head; }
-        [historyPrevious,stores,head] head = historyPrevious(stores[head]);
-    }
-    [] return 0;
-}
-unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,findStore,historySecond,stores,plannedValue] {
+unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyPrevious,historyFirst,historySecond,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
     // Restore all entry views together, including for the scalar postcondition.
     [] var j = 0;
@@ -238,36 +226,42 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,inputs,up
         [j] j = j+1;
     }
     [applyUpdate,s] applyUpdate(0,s,0);
-    // Rule out overlapping declarations before attempting to choose an
-    // actual store, even if the competing updates give different values.
-    [] var k = 1;
-    [k,updateSize,s] while (k<updateSize[s]) {
-        [updateParam,s,k] var owner = updateParam[s*16+k];
-        [updateIndex,s,k] var keyExpr = updateIndex[s*16+k];
-        [] var h = 0;
-        [h,k] while (h<k) {
-            [updateParam,s,h,owner,matchCell,plannedKey,k,loc,keyExpr,compareReads] if (updateParam[s*16+h]==owner &&
-                matchCell(plannedKey[k],plannedKey[h],loc[keyExpr])!=0 &&
-                !compareReads(plannedKey[k],plannedKey[h],"!=",loc[keyExpr],keyExpr,0)) {
-                [issue,loc,keyExpr,parameter,owner] issue(loc[keyExpr],"update-overlap",parameter[owner]);
-            }
-            [h] h = h+1;
-        }
-        [k] k = k+1;
-    }
-    // Pairwise distinct keys and exact counts force a bijection.
-    [] k = 0;
-    [k,updateSize,s] while (k<updateSize[s]) {
+    // Check all pairs before matching any store. Distinct keys and
+    // exact write counts make the final matching a bijection.
+    [] var pass = 1;
+    [pass,updateSize,s] while (pass<2*updateSize[s]) {
+        [updatePosition,pass,updateSize,s] var k = updatePosition(pass,updateSize[s]);
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [updateIndex,u] var a = updateIndex[u];
-        [updateValue,u] var b = updateValue[u];
-        [findStore,updateHead,p,s,plannedKey,k,a] var id = findStore(updateHead[p-s*8],plannedKey[k],a);
-        [id] if (!id) { [issue,loc,a,parameter,p] issue(loc[a],"update-index",parameter[p]); }
-        [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[id]),plannedValue[k],"==",loc[b],b,0)) {
-            [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
+        [pass,updateSize,s] if (pass<updateSize[s]) {
+            [] var h = 0;
+            [h,k] while (h<k) {
+                [updateParam,s,h,p,matchCell,plannedKey,k,loc,a,compareReads] if (updateParam[s*16+h]==p &&
+                    matchCell(plannedKey[k],plannedKey[h],loc[a])!=0 &&
+                    !compareReads(plannedKey[k],plannedKey[h],"!=",loc[a],a,0)) {
+                    [issue,loc,a,parameter,p] issue(loc[a],"update-overlap",parameter[p]);
+                }
+                [h] h = h+1;
+            }
+        } else {
+            [updateValue,u] var b = updateValue[u];
+            // Prefer an established equality. Only restart with branch
+            // splitting after every row in the saved history missed.
+            [updateHead,p,s] var id = 32768+updateHead[p-s*8];
+            [id] while (id>0) {
+                [storeIndex,id] var rowId = storeIndex(id);
+                [storeStep,id,rowId,updateHead,p,s,historyPrevious,stores,matchCell,historyFirst,plannedKey,k,loc,a,compareReads]
+                    id = storeStep(id>32768,rowId,updateHead[p-s*8],historyPrevious(stores[rowId]),
+                        id>32768 ? matchCell(historyFirst(stores[rowId]),plannedKey[k],loc[a]) :
+                        compareReads(historyFirst(stores[rowId]),plannedKey[k],"==",loc[a],a,0));
+            }
+            [id] if (!id) { [issue,loc,a,parameter,p] issue(loc[a],"update-index",parameter[p]); }
+            [compareReads,historySecond,stores,id,plannedValue,k,loc,b] if (!compareReads(historySecond(stores[-id]),plannedValue[k],"==",loc[b],b,0)) {
+                [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
+            }
         }
-        [k] k = k+1;
+        [pass] pass = pass+1;
     }
     [] return 0;
 }

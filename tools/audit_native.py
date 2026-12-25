@@ -3664,6 +3664,8 @@ def check_argument_layout(procedures, functions):
 
 
 HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
+                     "historyPrevious", "historyFirst", "historySecond", "beginWrites", "finishWrites",
+                     "storeIndex", "storeStep", "updatePosition",
                      "writeBound", "projectWrite", "maskWrite", "outsideRegion")
 
 
@@ -3673,6 +3675,39 @@ def check_write_rules(functions):
     candidate = ["+", "used", 1]
     rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
          [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
+    # Packed history rows are decoded in the same units as recordWrite.
+    radix = 32768
+    packed = [["entry", [1 << 30, 158313568272383]]]
+    upper = ["/", "entry", radix]
+    rule("historyPrevious", packed, [-16383, 131056], ["-", ["/", upper, radix], 16384], width="i64")
+    rule("historyFirst", packed, [0, radix - 1], ["%", upper, radix], width="i64")
+    rule("historySecond", packed, [0, radix - 1], ["%", "entry", radix], width="i64")
+    link = [0, 131056]
+    rule("beginWrites", [["head", link, [1]], ["remaining", [0, 16], [1]], ["declared", [0, 16]]],
+         [0, 0], 0, writes=[["head", 0, 0], ["remaining", 0, "declared"]])
+    complete = ["&&", ["==", "remaining", 0], ["!=", at("head"), 0]]
+    rule("finishWrites", [["head", link, [1]], ["saved", link, [1]], ["remaining", [0, 16]]],
+         [0, 1], ["?:", complete, 1, 0], writes=[["saved", 0, at("head")], ["head", 0, 0]])
+
+    pos = ["?:", ["<", "pass", "total"], "pass", ["-", "pass", "total"]]
+    rule("updatePosition", [["pass", [1, 31]], ["total", [1, 16]]], [0, 15],
+         ["&&", ["==", "result", pos], ["<", "result", "total"]],
+         ["<", "pass", ["*", 2, "total"]], full_post=True)
+    live = [1, radix - 1]
+    rule("storeIndex", [["current", [1, 65535]]], live,
+         ["?:", ["<", "current", radix], "current", ["-", "current", radix]], ["!=", "current", radix])
+    restart = ["?:", ["==", "prior", 0], "saved", ["+", radix, "prior"]]
+    step = ["?:", ["==", "verdict", 1], ["-", "rowId"], ["?:", ["==", "first", 0], "prior", restart]]
+    cursor = ["+", ["*", "first", radix], "rowId"]
+    decoded = ["?:", [">", "result", radix], ["-", "result", radix], "result"]
+    post = ["==", "result", step]
+    for bound in (["<", "result", cursor], ["!=", "result", radix],
+                  ["<=", decoded, "saved"], ["<=", ["-", "result"], "saved"]):
+        post = ["&&", post, bound]
+    rule("storeStep", [["first", [0, 1]], ["rowId", live], ["saved", live],
+                       ["prior", [0, radix - 1]], ["verdict", [-1, 1]]], [-32767, 65535], post,
+         ["&&", ["<", "prior", "rowId"], ["<=", "rowId", "saved"]], full_post=True)
+
     radix = 32768 - 32
     matches = ["==", "descriptor", ["/", "binding", radix]]
     rule("writeBorrow", [["site", [0, STATEMENT_ROWS - 1]], ["descriptor", [0, DECLARATION_ROWS - 1]],
@@ -3750,7 +3785,7 @@ def check_write_rules(functions):
 
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
-                      "findStore", "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
+                      "proveUpdate", "storedCell", "havocBlock", "distinctIndices",
                       "bindFlow", "bindWriteCall", "bindBranches", "proveLoop")
 
 
@@ -3761,13 +3796,14 @@ def check_write_history(procedures):
     require(bodies.keys() == set(HISTORY_PROCEDURES), "missing write history procedure")
     for resource, owners in (
         ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
-        ("stores", {"checkStore", "storedCell", "findStore", "proveUpdate"}),
+        ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectWrite", {"havocBlock"}), ("maskWrite", {"havocBlock"}),
-        ("historyFirst", {"storedCell", "findStore"}), ("historyPrevious", {"storedCell", "findStore"}),
+        ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", {"storedCell", "proveUpdate"}),
+        ("storeIndex", {"proveUpdate"}), ("storeStep", {"proveUpdate"}), ("updatePosition", {"proveUpdate"}),
         ("historySecond", {"storedCell", "proveUpdate"}),
         ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
         ("checkStore", {"proveBlock", "applyUpdate"}), ("applyUpdate", {"symbolicCall", "proveUpdate"}),
@@ -3861,35 +3897,35 @@ def check_write_history(procedures):
             action("checkStore", at("writeSite", "e"), value, "e", target, key, at("env", ["+", "base", "j"])),
             advance("k")]], done], "applyUpdate: incorrect forwarded write")
 
-    def scan(i, match):
-        return ["while", [">", i, 0], [["if", match, [["return", i]], []],
-                                      ["set", i, call("historyPrevious", at("stores", i))]]]
-
-    require(bodies["findStore"] == [["var", "id", "head"],
-        scan("id", ["==", call("matchCell", call("historyFirst", at("stores", "id")), "x", at("loc", "a")), 1]),
-        scan("head", call("compareReads", call("historyFirst", at("stores", "head")), "x", ["text", "=="], at("loc", "a"), "a", 0)),
-        done], "findStore: incorrect history match")
     finish = call("finishWrites", cell("lastStore", parameter_row("paramId")),
                   cell("updateHead", "j"), at("remainingWrites", "j"))
     restore = loop("j", inputs, ["var", "paramId", param], ["if", at("updateCount", "paramId"), [
         ["var", "fulfilled", finish], fail(["!", "fulfilled"], at("intentLine", "s"), "update-required",
                                            at("parameter", "paramId"))], []])
-    line = at("loc", "keyExpr")
+    line = at("loc", "a")
     other = at("plannedKey", "h")
-    shared = ["==", at("updateParam", ["+", base, "h"]), "owner"]
-    unknown = ["!=", call("matchCell", key, other, line), 0]
-    apart = call("compareReads", key, other, ["text", "!="], line, "keyExpr", 0)
-    distinct = loop("k", total, ["var", "owner", at("updateParam", clause)],
-                    ["var", "keyExpr", at("updateIndex", clause)], ["var", "h", 0],
-                    loop("h", "k", fail(["&&", ["&&", shared, unknown], ["!", apart]],
-                                        line, "update-overlap", at("parameter", "owner"))))
-    match = loop("k", total, *header, ["var", "a", at("updateIndex", "u")], ["var", "b", at("updateValue", "u")],
-                 ["var", "id", call("findStore", at("updateHead", ["-", "p", start]), key, "a")],
-                 fail(["!", "id"], at("loc", "a"), "update-index", name),
-                 fail(["!", call("compareReads", call("historySecond", at("stores", "id")), value, ["text", "=="], at("loc", "b"), "b", 0)],
-                      at("loc", "b"), "update-value", name))
+    shared = ["==", at("updateParam", ["+", base, "h"]), "p"]
+    possible = ["!=", call("matchCell", key, other, line), 0]
+    apart = call("compareReads", key, other, ["text", "!="], line, "a", 0)
+    distinct = [["var", "h", 0], loop("h", "k", fail(["&&", ["&&", shared, possible], ["!", apart]],
+                                                    line, "update-overlap", name))]
+    head = at("updateHead", ["-", "p", start])
+    entry = at("stores", "rowId")
+    x = call("historyFirst", entry)
+    first = [">", "id", 32768]
+    verdict = ["?:", first, call("matchCell", x, key, line),
+               call("compareReads", x, key, ["text", "=="], line, "a", 0)]
+    step = call("storeStep", first, "rowId", head, call("historyPrevious", entry), verdict)
+    found = call("historySecond", at("stores", ["-", "id"]))
+    match = [["var", "b", at("updateValue", "u")], ["var", "id", ["+", 32768, head]],
+             ["while", [">", "id", 0], [["var", "rowId", call("storeIndex", "id")], ["set", "id", step]]],
+             fail(["!", "id"], line, "update-index", name),
+             fail(["!", call("compareReads", found, value, ["text", "=="], at("loc", "b"), "b", 0)],
+                  at("loc", "b"), "update-value", name)]
+    passes = loop("pass", ["*", 2, total], ["var", "k", call("updatePosition", "pass", total)],
+                  *header, ["var", "a", at("updateIndex", "u")], ["if", ["<", "pass", total], distinct, match])
     require(bodies["proveUpdate"] == [empty, ["var", "j", 0], restore, action("applyUpdate", 0, "s", 0),
-            ["var", "k", 1], distinct, ["set", "k", 0], match, done], "proveUpdate: incomplete write proof")
+            ["var", "pass", 1], passes, done], "proveUpdate: incomplete write proof")
     check_region_history(bodies)
     check_loop_writes(bodies)
 
@@ -4554,7 +4590,7 @@ def symbolic_left():
 # A new caller needs review before it can assume any comparison result.
 DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 2, "proveUnique": 1, "checkPath": 2,
                   "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
-                  "proveLoans": 3, "applyUpdate": 2, "findStore": 1, "proveUpdate": 2}
+                  "proveLoans": 3, "applyUpdate": 2, "proveUpdate": 3}
 
 
 def check_demands(procedures):

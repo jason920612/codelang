@@ -4690,6 +4690,33 @@ proc saved implements Saved {
         src.write_text(guarded.replace(wrong, "old==6"))
         invoke(clc, "check", src, "--strict", error="assertion")
 
+    # Neither recorded index is known to be 0 at entry. The second
+    # pass can match either the newest store or its predecessor.
+    dynamic = """intent Fill(a[2]: 0..2, k: 0..1) -> 0..0 {
+    uses [];
+    updates a[0] = 1;
+    updates a[1] = 1;
+    ensures result == 0;
+}
+proc fill implements Fill {
+    [a,k] a[k] = 1;
+    [a,k] a[1-k] = 1;
+    [] return 0;
+}
+"""
+    src.write_text(dynamic)
+    assert b"(2 symbolic paths)" in invoke(clc, "check", src, "--strict")
+    for k in ("0", "1"):
+        assert invoke(clc, "run", src, "fill", "0", "2", k, "--strict").strip() == b"0 1 1"
+    for text, error in [
+        (dynamic.replace("a[1-k] = 1;", "a[1-k] = 2;"), ":3: update-value a"),
+        (dynamic.replace("a[1-k] = 1;", "a[k] = 1;"), ":4: update-index a"),
+        (dynamic.replace("a[0] = 1;", "a[0] = 2;").replace("a[1] = 1;", "a[0] = 1;"),
+         ":4: update-overlap a"),
+    ]:
+        src.write_text(text)
+        invoke(clc, "check", src, "--strict", error=error)
+
     clauses = "".join(f"updates a[{i}] = {i}; " for i in range(16))
     stores = "".join(f"[a] a[{i}] = {i}; " for i in reversed(range(16)))
     limit = ("intent Fill(a[17]: 0..16) -> 0..0 { uses []; " + clauses + "ensures result == 0; }"
