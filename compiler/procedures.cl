@@ -325,32 +325,42 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
     [exits] return exits;
 }
 buffer pureCount[1];
-unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,checkFlowNames,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,requireEdge,uses] {
+unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,pureCount,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,requireEdge,uses,bodyStop,stTop,variable,varLine] {
     [] var f = 1;
-    [f,pureCount] while (f<=pureCount[0]) {
-        [currentFn,f] currentFn[0] = f;
-        [bufIndex,fnName,f,builtin,len,builtinNames] if (bufIndex[fnName[f]] || builtin(fnName[f],len(fnName[f]),builtinNames)>=0) { [issue,fnLine,f,fnName] issue(fnLine[f],"reserved",fnName[f]); }
-        [body,f] if (body[f]) { [checkFlowNames,body,f] checkFlowNames(body[f]); }
-        [] var k = 0;
-        [k,arity,f,nodeCount] while (k<arity[f]+nodeCount[f]-1) {
-            [local,f,k] var symbol = local[f*64+k];
-            [globalName,symbol,len,builtinNames,bufIndex,fnIndex] if (globalName(symbol,len(symbol),builtinNames,bufIndex[symbol,1],fnIndex[symbol,1])) { [issue,k,arity,f,argLine,spec,nodeIdLine,symbol] issue(k<arity[f] ? argLine[spec[f]*8+k] : nodeIdLine[f*32+k-arity[f]],"reserved",symbol); }
-            [k] k = k+1;
-        }
-        [f] f = f+1;
-    }
     [f,nf] while (f<=nf[0]) {
         [currentFn,f] currentFn[0] = f;
-        [bufIndex,fnName,f] if (bufIndex[fnName[f]]) { [issue,fnLine,f,fnName] issue(fnLine[f],"duplicate",fnName[f]); }
+        [f,pureCount] var contracted = f<=pureCount[0];
+        [bufIndex,fnName,f,contracted,builtin,len,builtinNames] if (bufIndex[fnName[f]] || contracted && builtin(fnName[f],len(fnName[f]),builtinNames)>=0) {
+            [issue,fnLine,f,contracted,fnName] issue(fnLine[f],contracted ? "reserved" : "duplicate",fnName[f]);
+        }
+        // Late buffer and procedure names are now available. Check the
+        // contracted body's declarations before its parameters and lets.
+        [contracted,body,f] if (contracted && body[f]) {
+            [body,f] var i = body[f];
+            [f] var stop = -f;
+            [stop] while (stop<0) {
+                [bodyStop,stop,nf,body,stTop] stop = bodyStop(-stop,nf[0],-stop<nf[0] ? body[1-stop] : 0,stTop[0]);
+            }
+            [i,stop] while (i<stop) {
+                [variable,i,globalName,len,builtinNames,bufIndex,fnIndex] if (variable[i] && globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) {
+                    [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]);
+                }
+                [i] i = i+1;
+            }
+        }
         [] var j = 0;
-        [j,arity,f] while (j<arity[f]) {
+        [j,arity,f,contracted,nodeCount] while (j<arity[f]+(contracted ? nodeCount[f]-1 : 0)) {
             [local,f,j] var key = local[f*64+j];
-            [globalName,key,len,builtinNames,bufIndex,fnIndex] if (globalName(key,len(key),builtinNames,bufIndex[key,1],fnIndex[key,1])) { [issue,argLine,f,j,key] issue(argLine[f*8+j],"reserved",key); }
-            [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
+            [globalName,key,len,builtinNames,bufIndex,fnIndex] if (globalName(key,len(key),builtinNames,bufIndex[key,1],fnIndex[key,1])) {
+                [issue,j,arity,f,argLine,contracted,spec,nodeIdLine,key] issue(j<arity[f] ? argLine[(contracted ? spec[f] : f)*8+j] : nodeIdLine[f*32+j-arity[f]],"reserved",key);
+            }
+            [contracted] if (!contracted) { [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j); }
             [j] j = j+1;
         }
-        [checkBlock,f,body,arity] if (!checkBlock(f,body[f],arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-        [requireEdge,uses,f,fnLine] requireEdge(uses[f],0,fnLine[f],0,1);
+        [contracted] if (!contracted) {
+            [checkBlock,f,body,arity] if (!checkBlock(f,body[f],arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+            [requireEdge,uses,f,fnLine] requireEdge(uses[f],0,fnLine[f],0,1);
+        }
         [f] f = f+1;
     }
     [currentFn] currentFn[0] = 0;

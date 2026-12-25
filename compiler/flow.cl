@@ -112,15 +112,6 @@ unverified proc showProof(i,json) uses [invExpr,put,showEdges,invDeps,showExpr,r
     [put,json] return put(json ? "]," : "; ");
 }
 
-unverified proc checkFlowNames(i) uses [variable,globalName,len,builtinNames,bufIndex,fnIndex,issue,varLine,yes,no,checkFlowNames,after] {
-    [i] while (i) {
-        [variable,i,globalName,len,builtinNames,bufIndex,fnIndex] if (variable[i] && globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
-        [yes,i] if (yes[i]) { [checkFlowNames,yes,i] checkFlowNames(yes[i]); }
-        [no,i] if (no[i]) { [checkFlowNames,no,i] checkFlowNames(no[i]); }
-        [after,i] i = after[i];
-    }
-    [] return 0;
-}
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];

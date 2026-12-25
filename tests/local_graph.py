@@ -493,6 +493,44 @@ proc other implements Other { [temp] return temp; }
                     f"{path}: stale binding")
 
 
+def check_body_boundaries(invoke):
+    # The graph reader and source reader must agree across definitions
+    # with no statement rows, including both ends of the raw section.
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "ordered.cl"
+        wire = source.with_suffix(".json")
+        prefix = """intent Echo(len: 0..1) -> 0..1 { uses []; ensures result == len; }
+proc echo implements Echo {
+    [len] if (len == 0) {
+        [len] var put = len;
+        [put] return put;
+    } else {
+        [len] var later = len;
+        [later] return later;
+    }
+}
+intent Zero() -> 0..0 { uses []; ensures result == 0; }
+fn zero implements Zero { return [] = 0; }
+"""
+        tail = """unverified proc later() uses [] { [] var firstRaw = 1; [firstRaw] return firstRaw; }
+unverified proc last() uses [] { [] var lastRaw = 2; [lastRaw] return lastRaw; }
+"""
+        # Without raw declarations there is no late builtin reservation.
+        source.write_text(prefix)
+        invoke("graph", source=source)
+        for row, key, new in ((4, "put", "left"), (7, "later", "right"), (1, "len", "x")):
+            source.write_text(prefix + tail)
+            invoke("context", "--links", source=source, error=f":{row}: reserved {key}")
+            prefix = prefix.replace(key, new)
+        source.write_text(prefix + tail)
+        wire.write_text(json.dumps(invoke("graph", source=source)))
+        for path in (source, wire):
+            views = invoke("context", "--links", source=path)["functions"]
+            require([[b["name"] for b in v["bindings"]] for v in views] ==
+                    [["x", "result", "left", "right"], ["result"], ["firstRaw"], ["lastRaw"]],
+                    f"{path}: declarations crossed a body boundary")
+
+
 def check_reference_capacity(invoke):
     buffers = [f"b{i}" for i in range(512)]
     locals_ = [f"x{i}" for i in range(64)]
@@ -530,9 +568,13 @@ def main():
                         help="also compare separate --locals and --links queries for every function")
     cli = parser.parse_args()
 
-    def invoke(command, *args, source=PROJECT):
+    def invoke(command, *args, source=PROJECT, error=None):
         run = subprocess.run([cli.clc.resolve(), command, source, *args],
                              capture_output=True, timeout=30)
+        if error is not None:
+            require(run.returncode == 1 and not run.stdout and run.stderr.strip().endswith(error.encode()),
+                    f"{source}: expected {error}, got {run.stderr!r}")
+            return
         require(run.returncode == 0, run.stderr.decode(errors="replace"))
         return json.loads(run.stdout)
 
@@ -542,6 +584,7 @@ def main():
     audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
           individual if cli.compare_individual else None, context=lambda name: invoke("context", name))
     check_binding_locations(invoke)
+    check_body_boundaries(invoke)
     check_reference_capacity(invoke)
 
 

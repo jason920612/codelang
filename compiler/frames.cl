@@ -8,6 +8,21 @@ fn inputWidth implements InputWidth {
     return [width] = width == 0 ? 1 : width;
 }
 
+// A function with a body owns a contiguous interval in the statement
+// table. A negative cursor skips a definition with no body, a positive
+// result is the exclusive end. Read only one next start at each step.
+intent BodyStop(cursorId: 1..1024, total: 1..1024, following: 0..16383, rowTotal: 0..16383) -> -1024..16384 {
+    uses [];
+    requires cursorId <= total && following <= rowTotal && (cursorId < total || following == 0);
+    ensures result == (cursorId == total ? rowTotal + 1 : following == 0 ? -cursorId - 1 : following)
+        && (result > 0 ? result <= rowTotal + 1 : -result > cursorId && -result <= total);
+}
+proc bodyStop implements BodyStop {
+    [following] if (following > 0) { [following] return following; }
+    [cursorId,total] if (cursorId < total) { [cursorId] return -(cursorId + 1); }
+    [rowTotal] return rowTotal + 1;
+}
+
 // Statements are numbered in source order. A backwards pass encodes
 // each proof-only run as -1-next, with -1 denoting the end of a block.
 // Live statements start at zero. Binding will supply their continuation.

@@ -1510,17 +1510,17 @@ def check_dispatch_mutations(graph):
 
     change_call("checkProcExpr", "builtin", 3, ["call", "len", "k"])
     change_call("checkProcExpr", "builtin", 4, "other")
-    def wrong_lookup(name, index, value):
+    def wrong_lookup(name, index, value, occurrence=0):
         def replace(p):
-            stmt = next(s for s in graph_statements(p["body"]) if "globalName" in s[0])
-            lookup = stmt[2][2] if name == "checkFlowNames" else stmt[2]
+            stmt = [s for s in graph_statements(p["body"]) if "globalName" in s[0]][occurrence]
+            lookup = stmt[2][2] if stmt[2][0] == "&&" else stmt[2]
             require(lookup[:2] == ["call", "globalName"], "missing global lookup")
             lookup[index] = value
         reject_change("procedures", name, replace)
 
     wrong_lookup("checkBlock", 3, ["call", "len", "i"])
-    wrong_lookup("checkFlowNames", 5, ["slice", "bufIndex", "i", 1])
-    wrong_lookup("checkProcs", 6, ["slice", "bufIndex", "symbol", 1])
+    wrong_lookup("checkProcs", 5, ["slice", "bufIndex", "i", 1])
+    wrong_lookup("checkProcs", 6, ["slice", "bufIndex", "key", 1], 1)
     change_call("procExpr", "mathOp", 2, 1)
     change_call("procExpr", "mathOp", 3, ["call", "byte", "k", 1])
     change_call("procExpr", "mathOp", 4, ["text", "cl_sub"])
@@ -1860,10 +1860,10 @@ def check_symbol_writes(procedures, specs, buffers):
     clears = {"traceBits", "traceCalls"}
     binding_writers = [
         ("localGraph", "startTrace", {"traceRows", "traceSite", "tracePrinted"}),
-        ("traceLocals", "traceDeclare", {"traceRows", "traceVar"}),
+        ("traceBindings", "traceDeclare", {"traceRows", "traceVar"}),
         ("traceBindings", "traceDeclare", {"traceRows", "traceGlobal"}),
         ("traceBlock", "traceSlot", {"traceSlots"}),
-        *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 3]
+        *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 2]
     reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
     reference_clears = {"traceMode", "traceRefs"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
@@ -2763,8 +2763,11 @@ def check(source, graph, effects):
             ("readProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("graphProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("checkProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
-            ("checkProcs", ["at", "local", ["+", ["*", "f", 64], "k"]], ["at", "local", "k"]),
-            ("checkFlowNames", ["text", "reserved"], ["text", "duplicate"]),
+            ("checkProcs", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
+            ("checkProcs", ["at", "varLine", "i"], ["at", "stLine", "i"]),
+            ("checkProcs", ["<", "i", "stop"], ["<=", "i", "stop"]),
+            ("checkProcs", ["<", ["-", "stop"], ["at", "nf", 0]], 1),
+            ("checkProcs", ["?:", "contracted", ["at", "spec", "f"], "f"], "f"),
             ("checkBlock", ["text", "reserved"], ["text", "duplicate"]),
             ("bindFlow", [">=", "n", 64], [">", "n", 64]),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),
@@ -3199,12 +3202,15 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")
         for name, needle, replacement in [
-            ("traceBindings", ["slice", "traceSlots", ["+", "j", "t"], 1], ["slice", "traceSlots", "t", 1]),
+            ("traceBindings", ["+", "j", 1], "j"),
+            ("traceBindings", ["<", "i", "stop"], ["<=", "i", "stop"]),
+            ("traceBindings", ["at", "body", ["-", 1, "stop"]], ["at", "body", "f"]),
+            ("localGraph", ["call", "traceBindings", "f", "s", ["at", "body", "f"]], ["call", "traceBindings", "f", "s", 0]),
             ("traceBindings", ["at", "nodeIdLine", "d"], ["at", "nodeLine", "d"]),
             ("traceBindings", ["at", "intentLine", "s"], ["at", "fnLine", "f"]),
             ("traceBindings", ["at", "bufLine", "b"], ["at", "bufLine", "list"]),
-            ("traceLocals", ["at", "varLine", "i"], ["at", "stLine", "i"]),
-            ("traceLocals", ["slice", "traceVar", "i", 1], ["slice", "traceVar", 1, 1]),
+            ("traceBindings", ["at", "varLine", "i"], ["at", "stLine", "i"]),
+            ("traceBindings", ["slice", "traceVar", "i", 1], ["slice", "traceVar", 1, 1]),
             ("traceDictionary", ["call", "tokenPosition", ["at", "traceRows", "j"]],
              ["call", "tokenPosition", ["at", "traceRows", 1]]),
             ("traceDictionary", ["call", "tokenKind", ["at", "traceRows", "j"]],
@@ -3288,6 +3294,7 @@ def check(source, graph, effects):
                             ("mergeUse", "updates"), ("takeAccess", "updates"), ("takeAccess", "ensures"),
                             ("accessPrefix", "ensures"), ("accessPrefix", "requires"),
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
+                            ("bodyStop", "requires"), ("bodyStop", "ensures"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

@@ -39,6 +39,13 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Nonempty body, skipped dataflow function and final definition.
+string(REPLACE "if (following > 0)" "if (following > 1)" broken "${original}")
+reject("${broken}" "proof-required BodyStop")
+string(REPLACE "return -(cursorId + 1);" "return -cursorId;" broken "${original}")
+reject("${broken}" "proof-required BodyStop")
+string(REPLACE "return rowTotal + 1;" "return rowTotal;" broken "${original}")
+reject("${broken}" "proof-required BodyStop")
 # Peeling constants must decrease the row, preserve the sign and keep
 # zero displacement distinct from a strict negative displacement.
 string(REPLACE "if (parent >= -rest && parent <= rest)" "if (parent > -rest && parent < rest)" broken "${original}")

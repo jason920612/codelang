@@ -110,7 +110,7 @@ DISPATCH_FUNCTIONS = ("installNames", "builtin", "mathOp", "globalName")
 BUILTIN_KEYS = {"readBuffer": "name", "readProcs": ["at", "fnName", "f"],
                 "checkProcExpr": "name",
                 "checkProcs": ["at", "fnName", "f"], "graphProcs": ["at", "fnName", "f"]}
-DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS, "checkBlock", "checkFlowNames")
+DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS, "checkBlock")
 
 
 def global_lookup(key):
@@ -223,8 +223,8 @@ def check_dispatch_tables(graph):
                 "procExpr": [arithmetic_dispatch()]}
     for owner, key in BUILTIN_KEYS.items():
         expected[owner] = [call("builtin", key, call("len", key), "builtinNames"), "builtinNames"]
-    for owner, key in (("checkFlowNames", at("variable", "i")), ("checkBlock", at("variable", "i")),
-                       ("checkProcs", "symbol"), ("checkProcs", "key")):
+    for owner, key in (("checkBlock", at("variable", "i")),
+                       ("checkProcs", at("variable", "i")), ("checkProcs", "key")):
         expected.setdefault(owner, []).extend((global_lookup(key), "builtinNames"))
     for owner, body in raw.items():
         found = [ref for s in graph_statements(body) for expr in (s[2:3] if s[1] in ("if", "while") else s[2:])
@@ -240,17 +240,17 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
-TRACE_RECORDS = ("traceDeclare", "traceKind", "traceMatch", "traceSlot",
+TRACE_RECORDS = ("bodyStop", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
 TRACE_REFERENCES = ("traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
-TRACE_PROCEDURES = ("localGraph", "traceLocals", "traceAccess", "traceEmit",
+TRACE_PROCEDURES = ("localGraph", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
                     "main", "context", "effects", "effectRecord", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
 EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "requireEdge", "visit", "resolve", "link",
-                   "bind", "bindName", "checkProcs", "checkBlock", "checkFlowNames", "bindFlow",
+                   "bind", "bindName", "checkProcs", "checkBlock", "bindFlow",
                    "bindLength", "transition", "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
                    "traceNodes", "verifyOne", "emitWaves", "showWaves", "bindBranches",
@@ -5500,9 +5500,9 @@ def check_reachability(procedures, functions, block, record):
               "effectRecord": {"context", "effects"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
-              "traceDeclare": {"traceBindings", "traceLocals"},
-              "traceLocals": {"traceBindings", "traceLocals"},
-              "traceRows": {"traceBindings", "traceLocals", "traceDictionary", "localGraph", "traceExpr",
+              "traceDeclare": {"traceBindings"},
+              "bodyStop": {"checkProcs", "traceBindings"},
+              "traceRows": {"traceBindings", "traceDictionary", "localGraph", "traceExpr",
                             "traceEmit", "traceBlock", "traceNodes"},
               "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
               "traceMode": {"traceExpr", "traceBlock", "traceNodes", "traceAccess", "traceEmit"},
@@ -5613,6 +5613,30 @@ def check_binding_records(functions):
          ["&&", ["<=", "binding", "registered"], ["==", "record", packed("source", 4, "key")]],
          ["slots", "position", "binding"])
 
+    before = ["<", "cursorId", "total"]
+    end = ["+", "rowTotal", 1]
+    empty = ["==", "following", 0]
+    boundary = ["?:", ["==", "cursorId", "total"], end, ["?:", empty, ["-", ["-", "cursorId"], 1], "following"]]
+    progress = ["?:", [">", "result", 0], ["<=", "result", end],
+                ["&&", [">", ["-", "result"], "cursorId"], ["<=", ["-", "result"], "total"]]]
+    rule("bodyStop", [["cursorId", [1, 1024]], ["total", [1, 1024]], ["following", [0, 16383]],
+                      ["rowTotal", [0, 16383]]], [-1024, 16384],
+         ["&&", ["==", "result", boundary], progress],
+         ["&&", ["&&", ["<=", "cursorId", "total"], ["<=", "following", "rowTotal"]], ["||", before, empty]],
+         width="i32", full_post=True)
+
+
+def declaration_scan(action, *, optional):
+    """Each consumer must stop before the next nonempty body and skip empty definitions."""
+    def test(condition):
+        return ["&&", "i", condition] if optional else condition
+
+    following = ["?:", ["<", ["-", "stop"], at("nf")], at("body", ["-", 1, "stop"]), 0]
+    step = call("bodyStop", ["-", "stop"], at("nf"), following, at("stTop"))
+    return [["var", "stop", ["-", "f"]],
+            ["while", test(["<", "stop", 0]), [["set", "stop", step]]],
+            ["while", test(["<", "i", "stop"]), [action, ["set", "i", ["+", "i", 1]]]]]
+
 
 def check_trace_declarations(block):
     """Match source keys, locations and link destinations for all five categories."""
@@ -5622,38 +5646,31 @@ def check_trace_declarations(block):
     result = ["text", "result"]
 
     def declare(destination, key, category, line, expected=0):
-        return ["do", call("traceDeclare", cell("traceRows"), cell("traceRows", ["+", total, 1]),
-                           destination, key, category, line, expected)]
+        entry = call("traceDeclare", cell("traceRows"), cell("traceRows", ["+", total, 1]),
+                     destination, key, category, line, expected)
+        return ["set", "j", entry] if expected else ["do", entry]
 
     def advance(v):
         return ["set", v, ["+", v, 1]]
 
-    param = declare(cell("traceSlots", "j"), at("local", "pos"), 0,
+    slot = cell("traceSlots", "j")
+    param = declare(slot, at("local", call("traceParameterCell", "f", "j", arity)), 0,
                     at("argLine", ["+", ["*", ["?:", "s", "s", "f"], 8], "j"]),
                     call("traceParameter", "j", arity))
-    implicit = declare(cell("traceSlots", "j"), result, 1, at("intentLine", "s"), ["+", "j", 1])
-    slot = ["+", "j", "t"]
     key = at("nodeName", "d")
-    node = declare(cell("traceSlots", slot), key, ["?:", ["==", key, result], 1, 2],
-                   at("nodeIdLine", "d"), ["+", slot, 1])
-    nodes = [["var", "t", 0], ["while", ["<", "t", at("nodeCount", "f")], [
-        ["var", "d", ["+", ["*", "f", 32], "t"]], node, advance("t")]]]
+    node = declare(slot, ["?:", "i", result, key], ["?:", ["||", "i", ["==", key, result]], 1, 2],
+                   ["?:", "i", at("intentLine", "s"), at("nodeIdLine", "d")], ["+", "j", 1])
+    row = ["var", "d", ["-", ["+", ["*", "f", 32], "j"], arity]]
     edge = at("edge", "list")
     shared = declare(cell("traceGlobal", "b"), edge, 3, at("bufLine", "b"))
-    buffers = [["var", "list", at("uses", "f")], ["while", edge, [
-        ["var", "b", at("bufIndex", edge)], ["if", "b", [shared], []], advance("list")]]]
-    require(block("traceBindings") == [
-        ["var", "j", 0], ["while", ["<", "j", arity], [
-            ["var", "pos", call("traceParameterCell", "f", "j", arity)], param, advance("j")]],
-        ["if", "s", [["if", at("body", "f"), [implicit], nodes]], buffers],
-        ["return", call("traceLocals", at("body", "f"))]], "traceBindings: incorrect declaration or slot")
     local = declare(cell("traceVar", "i"), at("variable", "i"), 4, at("varLine", "i"))
-    branches = [["if", child, [["do", call("traceLocals", child)]], []]
-                for child in (at("yes", "i"), at("no", "i"))]
-    require(block("traceLocals") == [
-        ["while", "i", [["if", ["==", at("action", "i"), ["text", "var"]], [local], []],
-                        *branches, ["set", "i", at("after", "i")]]], ["return", 0]],
-        "traceLocals: incorrect lexical registration")
+    reserve = ["if", ["==", at("action", "i"), ["text", "var"]], [local], []]
+    require(block("traceBindings") == [
+        ["var", "j", 0], ["while", ["<", "j", ["+", arity, ["?:", "s", at("nodeCount", "f"), 0]]], [
+            ["if", ["<", "j", arity], [param], [row, node]]]],
+        ["var", "list", ["?:", "s", 0, at("uses", "f")]], ["while", ["&&", "list", edge], [
+            ["var", "b", at("bufIndex", edge)], ["if", "b", [shared], []], advance("list")]],
+        *declaration_scan(reserve, optional=True), ["return", 0]], "traceBindings: incorrect declaration or slot")
 
     rows = block("traceDictionary")
     item = at("traceRows", "j")
@@ -5694,7 +5711,7 @@ def check_trace_storage(procedures, functions):
         ["do", ["call", "startTrace", cell("traceRows"), "traceSite", "tracePrinted",
                 at("traceRefs"), at("traceCalls")]],
         ["var", "s", ["?:", ["<=", "f", at("pureCount")], at("spec", "f"), 0]],
-        ["do", ["call", "traceBindings", "f", "s"]],
+        ["do", ["call", "traceBindings", "f", "s", at("body", "f")]],
         ["do", ["call", "traceDictionary", "f", "name"]],
         ["set", at("traceFilter", 1), ["?:", "links", ["?:", "s", 1, 2], 0]]],
         "localGraph: missing reset or wrong definition")
@@ -7156,7 +7173,6 @@ def check_edge_index(procedures):
 
     for name, loop, table, index, line in (
             ("resolve", 4, "uses", "s", at("intentLine", "s")),
-            ("checkProcs", 2, "uses", "f", at("fnLine", "f")),
             ("checkBlock", 1, "deps", "i", at("stLine", "i")),
             ("bindFlow", 1, "deps", "i", "at")):
         block = bodies[name][loop]
@@ -7166,6 +7182,7 @@ def check_edge_index(procedures):
     clauses = [s[2] for s in bodies["bindFlow"][1][2] if s[:2] == ["if", ["==", "k", ["text", "while"]]]]
     require(len(clauses) == 1 and closures(clauses[0]) == [close(t, "i", "at") for t in ("invDeps", "rankDeps")],
             "bindFlow: wrong loop dependency closure")
+    # checkProcs closes raw uses inside a conditional, checked in full below.
     check_scope_index(bodies)
     check_flow_links(bodies)
 
@@ -7358,24 +7375,34 @@ def check_scope_index(bodies):
     # no declared variable have key zero and skip this test.
     variable = at("variable", "i")
     reject_name = issue(at("varLine", "i"), "reserved", variable)
-    require(sequence("checkFlowNames", guard(["&&", variable, global_lookup(variable)], reject_name)),
-            "checkFlowNames: incorrect local reservation")
+    reserve = guard(["&&", variable, global_lookup(variable)], reject_name)
     require(sequence("checkBlock", guard(global_lookup(variable), reject_name),
                      guard([">=", "n", 64], issue(at("varLine", "i"), "limit", variable))),
             "checkBlock: incorrect local reservation")
-    source = ["?:", ["<", "k", arity], at("argLine", ["+", ["*", at("spec", "f"), 8], "k"]),
-              at("nodeIdLine", ["-", ["+", ["*", "f", 32], "k"], arity])]
-    require(sequence("checkProcs", ["var", "k", 0], ["while", ["<", "k", prefix], [
-        ["var", "symbol", at("local", ["+", ["*", "f", 64], "k"])],
-        guard(global_lookup("symbol"), issue(source, "reserved", "symbol")),
-        ["set", "k", ["+", "k", 1]]]]), "checkProcs: incorrect local reservation")
-
+    name, line = at("fnName", "f"), at("fnLine", "f")
+    builtin = call("builtin", name, call("len", name), "builtinNames")
+    conflict = ["||", at("bufIndex", name), ["&&", "contracted", [">=", builtin, 0]]]
+    problem = ["?:", "contracted", ["text", "reserved"], ["text", "duplicate"]]
+    owner = ["?:", "contracted", at("spec", "f"), "f"]
+    source = ["?:", ["<", "j", arity], at("argLine", ["+", ["*", owner, 8], "j"]),
+              at("nodeIdLine", ["-", ["+", ["*", "f", 32], "j"], arity])]
+    size = ["+", arity, ["?:", "contracted", ["-", count, 1], 0]]
+    raw = ["!", "contracted"]
     key = ["var", "key", at("local", ["+", ["*", "f", 64], "j"])]
     install = ["do", call("indexLocal", cell("nameSlots", ["/", "key", 2]), "key", "j")]
-    advance = ["set", "j", ["+", "j", 1]]
-    require(sequence("checkProcs", ["var", "j", 0], ["while", ["<", "j", arity], [
-        key, guard(global_lookup("key"), issue(at("argLine", ["+", ["*", "f", 8], "j"]), "reserved", "key")),
-        install, advance]]), "checkProcs: stale parameter slots")
+    body = at("body", "f")
+    require(bodies["checkProcs"] == [
+        ["var", "f", 1], ["while", ["<=", "f", at("nf")], [
+            ["set", at("currentFn"), "f"], ["var", "contracted", ["<=", "f", at("pureCount")]],
+            guard(conflict, ["do", call("issue", line, problem, name)]),
+            ["if", ["&&", "contracted", body], [["var", "i", body], *declaration_scan(reserve, optional=False)], []],
+            ["var", "j", 0], ["while", ["<", "j", size], [
+                key, guard(global_lookup("key"), issue(source, "reserved", "key")),
+                guard(raw, install), advance("j")]],
+            ["if", raw, [guard(["!", call("checkBlock", "f", body, arity)], issue(line, "missing-return", name)),
+                         ["do", call("requireEdge", at("uses", "f"), 0, line, 0, 1)]], []], advance("f")]],
+        ["set", at("currentFn"), 0], ["return", 0]], "checkProcs: wrong name order, reservation or dependency closure")
+
     param = ["+", ["*", "s", 8], "n"]
     node = ["-", ["+", ["*", "f", 32], "n"], arity]
     is_arg = ["<", "n", arity]
@@ -7397,7 +7424,7 @@ def check_scope_index(bodies):
     require(sequence("resolve", ["var", "s", at("spec", "f")], ["var", "j", 0],
         ["while", ["<", "j", prefix], [key, install,
             guard(["<", "j", arity], ["set", at("declSlot", "j"), call("viewSlot", "s", "j", extent("j"))]),
-            advance]], guard(split, ["set", at("splitSlot", "f"), lookup(split, arity)])),
+            advance("j")]], guard(split, ["set", at("splitSlot", "f"), lookup(split, arity)])),
         "resolve: stale local or view slot")
     idx = ["var", "idx", at("splitSlot", "f")]
     require(bodies["verifyOne"][0] == proof_selection(), "verifyOne: incorrect split parameter")
@@ -7430,7 +7457,7 @@ def check_scope_index(bodies):
          ["set", at("strings", 1), call("max", at("strings", 1), "v")], ["return", 0]], []],
         ["var", "j", 0], ["var", "bits", 0],
         ["while", ["<", "j", at("count", "e")], [
-            ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance]],
+            ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance("j")]],
         ["var", "family", ["?:", tagged("neg"), 6, family]],
         ["var", "category", call("operatorType", "family", "j", "bits")],
         guard(["<", "category", 0], issue("at", "type", "k")), ["return", "category"]],
@@ -7467,7 +7494,7 @@ def check_scope_index(bodies):
             ["while", ["<", "j", at("arity", "g")], [
                 ["var", "argNode", arg], ["var", "param", parameter_row(["+", ["*", callee, 8], "j"])],
                 ["if", at("extent", "param"), [["do", call("bindName", "argNode", "f", "ctx", "param")]],
-                 [guard(call("bind", "argNode", "f", "ctx"), wrong_type)]], advance]],
+                 [guard(call("bind", "argNode", "f", "ctx"), wrong_type)]], advance("j")]],
             ["return", call("bindWriteCall", "e", callee)]], []],
         miss(slot, "name"), ["var", "d", call("referenceView", "ctx", arity, slot, at("declSlot", slot))],
         ["set", destination, "d"], guard(closed, issue("at", "released", "name")),

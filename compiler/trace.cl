@@ -10,55 +10,46 @@ buffer traceVar[16384];
 // Selector and output mode (0 summary, 1 contracted, 2 raw).
 buffer traceFilter[2];
 
-unverified proc traceLocals(i) uses [action,traceVar,traceRows,traceDeclare,variable,varLine,yes,no,traceLocals,after] {
-    [i] while (i) {
+unverified proc traceBindings(f,s,i) uses [arity,traceRows,traceSlots,traceParameter,traceParameterCell,traceDeclare,local,argLine,body,intentLine,nodeCount,nodeName,nodeIdLine,uses,edge,bufIndex,traceGlobal,bufLine,nf,bodyStop,stTop,action,traceVar,variable,varLine] {
+    // The verified declaration returns the next slot. Contracted procedures
+    // have one implicit result, dataflow nodes keep their source order.
+    [] var j = 0;
+    [j,arity,f,s,nodeCount] while (j<arity[f]+(s ? nodeCount[f] : 0)) {
+        [j,arity,f] if (j<arity[f]) {
+            [traceDeclare,traceRows,traceSlots,j,local,traceParameterCell,f,arity,argLine,s,traceParameter] j = traceDeclare(
+                traceRows[0,1],traceRows[traceRows[0]+1,1],traceSlots[j,1],
+                local[traceParameterCell(f,j,arity[f])],0,argLine[(s ? s : f)*8+j],traceParameter(j,arity[f]));
+        } else {
+            [f,j,arity] var d = f*32+j-arity[f];
+            [traceDeclare,traceRows,traceSlots,j,i,nodeName,d,intentLine,s,nodeIdLine] j = traceDeclare(
+                traceRows[0,1],traceRows[traceRows[0]+1,1],traceSlots[j,1],
+                i ? "result" : nodeName[d],i || nodeName[d]=="result" ? 1 : 2,
+                i ? intentLine[s] : nodeIdLine[d],j+1);
+        }
+    }
+    [s,uses,f] var list = s ? 0 : uses[f];
+    [list,edge] while (list && edge[list]) {
+        [bufIndex,edge,list] var b = bufIndex[edge[list]];
+        [b] if (b) {
+            [traceGlobal,b,traceDeclare,traceRows,edge,list,bufLine] traceDeclare(
+                traceRows[0,1],traceRows[traceRows[0]+1,1],traceGlobal[b,1],edge[list],3,bufLine[b],0);
+        }
+        [list] list = list+1;
+    }
+    // Both readers allocate the parent before its branches. This pass
+    // assigns declaration IDs only. traceBlock still controls visibility.
+    [f] var stop = -f;
+    [i,stop] while (i && stop<0) {
+        [bodyStop,stop,nf,body,stTop] stop = bodyStop(-stop,nf[0],-stop<nf[0] ? body[1-stop] : 0,stTop[0]);
+    }
+    [i,stop] while (i && i<stop) {
         [action,i] if (action[i]=="var") {
             [traceVar,traceRows,i,traceDeclare,variable,varLine] traceDeclare(
                 traceRows[0,1],traceRows[traceRows[0]+1,1],traceVar[i,1],variable[i],4,varLine[i],0);
         }
-        [yes,i] if (yes[i]) { [traceLocals,yes,i] traceLocals(yes[i]); }
-        [no,i] if (no[i]) { [traceLocals,no,i] traceLocals(no[i]); }
-        [after,i] i = after[i];
+        [i] i = i+1;
     }
     [] return 0;
-}
-unverified proc traceBindings(f,s) uses [arity,traceRows,traceSlots,traceParameter,traceParameterCell,traceDeclare,local,argLine,body,intentLine,nodeCount,nodeName,nodeIdLine,uses,edge,bufIndex,traceGlobal,bufLine,traceLocals] {
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [traceParameterCell,f,j,arity] var pos = traceParameterCell(f,j,arity[f]);
-        [traceDeclare,traceRows,traceSlots,local,pos,argLine,s,f,j,traceParameter,arity] traceDeclare(
-            traceRows[0,1],traceRows[traceRows[0]+1,1],traceSlots[j,1],
-            local[pos],0,argLine[(s ? s : f)*8+j],traceParameter(j,arity[f]));
-        [j] j = j+1;
-    }
-    [s] if (s) {
-        [body,f] if (body[f]) {
-            // The implicit result is visible in the postcondition only.
-            [traceRows,traceSlots,j,traceDeclare,intentLine,s] traceDeclare(
-                traceRows[0,1],traceRows[traceRows[0]+1,1],traceSlots[j,1],"result",1,intentLine[s],j+1);
-        } else {
-            // Forward references use declaration order, independent of scheduling.
-            [] var t = 0;
-            [t,nodeCount,f] while (t<nodeCount[f]) {
-                [f,t] var d = f*32+t;
-                [traceRows,traceSlots,j,t,traceDeclare,nodeName,d,nodeIdLine] traceDeclare(
-                    traceRows[0,1],traceRows[traceRows[0]+1,1],traceSlots[j+t,1],
-                    nodeName[d],nodeName[d]=="result" ? 1 : 2,nodeIdLine[d],j+t+1);
-                [t] t = t+1;
-            }
-        }
-    } else {
-        [uses,f] var list = uses[f];
-        [edge,list] while (edge[list]) {
-            [bufIndex,edge,list] var b = bufIndex[edge[list]];
-            [b] if (b) {
-                [traceGlobal,b,traceDeclare,traceRows,edge,list,bufLine] traceDeclare(
-                    traceRows[0,1],traceRows[traceRows[0]+1,1],traceGlobal[b,1],edge[list],3,bufLine[b],0);
-            }
-            [list] list = list+1;
-        }
-    }
-    [traceLocals,body,f] return traceLocals(body[f]);
 }
 unverified proc traceDictionary(f,name) uses [isExempt,traceFilter,traceRows,traceMatch,issue,fnLine,put,quote,fnName,pureCount,exempt,num,traceKind,showLocation,tokenPosition,tokenKind,tokenText] {
     [traceFilter,name] traceFilter[0] = name;
@@ -334,7 +325,7 @@ unverified proc traceNodes(f) uses [body,splitSlot,issue,nodeCount,order,traceEx
 unverified proc localGraph(f,name,links) uses [traceFilter,startTrace,traceRows,traceSite,tracePrinted,traceRefs,traceCalls,pureCount,spec,traceBindings,traceDictionary,traceContract,body,traceBlock,arity,traceNodes,put] {
     [startTrace,traceRows,traceSite,tracePrinted,traceRefs,traceCalls] startTrace(traceRows[0,1],traceSite,tracePrinted,traceRefs[0],traceCalls[0]);
     [f,pureCount,spec] var s = f<=pureCount[0] ? spec[f] : 0;
-    [traceBindings,f,s] traceBindings(f,s);
+    [traceBindings,f,s,body] traceBindings(f,s,body[f]);
     [traceDictionary,f,name] traceDictionary(f,name);
     [traceFilter,links,s] traceFilter[1] = links ? (s ? 1 : 2) : 0;
     [s] if (s) { [traceContract,s] traceContract(s); }
