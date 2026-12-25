@@ -10,7 +10,7 @@ buffer emitted[1];
 
 // Contract and proof records always move together. A caller depends only
 // on the contracts it actually imports, never on their internal proofs.
-unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showGraph,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
+unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
     [fnName,f] var name = fnName[f];
     [capture] capture();
     [showContract,f,s] showContract(f,s,0);
@@ -20,7 +20,7 @@ unverified proc reuseProof(f,s) uses [fnName,capture,showContract,put,finish,int
     [cachePut,name] cachePut(1,name,0,"1");
 
     [capture] capture();
-    [showGraph,f,s] showGraph(f,s);
+    [showSource,f] showSource(f,1);
     [cacheGet,name] var proof = cacheGet(2,name,0);
     // Walk direct imports only for a candidate hit. A negative cursor
     // requests verification, zero certifies the end of the list.

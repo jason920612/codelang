@@ -326,7 +326,7 @@ INTEGER_OUTPUTS = {
     "showExpr": [("v", 2), ("v", "mode")],
     "showContract": [(at(k, "p"), 1) for k in ("lower", "upper")] +
                     [(at(k, "s"), 1) for k in ("outLo", "outHi")],
-    "showGraph": [(at("cut", "f"), 1)],
+    "showSource": [(at("cut", "f"), "json")],
     "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
     **{name: [(at(k, "p"), 2) for k in ("lower", "upper")]
@@ -1702,6 +1702,7 @@ TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
+                    "implementationHead", "nodeHead", "splitHead",
                     "indent", "groupHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
@@ -1799,6 +1800,30 @@ def check_format_contracts(functions):
     rule("moduleArgument", [["name", ["string"]], ["position", [0, 7]], ["width", [0, 1024]],
                             ["asText", bit]], ["string"], ["==", "result", parameter], name_limit, uses=["ArgType"])
 
+    def choice(key, yes, no):
+        return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
+
+    names = ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]]
+    source = join(choice("skipped", "unverified ", ""), choice("block", "proc ", "fn "),
+                  "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
+    record = choice("block", ',"body":', ',"nodes":[')
+    rule("implementationHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit],
+                                ["block", bit], ["json", bit]], ["string"],
+         ["==", "result", ["?:", graph, record, source]], names)
+    unit = ["?:", empty, ["text", ""], join(["text", ',"unit":"'], "unit", ["text", '"'])]
+    record = join(["?:", ["==", "position", 0], ["text", '{"id":"'], ["text", ',{"id":"']],
+                 "name", ["text", '"'], unit, ["text", ',"depends":'])
+    suffix = ["?:", empty, ["text", ""], join(["text", " @"], "unit")]
+    source = ["?:", ["==", ["+", "position", 1], "nodes"], ["text", "    return "],
+              join(["text", "    let "], "name", suffix, ["text", " "])]
+    rule("nodeHead", [["name", ["string"]], ["unit", ["string"]], ["position", [0, 31]],
+                      ["nodes", [1, 32]], ["json", bit]], ["string"],
+         ["==", "result", ["?:", graph, record, source]],
+         ["&&", ["&&", name_limit, unit_limit], ["<", "position", "nodes"]], uses=["ShowUnit"])
+    rule("splitHead", [["name", ["string"]], ["json", bit]], ["string"],
+         ["==", "result", ["?:", graph, join(["text", ',"split":["'], "name", ["text", '",']),
+                           join(["text", "    proof { split "], "name", ["text", " at "])]], name_limit)
+
     def count_text(key):
         def replace(node):
             if isinstance(node, list):
@@ -1814,7 +1839,7 @@ def check_format_contracts(functions):
              ["?:", ["==", "relationOnly", 1], ["text", "RELATION "], ["text", "VERIFIED "]]]
     rule("reportHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit], ["relationOnly", bit]],
          ["string"], ["==", "result", join(label, "name", ["text", " implements "], "rule", ["text", " ("])],
-         ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]])
+         names)
     selector = ["?:", ["==", "selector", ["text", "--locals"]], ["text", "null"],
                 join(["text", '"'], "selector", ["text", '"'])]
     header = join(["text", '{"function":"'], "name", ["text", '","variable":'], selector,
@@ -1929,7 +1954,7 @@ def check_streams(procedures, bodies):
         "emitProcs: inconsistent declaration and definition ranges")
     check_sites(procedures, "showUnit", {
         "showContract": [suffix("paramUnit", "p", 1), suffix("outUnit", "s", 1)],
-        "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0), suffix("declaredUnit", "n", 0)],
+        "showSource": [suffix("paramUnit", "p", 0), suffix("outUnit", "s", 0)],
         "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
     })
     def view(mode):
@@ -2004,8 +2029,7 @@ def check_reports(procedures, bodies):
     spec = at("spec", "f")
     check = [stream("reportHead", at("fnName", "f"), at("contract", "f"), at("exempt", "f"), at("multiResult", spec)),
              stream("reportPaths", DECIMAL_DIGITS, at("paths", "f"), at("split", "f"))]
-    render = ["if", "json", [when("i", output(separator)), ["do", call("showGraph", "f", spec)]],
-              [["do", call("showSource", "f", spec)]]]
+    render = [when(["&&", "json", "i"], output(separator)), ["do", call("showSource", "f", "json")]]
     buffers = ["while", ["<=", "b", at("nb")], [
         stream("bufferLabel", at("bufName", "b"), "b", "json"), ["do", call("num", at("size", "b"))],
         output(["?:", "json", ["text", "]"], ["text", "];\n"]]), step("b")]]
@@ -2015,12 +2039,41 @@ def check_reports(procedures, bodies):
     summary = stream("rawSummary", DECIMAL_DIGITS, ["-", at("nf"), "i"], at("nb"))
     require(bodies["reportProcs"] == [
         when("json", output(version)), ["var", "i", 0], ["while", ["<", "i", at("pureCount")], [
-            ["var", "f", at("schedule", "i")], ["if", "check", check, [render]], step("i")]],
+            ["var", "f", at("schedule", "i")], ["if", "check", check, render], step("i")]],
         when("seq", ["if", "check", [summary], [
             when("json", output('],"buffers":[')), ["var", "b", 1], buffers,
             when("json", output('],"procedures":[\n')), tail]]),
         ["return", call("put", ["?:", "json", ["text", "\n]}\n"], ["text", ""]])]],
         "reportProcs: incorrect report output")
+
+    # All three graph clients must use the same implementation and node order.
+    check_sites(procedures, "showSource", {
+        owner: [["do", call("showSource", "f", mode)]] for owner, mode in (
+            ("reportProcs", "json"), ("context", 1), ("reuseProof", 1))})
+
+    def spelling(graph, source):
+        return ["?:", "json", ["text", graph], ["text", source]]
+
+    walk = bodies["showSource"]
+    body = at("body", "f")
+    count = at("nodeCount", "f")
+    nodes = [["var", "j", 0], ["while", ["<", "j", count], [
+        ["var", "n", at("order", ["+", ["*", "f", 32], "j"])],
+        stream("nodeHead", at("nodeName", "n"), at("declaredUnit", "n"), "j", count, "json"),
+        ["do", call("showEdges", at("nodeDeps", "n"), "json")], output(spelling(',"expr":', " = ")),
+        ["do", call("showExpr", at("nodeExpr", "n"), "json")], output(spelling("}", ";\n")), step("j")]],
+        when("json", output("]"))]
+    split = at("split", "f")
+    require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "json"]]
+            and walk[0] == ["var", "s", spec]
+            and walk[1][:3] == ["if", "json", [["do", call("showContract", "f", "s", 1)]]]
+            and walk[2:] == [
+                stream("implementationHead", at("fnName", "f"), at("intentName", "s"), at("exempt", "f"),
+                       ["!=", body, 0], "json"),
+                ["if", body, [["do", call("showBlock", body, "json", 0)]], nodes],
+                when(split, stream("splitHead", split, "json"), ["do", call("showNumber", at("cut", "f"), "json")],
+                     output(spelling("]", "; }\n"))),
+                ["return", call("put", spelling("}", "}\n\n"))]], "showSource: inconsistent graph or source traversal")
 
 
 def check_format_output(procedures):
@@ -2031,7 +2084,8 @@ def check_format_output(procedures):
     check_streams(procedures, bodies)
     check_reports(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
-                         ("moduleArgument", {"moduleSignature"}),
+                         ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
+                         ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
         require({p["proc"] for p in procedures if name in p["uses"]} == owners, name + ": incorrect callers")
@@ -5336,7 +5390,7 @@ def check_contract_import(procedures):
         ["var", "name", at("fnName", "f")], ["do", call("capture")], ["do", call("showContract", "f", "s", 0)],
         ["do", call("put", ["text", "}"])], ["var", "own", ["!=", call("cacheGet", 1, "name", 0), 0]],
         ["do", call("cachePut", 1, "name", 0, ["text", "1"])], ["do", call("capture")],
-        ["do", call("showGraph", "f", "s")], ["var", "proof", call("cacheGet", 2, "name", 0)],
+        ["do", call("showSource", "f", 1)], ["var", "proof", call("cacheGet", 2, "name", 0)],
         ["var", "d", ["?:", ["&&", "proof", "own"], at("uses", "s"), -1]],
         ["while", [">", "d", 0], [["var", "binding", at("seen", "d")],
             ["set", "d", call("nextImport", "d", at("edge", "d"), "binding", at("intentName", "binding"),

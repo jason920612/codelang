@@ -161,7 +161,7 @@ unverified proc showProc(f,json) uses [put,quote,fnName,arity,local,showEdges,us
 }
 // Walk the verified schedule once. Only a version 2 program has
 // a buffer table and a trailing sequence of raw procedures.
-unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,showGraph,schedule,spec,bufName,size,showProc,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
+unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,showProc,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
     [json] if (json) { [put,seq] put(seq ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n"); }
     [] var i = 0;
     [i,pureCount] while (i<pureCount[0]) {
@@ -171,10 +171,8 @@ unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCoun
                 stream put(reportHead(fnName[f],contract[f],exempt[f],multiResult[spec[f]]));
             [put,reportPaths,paths,f,split] stream put(reportPaths("0123456789",paths[f],split[f]));
         } else {
-            [json] if (json) {
-                [i] if (i) { [put,seq] put(seq ? "," : ",\n"); }
-                [showGraph,f,spec] showGraph(f,spec[f]);
-            } else { [showSource,f,spec] showSource(f,spec[f]); }
+            [json,i] if (json && i) { [put,seq] put(seq ? "," : ",\n"); }
+            [showSource,f,json] showSource(f,json);
         }
         [i] i = i+1;
     }
@@ -223,7 +221,7 @@ unverified proc describe(name,f,b) uses [body,put,quote,pureCount,showLocation,f
     }
     [put] return put("}");
 }
-unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showGraph,spec,showProc,uses,edge,impl,seen,fnName,nf,has,contract] {
+unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex,issue,put,describe,pureCount,showSource,spec,showProc,uses,edge,impl,seen,fnName,nf,has,contract] {
     [fnIndex,name] var f = fnIndex[name];
     [bufIndex,name] var b = bufIndex[name];
     [f,b] if (!f && !b) { [issue,name] issue(1,"unknown-symbol",name); }
@@ -232,7 +230,7 @@ unverified proc context(name) uses [showWaves,body,effectRecord,fnIndex,bufIndex
     [f,pureCount] var pure = f && f<=pureCount[0];
     [pure,body,f] if (pure && !body[f]) { [showWaves,f] showWaves(f); }
     [put] put(",\"definition\":");
-    [pure] if (pure) { [showGraph,f,spec] showGraph(f,spec[f]); }
+    [pure] if (pure) { [showSource,f] showSource(f,1); }
     else {
         [f] if (f) { [showProc,f] showProc(f,1); } else { [put] put("null"); }
     }

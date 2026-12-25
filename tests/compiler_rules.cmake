@@ -85,6 +85,18 @@ reject("${broken}" "proof-required ModuleArgument")
 string(REPLACE [=[[asText] return asText == 1 ? "struct cl_string input"]=]
                [=[[asText] return asText == 0 ? "struct cl_string input"]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE [=[[block] return block == 1 ? ",\"body\":"]=]
+               [=[[block] return block == 0 ? ",\"body\":"]=] broken "${original}")
+reject("${broken}" "proof-required ImplementationHead")
+string(REPLACE [=[[position,nodes] if (position + 1 == nodes)]=]
+               [=[[position,nodes] if (position == nodes)]=] broken "${original}")
+reject("${broken}" "proof-required NodeHead")
+string(REPLACE [=[[name,showUnit,unit] return "    let " + name + showUnit(unit,0)]=]
+               [=[[name,showUnit,unit] return "    let " + name + showUnit(unit,1)]=] broken "${original}")
+reject("${broken}" "proof-required NodeHead")
+string(REPLACE [=[[name] return ",\"split\":[\"" + name + "\",";]=]
+               [=[[name] return ",\"split\":[\"" + name + "\"";]=] broken "${original}")
+reject("${broken}" "proof-required SplitHead")
 # Declaration phases, history rows, and the single retry with path splitting.
 string(REPLACE "if (pass >= total)"
                "if (pass > total)" broken "${original}")

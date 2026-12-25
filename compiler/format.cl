@@ -244,3 +244,45 @@ proc moduleArgument implements ModuleArgument {
     [width] if (width > 0) { [argType,name,position] return argType(name,position) + " input"; }
     [asText] return asText == 1 ? "struct cl_string input" : "long long v";
 }
+
+// Source, graph and proof records share one scheduled implementation.
+intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && #rule > 0 && #rule <= 63;
+    ensures result == (json == 1 ? (block == 1 ? ",\"body\":" : ",\"nodes\":[") :
+        (skipped == 1 ? "unverified " : "") + (block == 1 ? "proc " : "fn ") +
+        name + " implements " + rule + (block == 1 ? " " : " {\n"));
+}
+proc implementationHead implements ImplementationHead {
+    [json] if (json == 1) { [block] return block == 1 ? ",\"body\":" : ",\"nodes\":["; }
+    [skipped,block,name,rule] return (skipped == 1 ? "unverified " : "") +
+        (block == 1 ? "proc " : "fn ") + name + " implements " + rule + (block == 1 ? " " : " {\n");
+}
+
+// The scheduler places the result last. JSON preserves every node ID.
+intent NodeHead(name: string, unit: string, position: 0..31, nodes: 1..32, json: 0..1) -> string {
+    uses [ShowUnit];
+    requires #name > 0 && #name <= 63 && #unit <= 1025 && position < nodes;
+    ensures result == (json == 1 ?
+        (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name + "\"" +
+        (#unit == 0 ? "" : ",\"unit\":\"" + unit + "\"") + ",\"depends\":" :
+        position + 1 == nodes ? "    return " : "    let " + name + (#unit == 0 ? "" : " @" + unit) + " ");
+}
+proc nodeHead implements NodeHead {
+    [json] if (json == 1) {
+        [position,name,unit] return (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name + "\"" +
+            (#unit == 0 ? "" : ",\"unit\":\"" + unit + "\"") + ",\"depends\":";
+    }
+    [position,nodes] if (position + 1 == nodes) { [] return "    return "; }
+    [name,showUnit,unit] return "    let " + name + showUnit(unit,0) + " ";
+}
+
+intent SplitHead(name: string, json: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (json == 1 ? ",\"split\":[\"" + name + "\"," : "    proof { split " + name + " at ");
+}
+proc splitHead implements SplitHead {
+    [json] if (json == 0) { [name] return "    proof { split " + name + " at "; }
+    [name] return ",\"split\":[\"" + name + "\",";
+}
