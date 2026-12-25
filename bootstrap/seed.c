@@ -3073,19 +3073,23 @@ if(v2<0LL||v2>32767LL) cl_stop("argument-range");
 if(v3<0LL||v3>7LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v4[j]<0LL||v4[j]>65535LL) cl_stop("argument-range");
 return f_choicePeer(v0,v1,v2,v3,v4);}
-static long long f_selectPeers(long long v0, long long v1, long long v2[1]) {
-if((v1 > v0)){
-v2[(0LL)]=v1;
-return (1LL);
+static long long f_selectPeers(long long v0, long long v1, long long v2[1], long long v3[8], const long long v4[8], long long v5) {
+v2[(0LL)]=((v0 >= v1) ? v0 : v1);
+long long v6=(0LL);
+while((v6 < (8LL))){
+v3[v6]=(((v1 > v0) && (v6 < v5)) ? v4[v6] : v3[v6]);
+v6=(v6 + (1LL));
 }
-v2[(0LL)]=v0;
-return (0LL);
+return v5;
 }
-static V z_selectPeers(V v0,V v1,V v2[1]){
+static V z_selectPeers(V v0,V v1,V v2[1],V v3[8],const V v4[8],V v5){
 if(v0<0LL||v0>32767LL) cl_stop("argument-range");
 if(v1<0LL||v1>32767LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
-return f_selectPeers(v0,v1,v2);}
+for(int j=0;j<8;++j) if(v3[j]<0LL||v3[j]>65535LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v4[j]<0LL||v4[j]>65535LL) cl_stop("argument-range");
+if(v5<2LL||v5>8LL) cl_stop("argument-range");
+return f_selectPeers(v0,v1,v2,v3,v4,v5);}
 static long long f_choiceRow(long long v0, long long v1, long long v2, long long v3) {
     long long v4 = ((v3 == (1LL)) ? v2 : v1);
     return v4;
@@ -9102,15 +9106,7 @@ v_pos=(t[0]=v_pos,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 if((t[0]=v_resultSlot,t[1]=(0LL),t[0]<t[1])){
-V v_useSecond=(t[0]=v_first,t[1]=v_second,z_selectPeers(t[0],t[1],b_choiceTarget));
-if(v_useSecond){
-v_pos=(0LL);
-while((t[0]=v_pos,t[1]=v_amount,t[0]<t[1])){
-t[0]=CL_INDEX(b_pendingArms,v_pos);
-b_pendingArms[t[0]]=AT(b_pendingNodes,v_pos);
-v_pos=(t[0]=v_pos,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-}
+return cl_leave((t[0]=v_first,t[1]=v_second,t[2]=v_amount,z_selectPeers(t[0],t[1],b_choiceTarget,b_pendingArms,b_pendingNodes,t[2])));
 }
 return cl_leave(v_amount);
 }

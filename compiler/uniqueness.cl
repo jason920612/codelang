@@ -329,20 +329,35 @@ proc choicePeer implements ChoicePeer {
     [anchor,other] return other == 0 ? 0 : anchor;
 }
 
-// A choice row follows its inputs in symbolic order. If both anchors
-// survive, take the later row and its own peers. Ties keep column zero.
-intent SelectPeers(first: 0..32767, second: 0..32767, winner[1]: 0..32767) -> 0..1 {
+// A choice row follows its inputs in symbolic order. On a tie keep
+// the first column. A failed earlier scan can leave expression IDs in
+// the unused suffix of peers. Never publish those cells as input rows.
+intent SelectPeers(first: 0..32767, second: 0..32767, winner[1]: 0..32767,
+                   entries[8]: 0..65535, peers[8]: 0..65535, amount: 2..8) -> 2..8 {
     uses [];
     updates winner[0] = first >= second ? first : second;
-    ensures result == (second > first ? 1 : 0);
+    updates entries[0] = second > first ? peers[0] : entries[0];
+    updates entries[1] = second > first ? peers[1] : entries[1];
+    updates entries[2] = second > first && amount > 2 ? peers[2] : entries[2];
+    updates entries[3] = second > first && amount > 3 ? peers[3] : entries[3];
+    updates entries[4] = second > first && amount > 4 ? peers[4] : entries[4];
+    updates entries[5] = second > first && amount > 5 ? peers[5] : entries[5];
+    updates entries[6] = second > first && amount > 6 ? peers[6] : entries[6];
+    updates entries[7] = second > first && amount > 7 ? peers[7] : entries[7];
+    ensures result == amount;
 }
 proc selectPeers implements SelectPeers {
-    [second,first] if (second > first) {
-        [winner,second] winner[0] = second;
-        [] return 1;
+    [first,second,winner] winner[0] = first >= second ? first : second;
+    [] var i: 0..8 = 0;
+    [i] while (i < 8)
+        invariant [i] i <= 8;
+        decreases [i] 8-i;
+    {
+        [second,first,i,amount,entries,peers] entries[i] =
+            second > first && i < amount ? peers[i] : entries[i];
+        [i] i = i+1;
     }
-    [winner,first] winner[0] = first;
-    [] return 0;
+    [amount] return amount;
 }
 
 // Both alternatives name existing input rows. A proof step may only

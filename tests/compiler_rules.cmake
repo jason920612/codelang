@@ -1310,9 +1310,24 @@ string(REPLACE "anchor == right ? left : 0;" "anchor == right ? left : right;" b
 reject("${broken}" "update-value peer")
 string(REPLACE "[anchor,other] return other == 0 ? 0 : anchor;" "[anchor,other] return other == 0 ? anchor : 0;" broken "${original}")
 reject("${broken}" "proof-required ChoicePeer")
-string(REPLACE "[winner,second] winner[0] = second;" "[winner,first] winner[0] = first;" broken "${original}")
+# The chosen column must cover exactly the live prefix, even on ties.
+string(REPLACE "[first,second,winner] winner[0] = first >= second ? first : second;"
+               "[first,second,winner] winner[0] = first >= second ? second : first;" broken "${original}")
 reject("${broken}" "update-value winner")
-string(REPLACE "[second,first] if (second > first) {" "[second,first] if (second >= first) {" broken "${original}")
+string(REPLACE "second > first && i < amount ? peers[i] : entries[i];"
+               "second >= first && i < amount ? peers[i] : entries[i];" broken "${original}")
+reject("${broken}" "update-value entries")
+string(REPLACE "second > first && i < amount ? peers[i] : entries[i];"
+               "second > first && i <= amount ? peers[i] : entries[i];" broken "${original}")
+reject("${broken}" "update-value entries")
+string(REPLACE "second > first && i < amount ? peers[i] : entries[i];"
+               "second > first && i+1 < amount ? peers[i] : entries[i];" broken "${original}")
+reject("${broken}" "update-value entries")
+string(REPLACE "second > first && i < amount ? peers[i] : entries[i];"
+               "second > first && i < amount ? peers[7-i] : entries[i];" broken "${original}")
+reject("${broken}" "update-value entries")
+string(REPLACE "[amount] return amount;\n}\n\n// Both alternatives name"
+               "[amount] return amount == 8 ? 7 : amount;\n}\n\n// Both alternatives name" broken "${original}")
 reject("${broken}" "proof-required SelectPeers")
 string(REPLACE "accepted == 1 ? meter[0] + cost : meter[0];"
                "accepted == 1 ? meter[0] + cost : 0;" broken "${original}")

@@ -3037,6 +3037,17 @@ fn probe implements Probe {{
     assert invoke(clc, "check", src).count(b"(1 symbolic path)") == 2
     src.write_text(program.replace(member, swapped.replace("v == h", "v == a")).replace("[v,a,b,c,d,e,f,g,h]", "[v,a,b,c,d,e,f,g]"))
     invoke(clc, "check", src, error="output-range probe")
+    # A complete query leaves eight peers in the shared scratch space.
+    # Reversing the first equality selects the other column. No suffix
+    # left by the wide query can supply the missing final alternative.
+    for width in range(2, 8):
+        narrow = " || ".join(f"{x} == v" for x in names[:width])
+        probe = program.replace(
+            f"return [v,a,b,c,d,e,f,g,h] = {member} ? 1 : 0;",
+            f"let covered [v,a,b,c,d,e,f,g,h] = {member} ? 1 : 0;\n"
+            f"    return [covered,v,{','.join(names[:width])}] = covered == 1 && ({narrow}) ? 1 : 0;")
+        src.write_text(probe)
+        invoke(clc, "check", src, error="output-range probe")
     # Splitting the OR into a conjunction of disequalities exercises
     # ordinary replay, including the final candidate, independently of
     # the membership shortcut.

@@ -2436,6 +2436,12 @@ def check(source, graph, effects):
                             ("selectPeers", "ensures"), ("selectPeers", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_choice_rules(changed), name + ": altered choice rule")
+        selection = next(f for f in graph["functions"] if f["fn"] == "selectPeers")
+        for index in range(9):
+            writes = json.loads(json.dumps(selection["updates"]))
+            writes[index][2] = 1
+            changed = [dict(f, updates=writes) if f is selection else f for f in graph["functions"]]
+            rejects(lambda: check_choice_rules(changed), f"selectPeers: altered write {index}")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
                             ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
                             ("beginWrites", "updates"), ("writeDebt", "ensures"), ("writeDebt", "inputs"),
@@ -3541,9 +3547,10 @@ def check(source, graph, effects):
             (["call", "choicePeer", "b", "a", "second", "pos", ["slice", "pendingNodes", "pos", 1]],
              ["call", "choicePeer", "a", "b", "second", "pos", ["slice", "pendingNodes", "pos", 1]]),
             (["slice", "pendingArms", "pos", 1], ["slice", "pendingArms", 0, 1]),
-            (["call", "selectPeers", "first", "second", "choiceTarget"],
-             ["call", "selectPeers", "second", "first", "choiceTarget"]),
-            ([[], "set", "pos", 0], [[], "set", "pos", 1]),
+            (["call", "selectPeers", "first", "second", "choiceTarget", "pendingArms", "pendingNodes", "amount"],
+             ["call", "selectPeers", "second", "first", "choiceTarget", "pendingArms", "pendingNodes", "amount"]),
+            (["call", "selectPeers", "first", "second", "choiceTarget", "pendingArms", "pendingNodes", "amount"],
+             ["call", "selectPeers", "first", "second", "choiceTarget", "pendingArms", "pendingNodes", 8]),
             (["at", "identity", ["at", "env", ["+", "frame", ["at", "slot", "l"]]]], ["at", "slot", "l"]),
         ]:
             changed = mutate_body("collectChoices", needle, replacement)

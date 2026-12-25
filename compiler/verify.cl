@@ -364,14 +364,8 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
         }
     }
     [resultSlot] if (resultSlot<0) {
-        [selectPeers,first,second,choiceTarget] var useSecond = selectPeers(first,second,choiceTarget);
-        [useSecond] if (useSecond) {
-            [] pos = 0;
-            [pos,amount] while (pos<amount) {
-                [pendingArms,pos,pendingNodes] pendingArms[pos] = pendingNodes[pos];
-                [pos] pos = pos+1;
-            }
-        }
+        [selectPeers,first,second,choiceTarget,pendingArms,pendingNodes,amount]
+            return selectPeers(first,second,choiceTarget,pendingArms,pendingNodes,amount);
     }
     [amount] return amount;
 }

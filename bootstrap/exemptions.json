@@ -25,7 +25,7 @@
     "checkStore": {"statements": 19, "expressions": 99, "dependencySlots": 100},
     "checkUnits": {"statements": 22, "expressions": 98, "dependencySlots": 105},
     "checked": {"statements": 5, "expressions": 23, "dependencySlots": 22},
-    "collectChoices": {"statements": 43, "expressions": 170, "dependencySlots": 143},
+    "collectChoices": {"statements": 38, "expressions": 159, "dependencySlots": 134},
     "compareReads": {"statements": 31, "expressions": 247, "dependencySlots": 196},
     "compareValues": {"statements": 127, "expressions": 794, "dependencySlots": 567},
     "complete": {"statements": 12, "expressions": 44, "dependencySlots": 41},

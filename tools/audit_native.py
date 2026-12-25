@@ -4921,9 +4921,14 @@ def check_choice_rules(functions):
     opposite = ["?:", invalid, 0, ["?:", ["||", initial, left], "right", ["?:", right, "left", 0]]]
     rule("choicePeer", [["left", row], ["right", row], ["prior", row], ["position", [0, 7]],
                         ["peer", [0, 65535], [1]]], row, survivor, writes=["peer", 0, opposite])
-    rule("selectPeers", [["first", row], ["second", row], ["winner", row, [1]]], [0, 1],
-         ["?:", [">", "second", "first"], 1, 0],
-         writes=["winner", 0, ["?:", [">=", "first", "second"], "first", "second"]])
+    choose = [">", "second", "first"]
+    writes = [["winner", 0, ["?:", [">=", "first", "second"], "first", "second"]]]
+    for i in range(8):
+        take = choose if i < 2 else ["&&", choose, [">", "amount", i]]
+        writes.append(["entries", i, ["?:", take, at("peers", i), at("entries", i)]])
+    rule("selectPeers", [["first", row], ["second", row], ["winner", row, [1]],
+                         ["entries", [0, 65535], [8]], ["peers", [0, 65535], [8]], ["amount", [2, 8]]],
+         [2, 8], "amount", writes=writes)
 
 
 def check_contract_import(procedures):
@@ -5075,7 +5080,7 @@ def check_contract_import(procedures):
     # In query mode [0,pos) is already consumed, so its node slots can
     # hold the second column. Both columns refer to the same equalities.
     # A rejected anchor (zero) can never re-enter the intersection.
-    col_a, col_b = at(scratch, "pos"), at(nodes, "pos")
+    col_a = at(scratch, "pos")
     querying = ["<", "resultSlot", 0]
     peers = [stop(["||", ["||", ["<", "frame", 0], [">", left, 63]], [">", right, 63]]),
              ["var", "a", row(left)], ["var", "b", row(right)],
@@ -5094,9 +5099,7 @@ def check_contract_import(procedures):
             ["var", "r", at("child", ["+", arm, 1])],
             ["if", ["==", at("op", "arm"), ["text", "||"]], expand, leaf]]
     target = at("choiceTarget", 0)
-    publish = [["var", "useSecond", call("selectPeers", "first", "second", "choiceTarget")],
-               ["if", "useSecond", [["set", "pos", 0],
-                ["while", ["<", "pos", "amount"], [["set", col_a, col_b], advance("pos")]]], []]]
+    publish = [["return", call("selectPeers", "first", "second", "choiceTarget", scratch, nodes, "amount")]]
     require(operations(bodies["collectChoices"]) == [
         ["var", "amount", call("expandChoice", nodes, 0, 1, "x", "y")], ["var", "pos", 0],
         ["var", "first", 0], ["var", "second", 0],
