@@ -892,6 +892,12 @@ reject("${broken}" "update-required saved")
 string(REPLACE "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 0 : cursorCell[0]+1"
                "[cursorCell,rowLimit] var next: 0..32767 = cursorCell[0] >= rowLimit ? 1 : cursorCell[0]+1" broken "${original}")
 reject("${broken}" "update-value cursorCell|proof-required StoreRow")
+string(REPLACE "needCells > 0 && needCells <= 1024 - prior"
+               "needCells >= 0 && needCells <= 1024 - prior" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) ReserveCells")
+string(REPLACE "needCells > 0 && needCells <= 1024 - prior"
+               "needCells > 0 && needCells < 1024 - prior" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) ReserveCells")
 # Fact rows, live values and cleared expression records must stay distinct.
 string(REPLACE "source >= 33 && source <= last[0] && requested <= 32"
                "source >= 32 && source <= last[0] && requested <= 32" broken "${original}")

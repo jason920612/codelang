@@ -235,12 +235,14 @@ proc mergeAccess implements MergeAccess {
 }
 
 // Frame-local storage is lexical. Sibling branches get the same base.
-intent ReserveCells(prior: 0..1024 @Cells, needCells: 1..1024 @Cells) -> -1..1024 @Cells {
+// The parser supplies an unsigned length before a view has been validated.
+// Compare against free space first so even the largest i64 is safe.
+intent ReserveCells<i64>(prior: 0..1024 @Cells, needCells: 0..9223372036854775807 @Cells) -> -1..1024 @Cells {
     uses [];
-    ensures result == (prior + needCells > 1024 ? -1 : prior + needCells);
+    ensures result == (needCells == 0 || needCells > 1024 - prior ? -1 : prior + needCells);
 }
 fn reserveCells implements ReserveCells {
-    return [prior,needCells] = needCells <= 1024 - prior ? prior + needCells : -1;
+    return [prior,needCells] = needCells > 0 && needCells <= 1024 - prior ? prior + needCells : -1;
 }
 
 // Zero is reserved for the root frame. A child has 64 scalar slots.

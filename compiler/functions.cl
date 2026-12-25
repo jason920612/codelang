@@ -86,29 +86,25 @@ unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,
     [valid] if (!valid) { [error] error("range"); }
     [] return 0;
 }
-unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,readView,wire,need,take,inputs,error,parameter,readWord,bounds,currentToken] {
+unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,readView,wire,need,take,inputs,storeRow,error,parameter,readWord,bounds,currentToken] {
     [wire] var json = wire[0];
     [json] var end = json ? "]" : ")";
     [need,json] need(json ? "[" : "(");
-    [take,end] if (!take(end)) {
-        [] var more = 1;
-        [more] while (more) {
-            [inputs,s] if (inputs[s]>=8) { [error] error("arity"); }
-            [s,inputs] var p = s*8+inputs[s];
-            [inputs,s] inputs[s] = inputs[s]+1;
-            [json] if (json) { [need] need("["); }
-            [argLine,p,row,currentToken] argLine[p] = row(currentToken);
-            [parameter,p,readWord] parameter[p] = readWord(1);
-            [json] if (!json) { [readView,s,p] readView(s,p); }
-            [need,json] need(json ? "," : ":");
-            [bounds,s,p] bounds(s,p);
-            [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
-            [parameterRow,paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[parameterRow(p)]) { [error] error("string-array"); }
-            [take] more = take(",");
-        }
-        [need,end] need(end);
+    [take,end] if (take(end)) { [] return 0; }
+    [inputs,s,take] while (!inputs[s] || take(",")) {
+        [storeRow,inputs,s] var n = storeRow(inputs[s,1],8);
+        [n] if (!n) { [error] error("arity"); }
+        [s,n] var p = s*8+n-1;
+        [json] if (json) { [need] need("["); }
+        [argLine,p,row,currentToken] argLine[p] = row(currentToken);
+        [parameter,p,readWord] parameter[p] = readWord(1);
+        [json] if (!json) { [readView,s,p] readView(s,p); }
+        [need,json] need(json ? "," : ":");
+        [bounds,s,p] bounds(s,p);
+        [json] if (json) { [readView,s,p] readView(s,p); [need] need("]"); }
+        [parameterRow,paramUnit,p,extent] if (paramUnit[p]=="$string" && extent[parameterRow(p)]) { [error] error("string-array"); }
     }
-    [] return 0;
+    [need,end] return need(end);
 }
 unverified proc readIntent() uses [preLine,postLine,row,readUpdate,wide,readDeclaration,readParams,need,bounds,uses,edges,take,pre,graphExpr,post,multiResult,currentToken] {
     [readDeclaration] var s = readDeclaration(1);

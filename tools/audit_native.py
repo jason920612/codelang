@@ -973,8 +973,9 @@ def check_peak_rules(functions):
     slots, row = [0, 1024], [1, 1024]
     local, peak = [0, 1024, "Cells"], [0, 1024 * 1024, "Cells"]
     used = ["+", "prior", "needCells"]
-    rule("reserveCells", [["prior", local], ["needCells", [1, 1024, "Cells"]]], [-1, 1024, "Cells"],
-         ["?:", [">", used, 1024], -1, used])
+    invalid = ["||", ["==", "needCells", 0], [">", "needCells", ["-", 1024, "prior"]]]
+    rule("reserveCells", [["prior", local], ["needCells", [0, full[1], "Cells"]]], [-1, 1024, "Cells"],
+         ["?:", invalid, -1, used], width="i64")
     rule("includePeak", [["caller", slots], ["prior", peak], ["calleePeak", peak]], peak,
          ["?:", ["&&", ["!=", "caller", 0], [">", "calleePeak", "prior"]], "calleePeak", "prior"])
 
@@ -2304,7 +2305,7 @@ def check_format_output(procedures):
 
 UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
-                   "factor", "canonicalUnit", "dimension", "bounds", "parseFactors", "bindFlow", "bindName")
+                   "factor", "canonicalUnit", "dimension", "bounds", "readParams", "readView", "parseFactors", "bindFlow", "bindName")
 
 
 def join_source(spec, module):
@@ -2874,6 +2875,36 @@ def check_unit_storage(procedures, buffers):
         ["if", "p", [publish("p", "lower", "upper", "paramUnit")], [publish("s", "outLo", "outHi", "outUnit")]],
         guard(["!", "valid"], do("error", text("range"))), ["return", 0]], "bounds: incorrect declared interval")
 
+    # Both syntaxes allocate the slot before reading its name. In the
+    # graph a view follows its bounds, in source it precedes them.
+    def delimiter(graph, source):
+        return ["?:", "json", text(graph), text(source)]
+
+    view = do("readView", "s", "p")
+    array = at("extent", parameter_row("p"))
+    require(bodies["readParams"] == [
+        ["var", "json", at("wire")], ["var", "end", delimiter("]", ")")],
+        do("need", delimiter("[", "(")), guard(call("take", "end"), ["return", 0]),
+        ["while", ["||", ["!", at("inputs", "s")], take(",")], [
+            ["var", "n", call("storeRow", cell("inputs", "s"), 8)],
+            guard(["!", "n"], do("error", text("arity"))),
+            ["var", "p", ["-", ["+", ["*", "s", 8], "n"], 1]],
+            guard("json", do("need", text("["))),
+            ["set", at("argLine", "p"), call("row", "currentToken")],
+            ["set", at("parameter", "p"), call("readWord", 1)],
+            guard(["!", "json"], view), do("need", delimiter(",", ":")), do("bounds", "s", "p"),
+            guard("json", view, do("need", text("]"))),
+            guard(["&&", ["==", at("paramUnit", "p"), marker], array], do("error", text("string-array")))]],
+        ["return", call("need", "end")]], "readParams: incorrect parameter allocation or ordering")
+    total, width = at("viewCells", "s"), at("extent", "d")
+    require({p["proc"] for p in procedures if "readView" in p["uses"]} == {"readParams"} and
+            bodies["readView"] == [
+        ["var", "json", at("wire")], guard(["!", call("take", delimiter(",", "["))], ["return", 0]),
+        guard("json", do("need", text("["))), ["var", "d", parameter_row("p")],
+        ["set", width, call("integer", 0)], ["var", "used", call("reserveCells", total, width)],
+        guard(["<", "used", 0], do("error", text("array-size"))), ["set", total, "used"],
+        unit("indexUnit", "d", 1), ["return", call("need", text("]"))]],
+        "readView: incorrect extent or accumulated cell count")
     negative = ["<", "side", 0]
     require(bodies["canonicalUnit"] == [
         ["var", "j", 0], ["var", "total", 0], ["while", more, [
@@ -4287,7 +4318,7 @@ def check_write_history(procedures):
         ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
-        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
+        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock", "readParams"}),
         ("loopPredicate", {"emptyLoop"}), ("emptyLoop", {"proveLoop"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),

@@ -613,12 +613,12 @@ if(v2<0LL||v2>1LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
 return f_mergeAccess(v0,v1,v2,v3);}
 static long long f_reserveCells(long long v0, long long v1) {
-    long long v2 = ((v1 <= ((1024LL) - v0)) ? (v0 + v1) : (-1LL));
+    long long v2 = (((v1 > (0LL)) && (v1 <= ((1024LL) - v0))) ? (v0 + v1) : (-1LL));
     return v2;
 }
 static V z_reserveCells(V v0,V v1){
 if(v0<0LL||v0>1024LL) cl_stop("argument-range");
-if(v1<1LL||v1>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>9223372036854775807LL) cl_stop("argument-range");
 return f_reserveCells(v0,v1);}
 static long long f_pushFrame(long long v0) {
     long long v1 = ((v0 <= (65408LL)) ? (v0 + (64LL)) : (0LL));
@@ -7898,22 +7898,22 @@ if((!v_valid)){
 return cl_leave((0LL));
 }
 }
-static V z_readParams(V v_s){V t[3];static V l[12];cl_enter();
+static V z_readParams(V v_s){V t[2];static V l[12];cl_enter();
 {
 V v_json=AT(b_wire,(0LL));
 V v_end=(v_json?cl_literal(&l[0],"]"):cl_literal(&l[1],")"));
 (t[0]=(v_json?cl_literal(&l[2],"["):cl_literal(&l[3],"(")),z_need(t[0]));
-if((!(t[0]=v_end,z_take(t[0])))){
-V v_more=(1LL);
-while(v_more){
-if((t[0]=AT(b_inputs,v_s),t[1]=(8LL),t[0]>=t[1])){
-(t[0]=cl_literal(&l[4],"arity"),z_error(t[0]));
+if((t[0]=v_end,z_take(t[0]))){
+return cl_leave((0LL));
 }
-V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=AT(b_inputs,v_s),cl_add(t[0],t[1]));
-t[0]=CL_INDEX(b_inputs,v_s);
-b_inputs[t[0]]=(t[1]=AT(b_inputs,v_s),t[2]=(1LL),cl_add(t[1],t[2]));
+while(((!AT(b_inputs,v_s))||(t[0]=cl_literal(&l[4],","),z_take(t[0])))){
+V v_n=(t[0]=cl_index(v_s,sizeof(b_inputs)/sizeof(b_inputs[0])-1+1),t[1]=(8LL),z_storeRow(b_inputs+t[0],t[1]));
+if((!v_n)){
+(t[0]=cl_literal(&l[5],"arity"),z_error(t[0]));
+}
+V v_p=(t[0]=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_n,cl_add(t[0],t[1])),t[1]=(1LL),cl_sub(t[0],t[1]));
 if(v_json){
-(t[0]=cl_literal(&l[5],"["),z_need(t[0]));
+(t[0]=cl_literal(&l[6],"["),z_need(t[0]));
 }
 t[0]=CL_INDEX(b_argLine,v_p);
 b_argLine[t[0]]=(z_row(b_currentToken));
@@ -7922,20 +7922,17 @@ b_parameter[t[0]]=(t[1]=(1LL),z_readWord(t[1]));
 if((!v_json)){
 (t[0]=v_s,t[1]=v_p,z_readView(t[0],t[1]));
 }
-(t[0]=(v_json?cl_literal(&l[6],","):cl_literal(&l[7],":")),z_need(t[0]));
+(t[0]=(v_json?cl_literal(&l[7],","):cl_literal(&l[8],":")),z_need(t[0]));
 (t[0]=v_s,t[1]=v_p,z_bounds(t[0],t[1]));
 if(v_json){
 (t[0]=v_s,t[1]=v_p,z_readView(t[0],t[1]));
-(t[0]=cl_literal(&l[8],"]"),z_need(t[0]));
+(t[0]=cl_literal(&l[9],"]"),z_need(t[0]));
 }
-if(((t[0]=AT(b_paramUnit,v_p),t[1]=cl_literal(&l[9],"$string"),t[0]==t[1])&&AT(b_extent,(t[0]=v_p,z_parameterRow(t[0]))))){
-(t[0]=cl_literal(&l[10],"string-array"),z_error(t[0]));
+if(((t[0]=AT(b_paramUnit,v_p),t[1]=cl_literal(&l[10],"$string"),t[0]==t[1])&&AT(b_extent,(t[0]=v_p,z_parameterRow(t[0]))))){
+(t[0]=cl_literal(&l[11],"string-array"),z_error(t[0]));
 }
-v_more=(t[0]=cl_literal(&l[11],","),z_take(t[0]));
 }
-(t[0]=v_end,z_need(t[0]));
-}
-return cl_leave((0LL));
+return cl_leave((t[0]=v_end,z_need(t[0])));
 }
 }
 static V z_readIntent(void){V t[2];static V l[14];cl_enter();
@@ -11768,7 +11765,7 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((v_left&&v_right));
 }
 }
-static V z_readView(V v_s,V v_p){V t[3];static V l[6];cl_enter();
+static V z_readView(V v_s,V v_p){V t[2];static V l[5];cl_enter();
 {
 V v_json=AT(b_wire,(0LL));
 if((!(t[0]=(v_json?cl_literal(&l[0],","):cl_literal(&l[1],"[")),z_take(t[0])))){
@@ -11780,17 +11777,15 @@ if(v_json){
 V v_d=(t[0]=v_p,z_parameterRow(t[0]));
 t[0]=CL_INDEX(b_extent,v_d);
 b_extent[t[0]]=(t[1]=(0LL),z_integer(t[1]));
-if(((t[0]=AT(b_extent,v_d),t[1]=(1LL),t[0]<t[1])||(t[0]=AT(b_extent,v_d),t[1]=(1024LL),t[0]>t[1]))){
+V v_used=(t[0]=AT(b_viewCells,v_s),t[1]=AT(b_extent,v_d),z_reserveCells(t[0],t[1]));
+if((t[0]=v_used,t[1]=(0LL),t[0]<t[1])){
 (t[0]=cl_literal(&l[3],"array-size"),z_error(t[0]));
 }
 t[0]=CL_INDEX(b_viewCells,v_s);
-b_viewCells[t[0]]=(t[1]=AT(b_viewCells,v_s),t[2]=AT(b_extent,v_d),cl_add(t[1],t[2]));
-if((t[0]=AT(b_viewCells,v_s),t[1]=(1024LL),t[0]>t[1])){
-(t[0]=cl_literal(&l[4],"array-size"),z_error(t[0]));
-}
+b_viewCells[t[0]]=v_used;
 t[0]=CL_INDEX(b_indexUnit,v_d);
 b_indexUnit[t[0]]=(t[1]=(1LL),z_dimension(t[1]));
-return cl_leave((t[0]=cl_literal(&l[5],"]"),z_need(t[0])));
+return cl_leave((t[0]=cl_literal(&l[4],"]"),z_need(t[0])));
 }
 }
 static V z_bindName(V v_e,V v_f,V v_ctx,V v_expected){V t[6];static V l[30];cl_enter();
