@@ -119,34 +119,24 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,showEdges,uses,arity,argumentLabel,parameter,showView,extent,parameterRow,indexUnit,paramUnit,showNumber,lower,upper,showUnit,outUnit,outLo,outHi] {
-    [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
-        stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
-    [json] if (json) {
-        [includeUses] if (includeUses) { [put] put(",\"uses\":"); [showEdges,uses,s] showEdges(uses[s],1); }
-        [put] put(",\"inputs\":[");
-    }
+unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,showEdges,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
+    [s] if (s) {
+        [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
+            stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
+        [json] if (json) {
+            [includeUses] if (includeUses) { [put] put(",\"uses\":"); [showEdges,uses,s] showEdges(uses[s],1); }
+            [put] put(",\"inputs\":[");
+        }
+    } else { [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json)); }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [s,j] var p = s*8+j;
-        [put,argumentLabel,parameter,p,j,json] stream put(argumentLabel(parameter[p],j,1,json));
-        [parameterRow,p] var a = parameterRow(p);
-        [json] if (!json) {
-            [put,showView,extent,a,indexUnit] stream put(showView("0123456789",extent[a],indexUnit[a],0));
-            [put] put(": ");
-        }
-        [paramUnit,p] if (paramUnit[p]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
-        else {
-            [showNumber,lower,p,json] showNumber(lower[p],json); [put,json] put(json ? "," : "..");
-            [showNumber,upper,p,json] showNumber(upper[p],json);
-            [put,showUnit,paramUnit,p,json] stream put(showUnit(paramUnit[p],json));
-        }
-        [json] if (json) {
-            [put] put("]");
-            [put,showView,extent,a,indexUnit] stream put(showView("0123456789",extent[a],indexUnit[a],1));
-            [put] put("]");
-        }
+        [put,argumentLabel,local,f,j,s,json] stream put(argumentLabel(local[f*64+j],j,s!=0,json));
+        [s] if (s) { [showRange,parameterRow,s,j,json] showRange(parameterRow(s*8+j),json); }
         [j] j = j+1;
+    }
+    [s] if (!s) {
+        [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
+        [put,json] return put(json ? ",\"body\":" : " ");
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
     [outUnit,s] if (outUnit[s]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
@@ -159,39 +149,34 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
-unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pre,showExpr,showUpdate,multiResult,post,implementationHead,fnName,intentName,exempt,body,rawHead,arity,argumentLabel,local,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
+    [s,mode] if (!s || mode!=4) { [showContract,f,s,json,mode] showContract(f,s,json,mode!=3); }
     [s] if (s) {
         // Proof lookup checks the interface separately. Preserve the
         // dependency order in its second key without repeating the contract.
         [mode] if (mode==4) { [showEdges,uses,s] showEdges(uses[s],1); }
         else {
-            [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
-            [json] if (json) { [put] put("],\"requires\":"); }
-            else { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n"); }
-            [pre,s] if (pre[s]) {
-                [json] if (!json) { [put] put("    requires "); }
-                [showExpr,pre,s,json] showExpr(pre[s],json);
-                [json] if (!json) { [put] put(";\n"); }
-            } else { [json] if (json) { [put] put("null"); } }
-            [showUpdate,s,json] showUpdate(s,json);
-            [put,json,multiResult,s] put(json ? (multiResult[s] ? ",\"allows\":" : ",\"ensures\":") :
-                (multiResult[s] ? "    allows " : "    ensures "));
+            [json] if (!json) { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); }
+            [put,requiresHead,json,pre,s] stream put(requiresHead(json,pre[s]!=0));
+            [pre,s] if (pre[s]) { [showExpr,pre,s,json] showExpr(pre[s],json); }
+            [updateSize,s] var n = updateSize[s];
+            [] var j = 0;
+            [j,n] while (j<n) {
+                [s,j] var u = s*16+j;
+                [put,updateHeader,parameter,updateParam,u,j,n,json] stream put(updateHeader(parameter[updateParam[u]],j,n,json));
+                [showExpr,updateIndex,u,json] showExpr(updateIndex[u],json);
+                [put,json] put(json ? "," : "] = ");
+                [showExpr,updateValue,u,json] showExpr(updateValue[u],json);
+                [j] j = j+1;
+            }
+            [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
             [mode] if (mode>=2) { [put] return put("}"); }
         }
         [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
             stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json));
-    } else {
-        [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json));
-        [] var j = 0;
-        [j,arity,f] while (j<arity[f]) {
-            [put,argumentLabel,local,f,j,json] stream put(argumentLabel(local[f*64+j],j,0,json));
-            [j] j = j+1;
-        }
-        [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
-        [put,json] put(json ? ",\"body\":" : " ");
     }
     [body,f] if (body[f]) {
         [showBlock,body,f,json] showBlock(body[f],json,0);

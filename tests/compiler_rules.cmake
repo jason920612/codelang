@@ -160,6 +160,16 @@ reject("${broken}" "update-value cellPeak")
 string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
                "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
 reject("${broken}" "proof-required ReportPaths")
+string(REPLACE "[command] return command == \"check\" ? 2 :" "[command] return command == \"check\" ? 1 :" broken "${original}")
+reject("${broken}" "proof-required ReportLayout")
+string(REPLACE "[raw] return raw > 0 ?" "[raw] return raw > 1 ?" broken "${original}")
+reject("${broken}" "proof-required ReportOpening")
+string(REPLACE "return i < prefixCount ? definitionId : i+1;" "return i < prefixCount ? definitionId : 1;" broken "${original}")
+reject("${broken}" "proof-required ReportIndex")
+string(REPLACE "[i,prefixCount] if (i == prefixCount)" "[i,prefixCount] if (i > prefixCount)" broken "${original}")
+reject("${broken}" "proof-required ReportSeparator")
+string(REPLACE [=[[mode] if (mode == 3) { [] return "]}";]=] [=[[mode] if (mode == 3) { [] return "]}\n";]=] broken "${original}")
+reject("${broken}" "proof-required RawSummary")
 string(REPLACE "widthText(digits,buffers) +" "widthText(digits,buffers == 0 ? 1 : buffers) +" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) RawSummary")
 string(REPLACE "[index,name] return (index > 1 ?"
@@ -248,6 +258,20 @@ reject("${broken}" "proof-required ContractHead")
 string(REPLACE [=[[name] return "{\"unverified\":true,\"proc\":\""]=]
                [=[[name] return "{\"unverified\":false,\"proc\":\""]=] broken "${original}")
 reject("${broken}" "proof-required RawHead")
+string(REPLACE [=[[present] return present == 1 ?]=] [=[[present] return present == 0 ?]=] broken "${original}")
+reject("${broken}" "proof-required RequiresHead")
+string(REPLACE [=[[offset,total,name] return (offset != 0 ?]=]
+               [=[[offset,total,name] return (offset > 1 ?]=] broken "${original}")
+reject("${broken}" "proof-required UpdateHead")
+string(REPLACE [=[[total,alternatives] return (total == 0 ? "" : total == 1 ?]=]
+               [=[[total,alternatives] return (total == 0 ? "" : total == 2 ?]=] broken "${original}")
+reject("${broken}" "proof-required OutcomeHead")
+string(REPLACE [=[[json,formal] if (json == 1 && formal == 1)]=]
+               [=[[json,formal] if (json == 1 || formal == 1)]=] broken "${original}")
+reject("${broken}" "proof-required RangeHead")
+string(REPLACE [=[[plain,unit,showUnit] return (plain == 1 && #unit > 0 ?]=]
+               [=[[plain,unit,showUnit] return (plain == 0 && #unit > 0 ?]=] broken "${original}")
+reject("${broken}" "proof-required RangeTail")
 string(REPLACE [=[[position,hasType,name] return (position == 0 ?]=]
                [=[[position,hasType,name] return (position == 1 ?]=] broken "${original}")
 reject("${broken}" "proof-required ArgumentLabel")
@@ -891,6 +915,9 @@ string(REPLACE "[scheduleCell,rowId] scheduleCell[0] = rowId;"
 reject("${broken}" "update-value scheduleCell")
 string(REPLACE "return [position] = position + 16384;" "return [position] = position + 8192;" broken "${original}")
 reject("${broken}" "output-range parameterRow")
+string(REPLACE "return [descriptor] = descriptor >= 16392 ? descriptor - 16384 : 0;"
+               "return [descriptor] = descriptor > 16392 ? descriptor - 16384 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) FormalPosition")
 string(REPLACE "width > 0 ? parameterRow(specId * 8 + position) : 0;"
   "width > 0 ? parameterRow(specId * 8 + 7 - position) : 0;" broken "${original}")
 reject("${broken}" "proof-required ViewSlot")

@@ -49,31 +49,6 @@ unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,readWord
     }
     [need] return need("]");
 }
-unverified proc showUpdate(s,json) uses [updateSize,put,updateParam,quote,parameter,showExpr,updateIndex,updateValue] {
-    [updateSize,s] var n = updateSize[s];
-    [n] if (!n) { [] return 0; }
-    [json] if (json) {
-        [put] put(",\"updates\":");
-        [n] if (n>1) { [put] put("["); }
-    }
-    [] var k = 0;
-    [k,n] while (k<n) {
-        [s,k] var u = s*16+k;
-        [updateParam,u] var p = updateParam[u];
-        [json] if (json) {
-            [put,k] put(k ? ",[" : "["); [quote,parameter,p] quote(parameter[p]); [put] put(",");
-        } else {
-            [put] put("    updates "); [put,parameter,p] put(parameter[p]); [put] put("[");
-        }
-        [showExpr,updateIndex,u,json] showExpr(updateIndex[u],json);
-        [put,json] put(json ? "," : "] = ");
-        [showExpr,updateValue,u,json] showExpr(updateValue[u],json);
-        [put,json] put(json ? "]" : ";\n");
-        [k] k = k+1;
-    }
-    [json,n] if (json && n>1) { [put] put("]"); }
-    [] return 0;
-}
 unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;

@@ -249,16 +249,20 @@ proc reportPaths implements ReportPaths {
 }
 
 // A program with a raw tail always has a procedure, but may have no buffers.
-intent RawSummary<i64>(digits: string, raw: 1..1024, buffers: 0..512) -> string {
+intent RawSummary<i64>(digits: string, raw: 0..1024, buffers: 0..512, mode: 0..3) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == "EXEMPT " + ((raw >= 1000 ? "10" : raw < 100 ? "" : digits[raw/100:raw/100+1]) +
+    ensures result == (mode == 3 ? "]}" : mode == 1 ? "\n]}\n" : mode != 2 || raw == 0 ? "" :
+        "EXEMPT " + ((raw >= 1000 ? "10" : raw < 100 ? "" : digits[raw/100:raw/100+1]) +
         (raw < 10 ? "" : digits[raw/10%10:raw/10%10+1]) + digits[raw%10:raw%10+1]) +
         " procedures, " + ((buffers < 100 ? "" : digits[buffers/100:buffers/100+1]) +
         (buffers < 10 ? "" : digits[buffers/10%10:buffers/10%10+1]) + digits[buffers%10:buffers%10+1]) +
-        " buffers; dependencies checked\n";
+        " buffers; dependencies checked\n");
 }
 proc rawSummary implements RawSummary {
+    [mode] if (mode == 3) { [] return "]}"; }
+    [mode] if (mode == 1) { [] return "\n]}\n"; }
+    [mode,raw] if (mode != 2 || raw == 0) { [] return ""; }
     [widthText,digits,raw,buffers] return "EXEMPT " + widthText(digits,raw) + " procedures, " +
         widthText(digits,buffers) + " buffers; dependencies checked\n";
 }
@@ -528,4 +532,118 @@ proc argumentLabel implements ArgumentLabel {
     }
     [hasType,position,name] return (hasType == 1 ? (position == 0 ? "[\"" : ",[\"") :
         (position == 0 ? "\"" : ",\"")) + name + (hasType == 1 ? "\",[" : "\"");
+}
+
+// The scheduled prefix includes every definition before the raw procedures.
+intent ReportIndex(i: 0..1023, prefixCount: 0..1024, definitionId: 0..1024) -> 1..1024 {
+    uses [];
+    requires i >= prefixCount || definitionId > 0 && definitionId <= prefixCount;
+    ensures result == (i < prefixCount ? definitionId : i+1);
+}
+proc reportIndex implements ReportIndex {
+    [i,prefixCount,definitionId] return i < prefixCount ? definitionId : i+1;
+}
+
+intent ReportSeparator(layout: 0..3, i: 0..1023, prefixCount: 0..1024, raw: 0..1024) -> string {
+    uses [];
+    ensures result == (layout == 3 ? (i == 0 ? "],\"functions\":[" : ",") :
+        layout != 1 ? "" : i == prefixCount ? "],\"procedures\":[\n" : i == 0 ? "" :
+        raw > 0 && i < prefixCount ? "," : ",\n");
+}
+proc reportSeparator implements ReportSeparator {
+    [layout] if (layout == 3) { [i] return i == 0 ? "],\"functions\":[" : ","; }
+    [layout] if (layout != 1) { [] return ""; }
+    [i,prefixCount] if (i == prefixCount) { [] return "],\"procedures\":[\n"; }
+    [i] if (i == 0) { [] return ""; }
+    [raw,i,prefixCount] return raw > 0 && i < prefixCount ? "," : ",\n";
+}
+
+intent ReportLayout(command: string) -> 0..3 {
+    uses [];
+    ensures result == (command == "check" ? 2 : command == "graph" ? 1 : command == "effects" ? 3 : 0);
+}
+proc reportLayout implements ReportLayout {
+    [command] return command == "check" ? 2 : command == "graph" ? 1 : command == "effects" ? 3 : 0;
+}
+
+intent ReportOpening(mode: 0..3, raw: 0..1024) -> string {
+    uses [];
+    ensures result == (mode == 3 ? "{\"version\":1,\"buffers\":[" :
+        mode != 1 ? "" : raw > 0 ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n");
+}
+proc reportOpening implements ReportOpening {
+    [mode] if (mode == 3) { [] return "{\"version\":1,\"buffers\":["; }
+    [mode] if (mode != 1) { [] return ""; }
+    [raw] return raw > 0 ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n";
+}
+
+// Source closes each preceding clause as the next one opens. The graph
+// always has a requires field, including when the condition is absent.
+intent RequiresHead(json: 0..1, present: 0..1) -> string {
+    uses [];
+    ensures result == (json == 1 ? (present == 1 ? "],\"requires\":" : "],\"requires\":null") :
+        present == 1 ? ";\n    requires " : "");
+}
+proc requiresHead implements RequiresHead {
+    [json] if (json == 0) { [present] return present == 0 ? "" : ";\n    requires "; }
+    [present] return present == 1 ? "],\"requires\":" : "],\"requires\":null";
+}
+
+// The first write opens the optional array; later ones close the
+// preceding triple before opening their own.
+intent UpdateHead(name: string, offset: 0..15, total: 1..16, json: 0..1) -> string {
+    uses [];
+    requires offset < total && #name > 0 && #name <= 63;
+    ensures result == (json == 0 ? ";\n    updates " + name + "[" :
+        (offset == 0 ? (total == 1 ? ",\"updates\":[\"" : ",\"updates\":[[\"") : "],[\"") + name + "\",");
+}
+proc updateHeader implements UpdateHead {
+    [json] if (json == 0) { [name] return ";\n    updates " + name + "["; }
+    [offset,total,name] return (offset != 0 ? "],[\"" :
+        total > 1 ? ",\"updates\":[[\"" : ",\"updates\":[\"") + name + "\",";
+}
+
+intent OutcomeHead(json: 0..1, total: 0..16, alternatives: 0..1) -> string {
+    uses [];
+    ensures result == (json == 1 ? (total > 1 ? "]]" : total == 1 ? "]" : "") +
+        (alternatives == 1 ? ",\"allows\":" : ",\"ensures\":") :
+        alternatives == 1 ? ";\n    allows " : ";\n    ensures ");
+}
+proc outcomeHead implements OutcomeHead {
+    [json] if (json == 0) {
+        [alternatives] return alternatives == 0 ? ";\n    ensures " : ";\n    allows ";
+    }
+    [total,alternatives] return (total == 0 ? "" : total == 1 ? "]" : "]]") +
+        (alternatives == 0 ? ",\"ensures\":" : ",\"allows\":");
+}
+
+intent RangeHead<i64>(digits: string, width: 0..1024, unit: string, named: string, json: 0..1, formal: 0..1) -> string {
+    uses [WidthText,ShowUnit];
+    requires digits == "0123456789" && #unit <= 1025 && #named <= 63;
+    ensures result == (json == 1 && formal == 1 ? "" :
+        json == 0 && width == 0 ? ": " :
+        "[" + (#named > 0 ? (json == 1 ? "\"" + named + "\"" : named) :
+        (width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
+        (json == 1 ? "," : (#unit == 0 ? "" : " @" + unit) + "]: "));
+}
+proc rangeHead implements RangeHead {
+    [json,formal] if (json == 1 && formal == 1) { [] return ""; }
+    [json,width] if (json == 0 && width == 0) { [] return ": "; }
+    [named,json,widthText,digits,width] var label: string = #named > 0 ?
+        (json == 1 ? "\"" + named + "\"" : named) : widthText(digits,width);
+    [json,label,unit,showUnit] return "[" + label + (json == 1 ? "," : showUnit(unit,0) + "]: ");
+}
+
+intent RangeTail<i64>(digits: string, width: 0..1024, unit: string, plain: 0..1, formal: 0..1) -> string {
+    uses [ShowView,ShowUnit];
+    requires digits == "0123456789" && #unit <= 1025;
+    ensures result == (formal == 0 ? (plain == 1 && #unit > 0 ? ",null" : "") + (#unit == 0 ? "" : ",\"" + unit + "\"") + "]," :
+        "]" + (width == 0 ? "" : ",[" + ((width >= 1000 ? "10" : width < 100 ? "" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
+        (#unit == 0 ? "" : ",\"" + unit + "\"") + "]") + "]");
+}
+proc rangeTail implements RangeTail {
+    [formal] if (formal == 1) { [digits,width,unit,showView] return "]" + showView(digits,width,unit,1) + "]"; }
+    [plain,unit,showUnit] return (plain == 1 && #unit > 0 ? ",null" : "") + showUnit(unit,1) + "],";
 }

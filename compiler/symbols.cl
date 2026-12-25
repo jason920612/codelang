@@ -659,6 +659,15 @@ fn parameterRow implements ParameterRow {
     return [position] = position + 16384;
 }
 
+intent FormalPosition(descriptor: 1..24583) -> 0..8199 {
+    uses [];
+    requires descriptor <= 16383 || descriptor >= 16392;
+    ensures result == (descriptor <= 16383 ? 0 : descriptor - 16384);
+}
+fn formalPosition implements FormalPosition {
+    return [descriptor] = descriptor >= 16392 ? descriptor - 16384 : 0;
+}
+
 // Zero denotes a local declaration. Each group of eight parameter rows
 // belongs to one intent, starting at parameterRow(8).
 intent CellOwner(descriptor: 1..24583) -> 0..1024 {

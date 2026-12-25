@@ -240,7 +240,7 @@ TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "access
                     "reportSize", "reportMember", "reportLabel", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes",
-                    "main", "context", "effects", "effectRecord", "showEffects", "enforce", "emitModule", "traceDictionary")
+                    "main", "context", "reportProcs", "effectRecord", "showEffects", "enforce", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
@@ -319,10 +319,10 @@ INTEGER_INPUTS = {
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
 INTEGER_OUTPUTS = {
-    "showRange": [(at(k, "i"), "json") for k in ("varLo", "varHi")],
+    "showRange": [(["?:", "p", at(formal, "p"), at(local, "i")], "json")
+                  for formal, local in (("lower", "varLo"), ("upper", "varHi"))],
     "showExpr": [("v", 2), ("v", "mode")],
-    "showContract": [(at(k, "p"), "json") for k in ("lower", "upper")] +
-                    [(at(k, "s"), "json") for k in ("outLo", "outHi")],
+    "showContract": [(at(k, "s"), "json") for k in ("outLo", "outHi")],
     "showSource": [(at("cut", "f"), "json")],
     "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
@@ -1768,15 +1768,17 @@ def count_text(key):
 
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
+                    "reportLayout", "reportOpening", "reportIndex", "reportSeparator",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
                     "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
+                    "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
                     "literalRun", "callHead", "operatorText",
                     "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
-                     "showEdges", "effects")
+                     "showEdges")
 
 
 def check_format_contracts(functions):
@@ -1924,6 +1926,20 @@ def check_format_contracts(functions):
     label = ["?:", plain, join(prefix, "name"), ["?:", named, typed, untyped]]
     rule("argumentLabel", [["name", ["string"]], ["position", [0, 7]], ["hasType", bit], ["json", bit]],
          ["string"], ["==", "result", label], name_limit)
+    # A clause closes its predecessor. One graph update is a triple,
+    # while multiple updates require an additional enclosing array.
+    prelude = ["?:", graph, choice("present", '],"requires":', '],"requires":null'),
+               choice("present", ";\n    requires ", "")]
+    rule("requiresHead", [["json", bit], ["present", bit]], ["string"], ["==", "result", prelude])
+    updates = ["?:", ["==", "offset", 0], choice("total", ',"updates":["', ',"updates":[["'), ["text", '],["']]
+    entry = ["?:", plain, join(["text", ";\n    updates "], "name", ["text", "["]), join(updates, "name", ["text", '",'])]
+    rule("updateHeader", [["name", ["string"]], ["offset", [0, 15]], ["total", [1, 16]], ["json", bit]],
+         ["string"], ["==", "result", entry], ["&&", ["&&", ["<", "offset", "total"], name_limit[1]], name_limit[2]])
+    close = ["?:", [">", "total", 1], ["text", "]]"], choice("total", "]", "")]
+    outcome = ["?:", graph, join(close, choice("alternatives", ',"allows":', ',"ensures":')),
+               choice("alternatives", ";\n    allows ", ";\n    ensures ")]
+    rule("outcomeHead", [["json", bit], ["total", [0, 16]], ["alternatives", bit]],
+         ["string"], ["==", "result", outcome])
     source = join(choice("skipped", ";\n}\nunverified ", ";\n}\n"), choice("block", "proc ", "fn "),
                   "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
     record = choice("block", ',"body":', ',"nodes":[')
@@ -1999,6 +2015,24 @@ def check_format_contracts(functions):
                    select(five, 1, select(four, select(equal("locals", 1), 2, 0), -1)))
     modes("contextMode", [("argc", [3, 5]), *((k, bit) for k in ("links", "locals", "repeated", "reserved"))],
           [-1, 2], query)
+    layout, count, index = [0, 3], [0, 1024], [0, 1023]
+    modes("reportLayout", [("command", ["string"])], layout,
+          select(equal("command", "check"), 2,
+                 select(equal("command", "graph"), 1, select(equal("command", "effects"), 3, 0))))
+    version = select([">", "raw", 0], ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[\n'])
+    modes("reportOpening", [("mode", layout), ("raw", count)], ["string"],
+          select(equal("mode", 3), ["text", '{"version":1,"buffers":['], select(["!=", "mode", 1], ["text", ""], version)))
+    scheduled = ["&&", [">", "definitionId", 0], ["<=", "definitionId", "prefixCount"]]
+    rule("reportIndex", [["i", index], ["prefixCount", count], ["definitionId", count]], [1, 1024],
+         ["==", "result", select(["<", "i", "prefixCount"], "definitionId", ["+", "i", 1])],
+         ["||", [">=", "i", "prefixCount"], scheduled])
+    # Empty pure sections still need the graph's procedures field before the first raw record.
+    compact = ["&&", [">", "raw", 0], ["<", "i", "prefixCount"]]
+    separator = select(equal("i", 0), ["text", ""], select(compact, ["text", ","], ["text", ",\n"]))
+    separator = select(["==", "i", "prefixCount"], ["text", '],"procedures":[\n'], separator)
+    first_effect = select(equal("i", 0), ["text", '],"functions":['], ["text", ","])
+    modes("reportSeparator", [("layout", layout), ("i", index), ("prefixCount", count), ("raw", count)], ["string"],
+          select(equal("layout", 3), first_effect, select(["!=", "layout", 1], ["text", ""], separator)))
     label = ["?:", ["==", "skipped", 1], ["text", "EXEMPT "],
              ["?:", ["==", "relationOnly", 1], ["text", "RELATION "], ["text", "VERIFIED "]]]
     rule("reportHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit], ["relationOnly", bit]],
@@ -2022,7 +2056,9 @@ def check_format_contracts(functions):
          alphabet, uses=["WidthText"], width="i64")
     summary = join(["text", "EXEMPT "], count_text("raw"), ["text", " procedures, "],
                    count_text("buffers"), ["text", " buffers; dependencies checked\n"])
-    rule("rawSummary", [digits, ["raw", [1, 1024]], ["buffers", [0, 512]]], ["string"],
+    summary = select(["||", ["!=", "mode", 2], equal("raw", 0)], ["text", ""], summary)
+    summary = select(equal("mode", 3), ["text", "]}"], select(equal("mode", 1), ["text", "\n]}\n"], summary))
+    rule("rawSummary", [digits, ["raw", count], ["buffers", [0, 512]], ["mode", layout]], ["string"],
          ["==", "result", summary], alphabet, uses=["WidthText"], width="i64")
     start = ["?:", [">", "index", 1], ["text", ',["'], ["text", '["']]
     heading = ["?:", graph, join(start, "name", ["text", '",']), join(["text", "buffer "], "name", ["text", "["])]
@@ -2038,6 +2074,25 @@ def check_format_contracts(functions):
     rule("showView", [digits, ["width", [0, 1024]], ["unit", ["string"]], ["mode", [0, 2]]], ["string"],
          ["&&", ["==", "result", result], ["<=", size, 1035]], ["&&", alphabet, unit_limit],
          uses=["WidthText", "ShowUnit"], width="i64")
+    # A formal view follows the numeric range in JSON. Locals instead
+    # carry a leading width and a nullable value unit before the index unit.
+    view_args = [digits, ["width", [0, 1024]], ["unit", ["string"]]]
+    named_width = ["?:", graph, join(["text", '"'], "named", ["text", '"']), "named"]
+    label = ["?:", [">", ["#", "named"], 0], named_width, decimal]
+    graph_unit = ["?:", empty, ["text", ""], printed[2]]
+    source_unit = ["?:", empty, ["text", ""], printed[3]]
+    before = join(["text", "["], label, ["?:", graph, ["text", ","], join(source_unit, ["text", "]: "])])
+    head = ["?:", ["&&", graph, ["==", "formal", 1]], ["text", ""],
+            ["?:", ["&&", plain, ["==", "width", 0]], ["text", ": "], before]]
+    rule("rangeHead", view_args + [["named", ["string"]], ["json", bit], ["formal", bit]], ["string"],
+         ["==", "result", head], ["&&", ["&&", alphabet, unit_limit], ["<=", ["#", "named"], 63]],
+         uses=["WidthText", "ShowUnit"], width="i64")
+    missing = ["?:", ["&&", ["==", "plain", 1], [">", ["#", "unit"], 0]], ["text", ",null"], ["text", ""]]
+    view = ["?:", ["==", "width", 0], ["text", ""], join(["text", ",["], decimal, graph_unit, ["text", "]"])]
+    tail = ["?:", ["==", "formal", 0], join(missing, graph_unit, ["text", "],"]),
+            join(["text", "]"], view, ["text", "]"])]
+    rule("rangeTail", view_args + [["plain", bit], ["formal", bit]], ["string"], ["==", "result", tail],
+         ["&&", alphabet, unit_limit], uses=["ShowView", "ShowUnit"], width="i64")
     end = ["+", ["+", slot("left"), ["text", "+"]], decimal]
     test = ["+", ["+", end, ["text", "<="]], slot("right")]
     rule("emitBefore", [digits, capacity, ["left", [0, 63]], ["width", [1, 1024]], ["right", [0, 63]]],
@@ -2105,11 +2160,6 @@ def check_streams(procedures, bodies):
             writes = [s[1:] for s in graph_statements(p["body"]) if "cname" in s[0]]
             require(writes == [stream_name(*args) for args in operands[p["proc"]]],
                     p["proc"] + ": incorrect C name fragments")
-    # Unit suffixes are streamed from declared names, never from arbitrary
-    # string data. The native body key deliberately skips the suffix.
-    def suffix(table, index, mode):
-        return ["stream", call("put", call("showUnit", at(table, index), mode))]
-
     # Declarations, definitions and incremental keys must name the same owner.
     check_sites(procedures, "moduleSignature", {
         owner: [["do", call("moduleSignature", source)]] for owner, source in (
@@ -2151,16 +2201,10 @@ def check_streams(procedures, bodies):
         ["do", call("put", at("fnName", "entry"))],
         ["return", call("put", ["text", "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n"])]],
         "emitProcs: incorrect entry call")
-    check_sites(procedures, "showUnit", {
-        "showContract": [suffix("paramUnit", "p", "json"), suffix("outUnit", "s", "json")],
-        "showRange": [suffix("indexUnit", "i", 0), suffix("varUnit", "i", "json"), suffix("indexUnit", "i", 1)],
-    })
-    def view(mode):
-        row = parameter_row("p") if mode == 2 else "a"
-        unit = ["text", ""] if mode == 2 else at("indexUnit", row)
-        return ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", row), unit, mode))]
-
-    check_sites(procedures, "showView", {"showContract": [view(0), view(1)], "bodyKey": [view(2)],
+    # Native layout keys deliberately skip the index unit. Contract
+    # and source views are rendered by the checked range formatters.
+    view = ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", parameter_row("p")), ["text", ""], 2))]
+    check_sites(procedures, "showView", {"bodyKey": [view],
         "showC": [["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]]})
     check_sites(procedures, "emitWaves", {"showC": [["do", call("emitWaves", "f", 1)]],
                                          "context": [["do", call("emitWaves", "f", 0)]]})
@@ -2174,7 +2218,7 @@ def check_streams(procedures, bodies):
             ["do", call("quote", parameter)], ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
             ["if", ["==", at("paramUnit", "p"), ["text", "$string"]], [["do", call("put", ["text", "t"])]], []],
             ["if", at("updateCount", "p"), [["do", call("put", ["text", "!"])]], []],
-            ["if", width, [view(2)], []], ["set", "j", ["+", "j", 1]]]]],
+            ["if", width, [view], []], ["set", "j", ["+", "j", 1]]]]],
         "bodyKey: incorrect parameter identity or array width")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
@@ -2280,10 +2324,11 @@ def check_command_routes(main):
         when(at("diagnostics"), done("showEffects", -1)),
         when(["&&", "seq", ["!=", "command", ["text", "check"]]], warn("unverified procedures: "),
              ["do", call("warnNum", ["-", at("nf"), at("pureCount")])], warn("\n")),
-        *(when(eq("command", k), ["do", call(k)], newline) for k in ("effects", "contracts")),
+        when(eq("command", "effects"), ["do", call("reportProcs", 3)], newline),
+        when(eq("command", "contracts"), ["do", call("contracts")], newline),
         when(context, ["var", "query", query], when(["<", "query", 0], ["return", 2]),
              when(["!", "query"], done("context", owner)), batch),
-        when(["!", "mode"], done("reportProcs", eq("command", "graph"), "seq", eq("command", "check"))),
+        when(["!", "mode"], done("reportProcs", call("reportLayout", "command"))),
         ["var", "f", at("fnIndex", owner)], when(["!", "f"], ["do", call("issue", 1, unknown, owner)]),
         when(context, ["do", call("localGraph", "f", ["?:", eq("argc", 5), target, whole], "links")], newline),
         when([">=", "mode", 3], done("emitModule", "f", ["-", "mode", 3])),
@@ -2293,7 +2338,7 @@ def check_command_routes(main):
 
 
 def check_reports(procedures, bodies):
-    """Both graph versions follow the same schedule, with distinct separators."""
+    """The shared schedule emits buffers before effects and between graph sections."""
     from prove_runtime import require
 
     def output(value):
@@ -2309,45 +2354,37 @@ def check_reports(procedures, bodies):
         return ["set", name, ["+", name, 1]]
 
     check_command_routes(bodies["main"])
-    require([p["args"] for p in procedures if p["proc"] == "reportProcs"] == [["json", "seq", "check"]],
+    require([p["args"] for p in procedures if p["proc"] == "reportProcs"] == [["mode"]],
             "reportProcs: incorrect arguments")
-    version = ["?:", "seq", ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[\n']]
-    separator = ["?:", "seq", ["text", ","], ["text", ",\n"]]
+    graph, checking, effects = (["==", "mode", i] for i in (1, 2, 3))
     spec = at("spec", "f")
     check = [stream("reportHead", at("fnName", "f"), at("contract", "f"), at("exempt", "f"), at("multiResult", spec)),
              stream("reportPaths", DECIMAL_DIGITS, at("paths", "f"), at("split", "f"))]
-    render = [when(["&&", "json", "i"], output(separator)), ["do", call("showSource", "f", "json")]]
-    def buffers(mode):
-        close = ["?:", "json", ["text", "]"], ["text", "];\n"]] if mode == "json" else "]"
-        return ["while", ["<=", "b", at("nb")], [
-            stream("bufferLabel", at("bufName", "b"), "b", mode), ["do", call("num", at("size", "b"))],
-            output(close), step("b")]]
+    render = [stream("reportSeparator", "mode", "i", "n", "raw"),
+              ["if", effects, [["do", call("effectRecord", "f", 0)]], [["do", call("showSource", "f", "mode")]]]]
+    buffers = ["while", ["<=", "b", at("nb")], [
+        stream("bufferLabel", at("bufName", "b"), "b", ["%", "mode", 2]), ["do", call("num", at("size", "b"))],
+        output(["?:", "mode", ["text", "]"], ["text", "];\n"]]), step("b")]]
 
     edge = at("edge", "list")
     require(bodies["showEdges"] == [
         output("["), ["var", "start", "list"], ["while", edge, [
             stream("argumentLabel", edge, ["!=", "list", "start"], 0, "json"), step("list")]],
         ["return", call("put", ["text", "]"])]], "showEdges: incorrect dependency order or separator")
-    require(bodies["effects"][:4] == [
-        output('{"version":1,"buffers":['), ["var", "b", 1], buffers(1), output('],"functions":[')],
-        "effects: incorrect buffer list")
-    tail = ["while", ["<", "i", at("nf")], [
-        when(["&&", "json", [">", "i", at("pureCount")]], output(",\n")),
-        step("i"), ["do", call("showSource", "i", "json")]]]
-    summary = stream("rawSummary", DECIMAL_DIGITS, ["-", at("nf"), "i"], at("nb"))
     require(bodies["reportProcs"] == [
-        when("json", output(version)), ["var", "i", 0], ["while", ["<", "i", at("pureCount")], [
-            ["var", "f", at("schedule", "i")], ["if", "check", check, render], step("i")]],
-        when("seq", ["if", "check", [summary], [
-            when("json", output('],"buffers":[')), ["var", "b", 1], buffers("json"),
-            when("json", output('],"procedures":[\n')), tail]]),
-        ["return", call("put", ["?:", "json", ["text", "\n]}\n"], ["text", ""]])]],
+        ["var", "n", at("pureCount")], ["var", "raw", ["-", at("nf"), "n"]],
+        stream("reportOpening", "mode", "raw"), ["var", "i", 0],
+        ["while", ["<", "i", ["?:", checking, "n", at("nf")]], [
+            when(["==", "i", ["?:", effects, 0, "n"]], when(graph, output('],"buffers":[')), ["var", "b", 1], buffers),
+            ["var", "f", call("reportIndex", "i", "n", at("schedule", "i"))],
+            ["if", checking, check, render], step("i")]],
+        stream("rawSummary", DECIMAL_DIGITS, "raw", at("nb"), "mode"), ["return", 0]],
         "reportProcs: incorrect report output")
 
     # Graph keys contain imports, interface keys exclude them. Both end
     # immediately after the postcondition when requested without a body.
     check_sites(procedures, "showSource", {
-        "reportProcs": [["do", call("showSource", key, "json")] for key in ("f", "i")],
+        "reportProcs": [["do", call("showSource", "f", "mode")]],
         "context": [["do", call("showSource", "f", 1)]],
         "describe": [["do", call("showSource", "f", 3)]],
         "contracts": [["do", call("showSource", "f", 2)]],
@@ -2356,28 +2393,50 @@ def check_reports(procedures, bodies):
     def spelling(graph, source):
         return ["?:", "json", ["text", graph], ["text", source]]
 
-    def type_range(unit, key, low, high):
-        return ["if", ["==", at(unit, key), ["text", "$string"]], [output(spelling('"string"', "string"))], [
-            ["do", call("showNumber", at(low, key), "json")], output(spelling(",", "..")),
-            ["do", call("showNumber", at(high, key), "json")], stream("showUnit", at(unit, key), "json")]]
+    def bounds(low, high, unit):
+        return [["do", call("showNumber", low, "json")], output(spelling(",", "..")),
+                ["do", call("showNumber", high, "json")], stream("showUnit", unit, "json")]
 
-    def view(flag):
-        return stream("showView", DECIMAL_DIGITS, at("extent", "a"), at("indexUnit", "a"), flag)
+    # Select the local or formal row before the first read of typed[].
+    # Only locals have a typed[] entry or a named length.
+    def select(formal, local):
+        return ["?:", "p", at(formal, "p"), at(local, "i")]
+
+    text = ["text", "$string"]
+    as_text = ["?:", "json", ["?:", "p", ["text", '"string"]]'], ["text", '[0,"string"],']], ["text", ": string"]]
+    view = (DECIMAL_DIGITS, at("extent", "i"), at("indexUnit", "i"))
+    formal = ["!=", "p", 0]
+    require([p["args"] for p in procedures if p["proc"] == "showRange"] == [["i", "json"]]
+            and bodies["showRange"] == [
+                ["var", "p", call("formalPosition", "i")],
+                when(["&&", ["!", "p"], ["!", at("typed", "i")]], ["return", 0]),
+                ["var", "u", select("paramUnit", "varUnit")],
+                when(["==", "u", text], ["return", call("put", as_text)]),
+                stream("rangeHead", *view, at("lengthName", "i"), "json", formal),
+                *bounds(select("lower", "varLo"), select("upper", "varHi"), "u"),
+                when("json", stream("rangeTail", *view, ["==", "u", 0], formal)),
+                ["return", 0]], "showRange: inconsistent declaration row or range")
 
     name, rule, skip = at("fnName", "f"), at("intentName", "s"), at("exempt", "f")
     contract_uses = ["do", call("showEdges", at("uses", "s"), 1)]
     inputs = ["<", "j", at("arity", "f")]
+    parameters = at("local", ["+", ["*", "f", 64], "j"])
+    position = ["+", ["*", "s", 8], "j"]
+    result_unit = at("outUnit", "s")
     require([p["args"] for p in procedures if p["proc"] == "showContract"] == [["f", "s", "json", "includeUses"]]
             and bodies["showContract"] == [
-                stream("contractHead", name, rule, at("wide", "s"), skip, "json"),
-                when("json", when("includeUses", output(',"uses":'), contract_uses), output(',"inputs":[')),
+                ["if", "s", [stream("contractHead", name, rule, at("wide", "s"), skip, "json"),
+                    when("json", when("includeUses", output(',"uses":'), contract_uses), output(',"inputs":['))],
+                    [stream("rawHead", name, "json")]],
                 ["var", "j", 0], ["while", inputs, [
-                    ["var", "p", ["+", ["*", "s", 8], "j"]],
-                    stream("argumentLabel", at("parameter", "p"), "j", 1, "json"),
-                    ["var", "a", parameter_row("p")], when(["!", "json"], view(0), output(": ")),
-                    type_range("paramUnit", "p", "lower", "upper"), when("json", output("]"), view(1), output("]")),
+                    stream("argumentLabel", parameters, "j", ["!=", "s", 0], "json"),
+                    when("s", ["do", call("showRange", parameter_row(position), "json")]),
                     step("j")]],
-                output(spelling('],"output":[', ") -> ")), type_range("outUnit", "s", "outLo", "outHi"),
+                when(["!", "s"], output(spelling('],"uses":', ") uses ")), ["do", call("showEdges", at("uses", "f"), "json")],
+                     ["return", call("put", spelling(',"body":', " "))]),
+                output(spelling('],"output":[', ") -> ")),
+                ["if", ["==", result_unit, text], [output(spelling('"string"', "string"))],
+                 bounds(at("outLo", "s"), at("outHi", "s"), result_unit)],
                 ["return", 0]], "showContract: inconsistent input, output or arithmetic mode")
 
     walk = bodies["showSource"]
@@ -2391,25 +2450,22 @@ def check_reports(procedures, bodies):
         when("json", output("]"))]
     split = at("split", "f")
     pre, multiple = at("pre", "s"), at("multiResult", "s")
-    post = ["?:", "json", ["?:", multiple, ["text", ',"allows":'], ["text", ',"ensures":']],
-            ["?:", multiple, ["text", "    allows "], ["text", "    ensures "]]]
-    interface = [["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])],
-             ["if", "json", [output('],"requires":')], [
-                 output(" {\n    uses "), ["do", call("showEdges", at("uses", "s"), 0)], output(";\n")]],
-             ["if", pre, [when(["!", "json"], output("    requires ")), ["do", call("showExpr", pre, "json")],
-                          when(["!", "json"], output(";\n"))], [when("json", output("null"))]],
-             ["do", call("showUpdate", "s", "json")], output(post), ["do", call("showExpr", at("post", "s"), "json")],
+    interface = [when(["!", "json"], output(" {\n    uses "), ["do", call("showEdges", at("uses", "s"), 0)]),
+             stream("requiresHead", "json", ["!=", pre, 0]), when(pre, ["do", call("showExpr", pre, "json")]),
+             ["var", "n", at("updateSize", "s")], ["var", "j", 0], ["while", ["<", "j", "n"], [
+                 ["var", "u", ["+", ["*", "s", 16], "j"]],
+                 stream("updateHeader", at("parameter", at("updateParam", "u")), "j", "n", "json"),
+                 ["do", call("showExpr", at("updateIndex", "u"), "json")], output(spelling(",", "] = ")),
+                 ["do", call("showExpr", at("updateValue", "u"), "json")], step("j")]],
+             stream("outcomeHead", "json", "n", multiple), ["do", call("showExpr", at("post", "s"), "json")],
              when([">=", "mode", 2], ["return", call("put", ["text", "}"])])]
     typed = [["if", ["==", "mode", 4], [["do", call("showEdges", at("uses", "s"), 1)]], interface],
              stream("implementationHead", name, rule, skip, ["!=", body, 0], "json")]
-    raw = [stream("rawHead", name, "json"), ["var", "j", 0], ["while", inputs, [
-        stream("argumentLabel", at("local", ["+", ["*", "f", 64], "j"]), "j", 0, "json"), step("j")]],
-        output(spelling('],"uses":', ") uses ")), ["do", call("showEdges", at("uses", "f"), "json")],
-        output(spelling(',"body":', " "))]
     end = ["?:", "json", ["text", "}"], ["?:", "s", ["text", "}\n\n"], ["text", "}\n"]]]
     require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "mode"]]
             and walk == [["var", "json", ["!=", "mode", 0]], ["var", "s", spec],
-                ["if", "s", typed, raw],
+                when(["||", ["!", "s"], ["!=", "mode", 4]], ["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])]),
+                when("s", *typed),
                 ["if", body, [["do", call("showBlock", body, "json", 0)]], nodes],
                 when(split, stream("splitHead", split, "json"), ["do", call("showNumber", at("cut", "f"), "json")],
                      output(spelling("]", "; }\n"))),
@@ -2427,8 +2483,13 @@ def check_format_output(procedures):
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
-                         ("argumentLabel", {"showContract", "showSource", "showEdges", "effectRecord"}),
-                         ("bufferLabel", {"reportProcs", "effects"}), ("rawHead", {"showSource"}),
+                         ("argumentLabel", {"showContract", "showEdges", "effectRecord"}),
+                         ("reportLayout", {"main"}), ("rawHead", {"showContract"}),
+                         *((name, {"reportProcs"}) for name in ("reportOpening", "reportIndex", "bufferLabel",
+                                                               "reportHead", "reportPaths", "reportSeparator", "rawSummary")),
+                         ("showRange", {"showBlock", "showContract"}), ("showUnit", {"showRange", "showContract"}),
+                         ("formalPosition", {"showRange"}), ("rangeHead", {"showRange"}), ("rangeTail", {"showRange"}),
+                         ("requiresHead", {"showSource"}), ("updateHeader", {"showSource"}), ("outcomeHead", {"showSource"}),
                          ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}),
                          ("literalCode", {"showExpr"}), ("literalEnd", {"showExpr"}),
@@ -3434,7 +3495,7 @@ def extent_binding():
 
 BINDING_FUNCTIONS = ("setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
                      "transition", "bindingFault", "beginBinding", "beginExpression", "writeGate", "publishLocal", "requireWrite",
-                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
+                     "parameterRow", "formalPosition", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
                      "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
                      "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "edgeFault")
@@ -3746,6 +3807,10 @@ def check_binding_rules(functions):
     rule("parameterRow", [["position", [8, 1025 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
          both(["==", "result", ["+", "position", STATEMENT_ROWS]],
               ["==", ["-", "result", STATEMENT_ROWS], "position"], [">", "result", LAST_STATEMENT]), full_post=True)
+    local = ["<=", "descriptor", LAST_STATEMENT]
+    rule("formalPosition", [["descriptor", [1, DECLARATION_ROWS - 1]]], [0, 1025 * 8 - 1],
+         ["?:", local, 0, ["-", "descriptor", STATEMENT_ROWS]],
+         either(local, [">=", "descriptor", STATEMENT_ROWS + 8]))
     rule("viewSlot", [["specId", [1, 1024]], ["position", [0, 7]], ["width", [0, 1024]]],
          [0, DECLARATION_ROWS - 1], ["?:", ["==", "width", 0], 0,
          ["+", ["+", STATEMENT_ROWS, ["*", "specId", 8]], "position"]], uses=["ParameterRow"])
@@ -6739,7 +6804,7 @@ def check_policy(procedures, functions, block):
         return ["do", call(name, *args)]
 
     def by_fault(body, intent):
-        return ["?:", ["==", "fault", 1], body, intent]
+        return ["?:", "fault", intent, body]
 
     failure = do("issue", by_fault(at("fnLine", "f"), at("intentLine", "s")),
                  by_fault(["text", "unverified-forbidden"], ["text", "unique-intent-required"]),
@@ -6747,12 +6812,12 @@ def check_policy(procedures, functions, block):
     active = ["||", "strict", at("projectPolicy")]
     fault = call("strictViolation", "f", at("pureCount"), at("exempt", "f"), at("multiResult", "s"))
     require(block("enforce")[:2] == [["var", "f", 1], ["while", ["&&", active, ["<=", "f", at("nf")]], [
-        ["var", "s", at("spec", "f")], ["var", "fault", fault], ["if", "fault", [failure], []],
+        ["var", "s", at("spec", "f")], ["var", "fault", ["-", fault, 1]], ["if", [">=", "fault", 0], [failure], []],
         ["set", "f", ["+", "f", 1]]]]], "enforce: wrong strict exemption gate")
     effects = ["%", "pos", 2]
     selection = call("baselinePath", "pos", "preview", ["slice", "projectPolicy", 1, 2], "lock", "accessLock")
     mismatch = ["?:", effects, ["text", "effect-mismatch"], ["text", "contract-mismatch"]]
-    compare = [do("capture"), ["if", effects, [do("effects")], [do("contracts")]],
+    compare = [do("capture"), ["if", effects, [do("reportProcs", 3)], [do("contracts")]],
                ["if", ["!", call("matchFile", "path")], [do("issue", 1, mismatch, "path")], []]]
     require(block("enforce")[2:] == [
         ["var", "pos", 0], ["while", ["<", "pos", 4], [
@@ -6865,7 +6930,8 @@ def check_reachability(procedures, functions, block, record):
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord", "main"},
               "listedMode": {"effectRecord", "showEffects", "summarize"},
               "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
-              "effectRecord": {"context", "effects"}, "calledFunction": {"context", "summarize"},
+              "effectRecord": {"context", "reportProcs"}, "reportProcs": {"main", "enforce"},
+              "calledFunction": {"context", "summarize"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
               "traceDeclare": {"traceBindings"},
@@ -7180,8 +7246,8 @@ def check_trace_storage(procedures, functions):
                 yield from walk(part)
         return list(walk(block(owner)))
 
-    ordered = ["?:", ["<=", "f", at("pureCount")], at("schedule", ["-", "f", 1]), "f"]
-    require(calls("effects", "effectRecord") == [[ordered, 0]]
+    require(calls("reportProcs", "reportIndex") == [["i", "n", at("schedule", "i")]]
+            and calls("reportProcs", "effectRecord") == [["f", 0]]
             and calls("context", "effectRecord") == [["f", 1]]
             and calls("effectRecord", "showEffects") == [[0], ["f"]],
             "incorrect direct or reachable effect request")

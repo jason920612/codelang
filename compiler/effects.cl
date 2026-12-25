@@ -61,27 +61,6 @@ unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCo
     [put] put("]}");
     [query,showEffects,f] return query ? showEffects(f) : 0;
 }
-// Store direct edges once. The whole surface is checked before publishing
-// any result. No transitive lists are duplicated in this file.
-// Use the same dependency order as graph and source for contracted
-// definitions. Raw procedures retain their declaration order.
-unverified proc effects() uses [put,nb,bufferLabel,bufName,num,size,nf,pureCount,schedule,effectRecord] {
-    [put] put("{\"version\":1,\"buffers\":[");
-    [] var b = 1;
-    [b,nb] while (b<=nb[0]) {
-        [put,bufferLabel,bufName,b] stream put(bufferLabel(bufName[b],b,1));
-        [num,size,b] num(size[b]); [put] put("]");
-        [b] b = b+1;
-    }
-    [put] put("],\"functions\":[");
-    [] var f = 1;
-    [f,nf] while (f<=nf[0]) {
-        [f] if (f>1) { [put] put(","); }
-        [effectRecord,f,pureCount,schedule] effectRecord(f<=pureCount[0] ? schedule[f-1] : f,0);
-        [f] f = f+1;
-    }
-    [put] return put("]}");
-}
 buffer reached[1025];
 buffer pending[1025];
 // A symbol query and a local graph query are separate commands. Use

@@ -46,14 +46,15 @@ unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnNa
     }
     [put] return put("]}");
 }
-unverified proc enforce(strict,lock,accessLock,preview) uses [strictViolation,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,baselinePath,capture,effects,contracts,matchFile] {
+unverified proc enforce(strict,lock,accessLock,preview) uses [strictViolation,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,baselinePath,capture,reportProcs,contracts,matchFile] {
     [] var f = 1;
     [strict,projectPolicy,f,nf] while ((strict || projectPolicy[0]) && f<=nf[0]) {
         [spec,f] var s = spec[f];
-        [strictViolation,f,pureCount,exempt,multiResult,s] var fault = strictViolation(f,pureCount[0],exempt[f],multiResult[s]);
-        [fault] if (fault) {
-            [issue,fault,fnLine,f,intentLine,s,fnName,intentName] issue(fault==1 ? fnLine[f] : intentLine[s],
-                fault==1 ? "unverified-forbidden" : "unique-intent-required",fault==1 ? fnName[f] : intentName[s]);
+        // Shift to -1 for success, 0 for an exemption and 1 for a nonunique result.
+        [strictViolation,f,pureCount,exempt,multiResult,s] var fault = strictViolation(f,pureCount[0],exempt[f],multiResult[s])-1;
+        [fault] if (fault>=0) {
+            [issue,fault,fnLine,f,intentLine,s,fnName,intentName] issue(fault ? intentLine[s] : fnLine[f],
+                fault ? "unique-intent-required" : "unverified-forbidden",fault ? intentName[s] : fnName[f]);
         }
         [f] f = f+1;
     }
@@ -63,7 +64,7 @@ unverified proc enforce(strict,lock,accessLock,preview) uses [strictViolation,pr
         [baselinePath,pos,preview,projectPolicy,lock,accessLock] var path = baselinePath(pos,preview,projectPolicy[1,2],lock,accessLock);
         [path] if (path) {
             [capture] capture();
-            [pos] if (pos%2) { [effects] effects(); } else { [contracts] contracts(); }
+            [pos] if (pos%2) { [reportProcs] reportProcs(3); } else { [contracts] contracts(); }
             [matchFile,path] if (!matchFile(path)) {
                 [issue,pos,path] issue(1,pos%2 ? "effect-mismatch" : "contract-mismatch",path);
             }
@@ -104,7 +105,7 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
     [put] return put("}\n");
 }
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
+unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,reportLayout,fnIndex,issue,emitProcs,emitPure,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -152,7 +153,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,e
     [seq,command] if (seq && command!="check") {
         [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
     }
-    [command] if (command=="effects") { [effects] effects(); [complete,put] return complete(put("\n")); }
+    [command] if (command=="effects") { [reportProcs] reportProcs(3); [complete,put] return complete(put("\n")); }
     [command] if (command=="contracts") { [contracts] contracts(); [complete,put] return complete(put("\n")); }
     [mode] if (mode==6) {
         // Argument 3 exists even for a batch --links query. Only the
@@ -172,7 +173,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,e
             [complete,put] return complete(put("]}\n"));
         }
     }
-    [mode] if (!mode) { [complete,reportProcs,command,seq] return complete(reportProcs(command=="graph",seq,command=="check")); }
+    [mode] if (!mode) { [complete,reportProcs,reportLayout,command] return complete(reportProcs(reportLayout(command))); }
     [fnIndex,arg] var f = fnIndex[arg(3)];
     [f] if (!f) { [issue,mode,arg] issue(1,mode==6 ? "unknown-symbol" : "unknown-entry",arg(3)); }
     [mode] if (mode==6) {

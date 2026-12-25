@@ -80,25 +80,18 @@ unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,readWord,error
     [json] if (json) { [need] need("]"); }
     [need,json] return need(json ? "," : ";");
 }
-unverified proc showRange(i,json) uses [lengthName,quote,varUnit,indexUnit,showUnit,typed,extent,put,num,showNumber,varLo,varHi] {
-    [typed,i] if (!typed[i]) { [] return 0; }
-    [varUnit,i] if (varUnit[i]=="$string") { [put,json] return put(json ? "[0,\"string\"]," : ": string"); }
-    [json,extent,i] if (json || extent[i]) {
-        [put] put("[");
-        [lengthName,i] if (lengthName[i]) {
-            [json] if (json) { [quote,lengthName,i] quote(lengthName[i]); }
-            else { [put,lengthName,i] put(lengthName[i]); }
-        } else { [num,extent,i] num(extent[i]); }
-        [json] if (!json) { [put,showUnit,indexUnit,i] stream put(showUnit(indexUnit[i],0)); }
-        [put,json] put(json ? "," : "]");
-    }
-    [json] if (!json) { [put] put(": "); }
-    [showNumber,varLo,i,json] showNumber(varLo[i],json); [put,json] put(json ? "," : ".."); [showNumber,varHi,i,json] showNumber(varHi[i],json);
-    [put,showUnit,varUnit,i,json] stream put(showUnit(varUnit[i],json));
+unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,paramUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,lower,upper,varLo,varHi,showUnit] {
+    [formalPosition,i] var p = formalPosition(i);
+    [p,typed,i] if (!p && !typed[i]) { [] return 0; }
+    [p,paramUnit,varUnit,i] var u = p ? paramUnit[p] : varUnit[i];
+    [u] if (u=="$string") { [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string"); }
+    [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
+        stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
+    [showNumber,p,lower,varLo,i,json] showNumber(p ? lower[p] : varLo[i],json); [put,json] put(json ? "," : "..");
+    [showNumber,p,upper,varHi,i,json] showNumber(p ? upper[p] : varHi[i],json);
+    [put,showUnit,u,json] stream put(showUnit(u,json));
     [json] if (json) {
-        [indexUnit,i,varUnit] if (indexUnit[i] && !varUnit[i]) { [put] put(",null"); }
-        [put,showUnit,indexUnit,i] stream put(showUnit(indexUnit[i],1));
-        [put] put("],");
+        [put,rangeTail,extent,i,indexUnit,u,p] stream put(rangeTail("0123456789",extent[i],indexUnit[i],u==0,p!=0));
     }
     [] return 0;
 }

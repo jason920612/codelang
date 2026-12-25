@@ -140,44 +140,39 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
     [put,part,lead,indent,d] put(part(lead,0,indent(d)));
     [put] return put("}");
 }
-// Walk the verified schedule once. Only a version 2 program has
-// a buffer table and a trailing sequence of raw procedures.
-unverified proc reportProcs(json,seq,check) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel] {
-    [json] if (json) { [put,seq] put(seq ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[\n"); }
+// Modes 0..3 print source, graph, checks and effects. Effects list
+// buffers first. Source and graph list them before the raw procedures.
+// Checks visit the scheduled prefix only and summarize the raw suffix.
+unverified proc reportProcs(mode) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+    [pureCount] var n = pureCount[0];
+    [nf,n] var raw = nf[0]-n;
+    [put,reportOpening,mode,raw] stream put(reportOpening(mode,raw));
     [] var i = 0;
-    [i,pureCount] while (i<pureCount[0]) {
-        [schedule,i] var f = schedule[i];
-        [check] if (check) {
+    [i,mode,n,nf] while (i<(mode==2 ? n : nf[0])) {
+        [i,mode,n] if (i==(mode==3 ? 0 : n)) {
+            [mode] if (mode==1) { [put] put("],\"buffers\":["); }
+            [] var b = 1;
+            [b,nb] while (b<=nb[0]) {
+                [put,bufferLabel,bufName,b,mode] stream put(bufferLabel(bufName[b],b,mode%2));
+                [num,size,b] num(size[b]);
+                [put,mode] put(mode ? "]" : "];\n");
+                [b] b = b+1;
+            }
+        }
+        [reportIndex,i,n,schedule] var f = reportIndex(i,n,schedule[i]);
+        [mode] if (mode==2) {
             [put,reportHead,fnName,f,contract,exempt,multiResult,spec]
                 stream put(reportHead(fnName[f],contract[f],exempt[f],multiResult[spec[f]]));
             [put,reportPaths,paths,f,split] stream put(reportPaths("0123456789",paths[f],split[f]));
         } else {
-            [json,i] if (json && i) { [put,seq] put(seq ? "," : ",\n"); }
-            [showSource,f,json] showSource(f,json);
+            [put,reportSeparator,mode,i,n,raw] stream put(reportSeparator(mode,i,n,raw));
+            [mode] if (mode==3) { [effectRecord,f] effectRecord(f,0); }
+            else { [showSource,f,mode] showSource(f,mode); }
         }
         [i] i = i+1;
     }
-    [seq] if (seq) {
-        [check] if (check) {
-            [put,rawSummary,nf,i,nb] stream put(rawSummary("0123456789",nf[0]-i,nb[0]));
-        } else {
-            [json] if (json) { [put] put("],\"buffers\":["); }
-            [] var b = 1;
-            [b,nb] while (b<=nb[0]) {
-                [put,bufferLabel,bufName,b,json] stream put(bufferLabel(bufName[b],b,json));
-                [num,size,b] num(size[b]);
-                [put,json] put(json ? "]" : "];\n");
-                [b] b = b+1;
-            }
-            [json] if (json) { [put] put("],\"procedures\":[\n"); }
-            [i,nf] while (i<nf[0]) {
-                [json,i,pureCount] if (json && i>pureCount[0]) { [put] put(",\n"); }
-                [i] i = i+1;
-                [showSource,i,json] showSource(i,json);
-            }
-        }
-    }
-    [put,json] return put(json ? "\n]}\n" : "");
+    [put,rawSummary,mode,raw,nb] stream put(rawSummary("0123456789",raw,nb[0],mode));
+    [] return 0;
 }
 
 // A one-hop view for an editor. Never expand the bodies of other functions.
