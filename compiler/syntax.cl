@@ -77,15 +77,13 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
     [n] return n;
 }
 unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
-unverified proc pop() uses [cursor,currentToken,nextToken,error,setToken,tokens] {
+// A zero request reads the current spelling. The checked cursor rule
+// decides matches and updates both cells, including on a failed probe.
+unverified proc take(s) uses [pop,cursor,currentToken,nextToken,error,tokens] {
     [nextToken,cursor,currentToken] var next = nextToken(cursor,currentToken);
-    [next,cursor] if (next==cursor[0]) { [error] error("unexpected-eof"); }
-    [setToken,cursor,currentToken,next,tokens] return setToken(cursor,currentToken,next,tokens[next]);
-}
-unverified proc take(s) uses [peek,pop,currentToken] {
-    [peek,s,currentToken] if (peek(currentToken,"$string")!=s) { [] return 0; }
-    [pop] pop();
-    [] return 1;
+    [pop,cursor,currentToken,tokens,next,s] var value = pop(cursor,currentToken,tokens[next],s);
+    [value] if (value<0) { [error] error("unexpected-eof"); }
+    [value] return value;
 }
 unverified proc need(s) uses [take,issue,row,currentToken] {
     [take,s] if (!take(s)) { [issue,row,s,currentToken] issue(row(currentToken),"expected",s); }
@@ -94,7 +92,7 @@ unverified proc need(s) uses [take,issue,row,currentToken] {
 buffer wire[1];
 // asName distinguishes identifiers from quoted text such as operators,
 // project paths and field names. Only consume a fully checked word.
-unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,alpha,byte,len,wordByte,pop] {
+unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,error,tokenText,alpha,byte,len,wordByte,take] {
     [wordMode,asName,wire,tokenKind,currentToken] var mode = wordMode(asName,wire[0]!=0,tokenKind(currentToken[0]));
     [mode] if (mode<0) { [error,mode] error(mode==-2 ? "expected-name" : "graph-string"); }
     [mode] if (mode) {
@@ -107,11 +105,11 @@ unverified proc readWord(asName) uses [wordMode,wire,tokenKind,currentToken,erro
             [j] j = j+1;
         }
     }
-    [pop] return pop();
+    [take] return take(0);
 }
 // Mode 3 applies graph spelling rules even before the version is known.
 // Leave the cursor at the offending token until all digits are accepted.
-unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue,pop] {
+unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue] {
     [mode,take] var minus = mode==2 && take("-");
     [mode,wire] var json = mode==3 || wire[0]!=0;
     [tokenText,currentToken] var raw = tokenText(currentToken[0]);
@@ -129,7 +127,7 @@ unverified proc integer(mode) uses [take,wire,tokenText,currentToken,integerToke
         [i] i = i+1;
     }
     [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
-    [pop] pop();
+    [take] take(0);
     [decimalValue,neg,x] return decimalValue(x,neg);
 }
 
@@ -284,7 +282,7 @@ unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byt
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,pop,readWord,currentToken] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,readWord,currentToken] {
     [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -305,13 +303,13 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
         [append,make,at,inner] return append(make("neg",0,at),inner);
     }
     [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(0),at); }
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,pop,at] return make("text",pop(),at); }
+    [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,take,at] return make("text",take(0),at); }
     [readWord] var name = readWord(1);
     [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }
     [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
     [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,pop,parseExpr,append,make,need,currentToken] {
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,take,parseExpr,append,make,need,currentToken] {
     [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
     [primary,depth,level] var x = primary(depth,level);
@@ -319,7 +317,7 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,pee
     [prec,byte,look] var strength = prec(byte(look,0),byte(look,1));
     [strength,p] while (strength>=p) {
         [row,currentToken] var at = row(currentToken);
-        [pop] var k = pop();
+        [take] var k = take(0);
         [parseExpr,strength,depth,level] var y = parseExpr(strength+1,depth+1,level+1);
         [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
         [peek,currentToken] look = peek(currentToken,"$string");
@@ -327,7 +325,7 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,pee
     }
     [p,look] if (p==1 && look=="?") {
         [row,currentToken] var at = row(currentToken);
-        [pop] pop();
+        [take] take(0);
         [parseExpr,depth,level] var whenTrue = parseExpr(1,depth+1,level+1);
         [need] need(":");
         [parseExpr,depth,level] var whenFalse = parseExpr(1,depth+1,level+1);

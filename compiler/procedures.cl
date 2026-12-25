@@ -32,7 +32,7 @@ unverified proc readBuffer() uses [nb,nextIndex,error,bufLine,row,readWord,built
     [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
     [need] return need("]");
 }
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,pop,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
+unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,nextIndex,readProof,readRange,error,need,take,stTop,after,stLine,row,deps,edges,peek,action,rhs,expr,yes,procBlock,no,variable,readWord,op,lhs,currentToken] {
     [depth] if (depth>48) { [error] error("limit"); }
     [need] need("{");
     [] var start = 0;
@@ -49,7 +49,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
         [deps,i,edges] deps[i] = edges();
         [peek,currentToken] var k = peek(currentToken,"$string");
         [k] if (k=="if" || k=="while") {
-            [action,i,pop] action[i] = pop();
+            [action,i,take] action[i] = take(0);
             [need] need("(");
             [rhs,i,expr] rhs[i] = expr();
             [need] need(")");
@@ -68,7 +68,7 @@ unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,n
                 [k,safe,tokenKind,tokens,nextToken,cursor,currentToken] var transfer = safe && (k=="seal" || k=="release") && tokenKind(tokens[nextToken(cursor,currentToken)])==1;
                 [safe,k,tokenText,tokens,nextToken,cursor,currentToken] var proofStep = safe && k=="assert" && tokenText(tokens[nextToken(cursor,currentToken)])!="=" && tokenText(tokens[nextToken(cursor,currentToken)])!="[";
                 [transfer,k,proofStep] if (transfer || k=="return" || proofStep) {
-                    [action,i,pop] action[i] = pop();
+                    [action,i,take] action[i] = take(0);
                     [rhs,i,expr] rhs[i] = expr();
                 } else {
                     [expr] var v = expr();

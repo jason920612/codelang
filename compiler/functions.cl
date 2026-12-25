@@ -58,14 +58,14 @@ unverified proc graphExpr(depth) uses [readOperands,error,issue,row,tokenKind,ma
     [readOperands,k,name,at,depth] return readOperands(k,name,at,depth,depth-1,1);
 }
 buffer intentIndex[65536];
-unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,pop,wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
+unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,wide,paramUnit,outUnit,readUnit,wire,need,integer,error,lower,upper,outLo,outHi] {
     // The graph spells the scalar type ["string"]. A quoted number
     // still follows the ordinary integer path, including i64 bounds.
     [wire] if (wire[0]) { [need] need("["); }
     [wire,tokenKind,currentToken,tokenText,take] var textType = wire[0] ?
         tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
     [textType] if (textType) {
-        [wire] if (wire[0]) { [pop] pop(); [need] need("]"); }
+        [wire] if (wire[0]) { [take] take(0); [need] need("]"); }
         [strings] strings[0] = 1;
         [p] if (p) {
             [paramUnit,p] paramUnit[p] = "$string";

@@ -308,6 +308,35 @@ proc peek implements Peek {
     [tokenText,current] return tokenText(current[0]);
 }
 
+// Zero requests the old spelling, including the empty string. Positive
+// requests match syntax only. A failed match never consumes the token.
+// A requested advance at EOF or the physical limit leaves both cells intact and returns -1.
+intent Pop<i64>(position[1]: 0..1048575, current[1]: 524288..67658620665855,
+                following: 524288..67658620665855, expected: 0..65535) -> -1..65535 {
+    uses [NextToken,TokenKind,TokenText];
+    updates position[0] = ((current[0] / 65536) % 8 == 0 || position[0] == 1048575 ||
+        expected != 0 && ((current[0] / 65536) % 8 == 3 || current[0] % 65536 != expected)) ?
+        position[0] : position[0] + 1;
+    updates current[0] = ((current[0] / 65536) % 8 == 0 || position[0] == 1048575 ||
+        expected != 0 && ((current[0] / 65536) % 8 == 3 || current[0] % 65536 != expected)) ?
+        current[0] : following;
+    ensures result == (expected != 0 && ((current[0] / 65536) % 8 == 3 || current[0] % 65536 != expected) ? 0 :
+        (current[0] / 65536) % 8 == 0 || position[0] == 1048575 ? -1 :
+        expected == 0 ? current[0] % 65536 : 1);
+}
+proc pop implements Pop {
+    [tokenText,current] var prior: 0..65535 = tokenText(current[0]);
+    [expected,tokenKind,current,prior] var matched: 0..1 =
+        expected == 0 || tokenKind(current[0]) != 3 && prior == expected ? 1 : 0;
+    [nextToken,position,current] var next: 0..1048575 = nextToken(position,current);
+    [matched,next,position] var moved: 0..1 = matched == 1 && next != position[0] ? 1 : 0;
+    [position,moved,next] position[0] = moved == 1 ? next : position[0];
+    [current,moved,following] current[0] = moved == 1 ? following : current[0];
+    [matched] if (matched == 0) { [] return 0; }
+    [moved] if (moved == 0) { [] return -1; }
+    [expected,prior] return expected == 0 ? prior : 1;
+}
+
 // Select only an input slot of this implementation. A missing request
 // returns -1, an unresolved or out-of-scope parameter returns -2.
 intent BeginProof(initial[1]: 0..1000000, active[1]: 0..1, found[1]: -1..1,

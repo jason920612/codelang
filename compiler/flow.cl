@@ -20,7 +20,7 @@ buffer rankExpr[8192];
 buffer scopeAt[8192];
 buffer flowScope[1];
 
-unverified proc readRange(i) uses [strings,tokenText,pop,dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [strings,tokenText,dimension,tokenKind,lengthName,readUnit,indexUnit,varUnit,readWord,typed,wire,take,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0];
     [json,take] if (json || take("[")) {
         [json] if (json) { [need] need("["); }
@@ -38,7 +38,7 @@ unverified proc readRange(i) uses [strings,tokenText,pop,dimension,tokenKind,len
             tokenKind(currentToken[0])==3 && tokenText(currentToken[0])=="string" : take("string");
         [textType] if (textType) {
             [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
-            [json] if (json) { [pop] pop(); [need] need("]"); [need] need(","); }
+            [json] if (json) { [take] take(0); [need] need("]"); [need] need(","); }
             [strings] strings[0] = 1;
             [varUnit,i] varUnit[i] = "$string";
             [varLo,i] varLo[i] = 0;

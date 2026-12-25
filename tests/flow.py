@@ -5321,6 +5321,13 @@ def check_token_cursor():
     graph = work / "cursor.json"
     graph.write_bytes(emitted)
     assert invoke(clc, "graph", graph) == emitted
+    # Matching punctuation or keywords must never consume quoted data.
+    for token in ("", "if", "return", ")", ";", ",", "string", "$string"):
+        first.write_text(f'unverified proc first() uses [put] {{ [put] put("{token}"); [] return 0; }}')
+        raw = invoke(clc, "graph", project)
+        assert json.loads(raw)["procedures"][0]["body"][0][2][-1] == ["text", token]
+        graph.write_bytes(raw)
+        assert invoke(clc, "graph", graph) == raw
     last.write_text("\n\nunverified proc last() uses [] { [] return")
     invoke(clc, "emit-c", project, "last", error="last.cl:3: expected-name")
     first.write_text("unverified proc first() uses [] { [] return 0;")
@@ -5335,6 +5342,19 @@ def check_token_cursor():
     assert read("nextToken", 1048574, 589824) == [1048575]
     assert read("nextToken", 1048575, 589824) == [1048575]
     assert read("setToken", 12, 524331, 13, 720896) == [43, 13, 720896]
+    # The same zero return can be a failed match or the spelling of "".
+    # Only the second case advances, even immediately before a member EOF.
+    eof, following = 524288, 589888
+    quoted, syntax = 720896 + 16, 589824 + 16
+    assert read("pop", 25, eof, following, 0) == [-1, 25, eof]
+    assert read("pop", 25, eof, following, 16) == [0, 25, eof]
+    assert read("pop", 25, 720896, eof, 0) == [0, 26, eof]
+    assert read("pop", 25, quoted, following, 16) == [0, 25, quoted]
+    assert read("pop", 25, quoted, following, 0) == [16, 26, following]
+    assert read("pop", 25, syntax, following, 16) == [1, 26, following]
+    assert read("pop", 25, syntax, following, 17) == [0, 25, syntax]
+    assert read("pop", 1048574, syntax, eof, 0) == [16, 1048575, eof]
+    assert read("pop", 1048575, syntax, following, 16) == [-1, 1048575, syntax]
     assert read("peek", 720896, 77) == [77]  # quoted empty string
     assert read("peek", 524288, 77) == [0]
     assert read("row", 67658620665855) == [129048577]

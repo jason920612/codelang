@@ -482,7 +482,7 @@ def check_expression_storage(procedures, buffers):
         guard(take("-"), guard(["==", kind, 2], leaf("num", call("integer", 1))),
               inner, ["return", operator(text("neg"), "inner")]),
         guard(["==", kind, 2], leaf("num", call("integer", 0))),
-        guard(["==", kind, 3], leaf("text", call("pop"))),
+        guard(["==", kind, 3], leaf("text", call("take", 0))),
         ["var", "name", call("readWord", 1)],
         guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
         guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
@@ -494,12 +494,12 @@ def check_expression_storage(procedures, buffers):
         ["var", "x", call("primary", "depth", "level")], ["var", "look", call("peek", "currentToken", ["text", "$string"])],
         ["var", "strength", strength("look")],
         ["while", [">=", "strength", "p"], [
-            position, ["var", "k", call("pop")],
+            position, ["var", "k", call("take", 0)],
             ["var", "y", call("parseExpr", ["+", "strength", 1], depth, level)],
             ["set", "x", operator("k", "x", "y")], ["set", "look", call("peek", "currentToken", ["text", "$string"])],
             ["set", "strength", strength("look")]]],
         guard(["&&", ["==", "p", 1], ["==", "look", text("?")]],
-              position, ["do", call("pop")], ["var", "whenTrue", subexpr], need(":"),
+              position, ["do", call("take", 0)], ["var", "whenTrue", subexpr], need(":"),
               ["var", "whenFalse", subexpr], ["set", "x", operator(text("?:"), "x", "whenTrue", "whenFalse")]),
         ["return", "x"]])
     invalid = [">", call("len", "k"), 2]
@@ -598,7 +598,7 @@ def check_graph_expression(procedures):
         ["while", ["<", "i", "end"], [["set", "x", call("decimalStep", "x", digit, "neg")],
                                       guard([">", "x", 0], invalid), ["set", "i", ["+", "i", 1]]]],
         guard(["&&", "json", ["!=", call("quoteInteger", "x"), [">", "form", 2]]], invalid),
-        ["do", call("pop")], ["return", call("decimalValue", "x", "neg")]],
+        ["do", call("take", 0)], ["return", call("decimalValue", "x", "neg")]],
         "integer: incorrect graph integer input")
 
     def calls(node, target):
@@ -1493,7 +1493,7 @@ TOKEN_READERS = {
 }
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
-    "error": (1, 0), "take": (0, 1), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
+    "error": (1, 0), "take": (0, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
     "primary": (1, 0), "parseExpr": (3, 2), "readDeclaration": (1, 0), "readBuffer": (1, 0),
     "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
@@ -1501,8 +1501,8 @@ TOKEN_QUERIES = {
     "readUpdate": (5, 1), "dimension": (1, 2), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (2, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
-TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUERIES)))
-TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
+TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
+TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
 FORMAT_FUNCTIONS = ("indent", "argType", "literalDigit")
@@ -2076,7 +2076,7 @@ def check_unit_storage(procedures, buffers):
     source = bodies["dimension"]
     require(source[1] == ["set", count, 0] and source[2][2] == [do("parseFactors", call("readWord", 0), 1, "at")]
             and source[2][3][-1][2][-3:] == [guard([">", "n", 16], limit),
-                ["set", "k", ["?:", ["==", call("pop"), text("*")], 1, -1]],
+                ["set", "k", ["?:", ["==", call("take", 0), text("*")], 1, -1]],
                 do("factor", call("readWord", 1), "k", "at")], "incorrect declared unit scale")
 
     negative = ["<", "side", 0]
@@ -2301,6 +2301,16 @@ def check_cursor_contracts(functions):
     contract("peek", [cur, ["marker", [1, 65535]]], [0, 65535], ["TokenKind", "TokenText"],
              ["?:", ["==", kind, 3], "marker", spelling])
 
+    # A zero request consumes even an empty quoted string. Positive
+    # requests cannot match quoted syntax. No failure may move either cell.
+    mismatch = ["&&", ["!=", "expected", 0], ["||", ["==", kind, 3], ["!=", spelling, "expected"]]]
+    hold = ["||", stop, mismatch]
+    response = ["?:", mismatch, 0, ["?:", stop, -1, ["?:", ["==", "expected", 0], spelling, 1]]]
+    contract("pop", [pos, cur, ["following", word], ["expected", [0, 65535]]], [-1, 65535],
+             ["NextToken", "TokenKind", "TokenText"], response,
+             [["position", 0, ["?:", hold, at("position"), ["+", at("position"), 1]]],
+              ["current", 0, ["?:", hold, at("current"), "following"]]])
+
     # Pin both the per-owner index and the full-table no-op. In particular,
     # a zero result must leave the last line intact for diagnostics.
     node = next((f for f in functions if f["fn"] == "node"), None)
@@ -2382,7 +2392,53 @@ def check_lexer(bodies):
         ["var", "mode", mode], guard(["<", "mode", 0], ["do", call("error", error)]),
         guard("mode", ["var", "id", call("tokenText", token)], ["var", "end", call("len", "id")],
               guard(bad, invalid), ["var", "j", 1], tail),
-        ["return", call("pop")]], "readWord: incorrect identifier validation")
+        ["return", call("take", 0)]], "readWord: incorrect identifier validation")
+
+
+def check_token_requests(procedures):
+    """Only explicit reads can select the unconditional zero request."""
+    from prove_runtime import require
+
+    read = call("take", 0)
+    consume = ["do", read]
+    action = ["set", at("action", "i"), read]
+    reads = {
+        "readWord": [["return", read]], "integer": [consume], "bounds": [consume], "readRange": [consume],
+        "primary": [["return", call("make", ["text", "text"], read, "at")]],
+        "parseExpr": [["var", "k", read], consume], "procBlock": [action, action],
+        "dimension": [["set", "k", ["?:", ["==", read, ["text", "*"]], 1, -1]]],
+    }
+
+    def requests(expr):
+        if isinstance(expr, list) and expr[:1] != ["text"]:
+            if expr[:1] == ["call"] and expr[1] in ("take", "need"):
+                yield expr
+            for child in expr:
+                yield from requests(child)
+
+    def syntax(expr):
+        return isinstance(expr, list) and (expr[:1] == ["text"] and bool(expr[1]) or
+            expr[:1] == ["?:"] and syntax(expr[2]) and syntax(expr[3]))
+
+    for proc in procedures:
+        if not {"take", "need"}.intersection(proc["uses"]):
+            continue
+        name = proc["proc"]
+        explicit = []
+        # These two delimiter variables select between nonempty literals.
+        delimiter = {"readParams": "end", "readOperands": "close"}.get(name)
+        for statement in graph_statements(proc["body"]):
+            step = statement[1:3] if statement[1] in ("if", "while") else statement[1:]
+            if delimiter and step[0] in ("var", "set") and step[1] == delimiter:
+                require(step[0] == "var" and syntax(step[2]), name + ": incorrect closing delimiter")
+            for request in requests(step):
+                if request == read:
+                    explicit.append(step)
+                else:
+                    require(syntax(request[2]) or delimiter and request[2] == delimiter or
+                            name == "need" and request == call("take", "s"), name + ": invalid syntax request")
+        require(explicit == reads.pop(name, []), name + ": incorrect unconditional token reads")
+    require(not reads, "missing unconditional token reader")
 
 
 def check_token_storage(procedures, buffers):
@@ -2394,6 +2450,7 @@ def check_token_storage(procedures, buffers):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if tables.intersection(p["uses"])}
     require(bodies.keys() == set(TOKEN_PROCEDURES), "unexpected token clients")
     check_lexer(bodies)
+    check_token_requests(procedures)
     for p in procedures:
         if p["proc"] == "lex":
             require(p["args"] == ["src", "start", "file"], "incorrect lexer arguments")
@@ -2410,13 +2467,15 @@ def check_token_storage(procedures, buffers):
     def select(index):
         return call("setToken", "cursor", "currentToken", index, at("tokens", index))
 
-    require(bodies["pop"] == [
-        ["var", "next", ahead],
-        ["if", ["==", "next", at("cursor")], [["do", call("error", ["text", "unexpected-eof"])]], []],
-        ["return", select("next")]], "incorrect token advance or EOF check")
+    consume = call("pop", "cursor", "currentToken", at("tokens", "next"), "s")
     require(bodies["take"] == [
-        ["if", ["!=", peek, "s"], [["return", 0]], []],
-        ["do", call("pop")], ["return", 1]], "incorrect token match or consumption")
+        ["var", "next", ahead], ["var", "value", consume],
+        ["if", ["<", "value", 0], [["do", call("error", ["text", "unexpected-eof"])]], []],
+        ["return", "value"]], "take: incorrect token match or consumption")
+
+    require(bodies["need"] == [
+        ["if", ["!", call("take", "s")], [["do", call("issue", row, ["text", "expected"], "s")]], []],
+        ["return", 0]], "incorrect required token handling")
 
     # A member can overwrite the manifest tokens. Reload the first word
     # after scanning, and reload the saved word before parsing each tail.
@@ -2475,7 +2534,7 @@ def check_token_storage(procedures, buffers):
 
     special = {
         "lex": [at("tokens", "n")] * 2,
-        "pop": [ahead, at("cursor"), select("next")],
+        "take": [ahead, consume],
         "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
                         select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
                         select(at("tails", "j"))],

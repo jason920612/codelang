@@ -484,6 +484,18 @@ string(REPLACE "[previous] return previous;" "[previous] return previous % 65535
 reject("${broken}" "proof-required SetToken")
 string(REPLACE "tokenKind(current[0]) == 3" "tokenKind(current[0]) == 2" broken "${original}")
 reject("${broken}" "proof-required Peek")
+# Reject quoted syntax, changed cursor effects and loss of EOF even if
+# all token words and physical indices still satisfy their type bounds.
+string(REPLACE "tokenKind(current[0]) != 3" "tokenKind(current[0]) != 2" broken "${original}")
+reject("${broken}" "update-value position")
+string(REPLACE "moved == 1 ? next : position[0]" "moved == 1 ? position[0] : next" broken "${original}")
+reject("${broken}" "update-value position")
+string(REPLACE "moved == 1 ? following : current[0]" "moved == 1 ? current[0] : following" broken "${original}")
+reject("${broken}" "update-value current")
+string(REPLACE "expected == 0 ? prior : 1" "expected == 0 ? prior : 0" broken "${original}")
+reject("${broken}" "proof-required Pop")
+string(REPLACE "if (moved == 0) { [] return -1; }" "if (moved == 0) { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required Pop")
 string(REPLACE "return tokenPosition(current[0]);" "return tokenPosition(current[0]) + 1;" broken "${original}")
 reject("${broken}" "output-range row")
 string(REPLACE "[signs,value] return signs % 2 == 1 ? -value : value;" "[signs,value] return signs % 2 == 0 ? -value : value;" broken "${original}")
