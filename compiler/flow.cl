@@ -210,8 +210,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
             first ? formA[formB[first]] : symbolic(child[e*8],frame,0);
         [first,formA,env,frame,slot,e] var owner = first ? formA[first] : env[frame+slot[e]];
         [checked,refine,copyVal,owner,at] var text = checked(refine(copyVal(owner,0),at),at);
-        [interval,textBytes,lo,text,hi] var width = interval(textBytes(lo[text]),textBytes(hi[text]),0);
-        [checked,arithmeticTerm,width,text,at] width = checked(arithmeticTerm(width,"#",text,text),at);
+        [checked,arithmeticTerm,text,at] var width = checked(arithmeticTerm(0,"#",text,text),at);
         [last,op,e] if (last || op[e]=="span") {
             [last,formB,symbolic,child,e,frame] var end =
                 last ? formB[formB[last]] : symbolic(child[e*8+1],frame,0);
@@ -226,8 +225,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
                 [chargeSteps,steps] var charged = chargeSteps(steps,1);
                 [charged] if (!charged) { [error] error("proof-budget"); }
                 [formA,source] var front = formA[source];
-                [checked,arithmeticTerm,interval,textBytes,lo,front,hi,at] var cutRow =
-                    checked(arithmeticTerm(interval(textBytes(lo[front]),textBytes(hi[front]),0),"#",front,front),at);
+                [checked,arithmeticTerm,front,at] var cutRow = checked(arithmeticTerm(0,"#",front,front),at);
                 [joinCut] if (!joinCut) { [cutRow] joinCut = cutRow; }
                 [baseRow] if (baseRow) {
                     [checked,add,baseRow,cutRow,at] cutRow =
@@ -259,8 +257,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
                         sameTermOperand(pos,joinCut,0) ? interval(0,0,2) : rejoinParts("-",pos,joinCut,at,0);
                     [beginAt] if (beginAt) {
                         [formB,formRow,whole] var tailRow = formB[formRow[whole]];
-                        [checked,arithmeticTerm,interval,textBytes,lo,tailRow,hi,at] var tailSize =
-                            checked(arithmeticTerm(interval(textBytes(lo[tailRow]),textBytes(hi[tailRow]),0),"#",tailRow,tailRow),at);
+                        [checked,arithmeticTerm,tailRow,at] var tailSize = checked(arithmeticTerm(0,"#",tailRow,tailRow),at);
                         [sameTermOperand,end,width,tailSize,rejoinParts,joinCut,at] var endAt =
                             sameTermOperand(end,width,0) ? tailSize : rejoinParts("-",end,joinCut,at,0);
                         [endAt,relativeSpan,lo,beginAt,hi,spanOrdered,knownOrder,tailSize] if (endAt &&
@@ -349,8 +346,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
                 [formA,formRow,text] text = formA[formRow[text]];
             } else {
                 [formA,formRow,text] var left = formA[formRow[text]];
-                [checked,arithmeticTerm,interval,textBytes,lo,left,hi,at] var splitAt =
-                    checked(arithmeticTerm(interval(textBytes(lo[left]),textBytes(hi[left]),0),"#",left,left),at);
+                [checked,arithmeticTerm,left,at] var splitAt = checked(arithmeticTerm(0,"#",left,left),at);
                 [joinedSide,knownOrder,pos,splitAt] var way = joinedSide(knownOrder(pos,splitAt,0));
                 [way] if (!way) {
                     [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);

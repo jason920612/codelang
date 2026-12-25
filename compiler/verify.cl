@@ -833,8 +833,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
     [k] if (k=="#") {
         // Length is monotone on ranks. Preserve the value identity on
         // repeated uses, but never infer equal contents from equal widths.
-        [interval,textBytes,lo,x,hi] var width = interval(textBytes(lo[x]),textBytes(hi[x]),0);
-        [checked,arithmeticTerm,width,k,x,at] return checked(arithmeticTerm(width,k,x,x),at);
+        [checked,arithmeticTerm,k,x,at] return checked(arithmeticTerm(0,k,x,x),at);
     }
     [k] if (k=="neg") {
         [formRow,x] var inner = formRow[x];
@@ -862,10 +861,8 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
             sameTermOperand(formB[formB[first]],formA[formB[last]],0)) {
             [readCell,e,frame,first,last] return readCell(e,frame,first,last);
         }
-        [checked,arithmeticTerm,interval,textBytes,lo,x,hi,at] leftWidth =
-            checked(arithmeticTerm(interval(textBytes(lo[x]),textBytes(hi[x]),0),"#",x,x),at);
-        [checked,arithmeticTerm,interval,textBytes,lo,y,hi,at] rightWidth =
-            checked(arithmeticTerm(interval(textBytes(lo[y]),textBytes(hi[y]),0),"#",y,y),at);
+        [checked,arithmeticTerm,x,at] leftWidth = checked(arithmeticTerm(0,"#",x,x),at);
+        [checked,arithmeticTerm,y,at] rightWidth = checked(arithmeticTerm(0,"#",y,y),at);
     }
     // Group two byte lengths before a fixed offset. The original inner
     // expression has already been checked. Each new partial sum is at
@@ -984,8 +981,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         }
         [extension] if (extension) {
             [abs,extension] var suffix = abs(extension);
-            [checked,arithmeticTerm,interval,textBytes,lo,suffix,hi,at] var suffixSize =
-                checked(arithmeticTerm(interval(textBytes(lo[suffix]),textBytes(hi[suffix]),0),"#",suffix,suffix),at);
+            [checked,arithmeticTerm,suffix,at] var suffixSize = checked(arithmeticTerm(0,"#",suffix,suffix),at);
             [prefixOrder,extension,lo,suffixSize,hi] var prefixSide = prefixOrder(extension<0,lo[suffixSize],hi[suffixSize]);
             [orderAnswer,comparisonCode,byte,k,prefixSide] var verdict = orderAnswer(comparisonCode(byte(k,0),byte(k,1)),prefixSide);
             [verdict] if (verdict!=2) { [interval,verdict] return interval(verdict,0,2); }
@@ -1012,8 +1008,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
                 sliceB && !hi[formA[endsB]] && sameTermOperand(formA[b],x,0)) {
                 [leftPrefix,y,x] var whole = leftPrefix ? y : x;
                 [leftPrefix,formB,endsA,endsB] var stop = leftPrefix ? formB[endsA] : formB[endsB];
-                [checked,arithmeticTerm,interval,textBytes,lo,whole,hi,at] var limit =
-                    checked(arithmeticTerm(interval(textBytes(lo[whole]),textBytes(hi[whole]),0),"#",whole,whole),at);
+                [checked,arithmeticTerm,whole,at] var limit = checked(arithmeticTerm(0,"#",whole,whole),at);
                 [mergeRange,leftPrefix,knownOrder,stop,limit] side =
                     mergeRange(leftPrefix ? -2 : 2,knownOrder(stop,limit,0),!leftPrefix);
             }

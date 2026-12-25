@@ -484,11 +484,17 @@ unverified proc sameTermOperand(a,b,request) uses [initialOrder,equalValue,ident
 // Only rows tagged "join" or "span" read this field. Their width
 // is computed once, before the row is published. Copies retain formRow.
 buffer joinSize[32768];
-unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount] {
-    [k,formKind,formRow,a] if (k=="#" && (formKind[formRow[a]]=="join" || formKind[formRow[a]]=="span")) {
-        [copyVal,joinSize,formRow,a] var width = copyVal(joinSize[formRow[a]],0);
-        [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
-        [refineOrder,width] return refineOrder(width);
+unverified proc arithmeticTerm(v,k,a,b) uses [interval,textBytes,shiftBase,differentShifts,termBase,termOffset,shiftRow,shiftTotal,subtractShift,abs,joinSize,narrow,copyVal,recordOperands,formRow,formA,formB,formKind,opaque,lo,hi,termCount,termOp,termA,termB,termValue,sameTermOperand,identity,refineOrder,doubleOperand,shareTerm,storeTerm,nextIndex,exchangeable,byte,probeLimit,orderCount] {
+    // For # the caller passes zero as the result row. Derive both
+    // endpoints from the same text before consulting a stored width.
+    [k] if (k=="#") {
+        [interval,textBytes,lo,a,hi] v = interval(textBytes(lo[a]),textBytes(hi[a]),0);
+        [formRow,a] var ownerId = formRow[a];
+        [formKind,ownerId] if (formKind[ownerId]=="join" || formKind[ownerId]=="span") {
+            [copyVal,joinSize,ownerId] var width = copyVal(joinSize[ownerId],0);
+            [narrow,lo,width,hi,v] narrow(lo[width,1],hi[width,1],lo[v],hi[v]);
+            [refineOrder,width] return refineOrder(width);
+        }
     }
     // Simplification may return an existing operand or a clone. Do not
     // change its identity or overwrite a relation on a previous row.
@@ -501,11 +507,14 @@ unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase
     [doubleOperand,k,lo,a,hi,b] var twice = doubleOperand(k=="*",lo[a],hi[a],lo[b],hi[b]);
     [twice] if (twice) {
         [] k = "+";
-        [twice] if (twice==1) { [a] b = a; } else { [b] a = b; }
+        [twice,a,b] a = twice==1 ? a : b;
+        [a] b = a;
     }
     // Summarize the translation once. The existing cache can supply
     // a parent's base, including for copies of that parent. No key
     // can establish equality or change the evaluation of an operand.
+    // Comparisons charge termCount[1] but do not publish new terms.
+    [termCount] var total = termCount[0];
     [] var base = 0;
     [] var offset = 0;
     [k] if (k=="+" || k=="-" || k=="neg") {
@@ -515,31 +524,28 @@ unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase
             [identity,abs,source] var owner = identity[abs(source)];
             [shiftTotal,lo,fixed,b,a,subtractShift,v,k] offset =
                 shiftTotal(0,lo[fixed ? b : a],subtractShift(v,k!="+",fixed));
-            [termCount] var prev = termCount[0];
-            [prev,termValue,owner] while (prev && termValue[prev-1]!=owner) { [prev] prev = prev-1; }
-            [prev,termBase,offset] if (prev && termBase[prev-1] && offset!= -9223372036854775808) {
-                [shiftTotal,offset,termOffset,prev,source] offset = shiftTotal(offset,termOffset[prev-1],source<0);
-                [termBase,prev] owner = termBase[prev-1];
+            [total] var prev = total-1;
+            [prev,termValue,owner] while (prev>=0 && termValue[prev]!=owner) { [prev] prev = prev-1; }
+            [prev,termBase,offset] if (prev>=0 && termBase[prev] && offset!= -9223372036854775808) {
+                [shiftTotal,offset,termOffset,prev,source] offset = shiftTotal(offset,termOffset[prev],source<0);
+                [termBase,prev] owner = termBase[prev];
             }
             [shiftBase,source,owner,offset] base = shiftBase(source,owner,offset);
         }
     }
-    [byte,k] var head = byte(k,0);
-    [exchangeable,head] var commute = exchangeable(head);
-    [termCount] var i = termCount[0];
+    [total] var i = total;
     // Look for identical operands before paying for equality searches
     // on unrelated rows. Skip this pass when no searches are available.
-    [probeLimit,termCount,orderCount] var direct = probeLimit(termCount[1],orderCount[2]);
+    [probeLimit,termCount,orderCount] var direct = -probeLimit(termCount[1],orderCount[2]);
     [i] while (i) {
         [i] i = i-1;
         [termOp,i,k,base,differentShifts,termBase,offset,termOffset] if (termOp[i]==k &&
             (!base || !differentShifts(base,termBase[i],offset,termOffset[i]))) {
             [direct,sameTermOperand,termA,i,a,termB,b] var aligned =
-                sameTermOperand(termA[i],a,-direct) && sameTermOperand(termB[i],b,-direct);
-            [aligned,commute,direct,sameTermOperand,termA,i,b,termB,a] var crossed =
-                !aligned && commute && (sameTermOperand(termA[i],b,-direct) && sameTermOperand(termB[i],a,-direct));
-            [shareTerm,identity,v,termValue,i,termOp,k,head,aligned,crossed] var found =
-                shareTerm(identity[v,1],termValue[i],termOp[i],k,head,aligned,crossed);
+                sameTermOperand(termA[i],a,direct) && sameTermOperand(termB[i],b,direct);
+            [shareTerm,identity,v,termValue,i,termOp,k,byte,aligned,exchangeable,sameTermOperand,termA,b,direct,termB,a] var found =
+                shareTerm(identity[v,1],termValue[i],termOp[i],k,byte(k,0),aligned,
+                    !aligned && exchangeable(byte(k,0)) && sameTermOperand(termA[i],b,direct) && sameTermOperand(termB[i],a,direct));
             [found] if (found) {
                 // The entry sum may also have tightened its operands.
                 [k,formKind,formRow,a,b] if (k=="#" || (k=="+" && formKind[formRow[a]]=="#" && formKind[formRow[b]]=="#")) {
@@ -550,17 +556,16 @@ unverified proc arithmeticTerm(v,k,a,b) uses [shiftBase,differentShifts,termBase
         }
         [i,direct] if (!i && direct) {
             [] direct = 0;
-            [termCount] i = termCount[0];
+            [total] i = total;
         }
     }
-    [termCount] i = termCount[0];
     // A newly singleton interval can still be the very same expression
     // seen earlier on this path. Look it up before skipping insertion.
-    [i,lo,v,hi] if (i<96 && lo[v]!=hi[v]) {
-        [storeTerm,termOp,i,termA,termB,termValue,k,a,b,v] storeTerm(termOp[i,1],termA[i,1],termB[i,1],termValue[i,1],k,a,b,v);
-        [termBase,i,base] termBase[i] = base;
-        [termOffset,i,offset] termOffset[i] = offset;
-        [termCount,nextIndex,i] termCount[0] = nextIndex(i,97);
+    [total,lo,v,hi] if (total<96 && lo[v]!=hi[v]) {
+        [storeTerm,termOp,total,termA,termB,termValue,k,a,b,v] storeTerm(termOp[total,1],termA[total,1],termB[total,1],termValue[total,1],k,a,b,v);
+        [termBase,total,base] termBase[total] = base;
+        [termOffset,total,offset] termOffset[total] = offset;
+        [termCount,nextIndex,total] termCount[0] = nextIndex(total,97);
     }
     [v] return v;
 }

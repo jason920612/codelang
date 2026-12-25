@@ -1130,7 +1130,7 @@ def check_windows(procedures):
     # A positive subtraction must start at this exact string's byte count.
     pos = at("lo", "pos")
     source = at("env", ["+", "frame", at("slot", "e")])
-    length = call("arithmeticTerm", "width", ["text", "#"], "text", "text")
+    length = length_term("text")
     valid = ["||", ["<", at("hi", "pos"), at("lo", "width")],
              call("compareValues", "pos", "width", 1, "at", 0, 0)]
     suffix = ["&&", ["&&", ["!", "safe"], ["==", at("formKind", "root"), ["text", "-"]]],
@@ -1139,7 +1139,7 @@ def check_windows(procedures):
     symbolic_byte = ["return", call("checked", call("arithmeticTerm", call("interval", 1, 255, 0),
                      ["text", "byte"], "text", "pos"), "at")]
     row = at("formRow", "text")
-    boundary = call("checked", call("arithmeticTerm", length_row("left"), ["text", "#"], "left", "left"), "at")
+    boundary = length_term("left")
     moved = call("checked", call("arithmeticTerm", call("add", "pos", "splitAt", -1, "at"),
                  ["text", "-"], "pos", "splitAt"), "at")
     literal = ["&&", ["&&", "handle", fixed], literal_length("handle", "text")]
@@ -1162,7 +1162,7 @@ def check_windows(procedures):
     def matches(i, j):
         return call("sameTermOperand", i, j, 0)
 
-    split_size = call("checked", call("arithmeticTerm", length_row("front"), ["text", "#"], "front", "front"), "at")
+    split_size = length_term("front")
     at_zero = ["&&", ["!", at("lo", "pos")], ["!", at("hi", "pos")]]
     route = call("joinedPart", ["?:", "baseRow", matches("pos", "baseRow"), at_zero],
                  matches("end", "cutRow"), matches("pos", "cutRow"), matches("end", "limitRow"),
@@ -1185,8 +1185,7 @@ def check_windows(procedures):
     def residual(index, split, same, when_equal):
         return ["?:", matches(index, same), when_equal, call("rejoinParts", ["text", "-"], index, split, "at", 0)]
 
-    tail_length = call("checked", call("arithmeticTerm", length_row("tailRow"),
-                       ["text", "#"], "tailRow", "tailRow"), "at")
+    tail_length = length_term("tailRow")
     fits_tail = call("relativeSpan", at("lo", "beginAt"), at("hi", "endAt"),
                      ordered("beginAt", "endAt"), ordered("endAt", "tailSize"))
     project = guard("joinCut",
@@ -1233,7 +1232,7 @@ def check_windows(procedures):
                                              call("symbolic", at("child", base), "frame", 0)]],
         ["var", "owner", ["?:", "first", at("formA", "first"), source]],
         ["var", "text", call("checked", call("refine", call("copyVal", "owner", 0), "at"), "at")],
-        ["var", "width", length_row("text")], ["set", "width", call("checked", length, "at")], span,
+        ["var", "width", length], span,
         ["var", "safe", call("inRange", "pos", 0, 4096)],
         guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
               guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]]),
@@ -1687,7 +1686,7 @@ def check_value_arguments(procedures):
     require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
     for name, pairs in VALUE_PAIRS.items():
         if name in ("compareValues", "symbolic", "arithmeticTerm"):
-            request = ["-", "direct"] if name == "arithmeticTerm" else -1
+            request = "direct" if name == "arithmeticTerm" else -1
             expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
         else:
             expected = [value_comparison(a, b) for a, b in pairs]
@@ -7112,7 +7111,7 @@ def check_product_evidence(procedures, functions):
 # The two fact snapshots write the newly recorded fact. Every other
 # call must reserve a new destination, including after a scratch rewind.
 COPY_SOURCES = {
-    "arithmeticTerm": [(at("joinSize", at("formRow", "a")), 0)],
+    "arithmeticTerm": [(at("joinSize", "ownerId"), 0)],
     "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "rejoinParts": [("recovered", 0), (at("formA", "whole"), 0), ("v", 0)],
@@ -7208,6 +7207,10 @@ def literal_pair(left, right):
     return ["&&", ["&&", ["&&", left, right], literal_length(left, "x")], literal_length(right, "y")]
 
 
+def length_term(row, token=None):
+    return call("checked", call("arithmeticTerm", 0, token or ["text", "#"], row, row), "at")
+
+
 def length_row(row):
     return call("interval", call("textBytes", at("lo", row)), call("textBytes", at("hi", row)), 0)
 
@@ -7269,7 +7272,7 @@ def join_expression():
             guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
             ["var", "first", at("formRow", "x")], ["var", "last", at("formRow", "y")],
             guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "first", "last")]),
-            *(["set", n, term(length_row(v), "#", v, v)] for n, v in zip(lengths, ("x", "y")))),
+            *(["set", n, length_term(v)] for n, v in zip(lengths, ("x", "y")))),
         ["var", "grouped", 0], regroup,
         guard("concat",
             ["var", "total", ["?:", "grouped", "grouped", checked_sum(*lengths)]],
@@ -7310,14 +7313,13 @@ def prefix_comparison():
 
     text = ["||", ["==", at("slot", "e"), 1], ["==", at("slot", "e"), 2]]
     x, y = at("formRow", "x"), at("formRow", "y")
-    width = call("arithmeticTerm", length_row("suffix"), ["text", "#"], "suffix", "suffix")
     order = call("prefixOrder", ["<", "extension", 0], at("lo", "suffixSize"), at("hi", "suffixSize"))
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
     return guard(["&&", text, ["||", joined(x), joined(y)]],
         ["var", "extension", 0], ["var", "sourceX", x], ["var", "sourceY", y],
         match("sourceX", "prefixX", "y", False), match("sourceY", "prefixY", "x", True),
         guard("extension", ["var", "suffix", call("abs", "extension")],
-            ["var", "suffixSize", call("checked", width, "at")], ["var", "prefixSide", order],
+            ["var", "suffixSize", length_term("suffix")], ["var", "prefixSide", order],
             ["var", "verdict", call("orderAnswer", predicate, "prefixSide")],
             guard(["!=", "verdict", 2], ["return", constant_row("verdict")])))
 
@@ -7339,7 +7341,6 @@ def span_comparison():
     x, y = at("formRow", "x"), at("formRow", "y")
     same = ["&&", ["&&", ["&&", "sliceA", "sliceB"], equal_source("a", "b")], equal_source("endsA", "endsB")]
     left, right = at("formB", "endsA"), at("formB", "endsB")
-    width = call("arithmeticTerm", length_row("whole"), ["text", "#"], "whole", "whole")
     relation = call("mergeRange", ["?:", "leftPrefix", -2, 2], call("knownOrder", "stop", "limit", 0), ["!", "leftPrefix"])
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
     return ["if", ["&&", text, ["||", span(x), span(y)]], [
@@ -7350,7 +7351,7 @@ def span_comparison():
             ["if", ["||", "leftPrefix", prefix("B", "x")], [
                 ["var", "whole", ["?:", "leftPrefix", "y", "x"]],
                 ["var", "stop", ["?:", "leftPrefix", left, right]],
-                ["var", "limit", call("checked", width, "at")], ["set", "side", relation]], []]]],
+                ["var", "limit", length_term("whole")], ["set", "side", relation]], []]]],
         ["var", "answer", call("orderAnswer", predicate, "side")],
         ["if", ["!=", "answer", 2], [["return", constant_row("answer")]], []]], []]
 
@@ -7421,21 +7422,21 @@ def interval_sources():
         "rejoinParts": ("k a b at pair", [corners]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "readCell": ("e frame first last", [length_row("text"), length_row("front"), zero, length_row("tailRow"),
+        "arithmeticTerm": ("v k a b", [length_row("a")]),
+        "readCell": ("e frame first last", [zero,
                                  zero, point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", 0, 16785408, 0),
                                  call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                                       call("textEndpoint", at("hi", "sizeInBytes"), 1), 0),
-                                 call("interval", 0, 16785408, 0), length_row("left"), call("interval", 1, 255, 0),
+                                 call("interval", 0, 16785408, 0), call("interval", 1, 255, 0),
                                  point(call("byte", "handle", at("lo", "pos"))),
                                  call("interval", 1, 255, 0)]),
         "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
-                                  point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero,
-                                 length_row("x"), length_row("y"), point(4096),
+                                 point(at("val", "e")), point(1), point(1), point(["!", x]), zero, point(4096),
                                  point(call("textRank", call("len", "literal"), "literal")),
                                  call("interval", call("textEndpoint", at("lo", "total"), 0),
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
-                                 length_row("suffix"), point("verdict"), length_row("whole"), point("answer"),
+                                 point("verdict"), point("answer"),
                                  point(call("relation", "predicate", 0)),
                                  point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
@@ -7709,76 +7710,75 @@ def check_term_evidence(procedures):
     # key may turn a multiplication into a repeated addition.
     product = ["==", "k", ["text", "*"]]
     plus = ["==", "k", ["text", "+"]]
-    source = at("formRow", "a")
-    require(bodies["arithmeticTerm"][0] == ["if", ["&&", ["==", "k", ["text", "#"]],
-            ["||", ["==", at("formKind", source), ["text", "join"]], ["==", at("formKind", source), ["text", "span"]]]], [
-        ["var", "width", call("copyVal", at("joinSize", source), 0)],
-        ["do", call("narrow", cell("lo", "width"), cell("hi", "width"), *bounds("v"))],
-        ["return", call("refineOrder", "width")]], []], "incorrect length of concatenation")
+    stored_width = recognized(at("formKind", "ownerId"), ("join", "span"))
+    require(bodies["arithmeticTerm"][0] == ["if", ["==", "k", ["text", "#"]], [
+        ["set", "v", length_row("a")], ["var", "ownerId", at("formRow", "a")],
+        ["if", stored_width, [
+            ["var", "width", call("copyVal", at("joinSize", "ownerId"), 0)],
+            ["do", call("narrow", cell("lo", "width"), cell("hi", "width"), *bounds("v"))],
+            ["return", call("refineOrder", "width")]], []]], []], "incorrect text length or stored width")
     term = bodies["arithmeticTerm"][1:]
     skip = ["&&", ["&&", ["!", at("opaque", "v")], ["!=", "k", ["text", "whole"]]], ["!=", "k", ["text", "%"]]]
     # Compose only a previous live owner's offset. The sentinel disables
     # the filter, even when it arose in the first subtraction.
     minus_key = ["!=", "k", ["text", "+"]]
-    previous = ["-", "prev", 1]
-    parent = at("termBase", previous)
+    live = [">=", "prev", 0]
+    parent = at("termBase", "prev")
     chosen = at("lo", ["?:", "fixed", "b", "a"])
     signed = call("subtractShift", "v", minus_key, "fixed")
     summary = [
-        ["var", "base", 0], ["var", "offset", 0],
+        ["var", "total", at("termCount")], ["var", "base", 0], ["var", "offset", 0],
         ["if", recognized("k", ("+", "-", "neg")), [
             ["var", "fixed", ["==", *bounds("b")]],
             ["var", "source", call("shiftRow", "v", minus_key, "a", "b", ["==", *bounds("a")], "fixed")],
             ["if", "source", [
                 ["var", "owner", at("identity", call("abs", "source"))],
                 ["set", "offset", call("shiftTotal", 0, chosen, signed)],
-                ["var", "prev", at("termCount")],
-                ["while", ["&&", "prev", ["!=", at("termValue", previous), "owner"]], [["set", "prev", previous]]],
-                ["if", chain("&&", "prev", parent, ["!=", "offset", str(-(1 << 63))]), [
-                    ["set", "offset", call("shiftTotal", "offset", at("termOffset", previous), ["<", "source", 0])],
+                ["var", "prev", ["-", "total", 1]],
+                ["while", ["&&", live, ["!=", at("termValue", "prev"), "owner"]], [["set", "prev", ["-", "prev", 1]]]],
+                ["if", chain("&&", live, parent, ["!=", "offset", str(-(1 << 63))]), [
+                    ["set", "offset", call("shiftTotal", "offset", at("termOffset", "prev"), ["<", "source", 0])],
                     ["set", "owner", parent]], []],
                 ["set", "base", call("shiftBase", "source", "owner", "offset")]], []]], []]]
-    require(term[:11] == [
+    normalization = [
         stop(["||", ["<=", "v", "a"], ["<=", "v", "b"]], "v"),
         ["do", call("recordOperands", cell("formA", "v"), cell("formB", "v"), "v", "a", "b",
                     cell("formRow", "v"), cell("formKind", "v"), "k")],
         stop(["||", ["!=", at("identity", "v"), "v"], skip], "v"),
         ["var", "twice", call("doubleOperand", product, *bounds("a"), *bounds("b"))],
         ["if", "twice", [["set", "k", ["text", "+"]],
-                         ["if", ["==", "twice", 1], [["set", "b", "a"]], [["set", "a", "b"]]]], []],
-        *summary,
-        ["var", "head", call("byte", "k", 0)], ["var", "commute", call("exchangeable", "head")],
-        ["var", "i", at("termCount")]], "arithmeticTerm: incorrect normalization")
+                         ["set", "a", ["?:", ["==", "twice", 1], "a", "b"]], ["set", "b", "a"]], []],
+        *summary, ["var", "i", "total"]]
+    require(term[:len(normalization)] == normalization, "arithmeticTerm: incorrect normalization")
 
     def paired(x, y):
-        left, right = at("termA", "i"), at("termB", "i")
-        return ["&&", call("sameTermOperand", left, x, ["-", "direct"]),
-                call("sameTermOperand", right, y, ["-", "direct"])]
+        return (call("sameTermOperand", at("termA", "i"), x, "direct"),
+                call("sameTermOperand", at("termB", "i"), y, "direct"))
 
-    both = paired("a", "b")
-    crossed = ["&&", ["&&", ["!", "aligned"], "commute"], paired("b", "a")]
+    head = call("byte", "k", 0)
+    both = ["&&", *paired("a", "b")]
+    crossed = chain("&&", ["!", "aligned"], call("exchangeable", head), *paired("b", "a"))
 
     def is_width(row):
         return ["==", at("formKind", at("formRow", row)), ["text", "#"]]
 
     either_length = ["||", ["==", "k", ["text", "#"]], ["&&", ["&&", plus, is_width("a")], is_width("b")]]
     inherited = ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), *bounds(at("identity", "v")))]
-    match = [["var", "aligned", both], ["var", "crossed", crossed],
+    match = [["var", "aligned", both],
              ["var", "found", call("shareTerm", cell("identity", "v"), at("termValue", "i"),
-                                   at("termOp", "i"), "k", "head", "aligned", "crossed")],
+                                   at("termOp", "i"), "k", head, "aligned", crossed)],
              ["if", "found", [["if", either_length, [inherited], []], ["return", call("refineOrder", "v")]], []]]
-    slots = [cell(t, "i") for t in ("termOp", "termA", "termB", "termValue")]
+    slots = [cell(t, "total") for t in ("termOp", "termA", "termB", "termValue")]
     different = call("differentShifts", "base", at("termBase", "i"), "offset", at("termOffset", "i"))
     eligible = ["&&", ["==", at("termOp", "i"), "k"], ["||", ["!", "base"], ["!", different]]]
-    require(term[11:] == [
-        ["var", "direct", call("probeLimit", at("termCount", 1), at("orderCount", 2))],
+    require(term[len(normalization):] == [
+        ["var", "direct", ["-", call("probeLimit", at("termCount", 1), at("orderCount", 2))]],
         ["while", "i", [["set", "i", ["-", "i", 1]], ["if", eligible, match, []],
                         ["if", ["&&", ["!", "i"], "direct"],
-                         [["set", "direct", 0], ["set", "i", at("termCount")]], []]]],
-        ["set", "i", at("termCount")],
-        ["if", ["&&", ["<", "i", 96], ["!=", *bounds("v")]], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
-                               ["set", at("termBase", "i"), "base"], ["set", at("termOffset", "i"), "offset"],
-                               ["set", at("termCount"), call("nextIndex", "i", 97)]], []],
+                         [["set", "direct", 0], ["set", "i", "total"]], []]]],
+        ["if", ["&&", ["<", "total", 96], ["!=", *bounds("v")]], [["do", call("storeTerm", *slots, "k", "a", "b", "v")],
+                               ["set", at("termBase", "total"), "base"], ["set", at("termOffset", "total"), "offset"],
+                               ["set", at("termCount"), call("nextIndex", "total", 97)]], []],
         ["return", "v"]], "arithmeticTerm: incorrect term pairing")
 
     # Both lookups must establish ownership independently. The second
@@ -7961,8 +7961,7 @@ def check_term_evidence(procedures):
     base = ["*", "e", 8]
     require(bodies["symbolic"][9] == ["var", "x", symbolic_left()] and
             bodies["symbolic"][13:] == [
-        ["if", ["==", "k", ["text", "#"]], [["var", "width", length_row("x")],
-         ["return", checked(call("arithmeticTerm", "width", "k", "x", "x"))]], []],
+        ["if", ["==", "k", ["text", "#"]], [["return", length_term("x", "k")]], []],
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         *join_expression(), ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],

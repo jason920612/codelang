@@ -829,8 +829,8 @@ string(REPLACE "subscript >= width" "subscript > width" broken "${original}")
 reject("${broken}" "assertion.*proof required")
 string(REPLACE "if (prior == 2)" "if (prior == 1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "if (a != b)" "if (a == b)" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "exitsA == 0 && a != b[0]" "exitsA == 0 && a == b[0]" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) MergeAccess")
 string(REPLACE "needCells <= 1024 - prior" "needCells < 1024 - prior" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "baseFrame <= 65408" "baseFrame < 65408" broken "${original}")
@@ -1212,9 +1212,12 @@ reject("${broken}" "update-value linkCell")
 string(REPLACE "return category == 4 ? \"local\" : category == 3 ? \"buffer\" : \"let\";"
                "return category == 4 ? \"let\" : category == 3 ? \"buffer\" : \"local\";" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TraceKind")
-string(REPLACE "entry[0] = access[0] == 0 ? id : entry[0];" "entry[0] = access[0] != 0 ? id : entry[0];" broken "${original}")
+# Change the assignment alone so the update contract stays independent.
+string(REPLACE "[entry,access,id] entry[0] = access[0] == 0 ? id : entry[0];"
+               "[entry,access,id] entry[0] = access[0] != 0 ? id : entry[0];" broken "${original}")
 reject("${broken}" "update-value entry")
-string(REPLACE "total[0] = access[0] == 0 ? total[0] + 1" "total[0] = access[0] == 0 ? total[0] + 0" broken "${original}")
+string(REPLACE "[total,access] total[0] = access[0] == 0 ? total[0] + 1"
+               "[total,access] total[0] = access[0] == 0 ? total[0] + 0" broken "${original}")
 reject("${broken}" "update-value total")
 string(REPLACE "access[0] = combined;" "access[0] = combined == 3 ? 1 : combined;" broken "${original}")
 reject("${broken}" "update-value access")
@@ -1882,8 +1885,9 @@ string(REPLACE "signs[dest] = side;" "signs[dest] = -side;" broken "${original}"
 reject("${broken}" "update-value")
 string(REPLACE "head == 45) { [] return 0;" "head == 43) { [] return 0;" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "fromFirst != selector ? a : b" "fromFirst == selector ? a : b" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "selector == 0 ? (pair == 1 || pair == 3 ? a : b) : (pair == 1 || pair == 3 ? b : a)"
+               "selector == 0 ? (pair == 1 || pair == 3 ? b : a) : (pair == 1 || pair == 3 ? a : b)" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) OperandRow")
 string(REPLACE "right < 0 ? -1 : left > 0 ? 1 : 0" "right < 0 ? -1 : left >= 0 ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "(known == 0 || (upperSide == 0 ? formal > actual : formal < actual))"
@@ -2047,18 +2051,18 @@ reject("${broken}" "update-value parentPeak")
 string(REPLACE "includePeak(resumeAt,parentPeak[0],ownPeak[0]);"
                "includePeak(resumeAt*0,parentPeak[0],ownPeak[0]);" broken "${original}")
 reject("${broken}" "update-value parentPeak")
-string(REPLACE "[mode,writing] = writing == 1 ? mode / 2 : mode % 2;"
-               "[mode,writing] = writing == 1 ? mode % 2 : mode / 2;" broken "${original}")
-reject("${broken}" "proof-required|postcondition")
+string(REPLACE "return writing == 0 ? bits % 2 : bits / 2;"
+               "return writing == 0 ? bits % 2 : bits % 2;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TakeAccess")
 # Alter just the implementation. Duplicate registration must leave both
 # directions unchanged, and an edge must never be rebound to a new target.
 string(REPLACE "forward[0] = prior == 0 ? id : prior;" "forward[0] = prior == 0 ? id : 0;" broken "${original}")
 reject("${broken}" "update-value")
 string(REPLACE "declaration[0] = prior == 0 ? specId : 0;" "declaration[0] = prior == 0 ? specId : 1;" broken "${original}")
 reject("${broken}" "update-value")
-string(REPLACE "binding[0] = declared == requested && prior == 0 ? reference : prior;"
-               "binding[0] = declared == requested && prior >= 0 ? reference : prior;" broken "${original}")
-reject("${broken}" "update-value")
+string(REPLACE "binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;"
+               "binding[0] = reference > 0 && declared == requested && prior >= 0 ? reference : prior;" broken "${original}")
+reject("${broken}" "update-value binding")
 string(REPLACE "[packed] var cost: 0..1000000 = packed % 1000001;" "[packed] var cost: 0..1000000 = packed % 1000000;" broken "${original}")
 reject("${broken}" "assertion|update-value|postcondition|proof-required")
 # Round-trip statements are proof obligations even though they do not
