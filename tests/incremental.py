@@ -1955,8 +1955,22 @@ def verify_large_output(work):
                    "fn f implements T {return [] = 0;}")
     lock.write_bytes(execute(CLC, "contracts", src, "--strict")[0])
     assert src.stat().st_size < 1024 * 1024 < lock.stat().st_size
-    _, log = execute(CLC, "check", src, "--require-contracts", lock, "--incremental", cache)
-    assert "cache=not-saved" in log and cache.read_bytes() == before, log
+    # The proof pair stores this large contract once and still preserves
+    # the prior C snapshot used below.
+    args = [CLC, "check", src, "--require-contracts", lock, "--incremental", cache]
+    output, log = execute(*args)
+    assert "verified=1 proof_hits=0" in log and "cache=updated" in log and cache.read_bytes() != before, log
+    before = cache.read_bytes()
+    stamp = cache.stat().st_mtime_ns
+    again, log = execute(*args)
+    assert output == again and "verified=0 proof_hits=1" in log and "cache=unchanged" in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == (before, stamp)
+
+    # A matching body alone cannot restore a proof after an interface edit.
+    src.write_text(src.read_text().replace("result==", "result==1+"))
+    output, log = execute(CLC, "check", src, "--incremental", cache, ok=False)
+    assert not output and "postcondition T" in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == (before, stamp)
 
     # A single C body can exceed even the 4 MiB ordinary capture limit.
     # The cached next body must still be emitted exactly once after streaming.

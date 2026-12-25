@@ -2581,7 +2581,8 @@ def check(source, graph, effects):
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("moduleSignature", ["text", "V v_"], ["text", "V b_"]),
             ("bodyKey", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
-            ("bodyKey", ["<=", "f", ["at", "pureCount", 0]], ["<", "f", ["at", "pureCount", 0]]),
+            ("bodyKey", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
+            ("bodyKey", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
             ("emitDefinition", ["<=", "i", ["at", "pureCount", 0]], ["<", "i", ["at", "pureCount", 0]]),
             ("emitProcs", ["call", "emitUnit", "i"], ["call", "emitUnit", "g"]),
             ("emitDefinition", ["call", "moduleSignature", "i"], ["call", "moduleSignature", 1]),
@@ -2602,12 +2603,14 @@ def check(source, graph, effects):
             ("showSource", ["at", "order", ["+", ["*", "f", 32], "j"]], ["at", "order", "j"]),
             ("showSource", ["call", "showNumber", ["at", "cut", "f"], "json"], 0),
             ("showSource", ["!=", "mode", 3], ["!=", "mode", 2]),
+            ("showSource", ["==", "mode", 4], ["==", "mode", 3]),
+            ("showSource", ["call", "showEdges", ["at", "uses", "s"], 1], ["call", "showEdges", ["at", "uses", "f"], 1]),
             ("showSource", [">=", "mode", 2], [">", "mode", 2]),
             ("contracts", ["call", "showSource", "f", 2], ["call", "showSource", "f", 3]),
             ("describe", ["call", "showSource", "f", 3], ["call", "showSource", "f", 2]),
             ("reuseProof", ["call", "showSource", "f", 3], ["call", "showSource", "f", 2]),
             ("context", ["call", "showSource", "f", 1], ["call", "showSource", "f", 0]),
-            ("reuseProof", ["call", "showSource", "f", 1], ["call", "showSource", "f", 0]),
+            ("reuseProof", ["call", "showSource", "f", 4], ["call", "showSource", "f", 1]),
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
             ("showBlock", ["call", "showExpr", ["at", "rhs", "i"], ["!=", "json", 0]],
                           ["call", "showExpr", ["at", "rhs", "i"], "json"]),
@@ -2642,6 +2645,13 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_format_output(changed), name + ": incorrect formatting")
+        key = next(p["body"] for p in graph["procedures"] if p["proc"] == "bodyKey")
+        for condition in (["at", "spec", "f"], ["at", "extent", ["call", "parameterRow", "p"]]):
+            guard = next(s for s in graph_statements(key) if s[1:3] == ["if", condition])
+            altered = list(guard)
+            altered[2] = 1
+            changed = mutate_body("bodyKey", guard, altered)
+            rejects(lambda: check_format_output(changed), "bodyKey: missing signature or width guard")
         for name, field in [("textPresence", "ensures"), ("textConsequence", "requires"),
                             ("textConsequence", "ensures"), ("choosePrefix", "ensures"), ("precedes", "ensures"), ("strictSide", "requires"),
                             ("literalId", "ensures"), ("literalId", "inputs"), ("textRank", "uses"),
@@ -2839,6 +2849,7 @@ def check(source, graph, effects):
             ("planGuards", ["at", "loanTerms", ["+", 8, "j"]], ["at", "loanTerms", ["+", 8, "i"]]),
             ("planGuards", ["==", "guard", 1], ["==", "guard", 0]),
             ("planGuards", ["slice", "guardPairs", "site", 1], ["slice", "guardPairs", "e", 1]),
+            ("bodyKey", ["at", "ownedText", "f"], ["at", "strings", 0]),
             ("bodyKey", ["+", "d", 1], ["at", "edge", "d"]),
             ("bodyKey", ["at", "lastGuard", "f"], ["at", "lastGuard", 0]),
         ]:

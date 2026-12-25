@@ -163,27 +163,29 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
     [] return 0;
 }
 
-// 0 source, 1 graph, 2 public contract, 3 interface without imports.
-unverified proc showSource(f,mode) uses [spec,pureCount,showContract,put,showEdges,uses,pre,showExpr,showUpdate,multiResult,post,implementationHead,fnName,intentName,exempt,body,rawHead,arity,argumentLabel,local,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
-    // Contract-only clients stop before printing an implementation.
+// 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
+unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pre,showExpr,showUpdate,multiResult,post,implementationHead,fnName,intentName,exempt,body,rawHead,arity,argumentLabel,local,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
-    [f,pureCount] var pure = f<=pureCount[0];
-    [pure] if (pure) {
-        [spec,f] var s = spec[f];
-        [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
-        [json] if (json) { [put] put("],\"requires\":"); }
-        else { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n"); }
-        [pre,s] if (pre[s]) {
-            [json] if (!json) { [put] put("    requires "); }
-            [showExpr,pre,s,json] showExpr(pre[s],json);
-            [json] if (!json) { [put] put(";\n"); }
-        } else { [json] if (json) { [put] put("null"); } }
-        [showUpdate,s,json] showUpdate(s,json);
-        [put,json,multiResult,s] put(json ? (multiResult[s] ? ",\"allows\":" : ",\"ensures\":") :
-            (multiResult[s] ? "    allows " : "    ensures "));
-        [showExpr,post,s,json] showExpr(post[s],json);
-        [mode] if (mode>=2) { [put] return put("}"); }
-        [json] if (!json) { [put] put(";\n}\n"); }
+    [spec,f] var s = spec[f];
+    [s] if (s) {
+        // Proof lookup checks the interface separately. Preserve the
+        // dependency order in its second key without repeating the contract.
+        [mode] if (mode==4) { [showEdges,uses,s] showEdges(uses[s],1); }
+        else {
+            [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
+            [json] if (json) { [put] put("],\"requires\":"); }
+            else { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); [put] put(";\n"); }
+            [pre,s] if (pre[s]) {
+                [json] if (!json) { [put] put("    requires "); }
+                [showExpr,pre,s,json] showExpr(pre[s],json);
+                [json] if (!json) { [put] put(";\n"); }
+            } else { [json] if (json) { [put] put("null"); } }
+            [showUpdate,s,json] showUpdate(s,json);
+            [put,json,multiResult,s] put(json ? (multiResult[s] ? ",\"allows\":" : ",\"ensures\":") :
+                (multiResult[s] ? "    allows " : "    ensures "));
+            [showExpr,post,s,json] showExpr(post[s],json);
+            [mode] if (mode>=2) { [put] return put("}"); }
+        }
         [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
             stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json));
     } else {
@@ -217,7 +219,7 @@ unverified proc showSource(f,mode) uses [spec,pureCount,showContract,put,showEdg
         [showNumber,cut,f,json] showNumber(cut[f],json);
         [put,json] put(json ? "]" : "; }\n");
     }
-    [put,json,pure] return put(json ? "}" : pure ? "}\n\n" : "}\n");
+    [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");
 }
 unverified proc showC(f,concurrent) uses [parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,num,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
     [exempt,f] if (exempt[f]) { [put] put("/* unverified */\n"); }

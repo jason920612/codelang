@@ -106,6 +106,9 @@ reject("${broken}" "proof-required ModuleArgument")
 string(REPLACE [=[[block] return block == 1 ? ",\"body\":"]=]
                [=[[block] return block == 0 ? ",\"body\":"]=] broken "${original}")
 reject("${broken}" "proof-required ImplementationHead")
+string(REPLACE [=[[skipped,block,name,rule] return (skipped == 1 ?]=]
+               [=[[skipped,block,name,rule] return (skipped == 0 ?]=] broken "${original}")
+reject("${broken}" "proof-required ImplementationHead")
 string(REPLACE [=[[position,nodes] if (position + 1 == nodes)]=]
                [=[[position,nodes] if (position == nodes)]=] broken "${original}")
 reject("${broken}" "proof-required NodeHead")

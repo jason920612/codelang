@@ -1822,7 +1822,7 @@ def check_format_contracts(functions):
     label = ["?:", plain, join(prefix, "name"), ["?:", named, typed, untyped]]
     rule("argumentLabel", [["name", ["string"]], ["position", [0, 7]], ["hasType", bit], ["json", bit]],
          ["string"], ["==", "result", label], name_limit)
-    source = join(choice("skipped", "unverified ", ""), choice("block", "proc ", "fn "),
+    source = join(choice("skipped", ";\n}\nunverified ", ";\n}\n"), choice("block", "proc ", "fn "),
                   "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
     record = choice("block", ',"body":', ',"nodes":[')
     rule("implementationHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit],
@@ -1967,7 +1967,7 @@ def check_streams(procedures, bodies):
             ("moduleHeader", "f"), ("emitModule", "f"))})
     limit = at("pureCount")
     key = bodies["bodyKey"][1]
-    require(key[:2] == ["if", ["<=", "f", limit]]
+    require(key[:2] == ["if", at("spec", "f")]
             and key[3][:1] == [["do", call("moduleSignature", "f")]],
             "bodyKey: incorrect signature selection")
     require(bodies["emitDefinition"][:2] == [
@@ -1991,6 +1991,18 @@ def check_streams(procedures, bodies):
         return ["stream", call("put", call("showView", DECIMAL_DIGITS, at("extent", row), unit, mode))]
 
     check_sites(procedures, "showView", {"showContract": [view(0), view(1)], "bodyKey": [view(2)]})
+    # Parameter type and mutability are independent of the result. Only
+    # an empty view can be omitted from a key, because ShowView(0) is "".
+    parameter = at("local", ["+", ["*", "f", 64], "j"])
+    width = at("extent", parameter_row("p"))
+    require(key[2][1:4] == [
+        ["do", call("num", at("exempt", "f"))], ["var", "j", 0],
+        ["while", ["<", "j", at("arity", "f")], [
+            ["do", call("quote", parameter)], ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
+            ["if", ["==", at("paramUnit", "p"), ["text", "$string"]], [["do", call("put", ["text", "t"])]], []],
+            ["if", at("updateCount", "p"), [["do", call("put", ["text", "!"])]], []],
+            ["if", width, [view(2)], []], ["set", "j", ["+", "j", 1]]]]],
+        "bodyKey: incorrect parameter identity or array width")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
     inner = at("child", ["*", "root", 8])
@@ -2092,7 +2104,7 @@ def check_reports(procedures, bodies):
         "context": [["do", call("showSource", "f", 1)]],
         "describe": [["do", call("showSource", "f", 3)]],
         "contracts": [["do", call("showSource", "f", 2)]],
-        "reuseProof": [["do", call("showSource", "f", mode)] for mode in (3, 1)]})
+        "reuseProof": [["do", call("showSource", "f", mode)] for mode in (3, 4)]})
 
     def spelling(graph, source):
         return ["?:", "json", ["text", graph], ["text", source]]
@@ -2134,22 +2146,23 @@ def check_reports(procedures, bodies):
     pre, multiple = at("pre", "s"), at("multiResult", "s")
     post = ["?:", "json", ["?:", multiple, ["text", ',"allows":'], ["text", ',"ensures":']],
             ["?:", multiple, ["text", "    allows "], ["text", "    ensures "]]]
-    typed = [["var", "s", spec], ["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])],
+    interface = [["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])],
              ["if", "json", [output('],"requires":')], [
                  output(" {\n    uses "), ["do", call("showEdges", at("uses", "s"), 0)], output(";\n")]],
              ["if", pre, [when(["!", "json"], output("    requires ")), ["do", call("showExpr", pre, "json")],
                           when(["!", "json"], output(";\n"))], [when("json", output("null"))]],
              ["do", call("showUpdate", "s", "json")], output(post), ["do", call("showExpr", at("post", "s"), "json")],
-             when([">=", "mode", 2], ["return", call("put", ["text", "}"])]), when(["!", "json"], output(";\n}\n")),
+             when([">=", "mode", 2], ["return", call("put", ["text", "}"])])]
+    typed = [["if", ["==", "mode", 4], [["do", call("showEdges", at("uses", "s"), 1)]], interface],
              stream("implementationHead", name, rule, skip, ["!=", body, 0], "json")]
     raw = [stream("rawHead", name, "json"), ["var", "j", 0], ["while", inputs, [
         stream("argumentLabel", at("local", ["+", ["*", "f", 64], "j"]), "j", 0, "json"), step("j")]],
         output(spelling('],"uses":', ") uses ")), ["do", call("showEdges", at("uses", "f"), "json")],
         output(spelling(',"body":', " "))]
-    end = ["?:", "json", ["text", "}"], ["?:", "pure", ["text", "}\n\n"], ["text", "}\n"]]]
+    end = ["?:", "json", ["text", "}"], ["?:", "s", ["text", "}\n\n"], ["text", "}\n"]]]
     require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "mode"]]
-            and walk == [["var", "json", ["!=", "mode", 0]], ["var", "pure", ["<=", "f", at("pureCount")]],
-                ["if", "pure", typed, raw],
+            and walk == [["var", "json", ["!=", "mode", 0]], ["var", "s", spec],
+                ["if", "s", typed, raw],
                 ["if", body, [["do", call("showBlock", body, "json", 0)]], nodes],
                 when(split, stream("splitHead", split, "json"), ["do", call("showNumber", at("cut", "f"), "json")],
                      output(spelling("]", "; }\n"))),
@@ -3851,15 +3864,13 @@ def check_guard_plan(bodies):
     string = ["text", "$string"]
     spec = at("spec", "f")
     dep = at("seen", "d")
-    require(bodies["bodyKey"][-2][2][0] == guard(at("strings"),
+    require(bodies["bodyKey"][-2][2][0] == guard(at("ownedText", "f"),
             guard(["==", at("outUnit", spec), string], put("t")),
             ["var", "d", at("uses", spec)],
             ["while", at("edge", "d"), [
                 guard(["==", at("outUnit", dep), string], put("+"),
-                      ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]]),
+                      ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]], put("owned")),
             "bodyKey: incorrect string dependency traversal")
-    require(bodies["bodyKey"][-2][2][1] == guard(at("ownedText", "f"), put("owned")),
-            "bodyKey: missing string storage layout")
     require(bodies["bodyKey"][-2][3][-2:] == [
         ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
             guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
@@ -5657,7 +5668,7 @@ def check_contract_import(procedures):
         ["var", "name", at("fnName", "f")], ["do", call("capture")], ["do", call("showSource", "f", 3)],
         ["var", "own", ["!=", call("cacheGet", 1, "name", 0), 0]],
         ["do", call("cachePut", 1, "name", 0, ["text", "1"])], ["do", call("capture")],
-        ["do", call("showSource", "f", 1)], ["var", "proof", call("cacheGet", 2, "name", 0)],
+        ["do", call("showSource", "f", 4)], ["var", "proof", call("cacheGet", 2, "name", 0)],
         ["var", "d", ["?:", ["&&", "proof", "own"], at("uses", "s"), -1]],
         ["while", [">", "d", 0], [["var", "binding", at("seen", "d")],
             ["set", "d", call("nextImport", "d", at("edge", "d"), "binding", at("intentName", "binding"),

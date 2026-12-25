@@ -18,8 +18,10 @@ unverified proc reuseProof(f,s) uses [fnName,capture,finish,interfaceMatch,cache
     [cacheGet,name] var own = cacheGet(1,name,0)!=0;
     [cachePut,name] cachePut(1,name,0,"1");
 
+    // The pair is stored in one snapshot. A hit requires both keys
+    // and the interfaces of all directly imported contracts.
     [capture] capture();
-    [showSource,f] showSource(f,1);
+    [showSource,f] showSource(f,4);
     [cacheGet,name] var proof = cacheGet(2,name,0);
     // Walk direct imports only for a candidate hit. A negative cursor
     // requests verification, zero certifies the end of the list.
@@ -47,12 +49,12 @@ unverified proc reuseProof(f,s) uses [fnName,capture,finish,interfaceMatch,cache
 // local slot numbers as well as topological order. Each writable parameter
 // changes the signature once, independent of its number of updated cells.
 // Boundary wrappers and entry checks are always fresh.
-unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,extent,parameterRow,spec,updateCount,capture,pureCount,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,moduleSignature,showBlock,body,lastGuard,guardPairs] {
+unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnName,impl,showView,extent,parameterRow,spec,updateCount,capture,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,moduleSignature,showBlock,body,lastGuard,guardPairs] {
     [capture] capture();
-    [f,pureCount] if (f<=pureCount[0]) {
-        // Input types and direct call results determine every inferred
-        // string binding and content comparison. Never render C on a hit.
-        [strings] if (strings[0]) {
+    [spec,f] if (spec[f]) {
+        // checkUnits marks the function when it returns a string or
+        // calls a string producer. Parameter tags matter independently.
+        [ownedText,f] if (ownedText[f]) {
             [outUnit,spec,f] if (outUnit[spec[f]]=="$string") { [put] put("t"); }
             [uses,spec,f] var d = uses[spec[f]];
             // Edges are contiguous. Each value is a name, not a cursor.
@@ -62,8 +64,8 @@ unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,s
                 }
                 [d] d = d+1;
             }
+            [put] put("owned");
         }
-        [ownedText,f] if (ownedText[f]) { [put] put("owned"); }
         [num,exempt,f] num(exempt[f]);
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
@@ -73,7 +75,9 @@ unverified proc bodyKey(f) uses [ownedText,strings,outUnit,paramUnit,uses,edge,s
             [updateCount,p] if (updateCount[p]) { [put] put("!"); }
             // Only the width affects the C layout. Index units remain
             // in the contract and proof keys. Keep names in slot order.
-            [put,showView,extent,parameterRow,p] stream put(showView("0123456789",extent[parameterRow(p)],"",2));
+            [extent,parameterRow,p] if (extent[parameterRow(p)]) {
+                [put,showView,extent,parameterRow,p] stream put(showView("0123456789",extent[parameterRow(p)],"",2));
+            }
             [j] j = j+1;
         }
         // Mode 2 omits proof-only clauses and keeps the array layout.

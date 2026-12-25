@@ -272,12 +272,12 @@ intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1
     uses [];
     requires #name > 0 && #name <= 63 && #rule > 0 && #rule <= 63;
     ensures result == (json == 1 ? (block == 1 ? ",\"body\":" : ",\"nodes\":[") :
-        (skipped == 1 ? "unverified " : "") + (block == 1 ? "proc " : "fn ") +
+        (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") + (block == 1 ? "proc " : "fn ") +
         name + " implements " + rule + (block == 1 ? " " : " {\n"));
 }
 proc implementationHead implements ImplementationHead {
     [json] if (json == 1) { [block] return block == 1 ? ",\"body\":" : ",\"nodes\":["; }
-    [skipped,block,name,rule] return (skipped == 1 ? "unverified " : "") +
+    [skipped,block,name,rule] return (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") +
         (block == 1 ? "proc " : "fn ") + name + " implements " + rule + (block == 1 ? " " : " {\n");
 }
 
