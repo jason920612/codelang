@@ -256,7 +256,7 @@ proc openEdgeList implements OpenEdgeList {
 // to the next definition. At most 16383 statements with two proof clauses
 // each and 18 contract sites fit in one procedure.
 intent StartTrace(bindingCount[1]: 0..16904, siteCount[1]: 0..49167,
-                  printed[1]: 0..1, references: 0..577, callees: 0..1056) -> 0..0 {
+                  printed[1]: 0..1, references: 0..576, callees: 0..1056) -> 0..0 {
     uses [];
     requires references == 0 && callees == 0;
     updates bindingCount[0] = 0;
@@ -292,20 +292,26 @@ proc publishBinding implements PublishBinding {
     [id] return id;
 }
 
-// Both distinct lists reserve cell zero for the count. The upper bound
-// applies to both the new row and the published count.
-intent AppendTrace(total[1]: 0..1056, entry[1]: 0..65535, value: 1..65535,
-                   rowId: 1..1056, capacityLimit: 1..1056) -> 1..1056 {
-    uses [];
-    requires rowId == total[0] + 1 && rowId <= capacityLimit;
-    updates entry[0] = value;
-    updates total[0] = rowId;
-    ensures result == total[0] + 1 && result <= capacityLimit;
+// A site has at most 64 live slots and 512 global buffers. Contracted
+// bodies have a separate result but cannot access global buffers.
+// Only the first access appends the binding. On later visits the next
+// candidate cell may still contain an ID from another definition.
+intent TraceRef(total[1]: 0..576, entry[1]: 0..16904, access[1]: 0..3,
+                id: 1..16904, mode: 1..3, registered: 1..16904) -> 1..3 {
+    uses [MergeUse];
+    requires id <= registered && (access[0] != 0 || total[0] < 576);
+    updates entry[0] = access[0] == 0 ? id : entry[0];
+    updates total[0] = access[0] == 0 ? total[0] + 1 : total[0];
+    updates access[0] = access[0] == 0 || access[0] == mode ? mode : 3;
+    ensures result == (access[0] == 0 || access[0] == mode ? mode : 3);
 }
-proc appendTrace implements AppendTrace {
-    [entry,value] entry[0] = value;
-    [total,rowId] total[0] = rowId;
-    [rowId] return rowId;
+proc traceRef implements TraceRef {
+    [access] var oldMode: 0..3 = access[0];
+    [mergeUse,oldMode,mode] var combined: 1..3 = mergeUse(oldMode,mode);
+    [entry,oldMode,id] entry[0] = oldMode == 0 ? id : entry[0];
+    [total,oldMode] total[0] = oldMode == 0 ? total[0] + 1 : total[0];
+    [access,combined] access[0] = combined;
+    [combined] return combined;
 }
 
 // Each of the five binary digits of bit contributes a factor of

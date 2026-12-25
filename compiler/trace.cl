@@ -93,8 +93,9 @@ unverified proc traceDictionary(f,name) uses [isExempt,traceFilter,traceName,tra
     [put] return put("],\"sites\":[");
 }
 
-// Only clear touched rows between sites. There are at most 64 live slots,
-// 512 direct global buffers and a result. Calls are distinct by name.
+// Count, 576 distinct binding IDs and one spare row. A repeat at
+// full capacity borrows the spare without changing it. Only the
+// touched modes need clearing before moving on to another site.
 buffer traceRefs[578];
 buffer traceMode[16905];
 buffer traceCalls[1057];
@@ -104,28 +105,18 @@ buffer traceBits[2048];
 buffer traceSite[1];
 buffer tracePrinted[1];
 
-unverified proc traceRef(id,mode) uses [traceName,issue,traceMode,traceRefs,nextIndex,appendTrace,mergeUse] {
-    [id,traceName] if (id<1 || id>traceName[0]) { [issue] issue(1,"trace","invalid binding"); }
-    [traceMode,id] if (!traceMode[id]) {
-        [nextIndex,traceRefs] var rowId = nextIndex(traceRefs[0],578);
-        [rowId] if (!rowId) { [issue] issue(1,"limit","references"); }
-        [appendTrace,traceRefs,rowId,id] appendTrace(traceRefs[0,1],traceRefs[rowId,1],id,rowId,577);
-    }
-    [traceMode,id,mergeUse,mode] traceMode[id] = mergeUse(traceMode[id],mode);
-    [] return 0;
-}
 // Pass zero collects the summary. Only selected sites get a second,
 // postorder walk. Pass one starts a list, pass two appends to a list.
 // Both passes use the same binding, operand order and borrowing mode.
-unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,pureCount,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showNumber,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,traceMode,traceName,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,pureCount,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showNumber,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
     [k] if (k=="id" || k=="at" || k=="slice" || k=="span") {
         [raw,g,traceGlobal,traceSlots,slot,e] binding = raw && g ? traceGlobal[g] : traceSlots[slot[e]];
         [pass] if (!pass) {
-            [mode] if (mode!=2) { [traceRef,binding] traceRef(binding,1); }
-            [mode] if (mode!=1) { [traceRef,binding] traceRef(binding,2); }
+            [traceRef,traceRefs,traceMode,traceName,binding,mode] traceRef(
+                traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[binding,1],binding,mode,traceName[0]);
         }
     }
     [] var calleeSpec = 0;
@@ -263,21 +254,28 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
 
 // The lexical walk mirrors bindFlow/checkBlock. Enter a declaration only
 // after its initializer. Children may replace slots at or above n.
-unverified proc traceBlock(f,i,n,raw,parent,arm) uses [action,lhs,traceExpr,lengthName,traceRef,traceSlots,lengthSlot,rhs,slot,traceVar,arity,traceSlot,traceEmit,stLine,deps,invExpr,invLine,rankLine,invDeps,rankExpr,rankDeps,yes,no,traceBlock,after] {
+unverified proc traceBlock(f,i,n,raw,parent,arm) uses [action,lhs,traceExpr,lengthName,traceRef,traceRefs,traceMode,traceName,traceSlots,lengthSlot,rhs,slot,traceVar,arity,traceSlot,traceEmit,stLine,deps,invExpr,invLine,rankLine,invDeps,rankExpr,rankDeps,yes,no,traceBlock,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [lhs,i] if (lhs[i]) { [traceExpr,lhs,i,raw] traceExpr(lhs[i],raw,2,0); }
-        [lengthName,i] if (lengthName[i]) { [traceRef,traceSlots,lengthSlot,i] traceRef(traceSlots[lengthSlot[i]],1); }
+        [lengthName,i] if (lengthName[i]) {
+            [traceRef,traceRefs,traceMode,traceName,traceSlots,lengthSlot,i] traceRef(
+                traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[traceSlots[lengthSlot[i]],1],traceSlots[lengthSlot[i]],1,traceName[0]);
+        }
         [] var subject = 0;
         [k] if (k=="seal" || k=="release") {
             [traceSlots,slot,rhs,i] subject = traceSlots[slot[rhs[i]]];
         } else { [traceExpr,rhs,i,raw] traceExpr(rhs[i],raw,1,0); }
         [k] if (k=="var") {
             [traceSlot,traceSlots,n,traceVar,i] traceSlot(traceSlots,n,traceVar[i],0);
-            [traceRef,traceVar,i] traceRef(traceVar[i],2);
+            [traceRef,traceRefs,traceMode,traceName,traceVar,i] traceRef(
+                traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[traceVar[i],1],traceVar[i],2,traceName[0]);
             [n] n = n+1;
         }
-        [k,raw] if (k=="return" && !raw) { [traceRef,arity,f] traceRef(arity[f]+1,2); }
+        [k,raw] if (k=="return" && !raw) {
+            [traceRef,traceRefs,traceMode,traceName,arity,f] traceRef(
+                traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[arity[f]+1,1],arity[f]+1,2,traceName[0]);
+        }
         [k,i,raw,arity,f,lhs] var extra = k=="var" ? i : k=="return" && !raw ? arity[f]+1 : lhs[i];
         [traceEmit,k,stLine,i,deps,parent,arm,subject,rhs,extra] var site = traceEmit(k,stLine[i],deps[i],parent,arm,subject,subject ? 0 : rhs[i],extra);
         [invExpr,i] if (invExpr[i]) {
@@ -309,19 +307,21 @@ unverified proc traceContract(s) uses [pre,traceExpr,traceEmit,preLine,updateLin
     [traceExpr,post,s] traceExpr(post[s],0,1,0);
     [traceEmit,multiResult,s,postLine,post] return traceEmit(multiResult[s] ? "allows" : "ensures",postLine[s],0,0,"contract",0,post[s],0);
 }
-unverified proc traceNodes(f) uses [body,splitSlot,issue,nodeCount,order,traceExpr,nodeExpr,traceRef,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,splitLine] {
+unverified proc traceNodes(f) uses [body,splitSlot,issue,nodeCount,order,traceExpr,nodeExpr,traceRef,traceRefs,traceMode,traceName,traceSlots,arity,traceEmit,nodeName,nodeLine,nodeDeps,split,splitLine] {
     [body,f,nodeCount] var j = body[f] ? nodeCount[f] : 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var d = order[f*32+j];
         [traceExpr,nodeExpr,d] traceExpr(nodeExpr[d],0,1,0);
-        [traceRef,traceSlots,arity,f,d] traceRef(traceSlots[arity[f]+d-f*32],2);
+        [traceRef,traceRefs,traceMode,traceName,traceSlots,arity,f,d] traceRef(
+            traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[traceSlots[arity[f]+d-f*32],1],traceSlots[arity[f]+d-f*32],2,traceName[0]);
         [traceEmit,nodeName,d,nodeLine,nodeDeps,nodeExpr,traceSlots,arity,f] traceEmit(nodeName[d]=="result" ? "return" : "let",nodeLine[d],nodeDeps[d],0,"body",0,nodeExpr[d],traceSlots[arity[f]+d-f*32]);
         [j] j = j+1;
     }
     [split,f] if (split[f]) {
         [splitSlot,f] var idx = splitSlot[f];
         [idx] if (idx<0) { [issue,splitLine,f,split] issue(splitLine[f],"unknown-value",split[f]); }
-        [traceRef,traceSlots,idx] traceRef(traceSlots[idx],1);
+        [traceRef,traceRefs,traceMode,traceName,traceSlots,idx] traceRef(
+            traceRefs[0,1],traceRefs[traceRefs[0]+1,1],traceMode[traceSlots[idx],1],traceSlots[idx],1,traceName[0]);
         [traceEmit,splitLine,f] traceEmit("split",splitLine[f],0,0,"proof",0,0,0);
     }
     [] return 0;

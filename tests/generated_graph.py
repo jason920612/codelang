@@ -1821,6 +1821,8 @@ def check_symbol_writes(procedures, specs, buffers):
                           "paths", "steps", "proofHits", "interfaceMatch"}}
     call_writers = {(owner, "traceCall"): {"traceBits", "traceCalls"} for owner in ("traceExpr", "summarize")}
     clears = {"traceBits", "traceCalls"}
+    reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
+    reference_clears = {"traceMode", "traceRefs"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {"bindBuffers": ("edgeMode", "idx"), "checkProcExpr": ("edgeMode", "idx"),
                       "summarize": ("reachableMode", "b")}
@@ -1839,6 +1841,14 @@ def check_symbol_writes(procedures, specs, buffers):
             site = caller, callee, writes
             require(site in schedule_writers, f"{caller}: unexpected schedule or frame peak write")
             schedule_writers.remove(site)
+        if writes & {"traceMode", "traceRefs"}:
+            if caller == "traceEmit" and callee is None:
+                require(len(writes) == 1 and writes <= reference_clears, "extra binding reset")
+                reference_clears -= writes
+            else:
+                require(callee == "traceRef" and writes == {"traceMode", "traceRefs"}
+                        and reference_writers.get(caller, 0) > 0, "unexpected binding writer")
+                reference_writers[caller] -= 1
         if writes & {"traceBits", "traceCalls"}:
             if caller == "traceEmit" and callee is None:
                 require(len(writes) == 1 and writes <= clears, "extra call list reset")
@@ -1914,6 +1924,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not domain_writers, "missing proof domain write")
+    require(not any(reference_writers.values()) and not reference_clears, "missing binding update or cleanup")
     require(not call_writers and not clears, "missing call list publication or cleanup")
     require(not node_writers, "missing node allocation")
     require(not effect_writers, "missing effect update")
@@ -2398,7 +2409,7 @@ def check(source, graph, effects):
             changed = mutate_body("showExpr", branch, wrong)
             rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
-        for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "edgeMode",
+        for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceName", "traceVar", "lastStore", "guardPairs",
                      "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
             changed = dict(buffers, **{name: buffers[name] - 1})
@@ -2976,6 +2987,13 @@ def check(source, graph, effects):
              ["call", "traceParameterCell", "e", "j", ["at", "arity", "g"]]),
             ("traceExpr", ["call", "traceExpr", "a", "raw", "useMode", "pass"],
              ["call", "traceExpr", "a", "raw", 1, "pass"]),
+            ("traceExpr", ["slice", "traceMode", "binding", 1], ["slice", "traceMode", 1, 1]),
+            ("traceExpr", ["slice", "traceRefs", ["+", ["at", "traceRefs", 0], 1], 1],
+             ["slice", "traceRefs", ["at", "traceRefs", 0], 1]),
+            ("traceAccess", ["==", ["at", "traceMode", "id"], 3], ["==", ["at", "traceMode", "id"], 1]),
+            ("traceBlock", ["slice", "traceMode", ["+", ["at", "arity", "f"], 1], 1],
+             ["slice", "traceMode", ["at", "arity", "f"], 1]),
+            ("traceEmit", ["call", "traceAccess", 2], ["call", "traceAccess", 1]),
             ("traceExpr", ["at", "traceGlobal", "g"], ["at", "traceGlobal", "e"]),
             ("traceExpr", ["==", "inputMode", 3], ["==", "inputMode", 1]),
             ("traceExpr", ["slice", "traceBits", ["/", ["-", "key", 1], 32], 1],
@@ -3029,15 +3047,17 @@ def check(source, graph, effects):
                             ("pushEffect", "ensures"), ("isExempt", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
-        for name in ("localGraph", "traceDeclare", "traceRef", "traceEmit"):
+        for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
+                            ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing reference rule")
+        for name in ("localGraph", "traceDeclare", "traceEmit"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
             if name == "localGraph":
                 body[0][2][2][2] = 1  # Reset the first name instead of the count.
             elif name == "traceDeclare":
                 body[-1][2][4][2] = 1  # All declarations share the first kind.
-            elif name == "traceRef":
-                body[2][3][2][2] = 1  # Merge with the first binding's mode.
             else:
                 body[-6][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")

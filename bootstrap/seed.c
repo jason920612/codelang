@@ -4540,7 +4540,7 @@ static V z_startTrace(V v0[1],V v1[1],V v2[1],V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>16904LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>49167LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>577LL) cl_stop("argument-range");
+if(v3<0LL||v3>576LL) cl_stop("argument-range");
 if(v4<0LL||v4>1056LL) cl_stop("argument-range");
 if(!(((v3 == (0LL)) && (v4 == (0LL))))) cl_stop("precondition");
 return f_startTrace(v0,v1,v2,v3,v4);}
@@ -4562,19 +4562,23 @@ if(v6<1LL||v6>65535LL) cl_stop("argument-range");
 if(v7<1LL||v7>129048577LL) cl_stop("argument-range");
 if(!((v4 == (v0[(0LL)] + (1LL))))) cl_stop("precondition");
 return f_publishBinding(v0,v1,v2,v3,v4,v5,v6,v7);}
-static long long f_appendTrace(long long v0[1], long long v1[1], long long v2, long long v3, long long v4) {
-v1[(0LL)]=v2;
-v0[(0LL)]=v3;
-return v3;
+static long long f_traceRef(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5) {
+long long v6=v2[(0LL)];
+long long v7=f_mergeUse(v6, v4);
+v1[(0LL)]=((v6 == (0LL)) ? v3 : v1[(0LL)]);
+v0[(0LL)]=((v6 == (0LL)) ? (v0[(0LL)] + (1LL)) : v0[(0LL)]);
+v2[(0LL)]=v7;
+return v7;
 }
-static V z_appendTrace(V v0[1],V v1[1],V v2,V v3,V v4){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1056LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
-if(v2<1LL||v2>65535LL) cl_stop("argument-range");
-if(v3<1LL||v3>1056LL) cl_stop("argument-range");
-if(v4<1LL||v4>1056LL) cl_stop("argument-range");
-if(!(((v3 == (v0[(0LL)] + (1LL))) && (v3 <= v4)))) cl_stop("precondition");
-return f_appendTrace(v0,v1,v2,v3,v4);}
+static V z_traceRef(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>576LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>16904LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>3LL) cl_stop("argument-range");
+if(v3<1LL||v3>16904LL) cl_stop("argument-range");
+if(v4<1LL||v4>3LL) cl_stop("argument-range");
+if(v5<1LL||v5>16904LL) cl_stop("argument-range");
+if(!(((v3 <= v5) && ((v2[(0LL)] != (0LL)) || (v0[(0LL)] < (576LL)))))) cl_stop("precondition");
+return f_traceRef(v0,v1,v2,v3,v4,v5);}
 static long long f_callMask(long long v0) {
     long long v1 = ((((((1LL) + (v0 % (2LL))) * ((1LL) + ((3LL) * ((v0 / (2LL)) % (2LL))))) * ((1LL) + ((15LL) * ((v0 / (4LL)) % (2LL))))) * ((1LL) + ((255LL) * ((v0 / (8LL)) % (2LL))))) * ((1LL) + ((65535LL) * ((v0 / (16LL)) % (2LL)))));
     return v1;
@@ -5564,7 +5568,6 @@ static V z_traceDeclare(V v_name,V v_k,V v_at);
 static V z_traceLocals(V v_i);
 static V z_traceBindings(V v_f,V v_s);
 static V z_traceDictionary(V v_f,V v_name);
-static V z_traceRef(V v_id,V v_mode);
 static V z_traceExpr(V v_e,V v_raw,V v_mode,V v_pass);
 static V z_traceAccess(V v_mode);
 static V z_traceEmit(V v_k,V v_at,V v_list,V v_parent,V v_arm,V v_subject,V v_value,V v_extra);
@@ -14145,23 +14148,6 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[20],"],\042sites\042:["),z_put(t[0])));
 }
 }
-static V z_traceRef(V v_id,V v_mode){V t[5];static V l[4];cl_enter();
-{
-if(((t[0]=v_id,t[1]=(1LL),t[0]<t[1])||(t[0]=v_id,t[1]=AT(b_traceName,(0LL)),t[0]>t[1]))){
-(t[0]=(1LL),t[1]=cl_literal(&l[0],"trace"),t[2]=cl_literal(&l[1],"invalid binding"),z_issue(t[0],t[1],t[2]));
-}
-if((!AT(b_traceMode,v_id))){
-V v_rowId=(t[0]=AT(b_traceRefs,(0LL)),t[1]=(578LL),z_nextIndex(t[0],t[1]));
-if((!v_rowId)){
-(t[0]=(1LL),t[1]=cl_literal(&l[2],"limit"),t[2]=cl_literal(&l[3],"references"),z_issue(t[0],t[1],t[2]));
-}
-(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index(v_rowId,sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=v_id,t[3]=v_rowId,t[4]=(577LL),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_appendTrace(b_traceRefs+t[0],b_traceRefs+t[1],t[2],t[3],t[4]));
-}
-t[0]=CL_INDEX(b_traceMode,v_id);
-b_traceMode[t[0]]=(t[1]=AT(b_traceMode,v_id),t[2]=v_mode,z_mergeUse(t[1],t[2]));
-return cl_leave((0LL));
-}
-}
 static V z_traceExpr(V v_e,V v_raw,V v_mode,V v_pass){V t[6];static V l[38];cl_enter();
 {
 V v_k=AT(b_op,v_e);
@@ -14170,12 +14156,7 @@ V v_binding=(0LL);
 if(((((t[0]=v_k,t[1]=cl_literal(&l[0],"id"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[1],"at"),t[0]==t[1]))||(t[0]=v_k,t[1]=cl_literal(&l[2],"slice"),t[0]==t[1]))||(t[0]=v_k,t[1]=cl_literal(&l[3],"span"),t[0]==t[1]))){
 v_binding=((v_raw&&v_g)?AT(b_traceGlobal,v_g):AT(b_traceSlots,AT(b_slot,v_e)));
 if((!v_pass)){
-if((t[0]=v_mode,t[1]=(2LL),t[0]!=t[1])){
-(t[0]=v_binding,t[1]=(1LL),z_traceRef(t[0],t[1]));
-}
-if((t[0]=v_mode,t[1]=(1LL),t[0]!=t[1])){
-(t[0]=v_binding,t[1]=(2LL),z_traceRef(t[0],t[1]));
-}
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index(v_binding,sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=v_binding,t[4]=v_mode,t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 }
 }
 V v_calleeSpec=(0LL);
@@ -14384,7 +14365,7 @@ if(AT(b_lhs,v_i)){
 (t[0]=AT(b_lhs,v_i),t[1]=v_raw,t[2]=(2LL),t[3]=(0LL),z_traceExpr(t[0],t[1],t[2],t[3]));
 }
 if(AT(b_lengthName,v_i)){
-(t[0]=AT(b_traceSlots,AT(b_lengthSlot,v_i)),t[1]=(1LL),z_traceRef(t[0],t[1]));
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index(AT(b_traceSlots,AT(b_lengthSlot,v_i)),sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=AT(b_traceSlots,AT(b_lengthSlot,v_i)),t[4]=(1LL),t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 }
 V v_subject=(0LL);
 if(((t[0]=v_k,t[1]=cl_literal(&l[0],"seal"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[1],"release"),t[0]==t[1]))){
@@ -14395,11 +14376,11 @@ else {
 }
 if((t[0]=v_k,t[1]=cl_literal(&l[2],"var"),t[0]==t[1])){
 (t[0]=v_n,t[1]=AT(b_traceVar,v_i),t[2]=(0LL),z_traceSlot(b_traceSlots,t[0],t[1],t[2]));
-(t[0]=AT(b_traceVar,v_i),t[1]=(2LL),z_traceRef(t[0],t[1]));
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index(AT(b_traceVar,v_i),sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=AT(b_traceVar,v_i),t[4]=(2LL),t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 v_n=(t[0]=v_n,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 if(((t[0]=v_k,t[1]=cl_literal(&l[3],"return"),t[0]==t[1])&&(!v_raw))){
-(t[0]=(t[0]=AT(b_arity,v_f),t[1]=(1LL),cl_add(t[0],t[1])),t[1]=(2LL),z_traceRef(t[0],t[1]));
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index((t[2]=AT(b_arity,v_f),t[3]=(1LL),cl_add(t[2],t[3])),sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=(t[3]=AT(b_arity,v_f),t[4]=(1LL),cl_add(t[3],t[4])),t[4]=(2LL),t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 }
 V v_extra=((t[0]=v_k,t[1]=cl_literal(&l[4],"var"),t[0]==t[1])?v_i:(((t[0]=v_k,t[1]=cl_literal(&l[5],"return"),t[0]==t[1])&&(!v_raw))?(t[0]=AT(b_arity,v_f),t[1]=(1LL),cl_add(t[0],t[1])):AT(b_lhs,v_i)));
 V v_site=(t[0]=v_k,t[1]=AT(b_stLine,v_i),t[2]=AT(b_deps,v_i),t[3]=v_parent,t[4]=v_arm,t[5]=v_subject,t[6]=(v_subject?(0LL):AT(b_rhs,v_i)),t[7]=v_extra,z_traceEmit(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
@@ -14445,7 +14426,7 @@ V v_j=(AT(b_body,v_f)?AT(b_nodeCount,v_f):(0LL));
 while((t[0]=v_j,t[1]=AT(b_nodeCount,v_f),t[0]<t[1])){
 V v_d=AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
 (t[0]=AT(b_nodeExpr,v_d),t[1]=(0LL),t[2]=(1LL),t[3]=(0LL),z_traceExpr(t[0],t[1],t[2],t[3]));
-(t[0]=AT(b_traceSlots,(t[0]=(t[0]=AT(b_arity,v_f),t[1]=v_d,cl_add(t[0],t[1])),t[1]=(t[1]=v_f,t[2]=(32LL),cl_mul(t[1],t[2])),cl_sub(t[0],t[1]))),t[1]=(2LL),z_traceRef(t[0],t[1]));
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index(AT(b_traceSlots,(t[2]=(t[2]=AT(b_arity,v_f),t[3]=v_d,cl_add(t[2],t[3])),t[3]=(t[3]=v_f,t[4]=(32LL),cl_mul(t[3],t[4])),cl_sub(t[2],t[3]))),sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=AT(b_traceSlots,(t[3]=(t[3]=AT(b_arity,v_f),t[4]=v_d,cl_add(t[3],t[4])),t[4]=(t[4]=v_f,t[5]=(32LL),cl_mul(t[4],t[5])),cl_sub(t[3],t[4]))),t[4]=(2LL),t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 (t[0]=((t[0]=AT(b_nodeName,v_d),t[1]=cl_literal(&l[0],"result"),t[0]==t[1])?cl_literal(&l[1],"return"):cl_literal(&l[2],"let")),t[1]=AT(b_nodeLine,v_d),t[2]=AT(b_nodeDeps,v_d),t[3]=(0LL),t[4]=cl_literal(&l[3],"body"),t[5]=(0LL),t[6]=AT(b_nodeExpr,v_d),t[7]=AT(b_traceSlots,(t[7]=(t[7]=AT(b_arity,v_f),t[8]=v_d,cl_add(t[7],t[8])),t[8]=(t[8]=v_f,t[9]=(32LL),cl_mul(t[8],t[9])),cl_sub(t[7],t[8]))),z_traceEmit(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
@@ -14454,7 +14435,7 @@ V v_idx=AT(b_splitSlot,v_f);
 if((t[0]=v_idx,t[1]=(0LL),t[0]<t[1])){
 (t[0]=AT(b_splitLine,v_f),t[1]=cl_literal(&l[4],"unknown-value"),t[2]=AT(b_split,v_f),z_issue(t[0],t[1],t[2]));
 }
-(t[0]=AT(b_traceSlots,v_idx),t[1]=(1LL),z_traceRef(t[0],t[1]));
+(t[0]=cl_index((0LL),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[1]=cl_index((t[1]=AT(b_traceRefs,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),sizeof(b_traceRefs)/sizeof(b_traceRefs[0])-1+1),t[2]=cl_index(AT(b_traceSlots,v_idx),sizeof(b_traceMode)/sizeof(b_traceMode[0])-1+1),t[3]=AT(b_traceSlots,v_idx),t[4]=(1LL),t[5]=AT(b_traceName,(0LL)),((t[0]+1<=t[1]||t[1]+1<=t[0])?0:cl_stop("update-alias")),z_traceRef(b_traceRefs+t[0],b_traceRefs+t[1],b_traceMode+t[2],t[3],t[4],t[5]));
 (t[0]=cl_literal(&l[5],"split"),t[1]=AT(b_splitLine,v_f),t[2]=(0LL),t[3]=(0LL),t[4]=cl_literal(&l[6],"proof"),t[5]=(0LL),t[6]=(0LL),t[7]=(0LL),z_traceEmit(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
 }
 return cl_leave((0LL));

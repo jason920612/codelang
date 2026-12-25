@@ -89,7 +89,7 @@ def partition(code, dispatch=None):
                    *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.UNIT_PROCEDURES,
                    *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                    *audit_native.FORMAT_FUNCTIONS, *audit_native.FORMAT_PROCEDURES, *audit_native.SHIFT_FUNCTIONS,
-                   "node", "callMask", "traceCall", "pushEffect", "isExempt", "isolate", "registerSymbol")
+                   *audit_native.TRACE_REFERENCES, "node", "callMask", "traceCall", "pushEffect", "isExempt", "isolate", "registerSymbol")
         # Several checks share the same entry and frame procedures.
         symbols = ["z_" + procedure for procedure in dict.fromkeys(audited)]
         # The checked bodies and their raw boundary guards are separate definitions.
@@ -101,7 +101,7 @@ def partition(code, dispatch=None):
                                                           *audit_native.TOKEN_FUNCTIONS, *audit_native.LEX_FUNCTIONS, *audit_native.BINDING_FUNCTIONS, *audit_native.RANGE_FUNCTIONS,
                                                           *audit_native.UNIT_FUNCTIONS, *audit_native.PROOF_FUNCTIONS,
                                                           *audit_native.FORMAT_FUNCTIONS, *audit_native.SHIFT_FUNCTIONS,
-                                                          "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
+                                                          *audit_native.TRACE_REFERENCES, "node", "callMask", "traceCall", "pushEffect", "isExempt", "registerSymbol"))
         symbols.extend(name for name in sorted(definitions) if name.startswith("w_"))
         for name in symbols:
             if name not in definitions:

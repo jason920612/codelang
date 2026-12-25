@@ -1,6 +1,6 @@
 """Independently reconstruct the compiler's direct binding graph from JSON.
 
-Run one graph export, both batched local contexts and a single wave check.
+Run a graph export, both batched local contexts, a wave check and a full reference list.
 Optionally compare every local context against its individual query.
 """
 import argparse
@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1] / "compiler/compiler.cl"
 
@@ -248,11 +249,11 @@ def inspect(definition, view, signatures, source, intents, totals):
         require(isinstance(links["nodes"], list), f"{label} missing expression nodes")
         nodes = iter(links["nodes"])
         seen = set()
-        reads, write, calls = set(), set(), set()
+        # One first-touch order per site. A write destination later read
+        # on the RHS keeps its original position in both projections.
+        references, calls = {}, {}
         if length or split:
-            reads.add(length or split)
-        if defines:
-            write.add(defines)
+            references[length or split] = {"read"}
 
         def visit(expr, access="read"):
             # Traverse the exported program graph, not the links. Consume one
@@ -277,10 +278,7 @@ def inspect(definition, view, signatures, source, intents, totals):
                 require(key in scope, f"{label} unknown binding {key}")
                 binding = scope[key]
                 extra = dict(binding=binding, access=access)
-                if access != "write":
-                    reads.add(binding)
-                if access != "read":
-                    write.add(binding)
+                references.setdefault(binding, set()).add(access)
             else:
                 require(access == "read", f"{label} invalid write to {expr}")
                 if op in ("num", "text"):
@@ -288,7 +286,7 @@ def inspect(definition, view, signatures, source, intents, totals):
                     extra, args = dict(value=literal), []
                 elif op == "call":
                     callee, *args = args
-                    calls.add(callee)
+                    calls[callee] = None
                     builtin = callee not in signatures
                     params = signatures.get(callee, [])
                     require(builtin or len(args) == len(params), f"{label} arity of {callee}")
@@ -312,6 +310,10 @@ def inspect(definition, view, signatures, source, intents, totals):
         dest = visit(destination, "write")
         subscript = visit(update_index)
         root = visit(value)
+        if defines:
+            references.setdefault(defines, set()).add("write")
+        reads = [i for i, modes in references.items() if modes != {"write"}]
+        writes = [i for i, modes in references.items() if modes != {"read"}]
         totals["nodes"] += len(seen)
         require(len(seen) == len(links["nodes"]), f"{label} extra expression nodes")
         roots = dict(value=root, destination=dest, index=subscript, length=length, defines=defines)
@@ -321,18 +323,16 @@ def inspect(definition, view, signatures, source, intents, totals):
         # only writes its destination, whereas an indexed store names the
         # array in the list even when its old value is never read.
         if arm != "contract" and kind != "split":
-            names = {expected[i-1][0] for i in reads.union(targets)} | calls
+            names = {expected[i-1][0] for i in (*reads, *targets)} | calls.keys()
             if isinstance(destination, list):
                 names.add(destination[1])
             require(len(deps) == len(names) and set(deps) == names,
                     f"{name}: site {index} dependencies {deps} do not describe {names}")
         used.update(intents[c] if contracted else c for c in calls)
-        used.update(expected[i-1][0] for i in reads | write if expected[i-1][1] == "buffer")
-        for key, want in dict(reads=reads, writes=write, targets=targets, calls=calls).items():
+        used.update(expected[i-1][0] for i in references if expected[i-1][1] == "buffer")
+        for key, want in dict(reads=reads, writes=writes, targets=list(targets), calls=list(calls)).items():
             got = site[key]
-            item_type = str if key == "calls" else int
-            require(isinstance(got, list) and all(type(v) is item_type for v in got)
-                    and len(got) == len(want) and set(got) == set(want),
+            require(same_json(got, want),
                     f"{name}: site {site['id']} {key} expected {want}, got {got}")
         return site["id"]
 
@@ -444,6 +444,36 @@ def audit(graph, batch, linked, individual=None, context=None):
           f"{totals['nodes']} nodes, {totals['calls']} calls and {totals['parameters']} parameters.")
 
 
+def check_reference_capacity(invoke):
+    buffers = [f"b{i}" for i in range(512)]
+    locals_ = [f"x{i}" for i in range(64)]
+
+    def balanced(terms):
+        if len(terms) == 1:
+            return terms[0]
+        mid = len(terms) // 2
+        return f"({balanced(terms[:mid])}+{balanced(terms[mid:])})"
+
+    # The destination registers x0 as write-only. All 576 rows are in
+    # use before its first read, then a repeated read must reuse that row.
+    terms = locals_[1:] + [f"{b}[0]" for b in buffers] + ["x0", "x0"]
+    program = ("".join(f"buffer {b}[1];\n" for b in buffers)
+               + f"unverified proc full() uses [{','.join(buffers)}] {{\n"
+               + "".join(f"[] var {x} = 0;\n" for x in locals_)
+               + f"[{','.join(locals_ + buffers)}] x0 = {balanced(terms)};\n"
+               + "[x0] return x0;\n}\n")
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "full.cl"
+        source.write_text(program, encoding="utf-8")
+        view = invoke("context", "full", "--locals", source=source)
+    store, result = view["sites"][-2:]
+    expected = [*range(513, 577), *range(1, 513)]
+    require(same_json(store["reads"], expected) and same_json(store["writes"], [513]),
+            "full: repeated access lost or reordered at reference capacity")
+    require(same_json(result["reads"], [513]) and same_json(result["writes"], []),
+            "full: stale access after a full reference list")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("clc", type=Path)
@@ -451,8 +481,8 @@ def main():
                         help="also compare separate --locals and --links queries for every function")
     cli = parser.parse_args()
 
-    def invoke(command, *args):
-        run = subprocess.run([cli.clc.resolve(), command, PROJECT, *args],
+    def invoke(command, *args, source=PROJECT):
+        run = subprocess.run([cli.clc.resolve(), command, source, *args],
                              capture_output=True, timeout=30)
         require(run.returncode == 0, run.stderr.decode(errors="replace"))
         return json.loads(run.stdout)
@@ -462,6 +492,7 @@ def main():
 
     audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
           individual if cli.compare_individual else None, context=lambda name: invoke("context", name))
+    check_reference_capacity(invoke)
 
 
 if __name__ == "__main__":

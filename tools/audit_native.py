@@ -239,7 +239,8 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
-TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceRef", "traceEmit",
+TRACE_REFERENCES = ("traceRef", "mergeUse", "startTrace")
+TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
                     "main", "context", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
@@ -379,6 +380,7 @@ def check_definition_storage(buffers):
         2: "readCount",
         65: "readHint",
         96: "termOp termA termB termValue termBase termOffset",
+        64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
     }
@@ -5075,6 +5077,9 @@ def check_reachability(procedures, functions, block, record):
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"context"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
+              "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
+              "traceMode": {"traceExpr", "traceBlock", "traceNodes", "traceAccess", "traceEmit"},
+              "traceRefs": {"traceExpr", "traceBlock", "traceNodes", "traceAccess", "traceEmit", "localGraph"},
               "traceCalls": {"summarize", "showEffects", "traceExpr", "traceEmit", "localGraph"},
               "localGraph": {"variableContext"}, "traceBlock": {"localGraph", "traceBlock"},
               "traceContract": {"localGraph"}, "traceNodes": {"localGraph"},
@@ -5090,11 +5095,41 @@ def check_reachability(procedures, functions, block, record):
                     stmt[2][2][:2] == ["call", name], name + ": graph traversal may fall through")
 
 
+def trace_reference(binding, mode):
+    return ["do", call("traceRef", cell("traceRefs"), cell("traceRefs", ["+", at("traceRefs"), 1]),
+                       cell("traceMode", binding), binding, mode, at("traceName"))]
+
+
+def check_trace_references(functions):
+    # The largest raw site can reference every slot and every buffer.
+    # Contracted code has no global buffers, even when writing a result.
+    rule = contract_rule(functions, TRACE_REFERENCES, "reference")
+    limit = max(64 + 512, 64 + 1, 8 + 32)
+    count, mode, access = [0, limit], [1, 3], at("access")
+    identifier, value = [1, LAST_BINDING], [0, LAST_BINDING]
+    first = ["==", access, 0]
+    merged = ["?:", ["||", first, ["==", access, "mode"]], "mode", 3]
+    rule("traceRef", [["total", count, [1]], ["entry", value, [1]], ["access", [0, 3], [1]],
+                      ["id", identifier], ["mode", mode], ["registered", identifier]], mode, merged,
+         ["&&", ["<=", "id", "registered"], ["||", ["!=", access, 0], ["<", at("total"), limit]]],
+         [["entry", 0, ["?:", first, "id", at("entry")]],
+          ["total", 0, ["?:", first, ["+", at("total"), 1], at("total")]],
+          ["access", 0, merged]], uses=["MergeUse"])
+    rule("mergeUse", [["priorMode", [0, 3]], ["accessMode", [0, 3]]], [0, 3],
+         ["?:", ["==", "accessMode", 0], "priorMode",
+          ["?:", ["||", ["==", "priorMode", 0], ["==", "priorMode", "accessMode"]], "accessMode", 3]])
+    rule("startTrace", [["bindingCount", value, [1]], ["siteCount", [0, LAST_SITE], [1]], ["printed", [0, 1], [1]],
+                        ["references", count], ["callees", [0, 1056]]], [0, 0], 0,
+         ["&&", ["==", "references", 0], ["==", "callees", 0]],
+         [[key, 0, 0] for key in ("bindingCount", "siteCount", "printed")])
+
+
 def check_trace_storage(procedures, functions):
     """Bind the checked one-cell operations to the correct tables and rows."""
     from prove_runtime import require
     bodies = {p["proc"]: p["body"] for p in procedures}
     check_trace_membership(functions)
+    check_trace_references(functions)
     require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
     readers = [f for f in functions if f["fn"] == "traceOperand"]
     require(len(readers) == 1 and not readers[0].get("updates") and not readers[0].get("unverified")
@@ -5130,18 +5165,6 @@ def check_trace_storage(procedures, functions):
                     cell("traceKind", "id"), cell("traceLine", "id"), "id", "name", "k", "at"]]],
         "traceDeclare: mismatched binding cells")
 
-    def append(table, capacity, label, key, operation):
-        return reserve(table, "rowId", capacity, [1, ["text", "limit"], ["text", label]]) + [
-            [operation, ["call", "appendTrace", cell(table), cell(table, "rowId"),
-                         key, "rowId", capacity]]]
-
-    mode = at("traceMode", "id")
-    require(block("traceRef") == [
-        ["if", ["||", ["<", "id", 1], [">", "id", at("traceName")]],
-         [["do", ["call", "issue", 1, ["text", "trace"], ["text", "invalid binding"]]]], []],
-        ["if", ["!", mode], append("traceRefs", 577, "references", "id", "do"), []],
-        ["set", mode, ["call", "mergeUse", mode, "mode"]], ["return", 0]],
-        "traceRef: incorrect reference or access mode")
     decrement = ["set", "j", ["-", "j", 1]]
     # The next free row is always available, even for a duplicate at
     # the last possible site. Each distinct name is a function or builtin.
@@ -5177,6 +5200,15 @@ def check_trace_storage(procedures, functions):
                 yield from walk(part)
         return list(walk(block(owner)))
 
+    access = at("traceMode", "id")
+    require(block("traceAccess") == [
+        ["var", "j", 1], ["var", "printed", 0], ["while", ["<=", "j", at("traceRefs")], [
+            ["var", "id", at("traceRefs", "j")],
+            ["if", ["||", ["==", access, "mode"], ["==", access, 3]], [
+                ["if", "printed", [["do", call("put", ["text", ","])]], []],
+                ["do", call("num", "id")], ["set", "printed", 1]], []],
+            ["set", "j", ["+", "j", 1]]]], ["return", 0]]
+        and calls("traceEmit", "traceAccess") == [[1], [2]], "traceAccess: wrong projection or order")
     require(calls("variableContext", "localGraph") == [
         ["i", ["text", "--locals"], "links"], ["f", "name", "links"]],
         "variableContext: wrong query mode")
@@ -5196,9 +5228,7 @@ def check_trace_storage(procedures, functions):
     require(expr[:3] == [["var", "k", at("op", "e")], ["var", "g", at("target", "e")], ["var", "binding", 0]]
             and expr[3][1:3] == [["||", ["||", ["||", tag("id"), tag("at")], tag("slice")], tag("span")], [
                 ["set", "binding", ["?:", ["&&", "raw", "g"], at("traceGlobal", "g"), at("traceSlots", at("slot", "e"))]],
-                ["if", ["!", "pass"], [
-                    ["if", ["!=", "mode", 2], [["do", call("traceRef", "binding", 1)]], []],
-                    ["if", ["!=", "mode", 1], [["do", call("traceRef", "binding", 2)]], []]], []]]]
+                ["if", ["!", "pass"], [trace_reference("binding", "mode")], []]]]
             and expr[4:6] == [["var", "calleeSpec", 0], ["if", tag("call"), [
                 ["if", ["!", "pass"], record, []],
                 ["if", ["&&", "g", ["<=", "g", at("pureCount")]], [["set", "calleeSpec", at("spec", "g")]], []]], []]],
@@ -5239,7 +5269,19 @@ def check_trace_storage(procedures, functions):
         and calls("traceEmit", "traceExpr") == [
             ["dest", "raw", 2, 1], ["index", 0, 1, 1], ["value", "raw", 1, ["?:", ["||", "dest", "index"], 2, 1]]],
         "traceEmit: incorrect expression roots")
-    require(block("traceBlock")[0][2][7] == ["var", "extra", ["?:", tag("var"), "i",
+    statements = block("traceBlock")[0][2]
+    declaration = at("traceVar", "i")
+    result_id = ["+", at("arity", "f"), 1]
+    dest = at("traceSlots", ["-", ["+", at("arity", "f"), "d"], ["*", "f", 32]])
+    require(statements[2] == ["if", at("lengthName", "i"), [
+                trace_reference(at("traceSlots", at("lengthSlot", "i")), 1)], []]
+            and statements[5:7] == [
+                ["if", tag("var"), [["do", call("traceSlot", "traceSlots", "n", declaration, 0)],
+                                    trace_reference(declaration, 2), ["set", "n", ["+", "n", 1]]], []],
+                ["if", ["&&", tag("return"), ["!", "raw"]], [trace_reference(result_id, 2)], []]]
+            and block("traceNodes")[1][2][2] == trace_reference(dest, 2),
+            "traceRef: incorrect reference or access mode")
+    require(statements[7] == ["var", "extra", ["?:", tag("var"), "i",
             ["?:", ["&&", tag("return"), ["!", "raw"]], ["+", at("arity", "f"), 1], at("lhs", "i")]]],
             "traceBlock: incorrect definition or destination")
     for owner, roots in {
@@ -6707,7 +6749,7 @@ def check_scope_index(bodies):
     idx = ["var", "idx", at("splitSlot", "f")]
     require(bodies["verifyOne"][0] == proof_selection(), "verifyOne: incorrect split parameter")
     require(sequence("traceNodes", idx, miss("idx", split, at("splitLine", "f")),
-                     ["do", call("traceRef", at("traceSlots", "idx"), 1)]),
+                     trace_reference(at("traceSlots", "idx"), 1)),
             "traceNodes: incorrect split parameter")
 
     deps = at("nodeDeps", "ctx")
