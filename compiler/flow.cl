@@ -480,31 +480,34 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
         [k,updateSize,s] while (k<updateSize[s]) {
             [lhs,i] var ref = lhs[i];
             [] var width = 1;
-            [] var relative = 0;
+            [] var idx = 0;
             [k] if (k>=0) {
                 [s,k] var u = s*16+k;
                 [updateParam,u] var p = updateParam[u];
                 [traceOperand,child,e,p,s,count] ref = traceOperand(child[e*8,8],e,p-s*8,count[e]);
                 [parameterRow,extent,p] width = extent[parameterRow(p)];
-                [updateIndex,u] var idx = updateIndex[u];
-                // Only a literal actual is fixed across every iteration.
-                // Never substitute a local's current value here.
+                [updateIndex,u] idx = updateIndex[u];
                 [op,idx,traceOperand,child,e,slot,count] idx = op[idx]=="id" ?
                     traceOperand(child[e*8,8],e,slot[idx],count[e]) : idx;
-                [literalOffset,op,idx,val] relative = literalOffset(op[idx]=="num",val[idx]);
             }
             [ref,target] var d = ref ? target[ref] : 0;
             [d,varSlot,n] if (d && d<16384 && varSlot[d]<n) {
                 [extent,d] if (extent[d]) {
-                    [child,ref] var key = child[ref*8];
-                    [op,ref,literalOffset,key,val] var left = op[ref]=="id" ? 0 : literalOffset(op[key]=="num",val[key]);
-                    [left] var right = left;
-                    [op,key] if (op[key]=="id") {
-                        [target,key] var src = target[key];
-                        [literalOffset,src,varLo,low,slot,key] left = literalOffset(1,src ? varLo[src] : low[slot[key]]);
-                        [literalOffset,src,varHi,high,slot,key] right = literalOffset(1,src ? varHi[src] : high[slot[key]]);
+                    // First project a forwarded index as a single cell,
+                    // then translate that region by every possible base.
+                    // Only a scalar parameter may use the current split.
+                    [k] var offset = k>=0;
+                    [] var span = 0;
+                    [offset] while (offset>=0) {
+                        [offset,idx,op,ref,child] var key = offset ? idx : op[ref]=="id" ? 0 : child[ref*8];
+                        [op,key,target] var src = op[key]=="id" ? target[key] : -1;
+                        [key,op,val] var value = !key ? 0 : op[key]=="num" ? val[key] : -1;
+                        [projectWrite,literalOffset,src,value,varLo,low,slot,key,varHi,high,offset,width,span] span = projectWrite(
+                            literalOffset(1,src<0 ? value : src ? varLo[src] : low[slot[key]]),
+                            literalOffset(1,src<0 ? value : src ? varHi[src] : high[slot[key]]),
+                            offset ? 1 : width,span/32768,span%32768);
+                        [offset] offset = offset-1;
                     }
-                    [projectWrite,left,right,width,relative] var span = projectWrite(left,right,width,relative);
                     [maskWrite,lastStore,d,regionHistory,regionCount,site,span] maskWrite(
                         lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {

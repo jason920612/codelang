@@ -4355,6 +4355,38 @@ proc borrow implements Borrow {
             data["functions"][1]["inputs"][0][1] = [lo, hi]
             rejected(program.replace("start:1..2", f"start:{lo}..{hi}"), "assertion", data)
 
+    # Both the base and the index vary. Only cells 2 through 4 can
+    # change, even though the borrowed view can span cells 1 through 5.
+    ranged = """intent Stamp(v[4]:0..9, i:0..3) -> 0..0 {
+    uses []; updates v[i] = 9; ensures result == 0;
+}
+proc stamp implements Stamp { [v,i] v[i] = 9; [] return 0; }
+intent Keep(start:1..2, r:1..2) -> 0..9 { uses [Stamp]; ensures result == 7; }
+proc keep implements Keep {
+    [] var a[6]:0..9 = 0; [a] a[1] = 7; [a] a[5] = 8;
+    [] var n:0..2 = 2;
+    [n] while (n > 0) invariant [n] n >= 0; decreases [n] n; {
+        [a,start,stamp,r] var ignored = stamp(a[start,4],r);
+        [n] n = n-1;
+    }
+    [a] assert a[5] == 8; [a] return a[1];
+}"""
+    data = accepted(ranged)
+    for start in ("1", "2"):
+        for index in ("1", "2"):
+            assert int(invoke(clc, "run", graph, "keep", start, index, "--strict")) == 7
+    for lo, hi, error in ((0, 2, "proof-required Keep"), (1, 3, "assertion")):
+        data["functions"][1]["inputs"][1][1] = [lo, hi]
+        rejected(ranged.replace("r:1..2", f"r:{lo}..{hi}"), error, data)
+    rejected(ranged.replace("start,4],r)", "start,4],r-1)").replace("[a] assert a[5] == 8;", ""), "proof-required Keep")
+    rejected(ranged.replace("start,4],r)", "start,4],r+1)"), "assertion")
+    # The second iteration can use an index outside the initial value.
+    local = ranged.replace("[] var n:", "[r] var j:1..2 = r; [] var n:").replace(
+        "stamp,r]", "stamp,j]").replace("start,4],r);", "start,4],j); [] j = 2;")
+    accepted(local)
+    rejected(local.replace("j:1..2", "j:0..2").replace("j = 2", "j = 0"), "proof-required Keep")
+    rejected(local.replace("j:1..2", "j:1..3").replace("j = 2", "j = 3"), "assertion")
+
     apart = """intent Apart(a[3]:0..1, i:0..2, j:0..2, k:0..2) -> 0..1 {
     uses []; requires a[i]!=a[j] && i==k;
     updates a[j] = 1; ensures result == a[k];

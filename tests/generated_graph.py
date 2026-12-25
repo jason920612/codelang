@@ -2363,7 +2363,10 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
         for name, field in [("nextIndex", "ensures"), ("writeBorrow", "ensures"), ("writePosition", "requires"),
-                            ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures")]:
+                            ("recordWrite", "updates"), ("recordWrite", "requires"), ("recordWrite", "ensures"),
+                            ("projectWrite", "ensures"), ("projectWrite", "inputs"),
+                            ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
+                            ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
         for name, field in [("symbolicView", "requires"), ("symbolicView", "ensures"), ("viewOffset", "ensures"),
@@ -2801,8 +2804,12 @@ def check(source, graph, effects):
             ("havocBlock", ["at", "varHi", "src"], ["at", "varLo", "src"]),
             ("havocBlock", ["at", "high", ["at", "slot", "key"]], ["at", "low", ["at", "slot", "key"]]),
             ("havocBlock", ["slice", "regionHistory", ["at", "regionCount", 0], 1], ["slice", "regionHistory", 0, 1]),
-            ("havocBlock", ["call", "projectWrite", "left", "right", "width", "relative"],
-                           ["call", "projectWrite", "left", "left", "width", "relative"]),
+            ("havocBlock", [">=", "offset", 0], [">", "offset", 0]),
+            ("havocBlock", ["-", "offset", 1], 0),
+            ("havocBlock", ["?:", "offset", 1, "width"], "width"),
+            ("havocBlock", ["at", "target", "key"], ["at", "target", "ref"]),
+            ("havocBlock", ["/", "span", 32768], ["%", "span", 32768]),
+            ("havocBlock", ["%", "span", 32768], ["/", "span", 32768]),
             ("storedCell", ["at", "regionHistory", ["-", -1, "i"]], ["at", "regionHistory", ["-", 0, "i"]]),
             ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
             ("storedCell", ["<", "match", 0], [">", "match", 0]),

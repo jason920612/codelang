@@ -3617,7 +3617,8 @@ def check_argument_layout(procedures, functions):
         "boundary: incorrect argument guards")
 
 
-HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite")
+HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
+                     "projectWrite", "maskWrite", "outsideRegion")
 
 
 def check_write_rules(functions):
@@ -3655,6 +3656,41 @@ def check_write_rules(functions):
                          ["record", [0, 158313568272383], [1]], ["used", [0, 32767], [1]], *owner,
                          ["indexId", [33, 32767]], ["valueId", [33, 32767]]], [-1, 1], status,
          ["&&", ["<=", head, used], valid], writes, ["HistoryEntry", "WritePosition"], width="i64")
+
+    # Zero hides every prior value. A nonempty interval uses two
+    # 15-bit fields so both projection passes can use the same contract.
+    def span_ok(name):
+        start, end = ["/", name, 32768], ["%", name, 32768]
+        return ["||", ["==", name, 0], ["&&", ["<", start, end], ["<=", end, 1024]]]
+
+    def pack(start, end, size):
+        return ["+", ["+", ["*", start, 32768], end], size]
+
+    invalid = ["||", ["<", "startLow", 0], ["<", "startHigh", "startLow"]]
+    for start in ("startHigh", "startLow"):
+        invalid = ["||", invalid, [">", ["+", start, "width"], 1024]]
+    inside = ["&&", ["<", "firstIndex", "pastIndex"], ["<=", "pastIndex", "width"]]
+    window = pack("startLow", "startHigh", "width")
+    subset = pack(["+", "startLow", "firstIndex"], "startHigh", "pastIndex")
+    bounds = ["?:", invalid, 0, ["?:", inside, subset, window]]
+    offset, span = [-1, 1048575], [0, 33522688]
+    rule("projectWrite", [["startLow", offset], ["startHigh", offset], ["width", [1, 1024]],
+                          ["firstIndex", [0, 1023]], ["pastIndex", [0, 1024]]], span,
+         ["&&", ["==", "result", bounds], span_ok("result")], full_post=True)
+    whole = ["||", ["==", "span", 0], ["==", used, 8191]]
+    prior = ["||", ["<=", head, -8193], [">=", head, ["-", used]]]
+    record = ["+", ["+", ["*", ["+", head, STATEMENT_ROWS], 1 << 30],
+                    ["*", ["/", "span", 32768], 32768]], ["%", "span", 32768]]
+    rule("maskWrite", [["head", [1 - STATEMENT_ROWS, 131056], [1]], ["record", [0, 158313568272383], [1]],
+                       ["used", [0, 8191], [1]], ["site", [1, 8191]], ["span", span]], [0, 0], 0,
+         ["&&", prior, span_ok("span")],
+         [["head", 0, ["?:", whole, ["-", -8192, "site"], ["-", -1, used]]],
+          ["record", 0, ["?:", whole, at("record"), record]],
+          ["used", 0, ["?:", whole, used, ["+", used, 1]]]], ["HistoryEntry"], width="i64")
+    cell = [0, 1023]
+    rule("outsideRegion", [["left", cell], ["right", cell], ["start", cell], ["limit", [1, 1024]]], [0, 1],
+         ["?:", ["&&", ["<", "left", "limit"], [">=", "right", "start"]], 0, 1],
+         ["&&", ["<=", "left", "right"], ["<", "start", "limit"]])
 
 
 HISTORY_PROCEDURES = ("readClause", "checkPath", "proveBlock", "checkStore", "applyUpdate",
@@ -3889,12 +3925,9 @@ def check_region_history(bodies):
     def when(test, *branch):
         return ["if", test, list(branch), []]
 
-    def literal(node):
-        return call("literalOffset", ["==", at("op", node), ["text", "num"]], at("val", node))
-
     def bound(local, parameter):
         value = ["?:", "src", at(local, "src"), at(parameter, at("slot", "key"))]
-        return call("literalOffset", 1, value)
+        return call("literalOffset", 1, ["?:", ["<", "src", 0], "value", value])
 
     def visit(branch):
         child = at(branch, "i")
@@ -3907,16 +3940,20 @@ def check_region_history(bodies):
         ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")],
         ["set", "ref", trace_operand("e", ["-", "p", ["*", "s", 8]])],
         ["set", "width", at("extent", parameter_row("p"))],
-        ["var", "idx", at("updateIndex", "u")],
-        ["set", "idx", ["?:", ["==", at("op", "idx"), ["text", "id"]], trace_operand("e", at("slot", "idx")), "idx"]],
-        ["set", "relative", literal("idx")])
+        ["set", "idx", at("updateIndex", "u")],
+        ["set", "idx", ["?:", ["==", at("op", "idx"), ["text", "id"]], trace_operand("e", at("slot", "idx")), "idx"]])
+    # A direct assignment has just a base. A call first projects its
+    # relative index as a one-cell write, then translates that interval.
+    key = ["?:", "offset", "idx", ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, at("child", ["*", "ref", 8])]]
+    source = ["?:", ["==", at("op", "key"), ["text", "id"]], at("target", "key"), -1]
+    value = ["?:", ["!", "key"], 0, ["?:", ["==", at("op", "key"), ["text", "num"]], at("val", "key"), -1]]
+    project = call("projectWrite", bound("varLo", "low"), bound("varHi", "high"),
+                   ["?:", "offset", 1, "width"], ["/", "span", 32768], ["%", "span", 32768])
     array = [
-        ["var", "key", at("child", ["*", "ref", 8])],
-        ["var", "left", ["?:", ["==", at("op", "ref"), ["text", "id"]], 0, literal("key")]],
-        ["var", "right", "left"],
-        when(["==", at("op", "key"), ["text", "id"]], ["var", "src", at("target", "key")],
-             ["set", "left", bound("varLo", "low")], ["set", "right", bound("varHi", "high")]),
-        ["var", "span", call("projectWrite", "left", "right", "width", "relative")],
+        ["var", "offset", [">=", "k", 0]], ["var", "span", 0],
+        ["while", [">=", "offset", 0], [
+            ["var", "key", key], ["var", "src", source], ["var", "value", value],
+            ["set", "span", project], ["set", "offset", ["-", "offset", 1]]]],
         ["do", call("maskWrite", cell("lastStore", "d"), cell("regionHistory", at("regionCount")),
                     cell("regionCount", 0), "site", "span")]]
     tag = at("havocTag", "d")
@@ -3927,7 +3964,7 @@ def check_region_history(bodies):
         ["var", "e", at("rhs", "i")],
         ["var", "s", ["?:", ["==", at("op", "e"), ["text", "call"]], at("spec", at("target", "e")), 0]],
         ["var", "k", -1], ["while", ["<", "k", at("updateSize", "s")], [
-            ["var", "ref", at("lhs", "i")], ["var", "width", 1], ["var", "relative", 0], forwarded,
+            ["var", "ref", at("lhs", "i")], ["var", "width", 1], ["var", "idx", 0], forwarded,
             ["var", "d", ["?:", "ref", at("target", "ref"), 0]],
             when(outer, ["if", at("extent", "d"), array, [scalar]]), ["set", "k", ["+", "k", 1]]]],
         visit("yes"), visit("no"), ["set", "i", at("after", "i")]]], ["return", 0]],

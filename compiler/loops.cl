@@ -24,26 +24,28 @@ proc loopTurn implements LoopTurn {
     [completed] return completed < 16 ? 2 : -1;
 }
 
-// The loop head must cover every iteration, not just the first one.
-// Bounds come from a declaration, not the most recent assignment.
-// Zero means hide the entire owner. Otherwise the two fields encode
-// the inclusive start and exclusive limit in the history format.
+// A nonzero region packs its first and past-the-end indices. A
+// relative region that is unknown or too wide covers the entire view.
+// If the base itself is unknown, zero hides the whole owner instead.
 intent ProjectWrite(startLow: -1..1048575, startHigh: -1..1048575,
-                    width: 1..1024, relative: -1..1048575) -> 0..33522688 {
+    width: 1..1024, firstIndex: 0..1023, pastIndex: 0..1024) -> 0..33522688 {
     uses [];
     ensures result == (startLow < 0 || startHigh < startLow || startHigh + width > 1024 || startLow + width > 1024 ? 0 :
-        relative >= 0 && relative < width ?
-            (startLow + relative) * 32768 + startHigh + relative + 1 :
+        firstIndex < pastIndex && pastIndex <= width ?
+            (startLow + firstIndex) * 32768 + startHigh + pastIndex :
             startLow * 32768 + startHigh + width) &&
         (result == 0 || result / 32768 < result % 32768 && result % 32768 <= 1024);
 }
 proc projectWrite implements ProjectWrite {
     [startLow,startHigh,width] if (startLow < 0 || startLow > startHigh || startHigh > 1024 - width || startLow > 1024 - width) { [] return 0; }
-    [relative,width] if (relative < 0 || relative >= width) {
+    [firstIndex,pastIndex,width] if (firstIndex >= pastIndex || firstIndex >= width || pastIndex > width) {
         [startLow,startHigh,width] return startLow * 32768 + (startHigh + width);
     }
-    [startLow,relative] var first: 0..1023 = startLow + relative;
-    [startHigh,relative] var limit: 1..1024 = startHigh + relative + 1;
+    [startLow,firstIndex] var first: 0..1023 = startLow + firstIndex;
+    // The base can move by startHigh - startLow. Add that distance
+    // to the positive relative length to prove first < limit.
+    [first,startHigh,startLow,pastIndex,firstIndex] var limit: 1..1024 =
+        first + ((startHigh - startLow) + (pastIndex - firstIndex));
     [first,limit] return first * 32768 + limit;
 }
 

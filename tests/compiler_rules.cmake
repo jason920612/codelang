@@ -1558,17 +1558,20 @@ string(REPLACE "fromFirst != selector ? a : b" "fromFirst == selector ? a : b" b
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "right < 0 ? -1 : left > 0 ? 1 : 0" "right < 0 ? -1 : left >= 0 ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
+string(REPLACE "firstIndex >= pastIndex || firstIndex >= width || pastIndex > width"
+  "firstIndex >= pastIndex || firstIndex >= width || pastIndex >= width" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "first + ((startHigh - startLow) + (pastIndex - firstIndex));"
+  "first + ((startHigh - startLow) + (pastIndex - firstIndex)) - 1;" broken "${original}")
+reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "first: 0..1023 = startLow + firstIndex;"
+  "first: 0..1023 = startLow + firstIndex + 1;" broken "${original}")
+reject("${broken}" "local-range first")
 string(REPLACE "startHigh > 1024 - width"
   "startHigh >= 1024 - width" broken "${original}")
 reject("${broken}" "proof-required ProjectWrite")
-string(REPLACE "relative < 0 || relative >= width"
-  "relative <= 0 || relative >= width" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
 string(REPLACE "(startHigh + width);"
   "(startHigh + width - 1);" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
-string(REPLACE "1..1024 = startHigh + relative + 1;"
-  "1..1024 = startHigh + relative;" broken "${original}")
 reject("${broken}" "proof-required ProjectWrite")
 string(REPLACE "if (lowGap >= widthA)" "if (lowGap >= widthA-1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
