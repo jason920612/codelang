@@ -173,18 +173,6 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,readWord,declareEdge,
     }
     [finishEdges,edgeTop,base,i,edge,seen] return finishEdges(edgeTop,base,i,edge[i],seen[i]);
 }
-unverified proc showEdges(list,json) uses [put,edge,argumentLabel] {
-    [put] put("[");
-    // Only the first edge lacks a comma. Lists may exceed eight names.
-    [list] var start = list;
-    [edge,list] while (edge[list]) {
-        [put,argumentLabel,edge,list,start,json] stream put(argumentLabel(edge[list],list!=start,0,json));
-        [list] list = list+1;
-    }
-    [put] return put("]");
-}
-
-
 // Shared expression graph. Nodes have up to eight ordered operand edges.
 buffer eTop[1];
 buffer op[65536];

@@ -119,12 +119,12 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,showEdges,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
+unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
-            [includeUses] if (includeUses) { [put] put(",\"uses\":"); [showEdges,uses,s] showEdges(uses[s],1); }
+            [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
             [put] put(",\"inputs\":[");
         }
     } else { [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json)); }
@@ -135,7 +135,7 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
         [j] j = j+1;
     }
     [s] if (!s) {
-        [put,json] put(json ? "],\"uses\":" : ") uses "); [showEdges,uses,f,json] showEdges(uses[f],json);
+        [put,json] put(json ? "],\"uses\":" : ") uses "); [effectRecord,uses,f,json] effectRecord(uses[f],json);
         [put,json] return put(json ? ",\"body\":" : " ");
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
@@ -149,16 +149,16 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
-unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     [s,mode] if (!s || mode!=4) { [showContract,f,s,json,mode] showContract(f,s,json,mode!=3); }
     [s] if (s) {
         // Proof lookup checks the interface separately. Preserve the
         // dependency order in its second key without repeating the contract.
-        [mode] if (mode==4) { [showEdges,uses,s] showEdges(uses[s],1); }
+        [mode] if (mode==4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
         else {
-            [json] if (!json) { [put] put(" {\n    uses "); [showEdges,uses,s] showEdges(uses[s],0); }
+            [json] if (!json) { [put] put(" {\n    uses "); [effectRecord,uses,s] effectRecord(uses[s],0); }
             [put,requiresHead,json,pre,s] stream put(requiresHead(json,pre[s]!=0));
             [pre,s] if (pre[s]) { [showExpr,pre,s,json] showExpr(pre[s],json); }
             [updateSize,s] var n = updateSize[s];
@@ -186,7 +186,7 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,showEdges,uses,pr
             [order,f,j] var n = order[f*32+j];
             [put,nodeHead,nodeName,n,declaredUnit,j,nodeCount,f,json]
                 stream put(nodeHead(nodeName[n],declaredUnit[n],j,nodeCount[f],json));
-            [showEdges,nodeDeps,n,json] showEdges(nodeDeps[n],json);
+            [effectRecord,nodeDeps,n,json] effectRecord(nodeDeps[n],json);
             [put,json] put(json ? ",\"expr\":" : " = ");
             [showExpr,nodeExpr,n,json] showExpr(nodeExpr[n],json);
             [put,json] put(json ? "}" : ";\n");

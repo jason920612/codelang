@@ -160,6 +160,9 @@ reject("${broken}" "update-value cellPeak")
 string(REPLACE "[pathsDone] var word: string = pathsDone == 1"
                "[pathsDone] var word: string = pathsDone == 2" broken "${original}")
 reject("${broken}" "proof-required ReportPaths")
+string(REPLACE "[mode,name,rule,skipped,cells] return (mode == 3"
+               "[mode,name,rule,skipped,cells] return (mode == 2" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) EffectHead")
 string(REPLACE [=[[command] if (command == "check") { [] return 2; }]=]
                [=[[command] if (command == "check") { [] return 1; }]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) CommandMode")

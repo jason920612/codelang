@@ -86,14 +86,14 @@ unverified proc graphProcs(json) uses [nb,nextIndex,error,bufLine,row,readWord,b
     }
     [] return 0;
 }
-unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,statementHead,proofHead,invExpr,invDeps,rankExpr,rankDeps,put,part,indent,showEdges,deps,action,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,statementHead,proofHead,invExpr,invDeps,rankExpr,rankDeps,put,part,indent,effectRecord,deps,action,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
     // One space per column, including the deepest statement at level 49.
     [json,part,indent,d] var lead = json ? "[" : part("                                                                         ",0,indent(d+1));
     [put,json] put(json ? "[" : "{\n");
     [json] if (json==2) { [executable,statementAfter,i] i = executable(i,statementAfter[i]); }
     [i] while (i) {
         [put,lead] put(lead);
-        [json] if (json!=2) { [showEdges,deps,i,json] showEdges(deps[i],json); }
+        [json] if (json!=2) { [effectRecord,deps,i,json] effectRecord(deps[i],json); }
         [action,i] var k = action[i];
         [k] var branch = k=="if" || k=="while";
         // Only assignments have a left operand. Calls group the callee instead.
@@ -117,7 +117,7 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
                 [] var j = 0;
                 [j] while (j<2) {
                     [put,proofHead,json,j] stream put(proofHead(json,j));
-                    [showEdges,j,rankDeps,i,invDeps,json] showEdges(j ? rankDeps[i] : invDeps[i],json);
+                    [effectRecord,j,rankDeps,i,invDeps,json] effectRecord(j ? rankDeps[i] : invDeps[i],json);
                     [put,json] put(json ? "," : " ");
                     [showExpr,j,rankExpr,i,invExpr,json] showExpr(j ? rankExpr[i] : invExpr[i],json);
                     [j] j = j+1;
@@ -166,7 +166,7 @@ unverified proc reportProcs(mode) uses [put,showSource,num,nf,pureCount,nb,sched
             [put,reportPaths,paths,f,split] stream put(reportPaths("0123456789",paths[f],split[f]));
         } else {
             [put,reportSeparator,mode,i,n,raw] stream put(reportSeparator(mode,i,n,raw));
-            [mode] if (mode==3) { [effectRecord,f] effectRecord(f,0); }
+            [mode] if (mode==3) { [effectRecord,f] effectRecord(f,2); }
             else { [showSource,f,mode] showSource(f,mode); }
         }
         [i] i = i+1;
@@ -202,7 +202,7 @@ unverified proc context(name) uses [emitWaves,body,effectRecord,fnIndex,bufIndex
     [bufIndex,name] var b = bufIndex[name];
     [f,b] if (!(f || b)) { [issue,name] issue(1,"unknown-symbol",name); }
     [put] put("{\"symbol\":"); [describe,name,f,b] describe(name,f,b);
-    [f] if (f) { [effectRecord,f] effectRecord(f,1); }
+    [f] if (f) { [effectRecord,f] effectRecord(f,3); }
     [f,spec] var ruleId = spec[f];
     [ruleId,body,f] if (ruleId && !body[f]) { [emitWaves,f] emitWaves(f,0); }
     [put] put(",\"definition\":");

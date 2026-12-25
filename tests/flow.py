@@ -6936,6 +6936,11 @@ unverified proc unused() uses [extra] { [extra] return extra[0]; }
     assert unused["reads"] == ["extra"] and unused["writes"] == []
     ctx = json.loads(invoke(clc, "context", src, "main", "--require-effects", lock))
     assert ctx["directEffects"] == main
+    # The same edge walk preserves buffer positions in a definition,
+    # but a projected call list omits them and has no leading comma.
+    assert ctx["definition"]["uses"] == ["alpha", "leaf", "hold", "zed", "num"]
+    assert b"main() uses [alpha,leaf,hold,zed,num]" in invoke(clc, "source", src)
+    assert not leaf["calls"] and not unused["calls"]
     assert main["reads"] == ["zed", "alpha"] and main["writes"] == ["zed", "hold"]
     assert main["calls"] == ["leaf", "num"]
     union = ctx["reachableEffects"]
@@ -6961,6 +6966,8 @@ unverified proc unused() uses [extra] { [extra] return extra[0]; }
         inspect("unused", ["byte"]), inspect("right", ["left", *second, *first]),
         inspect("left", ["leaf", "main", *first]), inspect("main", ["left", "right", "good", "part"])]))
     ctx = json.loads(invoke(clc, "context", src, "main"))
+    right = json.loads(invoke(clc, "context", src, "right"))
+    assert right["definition"]["uses"] == right["directEffects"]["calls"] == ["left", *second, *first]
     assert ctx["reachableEffects"] == dict(reads=[], writes=[], builtins=list(dict.fromkeys(["part", *first, *second])),
                                           exemptions=["leaf", "right", "left", "main"])
     assert json.loads(invoke(clc, "diagnose", src))["exemptions"] == ["leaf", "unused", "right", "left", "main"]

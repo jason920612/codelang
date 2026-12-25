@@ -173,7 +173,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
     }
     [put] return put("}");
 }
-unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,showEdges,traceDictionary,traceCalls,traceBits] {
+unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,effectRecord,traceDictionary,traceCalls,traceBits] {
     [traceFilter] var raw = traceFilter[1]/2;
     [k,extra] var dest = k=="set" ? extra : 0;
     [k,extra] var index = k=="updates" ? extra : 0;
@@ -198,7 +198,7 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
         [put] put(",\"location\":"); [showLocation,at] showLocation(at);
         [put] put(",\"parent\":"); [num,parent] num(parent);
         [put] put(",\"arm\":"); [quote,arm] quote(arm);
-        [put] put(",\"depends\":"); [showEdges,list] showEdges(list,1);
+        [put] put(",\"depends\":"); [effectRecord,list] effectRecord(list,1);
         [put] put(",\"reads\":["); [traceDictionary] traceDictionary(0,0);
         [put] put("],\"writes\":["); [traceDictionary] traceDictionary(0,1);
         [put] put("],\"targets\":["); [subject] if (subject) { [num,subject] num(subject); }

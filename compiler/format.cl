@@ -260,6 +260,22 @@ proc reportHead implements ReportHead {
         name + " implements " + rule + " (";
 }
 
+// Start a direct-effect record with the function's declared identity.
+// A raw record opens its argument list. Contracted views report the
+// total input cells before any writable names.
+intent EffectHead(name: string, mode: 2..3, rule: 0..1024, skipped: 0..1, cells: 0..1024) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (mode == 3 ? ",\"directEffects\":" : "") + "{\"name\":\"" + name +
+        "\",\"unverified\":" + (rule == 0 || skipped == 1 ? "true" : "false") +
+        (rule == 0 ? ",\"args\":[" : cells == 0 ? "" : ",\"inputCells\":");
+}
+proc effectHead implements EffectHead {
+    [mode,name,rule,skipped,cells] return (mode == 3 ? ",\"directEffects\":" : "") + "{\"name\":\"" + name +
+        "\",\"unverified\":" + (rule == 0 || skipped == 1 ? "true" : "false") +
+        (rule == 0 ? ",\"args\":[" : cells == 0 ? "" : ",\"inputCells\":");
+}
+
 intent ReportPaths<i64>(digits: string, pathsDone: 1..1024, divided: 0..65535) -> string {
     uses [WidthText];
     requires digits == "0123456789";

@@ -5,61 +5,59 @@ buffer edgeMode[65536];
 buffer listedMode[513];
 buffer peakCells[1025];
 
-unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
-    [query] if (query) { [put] put(",\"directEffects\":"); }
-    [put] put("{\"name\":"); [quote,fnName,f] quote(fnName[f]);
-    [spec,f] var ruleId = spec[f];
-    [ruleId,f] var s = ruleId ? ruleId : f;
-    [ruleId] if (ruleId) {
-        [put] put(",\"unverified\":"); [put,exempt,f] put(exempt[f] ? "true" : "false");
-        [viewCells,s] if (viewCells[s]) { [put] put(",\"inputCells\":"); [num,viewCells,s] num(viewCells[s]); }
-        // List each writable parameter once in signature order.
+// Source (0), graph (1), direct effects (2), or a symbol query (3).
+// Source and graph supply the first edge. Effect records supply the
+// function and project its declared list to calls after recording buffers.
+unverified proc effectRecord(f,mode) uses [argumentLabel,viewCells,spec,writeCount,updateCount,impl,seen,put,effectHead,fnName,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
+    [f] var d = f;
+    [] var s = 0;
+    [mode] var plain = mode<2;
+    [plain] if (!plain) {
+        [spec,f] s = spec[f];
+        [uses,s,f] d = uses[s ? s : f];
+        [put,effectHead,fnName,f,mode,s,exempt,viewCells] stream put(effectHead(fnName[f],mode,s,exempt[f],viewCells[s]));
+        [viewCells,s] if (viewCells[s]) { [num,viewCells,s] num(viewCells[s]); }
         [writeCount,s] var writes = writeCount[s];
-        [writes] if (writes) {
-            [put,writes] put(writes>1 ? ",\"updates\":[" : ",\"updates\":");
-            [] var pos = 0;
+        [writes] if (writes) { [put,writes] put(writes>1 ? ",\"updates\":[" : ",\"updates\":"); }
+        // Raw arguments and contracted writable parameters both use
+        // the fixed prefix of local in declaration order.
+        [s,writes] if (!s || writes) {
+            [] var j = 0;
             [] var listed = 0;
-            [pos,arity,f] while (pos<arity[f]) {
-                [s,pos] var p = s*8+pos;
-                [updateCount,p] if (updateCount[p]) {
-                    [put,argumentLabel,parameter,p,listed] stream put(argumentLabel(parameter[p],listed,0,1));
+            [j,arity,f] while (j<arity[f]) {
+                [s,updateCount,j] if (!s || updateCount[s*8+j]) {
+                    [put,argumentLabel,local,f,j,listed] stream put(argumentLabel(local[f*64+j],listed,0,1));
                     [] listed = 1;
                 }
-                [pos] pos = pos+1;
+                [j] j = j+1;
             }
-            [writes] if (writes>1) { [put] put("]"); }
         }
-        [put] put(",\"localCells\":"); [num,cellsUsed,f] num(cellsUsed[f]);
-        [put] put(",\"peakCells\":"); [num,peakCells,f] num(peakCells[f]);
-    } else {
-        [put] put(",\"unverified\":true,\"args\":[");
-        [] var j = 0;
-        [j,arity,f] while (j<arity[f]) {
-            [put,argumentLabel,local,f,j] stream put(argumentLabel(local[f*64+j],j,0,1));
-            [j] j = j+1;
+        [s] if (s) {
+            [put,writes] put(writes>1 ? "],\"localCells\":" : ",\"localCells\":"); [num,cellsUsed,f] num(cellsUsed[f]);
+            [put] put(",\"peakCells\":"); [num,peakCells,f] num(peakCells[f]);
+        } else {
+            [d] var dep = d;
+            [edge,dep] while (edge[dep]) {
+                [bufIndex,edge,dep] var b = bufIndex[edge[dep]];
+                [b] if (b) { [mergeUse,listedMode,b,edgeMode,dep] mergeUse(listedMode[b,1],edgeMode[dep]); }
+                [dep] dep = dep+1;
+            }
+            [showEffects] showEffects(0);
         }
-        // Project declared buffer edges once for both access lists.
-        [uses,s] var dep = uses[s];
-        [edge,dep] while (edge[dep]) {
-            [bufIndex,edge,dep] var b = bufIndex[edge[dep]];
-            [b] if (b) { [mergeUse,listedMode,b,edgeMode,dep] mergeUse(listedMode[b,1],edgeMode[dep]); }
-            [dep] dep = dep+1;
-        }
-        [showEffects] showEffects(0);
     }
-    // Calls keep their declared dependency order in both dialects.
-    [put] put(",\"calls\":[");
-    [uses,s] var d = uses[s];
+    // Only raw effect records omit buffer edges. The first item emitted
+    // has no comma even when a list starts with several buffers.
+    [put,plain] put(plain ? "[" : ",\"calls\":[");
     [] var found = 0;
     [edge,d] while (edge[d]) {
-        [ruleId,bufIndex,edge,d] if (ruleId || !bufIndex[edge[d]]) {
-            [put,argumentLabel,ruleId,fnName,impl,seen,d,edge,found] stream put(argumentLabel(ruleId ? fnName[impl[seen[d]]] : edge[d],found,0,1));
+        [plain,s,bufIndex,edge,d] if (plain || s || !bufIndex[edge[d]]) {
+            [put,argumentLabel,s,fnName,impl,seen,d,edge,found,mode] stream put(argumentLabel(s ? fnName[impl[seen[d]]] : edge[d],found,0,mode!=0));
             [] found = 1;
         }
         [d] d = d+1;
     }
-    [put] put("]}");
-    [query,showEffects,f] return query ? showEffects(f) : 0;
+    [put,plain] put(plain ? "]" : "]}");
+    [mode,showEffects,f] return mode==3 ? showEffects(f) : 0;
 }
 buffer reached[1025];
 buffer pending[1025];
