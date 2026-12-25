@@ -899,8 +899,14 @@ reject("${broken}" "output-range.*groupRow")
 # A new graph must not inherit a site number or mislabel the next row.
 string(REPLACE "[siteCount] siteCount[0] = 0;" "[siteCount] siteCount[0] = 1;" broken "${original}")
 reject("${broken}" "update-value siteCount")
-string(REPLACE "[nameCell,key] nameCell[0] = key;" "[nameCell,category] nameCell[0] = category;" broken "${original}")
-reject("${broken}" "update-value nameCell")
+string(REPLACE "record[0] = encodeToken(position,category,key);"
+               "record[0] = encodeToken(position,4-category,key);" broken "${original}")
+reject("${broken}" "update-value record")
+string(REPLACE "[linkCell,id] linkCell[0] = id;" "[linkCell,id] linkCell[0] = id-1;" broken "${original}")
+reject("${broken}" "update-value linkCell")
+string(REPLACE "return category == 4 ? \"local\" : category == 3 ? \"buffer\" : \"let\";"
+               "return category == 4 ? \"let\" : category == 3 ? \"buffer\" : \"local\";" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TraceKind")
 string(REPLACE "entry[0] = oldMode == 0 ? id : entry[0];" "entry[0] = oldMode != 0 ? id : entry[0];" broken "${original}")
 reject("${broken}" "update-value entry")
 string(REPLACE "total[0] = oldMode == 0 ? total[0] + 1" "total[0] = oldMode == 0 ? total[0] + 0" broken "${original}")
@@ -909,7 +915,8 @@ string(REPLACE "access[0] = combined;" "access[0] = combined == 3 ? 1 : combined
 reject("${broken}" "update-value access")
 string(REPLACE "[siteCount] siteCount[0] = siteCount[0] + 1;" "[siteCount] siteCount[0] = siteCount[0];" broken "${original}")
 reject("${broken}" "update-value siteCount")
-string(REPLACE "[selector,wildcard,key] = selector == wildcard || selector == key" "[selector,wildcard,key] = selector == wildcard && selector == key" broken "${original}")
+string(REPLACE "selector == wildcard || selector == tokenText(record)"
+               "selector == wildcard && selector == tokenText(record)" broken "${original}")
 reject("${broken}" "proof-required.*TraceMatch")
 string(REPLACE "[position] = position + 1;" "[position] = 8 - position;" broken "${original}")
 reject("${broken}" "proof-required.*TraceParameter")

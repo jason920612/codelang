@@ -1821,6 +1821,12 @@ def check_symbol_writes(procedures, specs, buffers):
                           "paths", "steps", "proofHits", "interfaceMatch"}}
     call_writers = {(owner, "traceCall"): {"traceBits", "traceCalls"} for owner in ("traceExpr", "summarize")}
     clears = {"traceBits", "traceCalls"}
+    binding_writers = [
+        ("localGraph", "startTrace", {"traceRows", "traceSite", "tracePrinted"}),
+        ("traceLocals", "traceDeclare", {"traceRows", "traceVar"}),
+        ("traceBindings", "traceDeclare", {"traceRows", "traceGlobal"}),
+        ("traceBlock", "traceSlot", {"traceSlots"}),
+        *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 3]
     reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
     reference_clears = {"traceMode", "traceRefs"}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
@@ -1841,6 +1847,10 @@ def check_symbol_writes(procedures, specs, buffers):
             site = caller, callee, writes
             require(site in schedule_writers, f"{caller}: unexpected schedule or frame peak write")
             schedule_writers.remove(site)
+        if writes & {"traceRows", "traceVar", "traceGlobal", "traceSlots"}:
+            site = caller, callee, writes
+            require(site in binding_writers, f"{caller}: unexpected declaration writer")
+            binding_writers.remove(site)
         if writes & {"traceMode", "traceRefs"}:
             if caller == "traceEmit" and callee is None:
                 require(len(writes) == 1 and writes <= reference_clears, "extra binding reset")
@@ -1924,6 +1934,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(not exclusions_by_site, "missing exclusion target")
     require(not cursors and not loan_writers, "missing cursor or loop summary update")
     require(not domain_writers, "missing proof domain write")
+    require(not binding_writers, "missing binding declaration or slot")
     require(not any(reference_writers.values()) and not reference_clears, "missing binding update or cleanup")
     require(not call_writers and not clears, "missing call list publication or cleanup")
     require(not node_writers, "missing node allocation")
@@ -2410,7 +2421,7 @@ def check(source, graph, effects):
             rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
         for name in ("fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
-                     "action", "varSlot", "statementAfter", "traceName", "traceVar", "lastStore", "guardPairs",
+                     "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
                      "env", "flowMemory", "entryMemory", "reachableMode", "termValue", "termBase", "termOffset"):
             changed = dict(buffers, **{name: buffers[name] - 1})
             rejects(lambda: check_definition_storage(changed), name + ": missing last cell")
@@ -2981,6 +2992,17 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_product_evidence(graph["procedures"], changed), name + ": missing product condition")
         for name, needle, replacement in [
+            ("traceBindings", ["slice", "traceSlots", ["+", "j", "t"], 1], ["slice", "traceSlots", "t", 1]),
+            ("traceBindings", ["at", "nodeIdLine", "d"], ["at", "nodeLine", "d"]),
+            ("traceBindings", ["at", "intentLine", "s"], ["at", "fnLine", "f"]),
+            ("traceBindings", ["at", "bufLine", "b"], ["at", "bufLine", "list"]),
+            ("traceLocals", ["at", "varLine", "i"], ["at", "stLine", "i"]),
+            ("traceLocals", ["slice", "traceVar", "i", 1], ["slice", "traceVar", 1, 1]),
+            ("traceDictionary", ["call", "tokenPosition", ["at", "traceRows", "j"]],
+             ["call", "tokenPosition", ["at", "traceRows", 1]]),
+            ("traceDictionary", ["call", "tokenKind", ["at", "traceRows", "j"]],
+             ["call", "tokenText", ["at", "traceRows", "j"]]),
+            ("traceBlock", ["at", "traceRows", ["at", "traceVar", "i"]], ["at", "traceRows", "n"]),
             ("traceBindings", ["call", "traceParameterCell", "f", "j", ["at", "arity", "f"]],
              ["call", "traceParameterCell", "f", 0, ["at", "arity", "f"]]),
             ("traceExpr", ["call", "traceParameterCell", "g", "j", ["at", "arity", "g"]],
@@ -3048,16 +3070,17 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
         for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
-                            ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures")):
+                            ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures"),
+                            ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
+                            ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
+                            ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing reference rule")
-        for name in ("localGraph", "traceDeclare", "traceEmit"):
+        for name in ("localGraph", "traceEmit"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
             if name == "localGraph":
                 body[0][2][2][2] = 1  # Reset the first name instead of the count.
-            elif name == "traceDeclare":
-                body[-1][2][4][2] = 1  # All declarations share the first kind.
             else:
                 body[-6][3][0][2][2] = "j"  # Clear ordinal, not binding ID.
             rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")

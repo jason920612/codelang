@@ -271,25 +271,36 @@ proc startTrace implements StartTrace {
     [] return 0;
 }
 
-// Each declaration gets a fresh local ID, even if the physical slot was
-// reused. All three cells must be replaced before the ID is published.
-intent PublishBinding(total[1]: 0..16904, nameCell[1]: 0..65535, kindCell[1]: 0..65535,
-                      lineCell[1]: 0..129048577, id: 1..16904, key: 1..65535,
-                      category: 1..65535, position: 1..129048577) -> 1..16904 {
-    uses [];
-    requires id == total[0] + 1;
-    updates nameCell[0] = key;
-    updates kindCell[0] = category;
-    updates lineCell[0] = position;
-    updates total[0] = id;
-    ensures result == total[0] + 1;
+// One packed record per binding. The three fields use the same proved
+// encoding as tokens: source position, a three-bit category and a key.
+// The caller borrows the next record and the destination selected by
+// this declaration (slot, statement or global buffer).
+intent TraceDeclare<i64>(total[1]: 0..16904, record[1]: 0..67658620665855,
+                         linkCell[1]: 0..16904, key: 1..65535, category: 0..4,
+                         position: 1..129048577, expected: 0..16904) -> 1..16904 {
+    uses [EncodeToken];
+    requires total[0] < 16904 && (expected == 0 || expected == total[0] + 1);
+    updates record[0] = (position * 8 + category) * 65536 + key;
+    updates linkCell[0] = total[0] + 1;
+    updates total[0] = total[0] + 1;
+    ensures result == total[0] + 1 && (expected == 0 || result == expected);
 }
-proc publishBinding implements PublishBinding {
-    [nameCell,key] nameCell[0] = key;
-    [kindCell,category] kindCell[0] = category;
-    [lineCell,position] lineCell[0] = position;
+proc traceDeclare implements TraceDeclare {
+    [total] var id: 1..16904 = total[0] + 1;
+    [record,encodeToken,position,category,key] record[0] = encodeToken(position,category,key);
+    [linkCell,id] linkCell[0] = id;
     [total,id] total[0] = id;
     [id] return id;
+}
+
+intent TraceKind(category: 0..4) -> string {
+    uses [];
+    ensures result == (category == 0 ? "parameter" : category == 1 ? "result" :
+        category == 2 ? "let" : category == 3 ? "buffer" : "local");
+}
+proc traceKind implements TraceKind {
+    [category] if (category < 2) { [category] return category == 0 ? "parameter" : "result"; }
+    [category] return category == 4 ? "local" : category == 3 ? "buffer" : "let";
 }
 
 // A site has at most 64 live slots and 512 global buffers. Contracted
@@ -362,12 +373,12 @@ proc traceSiteId implements TraceSiteId {
     [siteCount] return siteCount[0];
 }
 
-intent TraceMatch(selector: 0..65535, wildcard: 1..65535, key: 1..65535) -> 0..1 {
-    uses [];
-    ensures result == (selector == wildcard || selector == key ? 1 : 0);
+intent TraceMatch<i64>(selector: 0..65535, wildcard: 1..65535, record: 524288..67658620665855) -> 0..1 {
+    uses [TokenText];
+    ensures result == (selector == wildcard || selector == record % 65536 ? 1 : 0);
 }
 fn traceMatch implements TraceMatch {
-    return [selector,wildcard,key] = selector == wildcard || selector == key ? 1 : 0;
+    return [selector,wildcard,tokenText,record] = selector == wildcard || selector == tokenText(record) ? 1 : 0;
 }
 
 // The first bindings are the declared parameters in source order.
@@ -392,10 +403,13 @@ proc traceParameterCell implements TraceParameterCell {
     [callee,binding] return callee * 64 + (binding - 1);
 }
 
-intent TraceSlot(slots[64]: 0..16904, position: 0..63, binding: 1..16904,
-                 expected: 0..8) -> 1..16904 {
+// The initializer sees the old scope. Only then may this statement
+// install its own local binding over a reusable slot.
+intent TraceSlot<i64>(slots[64]: 0..16904, position: 0..63, binding: 1..16904,
+                      registered: 1..16904, record: 524288..67658620665855,
+                      key: 1..65535, source: 1..129048577) -> 1..16904 {
     uses [];
-    requires expected == 0 || expected == binding;
+    requires binding <= registered && record == (source * 8 + 4) * 65536 + key;
     updates slots[position] = binding;
     ensures result == binding;
 }

@@ -1,6 +1,6 @@
 """Independently reconstruct the compiler's direct binding graph from JSON.
 
-Run a graph export, both batched local contexts, a wave check and a full reference list.
+Check both batched local contexts, waves, cross-file declarations and a full reference list.
 Optionally compare every local context against its individual query.
 """
 import argparse
@@ -444,6 +444,55 @@ def audit(graph, batch, linked, individual=None, context=None):
           f"{totals['nodes']} nodes, {totals['calls']} calls and {totals['parameters']} parameters.")
 
 
+def check_binding_locations(invoke):
+    # Intents and implementations have opposite orders. Both branches
+    # reuse the result slot, and the next procedure reuses the name.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        api, impl, project, wire = (root / name for name in ("api.cl", "impl.cl", "unit.clproj", "graph.json"))
+        project.write_text('project ["api.cl","impl.cl"];')
+        api.write_text("""intent Other(
+    temp: 0..1) -> 0..1 { uses []; ensures result == temp; }
+intent Echo(
+    x: 0..1) -> 0..1 { uses []; ensures result == x; }
+""")
+        impl.write_text("""proc echo implements Echo {
+    [x] if (x == 0) {
+        [x] var
+            temp = x;
+        [temp] return temp;
+    } else {
+        [x] var
+            temp = x;
+        [temp] return temp;
+    }
+}
+proc other implements Other { [temp] return temp; }
+""")
+        text = json.dumps(invoke("graph", source=project), indent=2)
+        wire.write_text(text)
+        # The binding points at the name, one line after "var" in both
+        # inputs. In graph mode positions belong to the JSON file itself.
+        rows = [(wire, i+1) for i, line in enumerate(text.splitlines(), 1) if line.strip() == '"var",']
+        # Both local records now have identical names, categories and
+        # source positions. Their statement links must still be distinct.
+        compact = root / "inline.json"
+        compact.write_text(json.dumps(json.loads(text)))
+        for path, locals_ in ((project, [(impl, 4), (impl, 8)]), (wire, rows), (compact, [(compact, 1)] * 2)):
+            echo, other = invoke("context", "--links", source=path)["functions"]
+            if path == project:
+                require([location(b) for b in echo["bindings"][:2] + other["bindings"]] ==
+                        [(api, 4), (api, 3), (api, 2), (api, 1)], "incorrect intent declaration locations")
+            require([location(b) for b in echo["bindings"][2:]] == locals_, f"{path}: sibling declarations")
+            filtered = invoke("context", "echo", "temp", "--links", source=path)
+            require(same_json(filtered, dict(echo, variable="temp", matches=[3, 4], sites=echo["sites"][2:])),
+                    f"{path}: filtered sibling bindings")
+            left, first, right, second = filtered["sites"]
+            accesses = [left["writes"], first["reads"], right["writes"], second["reads"], other["sites"][-1]["reads"]]
+            require(other["bindings"][0]["name"] == "temp" and same_json(accesses, [[3], [3], [4], [4], [1]]),
+                    f"{path}: stale binding")
+
+
 def check_reference_capacity(invoke):
     buffers = [f"b{i}" for i in range(512)]
     locals_ = [f"x{i}" for i in range(64)]
@@ -492,6 +541,7 @@ def main():
 
     audit(invoke("graph"), invoke("context", "--locals"), invoke("context", "--links"),
           individual if cli.compare_individual else None, context=lambda name: invoke("context", name))
+    check_binding_locations(invoke)
     check_reference_capacity(invoke)
 
 

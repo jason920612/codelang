@@ -239,8 +239,10 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bind", "bindName", "bindFlow")
-TRACE_REFERENCES = ("traceRef", "mergeUse", "startTrace")
-TRACE_PROCEDURES = ("localGraph", "traceDeclare", "traceAccess", "traceEmit",
+TRACE_RECORDS = ("traceDeclare", "traceKind", "traceMatch", "traceSlot",
+                 "encodeToken", "tokenText", "tokenKind", "tokenPosition")
+TRACE_REFERENCES = ("traceRef", "mergeUse", "startTrace", *TRACE_RECORDS)
+TRACE_PROCEDURES = ("localGraph", "traceLocals", "traceAccess", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes", "variableContext",
                     "main", "context", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
@@ -368,7 +370,7 @@ def check_definition_storage(buffers):
         STATEMENT_ROWS: ("action stLine deps lhs rhs yes no after variable varLine guardPairs typed "
                          "varSlot memOffset invDeps invExpr rankDeps rankExpr scopeAt invLine rankLine "
                          "statementAfter havocTag loopKind traceVar"),
-        LAST_BINDING + 1: "traceName traceKind traceLine traceMode",
+        LAST_BINDING + 1: "traceRows traceMode",
         DECLARATION_ROWS: "varLo varHi extent lengthName lengthSlot lastStore varUnit indexUnit",
         rows * 16: "updateParam updateIndex updateValue updateLine",
         rows * 32: "nodeName nodeLine nodeExpr nodeDeps nodeIdLine order wave declaredUnit nodeUnit",
@@ -380,6 +382,7 @@ def check_definition_storage(buffers):
         2: "readCount",
         65: "readHint",
         96: "termOp termA termB termValue termBase termOffset",
+        64: "traceSlots",
         64 + 512 + 2: "traceRefs",
         rows + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
@@ -2889,7 +2892,7 @@ def check_token_storage(procedures, buffers):
             if node[:1] == ["text"]:
                 return
             if (node[:1] == ["at"] and node[1] in tables or
-                    node[:1] == ["call"] and node[1] in (*TOKEN_FUNCTIONS, "tokenKind", "tokenText", "lex")):
+                    node[:1] == ["call"] and node[1] in (*TOKEN_FUNCTIONS, "tokenKind", "tokenText", "tokenPosition", "lex")):
                 yield node
                 return
             for part in node:
@@ -2899,6 +2902,7 @@ def check_token_storage(procedures, buffers):
 
     special = {
         "lex": [at("tokens", "n")] * 2,
+        "traceDictionary": [call(field, at("traceRows", "j")) for field in ("tokenText", "tokenKind", "tokenPosition")],
         "take": [ahead, consume],
         "loadProgram": [call("lex", "input", 0, 0), select(0), call("lex", "src", "next", "i"),
                         select("next"), at("tails", "i"), at("cursor"), at("tails"), at("cursor"),
@@ -5077,6 +5081,10 @@ def check_reachability(procedures, functions, block, record):
               "summarize": {"showEffects", "emitModule"}, "showEffects": {"context"},
               "pending": {"summarize"}, "reached": {"summarize", "showEffects", "emitModule"},
               "traceBits": {"summarize", "traceExpr", "traceEmit"},
+              "traceDeclare": {"traceBindings", "traceLocals"},
+              "traceLocals": {"traceBindings", "traceLocals"},
+              "traceRows": {"traceBindings", "traceLocals", "traceDictionary", "localGraph", "traceExpr",
+                            "traceEmit", "traceBlock", "traceNodes"},
               "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
               "traceMode": {"traceExpr", "traceBlock", "traceNodes", "traceAccess", "traceEmit"},
               "traceRefs": {"traceExpr", "traceBlock", "traceNodes", "traceAccess", "traceEmit", "localGraph"},
@@ -5097,7 +5105,7 @@ def check_reachability(procedures, functions, block, record):
 
 def trace_reference(binding, mode):
     return ["do", call("traceRef", cell("traceRefs"), cell("traceRefs", ["+", at("traceRefs"), 1]),
-                       cell("traceMode", binding), binding, mode, at("traceName"))]
+                       cell("traceMode", binding), binding, mode, at("traceRows"))]
 
 
 def check_trace_references(functions):
@@ -5124,6 +5132,105 @@ def check_trace_references(functions):
          [[key, 0, 0] for key in ("bindingCount", "siteCount", "printed")])
 
 
+def check_binding_records(functions):
+    """Check the field conventions independently of the generated project lock."""
+    rule = contract_rule(functions, TRACE_RECORDS, "binding record", "i64")
+    key, position = [1, 65535], [1, 129048577]
+    category = ["category", [0, 4]]
+    record = ["record", [524288, 67658620665855]]
+
+    def fields(word):
+        head = ["/", word, 65536]
+        return ["/", head, 8], ["%", head, 8], ["%", word, 65536]
+
+    location, tag, spelling = fields("word")
+    for name, bounds, expr in (("tokenPosition", position, location), ("tokenText", [0, 65535], spelling),
+                               ("tokenKind", [0, 7], tag)):
+        rule(name, [["word", record[1]]], bounds, expr)
+
+    def packed(line, kind, name):
+        return ["+", ["*", ["+", ["*", line, 8], kind], 65536], name]
+
+    answer = ["==", "result", packed("position", "category", "spelling")]
+    for expr, expected in zip(fields("result"), ("position", "category", "spelling")):
+        answer = ["&&", answer, ["==", expr, expected]]
+    rule("encodeToken", [["position", position], category, ["spelling", [0, 65535]]], record[1], answer,
+         uses=["TokenHeader", "PackToken", "TokenPosition", "TokenKind", "TokenText"], full_post=True)
+    total, binding = [0, LAST_BINDING], [1, LAST_BINDING]
+    new = ["+", at("total"), 1]
+    any_id = ["==", "expected", 0]
+    rule("traceDeclare", [["total", total, [1]], ["record", [0, record[1][1]], [1]], ["linkCell", total, [1]],
+                          ["key", key], category, ["position", position], ["expected", total]], binding,
+         ["&&", ["==", "result", new], ["||", any_id, ["==", "result", "expected"]]],
+         ["&&", ["<", at("total"), LAST_BINDING], ["||", any_id, ["==", "expected", new]]],
+         [["record", 0, packed("position", "category", "key")], ["linkCell", 0, new], ["total", 0, new]],
+         uses=["EncodeToken"], full_post=True)
+    label = ["text", "local"]
+    for i, name in reversed(list(enumerate(("parameter", "result", "let", "buffer")))):
+        label = ["?:", ["==", "category", i], ["text", name], label]
+    rule("traceKind", [category], ["string"], label, width="i32")
+    rule("traceMatch", [["selector", [0, 65535]], ["wildcard", key], record], [0, 1],
+         ["?:", ["||", ["==", "selector", "wildcard"], ["==", "selector", ["%", "record", 65536]]], 1, 0], uses=["TokenText"])
+    rule("traceSlot", [["slots", total, [64]], ["position", [0, 63]], ["binding", binding],
+                       ["registered", binding], record, ["key", key], ["source", position]], binding, "binding",
+         ["&&", ["<=", "binding", "registered"], ["==", "record", packed("source", 4, "key")]],
+         ["slots", "position", "binding"])
+
+
+def check_trace_declarations(block):
+    """Match source keys, locations and link destinations for all five categories."""
+    from prove_runtime import require
+    total = at("traceRows")
+    arity = at("arity", "f")
+    result = ["text", "result"]
+
+    def declare(destination, key, category, line, expected=0):
+        return ["do", call("traceDeclare", cell("traceRows"), cell("traceRows", ["+", total, 1]),
+                           destination, key, category, line, expected)]
+
+    def advance(v):
+        return ["set", v, ["+", v, 1]]
+
+    param = declare(cell("traceSlots", "j"), at("local", "pos"), 0,
+                    at("argLine", ["+", ["*", ["?:", "s", "s", "f"], 8], "j"]),
+                    call("traceParameter", "j", arity))
+    implicit = declare(cell("traceSlots", "j"), result, 1, at("intentLine", "s"), ["+", "j", 1])
+    slot = ["+", "j", "t"]
+    key = at("nodeName", "d")
+    node = declare(cell("traceSlots", slot), key, ["?:", ["==", key, result], 1, 2],
+                   at("nodeIdLine", "d"), ["+", slot, 1])
+    nodes = [["var", "t", 0], ["while", ["<", "t", at("nodeCount", "f")], [
+        ["var", "d", ["+", ["*", "f", 32], "t"]], node, advance("t")]]]
+    edge = at("edge", "list")
+    shared = declare(cell("traceGlobal", "b"), edge, 3, at("bufLine", "b"))
+    buffers = [["var", "list", at("uses", "f")], ["while", edge, [
+        ["var", "b", at("bufIndex", edge)], ["if", "b", [shared], []], advance("list")]]]
+    require(block("traceBindings") == [
+        ["var", "j", 0], ["while", ["<", "j", arity], [
+            ["var", "pos", call("traceParameterCell", "f", "j", arity)], param, advance("j")]],
+        ["if", "s", [["if", at("body", "f"), [implicit], nodes]], buffers],
+        ["return", call("traceLocals", at("body", "f"))]], "traceBindings: incorrect declaration or slot")
+    local = declare(cell("traceVar", "i"), at("variable", "i"), 4, at("varLine", "i"))
+    branches = [["if", child, [["do", call("traceLocals", child)]], []]
+                for child in (at("yes", "i"), at("no", "i"))]
+    require(block("traceLocals") == [
+        ["while", "i", [["if", ["==", at("action", "i"), ["text", "var"]], [local], []],
+                        *branches, ["set", "i", at("after", "i")]]], ["return", 0]],
+        "traceLocals: incorrect lexical registration")
+
+    rows = block("traceDictionary")
+    item = at("traceRows", "j")
+    match = call("traceMatch", "name", ["text", "--locals"], item)
+    valid = ["<=", "j", total]
+    require(len(rows) == 18 and rows[1:3] == [["var", "j", 1], ["while", ["&&", valid, ["!", match]], [advance("j")]]]
+            and rows[11] == rows[14] == ["set", "j", 1] and rows[12][:2] == rows[16][:2] == ["while", valid]
+            and rows[12][2][2::2] == [["do", call("num", "j")], ["do", call("quote", call("tokenText", item))],
+                ["do", call("quote", call("traceKind", call("tokenKind", item)))],
+                ["do", call("showLocation", call("tokenPosition", item))], advance("j")]
+            and rows[16][2][0][:2] == ["if", match] and rows[16][2][-1] == advance("j"),
+            "traceDictionary: incorrect binding field or selection")
+
+
 def check_trace_storage(procedures, functions):
     """Bind the checked one-cell operations to the correct tables and rows."""
     from prove_runtime import require
@@ -5147,7 +5254,7 @@ def check_trace_storage(procedures, functions):
         and block("traceNodes")[0] == ["var", "j", ["?:", at("body", "f"), at("nodeCount", "f"), 0]],
         "localGraph: incorrect split or body order")
     require(block("localGraph")[:5] == [
-        ["do", ["call", "startTrace", cell("traceName"), "traceSite", "tracePrinted",
+        ["do", ["call", "startTrace", cell("traceRows"), "traceSite", "tracePrinted",
                 at("traceRefs"), at("traceCalls")]],
         ["var", "s", ["?:", ["<=", "f", at("pureCount")], at("spec", "f"), 0]],
         ["do", ["call", "traceBindings", "f", "s"]],
@@ -5159,12 +5266,8 @@ def check_trace_storage(procedures, functions):
         return [["var", row, ["call", "nextIndex", at(table), capacity + 1]],
                 ["if", ["!", row], [["do", ["call", "issue", *detail]]], []]]
 
-    require(block("traceDeclare") == reserve("traceName", "id", LAST_BINDING,
-                                            ["at", ["text", "limit"], "name"]) + [
-        ["return", ["call", "publishBinding", cell("traceName"), cell("traceName", "id"),
-                    cell("traceKind", "id"), cell("traceLine", "id"), "id", "name", "k", "at"]]],
-        "traceDeclare: mismatched binding cells")
-
+    check_binding_records(functions)
+    check_trace_declarations(block)
     decrement = ["set", "j", ["-", "j", 1]]
     # The next free row is always available, even for a duplicate at
     # the last possible site. Each distinct name is a function or builtin.
@@ -5209,18 +5312,13 @@ def check_trace_storage(procedures, functions):
                 ["do", call("num", "id")], ["set", "printed", 1]], []],
             ["set", "j", ["+", "j", 1]]]], ["return", 0]]
         and calls("traceEmit", "traceAccess") == [[1], [2]], "traceAccess: wrong projection or order")
+    require(calls("traceEmit", "traceMatch") == [
+            [at("traceFilter"), ["text", "--locals"], at("traceRows", key)]
+            for key in ("subject", at("traceRefs", "j"))], "traceEmit: wrong selection key")
     require(calls("variableContext", "localGraph") == [
         ["i", ["text", "--locals"], "links"], ["f", "name", "links"]],
         "variableContext: wrong query mode")
     advance = ["set", "j", ["+", "j", 1]]
-    require(block("traceBindings")[:2] == [
-        ["var", "j", 0], ["while", ["<", "j", at("arity", "f")], [
-            ["var", "pos", call("traceParameterCell", "f", "j", at("arity", "f"))],
-            ["var", "id", call("traceDeclare", at("local", "pos"), ["text", "parameter"],
-                               at("argLine", ["+", ["*", ["?:", "s", "s", "f"], 8], "j"]))],
-            ["do", call("traceSlot", "traceSlots", "j", "id", call("traceParameter", "j", at("arity", "f")))],
-            advance]]], "traceBindings: incorrect parameter order")
-
     expr = block("traceExpr")
     tag = lambda k: ["==", "k", ["text", k]]
     limit = ["<", "j", at("count", "e")]
@@ -5276,7 +5374,8 @@ def check_trace_storage(procedures, functions):
     require(statements[2] == ["if", at("lengthName", "i"), [
                 trace_reference(at("traceSlots", at("lengthSlot", "i")), 1)], []]
             and statements[5:7] == [
-                ["if", tag("var"), [["do", call("traceSlot", "traceSlots", "n", declaration, 0)],
+                ["if", tag("var"), [["do", call("traceSlot", "traceSlots", "n", declaration, at("traceRows"),
+                                                   at("traceRows", declaration), at("variable", "i"), at("varLine", "i"))],
                                     trace_reference(declaration, 2), ["set", "n", ["+", "n", 1]]], []],
                 ["if", ["&&", tag("return"), ["!", "raw"]], [trace_reference(result_id, 2)], []]]
             and block("traceNodes")[1][2][2] == trace_reference(dest, 2),
