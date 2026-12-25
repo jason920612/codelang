@@ -236,10 +236,11 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
 TRACE_RECORDS = ("bodyStop", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
 POLICY_RULES = ("strictViolation", "baselinePath")
-TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "startTrace", *TRACE_RECORDS)
+TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "reportLimit",
+                    "reportSize", "reportMember", "reportLabel", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes",
-                    "main", "context", "effects", "effectRecord", "showEffects", "enforce", "diagnosticOK", "emitModule", "traceDictionary")
+                    "main", "context", "effects", "effectRecord", "showEffects", "enforce", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
 PRODUCT_PROCEDURES = ("multiply", "add", "offsetEvidence")
@@ -1715,6 +1716,23 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken", "pop")
 
 
+# C parses a leading zero as octal. Suppress exactly the places
+# above the most significant digit, keeping at least the units.
+def decimal_digit(index):
+    return ["span", "digits", index, ["+", index, 1]]
+
+
+# The hundreds and thousands together are floor(n / 100).
+# Values through 1024 have at most the prefix "10". Buffer counts
+# stop at 512 and never reach that case.
+def count_text(key):
+    high = ["?:", ["<", key, 100], ["text", ""], decimal_digit(["/", key, 100])]
+    if key != "buffers":
+        high = ["?:", [">=", key, 1000], ["text", "10"], high]
+    tens = ["?:", ["<", key, 10], ["text", ""], decimal_digit(["%", ["/", key, 10], 10])]
+    return ["+", ["+", high, tens], decimal_digit(["%", key, 10])]
+
+
 DECIMAL_DIGITS = ["text", "0123456789"]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "reportPaths", "bufferLabel", "rawSummary",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument",
@@ -1775,15 +1793,10 @@ def check_format_contracts(functions):
          ["&&", ["==", "result", ["?:", empty, ["text", ""], printed]], ["==", size, width]],
          unit_limit)
 
-    # C parses a leading zero as octal. Suppress exactly the places
-    # above the most significant digit, keeping at least the units.
-    def digit(index):
-        return ["span", "digits", index, ["+", index, 1]]
-
     def slot(index):
         tens = ["/", index, 10]
-        high = ["?:", ["==", tens, 0], ["text", ""], digit(tens)]
-        return ["+", ["+", ["+", ["text", "t["], high], digit(["%", index, 10])], ["text", "]"]]
+        high = ["?:", ["==", tens, 0], ["text", ""], decimal_digit(tens)]
+        return ["+", ["+", ["+", ["text", "t["], high], decimal_digit(["%", index, 10])], ["text", "]"]]
 
     alphabet = ["==", "digits", DECIMAL_DIGITS]
     digits = ["digits", ["string"]]
@@ -1792,16 +1805,6 @@ def check_format_contracts(functions):
     rule("tmp", [digits, ["position", [0, 63]], capacity], ["string"],
          ["&&", ["==", "result", slot("position")], ["==", size, length]],
          ["&&", alphabet, ["<", "position", "allocated"]], uses=["TempSlot"], width="i64")
-
-    # The hundreds and thousands together are floor(n / 100).
-    # Values through 1024 have at most the prefix "10". Buffer counts
-    # stop at 512 and never reach that case.
-    def count_text(key):
-        high = ["?:", ["<", key, 100], ["text", ""], digit(["/", key, 100])]
-        if key != "buffers":
-            high = ["?:", [">=", key, 1000], ["text", "10"], high]
-        tens = ["?:", ["<", key, 10], ["text", ""], digit(["%", ["/", key, 10], 10])]
-        return ["+", ["+", high, tens], digit(["%", key, 10])]
 
     decimal = count_text("width")
     rule("widthText", [digits, ["width", [0, 1024]]], ["string"],
@@ -2126,12 +2129,11 @@ def check_command_routes(main):
     suffix = call("optionMode", "argc", ["?:", [">", call("len", flag), 4096], ["text", ""], flag],
                   end_run, eq("last", "--strict"), ["!", "last"], ["||", "cache", "preview"],
                   ["!=", "lock", 0], ["!=", "accessLock", 0])
-    consume = ["?:", [">", "option", 1], 2, ["!=", "option", 0]]
     loop = ["while", ["&&", [">", "option", 0], [">", "argc", 3]], [
         ["var", "last", last], ["set", "option", suffix], when(eq("option", -2), ["return", 2]),
         when(eq("option", 1), ["set", "strict", 1]),
         *(when(eq("option", i), ["set", k, "last"]) for i, k in enumerate(("cache", "lock", "accessLock"), 2)),
-        ["set", "argc", ["-", "argc", consume]]]]
+        ["set", "argc", ["-", ["-", "argc", [">", "option", 1]], ["!=", "option", 0]]]]]
     name = ["?:", eq("command", "preview-contracts"), ["text", "contracts"], ["text", "effects"]]
     linked = ["&&", ["&&", eq("command", "context"), [">", "argc", 3]], eq(last, "--links")]
     long_name = ["&&", ["!=", "argc", 3], [">", call("len", "command"), 4096]]
@@ -2168,7 +2170,7 @@ def check_command_routes(main):
     raw = [">", "f", at("pureCount")]
     require(main[22:] == [
         when("preview", warn("candidate only: project baselines not compared\n")),
-        when(at("diagnostics"), done("diagnosticOK")),
+        when(at("diagnostics"), done("showEffects", -1)),
         when(["&&", "seq", ["!=", "command", ["text", "check"]]], warn("unverified procedures: "),
              ["do", call("warnNum", ["-", at("nf"), at("pureCount")])], warn("\n")),
         *(when(eq("command", k), ["do", call(k)], newline) for k in ("effects", "contracts")),
@@ -6340,34 +6342,24 @@ def check_reachability(procedures, functions, block, record):
         return ["if", test, [["do", call("issue", at("fnLine", i), ["text", "unverified-forbidden"],
                                          at("fnName", i))]], []]
 
-    def comma(test):
-        return ["if", test, [["do", call("put", ["text", ","])]], []]
-
-    def listing(i, active):
-        return ["while", ["<=", i, at("nf")], [
-            ["if", exempt(i, active), [comma("found"), ["do", call("quote", at("fnName", i))],
-                                      ["set", "found", 1]], []], advance(i)]]
-
     start = ["do", call("summarize", "f")]
-    buffers = ["<", "section", 2]
-    builtins = ["==", "section", 2]
-    count = ["?:", buffers, at("nb"), ["?:", builtins, at("traceCalls"), at("nf")]]
+    buffers, builtins = ["<", "section", 2], ["==", "section", 2]
+    count = call("reportSize", "section", at("nb"), at("traceCalls"), at("nf"))
     name = ["?:", buffers, at("bufName", "j"), ["?:", builtins, at("traceCalls", "j"), at("fnName", "j")]]
-    take = call("takeAccess", cell("listedMode", "j"), "section")
-    select = ["||", builtins, exempt("j", at("reached", "j"))]
-    prefix = call("accessPrefix", ["!=", "f", 0], "section")
-    rows = [["var", "selected", 0], ["if", buffers, [["set", "selected", take]], [["set", "selected", select]]],
-            ["if", "selected", [comma("found"), ["do", call("quote", name)], ["set", "found", 1]], []],
-            advance("j")]
+    selected = call("reportMember", "section", cell("listedMode", ["?:", buffers, "j", 0]),
+                    at("reached", "j"), "j", at("pureCount"), at("exempt", "j"), at("multiResult", at("spec", "j")))
+    prefix = call("accessPrefix", DECIMAL_DIGITS, "f", "section", at("pureCount"))
+    label = call("reportLabel", name, "found", "section")
+    rows = [["var", "selected", selected],
+            ["if", "selected", [["stream", call("put", label)], ["set", "found", 1]], []], advance("j")]
+    diagnostic = ["<", "f", 0]
+    end = ["?:", diagnostic, ["text", "]}\n"], ["?:", "f", ["text", "]}"], ["text", "]"]]]
     require(block("showEffects") == [
-        ["if", "f", [start], []], ["var", "section", 0],
-        ["while", ["<", "section", ["?:", "f", 4, 2]], [
+        ["if", [">", "f", 0], [start], []], ["var", "section", ["?:", diagnostic, 4, 0]],
+        ["while", ["<", "section", call("reportLimit", "f")], [
             ["stream", call("put", prefix)], ["var", "sizeOfList", count], ["var", "j", 1], ["var", "found", 0],
-            ["while", ["<=", "j", "sizeOfList"], rows], ["do", call("put", ["text", "]"])], advance("section")]],
-        ["return", ["?:", "f", call("put", ["text", "}"]), 0]]],
-        "showEffects: wrong reachable builtin or exemption list")
-    require(block("diagnosticOK")[3:6] == [["var", "f", 1], ["var", "found", 0], listing("f", 1)],
-            "wrong global exemption selection")
+            ["while", ["<=", "j", "sizeOfList"], rows], advance("section")]],
+        ["return", call("put", end)]], "showEffects: wrong reachable builtin or exemption list")
     check_policy(procedures, functions, block)
     require(block("emitModule")[:5] == [
         reject([">", "f", at("pureCount")], "f"), start, ["var", "i", 1],
@@ -6378,7 +6370,7 @@ def check_reachability(procedures, functions, block, record):
     # of main returns immediately. No other caller can cross the two walks.
     routes = {"context", "emitModule"}
     owners = {"main": set(), **{n: {"main"} for n in routes},
-              "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord"},
+              "summarize": {"showEffects", "emitModule"}, "showEffects": {"effectRecord", "main"},
               "listedMode": {"effectRecord", "showEffects", "summarize"},
               "edgeMode": {"checkProcExpr", "bindBuffers", "effectRecord", "summarize"},
               "effectRecord": {"context", "effects"}, "calledFunction": {"context", "summarize"},
@@ -6393,7 +6385,8 @@ def check_reachability(procedures, functions, block, record):
               "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
               "traceMode": {"traceExpr", "traceBlock", "traceNodes", "traceDictionary", "traceEmit"},
               "traceRefs": {"traceExpr", "traceBlock", "traceNodes", "traceDictionary", "traceEmit", "localGraph"},
-              "traceDictionary": {"localGraph", "traceEmit"}, "takeAccess": {"showEffects", "traceDictionary"},
+              "traceDictionary": {"localGraph", "traceEmit"}, "takeAccess": {"traceDictionary"},
+              "reportMember": {"showEffects"},
               "traceCalls": {"summarize", "showEffects", "traceExpr", "traceEmit", "localGraph"},
               "localGraph": {"main"}, "traceBlock": {"localGraph", "traceBlock"},
               "traceContract": {"localGraph"}, "traceNodes": {"localGraph"},
@@ -6444,12 +6437,34 @@ def check_trace_references(functions):
     rule("takeAccess", [["modeCell", [0, 3], [1]], ["writing", bit]], bit,
          ["?:", writing, ["/", mode_cell, 2], ["%", mode_cell, 2]],
          writes=["modeCell", 0, ["?:", writing, 0, mode_cell]])
-    reachable = ["==", "reachable", 1]
-    label = ["?:", reachable, ["text", ',"reachableEffects":{"reads":['], ["text", '],"reads":[']]
-    for section, name in enumerate(("writes", "builtins", "exemptions"), 1):
-        label = ["?:", ["==", "section", section], ["text", ',"' + name + '":['], label]
-    rule("accessPrefix", [["reachable", bit], ["section", [0, 3]]], ["string"], label,
-         ["||", reachable, ["<", "section", 2]])
+    def section(i):
+        return ["==", "section", i]
+
+    direct, diagnostic = ["==", "entry", 0], ["==", "entry", -1]
+    entry, part = ["entry", [-1, 1024]], ["section", [0, 5]]
+    rule("reportLimit", [entry], [2, 6], ["?:", diagnostic, 6, ["?:", direct, 2, 4]])
+    rule("reportSize", [part, ["buffers", [0, 512]], ["builtins", [0, 21]], ["definitions", [0, 1024]]],
+         [0, 1024], ["?:", ["<", "section", 2], "buffers", ["?:", section(2), "builtins", "definitions"]])
+    exempt = ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]
+    chosen = ["?:", exempt, ["?:", section(4), 1, ["?:", section(3), "active", 0]], ["?:", section(5), "multiple", 0]]
+    rule("reportMember", [part, ["modeCell", [0, 3], [1]], ["active", bit], ["definition", [1, 1024]],
+                          ["contractsEnd", [0, 1024]], ["optedOut", bit], ["multiple", bit]], bit,
+         ["?:", section(0), ["%", mode_cell, 2], ["?:", section(1), ["/", mode_cell, 2], ["?:", section(2), 1, chosen]]],
+         ["||", ["<", "section", 2], ["==", mode_cell, 0]],
+         ["modeCell", 0, ["?:", section(1), 0, mode_cell]], uses=["TakeAccess", "StrictViolation"])
+    label = ["?:", [">", "entry", 0], ["text", ',"reachableEffects":{"reads":['], ["text", '],"reads":[']]
+    for i, name in enumerate(("writes", "builtins", "exemptions"), 1):
+        label = ["?:", section(i), ["text", '],"' + name + '":['], label]
+    header = ["+", ["+", ["text", '{"ok":true,"contracted":'], count_text("total")], ["text", ',"exemptions":[']]
+    valid = ["?:", diagnostic, [">=", "section", 4], ["?:", direct, ["<", "section", 2], ["<", "section", 4]]]
+    rule("accessPrefix", [["digits", ["string"]], entry, part, ["total", [0, 1024]]], ["string"],
+         ["?:", section(5), ["text", ""], ["?:", section(4), header, label]],
+         ["&&", ["==", "digits", DECIMAL_DIGITS], valid], uses=["WidthText"], width="i64")
+    first = ["?:", section(5), ["text", '],"relations":["'], ["text", '"']]
+    lead = ["?:", ["==", "found", 1], ["text", ',"'], first]
+    rule("reportLabel", [["name", ["string"]], ["found", bit], part], ["string"],
+         ["+", ["+", lead, "name"], ["text", '"']],
+         ["&&", [">", ["#", "name"], 0], ["<=", ["#", "name"], 63]], uses=["ArgumentLabel"])
     rule("startTrace", [["bindingCount", value, [1]], ["siteCount", [0, LAST_SITE], [1]], ["printed", [0, 1], [1]],
                         ["references", count], ["callees", [0, 1056]]], [0, 0], 0,
          ["&&", ["==", "references", 0], ["==", "callees", 0]],

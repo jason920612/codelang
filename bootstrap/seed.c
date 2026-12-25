@@ -3579,20 +3579,122 @@ static V z_takeAccess(V v0[1],V v1){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>3LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 return f_takeAccess(v0,v1);}
-static struct cl_string f_accessPrefix(long long v0, long long v1) {
-if((v1 == (0LL))){
-return cl_text_join(((v0 == (0LL)) ? "],\042reads\042:[" : ",\042reachableEffects\042:{\042reads\042:["),"");
+static long long f_reportLimit(long long v0) {
+    long long v1 = ((v0 > (0LL)) ? (4LL) : ((v0 == (0LL)) ? (2LL) : (6LL)));
+    return v1;
 }
-if((v1 == (1LL))){
-return cl_text_join(",\042writes\042:[","");
+static V z_reportLimit(V v0){
+if(v0<-1LL||v0>1024LL) cl_stop("argument-range");
+return f_reportLimit(v0);}
+static long long f_reportSize(long long v0, long long v1, long long v2, long long v3) {
+    long long v4 = ((v0 > (2LL)) ? v3 : ((v0 == (2LL)) ? v2 : v1));
+    return v4;
 }
-return cl_text_join(((v1 == (2LL)) ? ",\042builtins\042:[" : ",\042exemptions\042:["),"");
+static V z_reportSize(V v0,V v1,V v2,V v3){
+if(v0<0LL||v0>5LL) cl_stop("argument-range");
+if(v1<0LL||v1>512LL) cl_stop("argument-range");
+if(v2<0LL||v2>21LL) cl_stop("argument-range");
+if(v3<0LL||v3>1024LL) cl_stop("argument-range");
+return f_reportSize(v0,v1,v2,v3);}
+static struct cl_string f_widthText(const char *v0, long long v1) {
+return cl_text_join(cl_text_join(((v1 >= (1000LL)) ? "10" : ((v1 < (100LL)) ? "" : cl_text_span(v0,(v1 / (100LL)),((v1 / (100LL)) + (1LL))).data)),((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
 }
-static V w_accessPrefix(V v0,V v1){
+static struct cl_string f_accessPrefix(const char *v0, long long v1, long long v2, long long v3) {
+if((v2 == (0LL))){
+return cl_text_join(((v1 == (0LL)) ? "],\042reads\042:[" : ",\042reachableEffects\042:{\042reads\042:["),"");
+}
+if((v2 == (1LL))){
+return cl_text_join("],\042writes\042:[","");
+}
+if((v2 == (2LL))){
+return cl_text_join("],\042builtins\042:[","");
+}
+if((v2 == (3LL))){
+return cl_text_join("],\042exemptions\042:[","");
+}
+if((v2 == (4LL))){
+return cl_text_join(cl_text_join("{\042ok\042:true,\042contracted\042:",f_widthText(v0, v3).data).data,",\042exemptions\042:[");
+}
+return cl_text_join("","");
+}
+static V w_accessPrefix(V t0,V v1,V v2,V v3){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<-1LL||v1>1024LL) cl_stop("argument-range");
+if(v2<0LL||v2>5LL) cl_stop("argument-range");
+if(v3<0LL||v3>1024LL) cl_stop("argument-range");
+if(!(((cl_text_different(v0,"0123456789")==0) && ((v1 == (-1LL)) ? (v2 >= (4LL)) : ((v1 == (0LL)) ? (v2 < (2LL)) : (v2 < (4LL))))))) cl_stop("precondition");
+struct cl_string out=f_accessPrefix(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
+static long long f_isExempt(long long v0, long long v1, long long v2, long long v3) {
+    long long v4 = (((v1 <= v2) && (v3 == (0LL))) ? (0LL) : v0);
+    return v4;
+}
+static V z_isExempt(V v0,V v1,V v2,V v3){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
-if(v1<0LL||v1>3LL) cl_stop("argument-range");
-if(!(((v0 == (1LL)) || (v1 < (2LL))))) cl_stop("precondition");
-struct cl_string out=f_accessPrefix(v0,v1);return cl_write(out.data,strlen(out.data));}
+if(v1<1LL||v1>1024LL) cl_stop("argument-range");
+if(v2<0LL||v2>1024LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+return f_isExempt(v0,v1,v2,v3);}
+static long long f_strictViolation(long long v0, long long v1, long long v2, long long v3) {
+if((f_isExempt((1LL), v0, v1, v2) == (1LL))){
+return (1LL);
+}
+return ((v3 == (0LL)) ? (0LL) : (2LL));
+}
+static V z_strictViolation(V v0,V v1,V v2,V v3){
+if(v0<1LL||v0>1024LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+return f_strictViolation(v0,v1,v2,v3);}
+static long long f_reportMember(long long v0, long long v1[1], long long v2, long long v3, long long v4, long long v5, long long v6) {
+long long v7=f_takeAccess(v1, ((v0 == (1LL)) ? (1LL) : (0LL)));
+if((v0 < (2LL))){
+return v7;
+}
+if((v0 == (2LL))){
+return (1LL);
+}
+long long v8=f_strictViolation(v3, v4, v5, v6);
+if((v0 == (5LL))){
+return ((v8 == (2LL)) ? (1LL) : (0LL));
+}
+return (((v8 == (1LL)) && ((v0 == (4LL)) || (v2 == (1LL)))) ? (1LL) : (0LL));
+}
+static V z_reportMember(V v0,V v1[1],V v2,V v3,V v4,V v5,V v6){
+if(v0<0LL||v0>5LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>3LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(v3<1LL||v3>1024LL) cl_stop("argument-range");
+if(v4<0LL||v4>1024LL) cl_stop("argument-range");
+if(v5<0LL||v5>1LL) cl_stop("argument-range");
+if(v6<0LL||v6>1LL) cl_stop("argument-range");
+if(!(((v0 < (2LL)) || (v1[(0LL)] == (0LL))))) cl_stop("precondition");
+return f_reportMember(v0,v1,v2,v3,v4,v5,v6);}
+static struct cl_string f_argumentLabel(const char *v0, long long v1, long long v2, long long v3) {
+if((v3 == (0LL))){
+return cl_text_join(((v1 == (0LL)) ? "" : ((v2 == (1LL)) ? ", " : ",")),v0);
+}
+return cl_text_join(cl_text_join(((v2 == (1LL)) ? ((v1 == (0LL)) ? "[\042" : ",[\042") : ((v1 == (0LL)) ? "\042" : ",\042")),v0).data,((v2 == (1LL)) ? "\042,[" : "\042"));
+}
+static V w_argumentLabel(V t0,V v1,V v2,V v3){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>7LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(v3<0LL||v3>1LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+struct cl_string out=f_argumentLabel(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
+static struct cl_string f_reportLabel(const char *v0, long long v1, long long v2) {
+if(((v2 == (5LL)) && (v1 == (0LL)))){
+return cl_text_join(cl_text_join("],\042relations\042:[\042",v0).data,"\042");
+}
+return f_argumentLabel(v0, v1, (0LL), (1LL));
+}
+static V w_reportLabel(V t0,V v1,V v2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<0LL||v1>1LL) cl_stop("argument-range");
+if(v2<0LL||v2>5LL) cl_stop("argument-range");
+if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
+struct cl_string out=f_reportLabel(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
 static long long f_startVisit(long long v0[1], long long v1[1], long long v2, long long v3, long long v4) {
 v0[(0LL)]=v4;
 v1[(0LL)]=v2;
@@ -3676,28 +3778,6 @@ if(v2<0LL||v2>1024LL) cl_stop("argument-range");
 if(v3<1LL||v3>1024LL) cl_stop("argument-range");
 if(!(((v1[(0LL)] == (0LL)) && ((v0[(0LL)] == (0LL)) ? (v2 < (1024LL)) : (v2 > (0LL)))))) cl_stop("precondition");
 return f_pushEffect(v0,v1,v2,v3);}
-static long long f_isExempt(long long v0, long long v1, long long v2, long long v3) {
-    long long v4 = (((v1 <= v2) && (v3 == (0LL))) ? (0LL) : v0);
-    return v4;
-}
-static V z_isExempt(V v0,V v1,V v2,V v3){
-if(v0<0LL||v0>1LL) cl_stop("argument-range");
-if(v1<1LL||v1>1024LL) cl_stop("argument-range");
-if(v2<0LL||v2>1024LL) cl_stop("argument-range");
-if(v3<0LL||v3>1LL) cl_stop("argument-range");
-return f_isExempt(v0,v1,v2,v3);}
-static long long f_strictViolation(long long v0, long long v1, long long v2, long long v3) {
-if((f_isExempt((1LL), v0, v1, v2) == (1LL))){
-return (1LL);
-}
-return ((v3 == (0LL)) ? (0LL) : (2LL));
-}
-static V z_strictViolation(V v0,V v1,V v2,V v3){
-if(v0<1LL||v0>1024LL) cl_stop("argument-range");
-if(v1<0LL||v1>1024LL) cl_stop("argument-range");
-if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>1LL) cl_stop("argument-range");
-return f_strictViolation(v0,v1,v2,v3);}
 static long long f_baselinePath(long long v0, long long v1, const long long v2[2], long long v3, long long v4) {
 long long v5=(((v0 == (0LL)) || (v0 == (2LL))) ? v3 : v4);
 if((v0 >= (2LL))){
@@ -4704,9 +4784,6 @@ if(v1<0LL||v1>63LL) cl_stop("argument-range");
 if(v2<1LL||v2>64LL) cl_stop("argument-range");
 if(!(((cl_text_different(v0,"0123456789")==0) && (v1 < v2)))) cl_stop("precondition");
 struct cl_string out=f_tmp(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
-static struct cl_string f_widthText(const char *v0, long long v1) {
-return cl_text_join(cl_text_join(((v1 >= (1000LL)) ? "10" : ((v1 < (100LL)) ? "" : cl_text_span(v0,(v1 / (100LL)),((v1 / (100LL)) + (1LL))).data)),((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data);
-}
 static struct cl_string f_emitBefore(const char *v0, long long v1, long long v2, long long v3, long long v4) {
 return cl_text_join(cl_text_join(cl_text_join(cl_text_join(f_tmp(v0, v2, v1).data,"+").data,f_widthText(v0, v3).data).data,"<=").data,f_tmp(v0, v4, v1).data);
 }
@@ -6268,19 +6345,6 @@ const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
 struct cl_string out=f_rawHead(v0,v1);return cl_write(out.data,strlen(out.data));}
-static struct cl_string f_argumentLabel(const char *v0, long long v1, long long v2, long long v3) {
-if((v3 == (0LL))){
-return cl_text_join(((v1 == (0LL)) ? "" : ((v2 == (1LL)) ? ", " : ",")),v0);
-}
-return cl_text_join(cl_text_join(((v2 == (1LL)) ? ((v1 == (0LL)) ? "[\042" : ",[\042") : ((v1 == (0LL)) ? "\042" : ",\042")),v0).data,((v2 == (1LL)) ? "\042,[" : "\042"));
-}
-static V w_argumentLabel(V t0,V v1,V v2,V v3){
-const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
-if(v1<0LL||v1>7LL) cl_stop("argument-range");
-if(v2<0LL||v2>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>1LL) cl_stop("argument-range");
-if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
-struct cl_string out=f_argumentLabel(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
 static V z_issue(V v_at,V v_code,V v_detail);
 static V z_lex(V v_src,V v_start,V v_file);
 static V z_error(V v_code);
@@ -6444,7 +6508,6 @@ static V z_complete(V v_status);
 static V z_contracts(void);
 static V z_enforce(V v_strict,V v_lock,V v_accessLock,V v_preview);
 static V z_diagnosticError(V v_at,V v_code,V v_detail);
-static V z_diagnosticOK(void);
 static V z_main(void);
 static V z_issue(V v_at,V v_code,V v_detail){V t[3];static V l[2];cl_enter();
 {
@@ -12586,38 +12649,28 @@ v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((0LL));
 }
 }
-static V z_showEffects(V v_f){V t[4];static V l[3];cl_enter();
+static V z_showEffects(V v_f){V t[7];static V l[4];cl_enter();
 {
-if(v_f){
+if((t[0]=v_f,t[1]=(0LL),t[0]>t[1])){
 (t[0]=v_f,z_summarize(t[0]));
 }
-V v_section=(0LL);
-while((t[0]=v_section,t[1]=(v_f?(4LL):(2LL)),t[0]<t[1])){
-(t[0]=(t[0]=v_f,t[1]=(0LL),t[0]!=t[1]),t[1]=v_section,w_accessPrefix(t[0],t[1]));
-V v_sizeOfList=((t[0]=v_section,t[1]=(2LL),t[0]<t[1])?AT(b_nb,(0LL)):((t[0]=v_section,t[1]=(2LL),t[0]==t[1])?AT(b_traceCalls,(0LL)):AT(b_nf,(0LL))));
+V v_section=((t[0]=v_f,t[1]=(0LL),t[0]<t[1])?(4LL):(0LL));
+while((t[0]=v_section,t[1]=(t[1]=v_f,z_reportLimit(t[1])),t[0]<t[1])){
+(t[0]=cl_literal(&l[0],"0123456789"),t[1]=v_f,t[2]=v_section,t[3]=AT(b_pureCount,(0LL)),w_accessPrefix(t[0],t[1],t[2],t[3]));
+V v_sizeOfList=(t[0]=v_section,t[1]=AT(b_nb,(0LL)),t[2]=AT(b_traceCalls,(0LL)),t[3]=AT(b_nf,(0LL)),z_reportSize(t[0],t[1],t[2],t[3]));
 V v_j=(1LL);
 V v_found=(0LL);
 while((t[0]=v_j,t[1]=v_sizeOfList,t[0]<=t[1])){
-V v_selected=(0LL);
-if((t[0]=v_section,t[1]=(2LL),t[0]<t[1])){
-v_selected=(t[0]=cl_index(v_j,sizeof(b_listedMode)/sizeof(b_listedMode[0])-1+1),t[1]=v_section,z_takeAccess(b_listedMode+t[0],t[1]));
-}
-else {
-v_selected=((t[0]=v_section,t[1]=(2LL),t[0]==t[1])||(t[0]=AT(b_reached,v_j),t[1]=v_j,t[2]=AT(b_pureCount,(0LL)),t[3]=AT(b_exempt,v_j),z_isExempt(t[0],t[1],t[2],t[3])));
-}
+V v_selected=(t[0]=v_section,t[1]=cl_index(((t[1]=v_section,t[2]=(2LL),t[1]<t[2])?v_j:(0LL)),sizeof(b_listedMode)/sizeof(b_listedMode[0])-1+1),t[2]=AT(b_reached,v_j),t[3]=v_j,t[4]=AT(b_pureCount,(0LL)),t[5]=AT(b_exempt,v_j),t[6]=AT(b_multiResult,AT(b_spec,v_j)),z_reportMember(t[0],b_listedMode+t[1],t[2],t[3],t[4],t[5],t[6]));
 if(v_selected){
-if(v_found){
-(t[0]=cl_literal(&l[0],","),z_put(t[0]));
-}
-(t[0]=((t[0]=v_section,t[1]=(2LL),t[0]<t[1])?AT(b_bufName,v_j):((t[0]=v_section,t[1]=(2LL),t[0]==t[1])?AT(b_traceCalls,v_j):AT(b_fnName,v_j))),z_quote(t[0]));
+(t[0]=((t[0]=v_section,t[1]=(2LL),t[0]<t[1])?AT(b_bufName,v_j):((t[0]=v_section,t[1]=(2LL),t[0]==t[1])?AT(b_traceCalls,v_j):AT(b_fnName,v_j))),t[1]=v_found,t[2]=v_section,w_reportLabel(t[0],t[1],t[2]));
 v_found=(1LL);
 }
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-(t[0]=cl_literal(&l[1],"]"),z_put(t[0]));
 v_section=(t[0]=v_section,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-return cl_leave((v_f?(t[0]=cl_literal(&l[2],"}"),z_put(t[0])):(0LL)));
+return cl_leave((t[0]=((t[0]=v_f,t[1]=(0LL),t[0]<t[1])?cl_literal(&l[1],"]}\012"):(v_f?cl_literal(&l[2],"]}"):cl_literal(&l[3],"]"))),z_put(t[0])));
 }
 }
 static V z_emitDefinition(V v_i){V t[2];static V l[7];cl_enter();
@@ -14927,36 +14980,6 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 return cl_leave((t[0]=cl_literal(&l[11],"}\012"),z_put(t[0])));
 }
 }
-static V z_diagnosticOK(void){V t[4];static V l[6];cl_enter();
-{
-(t[0]=cl_literal(&l[0],"{\042ok\042:true,\042contracted\042:"),z_put(t[0]));
-(t[0]=AT(b_pureCount,(0LL)),z_num(t[0]));
-(t[0]=cl_literal(&l[1],",\042exemptions\042:["),z_put(t[0]));
-V v_f=(1LL);
-V v_found=(0LL);
-while((t[0]=v_f,t[1]=AT(b_nf,(0LL)),t[0]<=t[1])){
-if((t[0]=(1LL),t[1]=v_f,t[2]=AT(b_pureCount,(0LL)),t[3]=AT(b_exempt,v_f),z_isExempt(t[0],t[1],t[2],t[3]))){
-if(v_found){
-(t[0]=cl_literal(&l[2],","),z_put(t[0]));
-}
-(t[0]=AT(b_fnName,v_f),z_quote(t[0]));
-v_found=(1LL);
-}
-v_f=(t[0]=v_f,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-v_f=(1LL);
-v_found=(0LL);
-while((t[0]=v_f,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])){
-if((AT(b_multiResult,AT(b_spec,v_f))&&(!AT(b_exempt,v_f)))){
-(t[0]=(v_found?cl_literal(&l[3],","):cl_literal(&l[4],"],\042relations\042:[")),z_put(t[0]));
-(t[0]=AT(b_fnName,v_f),z_quote(t[0]));
-v_found=(1LL);
-}
-v_f=(t[0]=v_f,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-return cl_leave((t[0]=cl_literal(&l[5],"]}\012"),z_put(t[0])));
-}
-}
 static V z_main(void){V t[9];static V l[59];cl_enter();
 {
 (t[0]=cl_index((0LL),sizeof(b_builtinNames)/sizeof(b_builtinNames[0])-7+1),t[1]=cl_literal(&l[0],"arg"),t[2]=cl_literal(&l[1],"len"),t[3]=cl_literal(&l[2],"put"),t[4]=cl_literal(&l[3],"num"),t[5]=cl_literal(&l[4],"read"),t[6]=cl_literal(&l[5],"warn"),t[7]=cl_literal(&l[6],"byte"),z_installNames(b_builtinNames+t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
@@ -14993,7 +15016,7 @@ v_lock=v_last;
 if((t[0]=v_option,t[1]=(4LL),t[0]==t[1])){
 v_accessLock=v_last;
 }
-v_argc=(t[0]=v_argc,t[1]=((t[1]=v_option,t[2]=(1LL),t[1]>t[2])?(2LL):(t[1]=v_option,t[2]=(0LL),t[1]!=t[2])),cl_sub(t[0],t[1]));
+v_argc=(t[0]=(t[0]=v_argc,t[1]=(t[1]=v_option,t[2]=(1LL),t[1]>t[2]),cl_sub(t[0],t[1])),t[1]=(t[1]=v_option,t[2]=(0LL),t[1]!=t[2]),cl_sub(t[0],t[1]));
 }
 if(v_cache){
 t[0]=CL_INDEX(b_incremental,(0LL));
@@ -15016,7 +15039,7 @@ if(v_preview){
 (t[0]=cl_literal(&l[34],"candidate only: project baselines not compared\012"),z_warn(t[0]));
 }
 if(AT(b_diagnostics,(0LL))){
-return cl_leave((t[0]=(z_diagnosticOK()),z_complete(t[0])));
+return cl_leave((t[0]=(t[0]=(-1LL),z_showEffects(t[0])),z_complete(t[0])));
 }
 if((v_seq&&(t[0]=v_command,t[1]=cl_literal(&l[35],"check"),t[0]!=t[1]))){
 (t[0]=cl_literal(&l[36],"unverified procedures: "),z_warn(t[0]));

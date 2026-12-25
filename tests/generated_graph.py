@@ -1965,7 +1965,7 @@ def check_symbol_writes(procedures, specs, buffers):
                       ("checkProcExpr", "boundaryUse"): ("mergeUse", "g"),
                       ("effectRecord", "listedMode"): ("mergeUse", "b"),
                       ("summarize", "listedMode"): ("mergeUse", "b"),
-                      ("showEffects", "listedMode"): ("takeAccess", "j")}
+                      ("showEffects", "listedMode"): ("reportMember", ["?:", ["<", "section", 2], "j", 0])}
     schedule = {"state", "visitParent", "scheduled", "schedule", "cellsUsed", "peakCells"}
     schedule_writers = [
         ("sortFn", "startVisit", {"state", "visitParent"}),
@@ -2012,7 +2012,8 @@ def check_symbol_writes(procedures, specs, buffers):
             table, = writes
             expected = effect_writers.pop((caller, table), None)
             require(expected and callee == expected[0] and
-                    stmt[-1][:3] == ["call", callee, ["slice", table, expected[1], 1]],
+                    stmt[-1][:2] == ["call", callee] and
+                    stmt[-1][3 if callee == "reportMember" else 2] == ["slice", table, expected[1], 1],
                     f"{caller}: unexpected effect writer")
         if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
             require(history_writers.pop((caller, callee), None) == writes,
@@ -2601,7 +2602,8 @@ def check(source, graph, effects):
             ("main", ["<", "mode", 0], ["<=", "mode", 0]),
             ("main", ["-", "mode", 3], ["-", "mode", 2]),
             ("main", ["==", "option", 4], ["==", "option", 3]),
-            ("main", ["?:", [">", "option", 1], 2, ["!=", "option", 0]], 1),
+            ("main", ["-", ["-", "argc", [">", "option", 1]], ["!=", "option", 0]], ["-", "argc", 1]),
+            ("main", ["call", "showEffects", -1], ["call", "showEffects", 0]),
             ("reportProcs", ["at", "split", "f"], 0),
             ("reportProcs", ["?:", "seq", ["text", ","], ["text", ",\n"]], ["text", ","]),
             ("reportProcs", ["-", ["at", "nf", 0], "i"], ["at", "nf", 0]),
@@ -3612,17 +3614,17 @@ def check(source, graph, effects):
              ["slice", "traceBits", ["/", "key", 32], 1]),
             ("summarize", ["slice", "traceCalls", "rowId", 1], ["slice", "traceCalls", 0, 1]),
             ("context", ["call", "effectRecord", "f", 1], ["call", "effectRecord", "f", 0]),
-            ("showEffects", ["?:", "f", 4, 2], 4),
-            ("showEffects", ["slice", "listedMode", "j", 1], ["slice", "listedMode", 0, 1]),
-            ("showEffects", ["call", "accessPrefix", ["!=", "f", 0], "section"], ["call", "accessPrefix", 1, 1]),
-            ("showEffects", ["call", "takeAccess", ["slice", "listedMode", "j", 1], "section"], 1),
+            ("showEffects", ["call", "reportLimit", "f"], 4),
+            ("showEffects", ["?:", ["<", "f", 0], 4, 0], 0),
+            ("showEffects", ["slice", "listedMode", ["?:", ["<", "section", 2], "j", 0], 1], ["slice", "listedMode", "j", 1]),
+            ("showEffects", ["call", "accessPrefix", ["text", "0123456789"], "f", "section", ["at", "pureCount", 0]], 0),
+            ("showEffects", ["at", "multiResult", ["at", "spec", "j"]], ["at", "multiResult", "j"]),
             ("showEffects", ["at", "bufName", "j"], ["at", "bufName", 0]),
             ("showEffects", ["at", "traceCalls", 0], ["at", "nf", 0]),
             ("showEffects", ["at", "traceCalls", "j"], ["at", "traceCalls", 0]),
             ("showEffects", ["at", "reached", "j"], ["at", "reached", "f"]),
             ("emitModule", ["at", "reached", "i"], ["at", "reached", "f"]),
-            ("diagnosticOK", ["call", "isExempt", 1, "f", ["at", "pureCount", 0], ["at", "exempt", "f"]],
-             ["at", "exempt", "f"]),
+            ("showEffects", ["at", "exempt", "j"], ["at", "exempt", 0]),
             ("enforce", ["at", "exempt", "f"], ["at", "exempt", 0]),
             ("enforce", ["at", "multiResult", "s"], ["at", "multiResult", "f"]),
             ("enforce", ["<", "pos", 4], ["<", "pos", 3]),
@@ -3681,7 +3683,9 @@ def check(source, graph, effects):
         for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
                             ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures"),
                             ("mergeUse", "updates"), ("takeAccess", "updates"), ("takeAccess", "ensures"),
-                            ("accessPrefix", "ensures"), ("accessPrefix", "requires"),
+                            ("accessPrefix", "ensures"), ("accessPrefix", "requires"), ("accessPrefix", "uses"),
+                            ("reportMember", "updates"), ("reportMember", "requires"), ("reportMember", "ensures"),
+                            ("reportLabel", "ensures"), ("reportLimit", "ensures"), ("reportSize", "ensures"),
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
                             ("bodyStop", "requires"), ("bodyStop", "ensures"),
                             ("strictViolation", "uses"), ("strictViolation", "ensures"),

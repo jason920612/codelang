@@ -11,20 +11,78 @@ proc takeAccess implements TakeAccess {
     [writing,bits] return writing == 0 ? bits % 2 : bits / 2;
 }
 
-// The two direct lists follow the arguments. Reachable effects add
-// the ordered builtin calls and all reachable exemptions.
-intent AccessPrefix(reachable: 0..1, section: 0..3) -> string {
+// The first two lists show direct accesses. A reachable report adds
+// builtins and exemptions. A diagnostic lists exemptions and relations.
+intent ReportLimit(entry: -1..1024) -> 2..6 {
     uses [];
-    requires reachable == 1 || section < 2;
-    ensures result == (section == 3 ? ",\"exemptions\":[" : section == 2 ? ",\"builtins\":[" :
-        section == 1 ? ",\"writes\":[" : reachable == 1 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
+    ensures result == (entry == -1 ? 6 : entry == 0 ? 2 : 4);
+}
+fn reportLimit implements ReportLimit {
+    return [entry] = entry > 0 ? 4 : entry == 0 ? 2 : 6;
+}
+
+intent ReportSize(section: 0..5, buffers: 0..512, builtins: 0..21, definitions: 0..1024) -> 0..1024 {
+    uses [];
+    ensures result == (section < 2 ? buffers : section == 2 ? builtins : definitions);
+}
+fn reportSize implements ReportSize {
+    return [section,buffers,builtins,definitions] = section > 2 ? definitions : section == 2 ? builtins : buffers;
+}
+
+intent AccessPrefix<i64>(digits: string, entry: -1..1024, section: 0..5, total: 0..1024) -> string {
+    uses [WidthText];
+    requires digits == "0123456789" && (entry == -1 ? section >= 4 : entry == 0 ? section < 2 : section < 4);
+    ensures result == (section == 5 ? "" : section == 4 ?
+        "{\"ok\":true,\"contracted\":" + ((total >= 1000 ? "10" : total < 100 ? "" : digits[total/100:total/100+1]) +
+        (total < 10 ? "" : digits[total/10%10:total/10%10+1]) + digits[total%10:total%10+1]) + ",\"exemptions\":[" :
+        section == 3 ? "],\"exemptions\":[" : section == 2 ? "],\"builtins\":[" :
+        section == 1 ? "],\"writes\":[" : entry > 0 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
 }
 proc accessPrefix implements AccessPrefix {
     [section] if (section == 0) {
-        [reachable] return reachable == 0 ? "],\"reads\":[" : ",\"reachableEffects\":{\"reads\":[";
+        [entry] return entry == 0 ? "],\"reads\":[" : ",\"reachableEffects\":{\"reads\":[";
     }
-    [section] if (section == 1) { [] return ",\"writes\":["; }
-    [section] return section == 2 ? ",\"builtins\":[" : ",\"exemptions\":[";
+    [section] if (section == 1) { [] return "],\"writes\":["; }
+    [section] if (section == 2) { [] return "],\"builtins\":["; }
+    [section] if (section == 3) { [] return "],\"exemptions\":["; }
+    [section] if (section == 4) {
+        [widthText,digits,total] return "{\"ok\":true,\"contracted\":" + widthText(digits,total) + ",\"exemptions\":[";
+    }
+    [] return "";
+}
+
+// Only writing the second list consumes a buffer's access flags.
+// Other lists use the empty slot zero and must leave it empty.
+intent ReportMember(section: 0..5, modeCell[1]: 0..3, active: 0..1, definition: 1..1024,
+                    contractsEnd: 0..1024, optedOut: 0..1, multiple: 0..1) -> 0..1 {
+    uses [TakeAccess,StrictViolation];
+    requires section < 2 || modeCell[0] == 0;
+    updates modeCell[0] = section == 1 ? 0 : modeCell[0];
+    ensures result == (section == 0 ? modeCell[0] % 2 : section == 1 ? modeCell[0] / 2 :
+        section == 2 ? 1 : definition > contractsEnd || optedOut == 1 ?
+        (section == 4 ? 1 : section == 3 ? active : 0) : section == 5 ? multiple : 0);
+}
+proc reportMember implements ReportMember {
+    [takeAccess,modeCell,section] var bit = takeAccess(modeCell,section == 1 ? 1 : 0);
+    [section] if (section < 2) { [bit] return bit; }
+    [section] if (section == 2) { [] return 1; }
+    [strictViolation,definition,contractsEnd,optedOut,multiple] var fault =
+        strictViolation(definition,contractsEnd,optedOut,multiple);
+    [section] if (section == 5) { [fault] return fault == 2 ? 1 : 0; }
+    [fault,section,active] return fault == 1 && (section == 4 || active == 1) ? 1 : 0;
+}
+
+// No relations key is emitted when the list is empty.
+intent ReportLabel(name: string, found: 0..1, section: 0..5) -> string {
+    uses [ArgumentLabel];
+    requires #name > 0 && #name <= 63;
+    ensures result == (found == 1 ? ",\"" : section == 5 ? "],\"relations\":[\"" : "\"") + name + "\"";
+}
+proc reportLabel implements ReportLabel {
+    [section,found] if (section == 5 && found == 0) {
+        [name] return "],\"relations\":[\"" + name + "\"";
+    }
+    [argumentLabel,name,found] return argumentLabel(name,found,0,1);
 }
 
 // A function is unseen (0), scanning its next declared edge (positive),

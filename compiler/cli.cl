@@ -103,33 +103,8 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
     }
     [put] return put("}\n");
 }
-unverified proc diagnosticOK() uses [isExempt,multiResult,spec,put,num,pureCount,nf,exempt,quote,fnName] {
-    [put] put("{\"ok\":true,\"contracted\":"); [num,pureCount] num(pureCount[0]);
-    [put] put(",\"exemptions\":[");
-    [] var f = 1;
-    [] var found = 0;
-    [f,nf] while (f<=nf[0]) {
-        [isExempt,f,pureCount,exempt] if (isExempt(1,f,pureCount[0],exempt[f])) {
-            [found] if (found) { [put] put(","); }
-            [quote,fnName,f] quote(fnName[f]);
-            [] found = 1;
-        }
-        [f] f = f+1;
-    }
-    [] f = 1;
-    [] found = 0;
-    [f,pureCount] while (f<=pureCount[0]) {
-        [multiResult,spec,f,exempt] if (multiResult[spec[f]] && !exempt[f]) {
-            [put,found] put(found ? "," : "],\"relations\":[");
-            [quote,fnName,f] quote(fnName[f]);
-            [] found = 1;
-        }
-        [f] f = f+1;
-    }
-    [put] return put("]}\n");
-}
 
-unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
+unverified proc main() uses [installNames,builtinNames,diagnostics,showEffects,emitModule,effects,nargs,warn,arg,incremental,cacheOpen,loadProgram,enforce,nf,pureCount,warnNum,complete,contracts,put,context,contextMode,optionMode,localGraph,commandMode,len,reportProcs,fnIndex,issue,emitProcs,emitPure,runPure] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -158,7 +133,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
         [option] if (option==2) { [last] cache = last; }
         [option] if (option==3) { [last] lock = last; }
         [option] if (option==4) { [last] accessLock = last; }
-        [argc,option] argc = argc-(option>1 ? 2 : option!=0);
+        [argc,option] argc = argc-(option>1)-(option!=0);
     }
     [cache] if (cache) {
         [incremental,cacheOpen,cache] incremental[0] = cacheOpen(cache);
@@ -173,7 +148,7 @@ unverified proc main() uses [installNames,builtinNames,diagnostics,diagnosticOK,
     [loadProgram,arg] var seq = loadProgram(arg(2));
     [enforce,strict,lock,accessLock,preview] enforce(strict,lock,accessLock,preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
-    [diagnostics] if (diagnostics[0]) { [complete,diagnosticOK] return complete(diagnosticOK()); }
+    [diagnostics] if (diagnostics[0]) { [complete,showEffects] return complete(showEffects(-1)); }
     [seq,command] if (seq && command!="check") {
         [warn] warn("unverified procedures: "); [warnNum,nf,pureCount] warnNum(nf[0]-pureCount[0]); [warn] warn("\n");
     }

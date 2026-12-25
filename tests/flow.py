@@ -6281,6 +6281,28 @@ def check_diagnostics():
     src.write_text(sample)
     assert json.loads(invoke(clc, "diagnose", src)) == dict(ok=True, contracted=2, exemptions=[])
 
+    # A raw definition or an opted-out relation is listed only once.
+    # Compare effects first to exercise both output modes in one command.
+    src.write_text("""intent A() -> 0..1 { uses []; allows result>=0; }
+fn last implements A { return [] = 0; }
+intent B() -> 0..1 { uses []; allows result<=1; }
+unverified fn skipped implements B { return [] = 1; }
+intent C() -> 0..1 { uses []; allows result>=0; }
+fn first implements C { return [] = 0; }
+unverified proc bare() uses [] { [] return 0; }
+""")
+    lock = work / "diag-effects.json"
+    lock.write_bytes(invoke(clc, "effects", src))
+    expected = b'{"ok":true,"contracted":3,"exemptions":["skipped","bare"],"relations":["last","first"]}'
+    assert invoke(clc, "diagnose", src, "--require-effects", lock).rstrip() == expected
+    assert invoke(clc, "diagnose", src).rstrip() == expected
+
+    # A diagnostic can enumerate twice as many functions as there are
+    # access slots. Function rows must not be used as buffer indices.
+    src.write_text("".join(f"unverified proc f{i}() uses [] {{ [] return 0; }}\n" for i in range(1024)))
+    result = json.loads(invoke(clc, "diagnose", src))
+    assert result == dict(ok=True, contracted=0, exemptions=[f"f{i}" for i in range(1024)])
+
 
 def check_parallel():
     def run_module(code, driver, parallel):

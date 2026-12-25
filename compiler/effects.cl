@@ -116,32 +116,27 @@ unverified proc summarize(entry) uses [pushEffect,reached,pending,calledFunction
     }
     [] return 0;
 }
-// Zero emits only direct accesses. The write pass always drains
-// listedMode before a transitive walk can reuse it for another set.
-unverified proc showEffects(f) uses [summarize,put,accessPrefix,nb,traceCalls,nf,takeAccess,listedMode,isExempt,reached,pureCount,exempt,quote,bufName,fnName] {
-    [f] if (f) { [summarize,f] summarize(f); }
-    [] var section = 0;
-    [section,f] while (section<(f ? 4 : 2)) {
-        [put,accessPrefix,f,section] stream put(accessPrefix(f!=0,section));
-        [section,nb,traceCalls,nf] var sizeOfList = section<2 ? nb[0] : section==2 ? traceCalls[0] : nf[0];
+// Direct accesses use zero, a transitive query supplies its function,
+// and -1 selects the success diagnostic. Section 1 drains listedMode.
+unverified proc showEffects(f) uses [summarize,put,reportLimit,accessPrefix,pureCount,reportSize,nb,traceCalls,nf,listedMode,reportMember,reached,exempt,multiResult,spec,reportLabel,bufName,fnName] {
+    [f] if (f>0) { [summarize,f] summarize(f); }
+    [f] var section = f<0 ? 4 : 0;
+    [section,f,reportLimit] while (section<reportLimit(f)) {
+        [put,accessPrefix,f,section,pureCount] stream put(accessPrefix("0123456789",f,section,pureCount[0]));
+        [reportSize,section,nb,traceCalls,nf] var sizeOfList = reportSize(section,nb[0],traceCalls[0],nf[0]);
         [] var j = 1;
         [] var found = 0;
         [j,sizeOfList] while (j<=sizeOfList) {
-            [] var selected = 0;
-            [section] if (section<2) {
-                [takeAccess,listedMode,j,section] selected = takeAccess(listedMode[j,1],section);
-            } else {
-                [section,isExempt,reached,j,pureCount,exempt] selected = section==2 || isExempt(reached[j],j,pureCount[0],exempt[j]);
-            }
+            [reportMember,section,listedMode,j,reached,pureCount,exempt,multiResult,spec] var selected =
+                reportMember(section,listedMode[section<2 ? j : 0,1],reached[j],j,pureCount[0],exempt[j],multiResult[spec[j]]);
             [selected] if (selected) {
-                [found] if (found) { [put] put(","); }
-                [quote,section,bufName,j,traceCalls,fnName] quote(section<2 ? bufName[j] : section==2 ? traceCalls[j] : fnName[j]);
+                [put,reportLabel,section,bufName,j,traceCalls,fnName,found] stream put(reportLabel(
+                    section<2 ? bufName[j] : section==2 ? traceCalls[j] : fnName[j],found,section));
                 [] found = 1;
             }
             [j] j = j+1;
         }
-        [put] put("]");
         [section] section = section+1;
     }
-    [f,put] return f ? put("}") : 0;
+    [put,f] return put(f<0 ? "]}\n" : f ? "]}" : "]");
 }
