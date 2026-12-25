@@ -45,9 +45,22 @@ NAME_INPUT = [
     "int and size_t at least 32 bits, standard strlen, memmove and memcpy",
     "sequential calls, no alias writes into the name pool or its saved strings",
 ]
+READ_ENV = [
+    "first parse, static storage initialized by C, no outside mutation of parser state",
+    "8-bit ASCII-compatible C locale, standard ctype, string, strtoll and snprintf operations",
+    "int, size_t and ptrdiff_t at least 32 bits, stack for the bounded recursive descent", FAIL,
+]
+READ_STATE = [
+    *READ_ENV, "current token and cursor from next, fresh suffixes after initialized table prefixes",
+]
 PARSER = {
-    "parse": ["valid input stream, standard fread, ferror and memchr, size_t represents 262145",
-              "proof ends at the handoff to parse_text", FAIL],
+    "parse": [*READ_ENV, "valid input stream, standard fread, ferror and memchr"],
+    "parse_text": [*READ_ENV, "for n <= 262144 readable n bytes disjoint from source or source itself"],
+    "spec": [*READ_STATE, "source mode just after the intent keyword, 0 <= nintent <= 64"],
+    "function": [*READ_STATE, "source mode, 0 <= nfunc <= 64"],
+    "graph_function": [*READ_STATE, "graph mode, 0 <= nfunc == nintent <= 64"],
+    "expression": [*READ_STATE, "source mode, minimum precedence 1..8, depth 0..65"],
+    "graph_expr": [*READ_STATE, "graph mode, depth 1..65"],
     "next": NEXT,
     "ident": NAME_INPUT,
     "list": [*NAME_INPUT, "standard strcmp, no alias writes into Ref storage during parsing"],
@@ -86,7 +99,7 @@ def pattern(code):
     return rules("typedef long long int64_t; typedef int bool; typedef int Value; typedef int Fact;"
                  "typedef int Expr; typedef int Fn; typedef int Id; typedef int Ref;"
                  "typedef int int32_t; typedef int Range; typedef int FILE;"
-                 "typedef int Intent; typedef int Node;" + code)[13:]
+                 "typedef int Intent; typedef int Node; typedef int Param; typedef int Operator;" + code)[15:]
 
 
 def block(items, code, label):
@@ -95,9 +108,14 @@ def block(items, code, label):
 
 
 def declarations(ast, expected):
+    # File-scope tables can have both an extern declaration and a
+    # definition. Check each exactly once, preserving their order.
+    groups = {}
     for decl in expected:
-        found = [item for item in ast.ext if getattr(item, "name", None) == decl.name]
-        require(len(found) == 1 and shape(found[0]) == shape(decl), "reference declaration " + decl.name)
+        groups.setdefault(decl.name, []).append(shape(decl))
+    for name, wanted in groups.items():
+        found = [shape(item) for item in ast.ext if getattr(item, "name", None) == name]
+        require(found == wanted, "reference declaration " + name)
 
 
 def check_owners(ast, owners):
@@ -173,8 +191,7 @@ def layout(ast):
         static bool origin;
         static const int64_t limit = INT64_C(1) << 54;
     """)
-    expected.extend(rules("typedef int Fn; static Fn *root;")[1:])
-    declarations(ast, expected)
+    declarations(ast, [*expected, *pattern("static Fn *root;")])
     require(0 < LIMIT == (1 << 54) <= MAX, "reference coefficient limit")
 
 
@@ -925,9 +942,8 @@ def prove_run(ast):
     params = loop(frame[2], "i", "a")
     require(isinstance(params, c.Compound) and len(params.block_items or []) == 3, "lookup parameters")
     param, guard, save = params.block_items
-    decl = pattern("typedef int Param; void f(void){Param p=fn->spec->params[i];}")[1]
-    require(shape(param) == shape(decl.body.block_items[0]) and isinstance(guard, c.If)
-            and guard.iffalse is None, "lookup parameter selection")
+    block([param], "Param p=fn->spec->params[i];", "lookup parameter selection")
+    require(isinstance(guard, c.If) and guard.iffalse is None, "lookup parameter guard")
     # Three ranks realize every weak order, including singleton and empty domains.
     for value, lo, hi in product(range(3), repeat=3):
         outside = predicate(guard.cond, {"args[i]": value, "p.domain.lo": lo, "p.domain.hi": hi})
@@ -1063,9 +1079,7 @@ def prove_resolver(ast):
     """))
     check_owners(ast, {"scheduled": {"order_fn"}, "schedule": {"order_fn"},
                        "saw_result": {"bind_expr", "resolve"}})
-    schedule = [shape(n) for n in ast.ext if getattr(n, "name", None) == "schedule"]
-    require(schedule == list(map(shape, pattern("extern Fn *schedule[MAX_FN]; Fn *schedule[MAX_FN];"))),
-            "reference schedule storage")
+    declarations(ast, pattern("extern Fn *schedule[MAX_FN]; Fn *schedule[MAX_FN];"))
     fields = rules("""
         typedef int bool; typedef int Id; typedef int Param; typedef int Node; typedef int Intent;
         typedef int Ref;
@@ -1196,13 +1210,29 @@ def token_rules(ast, body):
     block(body("field", "void", "const char *key"), 'need(key); need(":");', "graph field")
 
     number = body("number", "int32_t", "bool negative")
-    require(len(number) == 6, "decimal length")
+    require(len(number) == 7, "decimal length")
     unless(number[0], "isdigit((unsigned char)*token)", 'fail(line,"syntax","expected integer");')
-    block(number[1:3], """
+    # A successful digit test establishes a nonempty terminated token,
+    # so byte 1 is either the next digit or its NUL. Allow bare zero
+    # only without a sign in a graph. Source accepts both spellings.
+    spelling = guard(number[1], 'fail(line,"range","invalid graph integer");')
+    atoms = [operand(term) for term in ("graph_mode", "*token=='0'", "negative", "token[1]")]
+    def reads(expr, values):
+        if shape(expr) in values:
+            return values[shape(expr)]
+        require(isinstance(expr, c.BinaryOp) and expr.op in ("&&", "||"), "graph integer operands")
+        left, right = reads(expr.left, values), reads(expr.right, values)
+        return (left and right) if expr.op == "&&" else (left or right)
+
+    for bits in product((False, True), repeat=4):
+        graph, zero, negative, more = bits
+        require(reads(spelling, dict(zip(atoms, bits))) == (graph and zero and (negative or more)),
+                "graph integer spelling")
+    block(number[2:4], """
         long long v=strtoll(token,NULL,10);
         if (negative) v=-v;
     """, "decimal magnitude and sign")
-    outside = guard(number[3], 'fail(line,"range","literal outside i32");')
+    outside = guard(number[4], 'fail(line,"range","literal outside i32");')
     # For a decimal magnitude strtoll returns min(magnitude, LLONG_MAX).
     # Its negation fits. Even a saturated value is outside i32 for both
     # signs. Only order predicates on v and the endpoints are permitted.
@@ -1210,7 +1240,7 @@ def token_rules(ast, body):
     for v in (low - 1, low, 0, high, high + 1):
         values = {"v": v, "INT32_MIN": low, "INT32_MAX": high}
         require(predicate(outside, values) == (v < low or v > high), "decimal narrowing")
-    block(number[4:], "next(); return (int32_t)v;", "advance after range check")
+    block(number[5:], "next(); return (int32_t)v;", "advance after range check")
 
     for name, opening, separator, closing in (("bounds", "", "..", ""),
                                                ("graph_range", 'need("[");', ",", 'need("]");')):
@@ -1242,20 +1272,19 @@ def next_rules(ast, body):
     """))
     # The file path rejects embedded NUL. A direct parse_text call need
     # only supply a first NUL at or before n. A BOM skips three nonzeros.
-    readers = [f for f in ast.ext if isinstance(f, c.FuncDef) and f.decl.name == "parse_text"]
-    require(len(readers) == 1, "reference source reader")
-    prefix = definition(readers[0], "parse_text", "void", "const char *data,size_t n", external=True)
+    prefix = body("parse_text", "void", "const char *data,size_t n", external=True)
     block(body("parse", "void", "FILE *file", external=True), """
         size_t n=fread(source,1,sizeof source,file);
         if (ferror(file) || n==sizeof source || memchr(source,0,n))
             fail(1,"input","expected text up to 256 KiB without NUL");
         parse_text(source,n);
     """, "file read bound")
-    block(prefix[:5], r"""
+    block(prefix[:6], r"""
         if (n>=sizeof source) fail(1,"limit","source");
         if (data!=source) memcpy(source,data,n);
         source[n]=0;
         if (n>=3 && memcmp(source,"\xef\xbb\xbf",3)==0) p+=3;
+        graph_mode=p[strspn(p," \t\r\n")]=='{';
         next();
     """, "first token initialization")
     # fread initializes exactly N bytes. On the nonfull path memchr
@@ -1267,13 +1296,22 @@ def next_rules(ast, body):
     entails(data + (ONE.times(3) - N,), (ONE.times(2) + ONE - N, ONE.times(3) - ONE.times(capacity)),
             "BOM span and cursor")
 
+    # After the optional BOM, strspn counts only nonzero whitespace
+    # before the first NUL. The probe may be at that NUL, even when
+    # the whole input is whitespace. next still sees and counts each LF.
+    for skip in (ZERO, ONE.times(3)):
+        spaces = (*interval(LEN, 0, capacity), skip-LEN, ZERO-POS, skip+POS-LEN)
+        entails(spaces, (*interval(skip+POS, 0, capacity), POS-LEN), "document mode lookahead")
+
+    document_rules(prefix[6:])
+
     items = body("next", "void", "void")
     require(len(items) == 7, "reference next structure")
     skip, begin, branch, length, limit, copy, terminate = items
     require(isinstance(skip, c.For) and skip.init is skip.cond is skip.next is None
             and isinstance(skip.stmt, c.Compound), "reference trivia loop")
     block(skip.stmt.block_items or [], r"""
-        while (isspace((unsigned char)*p)) if (*p++=='\n') line++;
+        while (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n') if (*p++=='\n') line++;
         if (graph_mode || *p!='/' || p[1]!='/') break;
         while (*p && *p!='\n') p++;
     """, "line counting and guarded lookahead")
@@ -1313,6 +1351,7 @@ def next_rules(ast, body):
     arm("isdigit((unsigned char)*p)", "do { p++; } while (isdigit((unsigned char)*p));")
     arm("*p", """
         char c=*p++;
+        if (graph_mode && c=='-' && !isdigit((unsigned char)*p)) fail(line,"syntax","graph punctuation");
         if ((strchr("=!<>",c) && *p=='=') || (c=='-' && *p=='>')
             || (strchr(".&|",c) && *p==c)) p++;
         if (!strchr("(){}[],:;.+-*/%!?=<>&|",c)) fail(line,"syntax","invalid character");
@@ -1448,8 +1487,7 @@ def operator_rules(ast, body):
     items = body("operator_name", "const char *", "int op", external=True)
     require(len(items) == 2 and isinstance(items[0], c.For), "reference operator lookup")
     loop = items[0]
-    header = rules("typedef int Operator; void lookup(void) {"
-                   "for (const Operator *o=ops;o->text;o++) ; }")[1].body.block_items[0]
+    header = pattern("void lookup(void){for(const Operator *o=ops;o->text;o++);}")[0].body.block_items[0]
     require(all(shape(getattr(loop, key)) == shape(getattr(header, key)) for key in ("init", "cond", "next"))
             and isinstance(loop.stmt, c.If) and loop.stmt.iffalse is None, "reference operator scan")
     block([loop.stmt.iftrue, items[1]], 'return o->text; return "?";', "operator spelling")
@@ -1460,20 +1498,426 @@ def operator_rules(ast, body):
                 "reference operator match")
 
 
-def prove_parser(ast):
+def expression_operators(ast, capacity):
+    """Read the checked operator table in lookup order, including duplicate '-'."""
+    rows = next(d.init.exprs for d in ast.ext if isinstance(d, c.Decl) and d.name == "ops")
+    stop = len(rows)-1
+    require(shape(rows[stop].exprs[0]) == operand("NULL") and decimal(rows[stop].exprs[2]) == 0,
+            "expression sentinel")
+    # Only a nonnull spelling can advance either cursor. A failed match
+    # decreases stop-i by one. The last miss still leaves *o in the array.
+    entails(interval(X, 0, stop-1), interval(X+ONE, 1, stop), "expression operator cursor")
+    first = {}
+    for row in rows[:stop]:
+        text, code, prec = row.exprs
+        # operator_rules pins unescaped ASCII literals. Both surrounding
+        # quotes and the NUL must fit, so no truncated prefix can match.
+        name = text.value[1:-1]
+        require(len(name)+3 <= capacity, "quoted operator capacity")
+        first.setdefault(name, (shape(code), decimal(prec)))
+    require(first["-"] == (operand("'-'"), 6) and
+            {p for _, p in first.values()} == {0, 2, 3, 4, 5, 6, 7}, "expression priorities")
+    return first
+
+
+def graph_arity(items, first):
+    """Only unary minus retags an operator. CALL has its own 0..MAX_ARGS loop."""
+    hyphen, width, reject, result = items
+    require(all(isinstance(s, c.If) and s.iffalse is None for s in (hyphen, reject)), "graph arity guards")
+    block([hyphen.iftrue, reject.iftrue, result],
+          """e->op=NEG; fail(at,"arity","%s",o->text); return e;""", "graph operator finish")
+    truth_rule(hyphen.cond, [("e->op", "'-'"), ("e->count", "1")], lambda minus, one: minus and one,
+               "graph unary minus")
+    require(isinstance(width, c.Decl) and isinstance(width.init, c.TernaryOp)
+            and isinstance(width.init.iffalse, c.TernaryOp), "graph width selection")
+    block([c.Decl(width.name, width.quals, width.align, width.storage, width.funcspec,
+                  width.type, None, width.bitsize)], "int arity;", "graph signed width")
+    unary, other = width.init, width.init.iffalse
+    truth_rule(unary.cond, [("e->op", "NEG"), ("e->op", "'!'")], lambda neg, inv: neg or inv,
+               "graph unary class")
+    truth_rule(other.cond, [("e->op", "SELECT")], lambda select: select, "graph select class")
+    # On the finite post-append domain compare the actual rejection
+    # predicate with the grammar for every reachable spelling and count.
+    for text, (code, _) in first.items():
+        for n in range(ARGS+1):
+            op = operand("NEG") if code == operand("'-'") and n == 1 else code
+            required = decimal(unary.iftrue if op in (operand("NEG"), operand("'!'")) else
+                               other.iftrue if op == operand("SELECT") else other.iffalse)
+            expected = 3 if text == "?:" else 1 if text == "!" or text == "-" and n == 1 else 2
+            require(predicate(reject.cond, {"arity": required, "e->count": n}) == (n != expected),
+                    "graph operator arity")
+
+
+def expression_rules(ast, body):
+    """On success consume one expression and return its fresh, ordered, bounded tree."""
+    source = body("expression", "Expr *", "int min, int depth")
+    graph = body("graph_expr", "Expr *", "int depth")
+    require(len(source) == 7 and len(graph) == 15, "reference expression structure")
+    # All recursive calls below pass depth+1. The first excess frame
+    # terminates before allocation. Parentheses spend depth, not nodes.
+    for guard, at in (source[:2], graph[:2]):
+        require(isinstance(guard, c.If) and guard.iffalse is None, "expression depth guard")
+        block([guard.iftrue, at], 'fail(line,"limit","expression nesting"); int at=line;', "expression entry")
+        for order in (-1, 0, 1):
+            require(predicate(guard.cond, {"depth": order, "MAX_DEPTH": 0}) == (order > 0),
+                    "expression nesting")
+    entails(interval(X, 0, HEIGHT), interval(X+ONE, 1, HEIGHT+1), "expression descent")
+    # make starts with no children. Each successful append claims one
+    # fresh child, leaves count <= 8 and raises the parent's height to
+    # max(previous, child+1). The ninth child may be parsed but not stored.
+    entails(interval(X, 0, ARGS-1) + interval(Y, 1, HEIGHT-1),
+            (*interval(X+ONE, 1, ARGS), *interval(Y+ONE, 2, HEIGHT)), "expression append induction")
+    # In either argument loop and the infix loop a successful iteration
+    # consumes a delimiter or operator, then a child with Y >= 1 tokens.
+    # X counts remaining tokens including lookahead but excluding EOF.
+    rest = X-ONE-Y
+    entails(interval(X, 1, 1 << 18) + (ONE-Y, ZERO-rest),
+            (*interval(rest, 0, 1 << 18), rest-X+ONE), "expression loop progress")
+
+    # Each successful primary consumes a token. The minus probe precedes
+    # number(true), so INT32_MIN need never be represented as a positive i32.
+    block(source[2:3], "Expr *lhs;", "source expression root")
+    branch = source[3]
+    digit = "isdigit((unsigned char)*token)"
+    for test, action in (
+        ('take("(")', 'lhs=expression(1,depth+1); need(")");'),
+        ('take("!")', "lhs=make('!',at); append(lhs,expression(8,depth+1));"),
+        ('take("-")', f"""if ({digit}) {{ lhs=make(NUM,at); lhs->value=number(true); }}
+                          else {{ lhs=make(NEG,at); append(lhs,expression(8,depth+1)); }}"""),
+        (digit, "lhs=make(NUM,at); lhs->value=number(false);"),
+    ):
+        require(isinstance(branch, c.If) and shape(branch.cond) == operand(test)
+                and isinstance(branch.iftrue, c.Compound), "source primary probe")
+        block(branch.iftrue.block_items or [], action, "source primary")
+        branch = branch.iffalse
+    block([branch], """{
+        lhs=make(VAR,at); lhs->id=ident();
+        if (take("(")) { lhs->op=CALL;
+            if (!take(")")) { do { append(lhs,expression(1,depth+1)); } while (take(",")); need(")"); }
+        }
+    }""", "source variable or call")
+
+    # Graph leaves, call tag and operators are disjoint. Each additional
+    # operand consumes its comma and recursively yields a disjoint tree.
+    block(graph[2:5], r"""
+        if (*token=='"') { Expr *e=make(VAR,at); e->id=ident(); return e; }
+        if (!take("[")) { Expr *e=make(NUM,at); e->value=number(take("-")); return e; }
+        if (take("\"call\"")) {
+            Expr *e=make(CALL,at); need(","); e->id=ident();
+            while (take(",")) append(e,graph_expr(depth+1));
+            need("]"); return e;
+        }
+    """, "graph leaves and call")
+    scan = graph[6]
+    require(isinstance(scan, c.For) and isinstance(scan.stmt, c.Compound)
+            and scan.stmt.block_items and isinstance(scan.stmt.block_items[0], c.Decl)
+            and isinstance(scan.stmt.block_items[0].type, c.ArrayDecl), "graph key storage")
+    capacity = decimal(scan.stmt.block_items[0].type.dim)
+    first = expression_operators(ast, capacity)
+    block(graph[5:8], r"""
+        const Operator *o=ops;
+        for (;o->text;o++) {
+            char key[%d]; snprintf(key,sizeof key,"\"%%s\"",o->text);
+            if (take(key)) break;
+        }
+        if (!o->text) fail(at,"graph","expected operator");
+    """ % capacity, "graph operator scan")
+    block(graph[8:11], """Expr *e=make(o->op,at);
+        while (take(",")) append(e,graph_expr(depth+1)); need("]");""", "graph operands")
+    graph_arity(graph[11:], first)
+
+    # The consumed left tree precedes the fresh binary root. Its right
+    # tree is allocated after that root. No parser step rewrites a child.
+    loop = source[4]
+    require(isinstance(loop, c.For) and loop.init is loop.cond is loop.next is None
+            and isinstance(loop.stmt, c.Compound) and len(loop.stmt.block_items or []) == 8,
+            "source operator loop")
+    items = loop.stmt.block_items
+    block(items[:2], """const Operator *o=ops; while (o->text && !same(o->text,token)) o++;""",
+          "source operator scan")
+    stop = items[2]
+    require(isinstance(stop, c.If) and stop.iffalse is None and isinstance(stop.iftrue, c.Break),
+            "source operator stop")
+    # min in 1..8 excludes every sentinel or prefix-only priority.
+    # An accepted p consumes an operator. Precisely q > p can extend
+    # the right child. Equal priority resumes at this loop (left fold).
+    def stops(p, minimum):
+        return predicate(stop.cond, {"o->prec": p, "min": minimum})
+
+    priorities = {p for _, p in first.values()}
+    for p, minimum in product(priorities, range(1, 9)):
+        require(stops(p, minimum) == (p < minimum), "source binding threshold")
+    block(items[3:], """Expr *e=make(o->op,line); next(); append(e,lhs);
+          append(e,expression(o->prec+1,depth+1)); lhs=e;""", "source binary fold")
+    entails(interval(X, 2, 7), interval(X+ONE, 3, 8), "source right threshold")
+    for p, q in product(priorities - {0}, priorities):
+        require(stops(q, p+1) == (q <= p), "source left association")
+    # Only the weakest root consumes '?'. Both arms restart at 1, so
+    # the third child can itself own a conditional (right association).
+    block(source[5:], """
+        if (min==1 && take("?")) {
+            Expr *e=make(SELECT,at); append(e,lhs); append(e,expression(1,depth+1));
+            need(":"); append(e,expression(1,depth+1)); lhs=e;
+        }
+        return lhs;
+    """, "source conditional arms")
+
+
+def declaration_rules(ast, body):
+    """Prove fresh declaration prefixes and the ordered reads into each record."""
+    limits = {"MAX_FN": 64, "MAX_ARGS": ARGS, "MAX_VARS": 32}
+    check_limits(ast, limits)
+    # Exact writes below preserve C static defaults on the untouched
+    # suffixes, including argc/count, optional pre/split/cut, links,
+    # ordering, visit states and path counts. A failed parse never resumes.
+    tables = {
+        "intents": ("Intent *s", "nintent", "MAX_FN", "intents"),
+        "funcs": ("Fn *f", "nfunc", "MAX_FN", "functions"),
+        "s->params": ("Param *a", "s->argc", "MAX_ARGS", "parameters"),
+        "f->nodes": ("Node *n", "f->count", "MAX_VARS", "nodes"),
+    }
+
+    def claim(rows, table):
+        decl, index, limit, what = tables[table]
+        test = rows[0]
+        require(isinstance(test, c.If) and test.iffalse is None, "reference " + what + " guard")
+        block([test.iftrue], f'fail(line,"limit","too many {what}");', what + " diagnostic")
+        # At entry the counter can equal capacity. The guard must stop
+        # exactly then, before either the address or increment is evaluated.
+        for order in (-1, 0):
+            require(predicate(test.cond, {index: order, limit: 0}) == (order == 0),
+                    "reference " + what + " capacity")
+        block(rows[1:2], f"{decl}=&{table}[{index}++];", what + " cursor")
+        cap = limits[limit]
+        entails((*interval(X, 0, cap), X+ONE-ONE.times(cap)),
+                (*interval(X, 0, cap-1), *interval(X+ONE, 1, cap)), what + " fresh slot")
+
+    def fields(rows, *parts):
+        # Each delimiter or named graph field advances the token cursor
+        # once through its reader. A tuple transfers one reader result to
+        # its destinations. No skipped, duplicated or extra writes.
+        require(len(rows) == len(parts), "reference declaration field count")
+        for stmt, part in zip(rows, parts):
+            if isinstance(part, str):
+                read = f'field("\\"{part[1:]}\\"")' if part.startswith("@") else f'need("{part}")'
+            else:
+                *targets, read = part
+                remaining = {operand(name) for name in targets}
+                for _ in targets:
+                    require(isinstance(stmt, c.Assignment) and stmt.op == "=" and
+                            shape(stmt.lvalue) in remaining, "reference declaration target " + targets[0])
+                    remaining.remove(shape(stmt.lvalue))
+                    stmt = stmt.rvalue
+            require(shape(stmt) == operand(read), "reference declaration reader " + read)
+
+    def optional(stmt, cond):
+        require(isinstance(stmt, c.If) and stmt.iffalse is None and shape(stmt.cond) == operand(cond),
+                "reference declaration choice " + cond)
+        arm = stmt.iftrue
+        return (arm.block_items or []) if isinstance(arm, c.Compound) else [arm]
+
+    def sequence(stmt):
+        require(isinstance(stmt, c.DoWhile) and shape(stmt.cond) == operand('take(",")') and
+                isinstance(stmt.stmt, c.Compound) and stmt.stmt.block_items, "reference declaration list")
+        return stmt.stmt.block_items
+
+    def parameters(stmt, graph):
+        # Empty leaves argc zero. Otherwise each comma requires one
+        # additional checked append, with both fields filled before the next.
+        end = "]" if graph else ")"
+        rows = optional(stmt, f'!take("{end}")')
+        require(len(rows) == 2, "reference parameter sequence")
+        item = sequence(rows[0])
+        claim(item, "s->params")
+        name = ("a->id", "ident()")
+        if graph:
+            fields(item[2:], "[", name, ",", ("a->domain", "graph_range()"), "]")
+        else:
+            fields(item[2:], name, ":", ("a->domain", "bounds()"))
+        fields(rows[1:], end)
+
+    def split_fields(stmt, graph):
+        name, cut = ("f->split", "ident()"), ("f->cut", 'number(take("-"))')
+        if graph:
+            fields(optional(stmt, 'take(",")'), "@split", "[", name, ",", cut, "]")
+        else:
+            fields(optional(stmt, 'take("proof")'), "{", "split", name, "at", cut, ";", "}")
+
+    spec = body("spec", "void", "void")
+    require(len(spec) == 16, "reference spec structure")
+    claim(spec, "intents")
+    fields(spec[2:4], ("s->id", "ident()"), "(")
+    parameters(spec[4], False)
+    uses = ("s->uses", "list()")
+    fields(spec[5:11], "->", ("s->output", "bounds()"), "{", "uses", uses, ";")
+    fields(optional(spec[11], 'take("requires")'), ("s->pre", "expression(1,0)"), ";")
+    fields(spec[12:], "ensures", ("s->post", "expression(1,0)"), ";", "}")
+
+    fn = body("function", "void", "void")
+    require(len(fn) == 11, "reference function structure")
+    claim(fn, "funcs")
+    name, deps = ("f->id", "ident()"), ("n->deps", "list()")
+    fields(fn[2:8], ("f->unverified", 'take("unverified")'), "fn", name,
+           "implements", ("f->contract", "ident()"), "{")
+    scan = fn[8]
+    require(isinstance(scan, c.For) and scan.init is None and scan.cond is None and scan.next is None
+            and isinstance(scan.stmt, c.Compound) and len(scan.stmt.block_items or []) == 9,
+            "reference function nodes")
+    item = scan.stmt.block_items
+    claim(item, "f->nodes")
+    # No earlier exit. The very same flag must synthesize the result
+    # name before advancing and stop only after its dependencies and RHS.
+    block(item[2:4], """
+        bool last=same(token,"return");
+        if(last){n->id=(Id){"result",line};next();}
+        else {need("let");n->id=ident();}
+    """, "function node identity")
+    fields(item[4:8], deps, "=", ("n->expr", "expression(1,0)"), ";")
+    block(item[8:], "if(last) break;", "function final result")
+    split_fields(fn[9], False)
+    fields(fn[10:], "}")
+
+    graph = body("graph_function", "void", "void")
+    require(len(graph) == 37, "reference graph function structure")
+    claim(graph, "funcs")
+    block(graph[2:3], "Intent *s=&intents[nintent++];", "graph intent cursor")
+    # parse_text starts both cursors at zero and never mixes modes. Let X,Y
+    # be the two old counts. Only X was checked. Y names the same fresh row
+    # and the paired increments restore equality before any field reader.
+    size = limits["MAX_FN"]
+    pair = (*interval(X, 0, size), X-Y, Y-X, X+ONE-ONE.times(size))
+    entails(pair, (*interval(Y, 0, size-1), *interval(Y+ONE, 1, size),
+                   (X+ONE)-(Y+ONE), (Y+ONE)-(X+ONE)), "graph paired declaration")
+    fields(graph[3:12], "{", "@fn", name, ",", "@intent", ("s->id", "f->contract", "ident()"),
+           ",", "@unverified", ("f->unverified", 'take("true")'))
+    fields(optional(graph[12], "!f->unverified"), "false")
+    fields(graph[13:19], ",", "@uses", uses, ",", "@inputs", "[")
+    parameters(graph[19], True)
+    fields(graph[20:25], ",", "@output", ("s->output", "graph_range()"), ",", "@requires")
+    fields(optional(graph[25], '!take("null")'), ("s->pre", "graph_expr(1)"))
+    fields(graph[26:32], ",", "@ensures", ("s->post", "graph_expr(1)"), ",", "@nodes", "[")
+    item = sequence(graph[32])
+    claim(item, "f->nodes")
+    fields(item[2:], "{", "@id", ("n->id", "ident()"), ",", "@depends", deps,
+           ",", "@expr", ("n->expr", "graph_expr(1)"), "}")
+    # Both loops execute at least once. A successful final claim leaves
+    # exactly count initialized nodes. Earlier reserved names are checked
+    # by resolve, not by these declaration readers.
+    capacity = limits["MAX_VARS"]
+    last = (*interval(X, 0, capacity-1), N-(X+ONE), (X+ONE)-N)
+    entails(last, (*interval(N, 1, capacity), *interval(N-ONE, 0, capacity-1),
+                   N-ONE-X, X-(N-ONE)), "declaration final slot")
+    block(graph[33:34], """
+        if(!same(f->nodes[f->count-1].id.name,"result")) fail(line,"graph","missing final result");
+    """, "graph final result")
+    fields(graph[34:35], "]")
+    split_fields(graph[35], True)
+    fields(graph[36:], "}")
+
+
+def parser_layout(ast):
+    """Check the parser-to-resolver handoff, including both declarations of shared tables."""
     expression_layout(ast)
+    check_limits(ast, {"MAX_FN": 64})
     declarations(ast, pattern("""
+        void parse(FILE *file);
+        void parse_text(const char *data,size_t n);
         static int ne;
         static Expr pool[MAX_EXPR];
+        extern Fn funcs[MAX_FN]; extern Intent intents[MAX_FN];
+        extern int nfunc, nintent;
+        Fn funcs[MAX_FN]; Intent intents[MAX_FN];
+        int nfunc, nintent;
     """))
+    check_fields(ast, pattern("""
+        struct Param { Id id; Range domain; };
+        struct Intent { Id id; Param params[MAX_ARGS]; Range output; Ref *uses; struct Expr *pre; struct Fn *impl; };
+        struct Expr { Id id; struct Fn *callee; };
+        struct Node { Id id; Ref *deps; int state; };
+        struct Fn { Id id, contract; bool unverified; int order[MAX_VARS], ordered, state; Id split; int32_t cut; };
+    """), {"Param", "Node"})
+    # The allocation proofs start with the static zero state. No other
+    # top-level declaration or code may repurpose a counter or a table.
+    check_owners(ast, {
+        "ne": {"make"}, "pool": {"make"}, "used": {"ident"}, "words": {"ident"},
+        "nr": {"list"}, "refs": {"list"}, "funcs": {"function", "graph_function"},
+        "intents": {"spec", "graph_function"}, "nfunc": {"function", "graph_function"},
+        "nintent": {"spec", "graph_function", "parse_text"}, "p": {"next", "parse_text"},
+        "graph_mode": {"parse_text", "next", "ident", "number"},
+    })
+
+
+def document_rules(items):
+    """Induct from the single first token through one complete grammar."""
+    require(len(items) == 3, "document dispatch and final check")
+    graph, source, missing = items
+    require(isinstance(graph, c.If) and graph.iffalse is None and
+            shape(graph.cond) == operand("graph_mode") and isinstance(graph.iftrue, c.Compound),
+            "graph dispatch")
+    rows = graph.iftrue.block_items or []
+    require(len(rows) == 11, "graph envelope")
+    # A leading source comment cannot be erased before deciding the grammar.
+    block(rows[:6], r"""
+        need("{"); field("\"version\""); need("1");
+        need(","); field("\"functions\""); need("[");
+    """, "version and functions envelope")
+    step = rows[6]
+    require(isinstance(step, c.DoWhile) and shape(step.cond) == operand('take(",")'),
+            "nonempty graph traversal")
+    block([step.stmt, *rows[7:9], rows[-1]], """
+        {graph_function();}
+        need("]"); need("}");
+        return;
+    """, "one graph row per delimiter and no source fallback")
+    extra = rows[9]
+    require(isinstance(source, c.While) and all(isinstance(test, c.If) and test.iffalse is None
+            for test in (extra, missing)), "document termination tests")
+    block([extra.iftrue, source.stmt, missing.iftrue], """
+        fail(line,"graph","unexpected trailing data");
+        {if(take("intent")) spec(); else function();}
+        fail(1,"syntax","missing intent");
+    """, "source declaration dispatch and document failures")
+
+    # Only the token byte or the nonnegative intent count and zero
+    # participate in these guards. Include both signs of plain char.
+    def decision(node, atom, value):
+        if shape(node) == operand(atom):
+            return value != 0
+        if isinstance(node, c.UnaryOp) and node.op == "!":
+            return not decision(node.expr, atom, value)
+        return predicate(node, {atom: value, "0": 0})
+
+    for sign in (-1, 0, 1):
+        for guard in (extra.cond, source.cond):
+            require(decision(guard, "*token", sign) == (sign != 0), "document EOF")
+    for sign in (0, 1):
+        require(decision(missing.cond, "nintent", sign) == (sign == 0), "document needs an intent")
+
+    # X=nfunc, Y=nintent start at zero. The graph path has no source
+    # calls. Each successful graph_function advances both by one, so its
+    # single fullness guard protects both writes on every iteration.
+    limits = interval(X, 0, 64) + interval(Y, 0, 64)
+    remaining = ONE.times(128) - X - Y
+    for dx, dy in ((ONE, ONE), (ONE, ZERO), (ZERO, ONE)):
+        if dx == dy:
+            active = limits + (X-Y, Y-X, X+ONE-ONE.times(64))
+            entails(active, (*interval(Y, 0, 63), X+dx-(Y+dy), Y+dy-(X+dx)), "paired graph prefixes")
+        else:
+            active = limits + ((X if dx == ONE else Y) + ONE - ONE.times(64),)
+        # A source iteration increments only the chosen table. The
+        # combined remaining capacity strictly decreases in either mode,
+        # even if a malformed final token cannot advance past EOF.
+        after = ONE.times(128) - (X+dx) - (Y+dy)
+        entails(active, (*interval(X+dx, 0, 64), *interval(Y+dy, 0, 64),
+                         ZERO-after, after+ONE-remaining), "bounded declaration progress")
+
+
+def prove_parser(ast):
+    parser_layout(ast)
     body, verified = proof_bodies(ast, PARSER)
     token_rules(ast, body)
     next_rules(ast, body)
     operator_rules(ast, body)
-    # Static zero initialization and exclusive ownership of each
-    # allocation cursor give fresh suffixes in all three pools.
-    check_owners(ast, {"ne": {"make"}, "pool": {"make"}, "used": {"ident"}, "words": {"ident"},
-                       "nr": {"list"}, "refs": {"list"}})
 
     def full(test, field, limit, line, message):
         require(isinstance(test, c.If) and test.iffalse is None, "reference limit guard")
@@ -1514,6 +1958,8 @@ def prove_parser(ast):
         grow = predicate(update.cond, {"arg->depth": order, "e->depth": 0})
         height = X + ONE if grow else Y
         entails(path, (*interval(height, 1, HEIGHT), X + ONE - height, Y - height), "append maximum")
+    expression_rules(ast, body)
+    declaration_rules(ast, body)
     require(verified.keys() == PARSER.keys(), "missing reference parser proof")
     return verified
 

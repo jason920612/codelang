@@ -14,7 +14,7 @@ static Ref refs[MAX_EXPR];
 
 static void next(void) {
     for (;;) {
-        while (isspace((unsigned char)*p)) if (*p++=='\n') line++;
+        while (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n') if (*p++=='\n') line++;
         if (graph_mode || *p!='/' || p[1]!='/') break;
         while (*p && *p!='\n') p++;
     }
@@ -33,6 +33,7 @@ static void next(void) {
         do { p++; } while (isdigit((unsigned char)*p));
     } else if (*p) {
         char c=*p++;
+        if (graph_mode && c=='-' && !isdigit((unsigned char)*p)) fail(line,"syntax","graph punctuation");
         if ((strchr("=!<>",c) && *p=='=') || (c=='-' && *p=='>')
             || (strchr(".&|",c) && *p==c)) p++;
         if (!strchr("(){}[],:;.+-*/%!?=<>&|",c)) fail(line,"syntax","invalid character");
@@ -87,6 +88,7 @@ static Ref *list(void) {
 }
 static int32_t number(bool negative) {
     if (!isdigit((unsigned char)*token)) fail(line,"syntax","expected integer");
+    if (graph_mode && *token=='0' && (negative || token[1])) fail(line,"range","invalid graph integer");
     long long v=strtoll(token,NULL,10);
     if (negative) v=-v;
     if (v<INT32_MIN || v>INT32_MAX) fail(line,"range","literal outside i32");
@@ -336,9 +338,10 @@ void parse_text(const char *data,size_t n) {
     if (data!=source) memcpy(source,data,n);
     source[n]=0;
     if (n>=3 && memcmp(source,"\xef\xbb\xbf",3)==0) p+=3;
+    // A leading comment commits to source syntax. Leave whitespace for next to count lines.
+    graph_mode=p[strspn(p," \t\r\n")]=='{';
     next();
-    if (same(token,"{")) {
-        graph_mode=true;
+    if (graph_mode) {
         need("{"); field("\"version\""); need("1");
         need(","); field("\"functions\""); need("[");
         do { graph_function(); } while (take(","));

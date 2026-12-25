@@ -17,7 +17,7 @@ from string_rules import check_strings
 
 cc = sys.argv[1]
 audit_native.audit(cc, False)
-assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 21
+assert len(audit_native.native_exemptions(audit_native.RECORD.read_bytes())) <= 15
 unknown = audit_native.inspect(cc, audit_native.RUNTIME[0], {})["declarations"]
 cache = audit_native.inspect(cc, audit_native.RUNTIME[1], {})["declarations"]
 for name, row in cache.items():
@@ -215,11 +215,12 @@ def check_parser():
     entries = audit_native.inspect(cc, "src/parse.c", {})["declarations"]
     assert {k for k, v in entries.items() if "proof" in v} == set(checked) == {
         "parse", "next", "take", "need", "ident", "list", "operator_name", "field",
-        "number", "bounds", "graph_range", "make", "append"}
+        "number", "bounds", "graph_range", "make", "append", "expression", "graph_expr",
+        "spec", "function", "graph_function", "parse_text"}
     for name in checked:
         assert entries[name]["proof"] == name and entries[name].get("assumes", []) == checked[name]
         assert "unverified" not in entries[name]
-    assert entries["expression"].get("proof_required") and entries["parse_text"].get("proof_required")
+    assert all(row.get("storage") or name in checked for name, row in entries.items())
 
     def reject_parser(name, edit):
         reject_decl(name, edit, source=ast, checker=prove_parser)
@@ -237,6 +238,8 @@ def check_parser():
     change("parse_text", lambda b: setattr(b[3].cond.left, "op", ">"))
     change("next", lambda b: setattr(b[0].stmt.block_items[1].cond.right.left.subscript, "value", "2"))
     change("next", lambda b: b[2].iftrue.block_items.pop(2))
+    change("next", lambda b: b[2].iffalse.iffalse.iffalse.iftrue.block_items.pop(1))
+    change("next", lambda b: setattr(b[0].stmt.block_items[0].cond.right.right, "value", "'/'"))
     change("next", lambda b: setattr(b[2].iffalse.cond.left.args.exprs[0].to_type.type.type, "names", ["char"]))
     change("next", lambda b: setattr(b[4].cond, "op", ">="))
     change("next", lambda b: setattr(b[6].rvalue, "value", "1"))
@@ -266,14 +269,17 @@ def check_parser():
     change("need", lambda b: setattr(b[0].cond.expr.name, "name", "same"))
     change("field", lambda b: b.reverse())
     change("number", lambda b: setattr(b[0].cond.expr.args.exprs[0].to_type.type.type, "names", ["char"]))
-    change("number", lambda b: setattr(b[1].type.type, "names", ["int"]))
-    change("number", lambda b: setattr(b[1].init.args.exprs[2], "value", "0"))
-    change("number", lambda b: setattr(b[2].iftrue.rvalue, "op", "+"))
-    change("number", lambda b: setattr(b[3].cond.left, "op", "<="))
-    change("number", lambda b: setattr(b[3].cond.right, "op", ">="))
-    change("number", lambda b: setattr(b[3].cond, "op", "&&"))
-    change("number", lambda b: b.insert(3, b.pop(4)))
-    change("number", lambda b: setattr(b[5].expr.expr, "name", "negative"))
+    change("number", lambda b: b.pop(1))
+    change("number", lambda b: setattr(b[1].cond.right, "op", "&&"))
+    change("number", lambda b: setattr(b[1].cond.right.right.subscript, "value", "2"))
+    change("number", lambda b: setattr(b[2].type.type, "names", ["int"]))
+    change("number", lambda b: setattr(b[2].init.args.exprs[2], "value", "0"))
+    change("number", lambda b: setattr(b[3].iftrue.rvalue, "op", "+"))
+    change("number", lambda b: setattr(b[4].cond.left, "op", "<="))
+    change("number", lambda b: setattr(b[4].cond.right, "op", ">="))
+    change("number", lambda b: setattr(b[4].cond, "op", "&&"))
+    change("number", lambda b: b.insert(4, b.pop(5)))
+    change("number", lambda b: setattr(b[6].expr.expr, "name", "negative"))
     for name, start in (("bounds", 1), ("graph_range", 2)):
         change(name, lambda b: setattr(b[start].lvalue.field, "name", "hi"))
         change(name, lambda b: setattr(b[start + 1].args.exprs[0], "value", '":"'))
@@ -304,9 +310,50 @@ def check_parser():
     change("append", lambda b: setattr(b[3].lvalue.subscript, "op", "++"))
     change("append", lambda b: setattr(b[3].rvalue, "name", "e"))
     change("append", lambda b: b.insert(1, b.pop(2)))
+    # Both readers bound recursion before descending. Every binary step
+    # consumes an operator and recurses above its own precedence.
+    for name in ("expression", "graph_expr"):
+        change(name, lambda b: setattr(b[0].cond, "op", ">="))
+    change("expression", lambda b: b[4].stmt.block_items.pop(4))
+    change("expression", lambda b: setattr(b[4].stmt.block_items[2].cond, "op", "<="))
+    change("expression", lambda b: setattr(b[4].stmt.block_items[6].args.exprs[1].args.exprs[0].right, "value", "0"))
+    change("expression", lambda b: setattr(b[5].cond, "op", "||"))
+    change("expression", lambda b: b[5].iftrue.block_items.insert(1, b[5].iftrue.block_items.pop(2)))
+    change("graph_expr", lambda b: setattr(b[6].next, "op", "p--"))
+    change("graph_expr", lambda b: b.pop(7))
+    change("graph_expr", lambda b: setattr(b[6].stmt.block_items[0].type.dim, "value", "4"))
+    change("graph_expr", lambda b: setattr(b[9].stmt.args.exprs[1].args.exprs[0].right, "value", "0"))
+    change("graph_expr", lambda b: setattr(b[11].cond.right.right, "value", "2"))
+    change("graph_expr", lambda b: setattr(b[12].init.iffalse.iftrue, "value", "2"))
+
+    # Only graph mode advances the two declaration cursors in lockstep.
+    # Bounds always precede the use of the old cursor as an array index.
+    for name in ("spec", "function", "graph_function"):
+        change(name, lambda b: setattr(b[0].cond, "op", ">"))
+        change(name, lambda b: setattr(b[1].init.expr.subscript, "op", "++"))
+    change("graph_function", lambda b: setattr(b[2].init.expr.subscript.expr, "name", "nfunc"))
+    for name, index in (("spec", 4), ("graph_function", 19)):
+        change(name, lambda b: setattr(b[index].iftrue.block_items[0].stmt.block_items[0].cond, "op", ">"))
+    for name, index in (("function", 8), ("graph_function", 32)):
+        change(name, lambda b: setattr(b[index].stmt.block_items[0].cond, "op", ">"))
+        change(name, lambda b: setattr(b[index].stmt.block_items[1].init.expr.subscript, "op", "++"))
+    change("spec", lambda b: setattr(b[13].lvalue.field, "name", "pre"))
+    change("function", lambda b: b[8].stmt.block_items.pop())
+    change("graph_function", lambda b: b.pop(33))
+    change("parse_text", lambda b: b.insert(5, b.pop(4)))
+    change("parse_text", lambda b: setattr(b[4].rvalue.left.subscript.args.exprs[1], "value", '" /"'))
+    change("parse_text", lambda b: b[6].iftrue.block_items.pop(0))
+    change("parse_text", lambda b: setattr(b[6].iftrue.block_items[6].stmt.block_items[0].name, "name", "function"))
+    change("parse_text", lambda b: b[6].iftrue.block_items.pop(-2))
+    change("parse_text", lambda b: b[6].iftrue.block_items.pop())
+    change("parse_text", lambda b: b.pop(8))
     # The cursor cannot exceed capacity. Reversing an order comparison
     # with both operands exchanged is equivalent for all depth pairs.
+    # Two spelling bytes, two quotes and the terminating zero suffice.
+    declaration(ast, "graph_expr").body.block_items[6].stmt.block_items[0].type.dim.value = "5"
     declaration(ast, "make").body.block_items[0].cond.op = ">="
+    for name in ("spec", "function", "graph_function"):
+        declaration(ast, name).body.block_items[0].cond.op = ">="
     for item in declaration(ast, "append").body.block_items[:3]:
         item.cond.left, item.cond.right = item.cond.right, item.cond.left
         item.cond.op = "<="
