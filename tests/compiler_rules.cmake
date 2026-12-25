@@ -53,9 +53,15 @@ string(REPLACE "bufferId != 0 || functionId != 0 || builtinArity >= 0 ? 1 : 0;"
                "bufferId > 1 || functionId != 0 || builtinArity >= 0 ? 1 : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) GlobalName")
 # Dynamic extents, branch state transfer and the shared report formatters.
-string(REPLACE "width[0] = status == 0 ? maximum : width[0];"
-               "width[0] = status != 0 ? maximum : width[0];" broken "${original}")
+string(REPLACE [=[width[0] = status == "" ? maximum[j] : width[0];]=]
+               [=[width[0] = status != "" ? maximum[j] : width[0];]=] broken "${original}")
 reject("${broken}" "update-value width")
+string(REPLACE "[position,j] position[0] = j;" "[position,j] position[0] = j == 7 ? 0 : j;" broken "${original}")
+reject("${broken}" "update-value position")
+string(REPLACE "[home,n] home[0] = n < 64" "[home,n] home[0] = n < 63" broken "${original}")
+reject("${broken}" "update-value home")
+string(REPLACE "[lowCell,prior,big] lowCell[0] = prior == 1" "[lowCell,prior,big] lowCell[0] = prior == 0" broken "${original}")
+reject("${broken}" "update-value lowCell")
 string(REPLACE "return [depth,position] = depth * 64 + position;"
                "return [depth,position] = depth * 63 + position;" broken "${original}")
 reject("${broken}" "proof-required AccessRow")

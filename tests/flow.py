@@ -5863,6 +5863,19 @@ proc size implements Size { [n] var cells[n @Slot]: 0..1 = 0; [] return 0; }"""
         src.write_text(lengths.replace("n: 0..1024 @Slot", decl))
         invoke(clc, "check", src, "--strict", error=reason + " n")
 
+    # A dynamic length may refer to the last parameter, never to a
+    # local name in the same scope. Missing edges take precedence.
+    last = ", ".join([f"a{j}: 0..0" for j in range(7)] + ["n: 0..1024 @Slot"])
+    eighth = lengths.replace("n: 0..1024 @Slot", last)
+    src.write_text(eighth)
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert invoke(clc, "emit-c", src, "size", "--strict") == invoke(clc, "emit-c", graph, "size", "--strict")
+    src.write_text(eighth.replace("n: 0..1024 @Slot", "n[1]: 0..1"))
+    invoke(clc, "check", src, "--strict", error="array-length n")
+    for edge, reason in [("[m]", "unknown-value m"), ("[]", "missing-dependency m")]:
+        src.write_text(lengths.replace("[n] var cells[n", "[] var m = 1; " + edge + " var cells[m"))
+        invoke(clc, "check", src, "--strict", error=reason)
+
 
 def check_assertions():
     src = work / "assert.cl"

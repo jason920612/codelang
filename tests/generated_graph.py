@@ -2288,7 +2288,8 @@ def check(source, graph, effects):
                             ("literalWidth", "inputs"), ("literalWidth", "ensures"),
                             ("accessRow", "ensures"), ("saveAccess", "updates"), ("mergeAccess", "updates"),
                             ("mergeAccess", "ensures"), ("changeAccess", "updates"), ("changeAccess", "ensures"),
-                            ("setExtent", "updates"), ("setExtent", "ensures"),
+                            ("setExtent", "inputs"), ("setExtent", "updates"), ("setExtent", "ensures"),
+                            ("prepareLocal", "inputs"), ("prepareLocal", "updates"), ("prepareLocal", "ensures"),
                             ("operatorClass", "uses"), ("operatorClass", "ensures"), ("prec", "ensures"),
                             ("operandFloor", "inputs"), ("operandFloor", "requires"), ("operandFloor", "ensures"),
                             ("graphTag", "inputs"), ("graphTag", "ensures"),
@@ -2705,9 +2706,10 @@ def check(source, graph, effects):
             ("checkUnits", ["call", "concreteUnit", "u"], "u"),
             ("bindUpdate", ["at", "indexUnit", ["call", "parameterRow", "p"]], ["at", "paramUnit", "p"]),
             ("resolve", ["call", "checkUnits", "f", "s"], ["call", "checkUnits", "f", "f"]),
-            ("bindLength", ["at", "indexUnit", "i"], ["at", "indexUnit", 0]),
-            ("bindLength", ["slice", "extent", "i", 1], ["slice", "extent", 0, 1]),
-            ("bindLength", ["text", "array-length"], ["text", "array-size"]),
+            ("bindFlow", ["at", "indexUnit", "i"], ["at", "indexUnit", 0]),
+            ("bindFlow", ["slice", "extent", "i", 1], ["slice", "extent", 0, 1]),
+            ("bindFlow", ["slice", "paramUnit", "base", 8], ["slice", "paramUnit", 0, 8]),
+            ("bindFlow", ["slice", "declSlot", 0, 8], ["slice", "declSlot", 1, 8]),
             ("bindName", ["at", "indexUnit", "expected"], ["at", "indexUnit", "d"]),
             ("factor", ["slice", "exponent", "j", 1], ["slice", "exponent", 0, 1]),
             ("factor", ["at", "exponent", ["-", "n", 1]], ["at", "exponent", "n"]),
@@ -2990,11 +2992,22 @@ def check(source, graph, effects):
             ("checkBlock", ["&&", ["call", "checkBlock", "f", ["at", "no", "i"], "n"], "left"],
                            ["&&", "left", ["call", "checkBlock", "f", ["at", "no", "i"], "n"]]),
             ("checkBlock", ["text", "reserved"], ["text", "duplicate"]),
-            ("bindFlow", [">=", "n", 64], [">", "n", 64]),
+            ("bindFlow", ["slice", "varSlot", "i", 1], ["slice", "varSlot", 0, 1]),
+            ("bindFlow", ["slice", "varHi", "i", 1], ["slice", "varLo", "i", 1]),
+            ("bindFlow", ["!=", "invalid", ["text", ""]], 0),
+            ("bindFlow", ["call", "transition", "f", "i", "n", "l", "at", "k"],
+                         ["call", "transition", "f", "i", "n", "value", "at", "k"]),
+            ("bindFlow", ["!", "width"], 1),
+            ("bindFlow", ["!=", "width", 0], 0),
+            ("transition", ["at", "declSlot", "j"], ["at", "declSlot", 0]),
+            ("transition", ["==", "k", ["text", "seal"]], 1),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),
             ("transition", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
             ("checkProcExpr", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
-            ("bindLength", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
+            ("bindFlow", ["at", "nameSlots", ["/", "key", 2]], ["at", "nameSlots", 1]),
+            ("bindFlow", ["at", "arity", "f"], "n"),
+            ("bindFlow", ["call", "requireEdge", ["at", "deps", "i"], "key", "at", 1, 0],
+                         ["call", "requireEdge", ["at", "deps", "i"], "key", "at", 0, 0]),
             ("showWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
             ("emitWaves", [[], "var", "level", 1], [[], "var", "level", 0]),
         ]:
@@ -3920,7 +3933,9 @@ def module_ast(path, name, spec):
     positions = output_positions(spec)
     widths = [translation.view_extent(p) or 0 for p in spec["inputs"]]
     prefix = ["v3", len(positions)] if len(positions) > 1 else ["v2" if positions else "v1"]
-    layout = "_".join(map(str, [*prefix, *positions, len(widths), *widths, name]))
+    # String results have their own link tag before the argument count.
+    result_tag = ["t"] if spec["output"] == ["string"] else []
+    layout = "_".join(map(str, [*prefix, *positions, *result_tag, len(widths), *widths, name]))
     if header.startswith(TEXT_HEADER):
         # Integer entries in the compiler project also receive the shared
         # definitions. Validate them before inspecting just the entry ABI.
@@ -3971,9 +3986,12 @@ def compare_api(unit, spec):
     result = f"struct cl_result_{name}"
     fields = {i: "updated" if len(positions) == 1 else f"updated{i}" for i in positions}
     members = "".join(f"struct cl_arg_{name}_{i} {field};" for i, field in fields.items())
-    structs.append(f"{result} {{int status; long long value; {members}}};")
+    text_result = spec["output"] == ["string"]
+    value_type = "struct cl_string" if text_result else "long long"
+    structs.append(f"{result} {{int status; {value_type} value; {members}}};")
     signature = f"{result} cl_api_{name}({', '.join(parameters) or 'void'})"
-    init = f"{result} r = " + "{1,0" + ",{{0}}" * len(fields) + "};"
+    zero = "{{0}}" if text_result else "0"
+    init = f"{result} r = " + "{1," + zero + ",{{0}}" * len(fields) + "};"
     guard = "r.status=2; if(!predicate) return r;" if spec["requires"] is not None else ""
     call = f"r.value=f_{name}({','.join(slots.values())});"
     copies = "".join(f"r.{field}=input{i};" for i, field in fields.items())
@@ -3998,10 +4016,13 @@ def compare_output(path, spec):
     copies = "".join(
         f'for(int j=0;j<{spec["inputs"][i][2][0]};++j) if(printf(" %lld",v{i}[j])<0) return 2;'
         for i in output_positions(spec))
+    text_result = spec["output"] == ["string"]
+    value_type = "struct cl_string" if text_result else "long long"
+    output = '"%s",result.data' if text_result else '"%lld",result'
     tail = c_parser.CParser().parse(f"""
         int main(void) {{
-            long long result=f_{name}({args});
-            if(printf("%lld",result)<0) return 2;
+            {value_type} result=f_{name}({args});
+            if(printf({output})<0) return 2;
             {copies}
             return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;
         }}

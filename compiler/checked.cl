@@ -132,24 +132,53 @@ proc windowRoom implements WindowRoom {
     [needed,lowEnd] return needed > lowEnd ? 0 : 1;
 }
 
-// An array length names a scalar parameter. A failed declaration keeps
-// the original width. Reject a view before bounds, and bounds before units.
-intent SetExtent<i64>(width[1]: 0..1024, cells: 0..1024,
-                      minimum: -9223372036854775808..9223372036854775807,
-                      maximum: -9223372036854775808..9223372036854775807,
-                      unit: 0..65535, index: 0..65535) -> 0..3 {
+// A missing length has position -1. Never use it to index any row.
+// Nonzero descriptors denote array parameters. A failed declaration
+// preserves the original width. Check shape before bounds and units.
+intent SetExtent<i64>(width[1]: 0..1024, position[1]: -1..7, j: -1..7,
+    descriptors[8]: 0..24583, minimum[8]: -9223372036854775808..9223372036854775807,
+    maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
     uses [];
-    updates width[0] = cells == 0 && minimum >= 0 && maximum >= 1 && maximum <= 1024 &&
-        (unit == 0 || unit == index) ? maximum : width[0];
-    ensures result == (cells != 0 ? 1 : minimum < 0 || maximum < 1 || maximum > 1024 ? 2 :
-        unit != 0 && unit != index ? 3 : 0);
+    updates position[0] = j;
+    updates width[0] = j >= 0 && descriptors[j] == 0 && minimum[j] >= 0 && maximum[j] >= 1 && maximum[j] <= 1024 &&
+        (units[j] == 0 || units[j] == index) ? maximum[j] : width[0];
+    ensures result == (j < 0 ? "unknown-value" : descriptors[j] != 0 ? "array-length" :
+        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > 1024 ? "array-size" :
+        units[j] != 0 && units[j] != index ? "index-unit" : "");
 }
 proc setExtent implements SetExtent {
-    [cells,minimum,maximum,unit,index] var status: 0..3 =
-        cells != 0 ? 1 : minimum < 0 || maximum < 1 || maximum > 1024 ? 2 :
-        unit != 0 && unit != index ? 3 : 0;
-    [width,maximum,status] width[0] = status == 0 ? maximum : width[0];
+    [position,j] position[0] = j;
+    [j] if (j < 0) { [width] width[0] = width[0]; [] return "unknown-value"; }
+    [descriptors,minimum,maximum,units,j,index] var status: string =
+        descriptors[j] != 0 ? "array-length" :
+        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > 1024 ? "array-size" :
+        units[j] != 0 && units[j] != index ? "index-unit" : "";
+    [width,maximum,status,j] width[0] = status == "" ? maximum[j] : width[0];
     [status] return status;
+}
+
+// A local with no annotation takes the full range of its integer type.
+// Check the declared width before checking the name and slot.
+intent PrepareLocal<i64>(marked[1]: 0..1,
+    lowCell[1]: -9223372036854775808..9223372036854775807,
+    highCell[1]: -9223372036854775808..9223372036854775807,
+    big: 0..1, reserved: 0..1, home[1]: 0..63, n: 0..64) -> string {
+    uses [];
+    updates marked[0] = 1;
+    updates lowCell[0] = marked[0] == 1 ? lowCell[0] : big == 1 ? -9223372036854775808 : -2147483648;
+    updates highCell[0] = marked[0] == 1 ? highCell[0] : big == 1 ? 9223372036854775807 : 2147483647;
+    updates home[0] = n == 64 ? home[0] : n;
+    ensures result == (marked[0] == 1 && big == 0 && (lowCell[0] < -2147483648 || highCell[0] > 2147483647) ? "range" :
+        reserved == 1 ? "reserved" : n == 64 ? "limit" : "");
+}
+proc prepareLocal implements PrepareLocal {
+    [marked] var prior = marked[0];
+    [marked] marked[0] = 1;
+    [lowCell,prior,big] lowCell[0] = prior == 1 ? lowCell[0] : big == 1 ? -9223372036854775808 : -2147483648;
+    [highCell,prior,big] highCell[0] = prior == 1 ? highCell[0] : big == 1 ? 9223372036854775807 : 2147483647;
+    [home,n] home[0] = n < 64 ? n : home[0];
+    [big,lowCell,highCell] if (big == 0 && (lowCell[0] < -2147483648 || highCell[0] > 2147483647)) { [] return "range"; }
+    [reserved,n] return reserved == 1 ? "reserved" : n == 64 ? "limit" : "";
 }
 
 // Each branch has a distinct row. Its child block can be at depth
