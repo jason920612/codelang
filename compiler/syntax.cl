@@ -213,64 +213,54 @@ unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,markResult
     [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] return newExpression(
         eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","at","span","result"),v,at);
 }
-unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachOperand,eTop] {
-    [count,e] var n = count[e];
-    [n] if (n>=8) { [issue,loc,e] issue(loc[e],"arity","too many arguments"); }
-    [height,a] var h = height[a];
-    [h] if (h>=64 || h<=-64) { [issue,loc,e] issue(loc[e],"limit","expression height"); }
-    [childEdge,e,n] var edgeId = childEdge(e,n);
-    [attachOperand,count,e,height,child,edgeId,eTop,a,h] return attachOperand(
-        count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,h,edgeId);
-}
 
 // Children are finished before the parent is allocated. The current
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
-// graphForm is zero for source calls and brackets. Graph operators
-// use 1 until their two bytes are classified. Named forms keep 8..10.
-unverified proc readOperands(k,name,at,depth,level,graphForm) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [graphForm,k,operatorClass,byte] var family = graphForm ?
-        (graphForm==1 ? operatorClass(byte(k,0),byte(k,1)) : graphForm) : k=="at" ? 9 : 8;
-    [family] if (family<=0) { [error] error("operator"); }
-    [graphForm,family] var close = graphForm || family>=9 ? "]" : ")";
-    [graphForm,take,peek,close,currentToken] var more = graphForm ? take(",") : peek(currentToken,"$string")!=close;
+// A negative name supplies the completed first child of a source operator.
+// The two unused parser arguments then hold its optional second and third children.
+// Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,currentToken,readyTag,saveDirect,childEdge,attachOperand,count,height,child] {
     [] var n = 0;
-    [more] while (more) {
-        [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
-        [graphForm,graphExpr,depth,parseExpr,level] var a = graphForm ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1);
-        [pendingSlot,level,n] var p = pendingSlot(level,n);
-        [saveOperand,pendingArgs,p,n,a,eTop] n = saveOperand(pendingArgs[p,1],n,a,eTop[0]);
-        // Source-only colon separates the two endpoints. A graph tag
-        // already determines whether the pair means a view or a string.
-        [graphForm,k,n,take] if (!graphForm && k=="at" && n==1 && take(":")) {
-            [] k = "span";
-            [] family = 10;
-            [] more = 1;
-        } else { [take] more = take(","); }
-    }
-    [need,close] need(close);
-    [operandShape,family,n,graphForm] var shape = operandShape(family,n,graphForm!=0);
-    [shape] if (!shape) { [issue,at,k] issue(at,"arity",k); }
-    [shape] if (shape==2) { [] k = "neg"; }
-    [shape] if (shape==3) { [] k = "slice"; }
-    [k] if (k=="slice") {
-        [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
-        [op,width,val] if (op[width]!="num" || val[width]<1 || val[width]>1024) {
-            [issue,at,name] issue(at,"slice-length",name);
+    [nameOrFirst] if (nameOrFirst<0) {
+        [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
+            saveDirect(pendingArgs[pendingSlot(level,0),3],nameOrFirst,depth,form,eTop[0]);
+        [] nameOrFirst = 0;
+    } else {
+        [form,error] var close = form ? (form==-8 ? ")" : "]") : error("operator");
+        [form,take,peek,close,currentToken] var more = form>0 ? take(",") : peek(currentToken,"$string")!=close;
+        [more] while (more) {
+            [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
+            [saveOperand,pendingArgs,pendingSlot,level,n,form,graphExpr,depth,parseExpr,eTop] n =
+                saveOperand(pendingArgs[pendingSlot(level,n),1],n,
+                    form>0 ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1),eTop[0]);
+            [form,n,take] if (form==-9 && n==1 && take(":")) {
+                [] k = "span";
+                [] form = -10;
+                [] more = 1;
+            } else { [take] more = take(","); }
         }
+        [need,close] need(close);
+        [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
+        [readyTag,k,form,n,op,width,val] var tag = readyTag(k,form,n,op[width]=="num",val[width],"neg","slice");
+        [tag,issue,at,nameOrFirst,k] k = tag>0 ? tag : issue(at,tag ? "slice-length" : "arity",tag ? nameOrFirst : k);
     }
-    [make,k,name,at] var e = make(k,name,at);
+    [make,k,nameOrFirst,at] var e = make(k,nameOrFirst,at);
     [] var j = 0;
     [j,n] while (j<n) {
-        [pendingSlot,level,j] var p = pendingSlot(level,j);
-        [takeOperand,pendingArgs,p,e] var a = takeOperand(pendingArgs[p,1],e);
-        [append,e,a] append(e,a);
+        [takeOperand,pendingArgs,pendingSlot,level,j,e] var a = takeOperand(pendingArgs[pendingSlot(level,j),1],e);
+        [childEdge,e,j] var edgeId = childEdge(e,j);
+        [attachOperand,count,e,height,child,edgeId,eTop,a] var attached = attachOperand(
+            count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,height[a],edgeId);
+        [attached] if (!attached) {
+            [issue,at] issue(at,"limit","expression height");
+        }
         [j] j = j+1;
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,append,make,tokenKind,integer,readWord,currentToken,peek,operatorClass,byte] {
+unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,make,tokenKind,integer,readWord,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [take] if (take("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -284,17 +274,18 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
             [make,integer,at] return make("num",integer(1),at);
         }
-        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
-        [append,make,family,prefix,at,inner] return append(make(family==6 ? "neg" : prefix,0,at),inner);
+        [readOperands,family,prefix,at,parseExpr,depth,level] return readOperands(
+            family==6 ? "neg" : prefix,-parseExpr(8,depth+1,level+1),at,0,level,0);
     }
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])==2) { [make,integer,at] return make("num",integer(0),at); }
-    [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [make,take,at] return make("text",take(0),at); }
+    [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
+    [category] if (category==2) { [make,integer,at] return make("num",integer(0),at); }
+    [category] if (category==3) { [make,take,at] return make("text",take(0),at); }
     [readWord] var name = readWord(1);
-    [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,0); }
-    [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
+    [take] if (take("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
+    [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
     [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,take,parseExpr,append,make,need,currentToken] {
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,take,parseExpr,readOperands,need,currentToken] {
     [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
     [primary,depth,level] var x = primary(depth,level);
@@ -309,9 +300,9 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
             [right] if (right==1) {
                 [need] need(":");
                 [parseExpr,depth,level] var z = parseExpr(1,depth+1,level+1);
-                [append,make,at,x,y,z] return append(append(append(make("?:",0,at),x),y),z);
+                [readOperands,at,x,y,z,level] return readOperands("?:",-x,at,y,level,z);
             }
-            [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
+            [readOperands,k,at,x,y,level] x = readOperands(k,-x,at,y,level,0);
         }
     }
     [x] return x;

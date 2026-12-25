@@ -361,7 +361,7 @@ reject("${broken}" "(proof-required|postcondition) StringRule")
 string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
                "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StringRule")
-# Restrict changes to the graph tag implementation, leaving its contract intact.
+# Change only the graph tag implementation, leaving its contract intact.
 string(FIND "${original}" "fn graphTag implements GraphTag" marker)
 string(SUBSTRING "${original}" 0 ${marker} before_tag)
 string(SUBSTRING "${original}" ${marker} -1 after_tag)
@@ -371,8 +371,32 @@ string(REPLACE [=[k == "at" ? 9]=] [=[k == "at" ? 10]=] broken "${after_tag}")
 reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
 string(REPLACE [=[k == "span" ? 10]=] [=[k == "span" ? 9]=] broken "${after_tag}")
 reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
-string(REPLACE "#k == 2 ? 1 : -1" "#k >= 2 ? 1 : -1" broken "${after_tag}")
+string(REPLACE [=[k == "||" ? 2]=] [=[k == "||" ? 3]=] broken "${after_tag}")
 reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
+string(REPLACE [=[k == "#" ? 7]=] [=[k == "#" ? 0]=] broken "${after_tag}")
+reject("${before_tag}${broken}" "(proof-required|postcondition) GraphTag")
+# Direct child order, slice widths and rejected attachments.
+string(REPLACE [=[[cells,first] cells[0] = -first;]=]
+               [=[[cells,first] cells[0] = -first-1;]=] broken "${original}")
+reject("${broken}" "update-value cells")
+string(REPLACE [=[[second,third] return second == 0 ? 1 : third == 0 ? 2 : 3;]=]
+               [=[[second,third] return second == 0 ? 1 : third == 0 ? 3 : 2;]=] broken "${original}")
+reject("${broken}" "proof-required SaveDirect")
+string(REPLACE [=[shape == 3 || form == 10 && kind == sliceName]=]
+               [=[shape == 3 || form == -10 && kind == sliceName]=] broken "${original}")
+reject("${broken}" "proof-required ReadyTag")
+string(REPLACE [=[[literal,extentValue,sliceName] return literal == 0 || extentValue < 1 || extentValue > 1024]=]
+               [=[[literal,extentValue,sliceName] return literal == 0 || extentValue < 1 || extentValue >= 1024]=] broken "${original}")
+reject("${broken}" "proof-required ReadyTag")
+string(REPLACE [=[[subHeight] if (subHeight == -64 || subHeight == 64)]=]
+               [=[[subHeight] if (subHeight == -63 || subHeight == 64)]=] broken "${original}")
+reject("${broken}" "update-value levelCell")
+string(REPLACE [=[[levelCell] levelCell[0] = levelCell[0];]=]
+               [=[[levelCell] levelCell[0] = -levelCell[0];]=] broken "${original}")
+reject("${broken}" "update-value levelCell")
+string(REPLACE [=[[sizeCell] sizeCell[0] = sizeCell[0];]=]
+               [=[[sizeCell] sizeCell[0] = 0*sizeCell[0];]=] broken "${original}")
+reject("${broken}" "update-value sizeCell")
 # Unary/binary minus, explicit slice tags, operand types and direct edges.
 string(REPLACE "a == 35 && b == 0 ? 7 : a == 63"
                "a == 35 && b == 0 ? 5 : a == 63" broken "${original}")

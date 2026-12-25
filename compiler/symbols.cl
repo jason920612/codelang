@@ -16,16 +16,21 @@ fn operatorClass implements OperatorClass {
         priority <= 3 ? 2 : priority <= 5 ? 3 : a == 45 ? 6 : 4;
 }
 
-// A graph tag may name a leaf or an operation. Short tags (1)
-// go to the operator table, 8..10 take a name, 11 takes literal text.
-intent GraphTag(k: string) -> -1..11 {
+// Graph names and operators must match the entire spelling.
+intent GraphTag(k: string) -> 0..11 {
     uses [];
     ensures result == (k == "text" ? 11 : k == "call" ? 8 : k == "at" ? 9 :
-        k == "slice" || k == "span" ? 10 : #k == 1 || #k == 2 ? 1 : -1);
+        k == "slice" || k == "span" ? 10 : k == "?:" ? 1 : k == "&&" || k == "||" ? 2 :
+        k == "<" || k == ">" || k == "<=" || k == ">=" || k == "!=" || k == "==" ? 3 :
+        k == "+" || k == "*" || k == "/" || k == "%" ? 4 :
+        k == "!" ? 5 : k == "-" ? 6 : k == "#" ? 7 : 0);
 }
 fn graphTag implements GraphTag {
     return [k] = k == "text" ? 11 : k == "call" ? 8 : k == "at" ? 9 :
-        k == "slice" || k == "span" ? 10 : #k == 1 || #k == 2 ? 1 : -1;
+        k == "slice" || k == "span" ? 10 : k == "?:" ? 1 : k == "&&" || k == "||" ? 2 :
+        k == "<" || k == ">" || k == "<=" || k == ">=" || k == "!=" || k == "==" ? 3 :
+        k == "+" || k == "*" || k == "/" || k == "%" ? 4 :
+        k == "!" ? 5 : k == "-" ? 6 : k == "#" ? 7 : 0;
 }
 
 // Named forms are call (8), array access (9) and slice (10).
@@ -760,4 +765,46 @@ intent GlobalName(bufferId: 0..512, functionId: 0..1024, builtinArity: -1..4) ->
 }
 proc globalName implements GlobalName {
     [bufferId,functionId,builtinArity] return bufferId != 0 || functionId != 0 || builtinArity >= 0 ? 1 : 0;
+}
+
+// A prefix, infix or conditional node has already parsed one to three
+// operands. Publish them at this level in source order.
+intent SaveDirect(cells[3]: 0..65535, first: -65535..-1, second: 0..65535,
+                  third: 0..65535, latest: 1..65535) -> 1..3 {
+    uses [];
+    requires cells[0] == 0 && cells[1] == 0 && cells[2] == 0 &&
+        (second == 0 ? third == 0 && -first == latest :
+         -first < second && (third == 0 ? second == latest : second < third && third == latest));
+    updates cells[0] = -first;
+    updates cells[1] = second;
+    updates cells[2] = third;
+    ensures result == (third == 0 ? (second == 0 ? 1 : 2) : 3);
+}
+proc saveDirect implements SaveDirect {
+    [cells,first] cells[0] = -first;
+    [cells,second] cells[1] = second;
+    [cells,third] cells[2] = third;
+    [second,third] return second == 0 ? 1 : third == 0 ? 2 : 3;
+}
+
+intent ReadyTag<i64>(kind: 1..65535, form: -10..10, width: 0..8, literal: 0..1,
+    extentValue: -9223372036854775808..9223372036854775807, negative: 1..65535, sliceName: 1..65535) -> -1..65535 {
+    uses [OperandShape];
+    requires form <= -8 || form > 0;
+    ensures result == (
+        form == 8 || form == -8 ? kind :
+        form == 6 && width == 1 ? negative :
+        (form == -9 || form == 10 && kind == sliceName) && width == 2 ?
+            (literal == 1 && extentValue >= 1 && extentValue <= 1024 ? sliceName : -1) :
+        form == 1 && width == 3 || (form == 5 || form == 7 || form == 9 || form == -9) && width == 1 ||
+        (form >= 2 && form <= 4 || form == 6 || form == 10 || form == -10) && width == 2 ? kind : 0);
+}
+proc readyTag implements ReadyTag {
+    [operandShape,form,width] var shape = operandShape(form < 0 ? -form : form,width,form > 0 ? 1 : 0);
+    [shape] if (shape == 0) { [] return 0; }
+    [shape] if (shape == 2) { [negative] return negative; }
+    [shape,form,kind,sliceName] if (shape == 3 || form == 10 && kind == sliceName) {
+        [literal,extentValue,sliceName] return literal == 0 || extentValue < 1 || extentValue > 1024 ? -1 : sliceName;
+    }
+    [kind] return kind;
 }

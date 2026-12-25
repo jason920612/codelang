@@ -330,7 +330,7 @@ INTEGER_OUTPUTS = {
 GRAPH_ROOTS = {"graphFn": (3, 1), "graphBlock": (2, 1),
                "readIntent": (2, 0), "readFn": (1, 0), "procBlock": (5, 0),
                "readProof": (2, ["!=", "json", 0]), "readClause": (2, ["!=", "json", 0])}
-EXPRESSION_PROCEDURES = ("make", "append", "readOperands", "parseExpr",
+EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "showNumber", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
@@ -430,9 +430,6 @@ def check_expression_storage(procedures, buffers):
     def need(s):
         return ["do", call("need", text(s))]
 
-    def tag(s):
-        return ["==", "k", text(s)]
-
     def strength(name):
         return call("prec", call("byte", name, 0), call("byte", name, 1))
 
@@ -445,63 +442,57 @@ def check_expression_storage(procedures, buffers):
         ["return", call("newExpression", "eTop", cell("op", "e"), cell("val", "e"),
                         cell("loc", "e"), cell("height", "e"),
                         call("markResult", "k", "v", text("id"), text("at"), text("span"), text("result")), "v", "at")]])
-    check("append", "e a", [
-        ["var", "n", at("count", "e")],
-        guard([">=", "n", 8], fail(at("loc", "e"), "arity", full)),
-        ["var", "h", at("height", "a")],
-        guard(["||", [">=", "h", 64], ["<=", "h", -64]], fail(at("loc", "e"), "limit", tall)),
-        ["var", "edgeId", call("childEdge", "e", "n")],
-        ["return", call("attachOperand", cell("count", "e"), cell("height", "e"),
-                        cell("child", "edgeId"), "e", top, "a", "h", "edgeId")]])
 
-    # A recursive parse must finish before its slot is saved. A parent is
-    # allocated once, then consumes that level's slots in increasing order.
+    # Nested parses use a deeper frame. Completed prefix/infix operands
+    # claim the same slots without reading any more input. Only this loop
+    # commits children, in order, after the parent has been allocated.
     depth, level = ["+", "depth", 1], ["+", "level", 1]
     subexpr = call("parseExpr", 1, depth, level)
-    pending = cell("pendingArgs", "p")
-    operator = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
-    family = ["?:", "graphForm", ["?:", ["==", "graphForm", 1], operator, "graphForm"], ["?:", tag("at"), 9, 8]]
-    width = at("val", "width")
-    check("readOperands", "k name at depth level graphForm", [
-        ["var", "family", family], guard(["<=", "family", 0], ["do", call("error", text("operator"))]),
-        ["var", "close", ["?:", ["||", "graphForm", [">=", "family", 9]], text("]"), text(")")]],
-        ["var", "more", ["?:", "graphForm", take(","), ["!=", call("peek", "currentToken", ["text", "$string"]), "close"]]],
-        ["var", "n", 0],
+    source = "nameOrFirst"
+    graph = [">", "form", 0]
+
+    def pending(index, width=1):
+        return ["slice", "pendingArgs", call("pendingSlot", "level", index), width]
+
+    direct = [["set", "n", call("saveDirect", pending(0, 3), source, "depth", "form", top)],
+              ["set", source, 0]]
+    close = ["?:", "form", ["?:", ["==", "form", -8], text(")"), text("]")], call("error", text("operator"))]
+    arm = ["?:", graph, call("graphExpr", depth), subexpr]
+    colon = ["&&", ["&&", ["==", "form", -9], ["==", "n", 1]], take(":")]
+    invalid = call("issue", "at", ["?:", "tag", text("slice-length"), text("arity")], ["?:", "tag", source, "k"])
+    collect = [
+        ["var", "close", close],
+        ["var", "more", ["?:", graph, take(","), ["!=", call("peek", "currentToken", text("$string")), "close"]]],
         ["while", "more", [
             guard([">=", "n", 8], fail("at", "arity", full)),
-            ["var", "a", ["?:", "graphForm", call("graphExpr", depth), subexpr]],
-            ["var", "p", call("pendingSlot", "level", "n")],
-            ["set", "n", call("saveOperand", pending, "n", "a", top)],
-            ["if", ["&&", ["&&", ["&&", ["!", "graphForm"], tag("at")], ["==", "n", 1]], take(":")],
-             [["set", "k", text("span")], ["set", "family", 10], ["set", "more", 1]],
+            ["set", "n", call("saveOperand", pending("n"), "n", arm, top)],
+            ["if", colon, [["set", "k", text("span")], ["set", "form", -10], ["set", "more", 1]],
              [["set", "more", take(",")]]]]],
         ["do", call("need", "close")],
-        ["var", "shape", call("operandShape", "family", "n", ["!=", "graphForm", 0])],
-        guard(["!", "shape"], fail("at", "arity", "k")),
-        guard(["==", "shape", 2], ["set", "k", text("neg")]),
-        guard(["==", "shape", 3], ["set", "k", text("slice")]),
-        guard(tag("slice"), ["var", "width", at("pendingArgs", call("pendingSlot", "level", 1))],
-              guard(["||", ["||", ["!=", at("op", "width"), text("num")], ["<", width, 1]], [">", width, 1024]],
-                    fail("at", "slice-length", "name"))),
-        ["var", "e", call("make", "k", "name", "at")], ["var", "j", 0],
+        ["var", "width", at("pendingArgs", call("pendingSlot", "level", 1))],
+        ["var", "tag", call("readyTag", "k", "form", "n", ["==", at("op", "width"), text("num")],
+                            at("val", "width"), text("neg"), text("slice"))],
+        ["set", "k", ["?:", [">", "tag", 0], "tag", invalid]]]
+    check("readOperands", "k nameOrFirst at depth level form", [
+        ["var", "n", 0], ["if", ["<", source, 0], direct, collect],
+        ["var", "e", call("make", "k", source, "at")], ["var", "j", 0],
         ["while", ["<", "j", "n"], [
-            ["var", "p", call("pendingSlot", "level", "j")],
-            ["var", "a", call("takeOperand", pending, "e")],
-            ["do", call("append", "e", "a")], ["set", "j", ["+", "j", 1]]]],
+            ["var", "a", call("takeOperand", pending("j"), "e")],
+            ["var", "edgeId", call("childEdge", "e", "j")],
+            ["var", "attached", call("attachOperand", cell("count", "e"), cell("height", "e"),
+                                     cell("child", "edgeId"), "e", top, "a", at("height", "a"), "edgeId")],
+            guard(["!", "attached"], fail("at", "limit", tall)), ["set", "j", ["+", "j", 1]]]],
         ["return", "e"]])
 
     def leaf(kind, payload):
         return ["return", call("make", text(kind), payload, "at")]
 
-    def operator(kind, *children):
-        node = call("make", kind, 0, "at")
-        for child in children:
-            node = call("append", node, child)
-        return node
+    def operator(kind, first, second=0, third=0):
+        return call("readOperands", kind, ["-", first], "at", second, "level", third)
 
     token = at("currentToken")
     kind = call("tokenKind", token)
-    inner = ["var", "inner", call("parseExpr", 8, depth, level)]
+    inner = call("parseExpr", 8, depth, level)
     check("primary", "depth level", [
         position,
         guard(take("("), ["var", "sub", call("parseExpr", 1, depth, "level")], need(")"), ["return", "sub"]),
@@ -509,12 +500,13 @@ def check_expression_storage(procedures, buffers):
         ["var", "family", call("operatorClass", call("byte", "prefix", 0), call("byte", "prefix", 1))],
         guard([">=", "family", 5], ["do", call("take", 0)],
               guard(["&&", ["==", "family", 6], ["==", kind, 2]], leaf("num", call("integer", 1))),
-              inner, ["return", operator(["?:", ["==", "family", 6], text("neg"), "prefix"], "inner")]),
-        guard(["==", kind, 2], leaf("num", call("integer", 0))),
-        guard(["==", kind, 3], leaf("text", call("take", 0))),
+              ["return", operator(["?:", ["==", "family", 6], text("neg"), "prefix"], inner)]),
+        ["var", "category", kind],
+        guard(["==", "category", 2], leaf("num", call("integer", 0))),
+        guard(["==", "category", 3], leaf("text", call("take", 0))),
         ["var", "name", call("readWord", 1)],
-        guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", 0)]),
-        guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
+        guard(take("["), ["return", call("readOperands", text("at"), "name", "at", "depth", "level", -9)]),
+        guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", -8)]),
         leaf("id", "name")])
     step = call("operandFloor", strength("look"), "p", ["==", "look", text("?")])
     conditional = guard(["==", "right", 1], need(":"), ["var", "z", subexpr],
@@ -546,7 +538,7 @@ def check_expression_storage(procedures, buffers):
     # Outside these bodies, only indexed reads are needed. Inspect whole
     # arrays and slices as well as assignment targets and nested calls.
     roots = {}
-    internal = {"make", "append", "primary", "parseExpr", "readOperands"}
+    internal = {"make", "primary", "parseExpr", "readOperands"}
     views = {"traceExpr": [trace_operand()], "isolate": [trace_operand("basis", 0)],
              "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", "argIndex")],
              "guardedFactor": [trace_operand("subject", 0), trace_operand("multiplier", 0),
@@ -1700,7 +1692,7 @@ def check_value_arguments(procedures):
 TOKEN_READERS = {
     "error": ["tokenText"], "readWord": ["tokenKind", "tokenText"],
     "integer": ["tokenText", "tokenKind"],
-    "primary": ["tokenKind"] * 3, "procBlock": ["tokenKind", "tokenText", "tokenText"],
+    "primary": ["tokenKind"] * 2, "procBlock": ["tokenKind", "tokenText", "tokenText"],
     "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
     "readPure": ["tokenText"],
 }
@@ -3254,7 +3246,8 @@ def extent_binding():
 
 
 BINDING_FUNCTIONS = ("setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
-                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "operandShape", "operatorType", "referenceScope", "referenceMark",
+                     "parameterRow", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
+                     "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
                      "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "edgeFault")
 
@@ -3340,10 +3333,13 @@ def check_binding_rules(functions):
     def named(spelling):
         return ["==", "k", ["text", spelling]]
 
-    short = either(["==", ["#", "k"], 1], ["==", ["#", "k"], 2])
-    rule("graphTag", [["k", ["string"]]], [-1, 11],
+    # Group the exact graph spellings according to the byte table above.
+    spellings = (("?:",), ("&&", "||"), ("<", ">", "<=", ">=", "!=", "=="),
+                 ("+", "*", "/", "%"), ("!",), ("-",), ("#",))
+    classes = [(either(*(named(k) for k in group)), i) for i, group in enumerate(spellings, 1)]
+    rule("graphTag", [["k", ["string"]]], [0, 11],
          cases([(named("text"), 11), (named("call"), 8), (named("at"), 9),
-                (either(named("slice"), named("span")), 10), (short, 1)], -1))
+                (either(named("slice"), named("span")), 10), *classes], 0))
 
     def tag(n):
         return ["==", "family", n]
@@ -3356,6 +3352,54 @@ def check_binding_rules(functions):
     rule("operandShape", [["family", [0, 10]], ["width", count], ["graphInput", bit]], [0, 3],
          cases([(tag(8), 1), (both(tag(6), width(1)), 2),
                 (both(tag(9), ["==", "graphInput", 0], width(2)), 3), (normal, 1)], 0))
+
+    # Direct operands must cover a nonempty prefix of the three slots
+    # in postorder and end at the latest allocated node.
+    node, maybe = [1, 65535], [0, 65535]
+    first = ["-", "first"]
+    unary, binary_only = ["==", "second", 0], ["==", "third", 0]
+    finish = ["?:", binary_only, ["==", "second", "latest"], both(["<", "second", "third"], ["==", "third", "latest"])]
+    order = ["?:", unary, both(binary_only, ["==", first, "latest"]), both(["<", first, "second"], finish)]
+    rule("saveDirect", [["cells", maybe, [3]], ["first", [-65535, -1]], ["second", maybe],
+                        ["third", maybe], ["latest", node]], [1, 3], ["?:", binary_only, ["?:", unary, 1, 2], 3],
+         pre=both(*[["==", at("cells", i), 0] for i in range(3)], order),
+         writes=[["cells", i, value] for i, value in enumerate((first, "second", "third"))])
+
+    # A signed height also records references to result. An excessive
+    # child height rejects the attachment without publishing any cell.
+    size, height, sub = at("sizeCell"), at("levelCell"), "subHeight"
+    tall = either(["==", sub, -64], ["==", sub, 64])
+
+    def negative(h, s):
+        return ["?:", ["<", h, s], h, ["-", s, 1]]
+
+    merged = ["?:", ["<", height, 0],
+              ["?:", ["<", sub, 0], negative(height, sub), negative(height, ["-", sub])],
+              ["?:", ["<", sub, 0], negative(["-", height], sub),
+               ["?:", [">", height, sub], height, ["+", sub, 1]]]]
+    writes = [[key, 0, ["?:", tall, at(key), value]] for key, value in
+              (("edgeCell", "operand"), ("levelCell", merged), ("sizeCell", ["+", size, 1]))]
+    rule("attachOperand", [["sizeCell", count, [1]], ["levelCell", [-64, 64], [1]], ["edgeCell", maybe, [1]],
+                           ["parentNode", node], ["lastNode", node], ["operand", node],
+                           [sub, [-64, 64]], ["offset", [8, 524287]]], maybe,
+         both(["==", "result", ["?:", tall, 0, "parentNode"]], either(["==", "result", 0], ["<", "operand", "result"])),
+         pre=both(["!=", height, 0], ["!=", sub, 0], ["==", "parentNode", "lastNode"],
+                  ["<", "operand", "parentNode"], ["<", size, 8],
+                  ["==", "offset", ["+", ["*", "parentNode", 8], size]], ["==", at("edgeCell"), 0]),
+         writes=writes, full_post=True)
+
+    def form(*codes):
+        return either(*[["==", "form", code] for code in codes])
+
+    slice_width = both(either(form(-9), both(form(10), ["==", "kind", "sliceName"])), width(2))
+    literal = both(["==", "literal", 1], [">=", "extentValue", 1], ["<=", "extentValue", 1024])
+    two = either(both([">=", "form", 2], ["<=", "form", 4]), form(6), form(10), form(-10))
+    rest = either(both(form(1), width(3)), both(form(5, 7, 9, -9), width(1)), both(two, width(2)))
+    rule("readyTag", [["kind", node], ["form", [-10, 10]], ["width", count], ["literal", bit],
+                      ["extentValue", full], ["negative", node], ["sliceName", node]], [-1, 65535],
+         cases([(form(8, -8), "kind"), (both(form(6), width(1)), "negative"),
+                (slice_width, ["?:", literal, "sliceName", -1]), (rest, "kind")], 0),
+         pre=either(["<=", "form", -8], [">", "form", 0]), uses=["OperandShape"], width="i64")
     signatures = [(1, 3, 4, 0), (1, 3, 7, 1), (2, 2, 3, 1), (3, 2, 0, 1),
                   (4, 2, 0, 0), (5, 1, 1, 1), (6, None, 0, 0), (7, 1, 0, 0)]
     types = [(both(tag(k), width(n) if n else either(width(1), width(2)), ["==", "flags", mask]), result)
@@ -3689,7 +3733,14 @@ def check_token_requests(procedures):
         for statement in graph_statements(proc["body"]):
             step = statement[1:3] if statement[1] in ("if", "while") else statement[1:]
             if delimiter and step[0] in ("var", "set") and step[1] == delimiter:
-                require(step[0] == "var" and syntax(step[2]), name + ": incorrect closing delimiter")
+                # The invalid graph tag exits with error before using a delimiter.
+                valid = step[2]
+                if name == "readOperands":
+                    require(isinstance(valid, list) and valid[:2] == ["?:", "form"]
+                            and valid[3:] == [call("error", ["text", "operator"])],
+                            "incorrect graph operator rejection")
+                    valid = valid[2]
+                require(step[0] == "var" and syntax(valid), name + ": incorrect closing delimiter")
             for request in requests(step):
                 if request == read:
                     explicit.append(step)

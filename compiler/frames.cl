@@ -249,20 +249,26 @@ proc newExpression implements NewExpression {
 // sign records result anywhere in the parent or the new operand.
 intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..65535,
     parentNode: 1..65535, lastNode: 1..65535, operand: 1..65535,
-    subHeight: -63..63, offset: 8..524287) -> 1..65535 {
+    subHeight: -64..64, offset: 8..524287) -> 0..65535 {
     uses [];
     requires levelCell[0] != 0 && subHeight != 0 && parentNode == lastNode && operand < parentNode && sizeCell[0] < 8 &&
         offset == parentNode * 8 + sizeCell[0] && edgeCell[0] == 0;
-    updates edgeCell[0] = operand;
-    updates levelCell[0] = levelCell[0] < 0 ?
+    updates edgeCell[0] = subHeight == -64 || subHeight == 64 ? edgeCell[0] : operand;
+    updates levelCell[0] = subHeight == -64 || subHeight == 64 ? levelCell[0] : levelCell[0] < 0 ?
         (subHeight < 0 ? (levelCell[0] < subHeight ? levelCell[0] : subHeight - 1) :
                          (levelCell[0] < -subHeight ? levelCell[0] : -subHeight - 1)) :
         (subHeight < 0 ? (-levelCell[0] < subHeight ? -levelCell[0] : subHeight - 1) :
                          (levelCell[0] > subHeight ? levelCell[0] : subHeight + 1));
-    updates sizeCell[0] = sizeCell[0] + 1;
-    ensures result == parentNode && operand < result;
+    updates sizeCell[0] = subHeight == -64 || subHeight == 64 ? sizeCell[0] : sizeCell[0] + 1;
+    ensures result == (subHeight == -64 || subHeight == 64 ? 0 : parentNode) && (result == 0 || operand < result);
 }
 proc attachOperand implements AttachOperand {
+    [subHeight] if (subHeight == -64 || subHeight == 64) {
+        [edgeCell] edgeCell[0] = edgeCell[0];
+        [levelCell] levelCell[0] = levelCell[0];
+        [sizeCell] sizeCell[0] = sizeCell[0];
+        [] return 0;
+    }
     [edgeCell,operand] edgeCell[0] = operand;
     [levelCell] var level = levelCell[0] < 0 ? -levelCell[0] : levelCell[0];
     [subHeight] var depth = subHeight < 0 ? -subHeight : subHeight;
