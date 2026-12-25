@@ -121,11 +121,11 @@ reject("${broken}" "proof-required ContractHead")
 string(REPLACE [=[[name] return "{\"unverified\":true,\"proc\":\""]=]
                [=[[name] return "{\"unverified\":false,\"proc\":\""]=] broken "${original}")
 reject("${broken}" "proof-required RawHead")
-string(REPLACE [=[var prefix: string = position == 0 ?]=]
-               [=[var prefix: string = position == 1 ?]=] broken "${original}")
+string(REPLACE [=[[position,hasType,name] return (position == 0 ?]=]
+               [=[[position,hasType,name] return (position == 1 ?]=] broken "${original}")
 reject("${broken}" "proof-required ArgumentLabel")
-string(REPLACE [=[[hasType,prefix,name] return prefix + (hasType == 1 ?]=]
-               [=[[hasType,prefix,name] return prefix + (hasType == 0 ?]=] broken "${original}")
+string(REPLACE [=[[hasType,position,name] return (hasType == 1 ?]=]
+               [=[[hasType,position,name] return (hasType == 0 ?]=] broken "${original}")
 reject("${broken}" "proof-required ArgumentLabel")
 string(REPLACE [=[[orderedText] if (orderedText == 1) { [] return -1; }]=]
                [=[[orderedText] if (orderedText == 0) { [] return -1; }]=] broken "${original}")

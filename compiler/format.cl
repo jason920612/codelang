@@ -195,13 +195,13 @@ proc groupHead implements GroupHead {
 intent StatementHead(kind: string, name: string, mode: 0..2, grouped: 0..1) -> string {
     uses [];
     requires #kind > 0 && #kind <= 7 && #name <= 63;
-    ensures result == (mode != 0 ? ",\"" + kind + "\"," + (kind == "var" ? "\"" + name + "\"," : "") :
+    ensures result == (mode != 0 ? (kind == "var" ? ",\"var\",\"" + name + "\"," : ",\"" + kind + "\",") :
         kind == "set" || kind == "do" ? (grouped == 1 ? " (" : " ") :
         kind == "var" ? " var " + name :
         " " + kind + (kind == "if" || kind == "while" ? " (" : " "));
 }
 fn statementHead implements StatementHead {
-    return [mode,kind,name,grouped] = mode != 0 ? ",\"" + kind + "\"," + (kind == "var" ? "\"" + name + "\"," : "") :
+    return [mode,kind,name,grouped] = mode != 0 ? (kind == "var" ? ",\"var\",\"" + name + "\"," : ",\"" + kind + "\",") :
         kind == "set" || kind == "do" ? (grouped == 1 ? " (" : " ") :
         kind == "var" ? " var " + name :
         " " + kind + (kind == "if" || kind == "while" ? " (" : " ");
@@ -286,14 +286,14 @@ intent NodeHead(name: string, unit: string, position: 0..31, nodes: 1..32, json:
     uses [ShowUnit];
     requires #name > 0 && #name <= 63 && #unit <= 1025 && position < nodes;
     ensures result == (json == 1 ?
-        (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name + "\"" +
-        (#unit == 0 ? "" : ",\"unit\":\"" + unit + "\"") + ",\"depends\":" :
+        (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name +
+        (#unit == 0 ? "\",\"depends\":" : "\",\"unit\":\"" + unit + "\",\"depends\":") :
         position + 1 == nodes ? "    return " : "    let " + name + (#unit == 0 ? "" : " @" + unit) + " ");
 }
 proc nodeHead implements NodeHead {
     [json] if (json == 1) {
-        [position,name,unit] return (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name + "\"" +
-            (#unit == 0 ? "" : ",\"unit\":\"" + unit + "\"") + ",\"depends\":";
+        [position,name,unit] return (position == 0 ? "{\"id\":\"" : ",{\"id\":\"") + name +
+            (#unit == 0 ? "\",\"depends\":" : "\",\"unit\":\"" + unit + "\",\"depends\":");
     }
     [position,nodes] if (position + 1 == nodes) { [] return "    return "; }
     [name,showUnit,unit] return "    let " + name + showUnit(unit,0) + " ";
@@ -340,11 +340,14 @@ proc rawHead implements RawHead {
 intent ArgumentLabel(name: string, position: 0..7, hasType: 0..1, json: 0..1) -> string {
     uses [];
     requires #name > 0 && #name <= 63;
-    ensures result == (position == 0 ? "" : hasType == 1 && json == 0 ? ", " : ",") +
-        (json == 0 ? name : hasType == 1 ? "[\"" + name + "\",[" : "\"" + name + "\"");
+    ensures result == (json == 0 ? (position == 0 ? "" : hasType == 1 ? ", " : ",") + name :
+        hasType == 1 ? (position == 0 ? "[\"" : ",[\"") + name + "\",[" :
+        (position == 0 ? "\"" : ",\"") + name + "\"");
 }
 proc argumentLabel implements ArgumentLabel {
-    [position,hasType,json] var prefix: string = position == 0 ? "" : hasType == 1 && json == 0 ? ", " : ",";
-    [json] if (json == 0) { [prefix,name] return prefix + name; }
-    [hasType,prefix,name] return prefix + (hasType == 1 ? "[\"" + name + "\",[" : "\"" + name + "\"");
+    [json] if (json == 0) {
+        [position,hasType,name] return (position == 0 ? "" : hasType == 1 ? ", " : ",") + name;
+    }
+    [hasType,position,name] return (hasType == 1 ? (position == 0 ? "[\"" : ",[\"") :
+        (position == 0 ? "\"" : ",\"")) + name + (hasType == 1 ? "\",[" : "\"");
 }

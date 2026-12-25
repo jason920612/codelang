@@ -6222,7 +6222,7 @@ static V z_groupHead(V t0){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
 return f_groupHead(v0);}
 static struct cl_string f_statementHead(const char *v0, const char *v1, long long v2, long long v3) {
-    struct cl_string s4 = cl_text_join(((v2 != (0LL)) ? cl_text_join(cl_text_join(cl_text_join(",\042",v0).data,"\042,").data,((cl_text_different(v0,"var")==0) ? cl_text_join(cl_text_join("\042",v1).data,"\042,").data : "")).data : (((cl_text_different(v0,"set")==0) || (cl_text_different(v0,"do")==0)) ? ((v3 == (1LL)) ? " (" : " ") : ((cl_text_different(v0,"var")==0) ? cl_text_join(" var ",v1).data : cl_text_join(cl_text_join(" ",v0).data,(((cl_text_different(v0,"if")==0) || (cl_text_different(v0,"while")==0)) ? " (" : " ")).data))),"");
+    struct cl_string s4 = cl_text_join(((v2 != (0LL)) ? ((cl_text_different(v0,"var")==0) ? cl_text_join(cl_text_join(",\042var\042,\042",v1).data,"\042,").data : cl_text_join(cl_text_join(",\042",v0).data,"\042,").data) : (((cl_text_different(v0,"set")==0) || (cl_text_different(v0,"do")==0)) ? ((v3 == (1LL)) ? " (" : " ") : ((cl_text_different(v0,"var")==0) ? cl_text_join(" var ",v1).data : cl_text_join(cl_text_join(" ",v0).data,(((cl_text_different(v0,"if")==0) || (cl_text_different(v0,"while")==0)) ? " (" : " ")).data))),"");
     return s4;
 }
 static V z_statementHead(V t0,V t1,V v2,V v3){
@@ -6340,7 +6340,7 @@ if(!(((((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length
 struct cl_string out=f_implementationHead(v0,v1,v2,v3,v4);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_nodeHead(const char *v0, const char *v1, long long v2, long long v3, long long v4) {
 if((v4 == (1LL))){
-return cl_text_join(cl_text_join(cl_text_join(cl_text_join(((v2 == (0LL)) ? "{\042id\042:\042" : ",{\042id\042:\042"),v0).data,"\042").data,((((long long)cl_text_length(v1)) == (0LL)) ? "" : cl_text_join(cl_text_join(",\042unit\042:\042",v1).data,"\042").data)).data,",\042depends\042:");
+return cl_text_join(cl_text_join(((v2 == (0LL)) ? "{\042id\042:\042" : ",{\042id\042:\042"),v0).data,((((long long)cl_text_length(v1)) == (0LL)) ? "\042,\042depends\042:" : cl_text_join(cl_text_join("\042,\042unit\042:\042",v1).data,"\042,\042depends\042:").data));
 }
 if(((v2 + (1LL)) == v3)){
 return cl_text_join("    return ","");
@@ -6418,12 +6418,10 @@ if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
 struct cl_string out=f_rawHead(v0,v1);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_argumentLabel(const char *v0, long long v1, long long v2, long long v3) {
-struct cl_string s4=cl_text_join(((v1 == (0LL)) ? "" : (((v2 == (1LL)) && (v3 == (0LL))) ? ", " : ",")),"");
-const char *v4=s4.data;
 if((v3 == (0LL))){
-return cl_text_join(v4,v0);
+return cl_text_join(((v1 == (0LL)) ? "" : ((v2 == (1LL)) ? ", " : ",")),v0);
 }
-return cl_text_join(v4,((v2 == (1LL)) ? cl_text_join(cl_text_join("[\042",v0).data,"\042,[").data : cl_text_join(cl_text_join("\042",v0).data,"\042").data));
+return cl_text_join(cl_text_join(((v2 == (1LL)) ? ((v1 == (0LL)) ? "[\042" : ",[\042") : ((v1 == (0LL)) ? "\042" : ",\042")),v0).data,((v2 == (1LL)) ? "\042,[" : "\042"));
 }
 static V z_argumentLabel(V t0,V v1,V v2,V v3){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");

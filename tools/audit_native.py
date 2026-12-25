@@ -1814,21 +1814,22 @@ def check_format_contracts(functions):
                            join(["text", "\nunverified proc "], "name", ["text", "("])]], name_limit)
     named = ["==", "hasType", 1]
     plain = ["==", "json", 0]
-    prefix = ["?:", ["==", "position", 0], ["text", ""],
-              ["?:", ["&&", named, plain], ["text", ", "], ["text", ","]]]
-    label = ["?:", plain, "name", ["?:", named, join(["text", '["'], "name", ["text", '",[']),
-                                  join(["text", '"'], "name", ["text", '"'])]]
+    first = ["==", "position", 0]
+    prefix = ["?:", first, ["text", ""], ["?:", named, ["text", ", "], ["text", ","]]]
+    typed = join(["?:", first, ["text", '["'], ["text", ',["']], "name", ["text", '",['])
+    untyped = join(["?:", first, ["text", '"'], ["text", ',"']], "name", ["text", '"'])
+    label = ["?:", plain, join(prefix, "name"), ["?:", named, typed, untyped]]
     rule("argumentLabel", [["name", ["string"]], ["position", [0, 7]], ["hasType", bit], ["json", bit]],
-         ["string"], ["==", "result", join(prefix, label)], name_limit)
+         ["string"], ["==", "result", label], name_limit)
     source = join(choice("skipped", "unverified ", ""), choice("block", "proc ", "fn "),
                   "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
     record = choice("block", ',"body":', ',"nodes":[')
     rule("implementationHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit],
                                 ["block", bit], ["json", bit]], ["string"],
          ["==", "result", ["?:", graph, record, source]], names)
-    unit = ["?:", empty, ["text", ""], join(["text", ',"unit":"'], "unit", ["text", '"'])]
-    record = join(["?:", ["==", "position", 0], ["text", '{"id":"'], ["text", ',{"id":"']],
-                 "name", ["text", '"'], unit, ["text", ',"depends":'])
+    unit = ["?:", empty, ["text", '","depends":'],
+            join(["text", '","unit":"'], "unit", ["text", '","depends":'])]
+    record = join(["?:", first, ["text", '{"id":"'], ["text", ',{"id":"']], "name", unit)
     suffix = ["?:", empty, ["text", ""], join(["text", " @"], "unit")]
     source = ["?:", ["==", ["+", "position", 1], "nodes"], ["text", "    return "],
               join(["text", "    let "], "name", suffix, ["text", " "])]
@@ -1843,8 +1844,8 @@ def check_format_contracts(functions):
     def action(word):
         return ["==", "kind", ["text", word]]
 
-    quoted_name = join(["text", '"'], "name", ["text", '",'])
-    wire = join(["text", ',"'], "kind", ["text", '",'], ["?:", action("var"), quoted_name, ["text", ""]])
+    wire = ["?:", action("var"), join(["text", ',"var","'], "name", ["text", '",']),
+            join(["text", ',"'], "kind", ["text", '",'])]
     branch = ["||", action("if"), action("while")]
     ordinary = join(["text", " "], "kind", ["?:", branch, ["text", " ("], ["text", " "]])
     prefix = ["?:", ["==", "grouped", 1], ["text", " ("], ["text", " "]]
