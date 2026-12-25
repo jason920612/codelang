@@ -1,11 +1,14 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
 buffer evalValue[65536];
-unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
+unverified proc applyValue(e,frame) uses [len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
     [k] if (k=="id" || k=="slice" || k=="at") {
         [target,e] var owner = target[e];
+        [k,extent,owner] if (k=="at" && !extent[owner]) {
+            [byte,env,frameSlot,frame,slot,e,evalValue,child] return byte(env[frameSlot(frame,slot[e])],evalValue[child[e*8]]);
+        }
         [k,extent,owner] if (k=="id" && !extent[owner]) { [env,frameSlot,frame,slot,e] return env[frameSlot(frame,slot[e])]; }
         [logicalWidth,argumentSlot,frame,env,lengthSlot,owner,lengthName,extent] var available =
             logicalWidth(env[argumentSlot(frame,0),8],lengthSlot[owner],lengthName[owner]!=0,extent[owner]);
@@ -22,6 +25,7 @@ unverified proc applyValue(e,frame) uses [frameSlot,argumentSlot,logicalWidth,le
             (address<1048576 ? flowMemory[address] : entryMemory[entrySlot(address)]) : address;
     }
     [evalValue,child,e] var x = evalValue[child[e*8]];
+    [k] if (k=="#") { [len,x] return len(x); }
     [k] if (k=="!") { [x] return !x; }
     [k] if (k=="neg") { [x] return -x; }
     [k] if (k=="?:") { [evalValue,child,e,x] return evalValue[child[e*8+(x ? 1 : 2)]]; }

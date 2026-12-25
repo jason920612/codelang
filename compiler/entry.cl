@@ -15,9 +15,13 @@ buffer chosenCell[1024];
 // operand order and integer semantics. No path facts or symbolic reads are
 // consulted. All reads of the same concrete address use the first value,
 // including when two symbolic indices turn out to coincide.
-unverified proc sampleCell(e) uses [argumentSlot,claimCell,target,slot,env,viewAddress,extent,evalValue,child,chosenCell,axes,axisSource,axisSample,varLo,varHi] {
+unverified proc sampleCell(e) uses [byte,argumentSlot,claimCell,target,slot,env,viewAddress,extent,evalValue,child,chosenCell,axes,axisSource,axisSample,varLo,varHi] {
     [target,e] var d = target[e];
     [evalValue,child,e] var index = evalValue[child[e*8]];
+    [extent,d] if (!extent[d]) {
+        [evalValue,e,byte,env,argumentSlot,slot,index] evalValue[e] = byte(env[argumentSlot(64,slot[e])],index);
+        [evalValue,e] return evalValue[e]!=0;
+    }
     [index,extent,d] if (index<0 || index>=extent[d]) { [] return 0; }
     [viewAddress,env,argumentSlot,slot,e,extent,d,index] var address = viewAddress(env[argumentSlot(64,slot[e])],extent[d],index);
     [address] if (address<0 || address>=1024) { [] return 0; }
@@ -69,7 +73,7 @@ unverified proc evaluateGuard(e) uses [chargeSteps,steps,error,op,nextOperand,co
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }
-unverified proc confirmEntry(n,s,useUpper) uses [argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
+unverified proc confirmEntry(n,s,useUpper) uses [termCount,termOp,knownOrder,termA,axisRow,termB,termValue,lo,hi,byte,printableOffset,paramUnit,strings,textBytes,part,len,capture,put,finish,min,argumentSlot,reserveCells,inputs,extent,env,chosenCell,axisSample,axisBase,axisCeil,axisOffset,axisSource,low,high,evaluateGuard,pre,evalValue] {
     [] var j = 0;
     [] var base = 0;
     [j,inputs,s] while (j<inputs[s]) {
@@ -91,7 +95,50 @@ unverified proc confirmEntry(n,s,useUpper) uses [argumentSlot,reserveCells,input
         [axisSource,j] var param = -1-axisSource[j];
         [param] if (param>=0) {
             [axisSample,j,low,param,high] if (axisSample[j]<low[param] || axisSample[j]>high[param]) { [] return 0; }
-            [env,argumentSlot,param,axisSample,j] env[argumentSlot(64,param)] = axisSample[j];
+            [axisSample,j] var sample = axisSample[j];
+            // Only the symbolic domain contains ranks. Replay the guard
+            // with real strings. A rank without a literal is a proposal,
+            // never a reason to accept an impossible combination of tests.
+            [paramUnit,s,param,sample] if (paramUnit[s*8+param]=="$string" && sample) {
+                [textBytes,sample] var width = textBytes(sample);
+                [sample] var candidate = (sample-1)%131072+1;
+                [candidate,strings,len,width] if (candidate<=strings[1] && len(candidate)==width) {
+                    [candidate] sample = candidate;
+                } else {
+                    [part,sample] sample = part("ABCDEFGH",(sample-1)%8,1);
+                    [] var copied = 1;
+                    [copied,width] while (copied<width) {
+                        [min,width,copied] var chunk = min(copied,width-copied);
+                        [capture] capture();
+                        [put,sample] put(sample);
+                        [put,part,sample,chunk] put(part(sample,0,chunk));
+                        [finish] sample = finish();
+                        [copied,chunk] copied = copied+chunk;
+                    }
+                }
+                // Fixed byte constraints contribute actual characters to
+                // the trial. Verify all dependencies again after assembly.
+                [] var t = 0;
+                [t,termCount] while (t<termCount[0]) {
+                    [termOp,t,knownOrder,termA,axisRow,j] if (termOp[t]=="byte" && knownOrder(termA[t],axisRow[j],1)==0) {
+                        [termB,t] var indexRow = termB[t];
+                        [lo,indexRow,hi] if (lo[indexRow]==hi[indexRow]) {
+                            [termValue,t] var cell = termValue[t];
+                            [lo,indexRow] var index = lo[indexRow];
+                            [printableOffset,index,width,lo,hi,cell] var offset = printableOffset(index,width,lo[cell],hi[cell]);
+                            [offset,byte,sample,index,lo,cell,hi] if (offset>=0 && (byte(sample,index)<lo[cell] || byte(sample,index)>hi[cell])) {
+                                [capture] capture();
+                                [put,part,sample,index] put(part(sample,0,index));
+                                [put,part,offset] put(part(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",offset,1));
+                                [put,part,sample,index,width] put(part(sample,index+1,width-index-1));
+                                [finish] sample = finish();
+                            }
+                        }
+                    }
+                    [t] t = t+1;
+                }
+            }
+            [env,argumentSlot,param,sample] env[argumentSlot(64,param)] = sample;
         }
         [j] j = j+1;
     }

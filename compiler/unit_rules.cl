@@ -1,3 +1,52 @@
+// Ranks model equality and length. Zero is empty. Each
+// nonzero length owns a disjoint interval with room for every literal
+// plus all independent input classes, including ones unseen at compile time.
+intent TextRank(sizeInBytes: 0..4096, symbol: 0..65535) -> 0..536870912 {
+    uses [];
+    requires sizeInBytes == 0 && symbol == 0 || sizeInBytes > 0 && symbol > 0;
+    ensures result == (sizeInBytes == 0 ? 0 : (sizeInBytes - 1) * 131072 + symbol) &&
+        result <= sizeInBytes * 131072 && (sizeInBytes == 0 || result > (sizeInBytes - 1) * 131072);
+}
+proc textRank implements TextRank {
+    [symbol] if (symbol == 0) { [] return 0; }
+    [sizeInBytes,symbol] return (sizeInBytes - 1) * 131072 + symbol;
+}
+
+intent TextBytes(code: 0..536870912) -> 0..4096 {
+    uses [];
+    ensures result == (code + 131071) / 131072;
+}
+fn textBytes implements TextBytes {
+    return [code] = (code + 131071) / 131072;
+}
+
+// Inverse bounds are inclusive and clipped at the empty string.
+intent TextEndpoint(sizeInBytes: 0..4096, upperBound: 0..1) -> 0..536870912 {
+    uses [];
+    ensures result == (upperBound == 1 ? sizeInBytes * 131072 :
+        sizeInBytes == 0 ? 0 : (sizeInBytes - 1) * 131072 + 1);
+}
+proc textEndpoint implements TextEndpoint {
+    [sizeInBytes] if (sizeInBytes == 0) { [] return 0; }
+    [sizeInBytes,upperBound] return sizeInBytes * 131072 - (upperBound == 0 ? 131071 : 0);
+}
+
+// A concrete precondition witness can fill a fixed byte from the
+// printable ASCII table. A miss leaves the proposed input unchanged.
+intent PrintableOffset<i64>(index: -9223372036854775808..9223372036854775807,
+    width: 0..4096, first: -9223372036854775808..9223372036854775807,
+    last: -9223372036854775808..9223372036854775807) -> -1..94 {
+    uses [];
+    ensures result == (index < 0 || index >= width || first > last || first > 126 || last < 32 ?
+        -1 : first <= 32 ? 0 : first - 32);
+}
+proc printableOffset implements PrintableOffset {
+    [index,width] if (index < 0 || index >= width) { [] return -1; }
+    [first,last] if (first > last || last < 32 || first > 126) { [] return -1; }
+    [first] if (first < 32) { [] return 0; }
+    [first] return first - 32;
+}
+
 // Strings have one semantic type, independent of numeric units.
 // Only matching string operands may be compared or selected.
 // Operation 0 is a binding, 1 is equality, 2 is integer arithmetic.

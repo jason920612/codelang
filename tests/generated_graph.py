@@ -1630,7 +1630,7 @@ def check_order_borrows(procedures, specs, buffers):
     sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
              ("knownOrder", "orderEndpoint", {"orderSide"}),
              ("refineOrder", "applyOrder", {"lo", "hi"})] + [
-             ("propagateEntry", "applyOrder", {"lo", "hi"})] * 3
+             ("propagateEntry", "applyOrder", {"lo", "hi"})] * 4
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
         if writes & queue or callee in ("enqueue", "applyOrder"):
             site = (caller, callee, writes)
@@ -2076,6 +2076,10 @@ def check(source, graph, effects):
             ("readCell", ["call", "proveWindow", "e", "frame"], ["call", "proveWindow", "e", 0]),
             ("symbolic", ["call", "readCell", "e", "frame"], ["call", "readCell", "e", 0]),
             ("readCell", ["call", "viewOffset", "binding"], 0),
+            ("readCell", ["call", "inRange", "pos", 0, 4095], ["call", "inRange", "pos", -1, 4095]),
+            ("readCell", ["<", ["at", "hi", "pos"], ["at", "lo", "width"]],
+                         ["<=", ["at", "hi", "pos"], ["at", "lo", "width"]]),
+            ("readCell", [">", ["at", "lo", ["at", "formB", "root"]], 0], 1),
             ("readCell", ["call", "viewOwner", "binding"], ["at", "target", "e"]),
             ("readCell", ["at", "lastStore", "d"], ["at", "lastStore", 0]),
             ("shiftIndex", ["call", "add", "start", "x", 1, "at"], ["call", "add", "start", "x", -1, "at"]),
@@ -2181,7 +2185,9 @@ def check(source, graph, effects):
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
-        for name, field in [("stringRule", "ensures"), ("concreteUnit", "ensures"),
+        for name, field in [("textBytes", "ensures"), ("textRank", "requires"),
+                            ("textEndpoint", "ensures"), ("printableOffset", "ensures"),
+                            ("stringRule", "ensures"), ("concreteUnit", "ensures"),
                             ("unitRule", "ensures"), ("addPower", "updates"),
                             ("factorCopies", "requires"), ("countFactors", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2454,6 +2460,7 @@ def check(source, graph, effects):
             ("sampleCell", ["at", "evalValue", "earlier"], ["at", "evalValue", "e"]),
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
+            ("confirmEntry", ["call", "textBytes", "sample"], "sample"),
             ("entryWitness", ["&&", "adjusted", ["call", "confirmEntry", "n", "s", 0]], "adjusted"),
             ("entryWitness", ["call", "alignTrial", ["slice", "axisBase", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"],
              ["call", "alignTrial", ["slice", "axisCeil", "j", 1], ["at", "axisCeil", "j"], "point", "adjusted"]),
@@ -2479,6 +2486,9 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_entry_witness(changed), name + ": unconfirmed entry witness")
+        changed = mutate_body("propagateEntry", ["call", "textEndpoint", ["at", "lo", "x"], 0],
+                              ["call", "textEndpoint", ["at", "lo", "x"], 1])
+        rejects(lambda: check_propagation(changed), "propagateEntry: wrong string length bound")
         for name, needle, replacement in [
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),

@@ -814,12 +814,15 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,savedValue,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
     [op,e] var k = op[e];
-    [k] if (k=="num" || k=="text") { [interval,val,e] return interval(val[e],0,2); }
+    [k] if (k=="num" || k=="text") {
+        [k] if (k=="text") { [interval,textRank,len,val,e] return interval(textRank(len(val[e]),val[e]),0,2); }
+        [interval,val,e] return interval(val[e],0,2);
+    }
     [k] if (k=="id") { [savedValue,checked,refine,copyVal,env,frame,slot,e,at] return savedValue(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
@@ -859,6 +862,12 @@ unverified proc symbolic(e,frame,demand) uses [demandLeft,guardKind,byte,count,p
         [symbolic,child,e,frame,demand] return symbolic(child[e*8+1],frame,demand);
     }
     [k] if (k=="!") { [interval,lo,x] return interval(!lo[x],0,2); }
+    [k] if (k=="#") {
+        // Length is monotone on ranks. Preserve the value identity on
+        // repeated uses, but never infer equal contents from equal widths.
+        [interval,textBytes,lo,x,hi] var width = interval(textBytes(lo[x]),textBytes(hi[x]),0);
+        [checked,arithmeticTerm,width,k,x,at] return checked(arithmeticTerm(width,k,x,x),at);
+    }
     [k] if (k=="neg") {
         [formRow,x] var inner = formRow[x];
         [formKind,inner] if (formKind[inner]=="neg") {

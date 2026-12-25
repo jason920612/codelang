@@ -39,6 +39,15 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Text length buckets must be disjoint and keep zero for the empty string.
+string(REPLACE "return (sizeInBytes - 1) * 131072 + symbol;"
+               "return (sizeInBytes - 1) * 131072 + symbol - 1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TextRank")
+string(REPLACE "return [code] = (code + 131071) / 131072;"
+               "return [code] = (code + 131070) / 131072;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TextBytes")
+string(REPLACE "upperBound == 0 ? 131071 : 0" "upperBound == 0 ? 131072 : 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TextEndpoint")
 # A text comparison accepts two strings, never an integer operand or arithmetic.
 string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
                "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")

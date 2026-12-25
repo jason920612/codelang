@@ -42,7 +42,7 @@ unverified proc readRange(i) uses [strings,tokenText,pop,dimension,tokenKind,len
             [strings] strings[0] = 1;
             [varUnit,i] varUnit[i] = "$string";
             [varLo,i] varLo[i] = 0;
-            [varHi,i] varHi[i] = 2147483647;
+            [varHi,i] varHi[i] = 536870912;
             [] return 0;
         }
         [varLo,i,integer] varLo[i] = integer(2);
@@ -143,6 +143,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [orderedUse,planFlow,statem
             } else {
                 [bind,l,f,deps,i] bind(l,f,-1-deps[i]);
                 [target,l] var d = target[l];
+                [extent,d] if (!extent[d]) { [issue,at,val,l] issue(at,"immutable",val[l]); }
                 [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
                     loanCount,d,d>=8192 ? updateCount[d-8192] : 0,d>=8192 ? 0 : accessState[slot[l]]);
                 [allowed] if (!allowed) {
@@ -223,7 +224,30 @@ unverified proc bindLength(f,i) uses [local,nameSlots,lengthName,stLine,requireE
     [extent,i,upper,p] extent[i] = upper[p];
     [] return 0;
 }
-unverified proc readCell(e,frame) uses [savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+unverified proc readCell(e,frame) uses [child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,byte,savedValue,shiftIndex,slot,collecting,axes,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+    [extent,target,e] if (!extent[target[e]]) {
+        [loc,e] var at = loc[e];
+        [symbolic,child,e,frame] var pos = symbolic(child[e*8],frame,0);
+        [checked,refine,copyVal,env,frame,slot,e,at] var text = checked(refine(copyVal(env[frame+slot[e]],0),at),at);
+        [interval,textBytes,lo,text,hi] var width = interval(textBytes(lo[text]),textBytes(hi[text]),0);
+        [checked,arithmeticTerm,width,text,at] width = checked(arithmeticTerm(width,"#",text,text),at);
+        [inRange,pos] var safe = inRange(pos,0,4095);
+        [safe] if (safe) {
+            [hi,pos,lo,width,compareValues,at] safe = hi[pos]<lo[width] || compareValues(pos,width,1,at,0,0);
+            [formRow,pos] var root = formRow[pos];
+            [safe,formKind,root,lo,formB] if (!safe && formKind[root]=="-" && lo[formB[root]]>0) {
+                [knownOrder,formA,root,width] safe = knownOrder(formA[root],width,0)<=0;
+            }
+        }
+        [safe] if (!safe) { [issue,at,val,e] issue(at,"index-range",val[e]); }
+        [lo,text,hi,pos] if (lo[text]>0 && lo[text]==hi[text] && lo[pos]==hi[pos]) {
+            [lo,text] var handle = (lo[text]-1)%131072+1;
+            [handle,strings,len,lo,width] if (handle<=strings[1] && len(handle)==lo[width]) {
+                [interval,byte,handle,lo,pos] return interval(byte(handle,lo[pos]),0,2);
+            }
+        }
+        [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);
+    }
     [proveWindow,e,frame] var x = proveWindow(e,frame);
     [target,e] var d = target[e];
     [frame] if (frame) {

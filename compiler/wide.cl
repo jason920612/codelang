@@ -425,7 +425,7 @@ unverified proc arithmeticTerm(v,k,a,b) uses [recordOperands,formRow,formA,formB
 // names its original row. Intersect their bounds once, before replaying
 // the order edges. Keep the initial affine coordinates untouched: a guard
 // can narrow a parameter but cannot change its origin or coefficients.
-unverified proc propagateEntry(n,at) uses [projectionState,inverseEnd,formRow,formKind,formA,formB,orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
+unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseEnd,formRow,formKind,formA,formB,orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
     [n] if (!n) { [] return 0; }
     [] var i = 1;
     [] var edgesLeft = 0;
@@ -479,6 +479,14 @@ unverified proc propagateEntry(n,at) uses [projectionState,inverseEnd,formRow,fo
                     // Invert only recorded, already checked operations. Both operands
                     // refer to live original rows. Neither inversion creates a term.
                     [formRow,x] var root = formRow[x];
+                    [formKind,root] if (formKind[root]=="#") {
+                        [lo,x,hi] if (lo[x]>hi[x]) { [] return 1; }
+                        [identity,formA,root] var subject = identity[formA[root]];
+                        [applyOrder,lo,hi,subject,textEndpoint,x] var moved = applyOrder(lo[subject,1],hi[subject,1],
+                            textEndpoint(lo[x],0),textEndpoint(hi[x],1),0);
+                        [moved] if (moved) { [] changed = 1; }
+                        [lo,hi,subject] if (lo[subject]>hi[subject]) { [] return 1; }
+                    }
                     [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
                         [chargeSteps,steps] var inverseCharged = chargeSteps(steps,4);
                         [inverseCharged] if (!inverseCharged) { [error] error("proof-budget"); }

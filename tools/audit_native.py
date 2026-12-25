@@ -428,7 +428,7 @@ def check_expression_storage(procedures, buffers):
     subexpr = call("parseExpr", 1, depth, level)
     pending = cell("pendingArgs", "p")
     family = ["?:", tag("call"), 7, ["?:", tag("at"), 8, ["?:", tag("slice"), 9,
-              call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]
+              ["?:", tag("#"), 5, call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))]]]]
     width = at("val", "width")
     check("readOperands", "k name at depth level json", [
         ["var", "family", family], guard(["!", "family"], ["do", call("error", text("operator"))]),
@@ -472,6 +472,7 @@ def check_expression_storage(procedures, buffers):
     check("primary", "depth level", [
         position,
         guard(take("("), ["var", "sub", call("parseExpr", 1, depth, "level")], need(")"), ["return", "sub"]),
+        guard(take("#"), inner, ["return", operator(text("#"), "inner")]),
         guard(take("!"), inner, ["return", operator(text("!"), "inner")]),
         guard(take("-"), guard(["==", kind, 2], leaf("num", call("integer", 1))),
               inner, ["return", operator(text("neg"), "inner")]),
@@ -737,6 +738,12 @@ def check_propagation(procedures):
              ["var", "side", ["?:", "reverse", ["-", sign], sign]],
              ["var", "tightened", call("applyOrder", *target("x"), *pair("y"), "side")],
              remember("tightened"), ["var", "root", at("formRow", "x")],
+             ["if", ["==", op, ["text", "#"]], [
+                 ["if", [">", *pair("x")], [["return", 1]], []],
+                 ["var", "subject", at("identity", at("formA", "root"))],
+                 ["var", "moved", call("applyOrder", *target("subject"), call("textEndpoint", at("lo", "x"), 0),
+                                        call("textEndpoint", at("hi", "x"), 1), 0)], remember("moved"),
+                 ["if", [">", *pair("subject")], [["return", 1]], []]], []],
              ["if", ["||", ["==", op, ["text", "+"]], difference], inverse, []],
              ["set", "reverse", ["+", "reverse", 1]]]
     edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
@@ -1026,11 +1033,34 @@ def check_windows(procedures):
               ["var", "tries", ["?:", ["==", at("formKind", "root"), ["text", "+"]], 3, 1]],
               ["var", "j", 0], ["while", ["<", "j", "tries"], candidate]), fail, ["return", 0]],
         "proveWindow: incorrect window proof")
+    # For scalar subscripts the checked owner is an immutable string.
+    # A positive subtraction must start at this exact string's byte count.
+    rank = at("lo", "text")
+    pos = at("lo", "pos")
+    source = at("env", ["+", "frame", at("slot", "e")])
+    length = call("arithmeticTerm", "width", ["text", "#"], "text", "text")
+    valid = ["||", ["<", at("hi", "pos"), at("lo", "width")],
+             call("compareValues", "pos", "width", 1, "at", 0, 0)]
+    suffix = ["&&", ["&&", ["!", "safe"], ["==", at("formKind", "root"), ["text", "-"]]],
+              [">", at("lo", at("formB", "root")), 0]]
+    fixed = ["&&", ["&&", [">", rank, 0], ["==", *ends("text")]], ["==", *ends("pos")]]
+    byte_read = guard(["!", at("extent", at("target", "e"))],
+        ["var", "at", line], ["var", "pos", call("symbolic", at("child", base), "frame", 0)],
+        ["var", "text", call("checked", call("refine", call("copyVal", source, 0), "at"), "at")],
+        ["var", "width", length_row("text")], ["set", "width", call("checked", length, "at")],
+        ["var", "safe", call("inRange", "pos", 0, 4095)],
+        guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
+              guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]])),
+        guard(["!", "safe"], ["do", call("issue", "at", ["text", "index-range"], at("val", "e"))]),
+        guard(fixed, ["var", "handle", ["+", ["%", ["-", rank, 1], 131072], 1]],
+              guard(["&&", ["<=", "handle", at("strings", 1)], ["==", call("len", "handle"), at("lo", "width")]],
+                    ["return", constant_row(call("byte", "handle", pos))])),
+        ["return", call("checked", call("arithmeticTerm", call("interval", 1, 255, 0), ["text", "byte"], "text", "pos"), "at")])
     shift = call("shiftIndex", call("viewOffset", "binding"), "x", line)
     require(bodies["symbolic"][8:10] == [
         guard(["==", "k", ["text", "at"]], ["return", call("readCell", "e", "frame")]),
         ["var", "x", symbolic_left()]] and
-        bodies["readCell"][:6] == [["var", "x", call("proveWindow", "e", "frame")],
+        bodies["readCell"][:7] == [byte_read, ["var", "x", call("proveWindow", "e", "frame")],
             ["var", "d", at("target", "e")],
             guard("frame", ["var", "binding", at("env", ["+", "frame", at("slot", "e")])],
                   ["set", "d", call("viewOwner", "binding")], ["set", "x", shift]),
@@ -1409,7 +1439,7 @@ TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "pop", *TOKEN_READERS, *TOKEN_QUE
 TOKEN_FUNCTIONS = ("row", "peek", "nextToken", "setToken")
 
 
-UNIT_FUNCTIONS = ("stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("textBytes", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 UNIT_PROCEDURES = ("unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "factor", "canonicalUnit", "dimension", "parseFactors", "bindLength", "bindName")
 
@@ -1427,6 +1457,31 @@ def check_unit_contracts(functions):
                 and spec.get("requires") == pre and spec.get("updates") == writes
                 and spec["uses"] == list(uses) and spec.get("ensures"), name + ": incorrect unit interface")
         return spec["ensures"]
+
+    # A code of zero denotes only the empty sequence. No positive rank
+    # can move between two lengths when its symbol changes.
+    stride = 1 << 17
+    widths, codes = [0, 4096], [0, 4096 * stride]
+    size = "sizeInBytes"
+    empty, none = ["==", size, 0], ["==", "symbol", 0]
+    before, end = ["*", ["-", size, 1], stride], ["*", size, stride]
+    valid = ["||", ["&&", empty, none], ["&&", [">", size, 0], [">", "symbol", 0]]]
+    rank = contract("textRank", [[size, widths], ["symbol", [0, 65535]]], codes, pre=valid)
+    require(rank == ["&&", ["&&", ["==", "result", ["?:", empty, 0, ["+", before, "symbol"]]],
+                     ["<=", "result", end]], ["||", empty, [">", "result", before]]], "bad literal rank")
+    require(contract("textBytes", [["code", codes]], widths) ==
+            ["==", "result", ["/", ["+", "code", stride-1], stride]], "bad string length")
+    require(contract("textEndpoint", [[size, widths], ["upperBound", [0, 1]]], codes) ==
+            ["==", "result", ["?:", ["==", "upperBound", 1], end, ["?:", empty, 0, ["+", before, 1]]]],
+            "incorrect inverse of string length")
+    full = [str(-(1 << 63)), str((1 << 63)-1)]
+    offset = contract("printableOffset", [["index", full], ["width", widths],
+                                          ["first", full], ["last", full]], [-1, 94])
+    invalid = ["||", ["<", "index", 0], [">=", "index", "width"]]
+    for test in ([">", "first", "last"], [">", "first", 126], ["<", "last", 32]):
+        invalid = ["||", invalid, test]
+    require(offset == ["==", "result", ["?:", invalid, -1, ["?:", ["<=", "first", 32], 0,
+                                                    ["-", "first", 32]]]], "incorrect witness byte selection")
 
     rule = contract("stringRule", [["leftText", [0, 1]], ["rightText", [0, 1]],
                                    ["operation", [0, 2]]], [-1, 1])
@@ -1511,7 +1566,7 @@ def check_unit_storage(procedures, buffers):
     def measure(node):
         return call("measure", node, "f")
 
-    require(buffers.get("strings") == 1, "incorrect string flag storage")
+    require(buffers.get("strings") == 2, "incorrect string flag storage")
     marker = text("$string")
 
     def string_rule(mode):
@@ -1549,7 +1604,15 @@ def check_unit_storage(procedures, buffers):
                   ["do", pair(param, measure("argExpr"), pos=at("loc", "argExpr"))], step]],
               ["return", at("outUnit", "s")]),
         ["var", "a", measure(at("child", args))],
+        guard(["&&", kind("at"), ["!", at("extent", slot)]],
+              ["var", "idx", at("slot", "e")],
+              ["var", "source", ["?:", ["<", "idx", at("arity", "f")],
+                  at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"]),
+                  ["?:", slot, value, at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]],
+              guard(["!=", "source", marker], do("issue", "at", text("type"), at("val", "e"))),
+              ["do", pair(0, "a")], ["return", 0]),
         guard(["||", kind("at"), kind("slice")], ["do", pair(at("indexUnit", slot), "a")], ["return", value]),
+        guard(kind("#"), guard(["!=", "a", marker], bad), ["return", 0]),
         guard(["||", kind("neg"), kind("!")], guard(["==", "a", marker], bad), ["return", "a"]),
         ["var", "b", measure(at("child", ["+", args, 1]))],
         guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),
@@ -2234,7 +2297,9 @@ def check_guard_plan(bodies):
             step("i", "+")]]], "bodyKey: incorrect slice guard key")
     callee = at("spec", "g")
     dispatch = ["&&", ["&&", "g", ["<=", "g", at("pureCount")]], at("viewCells", callee)]
-    require(bodies["checkProcExpr"][4][2][-1][-1][-1][-1][-1] ==
+    require(bodies["checkProcExpr"][4] == guard(["==", "k", ["text", "#"]],
+            ["do", call("issue", at("loc", "e"), ["text", "type"], ["text", "use len in an unverified procedure"])])
+            and bodies["checkProcExpr"][5][2][-1][-1][-1][-1][-1] ==
             guard(dispatch, ["do", call("bindBuffers", "e", "f", "d", callee)]),
             "checkProcExpr: missing slice binding")
     emit = bodies["procExpr"]
@@ -2297,7 +2362,7 @@ def check_temp_layout(bodies, put):
     more = ["<", "j", count]
     inc = ["set", "j", ["+", "j", 1]]
     arg = ["var", "argNode", child("j")]
-    require(bodies["checkProcExpr"][5:] == [
+    require(bodies["checkProcExpr"][6:] == [
         ["var", "save", ["||", is_call, eager]], ["var", "words", 0], ["var", "held", 0], ["var", "j", 0],
         ["while", more, [arg, ["var", "next", step("held", "argNode")], ["if", ["!=", "next", "held"], [
             ["var", "sub", call("checkProcExpr", "argNode", "f", "n", "d", 0)],
@@ -2429,7 +2494,7 @@ def check_argument_layout(procedures, functions):
                   loop("i", arity, ["var", "p", ["+", row, "i"]], show),
                   ["return", call("put", ["text", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n"])]]
     require(bodies["emitPure"][1] == branch(at("strings"), [
-        put('#include <string.h>\n#define cl_text_different strcmp\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n'
+        put('#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n'
             '#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,"shell32.lib")\n#endif\n'),
         put('static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n'
             '    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n'),
@@ -2639,7 +2704,9 @@ def check_loop_writes(bodies):
     scalar = ["==", at("op", "l"), ["text", "id"]]
     require(bind[6] == ["var", "l", at("lhs", "i")] and bind[7][:2] == ["if", "l"] and
             len(bind[7][2]) == 1 and bind[7][2][0][:2] == ["if", scalar] and bind[7][2][0][3] == [
-                ["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], *permission("l")],
+                ["do", call("bind", "l", "f", ["-", -1, at("deps", "i")])], permission("l")[0],
+                when(["!", at("extent", "d")], ["do", call("issue", "at", ["text", "immutable"], at("val", "l"))]),
+                *permission("l")[1:]],
             "bindFlow: wrong direct write permission")
     forward = bodies["bindWriteCall"][4]
     arg = ["+", ["*", "e", 8], "j"]
@@ -2808,10 +2875,10 @@ def check_frame_access(procedures):
 
     prefix = ["slice", "env", arg("frame", 0), 8]
     positions = {
-        "sampleCell": [env(arg(64, at("slot", "e")))],
+        "sampleCell": [env(arg(64, at("slot", "e")))] * 2,
         "confirmEntry": [env(arg(64, "j")), env(arg(64, "j")), env(arg(64, "param"))],
         "runPure": [env(arg(0, "j"))] * 4,
-        "applyValue": [env(scalar("slot", "e")), prefix, env(arg("frame", at("slot", "e")))],
+        "applyValue": [env(scalar("slot", "e")), env(scalar("slot", "e")), prefix, env(arg("frame", at("slot", "e")))],
         "stepFlow": [prefix, env(scalar("varSlot", "i")), prefix,
                      env(arg("frame", at("slot", "l"))), env(scalar("slot", "l"))],
         "loadFrame": [env(arg("frame", "j"))],
@@ -3244,7 +3311,7 @@ def symbolic_left():
 # Each value is the number of ordinary (unrestricted) evaluations.
 # A new caller needs review before it can assume any comparison result.
 DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 1, "proveUnique": 1, "checkPath": 2,
-                  "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "compareReads": 0,
+                  "emptyLoop": 2, "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 2, "compareReads": 0,
                   "proveLoans": 3, "planUpdates": 2, "findStore": 1, "proveUpdate": 2}
 
 
@@ -4701,6 +4768,7 @@ COPY_SOURCES = {
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
+    "readCell": [(at("env", ["+", "frame", at("slot", "e")]), 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
     "savedValue": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
@@ -4779,6 +4847,10 @@ def constant_row(value):
     return call("interval", value, 0, 2)
 
 
+def length_row(row):
+    return call("interval", call("textBytes", at("lo", row)), call("textBytes", at("hi", row)), 0)
+
+
 def interval_sources():
     point = constant_row
     zero = point(0)
@@ -4799,7 +4871,10 @@ def interval_sources():
         "multipleRange": ("pair a b at", [computed]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
-        "symbolic": ("e frame demand", [point(at("val", "e")), point(1), point(1), point(["!", x]), zero, zero,
+        "readCell": ("e frame", [length_row("text"), point(call("byte", "handle", at("lo", "pos"))),
+                                 call("interval", 1, 255, 0)]),
+        "symbolic": ("e frame demand", [point(call("textRank", call("len", at("val", "e")), at("val", "e"))),
+                                  point(at("val", "e")), point(1), point(1), point(["!", x]), length_row("x"), zero, zero,
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
         "proveUnique": ("f s actual", [output]),
         "checkPath": ("f s byDefinition", [call("interval", at("low", "j"), at("high", "j"), 1)]),
@@ -5098,6 +5173,8 @@ def check_term_evidence(procedures):
     base = ["*", "e", 8]
     require(bodies["symbolic"][9] == ["var", "x", symbolic_left()] and
             bodies["symbolic"][13:] == [
+        ["if", ["==", "k", ["text", "#"]], [["var", "width", length_row("x")],
+         ["return", checked(call("arithmeticTerm", "width", "k", "x", "x"))]], []],
         ["if", ["==", "k", ["text", "neg"]], negative, []],
         ["var", "y", call("symbolic", at("child", ["+", base, 1]), "frame", 0)],
         ["if", ["||", plus, minus], addition, []], ["if", product, mul, []],
@@ -5392,17 +5469,19 @@ def check_scope_index(bodies):
             ["return", 0]], []]] and binder[5:] == [
         guard(tagged("slice"), issue("at", "slice-context", "v")),
         guard(names, ["return", call("bindName", "e", "f", "ctx", 0)]),
-        ["if", tagged("text"), [["set", at("strings"), 1], ["return", 0]], []],
+        ["if", tagged("text"), [["set", at("strings"), 1],
+         ["set", at("strings", 1), call("max", at("strings", 1), "v")], ["return", 0]], []],
         ["var", "j", 0], ["var", "bits", 0],
         ["while", ["<", "j", at("count", "e")], [
             ["set", "bits", ["+", ["*", "bits", 2], call("bind", arg, "f", "ctx")]], advance]],
+        ["if", tagged("#"), [guard(["||", ["!=", "j", 1], "bits"], issue("at", "type", "k")), ["return", 0]], []],
         ["var", "family", ["?:", tagged("neg"), 6, family]],
         ["var", "category", call("operatorType", "family", "j", "bits")],
         guard(["<", "category", 0], issue("at", "type", "k")), ["return", "category"]],
         "bind: incorrect operator typing")
 
     callee = at("spec", "g")
-    bare = ["&&", tagged("id"), ["!", "expected"]]
+    bare = ["&&", ["||", tagged("id"), tagged("at")], ["!", "expected"]]
     scope = call("referenceScope", "ctx", arity, count, at("flowScope"), bare)
     marker = call("referenceMark", "ctx", ["!=", "g", 0], slot)
     destination = at("target", "e")
@@ -5443,7 +5522,7 @@ def check_scope_index(bodies):
             guard(["&&", tagged("slice"), index], wrong_type),
             guard(incompatible, issue("at", "array-range", "name")),
             guard(["!=", at("indexUnit", "d"), at("indexUnit", "expected")], issue("at", "index-unit", "name"))],
-            [guard(["!=", tagged("at"), ["!=", array, 0]], wrong_type),
+            [guard(["&&", ["!=", "k", ["text", "at"]], array], wrong_type),
              guard(["&&", tagged("at"), runtime], ["set", at("orderedUse", "f"), 1]),
              guard(["&&", tagged("at"), index], wrong_type)]], ["return", 0]],
         "bindName: incorrect reference or dependency")
@@ -5627,6 +5706,8 @@ def check_entry_witness(procedures):
     value = at("evalValue", "e")
     require(bodies["sampleCell"] == [
         ["var", "d", at("target", "e")], ["var", "index", first],
+        ["if", ["!", at("extent", "d")], [["set", value, call("byte", arg(at("slot", "e")), "index")],
+                                          ["return", ["!=", value, 0]]], []],
         reject(["||", ["<", "index", 0], [">=", "index", at("extent", "d")]]),
         ["var", "address", call("viewAddress", arg(at("slot", "e")), at("extent", "d"), "index")],
         reject(["||", ["<", "address", 0], [">=", "address", 1024]]),
@@ -5676,6 +5757,38 @@ def check_entry_witness(procedures):
 
     pre = at("pre", "s")
     sample = at("axisSample", "j")
+    def put(expr):
+        return ["do", call("put", expr)]
+
+    # The trial must always be replayed with an actual interned string.
+    start = ["do", call("capture")]
+    finish = ["set", "sample", call("finish")]
+    repeat = [["set", "sample", call("part", ["text", "ABCDEFGH"], ["%", ["-", "sample", 1], 8], 1)], ["var", "copied", 1],
+              ["while", ["<", "copied", "width"], [
+                  ["var", "chunk", call("min", "copied", ["-", "width", "copied"])], start,
+                  put("sample"), put(call("part", "sample", 0, "chunk")), finish,
+                  ["set", "copied", ["+", "copied", "chunk"]]]]]
+    alphabet = ["text", "".join(map(chr, range(32, 127)))]
+    replace = [start, put(call("part", "sample", 0, "index")), put(call("part", alphabet, "offset", 1)),
+               put(call("part", "sample", ["+", "index", 1], ["-", ["-", "width", "index"], 1])), finish]
+    octet = call("byte", "sample", "index")
+    low_byte, high_byte = at("lo", "cell"), at("hi", "cell")
+    amend = [["var", "cell", at("termValue", "t")], ["var", "index", at("lo", "indexRow")],
+             ["var", "offset", call("printableOffset", "index", "width", low_byte, high_byte)],
+             ["if", ["&&", [">=", "offset", 0], ["||", ["<", octet, low_byte], [">", octet, high_byte]]],
+              replace, []]]
+    match = ["&&", ["==", at("termOp", "t"), ["text", "byte"]],
+             ["==", call("knownOrder", at("termA", "t"), at("axisRow", "j"), 1), 0]]
+    fixed = ["==", at("lo", "indexRow"), at("hi", "indexRow")]
+    param_kind = at("paramUnit", ["+", ["*", "s", 8], "param"])
+    materialize = ["if", ["&&", ["==", param_kind, ["text", "$string"]], "sample"], [
+        ["var", "width", call("textBytes", "sample")],
+        ["var", "candidate", ["+", ["%", ["-", "sample", 1], 131072], 1]],
+        ["if", ["&&", ["<=", "candidate", at("strings", 1)], ["==", call("len", "candidate"), "width"]],
+         [["set", "sample", "candidate"]], repeat],
+        ["var", "t", 0], ["while", ["<", "t", at("termCount")], [
+            ["if", match, [["var", "indexRow", at("termB", "t")], ["if", fixed, amend, []]], []],
+            ["set", "t", ["+", "t", 1]]]]], []]
     require(bodies["confirmEntry"] == [
         ["var", "j", 0], ["var", "base", 0],
         ["while", ["<", "j", at("inputs", "s")], [
@@ -5689,7 +5802,8 @@ def check_entry_witness(procedures):
             ["set", sample, ["+", ["?:", "useUpper", at("axisCeil", "j"), at("axisBase", "j")], at("axisOffset", "j")]],
             ["var", "param", ["-", -1, at("axisSource", "j")]],
             ["if", [">=", "param", 0], [
-                outside(sample, at("low", "param"), at("high", "param")), ["set", arg("param"), sample]], []], step]],
+                outside(sample, at("low", "param"), at("high", "param")), ["var", "sample", sample],
+                materialize, ["set", arg("param"), "sample"]], []], step]],
         ["return", ["&&", call("evaluateGuard", pre), at("evalValue", pre)]]],
         "confirmEntry: missing concrete precondition")
 

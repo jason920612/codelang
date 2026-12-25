@@ -2,7 +2,8 @@
 // has unit 0. Only integer literals can adapt to their expected unit.
 // This marker cannot be spelled as a nominal unit. Only checked code
 // using strings needs the corresponding C declarations and cache keys.
-buffer strings[1];
+// Field 1 bounds literal handles for concrete byte reads and guard trials.
+buffer strings[2];
 buffer paramUnit[8200];
 buffer outUnit[1025];
 buffer declaredUnit[32800];
@@ -35,7 +36,7 @@ unverified proc unitPair(a,b,mode,at) uses [stringRule,unitRule,issue,atomCount,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -58,9 +59,21 @@ unverified proc measure(e,f) uses [stringRule,issue,op,loc,val,outUnit,spec,slot
         [outUnit,s] return outUnit[s];
     }
     [measure,child,e,f] var a = measure(child[e*8],f);
+    [k,extent,target,e] if (k=="at" && !extent[target[e]]) {
+        [slot,e] var idx = slot[e];
+        [idx,arity,f,paramUnit,spec,target,e,varUnit,nodeUnit] var source = idx<arity[f] ?
+            paramUnit[spec[f]*8+idx] : target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
+        [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
+        [unitPair,a,at] unitPair(0,a,0,at);
+        [] return 0;
+    }
     [k] if (k=="at" || k=="slice") {
         [unitPair,indexUnit,target,e,a,at] unitPair(indexUnit[target[e]],a,0,at);
         [varUnit,target,e] return varUnit[target[e]];
+    }
+    [k] if (k=="#") {
+        [a] if (a!="$string") { [issue,at,k] issue(at,"type",k); }
+        [] return 0;
     }
     [k] if (k=="neg" || k=="!") {
         [a] if (a=="$string") { [issue,at,k] issue(at,"type",k); }

@@ -70,11 +70,11 @@ unverified proc bounds(s,p) uses [strings,tokenKind,tokenText,currentToken,take,
         [p] if (p) {
             [paramUnit,p] paramUnit[p] = "$string";
             [lower,p] lower[p] = 0;
-            [upper,p] upper[p] = 2147483647;
+            [upper,p] upper[p] = 536870912;
         } else {
             [outUnit,s] outUnit[s] = "$string";
             [outLo,s] outLo[s] = 0;
-            [outHi,s] outHi[s] = 2147483647;
+            [outHi,s] outHi[s] = 536870912;
         }
         [] return 0;
     }
@@ -305,7 +305,7 @@ unverified proc link() uses [nameSlots,extent,varLo,varHi,lower,upper,varUnit,pa
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
 buffer orderedUse[1025];
-unverified proc bind(e,f,ctx) uses [strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
+unverified proc bind(e,f,ctx) uses [max,strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [loc,e] var at = loc[e];
@@ -318,12 +318,20 @@ unverified proc bind(e,f,ctx) uses [strings,orderedUse,wide,spec,bindName,op,val
     }
     [k] if (k=="slice") { [issue,at,v] issue(at,"slice-context",v); }
     [k] if (k=="id" || k=="at" || k=="call") { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
-    [k] if (k=="text") { [strings] strings[0] = 1; [] return 0; }
+    [k] if (k=="text") {
+        [strings] strings[0] = 1;
+        [strings,max,v] strings[1] = max(strings[1],v);
+        [] return 0;
+    }
     [] var j = 0;
     [] var bits = 0;
     [j,count,e] while (j<count[e]) {
         [bits,bind,child,e,j,f,ctx] bits = bits*2+bind(child[e*8+j],f,ctx);
         [j] j = j+1;
+    }
+    [k] if (k=="#") {
+        [j,bits] if (j!=1 || bits) { [issue,at,k] issue(at,"type",k); }
+        [] return 0;
     }
     [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
     [operatorType,family,j,bits] var category = operatorType(family,j,bits);

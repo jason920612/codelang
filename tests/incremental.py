@@ -2121,6 +2121,23 @@ fn same implements Same {
         assert code == cold and "verified=0 proof_hits=2 emitted=0 code_hits=2 cache=unchanged" in log, log
     assert set(work.iterdir()) == {src, cache}
 
+    # Length and byte access are part of the expression and proof keys.
+    # A weakened condition cannot reuse an accepted proof.
+    code = (ROOT / "examples/bytes.cl").read_text(encoding="utf-8")
+    args = (CLC, "emit-c", src, "lastByte", "--strict")
+    for spelling in (code, code.replace("#text == 0", 'text == ""'),
+                     code.replace("#text == 0", "0 == #text")):
+        src.write_text(spelling, encoding="utf-8")
+        cold = execute(*args)[0]
+        assert execute(*args, "--incremental", cache)[0] == cold
+        warm, log = execute(*args, "--incremental", cache)
+        assert warm == cold and "verified=0 proof_hits=3 emitted=0 code_hits=3 cache=unchanged" in log, log
+    before = cache.read_bytes()
+    src.write_text(code.replace("index < #text", "index <= #text"), encoding="utf-8")
+    result, log = execute(*args, "--incremental", cache, ok=False)
+    assert not result and "index-range" in log and cache.read_bytes() == before
+    assert set(work.iterdir()) == {src, cache}
+
     # The native driver must split, link and reuse pointer-valued functions.
     exe = work / "greet.exe"
     build = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, "--strict",

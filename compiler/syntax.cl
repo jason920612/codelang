@@ -244,7 +244,7 @@ unverified proc append(e,a) uses [count,issue,loc,height,childEdge,child,attachO
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
 unverified proc readOperands(k,name,at,depth,level,json) uses [operatorClass,byte,error,operandShape,take,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,append,currentToken] {
-    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" ? 9 : operatorClass(byte(k,0),byte(k,1));
+    [k,operatorClass,byte] var family = k=="call" ? 7 : k=="at" ? 8 : k=="slice" ? 9 : k=="#" ? 5 : operatorClass(byte(k,0),byte(k,1));
     [family] if (!family) { [error] error("operator"); }
     [family] var indexed = family>=8;
     [json,indexed] var close = json || indexed ? "]" : ")";
@@ -284,6 +284,10 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
         [need] need(")");
         [sub] return sub;
+    }
+    [take] if (take("#")) {
+        [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);
+        [append,make,at,inner] return append(make("#",0,at),inner);
     }
     [take] if (take("!")) {
         [parseExpr,depth,level] var inner = parseExpr(8,depth+1,level+1);

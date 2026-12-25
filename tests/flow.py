@@ -20,6 +20,125 @@ def invoke(*args, error=None):
     return p.stdout
 
 
+def check_bytes():
+    src, graph = work / "bytes.cl", work / "bytes.json"
+    code = (root / "examples/bytes.cl").read_text(encoding="utf-8")
+    src.write_text(code, encoding="utf-8")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    assert b'["#","text"]' in graph.read_bytes()
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+    context = json.loads(invoke(clc, "context", src, "byteAt", "text", "--links", "--strict"))
+    assert {node["op"] for site in context["sites"] for node in site["links"]["nodes"]} >= {"#", "at"}
+    assert all(1 in site["reads"] for site in context["sites"])
+
+    def build(data):
+        (work / "bytes.c").write_bytes(data)
+        if msvc:
+            invoke(cc, "/nologo", "/std:c11", "bytes.c", "/Febytes.exe")
+        else:
+            invoke(cc, "-std=c11", "-O1", "-fsigned-char", "bytes.c", "-o", "bytes.exe")
+        return work / "bytes.exe"
+
+    utf8 = "中文🙂"
+    limit = "a" * 4095 + "z"
+    for entry, cases in [
+        ("byteCount", [(("",), 0), ((utf8,), len(utf8.encode())), ((limit,), 4096)]),
+        ("byteAt", [((utf8, str(i)), v) for i, v in enumerate(utf8.encode())] + [((limit, "4095"), 122)]),
+        ("lastByte", [(("",), 0), ((utf8,), utf8.encode()[-1]), ((limit,), 122)])
+    ]:
+        exe = build(invoke(clc, "emit-c", graph, entry, "--strict"))
+        for args, value in cases:
+            assert int(invoke(clc, "run", src, entry, *args, "--strict")) == value
+            assert int(invoke(exe, *args)) == value
+        if entry == "byteAt":
+            invoke(clc, "run", src, entry, "a", "1", "--strict", error="precondition")
+            assert subprocess.run([exe, "a", "1"], cwd=work, timeout=10).returncode == 2
+
+    for command in ("emit-module", "emit-parallel"):
+        module = invoke(clc, command, src, "byteAt", "--strict")
+        assert b"#include" not in module
+        exe = build(module + br"""
+int main(void) {
+    struct cl_string text = {{"\303\251"}};
+    struct cl_result_byteAt r = cl_api_byteAt(text,1);
+    return r.status || r.value != 169 || cl_api_byteAt(text,2).status != 2;
+}
+""")
+        assert not invoke(exe)
+
+    for old, new, error in [
+        ("index < #text", "index <= #text", "index-range"),
+        ("requires index < #text;", "", "index-range"),
+        ("index: 0..4095", "index: -1..4095", "index-range"),
+        ("text[index]", "text[index+1]", "index-range"),
+        ("index < #text", "index < #index", "type"),
+        ("return [text] = #text;", "return [] = #text;", "missing-dependency"),
+        ("#text - 1);", "#text);", "argument-range"),
+        ("[text] if (#text == 0)", "[text] text[0] = 2; [text] if (#text == 0)", "immutable"),
+    ]:
+        assert old in code
+        src.write_text(code.replace(old, new), encoding="utf-8")
+        invoke(clc, "emit-c", src, "byteAt", "--strict", error=error)
+
+    # Give the solver a concrete byte requirement that cannot be met by
+    # the default fill. A conflicting byte or length must never be accepted.
+    pattern = """intent Code(s: string) -> 1..255 {
+    uses []; requires GUARD; ensures result == VALUE;
+}
+fn code implements Code { let t [s] = s; return [t] = t[0]; }
+"""
+    for guard, claim, error in [
+        ('#s == 2 && s[0] == 90 && s[1] == 49', '90', None),
+        ('s == "訪客"', '232', None),
+        ('s == "訪客"', '233', 'proof-required'),
+        ('s == "訪客" && #s != 6', '232', 'empty-domain'),
+        ('#s == 0 && s != ""', '1', 'empty-domain'),
+        ('s[0] == 65 && #s > 0', '65', 'index-range'),
+        ('#s > 0 && s[0] == 90 && s[0] == 65', '90', 'empty-domain'),
+        ('#s > 0', '65', 'proof-required')
+    ]:
+        src.write_text(pattern.replace("GUARD", guard).replace("VALUE", claim), encoding="utf-8")
+        invoke(clc, "check", src, "--strict", error=error)
+
+    # A proof about the original value cannot justify a read after assignment.
+    variable = """intent Head(s: string) -> 1..255 {
+    uses []; requires #s > 0; ensures result == s[0];
+}
+proc head implements Head {
+    [s] var t: string = s;
+    REASSIGN
+    [t] return t[0];
+}
+"""
+    for change, error in [("", None), ('[] t = "";', "index-range"), ('[] t = "Q";', "proof-required")]:
+        src.write_text(variable.replace("REASSIGN", change))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    pair = """intent Pick(s: string, t: string) -> 1..255 {
+    uses []; requires GUARD; ensures result == s[#t - 1];
+}
+fn pick implements Pick { return [s,t] = s[#t - 1]; }
+"""
+    for guard, error in [
+        ("#s > 0 && s == t", None),
+        ("#s > 0 && s == t && s[0] == 90", None),
+        ("#s == 1 && #t == 1 && s != t", None),
+        ("#t > 0 && #t <= #s", None),
+        ("#s > 0 && #t > 0", "index-range"),
+        ("#s > 0 && #t > #s", "index-range"),
+    ]:
+        src.write_text(pair.replace("GUARD", guard))
+        invoke(clc, "check", src, "--strict", error=error)
+
+    src.write_text("""intent Same(s: string, t: string) -> string {
+    uses []; requires #s == 1 && #t == 1; ensures result == t;
+}
+fn same implements Same { return [s] = s; }
+""")
+    invoke(clc, "check", src, "--strict", error="proof-required")
+
+
 def check_strings():
     src, graph = work / "strings.cl", work / "strings.json"
     source = (root / "examples/strings.cl").read_text(encoding="utf-8")
@@ -767,7 +886,7 @@ fn next implements Next {
         ("[last] = last", "[] = last", "missing-dependency"),
         ("[x,previous]", "[x]", "missing-dependency"),
         ("uses [Previous]", "uses []", "missing-dependency"),
-        ("[last] = last", "[last] = last[0]", "unknown-value"),
+        ("[last] = last", "[last] = last[0]", "type"),
         ("[last] = last", "[last] = last + first", "missing-dependency"),
         ("[x,previous] = previous(x)", "[x,previous] = previous(x == 0)", "type"),
         ("[x,previous] = previous(x)", "[x,previous] = previous(x,x)", "arity"),
@@ -5415,6 +5534,7 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     test()
     check_strings()
+    check_bytes()
     check_units()
     check_local_context()
     check_expression_links()

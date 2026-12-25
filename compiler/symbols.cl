@@ -59,8 +59,8 @@ proc operatorType implements OperatorType {
 }
 
 // A block can see only the active scalar and array declarations. A pure
-// let may name another let, including a forward reference, but no let can
-// supply a view or subscript target. Neither contract sees the let slots.
+// let may name another let, including a forward reference, for scalar
+// reads and byte indexing. No let can supply an array view.
 intent ReferenceScope(ctx: -65536..32799, params: 0..8, nodes: 1..32,
                       active: 0..64, bare: 0..1) -> 0..64 {
     uses [];

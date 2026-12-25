@@ -23,7 +23,7 @@ unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
 }
 
 // Print expressions as source (0), graph (1), or C for verified inputs (2).
-unverified proc showExpr(e,mode) uses [emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [k] if (k=="num") {
@@ -49,6 +49,11 @@ unverified proc showExpr(e,mode) uses [emitBytes,op,val,put,num,quote,slot,count
         [mode] if (mode==2) { [emitBytes,v] return emitBytes(v); }
         [quote,v] return quote(v);
     }
+    [k] if (k=="#") {
+        [put,mode] put(mode==2 ? "((long long)cl_text_length(" : "#(");
+        [showExpr,child,e,mode] showExpr(child[e*8],mode);
+        [put,mode] return put(mode==2 ? "))" : ")");
+    }
     [mode,k,slot,e] if (mode==2 && (k=="==" || k=="!=") && slot[e]) {
         [put] put("(cl_text_different("); [showExpr,child,e] showExpr(child[e*8],2);
         [put] put(","); [showExpr,child,e] showExpr(child[e*8+1],2);
@@ -62,6 +67,10 @@ unverified proc showExpr(e,mode) uses [emitBytes,op,val,put,num,quote,slot,count
         }
         [put,v] put(v); [put] put("["); [showExpr,child,e] showExpr(child[e*8],0);
         [put] put(", "); [showExpr,child,e] showExpr(child[e*8+1],0); [put] return put("]");
+    }
+    [mode,k,extent,target,e] if (mode==2 && k=="at" && !extent[target[e]]) {
+        [put] put("((long long)(unsigned char)v"); [num,slot,e] num(slot[e]); [put] put("[");
+        [showExpr,child,e] showExpr(child[e*8],2); [put] return put("])");
     }
     [k] if (k=="at") { [mode] if (mode==2) { [put] put("v"); [num,slot,e] num(slot[e]); } else { [put,v] put(v); } [put] put("["); [showExpr,child,e,mode] showExpr(child[e*8],mode); [put] return put("]"); }
     [k] if (k=="call") {
@@ -200,7 +209,7 @@ unverified proc showC(f,concurrent) uses [outUnit,paramUnit,nodeUnit,updateCount
 unverified proc emitPure(f) uses [strings,outUnit,writeCount,updateCount,extent,put,pureCount,emitUnit,schedule,num,arity,spec,entryOffset,emitInput,pre,showExpr,fnName] {
     [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n");
     [strings] if (strings[0]) {
-        [put] put("#include <string.h>\n#define cl_text_different strcmp\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
+        [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\n");
         [put] put("static inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n");
         [put] put("    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
     }
