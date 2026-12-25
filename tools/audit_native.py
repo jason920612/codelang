@@ -237,7 +237,7 @@ POLICY_RULES = ("strictViolation", "baselinePath")
 TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "reportLimit",
                     "reportSize", "reportMember", "reportLabel", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceEmit",
-                    "traceBindings", "traceExpr", "traceBlock", "traceContract", "traceNodes",
+                    "traceBindings", "traceExpr", "traceBlock", "traceNodes", "bindUpdate",
                     "main", "context", "reportProcs", "effectRecord", "showEffects", "enforce", "emitModule", "traceDictionary")
 TERM_PROCEDURES = ("interval", "copyVal", "sameTermOperand", "arithmeticTerm", "unpackDigit",
                    "rejoinParts", "symbolic", "divide")
@@ -246,7 +246,7 @@ EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit",
                    "bind", "bindName", "checkProcs", "checkBlock", "bindFlow",
                    "checkProcExpr", "readProcs", "graphProcs",
                    "bindBuffers", "summarize",
-                   "traceNodes", "verifyOne", "emitWaves", "showC", "bindBranches",
+                   "traceBlock", "verifyOne", "emitWaves", "showC", "bindBranches",
                    "stepFlow", "nextRoot", "showBlock", "emitFlow")
 ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
                     "confirmEntry", "checkPath")
@@ -7127,18 +7127,17 @@ def check_reachability(procedures, functions, block, record):
               "strictViolation": {"enforce"}, "baselinePath": {"enforce"},
               "enforce": {"main"}, "matchFile": {"enforce"}, "cliFlags": {"main"},
               "cacheCommit": {"main"}, "cacheOpen": {"main"},
-              "traceRows": {"traceBindings", "traceDictionary", "localGraph", "traceExpr",
-                            "traceEmit", "traceBlock", "traceNodes"},
-              "traceRef": {"traceExpr", "traceBlock", "traceNodes"},
-              "traceMode": {"traceExpr", "traceBlock", "traceNodes", "traceDictionary", "traceEmit"},
-              "traceRefs": {"traceExpr", "traceBlock", "traceNodes", "traceDictionary", "traceEmit", "localGraph"},
+              "traceRows": {"traceBindings", "traceDictionary", "localGraph", "traceExpr", "traceEmit", "traceBlock"},
+              "traceFilter": {"traceDictionary", "localGraph", "traceEmit"},
+              "traceRef": {"traceExpr"}, "traceMode": {"traceExpr", "traceDictionary"},
+              "traceRefs": {"traceExpr", "traceDictionary", "traceEmit", "localGraph"},
               "traceDictionary": {"localGraph", "traceEmit"}, "takeAccess": {"traceDictionary"},
               "reportMember": {"showEffects"},
               "traceCalls": {"summarize", "showEffects", "traceExpr", "traceEmit", "localGraph"},
               "localGraph": {"main"}, "traceBlock": {"localGraph", "traceBlock"},
-              "traceContract": {"localGraph"}, "traceNodes": {"localGraph"},
-              "traceEmit": {"traceBlock", "traceContract", "traceNodes"},
-              "traceExpr": {"traceEmit", "traceExpr", "traceBlock", "traceContract", "traceNodes"}}
+              "traceNodes": {"localGraph"},
+              "traceEmit": {"traceBlock", "traceNodes"},
+              "traceExpr": {"traceEmit", "traceExpr", "traceBlock", "traceNodes"}}
     for symbol, users in owners.items():
         require({p["proc"] for p in procedures if symbol in p["uses"]} == users,
                 symbol + ": incompatible graph traversal")
@@ -7181,12 +7180,12 @@ def check_trace_references(functions):
     rule("mergeUse", [["access", [0, 3], [1]], ["accessMode", [0, 3]]], [0, 3],
          post, writes=["access", 0, state], full_post=True)
 
-    writing = ["==", "writing", 1]
+    reading, writing = (["==", "writing", n] for n in (0, 1))
     mode_cell = at("modeCell")
     bit = [0, 1]
-    rule("takeAccess", [["modeCell", [0, 3], [1]], ["writing", bit]], bit,
-         ["?:", writing, ["/", mode_cell, 2], ["%", mode_cell, 2]],
-         writes=["modeCell", 0, ["?:", writing, 0, mode_cell]])
+    rule("takeAccess", [["modeCell", [0, 3], [1]], ["writing", [0, 2]]], bit,
+         ["?:", reading, ["%", mode_cell, 2], ["?:", writing, ["/", mode_cell, 2], 0]],
+         writes=["modeCell", 0, ["?:", reading, mode_cell, 0]])
     def section(i):
         return ["==", "section", i]
 
@@ -7371,20 +7370,16 @@ def check_trace_storage(procedures, functions):
         return operations(bodies[name])
 
     require(block("localGraph")[5:] == [
-        ["if", "s", [["do", call("traceContract", "s")]], []],
-        ["if", at("body", "f"), [["do", call("traceBlock", "f", at("body", "f"), at("arity", "f"),
-                                               ["!", "s"], 0, ["text", "body"])]], []],
-        ["if", "s", [["do", call("traceNodes", "f")]], []],
-        ["return", call("put", ["text", "]}"])]]
-        and block("traceNodes")[0] == ["var", "j", ["?:", at("body", "f"), at("nodeCount", "f"), 0]],
-        "localGraph: incorrect split or body order")
+        ["if", "s", [["do", call("traceNodes", "f", "s")]], []],
+        ["do", call("traceBlock", "f", at("body", "f"), at("arity", "f"), ["!", "s"], 0, ["text", "body"])],
+        ["return", call("put", ["text", "]}"])]], "localGraph: incorrect split or body order")
     require(block("localGraph")[:5] == [
         ["do", ["call", "startTrace", cell("traceRows"), "traceSite", "tracePrinted",
                 at("traceRefs"), at("traceCalls")]],
         ["var", "s", ["?:", ["<=", "f", at("pureCount")], at("spec", "f"), 0]],
         ["do", ["call", "traceBindings", "f", "s", at("body", "f")]],
         ["do", ["call", "traceDictionary", "f", "name"]],
-        ["set", at("traceFilter", 1), ["?:", "links", ["?:", "s", 1, 2], 0]]],
+        ["set", at("traceFilter", 1), ["+", ["*", 2, ["!", "s"]], "links"]]],
         "localGraph: missing reset or wrong definition")
 
     def reserve(table, row, capacity, detail):
@@ -7410,19 +7405,35 @@ def check_trace_storage(procedures, functions):
     wildcard = ["text", "--locals"]
     def matches(key):
         return call("traceMatch", "selector", wildcard, at("traceRows", key))
-    require(len(emit) == 11 and emit[:5] == [
+    advance = ["set", "j", ["+", "j", 1]]
+    tag = lambda k: ["==", "k", ["text", k]]
+    def when(test, *ops):
+        return ["if", test, list(ops), []]
+
+    def do(name, *args):
+        return ["do", call(name, *args)]
+
+    require(len(emit) == 18 and emit[:6] == [
+        ["var", "raw", ["/", at("traceFilter", 1), 2]],
+        ["var", "dest", ["?:", tag("set"), "extra", 0]],
+        ["var", "index", ["?:", tag("updates"), "extra", 0]],
+        ["var", "defines", ["?:", tag("var"), at("traceVar", "extra"),
+                            ["?:", ["||", tag("let"), tag("return")], "extra", 0]]],
+        when("value", do("traceExpr", "value", "raw", 1, 0)),
+        when("defines", do("traceExpr", 0, "defines", 2, 0))],
+        "traceEmit: incorrect value or definition order")
+    require(emit[6:11] == [
                 ["var", "current", call("traceSiteId", "traceSite", "parent")],
                 ["var", "selector", at("traceFilter")],
                 ["var", "hit", ["?:", "subject", matches("subject"), ["==", "selector", wildcard]]],
                 ["var", "j", at("traceRefs")], ["while", ["&&", "j", ["!", "hit"]],
                     [["set", "hit", matches(at("traceRefs", "j"))], decrement]]]
-            and emit[5][:2] == ["if", "hit"] and emit[5][3] == [
-                ["set", "j", at("traceRefs")],
-                ["while", "j", [["set", at("traceMode", at("traceRefs", "j")), 0], decrement]]]
-            and emit[6:] == [
-                ["set", at("traceRefs"), 0], ["set", "j", at("traceCalls")],
-                ["while", "j", [["set", at("traceBits", ["/", ["-", at("traceCalls", "j"), 1], 32]), 0], decrement]],
-                ["set", at("traceCalls"), 0], ["return", "current"]]
+            and emit[11][:2] == ["if", "hit"] and emit[11][3] == [do("traceDictionary", 0, 2)]
+            and emit[12:14] == [["set", "j", 1], ["while", ["<=", "j", at("traceCalls")], [
+                when("hit", when([">", "j", 1], do("put", ["text", ","])), do("quote", at("traceCalls", "j"))),
+                ["set", at("traceBits", ["/", ["-", at("traceCalls", "j"), 1], 32]), 0], advance]]]
+            and emit[14][:2] == ["if", "hit"] and emit[14][3] == []
+            and emit[15:] == [["set", at("traceRefs"), 0], ["set", at("traceCalls"), 0], ["return", "current"]]
             and sum(s[1] == "return" for s in graph_statements(bodies["traceEmit"])) == 1,
             "traceEmit: stale site state or invalid parent")
 
@@ -7443,7 +7454,7 @@ def check_trace_storage(procedures, functions):
             and calls("context", "effectRecord") == [["f", 1]]
             and calls("effectRecord", "showEffects") == [[0], ["f"]],
             "incorrect direct or reachable effect request")
-    visible = emit[5][2]
+    visible = emit[11][2]
     require(visible[:3] == [
                 ["do", call("put", ["?:", at("tracePrinted"), ["text", ',{"id":'], ["text", '{"id":']])],
                 ["set", at("tracePrinted"), 1], ["do", call("num", "current")]]
@@ -7452,25 +7463,24 @@ def check_trace_storage(procedures, functions):
                 ["do", call("put", ["text", '],"writes":['])], ["do", call("traceDictionary", 0, 1)],
                 ["do", call("put", ["text", '],"targets":['])]]
             and visible[18] == ["if", "subject", [["do", call("num", "subject")]], []]
-            and calls("traceEmit", "traceDictionary") == [[0, 0], [0, 1]],
+            and calls("traceEmit", "traceDictionary") == [[0, 0], [0, 1], [0, 2]],
             "traceEmit: wrong access projection or order")
     check_command_routes(block("main"))
-    advance = ["set", "j", ["+", "j", 1]]
     expr = block("traceExpr")
-    tag = lambda k: ["==", "k", ["text", k]]
     limit = ["<", "j", at("count", "e")]
     access = call("traceInputMode", "calleeSpec", at("updateCount", ["+", ["*", "calleeSpec", 8], "j"]))
-    require(expr[:3] == [["var", "k", at("op", "e")], ["var", "g", at("target", "e")], ["var", "binding", 0]]
-            and expr[3][1:3] == [["||", ["||", ["||", tag("id"), tag("at")], tag("slice")], tag("span")], [
-                ["set", "binding", ["?:", ["&&", "raw", "g"], at("traceGlobal", "g"), at("traceSlots", at("slot", "e"))]],
-                ["if", ["!", "pass"], [trace_reference("binding", "mode")], []]]]
-            and expr[4:6] == [["var", "calleeSpec", 0], ["if", tag("call"), [
-                ["if", ["!", "pass"], record, []],
-                ["if", ["&&", "g", ["<=", "g", at("pureCount")]], [["set", "calleeSpec", at("spec", "g")]], []]], []]],
+    reference = ["!", "e"]
+    for form in ("id", "at", "slice", "span"):
+        reference = ["||", reference, tag(form)]
+    resolved = ["?:", ["&&", "raw", "g"], at("traceGlobal", "g"), at("traceSlots", at("slot", "e"))]
+    require(expr[:6] == [["var", "k", at("op", "e")], ["var", "g", at("target", "e")], ["var", "binding", 0],
+                when(reference, ["set", "binding", ["?:", "e", resolved, "raw"]],
+                     when(["!", "pass"], trace_reference("binding", "mode"))),
+                ["var", "calleeSpec", 0], when(tag("call"), ["set", "calleeSpec", at("spec", "g")],
+                                              when(["!", "pass"], *record))],
             "traceExpr: wrong binding or callee")
     require(expr[6:9] == [["var", "j", 0], ["while", limit, [
-                ["var", "a", trace_operand()], ["var", "useMode", access],
-                ["do", call("traceExpr", "a", "raw", "useMode", "pass")],
+                do("traceExpr", trace_operand(), "raw", access, "pass"),
                 ["if", "pass", [["set", "pass", 2]], []], advance]],
                 ["if", ["!", "pass"], [["return", 0]], []]]
             and expr[17:19] == [["set", "j", 0], ["while", limit, [
@@ -7492,51 +7502,71 @@ def check_trace_storage(procedures, functions):
             and params[6][2][-1] == advance,
             "traceExpr: incorrect argument mapping")
 
-    links = visible[-2]
-    require(links[:2] == ["if", at("traceFilter", 1)] and links[2][:5] == [
-        ["var", "raw", ["==", at("traceFilter", 1), 2]],
-        ["var", "dest", ["?:", tag("set"), "extra", 0]],
-        ["var", "index", ["?:", tag("updates"), "extra", 0]],
-        ["var", "length", ["?:", ["&&", tag("var"), at("lengthName", "extra")],
-                           at("traceSlots", at("lengthSlot", "extra")), 0]],
-        ["var", "defines", ["?:", tag("var"), at("traceVar", "extra"),
-                            ["?:", ["||", tag("let"), tag("return")], "extra", 0]]]]
-        and calls("traceEmit", "traceExpr") == [
-            ["dest", "raw", 2, 1], ["index", 0, 1, 1], ["value", "raw", 1, ["?:", ["||", "dest", "index"], 2, 1]]],
-        "traceEmit: incorrect expression roots")
-    statements = block("traceBlock")[0][2]
+    links = emit[14][2][1]
+    length = ["?:", ["&&", tag("var"), at("lengthName", "extra")], at("traceSlots", at("lengthSlot", "extra")), 0]
+    require(links[:2] == ["if", ["%", at("traceFilter", 1), 2]] and links[2][0] == ["var", "length", length]
+            and links[2][-4:-1] == [
+                when("dest", do("traceExpr", "dest", "raw", 2, 1)),
+                when("index", do("traceExpr", "index", 0, 1, 1)),
+                when("value", do("traceExpr", "value", "raw", 1, ["?:", ["||", "dest", "index"], 2, 1]))]
+            and len(calls("traceEmit", "traceExpr")) == 5, "traceEmit: incorrect expression roots")
+
+    # A declaration becomes visible only after its initializer. An operand
+    # with no expression node uses its binding ID on pass zero.
     declaration = at("traceVar", "i")
-    result_id = ["+", at("arity", "f"), 1]
+    lhs, rhs = at("lhs", "i"), at("rhs", "i")
+    proof = ["text", "proof"]
+    scoped = ["?:", ["||", tag("seal"), tag("release")], at("traceSlots", at("slot", rhs)), 0]
+    extra = ["?:", tag("var"), "i", ["?:", ["&&", tag("return"), ["!", "raw"]], ["+", at("arity", "f"), 1], lhs]]
+    def annotation(name, prefix):
+        return do("traceEmit", ["text", name], at(prefix + "Line", "i"), at(prefix + "Deps", "i"),
+                  "site", proof, 0, at(prefix + "Expr", "i"), 0)
+
+    def branch(row, arm):
+        child = at(row, "i")
+        return when(child, do("traceBlock", "f", child, "n", "raw", "site", arm))
+
+    split = at("split", "f")
+    require(block("traceBlock") == [
+        ["while", "i", [
+            ["var", "k", at("action", "i")], when(lhs, do("traceExpr", lhs, "raw", 2, 0)),
+            when(at("lengthName", "i"), do("traceExpr", 0, at("traceSlots", at("lengthSlot", "i")), 1, 0)),
+            ["var", "subject", scoped], ["var", "extra", extra],
+            ["var", "site", call("traceEmit", "k", at("stLine", "i"), at("deps", "i"), "parent", "arm",
+                                 "subject", ["?:", "subject", 0, rhs], "extra")],
+            when(tag("var"), do("traceSlot", "traceSlots", "n", declaration, at("traceRows"),
+                                at("traceRows", declaration), at("variable", "i"), at("varLine", "i")),
+                 ["set", "n", ["+", "n", 1]]),
+            when(at("invExpr", "i"), annotation("invariant", "inv"), annotation("decreases", "rank")),
+            branch("yes", ["?:", tag("while"), ["text", "body"], ["text", "then"]]), branch("no", ["text", "else"]),
+            ["set", "i", at("after", "i")]]],
+        when(["&&", ["!", "parent"], split], ["var", "idx", at("splitSlot", "f")],
+             when(["<", "idx", 0], do("issue", at("splitLine", "f"), ["text", "unknown-value"], split)),
+             do("traceExpr", 0, at("traceSlots", "idx"), 1, 0),
+             do("traceEmit", ["text", "split"], at("splitLine", "f"), 0, 0, proof, 0, 0, 0)),
+        ["return", 0]], "traceBlock: incorrect reference, scope or split order")
+
+    # Only procedures may update arrays, so k is still zero at the first
+    # dataflow node. Check both the prerequisite and the ordered site walk.
+    target = at("traceSlots", ["-", at("updateParam", "u"), ["*", "s", 8]])
     dest = at("traceSlots", ["-", ["+", at("arity", "f"), "d"], ["*", "f", 32]])
-    require(statements[2] == ["if", at("lengthName", "i"), [
-                trace_reference(at("traceSlots", at("lengthSlot", "i")), 1)], []]
-            and statements[5:7] == [
-                ["if", tag("var"), [["do", call("traceSlot", "traceSlots", "n", declaration, at("traceRows"),
-                                                   at("traceRows", declaration), at("variable", "i"), at("varLine", "i"))],
-                                    trace_reference(declaration, 2), ["set", "n", ["+", "n", 1]]], []],
-                ["if", ["&&", tag("return"), ["!", "raw"]], [trace_reference(result_id, 2)], []]]
-            and block("traceNodes")[1][2][2] == trace_reference(dest, 2),
-            "traceRef: incorrect reference or access mode")
-    require(statements[7] == ["var", "extra", ["?:", tag("var"), "i",
-            ["?:", ["&&", tag("return"), ["!", "raw"]], ["+", at("arity", "f"), 1], at("lhs", "i")]]],
-            "traceBlock: incorrect definition or destination")
-    require(statements[3:5] == [
-        ["var", "subject", 0], ["if", ["||", tag("seal"), tag("release")],
-         [["set", "subject", at("traceSlots", at("slot", at("rhs", "i")))]],
-         [["do", call("traceExpr", at("rhs", "i"), "raw", 1, 0)]]]],
-        "traceBlock: incorrect scoped target")
-    require(block("traceContract")[2][2][:2] == [
-        ["var", "u", ["+", ["*", "s", 16], "k"]], ["var", "p", at("updateParam", "u")]],
-        "traceContract: incorrect update parameter")
-    target = at("traceSlots", ["-", "p", ["*", "s", 8]])
-    for owner, roots in {
-        "traceBlock": [["subject", ["?:", "subject", 0, at("rhs", "i")], "extra"],
-                       [0, at("invExpr", "i"), 0], [0, at("rankExpr", "i"), 0]],
-        "traceContract": [[0, at("pre", "s"), 0], [target, at("updateValue", "u"), at("updateIndex", "u")],
-                          [0, at("post", "s"), 0]],
-        "traceNodes": [[0, at("nodeExpr", "d"), dest], [0, 0, 0]],
-    }.items():
-        require([args[-3:] for args in calls(owner, "traceEmit")] == roots, owner + ": incorrect site target or expression")
+    contract = ["text", "contract"]
+    step = ["set", "k", ["+", "k", 1]]
+    result = ["?:", at("multiResult", "s"), ["text", "allows"], ["text", "ensures"]]
+    kind = ["?:", ["==", at("nodeName", "d"), ["text", "result"]], ["text", "return"], ["text", "let"]]
+    require(block("bindUpdate")[0] == when(["&&", at("updateSize", "s"), ["!", at("body", "f")]],
+            do("issue", at("intentLine", "s"), ["text", "update-context"], at("intentName", "s")))
+            and block("traceNodes") == [
+        when(at("pre", "s"), do("traceEmit", ["text", "requires"], at("preLine", "s"), 0, 0, contract, 0, at("pre", "s"), 0)),
+        ["var", "k", 0], ["while", ["<", "k", at("updateSize", "s")], [
+            ["var", "u", ["+", ["*", "s", 16], "k"]], do("traceExpr", at("updateIndex", "u"), 0, 1, 0),
+            do("traceEmit", ["text", "updates"], at("updateLine", "u"), 0, 0, contract, target,
+               at("updateValue", "u"), at("updateIndex", "u")), step]],
+        do("traceEmit", result, at("postLine", "s"), 0, 0, contract, 0, at("post", "s"), 0),
+        ["while", ["&&", ["!", at("body", "f")], ["<", "k", at("nodeCount", "f")]], [
+            ["var", "d", at("order", ["+", ["*", "f", 32], "k"])],
+            do("traceEmit", kind, at("nodeLine", "d"), at("nodeDeps", "d"), 0, ["text", "body"], 0, at("nodeExpr", "d"), dest), step]],
+        ["return", 0]], "traceNodes: incorrect update or node order")
 
 
 def check_product_evidence(procedures, functions):
@@ -9319,9 +9349,9 @@ def check_scope_index(bodies):
         "resolve: stale local or view slot")
     idx = ["var", "idx", at("splitSlot", "f")]
     require(bodies["verifyOne"][0] == proof_selection(), "verifyOne: incorrect split parameter")
-    require(sequence("traceNodes", idx, miss("idx", split, at("splitLine", "f")),
-                     trace_reference(at("traceSlots", "idx"), 1)),
-            "traceNodes: incorrect split parameter")
+    require(sequence("traceBlock", idx, miss("idx", split, at("splitLine", "f")),
+                     ["do", call("traceExpr", 0, at("traceSlots", "idx"), 1, 0)]),
+            "traceBlock: incorrect split parameter")
 
     deps = at("nodeDeps", "ctx")
     edge_list = ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], deps]

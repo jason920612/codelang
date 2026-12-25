@@ -641,7 +641,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_format_output, "incorrect report output"),
         ("invoke", "frameArgument(env[argumentSlot(frame, j), 1]",
          "frameArgument(env[argumentSlot(0 * frame, j), 1]", check_frame_access, "incorrect frame or slot"),
-        ("traceEmit", "traceMode[traceRefs[j]] = 0;", "traceMode[0 * traceRefs[j]] = 0;",
+        ("traceEmit", "traceDictionary(0, 2);", "traceDictionary(0, 0);",
          check_trace_storage, "stale site state"),
         ("boundary", "rangeGuard(lower[p], upper[p])", "rangeGuard(upper[p], lower[p])",
          check_argument_layout, "incorrect argument guards"),

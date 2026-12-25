@@ -1991,8 +1991,8 @@ def check_symbol_writes(procedures, specs, buffers):
         ("traceBindings", "traceDeclare", {"traceRows", "traceGlobal"}),
         ("traceBlock", "traceSlot", {"traceSlots"}),
         *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 2]
-    reference_writers = {"traceExpr": 1, "traceBlock": 3, "traceNodes": 2}
-    reference_clears = {("traceEmit", "traceMode"), ("traceEmit", "traceRefs"), ("traceDictionary", "traceMode")}
+    reference_writers = {"traceExpr": 1}
+    reference_clears = {("traceEmit", "traceRefs"), ("traceDictionary", "traceMode")}
     node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
     effect_writers = {("bindBuffers", "edgeMode"): ("mergeUse", "idx"),
                       ("checkProcExpr", "edgeMode"): ("mergeUse", "idx"),
@@ -3249,7 +3249,7 @@ def check(source, graph, effects):
             ("resolve", ["at", "wave", "n"], ["at", "wave", "i"]),
             ("resolve", ["at", "declSlot", "j"], ["at", "declSlot", 0]),
             ("verifyOne", ["at", "splitSlot", "f"], ["at", "splitSlot", 0]),
-            ("traceNodes", ["at", "splitSlot", "f"], ["at", "splitSlot", 0]),
+            ("traceBlock", ["at", "splitSlot", "f"], ["at", "splitSlot", 0]),
             ("link", ["slice", "varHi", "d", 1], ["slice", "varHi", "p", 1]),
             ("link", ["slice", "local", ["*", "f", 64], 64], ["slice", "local", 0, 64]),
             ("bind", ["call", "operatorType", "family", "j", "bits"], ["call", "operatorType", "family", "bits", "j"]),
@@ -3869,8 +3869,11 @@ def check(source, graph, effects):
              ["call", "traceParameterCell", "f", 0, ["at", "arity", "f"]]),
             ("traceExpr", ["call", "traceParameterCell", "g", "j", ["at", "arity", "g"]],
              ["call", "traceParameterCell", "e", "j", ["at", "arity", "g"]]),
-            ("traceExpr", ["call", "traceExpr", "a", "raw", "useMode", "pass"],
-             ["call", "traceExpr", "a", "raw", 1, "pass"]),
+            ("traceExpr", ["!", "e"], 0),
+            ("traceExpr", ["at", "spec", "g"], ["at", "spec", 0]),
+            ("traceExpr", ["call", "traceExpr", ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", ["at", "count", "e"]],
+                           "raw", ["call", "traceInputMode", "calleeSpec", ["at", "updateCount", ["+", ["*", "calleeSpec", 8], "j"]]], "pass"],
+                          ["call", "traceExpr", 1, "raw", 1, "pass"]),
             ("traceExpr", ["slice", "traceMode", "binding", 1], ["slice", "traceMode", 1, 1]),
             ("traceExpr", ["slice", "traceRefs", ["+", ["at", "traceRefs", 0], 1], 1],
              ["slice", "traceRefs", ["at", "traceRefs", 0], 1]),
@@ -3878,8 +3881,12 @@ def check(source, graph, effects):
             ("traceDictionary", ["call", "takeAccess", ["slice", "traceMode", "id", 1], "selector"],
              ["call", "takeAccess", ["slice", "traceMode", "id", 1], 0]),
             ("traceDictionary", [">", "pos", ["at", "traceRows", 0]], [">=", "pos", ["at", "traceRows", 0]]),
-            ("traceBlock", ["slice", "traceMode", ["+", ["at", "arity", "f"], 1], 1],
-             ["slice", "traceMode", ["at", "arity", "f"], 1]),
+            ("traceBlock", ["+", ["at", "arity", "f"], 1], ["at", "arity", "f"]),
+            ("traceBlock", ["!", "parent"], 1),
+            ("traceBlock", ["call", "traceExpr", 0, ["at", "traceSlots", "idx"], 1, 0], 0),
+            ("traceEmit", ["call", "traceExpr", 0, "defines", 2, 0], ["call", "traceExpr", 0, "defines", 1, 0]),
+            ("traceEmit", ["call", "traceExpr", "value", "raw", 1, 0], ["call", "traceExpr", "value", 0, 1, 0]),
+            ("traceEmit", ["call", "traceDictionary", 0, 2], ["call", "traceDictionary", 0, 0]),
             ("traceEmit", ["call", "traceDictionary", 0, 1], ["call", "traceDictionary", 0, 0]),
             ("traceEmit", ["call", "traceDictionary", 0, 0], ["call", "traceDictionary", 0, 1]),
             ("traceExpr", ["at", "traceGlobal", "g"], ["at", "traceGlobal", "e"]),
@@ -3935,17 +3942,20 @@ def check(source, graph, effects):
              ["call", "traceExpr", "dest", "raw", 1, 1]),
             ("traceEmit", ["call", "num", "subject"], ["call", "num", "current"]),
             ("traceBlock", ["at", "traceSlots", ["at", "slot", ["at", "rhs", "i"]]], 0),
-            ("traceContract", ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
-             ["at", "traceSlots", ["%", ["-", "p", "s"], 8]]),
-            ("traceContract", ["at", "updateParam", "u"], ["at", "updateParam", "k"]),
+            ("traceNodes", ["call", "traceExpr", ["at", "updateIndex", "u"], 0, 1, 0],
+             ["call", "traceExpr", ["at", "updateValue", "u"], 0, 1, 0]),
+            ("traceNodes", ["!", ["at", "body", "f"]], 1),
+            ("traceNodes", ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
+             ["at", "traceSlots", ["%", ["at", "updateParam", "u"], 8]]),
+            ("traceNodes", ["at", "updateParam", "u"], ["at", "updateParam", "k"]),
             ("traceBlock", ["?:", "subject", 0, ["at", "rhs", "i"]], ["at", "rhs", "i"]),
-            ("traceContract", ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
-                               ["text", "contract"], ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
+            ("traceNodes", ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
+                               ["text", "contract"], ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
                                ["at", "updateValue", "u"], ["at", "updateIndex", "u"]],
              ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
-              ["text", "contract"], ["at", "traceSlots", ["-", "p", ["*", "s", 8]]],
+              ["text", "contract"], ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
               ["at", "updateIndex", "u"], ["at", "updateValue", "u"]]),
-            ("traceNodes", ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0,
+            ("traceBlock", ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0,
                             ["text", "proof"], 0, 0, 0],
              ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0, ["text", "proof"], 0, 1, 0]),
             ("main", ["call", "localGraph", "i", ["text", "--locals"], "links"],
@@ -3987,16 +3997,13 @@ def check(source, graph, effects):
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing reference rule")
-        for name in ("localGraph", "traceEmit"):
-            changed = json.loads(json.dumps(graph["procedures"]))
-            body = next(p["body"] for p in changed if p["proc"] == name)
-            if name == "localGraph":
-                body[0][2][2][2] = 1  # Reset the first name instead of the count.
-            else:
-                reset = next(s for s in graph_statements(body)
-                             if s[1] == "set" and s[2][:2] == ["at", "traceMode"])
-                reset[2][2] = "j"  # Clear ordinal instead of binding ID on filtered sites.
-            rejects(lambda: check_trace_storage(changed, graph["functions"]), name + ": incorrect local graph storage")
+        setup = next(p["body"] for p in graph["procedures"] if p["proc"] == "localGraph")
+        changed = mutate_body("localGraph", setup[0][2][2], ["slice", "traceRows", 1, 1])
+        rejects(lambda: check_trace_storage(changed, graph["functions"]), "localGraph: reset first name instead of count")
+        # The same two calls in reverse order would list a write before the RHS references.
+        summary = next(p["body"] for p in graph["procedures"] if p["proc"] == "traceEmit")
+        changed = mutate_body("traceEmit", summary, [*summary[:4], summary[5], summary[4], *summary[6:]])
+        rejects(lambda: check_trace_storage(changed, graph["functions"]), "traceEmit: definition before initializer")
         for name, needle, replacement in [
             ("checkPath", ["call", "storeRow", ["slice", "paths", "f", 1], 1024],
              ["call", "storeRow", ["slice", "paths", "f", 1], 2048]),

@@ -1,14 +1,14 @@
-// A read pass preserves both bits. The write pass returns the last
-// bit and clears the cell before the next record uses the same table.
-intent TakeAccess(modeCell[1]: 0..3, writing: 0..1) -> 0..1 {
+// Pass 0 reads without clearing. Pass 1 reports the write bit and clears.
+// Pass 2 discards both bits from a filtered site without emitting an ID.
+intent TakeAccess(modeCell[1]: 0..3, writing: 0..2) -> 0..1 {
     uses [];
-    updates modeCell[0] = writing == 1 ? 0 : modeCell[0];
-    ensures result == (writing == 1 ? modeCell[0] / 2 : modeCell[0] % 2);
+    updates modeCell[0] = writing == 0 ? modeCell[0] : 0;
+    ensures result == (writing == 0 ? modeCell[0] % 2 : writing == 1 ? modeCell[0] / 2 : 0);
 }
 proc takeAccess implements TakeAccess {
     [modeCell] var bits: 0..3 = modeCell[0];
-    [modeCell,writing,bits] modeCell[0] = writing == 1 ? 0 : bits;
-    [writing,bits] return writing == 0 ? bits % 2 : bits / 2;
+    [modeCell,writing,bits] modeCell[0] = writing == 0 ? bits : 0;
+    [writing,bits] return writing == 2 ? 0 : writing == 0 ? bits % 2 : bits / 2;
 }
 
 // The first two lists show direct accesses. A reachable report adds

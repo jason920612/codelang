@@ -1331,9 +1331,13 @@ string(REPLACE "versionA != versionB || ownerA != ownerB" "versionA != versionB 
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "combined: 0..3 = accessMode == 0" "combined: 0..3 = accessMode == 1" broken "${original}")
 reject("${broken}" "update-value access|proof-required MergeUse")
-string(REPLACE "modeCell[0] = writing == 1 ? 0 : bits" "modeCell[0] = writing == 0 ? 0 : bits" broken "${original}")
+string(REPLACE "modeCell[0] = writing == 0 ? bits : 0" "modeCell[0] = writing == 1 ? 0 : bits" broken "${original}")
 reject("${broken}" "update-value modeCell")
-string(REPLACE "return writing == 0 ? bits % 2" "return writing == 1 ? bits % 2" broken "${original}")
+string(REPLACE "return writing == 2 ? 0 : writing == 0" "return writing == 2 ? 1 : writing == 0" broken "${original}")
+reject("${broken}" "proof-required TakeAccess")
+string(REPLACE "modeCell[0] = writing == 0 ? bits : 0" "modeCell[0] = writing == 0 ? 0 : bits" broken "${original}")
+reject("${broken}" "update-value modeCell")
+string(REPLACE "return writing == 2 ? 0 : writing == 0" "return writing == 2 ? 0 : writing == 1" broken "${original}")
 reject("${broken}" "proof-required TakeAccess")
 string(REPLACE "[entry] return entry == 0" "[entry] return entry == 1" broken "${original}")
 reject("${broken}" "proof-required AccessPrefix")
@@ -2405,8 +2409,8 @@ reject("${broken}" "update-value parentPeak")
 string(REPLACE "includePeak(resumeAt,parentPeak[0],ownPeak[0]);"
                "includePeak(resumeAt*0,parentPeak[0],ownPeak[0]);" broken "${original}")
 reject("${broken}" "update-value parentPeak")
-string(REPLACE "return writing == 0 ? bits % 2 : bits / 2;"
-               "return writing == 0 ? bits % 2 : bits % 2;" broken "${original}")
+string(REPLACE "return writing == 2 ? 0 : writing == 0 ? bits % 2 : bits / 2;"
+               "return writing == 2 ? 0 : writing == 0 ? bits % 2 : bits % 2;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) TakeAccess")
 # Alter just the implementation. Duplicate registration must leave both
 # directions unchanged, and an edge must never be rebound to a new target.

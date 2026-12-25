@@ -495,15 +495,15 @@ proc other implements Other { [temp] return temp; }
 
 def check_filtered_access(invoke):
     # The first two sites are hidden by a query for b. Both touch x. A
-    # stale mode would prevent x from acquiring an ID in the visible site.
+    # stale mode would suppress x, and a stale call bit would suppress empty.
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         source, wire = root / "access.cl", root / "access.json"
         source.write_text("""unverified proc empty() uses [] { [] return 0; }
-unverified proc tracked(a,b) uses [] {
+unverified proc tracked(a,b) uses [empty] {
     [a] var x = a;
-    [x] x = x+1;
-    [x,b] x = x+b;
+    [x,empty] x = x+empty();
+    [x,b,empty] x = x+b+empty();
     [b,x] return b+x;
 }
 """)
@@ -516,10 +516,10 @@ unverified proc tracked(a,b) uses [] {
                 suffix = ("--links",) if flag == "--links" else ()
                 invoke("context", "empty", "missing", *suffix, source=path, error="unknown-variable missing")
                 named = invoke("context", "tracked", "b", *suffix, source=path)
-                actual = [[s["id"], s["reads"], s["writes"]] for s in named["sites"]]
+                actual = [[s["id"], s["reads"], s["writes"], s["calls"]] for s in named["sites"]]
                 require(named["variable"] == "b" and same_json(named["matches"], [2])
-                        and same_json(actual, [[3, [3, 2], [3]], [4, [2, 3], []]]),
-                        f"{path}: leaked access mode or wrong read/write order")
+                        and same_json(actual, [[3, [3, 2], [3], ["empty"]], [4, [2, 3], [], []]]),
+                        f"{path}: leaked access mode or call, or wrong read/write order")
 
 
 def check_body_boundaries(invoke):
@@ -528,7 +528,7 @@ def check_body_boundaries(invoke):
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "ordered.cl"
         wire = source.with_suffix(".json")
-        prefix = """intent Echo(len: 0..1) -> 0..1 { uses []; ensures result == len; }
+        prefix = """intent Echo(len: 0..2) -> 0..2 { uses []; ensures result == len; }
 proc echo implements Echo {
     [len] if (len == 0) {
         [len] var put = len;
@@ -537,6 +537,7 @@ proc echo implements Echo {
         [len] var later = len;
         [later] return later;
     }
+    proof { split len at 1; }
 }
 intent Zero() -> 0..0 { uses []; ensures result == 0; }
 fn zero implements Zero { return [] = 0; }
@@ -555,6 +556,10 @@ unverified proc last() uses [] { [] var lastRaw = 2; [lastRaw] return lastRaw; }
         wire.write_text(json.dumps(invoke("graph", source=source)))
         for path in (source, wire):
             views = invoke("context", "--links", source=path)["functions"]
+            sites = views[0]["sites"]
+            require([s["id"] for s in sites if s["kind"] == "split"] == [len(sites)]
+                    and sites[-1]["parent"] == 0 and sites[-1]["reads"] == [1],
+                    f"{path}: split must be last, once, outside both arms")
             require([[b["name"] for b in v["bindings"]] for v in views] ==
                     [["x", "result", "left", "right"], ["result"], ["firstRaw"], ["lastRaw"]],
                     f"{path}: declarations crossed a body boundary")
