@@ -312,3 +312,43 @@ proc reverseSum implements ReverseSum {
     [matchSecond,firstId] return matchSecond == 0 ? 0 : firstId;
 }
 
+
+// The same truncated division supplies both the whole part and the
+// remainder. No step needs to negate the smallest signed dividend.
+intent MultipleRange<i64>(endpoints[2]: -9223372036854775808..9223372036854775807,
+    minimum: -9223372036854775808..9223372036854775807,
+    maximum: -9223372036854775808..9223372036854775807,
+    limit: 0..9223372036854775807, residue: 0..1) -> 0..0 {
+    uses [WholeEdge,RemainderEdge];
+    updates endpoints[0] = residue == 1 ? (minimum < -limit ? -limit : minimum > 0 ? 0 : minimum) :
+        (minimum <= 0 ? minimum : minimum <= limit ? 0 : minimum - limit);
+    updates endpoints[1] = residue == 1 ? (maximum > limit ? limit : maximum < 0 ? 0 : maximum) :
+        (maximum >= 0 ? maximum : maximum >= -limit ? 0 : maximum + limit);
+    ensures result == 0;
+}
+proc multipleRange implements MultipleRange {
+    [residue] if (residue == 1) {
+        [endpoints,remainderEdge,minimum,limit] endpoints[0] = remainderEdge(minimum,limit,0);
+        [endpoints,remainderEdge,maximum,limit] endpoints[1] = remainderEdge(maximum,limit,1);
+    } else {
+        [endpoints,wholeEdge,minimum,limit] endpoints[0] = wholeEdge(minimum,limit,0);
+        [endpoints,wholeEdge,maximum,limit] endpoints[1] = wholeEdge(maximum,limit,1);
+    }
+    [] return 0;
+}
+
+// A bit per eligible inner operand. Probe the second before the first
+// to preserve the preferred result when the operands are known equal.
+intent ReversePlan(innerAdd: 0..1, innerSubtract: 0..1, outerAdd: 0..1, reversed: 0..1) -> 0..3 {
+    uses [];
+    ensures result == (innerAdd == 1 ?
+        (outerAdd == 0 && reversed == 0 ? 3 : 0) :
+        innerSubtract == 0 ? 0 : outerAdd == 1 ? 2 : reversed);
+}
+proc reversePlan implements ReversePlan {
+    [innerAdd] if (innerAdd == 1) {
+        [outerAdd,reversed] return outerAdd == 1 || reversed == 1 ? 0 : 3;
+    }
+    [innerSubtract] if (innerSubtract == 0) { [] return 0; }
+    [outerAdd,reversed] return outerAdd == 0 ? reversed : 2;
+}

@@ -15,6 +15,7 @@ from audit_native import (BUILTINS, check_argument_layout, check_coefficient, ch
                           check_expression_storage, check_literal_layout,
                           check_equation_projection, check_frame_access, check_order_search, check_product_evidence,
                           check_interval_calls, check_interval_rules, check_partition_rules, check_propagation,
+                          check_reconstruction_rules,
                           check_range_flow, check_range_rules, check_shift_contract, check_format_contracts, check_format_output,
                           check_lookup_rules, check_peak_rules, check_integer_rules, check_definition_rules, check_snapshot_lookup, check_step_meter, check_term_evidence,
                           check_token_storage, check_trace_storage, check_unit_contracts, check_unit_storage,
@@ -1573,7 +1574,8 @@ def check_symbolic_rows(procedures, specs, buffers):
             ["beginProduct", "mergeLower", "mergeUpper", *(4 * ["productEnd"])]], "incorrect product scratch writes")
     corners = [(p, kernel) for p, _, kernel, writes in graph_writes(procedures, specs, buffers)
                if "cornerRange" in writes]
-    require(buffers.get("cornerRange") == 2 and sorted(corners) == [("divide", "hull"), ("multiply", "hull")],
+    require(buffers.get("cornerRange") == 2 and sorted(corners) == [
+            ("divide", "hull"), ("multiply", "hull"), ("rejoinParts", "multipleRange")],
             "incorrect corner range writes")
 
 
@@ -2062,6 +2064,7 @@ def check(source, graph, effects):
     check_expression_storage(graph["procedures"], buffers)
     check_value_arguments(graph["procedures"])
     check_interval_rules(graph["functions"])
+    check_reconstruction_rules(graph["functions"])
     check_interval_calls(graph["procedures"])
     check_shift_contract(graph["functions"])
     check_term_evidence(graph["procedures"])
@@ -2222,8 +2225,8 @@ def check(source, graph, effects):
             ("readCell", ["==", "route", 1], [">=", "route", 1]),
             ("readCell", [["cutRow"], "set", "limitRow", "cutRow"], [["width"], "set", "limitRow", "width"]),
             ("readCell", ["at", "formRow", "partRow"], ["at", "formRow", "text"]),
-            ("readCell", ["call", "rejoinParts", ["text", "-"], "pos", "joinCut", "at"], "pos"),
-            ("readCell", ["call", "rejoinParts", ["text", "-"], "end", "joinCut", "at"], "end"),
+            ("readCell", ["call", "rejoinParts", ["text", "-"], "pos", "joinCut", "at", 0], "pos"),
+            ("readCell", ["call", "rejoinParts", ["text", "-"], "end", "joinCut", "at", 0], "end"),
             ("readCell", ["call", "knownOrder", "endAt", "tailSize", 0], -2),
             ("readCell", ["call", "knownOrder", "beginAt", "endAt", 0], 0),
             ("readCell", ["call", "knownOrder", "pos", "joinCut", 0], 0),
@@ -2949,6 +2952,11 @@ def check(source, graph, effects):
                             ("initInterval", "updates"), ("arbitrary", "updates")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
+        for name, field in (("multipleRange", "updates"), ("multipleRange", "uses"),
+                            ("remainderBound", "ensures"), ("wholeEdge", "ensures"), ("remainderEdge", "ensures"),
+                            ("quotientPair", "ensures"), ("reversePlan", "ensures"), ("reverseSum", "ensures")):
+            changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
+            rejects(lambda: check_reconstruction_rules(changed), name + ": missing recovery rule")
         for name, needle, replacement in [
             ("symbolic", ["call", "interval", ["at", "val", "e"], 0, 2],
              ["call", "interval", ["at", "val", "e"], 0, 0]),
@@ -2956,7 +2964,8 @@ def check(source, graph, effects):
             ("storedCell", ["call", "interval", 0, 0, 2], ["call", "interval", 1, 0, 2]),
             ("proveUnique", ["call", "interval", ["at", "outLo", "s"], ["at", "outHi", "s"], 1],
              ["call", "interval", ["at", "outLo", "s"], 0, 2]),
-            ("multipleRange", ["call", "interval", "left", "right", 0], ["call", "interval", "left", "right", 1]),
+            ("rejoinParts", ["call", "interval", ["at", "cornerRange", 0], ["at", "cornerRange", 1], 0],
+             ["call", "interval", ["at", "cornerRange", 0], ["at", "cornerRange", 1], 1]),
             ("snapshotCell", ["call", "interval", ["at", "varLo", "d"], ["at", "varHi", "d"], ["<=", "head", 0]],
              ["call", "interval", ["at", "varLo", "d"], ["at", "varHi", "d"], 0]),
         ]:
@@ -3014,12 +3023,21 @@ def check(source, graph, effects):
             ("sameTermOperand", ["call", "chargeProbe", ["slice", "termCount", 1, 1], 0, 0], 0),
             ("arithmeticTerm", ["call", "byte", "k", 0], ["call", "byte", ["text", "+"], 0]),
             ("arithmeticTerm", ["at", "termValue", "i"], ["at", "termValue", 0]),
-            ("rejoinParts", ["call", "sameTermOperand", "a", ["at", "formA", "other"], 0],
-             ["call", "sameTermOperand", "a", ["at", "formB", "other"], 0]),
-            ("rejoinParts", ["call", "sameTermOperand", "second", "outside", 0],
-             ["call", "sameTermOperand", "first", "outside", 0]),
+            ("rejoinParts", ["call", "sameTermOperand", "a", ["at", "formA", "right"], 0],
+             ["call", "sameTermOperand", "a", ["at", "formB", "right"], 0]),
+            ("rejoinParts", ["call", "sameTermOperand", ["at", "formB", "inner"], "outside", 0],
+             ["call", "sameTermOperand", ["at", "formA", "inner"], "outside", 0]),
             ("rejoinParts", ["?:", "side", "a", "b"], ["?:", "side", "b", "a"]),
-            ("rejoinParts", ["call", "sameTermOperand", ["at", "formB", "pair"], ["at", "formB", "other"], 0], 1),
+            ("rejoinParts", ["call", "sameTermOperand", ["at", "formB", "whole"], ["at", "formB", "rest"], 0], 1),
+            ("rejoinParts", ["?:", "pair", 2, 0], 0),
+            ("rejoinParts", [">=", "plan", 2], 1),
+            ("rejoinParts", ["call", "productFits", ["at", "hi", "a"], ["at", "lo", "b"]], 1),
+            ("rejoinParts", ["call", "subtractionFits", ["at", "lo", "a"], ["at", "hi", "b"]], 1),
+            ("rejoinParts", ["call", "remainderBound", ["at", "hi", "d"]], 0),
+            ("rejoinParts", ["call", "copyVal", "v", 0], "v"),
+            ("rejoinParts", ["slice", "lo", "v", 1], ["slice", "lo", "a", 1]),
+            ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", "pair"], 0),
+            ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", 0], "x"),
             ("divide", ["==", "safety", -2], ["==", "safety", -1]),
             ("divide", ["/", ["at", "hi", "x"], ["at", "lo", "y"]],
              ["/", ["at", "lo", "x"], ["at", "lo", "y"]]),

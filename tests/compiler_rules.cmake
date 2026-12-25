@@ -1134,6 +1134,18 @@ reject("${broken}" "ProductRadius")
 string(REPLACE "[way] if (way >= 0 && way != 3)"
                "[way] if (way >= 0 && way != 2)" broken "${original}")
 reject("${broken}" "update-value limits")
+string(REPLACE "endpoints[0] = remainderEdge(minimum,limit,0);"
+               "endpoints[0] = remainderEdge(minimum,limit,1);" broken "${original}")
+reject("${broken}" "update-value endpoints")
+string(REPLACE "[endpoints,wholeEdge,maximum,limit] endpoints[1] = wholeEdge(maximum,limit,1);"
+               "[endpoints,remainderEdge,maximum,limit] endpoints[1] = remainderEdge(maximum,limit,1);" broken "${original}")
+reject("${broken}" "update-value endpoints")
+string(REPLACE "return outerAdd == 1 || reversed == 1 ? 0 : 3;"
+               "return outerAdd == 1 || reversed == 1 ? 0 : 2;" broken "${original}")
+reject("${broken}" "proof-required ReversePlan")
+string(REPLACE "return outerAdd == 0 ? reversed : 2;"
+               "return outerAdd == 0 ? reversed : 1;" broken "${original}")
+reject("${broken}" "proof-required ReversePlan")
 string(REPLACE "way != 1 ? wholeEdge(n,radius,0)"
                "way != 2 ? wholeEdge(n,radius,0)" broken "${original}")
 reject("${broken}" "update-value limits")

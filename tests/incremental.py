@@ -559,7 +559,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
     for owner, old, new, audit, error in [
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
         ("emitProcs", "boundary(g, 1);", "boundary(g, 0);", check_format_output, "incorrect writer selection"),
-        ("readCell", 'rejoinParts("-", end, joinCut, at)', 'rejoinParts("-", width, joinCut, at)',
+        ("readCell", 'rejoinParts("-", end, joinCut, at, 0)', 'rejoinParts("-", width, joinCut, at, 0)',
          check_windows, "incorrect window binding"),
         ("readCell", '"ends", outerPos, outerEnd', '"ends", outerEnd, outerPos',
          check_windows, "incorrect window binding"),
@@ -585,7 +585,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_product_evidence, "incorrect sum evidence"),
         ("multiply", "productRadius(lo[d], hi[d])", "productRadius(hi[d], lo[d])",
          check_product_evidence, "incorrect product evidence"),
-        ("multipleRange", "v = copyVal(v, 0);", "v = copyVal(v, 1);",
+        ("rejoinParts", "copyVal(v, 0)", "copyVal(v, 1)",
          check_copy_sources, "incorrect copy source or destination"),
         ("symbolic", "interval(val[e], 0, 2)", "interval(val[e], 0, 0)",
          check_interval_calls, "incorrect interval source"),

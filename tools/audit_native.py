@@ -1149,7 +1149,7 @@ def check_windows(procedures):
         return call("spanOrdered", at("hi", i), at("lo", j), call("knownOrder", i, j, 0))
 
     def residual(index, split, same, when_equal):
-        return ["?:", matches(index, same), when_equal, call("rejoinParts", ["text", "-"], index, split, "at")]
+        return ["?:", matches(index, same), when_equal, call("rejoinParts", ["text", "-"], index, split, "at", 0)]
 
     tail_length = call("checked", call("arithmeticTerm", length_row("tailRow"),
                        ["text", "#"], "tailRow", "tailRow"), "at")
@@ -6026,7 +6026,7 @@ def check_product_evidence(procedures, functions):
 
     require({p["proc"] for p in procedures if "productLimits" in p["uses"]} == {"multiply"},
             "unexpected product scratch access")
-    require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"divide", "multiply"},
+    require({p["proc"] for p in procedures if "cornerRange" in p["uses"]} == {"divide", "multiply", "rejoinParts"},
             "unexpected corner range access")
     match = ["?:", value_comparison("d", "b"), "a", ["?:", value_comparison("d", "a"), "b", 0]]
     sign = call("productSense", at("lo", "d"), at("hi", "d"), 1)
@@ -6088,7 +6088,7 @@ COPY_SOURCES = {
     "arithmeticTerm": [(at("joinSize", at("formRow", "a")), 0)],
     "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
-    "multipleRange": [("v", 0)], "rejoinParts": [("recovered", 0), (at("formA", "pair"), 0)],
+    "rejoinParts": [("recovered", 0), (at("formA", "whole"), 0), ("v", 0)],
     "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
     "readCell": [("owner", 0), ("partRow", 0), ("piece", 0)],
     "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
@@ -6400,7 +6400,7 @@ def interval_sources():
         "importBounds": ("e frame resultSlot", [lex_interval("a"), lex_interval("b"), point("side")]),
         "symbolicCall": ("e frame", [output]),
         "unpackDigit": ("x y modulo at", [zero] * 3),
-        "multipleRange": ("pair a b at", [computed]),
+        "rejoinParts": ("k a b at pair", [corners]),
         "divide": ("e x y", [point(["!", "modulo"]), point(["?:", "modulo", ["%", x, y], ["/", x, y]]),
                              zero, call("interval", *rem, 0), corners]),
         "readCell": ("e frame first last", [length_row("text"), length_row("front"), zero, length_row("tailRow"),
@@ -6507,6 +6507,55 @@ def check_shift_contract(functions):
                 name + ": incorrect shift cache contract")
 
 
+RECONSTRUCTION_FUNCTIONS = ("multipleRange", "wholeEdge", "remainderEdge", "remainderBound",
+                            "reversePlan", "reverseSum", "quotientPair")
+
+
+def check_reconstruction_rules(functions):
+    """Tie the recovered row and its two bounds to the same signed division."""
+    from prove_runtime import MIN, MAX
+    rule = contract_rule(functions, RECONSTRUCTION_FUNCTIONS, "operand recovery")
+    bit, row, live = [0, 1], [0, 32767], [33, 32767]
+    full, radius = [str(MIN), str(MAX)], [0, str(MAX)]
+
+    def whole(x, upper):
+        if upper:
+            return ["?:", [">=", x, 0], x, ["?:", [">=", x, ["-", "limit"]], 0, ["+", x, "limit"]]]
+        return ["?:", ["<=", x, 0], x, ["?:", ["<=", x, "limit"], 0, ["-", x, "limit"]]]
+
+    def remainder(x, upper):
+        if upper:
+            return ["?:", [">", x, "limit"], "limit", ["?:", ["<", x, 0], 0, x]]
+        return ["?:", ["<", x, ["-", "limit"]], ["-", "limit"], ["?:", [">", x, 0], 0, x]]
+
+    rule("remainderBound", [["t", full]], [-1, str(MAX)],
+         ["?:", ["<", "t", 0], ["-", ["+", "t", 1]], ["-", "t", 1]], width="i64")
+    for name, edge, output in (("wholeEdge", whole, full), ("remainderEdge", remainder, [str(-MAX), str(MAX)])):
+        rule(name, [["endpoint", full], ["limit", radius], ["upperEdge", bit]], output,
+             ["?:", ["==", "upperEdge", 1], edge("endpoint", True), edge("endpoint", False)], width="i64")
+    writes = [["endpoints", i, ["?:", ["==", "residue", 1], remainder(x, i), whole(x, i)]]
+              for i, x in enumerate(("minimum", "maximum"))]
+    rule("multipleRange", [["endpoints", full, [2]], ["minimum", full], ["maximum", full], ["limit", radius],
+                           ["residue", bit]], [0, 0], 0, writes=writes, uses=["WholeEdge", "RemainderEdge"], width="i64")
+
+    def flags(*names):
+        return [[name, bit] for name in names]
+
+    inner, outer, swapped = (["==", name, 1] for name in ("innerAdd", "outerAdd", "reversed"))
+    rule("reversePlan", flags("innerAdd", "innerSubtract", "outerAdd", "reversed"), [0, 3],
+         ["?:", inner, ["?:", ["&&", ["==", "outerAdd", 0], ["==", "reversed", 0]], 3, 0],
+          ["?:", ["==", "innerSubtract", 0], 0, ["?:", outer, 2, "reversed"]]])
+    first, second = ["==", "matchFirst", 1], ["==", "matchSecond", 1]
+    rule("reverseSum", [["firstId", live], ["secondId", live],
+                        *flags("innerAdd", "outerAdd", "reversed", "matchFirst", "matchSecond")], row,
+         ["?:", inner, ["?:", ["||", outer, swapped], 0, ["?:", second, "firstId", ["?:", first, "secondId", 0]]],
+          ["?:", outer, ["?:", second, "firstId", 0], ["?:", ["&&", swapped, first], "secondId", 0]]])
+    matches = [["&&", ["==", side + "Quotient", 1], ["==", side + "Matches", 1]] for side in ("left", "right")]
+    rule("quotientPair", [["leftId", live], ["rightId", live],
+                          *flags("leftQuotient", "rightQuotient", "leftMatches", "rightMatches")], row,
+         ["?:", matches[0], "leftId", ["?:", matches[1], "rightId", 0]])
+
+
 def check_term_evidence(procedures):
     """Check the evidence passed from unverified traversal to the term rules."""
     from prove_runtime import require
@@ -6514,6 +6563,9 @@ def check_term_evidence(procedures):
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
                                                "symbolic", "readCell", "distinctIndices", "matchCell"}),
+                          ("multipleRange", {"rejoinParts"}), ("reversePlan", {"rejoinParts"}),
+                          ("reverseSum", {"rejoinParts"}), ("quotientPair", {"symbolic"}),
+                          ("rejoinParts", {"readCell", "symbolic"}),
                           ("widthBase", {"symbolic"}), ("shiftPair", {"sameTermOperand"}),
                           ("shiftRow", {"sameTermOperand", "arithmeticTerm"}),
                           ("shiftTotal", {"sameTermOperand", "arithmeticTerm", "entryWitness"}),
@@ -6767,29 +6819,48 @@ def check_term_evidence(procedures):
 
     # Recover only an operand of the actual sum or difference. The
     # second pass swaps the roles of the input rows, not the operator.
+    is_sum = kind("inner", "+")
     is_difference = ["||", kind("inner", "-"), kind("inner", "neg")]
-    eligible = ["?:", "sum", ["&&", ["!", "side"], minus],
-                ["&&", is_difference, ["||", "side", plus]]]
+    first, second = at("formA", "inner"), at("formB", "inner")
+    hit_a = ["&&", ["&&", ["!", "hitB"], ["%", "plan", 2]], same_value(first, "outside")]
     recover_sum = [
-        ["var", "first", at("formA", "inner")], ["var", "second", at("formB", "inner")],
-        ["var", "hitB", ["&&", ["||", "sum", plus], same_value("second", "outside")]],
-        ["var", "hitA", ["&&", ["&&", ["!", "hitB"], minus], same_value("first", "outside")]],
-        ["var", "recovered", call("reverseSum", "first", "second", "sum", plus, "side", "hitA", "hitB")],
-        stop("recovered", refined("recovered"))]
-    complement = ["&&", ["||", kind("other", "%"), kind("other", "whole")],
-                  same_value("a", at("formA", "other"))]
-    match = ["&&", kind("pair", "whole"), kind("other", "%")]
+        ["var", "inner", ["?:", "side", "right", "left"]], ["var", "outside", ["?:", "side", "a", "b"]],
+        ["var", "plan", call("reversePlan", is_sum, is_difference, plus, "side")],
+        ["var", "hitB", ["&&", [">=", "plan", 2], same_value(second, "outside")]],
+        ["var", "recovered", ["?:", ["!", "plan"], 0,
+                              call("reverseSum", first, second, is_sum, plus, "side", hit_a, "hitB")]],
+        stop("recovered", refined("recovered")), ["set", "side", ["+", "side", 1]]]
+    complement = ["&&", ["||", kind("right", "%"), kind("right", "whole")],
+                  same_value("a", at("formA", "right"))]
+    match = ["&&", kind("whole", "whole"), kind("rest", "%")]
     for field in ("formA", "formB"):
-        match = ["&&", match, same_value(at(field, "pair"), at(field, "other"))]
+        match = ["&&", match, same_value(at(field, "whole"), at(field, "rest"))]
+    # Any affine product must complete before publishing the signed
+    # bounds. Copy an aliased result before changing either endpoint.
+    products = [call("productFits", x, y) for x in bounds("a") for y in bounds("b")]
+    safe = products[0]
+    for guard in products[1:]:
+        safe = ["&&", safe, guard]
+    differences = ["&&", *(call("subtractionFits", x, y) for x, y in zip(bounds("a"), reversed(bounds("b"))))]
+    affine = ["?:", ["==", "k", ["text", "*"]], ["?:", safe, call("multiply", "a", "b", "at", 0), 0],
+              ["?:", differences, call("add", "a", "b", -1, "at"), 0]]
+    radius = call("max", *(call("remainderBound", x) for x in bounds("d")))
+    residue = kind("pair", "whole")
+    alias = ["||", ["==", "v", "a"], ["==", "v", "b"]]
+    corners = at("cornerRange"), at("cornerRange", 1)
     require(bodies["rejoinParts"] == [
-        ["var", "pair", at("formRow", "a")], ["var", "other", at("formRow", "b")],
-        ["var", "side", 0], ["while", ["<", "side", 2], [
-            ["var", "inner", ["?:", "side", "other", "pair"]],
-            ["var", "outside", ["?:", "side", "a", "b"]], ["var", "sum", kind("inner", "+")],
-            ["if", eligible, recover_sum, []], ["set", "side", ["+", "side", 1]]]],
-        ["if", minus, [stop(complement, call("multipleRange", "other", "a", "b", "at")), ["return", 0]], []],
-        ["if", kind("pair", "%"), [["set", "pair", "other"], ["set", "other", at("formRow", "a")]], []],
-        stop(match, refined(at("formA", "pair"))), ["return", 0]], "rejoinParts: incorrect operand recovery")
+        ["var", "left", at("formRow", "a")], ["var", "right", at("formRow", "b")],
+        ["var", "side", ["?:", "pair", 2, 0]], ["while", ["<", "side", 2], recover_sum],
+        ["if", plus, [["var", "whole", ["?:", kind("left", "%"), "right", "left"]],
+                      ["var", "rest", ["?:", ["==", "whole", "left"], "right", "left"]],
+                      ["return", ["?:", match, refined(at("formA", "whole")), 0]]], []],
+        stop(["&&", ["!", "pair"], ["!", complement]]), ["set", "pair", ["?:", "pair", "pair", "right"]],
+        ["var", "n", at("formA", "pair")], ["var", "d", at("formB", "pair")], ["var", "v", affine],
+        ["do", call("multipleRange", "cornerRange", *bounds("n"), radius, residue)],
+        ["set", "v", ["?:", ["!", "v"], call("interval", *corners, 0), ["?:", alias, call("copyVal", "v", 0), "v"]]],
+        ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), *corners)],
+        ["return", call("arithmeticTerm", "v", ["?:", residue, ["text", "%"], ["text", "whole"]], "n", "d")]],
+        "rejoinParts: incorrect operand recovery")
 
     # Guard both signed exceptions before extracting a digit. A valid
     # equality witness cannot make a zero divisor legal.
@@ -6844,7 +6915,7 @@ def check_term_evidence(procedures):
         ["var", "matchedLeft", left_match],
         ["var", "pair", call("quotientPair", "leftForm", "rightForm", "leftQuotient", "rightQuotient",
                              "matchedLeft", right_match)],
-        stop("pair", checked(call("multipleRange", "pair", "x", "y", "at"))),
+        stop("pair", checked(call("rejoinParts", "k", "x", "y", "at", "pair"))),
         ["var", "partial", 0], partial("leftQuotient", "leftForm", "y"),
         partial(["&&", ["!", "partial"], "rightQuotient"], "rightForm", "x"),
         ["return", checked(call("arithmeticTerm", call("multiply", "x", "y", "at", "partial"), "k", "x", "y"))]]
@@ -6859,7 +6930,7 @@ def check_term_evidence(procedures):
         ["return", checked(call("arithmeticTerm", "value", "k", "original", "y"))]]
     nonzero = ["||", ["!=", y0, 0], ["!=", at("hi", "y"), 0]]
     combine = ["||", plus, ["&&", ["!", value_comparison("x", "y")], nonzero]]
-    addition = [["if", combine, [["var", "joined", call("rejoinParts", "k", "x", "y", "at")],
+    addition = [["if", combine, [["var", "joined", call("rejoinParts", "k", "x", "y", "at", 0)],
                                 stop("joined", checked("joined"))], []], stop("grouped", "grouped"),
                 ["return", checked(call("arithmeticTerm", call("add", "x", "y", ["?:", plus, 1, -1], "at"),
                                         "k", "x", "y"))]]
@@ -8167,6 +8238,7 @@ def audit_compiler(clc, source=None):
         check_product_evidence(procedures, parsed["functions"])
         check_value_arguments(procedures)
         check_interval_rules(parsed["functions"])
+        check_reconstruction_rules(parsed["functions"])
         check_interval_calls(procedures)
         check_shift_contract(parsed["functions"])
         check_term_evidence(procedures)

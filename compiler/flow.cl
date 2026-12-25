@@ -279,13 +279,13 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,textRank,text
                     [joinCut] width = joinCut;
                 } else {
                     [sameTermOperand,pos,joinCut,interval,rejoinParts,at] var beginAt =
-                        sameTermOperand(pos,joinCut,0) ? interval(0,0,2) : rejoinParts("-",pos,joinCut,at);
+                        sameTermOperand(pos,joinCut,0) ? interval(0,0,2) : rejoinParts("-",pos,joinCut,at,0);
                     [beginAt] if (beginAt) {
                         [formB,formRow,whole] var tailRow = formB[formRow[whole]];
                         [checked,arithmeticTerm,interval,textBytes,lo,tailRow,hi,at] var tailSize =
                             checked(arithmeticTerm(interval(textBytes(lo[tailRow]),textBytes(hi[tailRow]),0),"#",tailRow,tailRow),at);
                         [sameTermOperand,end,width,tailSize,rejoinParts,joinCut,at] var endAt =
-                            sameTermOperand(end,width,0) ? tailSize : rejoinParts("-",end,joinCut,at);
+                            sameTermOperand(end,width,0) ? tailSize : rejoinParts("-",end,joinCut,at,0);
                         [endAt,relativeSpan,lo,beginAt,hi,spanOrdered,knownOrder,tailSize] if (endAt &&
                             relativeSpan(lo[beginAt],hi[endAt],
                                 spanOrdered(hi[beginAt],lo[endAt],knownOrder(beginAt,endAt,0)),

@@ -162,8 +162,8 @@ unverified proc add(a,b,k,at) uses [residualTerm,differenceTerms,fitsCoefficient
     [dropped] if (dropped) { [v] return v; }
     [refine,v,at] return refine(v,at);
 }
-// Products and quotients consume both ends immediately. No calls between
-// selecting the extrema and passing the pair to interval may reuse them.
+// Products, quotients and reconstructed division results share these two cells.
+// Publish both bounds after any nested product and consume them before reuse.
 buffer cornerRange[2];
 unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
@@ -735,71 +735,48 @@ unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,form
     [] return 0;
 }
 
-// For a checked division, both (x/d)*d and x-x%d denote the whole
-// multiple. When elementary arithmetic is safe, retain its affine form
-// as well as the bounds from truncation. Otherwise use only the latter.
-unverified proc multipleRange(pair,a,b,at) uses [formA,formB,formKind,lo,hi,max,remainderBound,wholeEdge,remainderEdge,productFits,subtractionFits,multiply,add,narrow,interval,copyVal,arithmeticTerm] {
-    [formA,pair] var dividend = formA[pair];
-    [formB,pair] var divisor = formB[pair];
-    [max,remainderBound,lo,divisor,hi] var limit = max(remainderBound(lo[divisor]),remainderBound(hi[divisor]));
-    [formKind,pair] var residue = formKind[pair]=="whole";
-    [residue,remainderEdge,lo,dividend,limit,wholeEdge] var left =
-        residue ? remainderEdge(lo[dividend],limit,0) : wholeEdge(lo[dividend],limit,0);
-    [residue,remainderEdge,hi,dividend,limit,wholeEdge] var right =
-        residue ? remainderEdge(hi[dividend],limit,1) : wholeEdge(hi[dividend],limit,1);
-    [] var v = 0;
-    [formKind,pair] if (formKind[pair]=="/") {
-        [productFits,lo,a,b,hi] if (productFits(lo[a],lo[b]) && productFits(lo[a],hi[b]) &&
-            productFits(hi[a],lo[b]) && productFits(hi[a],hi[b])) {
-            [multiply,a,b,at] v = multiply(a,b,at,0);
-        }
-    } else {
-        [subtractionFits,lo,a,hi,b] if (subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
-            [add,a,b,at] v = add(a,b,-1,at);
-        }
-    }
-    [v] if (!v) { [interval,left,right] v = interval(left,right,0); }
-    else {
-        [v,a,b] if (v==a || v==b) { [copyVal,v] v = copyVal(v,0); }
-        [narrow,lo,v,hi,left,right] narrow(lo[v,1],hi[v,1],left,right);
-    }
-    [arithmeticTerm,v,residue,dividend,divisor] return arithmeticTerm(v,residue ? "%" : "whole",dividend,divisor);
-}
-
-// Both operands have already been checked. Recover a saved operand
-// before forming independent extrema that might overflow. Addition
-// also rejoins a whole part and remainder of the very same division.
-unverified proc rejoinParts(k,a,b,at) uses [formRow,formKind,formA,formB,sameTermOperand,refine,copyVal,multipleRange,reverseSum] {
-    [formRow,a] var pair = formRow[a];
-    [formRow,b] var other = formRow[b];
-    [] var side = 0;
+// Restore a known operand first. A nonzero pair is a checked quotient
+// matched to its divisor by the caller, so skip additive cancellation.
+unverified proc rejoinParts(k,a,b,at,pair) uses [formRow,formKind,formA,formB,sameTermOperand,refine,copyVal,multipleRange,reverseSum,reversePlan,lo,hi,max,remainderBound,productFits,subtractionFits,multiply,add,narrow,interval,arithmeticTerm,cornerRange] {
+    [formRow,a] var left = formRow[a];
+    [formRow,b] var right = formRow[b];
+    [pair] var side = pair ? 2 : 0;
     [side] while (side<2) {
-        [side,other,pair] var inner = side ? other : pair;
+        [side,right,left] var inner = side ? right : left;
         [side,a,b] var outside = side ? a : b;
-        [formKind,inner] var sum = formKind[inner]=="+";
-        [sum,side,k,formKind,inner] if (sum ? !side && k=="-" :
-                (formKind[inner]=="-" || formKind[inner]=="neg") && (side || k=="+")) {
-            [formA,inner] var first = formA[inner];
-            [formB,inner] var second = formB[inner];
-            [sum,k,sameTermOperand,second,outside] var hitB = (sum || k=="+") && sameTermOperand(second,outside,0);
-            [hitB,k,sameTermOperand,first,outside] var hitA = !hitB && k=="-" && sameTermOperand(first,outside,0);
-            [reverseSum,first,second,sum,k,side,hitA,hitB] var recovered = reverseSum(first,second,sum,k=="+",side,hitA,hitB);
-            [recovered] if (recovered) { [refine,copyVal,recovered,at] return refine(copyVal(recovered,0),at); }
-        }
+        [reversePlan,formKind,inner,k,side] var plan = reversePlan(formKind[inner]=="+",
+            formKind[inner]=="-" || formKind[inner]=="neg",k=="+",side);
+        [plan,sameTermOperand,formB,inner,outside] var hitB = plan>=2 && sameTermOperand(formB[inner],outside,0);
+        [plan,reverseSum,formA,inner,formB,formKind,k,side,hitB,sameTermOperand,outside] var recovered =
+            !plan ? 0 : reverseSum(formA[inner],formB[inner],formKind[inner]=="+",k=="+",side,
+                !hitB && plan%2 && sameTermOperand(formA[inner],outside,0),hitB);
+        [recovered] if (recovered) { [refine,copyVal,recovered,at] return refine(copyVal(recovered,0),at); }
         [side] side = side+1;
     }
-    [k] if (k=="-") {
-        [formKind,other,sameTermOperand,a,formA] if ((formKind[other]=="%" || formKind[other]=="whole") && sameTermOperand(a,formA[other],0)) {
-            [multipleRange,other,a,b,at] return multipleRange(other,a,b,at);
-        }
-        [] return 0;
+    [k] if (k=="+") {
+        [formKind,left,right] var whole = formKind[left]=="%" ? right : left;
+        [whole,left,right] var rest = whole==left ? right : left;
+        [formKind,whole,rest,sameTermOperand,formA,formB,refine,copyVal,at] return
+            formKind[whole]=="whole" && formKind[rest]=="%" &&
+            sameTermOperand(formA[whole],formA[rest],0) && sameTermOperand(formB[whole],formB[rest],0) ?
+            refine(copyVal(formA[whole],0),at) : 0;
     }
-    [formKind,pair] if (formKind[pair]=="%") { [other] pair = other; [formRow,a] other = formRow[a]; }
-    [formKind,pair,other,sameTermOperand,formA,formB] if (formKind[pair]=="whole" && formKind[other]=="%" &&
-            sameTermOperand(formA[pair],formA[other],0) && sameTermOperand(formB[pair],formB[other],0)) {
-        [refine,copyVal,formA,pair,at] return refine(copyVal(formA[pair],0),at);
-    }
-    [] return 0;
+    [pair,formKind,right,sameTermOperand,a,formA] if (!pair &&
+        !((formKind[right]=="%" || formKind[right]=="whole") && sameTermOperand(a,formA[right],0))) { [] return 0; }
+    [pair,right] pair = pair ? pair : right;
+    [formA,pair] var n = formA[pair];
+    [formB,pair] var d = formB[pair];
+    // Use an affine result only if the independent extrema are safe.
+    [k,productFits,lo,a,b,hi,multiply,at,subtractionFits,add] var v = k=="*" ?
+        (productFits(lo[a],lo[b]) && productFits(lo[a],hi[b]) && productFits(hi[a],lo[b]) && productFits(hi[a],hi[b]) ?
+            multiply(a,b,at,0) : 0) :
+        (subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b]) ? add(a,b,-1,at) : 0);
+    [multipleRange,cornerRange,lo,n,hi,max,remainderBound,d,formKind,pair] multipleRange(
+        cornerRange,lo[n],hi[n],max(remainderBound(lo[d]),remainderBound(hi[d])),formKind[pair]=="whole");
+    [v,interval,cornerRange,a,b,copyVal] v = !v ? interval(cornerRange[0],cornerRange[1],0) :
+        v==a || v==b ? copyVal(v,0) : v;
+    [narrow,lo,v,hi,cornerRange] narrow(lo[v,1],hi[v,1],cornerRange[0],cornerRange[1]);
+    [arithmeticTerm,v,formKind,pair,n,d] return arithmeticTerm(v,formKind[pair]=="whole" ? "%" : "whole",n,d);
 }
 
 unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,hull,cornerRange] {
@@ -824,7 +801,7 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
     [hull,cornerRange,lo,x,y,hi] hull(cornerRange,lo[x]/lo[y],lo[x]/hi[y],hi[x]/lo[y],hi[x]/hi[y]);
     [interval,cornerRange] return interval(cornerRange[0],cornerRange[1],0);
 }
-unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,multipleRange,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,joinedSize,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,equalValue,identity,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [loc,e] var at = loc[e];
@@ -968,7 +945,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
     }
     [k] if (k=="+" || k=="-") {
         [k,equalValue,identity,lo,hi,x,y] if (k=="+" || (!equalValue(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]) && (lo[y]!=0 || hi[y]!=0))) {
-            [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at);
+            [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at,0);
             [joined] if (joined) { [checked,joined,at] return checked(joined,at); }
         }
         [grouped] if (grouped) { [grouped] return grouped; }
@@ -983,7 +960,7 @@ unverified proc symbolic(e,frame,demand) uses [widthBase,mergeRange,abs,prefixOr
         [quotientPair,leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,formB,x] var pair =
             quotientPair(leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,
                 !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x,0));
-        [pair] if (pair) { [checked,multipleRange,pair,x,y,at] return checked(multipleRange(pair,x,y,at),at); }
+        [pair] if (pair) { [checked,rejoinParts,k,x,y,at,pair] return checked(rejoinParts(k,x,y,at,pair),at); }
         [] var partial = 0;
         [leftQuotient] if (leftQuotient) {
             [formB,leftForm] var d = formB[leftForm];
