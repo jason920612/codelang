@@ -1563,9 +1563,9 @@ def check_dispatch_mutations(graph):
     alter("builtin", lambda b: b[0][3][0][2][2].__setitem__(2, 1))
     alter("builtin", lambda b: b[0][3][0][3][0].__setitem__(2, 2))
     alter("builtin", lambda b: b[0][3][-1].__setitem__(2, 0))
-    alter("globalName", lambda b: b[1][2][1].__setitem__(1, "bufferRow"))
-    alter("globalName", lambda b: b[2][2][1].__setitem__(0, ">"))
-    reject_change("functions", "globalName", lambda f: f.update(uses=[]))
+    alter("globalName", lambda b: b[0][2][1][1][2].__setitem__(1, "bufferId"))
+    alter("globalName", lambda b: b[0][2][1][2].__setitem__(0, ">"))
+    reject_change("functions", "globalName", lambda f: f.update(uses=["Builtin"]))
     alter("mathOp", lambda b: b[0][2].__setitem__(0, "=="))
     alter("mathOp", lambda b: b[1][3][0].__setitem__(2, "minus"))
 
@@ -1598,12 +1598,14 @@ def check_dispatch_mutations(graph):
             stmt = [s for s in graph_statements(p["body"]) if "globalName" in s[0]][occurrence]
             lookup = stmt[2][2] if stmt[2][0] == "&&" else stmt[2]
             require(lookup[:2] == ["call", "globalName"], "missing global lookup")
+            require(lookup[index] != value, "stale global lookup mutation")
             lookup[index] = value
         reject_change("procedures", name, replace)
 
-    wrong_lookup("checkBlock", 3, ["call", "len", "i"])
-    wrong_lookup("checkProcs", 5, ["slice", "bufIndex", "i", 1])
-    wrong_lookup("checkProcs", 6, ["slice", "bufIndex", "key", 1], 1)
+    wrong_lookup("checkBlock", 4, ["call", "builtin", ["at", "variable", "i"], ["call", "len", "i"], "builtinNames"])
+    wrong_lookup("checkProcs", 2, ["at", "bufIndex", "i"])
+    wrong_lookup("checkProcs", 3, ["at", "bufIndex", "key"], 1)
+    wrong_lookup("checkProcs", 4, ["call", "builtin", "i", ["call", "len", "key"], "builtinNames"], 1)
     change_call("procExpr", "mathOp", 2, 1)
     change_call("procExpr", "mathOp", 3, ["call", "byte", "k", 1])
     change_call("procExpr", "mathOp", 4, ["text", "cl_sub"])
@@ -2963,6 +2965,11 @@ def check(source, graph, effects):
             ("checkProcs", ["<", "i", "stop"], ["<=", "i", "stop"]),
             ("checkProcs", ["<", ["-", "stop"], ["at", "nf", 0]], 1),
             ("checkProcs", ["?:", "contracted", ["at", "spec", "f"], "f"], "f"),
+            ("checkProcs", ["call", "checkBlock", "f", "i", ["at", "arity", "f"]],
+                           ["call", "checkBlock", "f", 0, ["at", "arity", "f"]]),
+            ("checkProcs", ["-", ["at", "nodeCount", "f"], 1], ["at", "nodeCount", "f"]),
+            ("checkBlock", ["&&", ["call", "checkBlock", "f", ["at", "no", "i"], "n"], "left"],
+                           ["&&", "left", ["call", "checkBlock", "f", ["at", "no", "i"], "n"]]),
             ("checkBlock", ["text", "reserved"], ["text", "duplicate"]),
             ("bindFlow", [">=", "n", 64], [">", "n", 64]),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),

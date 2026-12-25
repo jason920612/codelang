@@ -266,7 +266,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamed,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,builtin,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -309,15 +309,15 @@ unverified proc checkBlock(f,i,n) uses [requireEdge,uses,count,child,pureCount,e
         [scratch,f,required] scratch[f] = required;
         [requireEdge,deps,i,stLine] requireEdge(deps[i],0,stLine[i],0,0);
         [k] if (k=="var") {
-            [globalName,variable,i,len,builtinNames,bufIndex,fnIndex] if (globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
+            [globalName,variable,i,builtin,len,builtinNames,bufIndex,fnIndex] if (globalName(bufIndex[variable[i]],fnIndex[variable[i]],builtin(variable[i],len(variable[i]),builtinNames))) { [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]); }
             [n] if (n>=64) { [issue,varLine,i,variable] issue(varLine[i],"limit",variable[i]); }
             [addLocal,local,f,n,variable,i,nameSlots] n = addLocal(local[f*64,64],n,variable[i],nameSlots[variable[i]/2,1]);
             [n] if (!n) { [issue,varLine,i,variable] issue(varLine[i],"duplicate",variable[i]); }
         }
         [k] if (k=="if" || k=="while") {
             [checkBlock,f,yes,i,n] var left = checkBlock(f,yes[i],n);
-            [checkBlock,f,no,i,n] var right = checkBlock(f,no[i],n);
-            [left,right] exits = left && right;
+            // Check the second arm even when the first one falls through.
+            [checkBlock,f,no,i,n,left] exits = checkBlock(f,no[i],n) && left;
         }
         [k] if (k=="return") { [] exits = 1; }
         [after,i] i = after[i];
@@ -335,30 +335,31 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
         }
         // Late buffer and procedure names are now available. Check the
         // contracted body's declarations before its parameters and lets.
-        [contracted,body,f] if (contracted && body[f]) {
-            [body,f] var i = body[f];
+        [body,f] var i = body[f];
+        [contracted,i] if (contracted && i) {
             [f] var stop = -f;
             [stop] while (stop<0) {
                 [bodyStop,stop,nf,body,stTop] stop = bodyStop(-stop,nf[0],-stop<nf[0] ? body[1-stop] : 0,stTop[0]);
             }
             [i,stop] while (i<stop) {
-                [variable,i,globalName,len,builtinNames,bufIndex,fnIndex] if (variable[i] && globalName(variable[i],len(variable[i]),builtinNames,bufIndex[variable[i],1],fnIndex[variable[i],1])) {
+                [variable,i,globalName,builtin,len,builtinNames,bufIndex,fnIndex] if (variable[i] && globalName(bufIndex[variable[i]],fnIndex[variable[i]],builtin(variable[i],len(variable[i]),builtinNames))) {
                     [issue,varLine,i,variable] issue(varLine[i],"reserved",variable[i]);
                 }
                 [i] i = i+1;
             }
         }
         [] var j = 0;
-        [j,arity,f,contracted,nodeCount] while (j<arity[f]+(contracted ? nodeCount[f]-1 : 0)) {
+        // Only a nonempty node list has a final result to exclude.
+        [j,arity,f,nodeCount] while (j<arity[f]+(nodeCount[f] ? nodeCount[f]-1 : 0)) {
             [local,f,j] var key = local[f*64+j];
-            [globalName,key,len,builtinNames,bufIndex,fnIndex] if (globalName(key,len(key),builtinNames,bufIndex[key,1],fnIndex[key,1])) {
+            [globalName,key,builtin,len,builtinNames,bufIndex,fnIndex] if (globalName(bufIndex[key],fnIndex[key],builtin(key,len(key),builtinNames))) {
                 [issue,j,arity,f,argLine,contracted,spec,nodeIdLine,key] issue(j<arity[f] ? argLine[(contracted ? spec[f] : f)*8+j] : nodeIdLine[f*32+j-arity[f]],"reserved",key);
             }
             [contracted] if (!contracted) { [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j); }
             [j] j = j+1;
         }
         [contracted] if (!contracted) {
-            [checkBlock,f,body,arity] if (!checkBlock(f,body[f],arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+            [checkBlock,f,i,arity] if (!checkBlock(f,i,arity[f])) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
             [requireEdge,uses,f,fnLine] requireEdge(uses[f],0,fnLine[f],0,1);
         }
         [f] f = f+1;

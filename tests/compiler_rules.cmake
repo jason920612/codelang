@@ -39,6 +39,19 @@ alter("[] return 0;" "" "missing-return")
 alter("unverified proc" "proc" "expected")
 alter("return [n] = n;" "return [n] = 1 - n;" "proof-required|postcondition")
 reject("${base}" "unverified-forbidden" --strict)
+# Zero is a valid builtin arity. Check both branches even when the
+# first falls through, and report the name at its declaration.
+alter("[] return 0;" "[] if (1) { [] var x = 1; } else { [] var nargs = 2; } [] return 0;" "reserved nargs")
+alter("[] return 0;" "[] var arr = 0; [] return 0;" "reserved arr")
+alter("main()" "main(capture)" "reserved capture")
+string(REPLACE "builtinArity >= 0 ? 1 : 0;" "builtinArity > 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) GlobalName")
+string(REPLACE "functionId != 0 || builtinArity >= 0 ? 1 : 0;"
+               "functionId == 0 || builtinArity >= 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) GlobalName")
+string(REPLACE "bufferId != 0 || functionId != 0 || builtinArity >= 0 ? 1 : 0;"
+               "bufferId > 1 || functionId != 0 || builtinArity >= 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) GlobalName")
 # Dynamic extents, branch state transfer and the shared report formatters.
 string(REPLACE "width[0] = status == 0 ? maximum : width[0];"
                "width[0] = status != 0 ? maximum : width[0];" broken "${original}")

@@ -113,9 +113,12 @@ BUILTIN_KEYS = {"readBuffer": "name", "readProcs": ["at", "fnName", "f"],
 DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS, "checkBlock")
 
 
+def builtin_lookup(key):
+    return call("builtin", key, call("len", key), "builtinNames")
+
+
 def global_lookup(key):
-    return call("globalName", key, call("len", key), "builtinNames",
-                cell("bufIndex", key), cell("fnIndex", key))
+    return call("globalName", at("bufIndex", key), at("fnIndex", key), builtin_lookup(key))
 
 
 def check_dispatch_tables(graph):
@@ -161,8 +164,7 @@ def check_dispatch_tables(graph):
             names.append(literal[1])
     require(len(names) == len(set(names)) == len(BUILTINS), "duplicate or missing builtin name")
 
-    # Construct both forms from the runtime prototypes, including the
-    # complement of each length group and all other lengths.
+    # Reconstruct arities from the runtime prototypes, including misses.
     def leaf(value):
         return value, [["return", value]]
 
@@ -174,31 +176,22 @@ def check_dispatch_tables(graph):
         return answer, body
 
     groups = []
-    reserved = []
     for size in sorted({len(n) for n in names}):
         cases = [(["==", "key", at("names", i)], leaf(BUILTINS[n]))
                  for i, n in enumerate(names) if len(n) == size]
         groups.append((["==", "width", size], decide(cases, -1)))
-        match = cases[0][0]
-        for condition, _ in cases[1:]:
-            match = ["||", match, condition]
-        reserved.append((["==", "width", size], leaf(["?:", match, 1, 0])))
     contract("builtin", [["key", [0, 65535]], width, ["names", handle, [21]]], [-1, 4],
              *decide(groups, -1))
 
-    # A single dependency edge must never stand for both a local and a
-    # global. Reconstruct membership independently from the runtime names.
+    # Local declarations use the very same arity lookup. In particular
+    # a builtin taking no arguments is still a reserved name.
     buffers = dict(graph["buffers"])
     require(all(buffers.get(k) == 65536 for k in ("bufIndex", "fnIndex")),
             "incorrect global name table size")
-    inputs = [["key", [0, 65535]], width, ["names", handle, [21]]]
-    rows = ["bufferRow", "functionRow"]
-    checks = [["!=", at(row), 0] for row in rows]
-    answer = ["?:", ["||", *checks], 1, decide(reserved, 0)[0]]
-    body = [["if", condition, [["return", 1]], []] for condition in checks]
-    body.append(["return", ["?:", [">=", call("builtin", "key", "width", "names"), 0], 1, 0]])
-    contract("globalName", inputs + [["bufferRow", [0, 512], [1]], ["functionRow", [0, 1024], [1]]],
-             [0, 1], answer, body, uses=("Builtin",))
+    taken = ["||", ["!=", "bufferId", 0], ["!=", "functionId", 0]]
+    answer = ["?:", ["||", taken, [">=", "builtinArity", 0]], 1, 0]
+    contract("globalName", [["bufferId", [0, 512]], ["functionId", [0, 1024]], ["builtinArity", [-1, 4]]],
+             [0, 1], answer, [["return", answer]])
 
     helpers = ["plus", "minus", "times", "divideBy", "remainder"]
     require(len(set(ARITH.values())) == len(ARITH) == len(helpers), "incorrect arithmetic helpers")
@@ -222,10 +215,10 @@ def check_dispatch_tables(graph):
     expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
                 "procExpr": [arithmetic_dispatch()]}
     for owner, key in BUILTIN_KEYS.items():
-        expected[owner] = [call("builtin", key, call("len", key), "builtinNames"), "builtinNames"]
+        expected[owner] = [builtin_lookup(key), "builtinNames"]
     for owner, key in (("checkBlock", at("variable", "i")),
                        ("checkProcs", at("variable", "i")), ("checkProcs", "key")):
-        expected.setdefault(owner, []).extend((global_lookup(key), "builtinNames"))
+        expected.setdefault(owner, []).extend((global_lookup(key), builtin_lookup(key), "builtinNames"))
     for owner, body in raw.items():
         found = [ref for s in graph_statements(body) for expr in (s[2:3] if s[1] in ("if", "while") else s[2:])
                  for ref in accesses(expr)]
@@ -8007,14 +8000,22 @@ def check_scope_index(bodies):
     require(sequence("checkBlock", guard(global_lookup(variable), reject_name),
                      guard([">=", "n", 64], issue(at("varLine", "i"), "limit", variable))),
             "checkBlock: incorrect local reservation")
+    # The right block must be visited even if the left did not return.
+    branch = ["||", ["==", "k", ["text", "if"]], ["==", "k", ["text", "while"]]]
+    left = call("checkBlock", "f", at("yes", "i"), "n")
+    right = call("checkBlock", "f", at("no", "i"), "n")
+    require(bodies["checkBlock"][1][2][-3:] == [
+        ["if", branch, [["var", "left", left], ["set", "exits", ["&&", right, "left"]]], []],
+        guard(["==", "k", ["text", "return"]], ["set", "exits", 1]),
+        ["set", "i", at("after", "i")]], "checkBlock: incorrect branch traversal")
     name, line = at("fnName", "f"), at("fnLine", "f")
-    builtin = call("builtin", name, call("len", name), "builtinNames")
+    builtin = builtin_lookup(name)
     conflict = ["||", at("bufIndex", name), ["&&", "contracted", [">=", builtin, 0]]]
     problem = ["?:", "contracted", ["text", "reserved"], ["text", "duplicate"]]
     owner = ["?:", "contracted", at("spec", "f"), "f"]
     source = ["?:", ["<", "j", arity], at("argLine", ["+", ["*", owner, 8], "j"]),
               at("nodeIdLine", ["-", ["+", ["*", "f", 32], "j"], arity])]
-    size = ["+", arity, ["?:", "contracted", ["-", count, 1], 0]]
+    size = ["+", arity, ["?:", count, ["-", count, 1], 0]]
     raw = ["!", "contracted"]
     key = ["var", "key", at("local", ["+", ["*", "f", 64], "j"])]
     install = ["do", call("indexLocal", cell("nameSlots", ["/", "key", 2]), "key", "j")]
@@ -8023,11 +8024,11 @@ def check_scope_index(bodies):
         ["var", "f", 1], ["while", ["<=", "f", at("nf")], [
             ["set", at("currentFn"), "f"], ["var", "contracted", ["<=", "f", at("pureCount")]],
             guard(conflict, ["do", call("issue", line, problem, name)]),
-            ["if", ["&&", "contracted", body], [["var", "i", body], *declaration_scan(reserve, optional=False)], []],
+            ["var", "i", body], ["if", ["&&", "contracted", "i"], declaration_scan(reserve, optional=False), []],
             ["var", "j", 0], ["while", ["<", "j", size], [
                 key, guard(global_lookup("key"), issue(source, "reserved", "key")),
                 guard(raw, install), advance("j")]],
-            ["if", raw, [guard(["!", call("checkBlock", "f", body, arity)], issue(line, "missing-return", name)),
+            ["if", raw, [guard(["!", call("checkBlock", "f", "i", arity)], issue(line, "missing-return", name)),
                          ["do", call("requireEdge", at("uses", "f"), 0, line, 0, 1)]], []], advance("f")]],
         ["set", at("currentFn"), 0], ["return", 0]], "checkProcs: wrong name order, reservation or dependency closure")
 

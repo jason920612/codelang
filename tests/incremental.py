@@ -580,6 +580,10 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         else:
             raise AssertionError("damaged string preamble accepted")
     for owner, old, new, audit, error in [
+        ("checkBlock", "checkBlock(f, no[i], n) && left", "left && checkBlock(f, no[i], n)",
+         check_edge_index, "incorrect branch traversal"),
+        ("checkProcs", "builtin(key, len(key), builtinNames)", "builtin(key, len(0 * key), builtinNames)",
+         check_edge_index, "wrong name order, reservation or dependency closure"),
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
         ("emitProcs", "boundary(g, 1);", "boundary(g, 0);", check_format_output, "incorrect writer selection"),
         ("readCell", 'rejoinParts("-", end, joinCut, at, 0)', 'rejoinParts("-", width, joinCut, at, 0)',
