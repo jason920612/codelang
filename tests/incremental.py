@@ -927,6 +927,31 @@ fn relay implements Relay { return [pick,x,y,z] = pick(x,y,z,0); }"""
     out, log = execute(*warm)
     assert out.strip() == b"8" and "proof_hits=2" in log and "cache=unchanged" in log, log
 
+    # After collecting three symbolic rows, reduce a pair in reverse slot
+    # order. Slot zero has no bound and must not enter the active prefix.
+    pair = changed + """
+intent High(x: 0..9, y: 0..9, z: 0..9) -> 0..9 {
+    uses []; ensures result >= y && z <= result && (result == z || result == y);
+}
+fn high implements High { return [y,z] = y > z ? y : z; }"""
+    src.write_text(pair)
+    cold = [CLC, "run", src, "high", "9", "5", "8"]
+    warm = [*cold, "--incremental", cache]
+    assert execute(*cold)[0].strip() == b"8"
+    out, log = execute(*warm)
+    assert out.strip() == b"8" and "verified=1 proof_hits=2" in log, log
+    stable = cache.read_bytes(), cache.stat().st_mtime_ns
+    src.write_text(pair.replace("z <= result && ", ""))
+    for command in (cold, warm):
+        out, log = execute(*command, ok=False)
+        assert not out and "intent-uniqueness-unproved High" in log, log
+        if command == warm:
+            assert [s for s in log.splitlines() if s.startswith("verify ")] == ["verify high"], log
+    src.write_text(pair)
+    out, log = execute(*warm)
+    assert out.strip() == b"8" and "proof_hits=3" in log and "cache=unchanged" in log, log
+    assert (cache.read_bytes(), cache.stat().st_mtime_ns) == stable
+
 
 def check_entry_edits(work, entry, program, edits):
     src, cache = work / f"{entry}.cl", work / f"{entry}.clcache"

@@ -1390,6 +1390,18 @@ reject("${broken}" "proof-required.*OpposingBound")
 string(REPLACE "[boundSlots,position,side] boundSlots[position] = side;"
                "[boundSlots,position,side] boundSlots[7-position] = side;" broken "${original}")
 reject("${broken}" "update-index.*boundSlots")
+string(REPLACE "[ids,i] ids[i] = 0;"
+               "[ids,i] ids[i] = 1;" broken "${original}")
+reject("${broken}" "update-value ids")
+string(REPLACE "[sides,i] sides[i] = 0;"
+               "[sides,i] sides[i] = 1;" broken "${original}")
+reject("${broken}" "update-value sides")
+string(REPLACE "[ids,sides,i] ids[i] = sides[ids[i]];"
+               "[ids,sides,i] ids[i] = sides[i];" broken "${original}")
+reject("${broken}" "update-value ids")
+string(REPLACE "[ids,sides,i] ids[i] = sides[ids[i]];"
+               "[ids,sides,i] ids[i] = sides[ids[7-i]];" broken "${original}")
+reject("${broken}" "update-value ids")
 string(REPLACE "if (sides[7] != first)" "if (sides[6] != first)" broken "${original}")
 reject("${broken}" "proof-required.*CommonExtreme")
 # Validate the temporary end cursor and the slice window independently.

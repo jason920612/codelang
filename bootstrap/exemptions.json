@@ -1,6 +1,6 @@
 {
-  "expressions": 28953,
-  "dependencySlots": 24567,
+  "expressions": 28928,
+  "dependencySlots": 24559,
   "procedures": {
     "add": 24,
     "append": 8,
@@ -177,7 +177,7 @@
     "unitPair": 15,
     "unpackDigit": 37,
     "variableContext": 14,
-    "verify": 27,
+    "verify": 21,
     "verifyOne": 15,
     "visit": 19
   }

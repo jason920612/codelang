@@ -1312,7 +1312,7 @@ unverified proc checkBox(f) uses [returnExpression,action,after,rhs,writeCount,f
     }
     [] return 0;
 }
-unverified proc verify() uses [resultSides,extremeCount,pendingArms,commonExtreme,solution,reducedFormula,post,retSlot,arity,nodeCount,currentFn,nf,schedule,spec,exempt,warn,fnName,incremental,verifyOne,reuseProof] {
+unverified proc verify() uses [resetExtreme,projectSides,resultSides,extremeCount,pendingArms,commonExtreme,solution,reducedFormula,post,retSlot,arity,nodeCount,currentFn,nf,schedule,spec,exempt,warn,fnName,incremental,verifyOne,reuseProof] {
     [] var i = 0;
     [i,nf] while (i<nf[0]) {
         [schedule,i] var f = schedule[i];
@@ -1321,22 +1321,11 @@ unverified proc verify() uses [resultSides,extremeCount,pendingArms,commonExtrem
         [exempt,f] if (exempt[f]) { [warn] warn("warning: unverified "); [warn,fnName,f] warn(fnName[f]); [warn] warn("\n"); }
         else {
             [extremeCount] extremeCount[0] = 0;
-            [] var j = 0;
-            [j] while (j<8) {
-                [resultSides,j] resultSides[j] = 0;
-                [j] j = j+1;
-            }
+            [resetExtreme,resultSides,pendingArms] resetExtreme(resultSides,pendingArms);
             [solution,f,reducedFormula,post,s,retSlot,arity,nodeCount] solution[f] =
                 reducedFormula(post[s],s,retSlot(arity[f],nodeCount[f]));
             [solution,f,extremeCount] if (!solution[f] && extremeCount[0]) {
-                // The collector retains the complete candidate list. Reuse
-                // its scratch only after collecting all independent bounds.
-                [] j = 0;
-                [j] while (j<8) {
-                    [pendingArms,j,extremeCount,resultSides] pendingArms[j] =
-                        j<extremeCount[0] ? resultSides[pendingArms[j]] : 0;
-                    [j] j = j+1;
-                }
+                [projectSides,resultSides,pendingArms] projectSides(resultSides,pendingArms);
                 [solution,f,commonExtreme,pendingArms,extremeCount] solution[f] = commonExtreme(pendingArms,extremeCount[0]);
             }
         }

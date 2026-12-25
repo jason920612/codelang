@@ -3161,6 +3161,31 @@ for(int j=0;j<8;++j) if(v4[j]<0LL||v4[j]>2LL) cl_stop("argument-range");
 if(v5<0LL||v5>7LL) cl_stop("argument-range");
 if(!(((((v0 == v2) && (v1 == v5)) || ((v1 == v2) && (v0 == v5))) && (v5 < v2)))) cl_stop("precondition");
 return f_resultBound(v0,v1,v2,v3,v4,v5);}
+static long long f_resetExtreme(long long v0[8], long long v1[8]) {
+long long v2=(0LL);
+while((v2 < (8LL))){
+v1[v2]=(0LL);
+v0[v2]=(0LL);
+v2=(v2 + (1LL));
+}
+return (0LL);
+}
+static V z_resetExtreme(V v0[8],V v1[8]){
+for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>2LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v1[j]<0LL||v1[j]>32767LL) cl_stop("argument-range");
+return f_resetExtreme(v0,v1);}
+static long long f_projectSides(const long long v0[8], long long v1[8]) {
+long long v2=(0LL);
+while((v2 < (8LL))){
+v1[v2]=v0[v1[v2]];
+v2=(v2 + (1LL));
+}
+return (0LL);
+}
+static V z_projectSides(const V v0[8],V v1[8]){
+for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>2LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v1[j]<0LL||v1[j]>7LL) cl_stop("argument-range");
+return f_projectSides(v0,v1);}
 static long long f_commonExtreme(const long long v0[8], long long v1) {
 long long v2=v0[(0LL)];
 if(((v2 == (0LL)) || (v0[(1LL)] != v2))){
@@ -9977,21 +10002,11 @@ if(AT(b_exempt,v_f)){
 else {
 t[0]=CL_INDEX(b_extremeCount,(0LL));
 b_extremeCount[t[0]]=(0LL);
-V v_j=(0LL);
-while((t[0]=v_j,t[1]=(8LL),t[0]<t[1])){
-t[0]=CL_INDEX(b_resultSides,v_j);
-b_resultSides[t[0]]=(0LL);
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
+(z_resetExtreme(b_resultSides,b_pendingArms));
 t[0]=CL_INDEX(b_solution,v_f);
 b_solution[t[0]]=(t[1]=AT(b_post,v_s),t[2]=v_s,t[3]=(t[3]=AT(b_arity,v_f),t[4]=AT(b_nodeCount,v_f),z_retSlot(t[3],t[4])),z_reducedFormula(t[1],t[2],t[3]));
 if(((!AT(b_solution,v_f))&&AT(b_extremeCount,(0LL)))){
-v_j=(0LL);
-while((t[0]=v_j,t[1]=(8LL),t[0]<t[1])){
-t[0]=CL_INDEX(b_pendingArms,v_j);
-b_pendingArms[t[0]]=((t[1]=v_j,t[2]=AT(b_extremeCount,(0LL)),t[1]<t[2])?AT(b_resultSides,AT(b_pendingArms,v_j)):(0LL));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
+(z_projectSides(b_resultSides,b_pendingArms));
 t[0]=CL_INDEX(b_solution,v_f);
 b_solution[t[0]]=(t[1]=AT(b_extremeCount,(0LL)),z_commonExtreme(b_pendingArms,t[1]));
 }

@@ -457,6 +457,67 @@ proc resultBound implements ResultBound {
     [side] return side;
 }
 
+// A bound belongs only to the current contract. The shared candidate list
+// may still contain symbolic row numbers from the previous proof.
+intent ResetExtreme(sides[8]: 0..2, ids[8]: 0..32767) -> 0..0 {
+    uses [];
+    updates sides[0] = 0;
+    updates sides[1] = 0;
+    updates sides[2] = 0;
+    updates sides[3] = 0;
+    updates sides[4] = 0;
+    updates sides[5] = 0;
+    updates sides[6] = 0;
+    updates sides[7] = 0;
+    updates ids[0] = 0;
+    updates ids[1] = 0;
+    updates ids[2] = 0;
+    updates ids[3] = 0;
+    updates ids[4] = 0;
+    updates ids[5] = 0;
+    updates ids[6] = 0;
+    updates ids[7] = 0;
+    ensures result == 0;
+}
+proc resetExtreme implements ResetExtreme {
+    [] var i: 0..8 = 0;
+    [i] while (i < 8)
+        invariant [i] i <= 8;
+        decreases [i] 8-i;
+    {
+        [ids,i] ids[i] = 0;
+        [sides,i] sides[i] = 0;
+        [i] i = i+1;
+    }
+    [] return 0;
+}
+
+// All eight slots now hold valid positions. CommonExtreme considers only
+// the active prefix, so any unused zero simply selects an ignored value.
+intent ProjectSides(sides[8]: 0..2, ids[8]: 0..7) -> 0..0 {
+    uses [];
+    updates ids[0] = sides[ids[0]];
+    updates ids[1] = sides[ids[1]];
+    updates ids[2] = sides[ids[2]];
+    updates ids[3] = sides[ids[3]];
+    updates ids[4] = sides[ids[4]];
+    updates ids[5] = sides[ids[5]];
+    updates ids[6] = sides[ids[6]];
+    updates ids[7] = sides[ids[7]];
+    ensures result == 0;
+}
+proc projectSides implements ProjectSides {
+    [] var i: 0..8 = 0;
+    [i] while (i < 8)
+        invariant [i] i <= 8;
+        decreases [i] 8-i;
+    {
+        [ids,sides,i] ids[i] = sides[ids[i]];
+        [i] i = i+1;
+    }
+    [] return 0;
+}
+
 intent CommonExtreme(sides[8]: 0..2, amount: 2..8) -> -1..0 {
     uses [];
     ensures result == (sides[0] != 0 && sides[0] == sides[1] &&

@@ -3494,11 +3494,14 @@ def check(source, graph, effects):
         body = next(p["body"] for p in changed if p["proc"] == "reducedFormula")
         body[2][2][2][1] = "||"
         rejects(lambda: check_contract_import(changed), "reducedFormula: treated disjunction as conjunction")
-        changed = json.loads(json.dumps(graph["procedures"]))
-        body = next(p["body"] for p in changed if p["proc"] == "verify")
-        init = next(s for s in graph_statements(body) if s[1:3] == ["set", ["at", "resultSides", "j"]])
-        init[3] = 1
-        rejects(lambda: check_contract_import(changed), "verify: assumed a bound without evidence")
+        for helper, field in (("resetExtreme", 2), ("resetExtreme", 3),
+                              ("projectSides", 2), ("projectSides", 3)):
+            changed = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in changed if p["proc"] == "verify")
+            call = next(s[2] for s in graph_statements(body)
+                        if s[1] == "do" and s[2][:2] == ["call", helper])
+            call[field] = "pendingNodes"
+            rejects(lambda: check_contract_import(changed), "verify: wrong input to " + helper)
         for name in ("proveUnique", "symbolic"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)

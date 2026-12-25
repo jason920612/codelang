@@ -4986,16 +4986,12 @@ def check_contract_import(procedures):
     check = operations(bodies["verify"])[1][2]
     solution = at("solution", "f")
     result = call("retSlot", at("arity", "f"), at("nodeCount", "f"))
-    current = at(scratch, "j")
     require(check[2] == ["var", "s", at("spec", "f")] and check[3][:2] == ["if", at("exempt", "f")]
             and check[3][3] == [
-                ["set", total, 0], ["var", "j", 0],
-                ["while", ["<", "j", 8], [["set", at(sides, "j"), 0], advance("j")]],
+                ["set", total, 0], ["do", call("resetExtreme", sides, scratch)],
                 ["set", solution, call("reducedFormula", at("post", "s"), "s", result)],
                 ["if", ["&&", ["!", solution], total], [
-                    ["set", "j", 0],
-                    ["while", ["<", "j", 8], [
-                        ["set", current, ["?:", ["<", "j", total], at(sides, current), 0]], advance("j")]],
+                    ["do", call("projectSides", sides, scratch)],
                     ["set", solution, call("commonExtreme", scratch, total)]], []]]
             and check[4] == ["if", at("incremental", 0), [["do", call("reuseProof", "f", "s")]],
                              [["do", call("verifyOne", "f", "s")]]], "stale or incomplete extremum evidence")
