@@ -1,6 +1,6 @@
 {
-  "expressions": 28928,
-  "dependencySlots": 24559,
+  "expressions": 28903,
+  "dependencySlots": 24547,
   "procedures": {
     "add": 24,
     "append": 8,
@@ -97,7 +97,7 @@
     "need": 3,
     "nextRoot": 20,
     "offsetEvidence": 27,
-    "parseExpr": 22,
+    "parseExpr": 19,
     "parseFactors": 20,
     "pinEquations": 57,
     "planGuards": 27,

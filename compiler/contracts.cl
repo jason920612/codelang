@@ -142,12 +142,29 @@ intent Precedence(a: 0..255, b: 0..255) -> 0..7 {
         (a == 42 || a == 47 || a == 37) && b == 0 ? 7 : 0);            // * / %
 }
 fn prec implements Precedence {
-    let orderOp [a] = a == 60 || a == 62 ? 5 : 0;
-    let single [a,orderOp] = a == 43 || a == 45 ? 6 :
-        a == 42 || a == 47 || a == 37 ? 7 : orderOp;
-    let equalSuffix [a,orderOp] = a == 33 || a == 61 ? 4 : orderOp;
-    return [a,b,single,equalSuffix] = b == 0 ? single : b == 61 ? equalSuffix :
-        b == 38 && a == 38 ? 3 : b == 124 && a == 124 ? 2 : 0;
+    return [a,b] =
+        a == 124 ? (b == 124 ? 2 : 0) :
+        a == 38 ? (b == 38 ? 3 : 0) :
+        a == 33 || a == 61 ? (b == 61 ? 4 : 0) :
+        a == 60 || a == 62 ? (b == 0 || b == 61 ? 5 : 0) :
+        b != 0 ? 0 : a == 43 || a == 45 ? 6 :
+        a == 42 || a == 47 || a == 37 ? 7 : 0;
+}
+
+// Zero ends the current expression. The two arms of ?: start at
+// precedence one. A binary operator admits only tighter operators
+// into its right operand, so equal precedences associate to the left.
+intent OperandFloor(priority: 0..7, threshold: 1..8, conditional: 0..1) -> 0..8 {
+    uses [];
+    requires priority != 1 && (conditional == 0 || priority == 0);
+    ensures result == (priority >= threshold ? priority + 1 :
+        conditional == 1 && threshold == 1 ? 1 : 0) &&
+        (result <= 1 || result > threshold);
+}
+fn operandFloor implements OperandFloor {
+    return [conditional,threshold,priority] =
+        conditional == 1 ? (threshold == 1 ? 1 : 0) :
+        priority < threshold ? 0 : priority + 1;
 }
 
 // Use a disjoint interval per input. A 1 MiB file has at most 1048577 lines.

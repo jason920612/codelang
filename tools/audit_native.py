@@ -521,19 +521,19 @@ def check_expression_storage(procedures, buffers):
         guard(take("("), ["return", call("readOperands", text("call"), "name", "at", "depth", "level", 0)]),
         leaf("id", "name")])
     check("expr", "", [["return", call("parseExpr", 1, 0, 0)]])
+    step = call("operandFloor", strength("look"), "p", ["==", "look", text("?")])
+    conditional = guard(["==", "right", 1], need(":"), ["var", "z", subexpr],
+                        ["return", operator(text("?:"), "x", "y", "z")])
+    consume = guard("right", position, ["var", "k", call("take", 0)],
+                    ["var", "y", call("parseExpr", "right", depth, level)],
+                    conditional, ["set", "x", operator("k", "x", "y")])
     check("parseExpr", "p depth level", [
         guard([">=", "level", 64], fail(call("row", "currentToken"), "limit", tall)),
         guard([">", "depth", 128], ["do", call("error", text("limit"))]),
-        ["var", "x", call("primary", "depth", "level")], ["var", "look", call("peek", "currentToken", ["text", "$string"])],
-        ["var", "strength", strength("look")],
-        ["while", [">=", "strength", "p"], [
-            position, ["var", "k", call("take", 0)],
-            ["var", "y", call("parseExpr", ["+", "strength", 1], depth, level)],
-            ["set", "x", operator("k", "x", "y")], ["set", "look", call("peek", "currentToken", ["text", "$string"])],
-            ["set", "strength", strength("look")]]],
-        guard(["&&", ["==", "p", 1], ["==", "look", text("?")]],
-              position, ["do", call("take", 0)], ["var", "whenTrue", subexpr], need(":"),
-              ["var", "whenFalse", subexpr], ["set", "x", operator(text("?:"), "x", "whenTrue", "whenFalse")]),
+        ["var", "x", call("primary", "depth", "level")], ["var", "right", 1],
+        ["while", "right", [
+            ["var", "look", call("peek", "currentToken", text("$string"))],
+            ["set", "right", step], consume]],
         ["return", "x"]])
     invalid = [">", call("len", "k"), 2]
     check("graphExpr", "depth", [
@@ -1652,7 +1652,7 @@ TOKEN_READERS = {
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "take": (0, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
-    "primary": (1, 1), "parseExpr": (3, 2), "readDeclaration": (1, 0), "readBuffer": (1, 0),
+    "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0), "readBuffer": (1, 0),
     "procBlock": (2, 2), "readProcs": (1, 1), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
     "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
@@ -2598,7 +2598,7 @@ LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "scanKind
 
 
 BINDING_FUNCTIONS = ("parameterRow", "viewSlot", "traceSiteId", "operatorClass", "operandShape", "operatorType", "referenceScope", "referenceMark",
-                     "referenceView", "prec", "retSlot", "markResult", "recordDependency", "finishEdges",
+                     "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
                      "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "openEdgeList")
 
 
@@ -2627,6 +2627,12 @@ def check_binding_rules(functions):
     less, equal = pair("<>", "\0="), pair("!=", "=")
     rule("prec", chars, [0, 7], cases([(pair("|", "|"), 2), (pair("&", "&"), 3),
          (pair("=!", "="), 4), (less, 5), (pair("+-"), 6), (pair("*/%"), 7)], 0))
+    floor = cases([([">=", "priority", "threshold"], ["+", "priority", 1]),
+                   (both(["==", "conditional", 1], ["==", "threshold", 1]), 1)], 0)
+    rule("operandFloor", [["priority", [0, 7]], ["threshold", [1, 8]], ["conditional", bit]], count,
+         both(["==", "result", floor], either(["<=", "result", 1], [">", "result", "threshold"])),
+         pre=both(["!=", "priority", 1], either(["==", "conditional", 0], ["==", "priority", 0])),
+         full_post=True)
     rule("operatorClass", chars, [0, 7], cases([(pair("?", ":"), 1),
          (either(pair("&", "&"), pair("|", "|")), 2), (either(less, equal), 3),
          (pair("+*/%"), 4), (pair("!"), 5), (pair("-"), 6), (pair("#"), 7)], 0), uses=["Precedence"])
@@ -2932,7 +2938,7 @@ def check_token_requests(procedures):
     reads = {
         "readWord": [["return", read]], "integer": [consume], "bounds": [consume], "readRange": [consume],
         "primary": [consume, ["return", call("make", ["text", "text"], read, "at")]],
-        "parseExpr": [["var", "k", read], consume], "procBlock": [action, action],
+        "parseExpr": [["var", "k", read]], "procBlock": [action, action],
     }
 
     def requests(expr):

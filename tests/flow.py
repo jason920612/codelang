@@ -5263,6 +5263,25 @@ fn outer implements Outer {
     for path in (src, graph):
         invoke(clc, "check", path, "--strict", error="limit expression height")
 
+    # Both branches can nest. Equally strong binary operators group
+    # left, while quoted punctuation remains an ordinary string.
+    src.write_text("""intent Mix(x: 0..2) -> 1..3 {
+    uses []; ensures result == 3-x;
+}
+fn mix implements Mix {
+    return [x] = x==0 || x==1 && x>0 ?
+        x==0 ? 9-2*2-2 : 8/2/2 :
+        #""==0 ? #"?" : #"?:";
+}""")
+    graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+    expr = json.loads(graph.read_bytes())["functions"][0]["nodes"][0]["expr"]
+    assert expr == [
+        "?:", ["||", ["==", "x", 0], ["&&", ["==", "x", 1], [">", "x", 0]]],
+        ["?:", ["==", "x", 0], ["-", ["-", 9, ["*", 2, 2]], 2], ["/", ["/", 8, 2], 2]],
+        ["?:", ["==", ["#", ["text", ""]], 0], ["#", ["text", "?"]], ["#", ["text", "?:"]]]]
+    src.write_bytes(invoke(clc, "source", graph, "--strict"))
+    assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
+
     # The ternary node belongs to the '?' token, before either arm.
     src.write_text("""intent A(x:0..1) -> 0..1 { uses []; ensures result == x; }
 fn a implements A {

@@ -205,6 +205,15 @@ reject("${broken}" "(proof-required|postcondition) StringRule")
 string(REPLACE "a == 35 && b == 0 ? 7 : a == 63"
                "a == 35 && b == 0 ? 5 : a == 63" broken "${original}")
 reject("${broken}" "proof-required OperatorClass")
+string(REPLACE "priority < threshold ? 0 : priority + 1"
+               "priority <= threshold ? 0 : priority + 1" broken "${original}")
+reject("${broken}" "proof-required OperandFloor")
+string(REPLACE "priority < threshold ? 0 : priority + 1"
+               "priority < threshold ? 0 : priority" broken "${original}")
+reject("${broken}" "proof-required OperandFloor")
+string(REPLACE "conditional == 1 ? (threshold == 1 ? 1 : 0)"
+               "conditional == 1 ? (threshold >= 1 ? 1 : 0)" broken "${original}")
+reject("${broken}" "proof-required OperandFloor")
 string(REPLACE "family == 6 ? 2 : family == 5 || family == 7 || family == 9"
                "family == 6 ? 2 : family == 5 || family == 8 || family == 9" broken "${original}")
 reject("${broken}" "proof-required OperandShape")

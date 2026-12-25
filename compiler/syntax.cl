@@ -302,27 +302,25 @@ unverified proc primary(depth,level) uses [readOperands,row,take,parseExpr,need,
     [take] if (take("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,0); }
     [make,name,at] return make("id",name,at);
 }
-unverified proc parseExpr(p,depth,level) uses [error,issue,primary,prec,byte,peek,row,take,parseExpr,append,make,need,currentToken] {
+unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,take,parseExpr,append,make,need,currentToken] {
     [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
     [depth] if (depth>128) { [error] error("limit"); }
     [primary,depth,level] var x = primary(depth,level);
-    [peek,currentToken] var look = peek(currentToken,"$string");
-    [prec,byte,look] var strength = prec(byte(look,0),byte(look,1));
-    [strength,p] while (strength>=p) {
-        [row,currentToken] var at = row(currentToken);
-        [take] var k = take(0);
-        [parseExpr,strength,depth,level] var y = parseExpr(strength+1,depth+1,level+1);
-        [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
-        [peek,currentToken] look = peek(currentToken,"$string");
-        [prec,byte,look] strength = prec(byte(look,0),byte(look,1));
-    }
-    [p,look] if (p==1 && look=="?") {
-        [row,currentToken] var at = row(currentToken);
-        [take] take(0);
-        [parseExpr,depth,level] var whenTrue = parseExpr(1,depth+1,level+1);
-        [need] need(":");
-        [parseExpr,depth,level] var whenFalse = parseExpr(1,depth+1,level+1);
-        [append,make,at,x,whenTrue,whenFalse] x = append(append(append(make("?:",0,at),x),whenTrue),whenFalse);
+    [] var right = 1;
+    [right] while (right) {
+        [peek,currentToken] var look = peek(currentToken,"$string");
+        [operandFloor,prec,byte,look,p] right = operandFloor(prec(byte(look,0),byte(look,1)),p,look=="?");
+        [right] if (right) {
+            [row,currentToken] var at = row(currentToken);
+            [take] var k = take(0);
+            [parseExpr,right,depth,level] var y = parseExpr(right,depth+1,level+1);
+            [right] if (right==1) {
+                [need] need(":");
+                [parseExpr,depth,level] var z = parseExpr(1,depth+1,level+1);
+                [append,make,at,x,y,z] return append(append(append(make("?:",0,at),x),y),z);
+            }
+            [append,make,k,at,x,y] x = append(append(make(k,0,at),x),y);
+        }
     }
     [x] return x;
 }
