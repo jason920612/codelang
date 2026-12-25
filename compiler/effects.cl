@@ -5,24 +5,24 @@ buffer edgeMode[65536];
 buffer listedMode[513];
 buffer peakCells[1025];
 
-unverified proc effectRecord(f,query) uses [viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
+unverified proc effectRecord(f,query) uses [argumentLabel,viewCells,spec,writeCount,updateCount,parameter,impl,seen,put,quote,fnName,pureCount,exempt,num,cellsUsed,peakCells,arity,local,showEffects,uses,edge,bufIndex,mergeUse,listedMode,edgeMode] {
     [query] if (query) { [put] put(",\"directEffects\":"); }
     [put] put("{\"name\":"); [quote,fnName,f] quote(fnName[f]);
     [f,pureCount] var pure = f<=pureCount[0];
+    [pure,spec,f] var s = pure ? spec[f] : f;
     [pure] if (pure) {
         [put] put(",\"unverified\":"); [put,exempt,f] put(exempt[f] ? "true" : "false");
-        [viewCells,spec,f] if (viewCells[spec[f]]) { [put] put(",\"inputCells\":"); [num,viewCells,spec,f] num(viewCells[spec[f]]); }
+        [viewCells,s] if (viewCells[s]) { [put] put(",\"inputCells\":"); [num,viewCells,s] num(viewCells[s]); }
         // List each writable parameter once in signature order.
-        [writeCount,spec,f] var writes = writeCount[spec[f]];
+        [writeCount,s] var writes = writeCount[s];
         [writes] if (writes) {
             [put,writes] put(writes>1 ? ",\"updates\":[" : ",\"updates\":");
             [] var pos = 0;
             [] var listed = 0;
             [pos,arity,f] while (pos<arity[f]) {
-                [spec,f,pos] var p = spec[f]*8+pos;
+                [s,pos] var p = s*8+pos;
                 [updateCount,p] if (updateCount[p]) {
-                    [listed] if (listed) { [put] put(","); }
-                    [quote,parameter,p] quote(parameter[p]);
+                    [put,argumentLabel,parameter,p,listed] stream put(argumentLabel(parameter[p],listed,0,1));
                     [] listed = 1;
                 }
                 [pos] pos = pos+1;
@@ -35,12 +35,11 @@ unverified proc effectRecord(f,query) uses [viewCells,spec,writeCount,updateCoun
         [put] put(",\"unverified\":true,\"args\":[");
         [] var j = 0;
         [j,arity,f] while (j<arity[f]) {
-            [j] if (j) { [put] put(","); }
-            [quote,local,f,j] quote(local[f*64+j]);
+            [put,argumentLabel,local,f,j] stream put(argumentLabel(local[f*64+j],j,0,1));
             [j] j = j+1;
         }
         // Project declared buffer edges once for both access lists.
-        [uses,f] var dep = uses[f];
+        [uses,s] var dep = uses[s];
         [edge,dep] while (edge[dep]) {
             [bufIndex,edge,dep] var b = bufIndex[edge[dep]];
             [b] if (b) { [mergeUse,listedMode,b,edgeMode,dep] mergeUse(listedMode[b,1],edgeMode[dep]); }
@@ -50,12 +49,11 @@ unverified proc effectRecord(f,query) uses [viewCells,spec,writeCount,updateCoun
     }
     // Calls keep their declared dependency order in both dialects.
     [put] put(",\"calls\":[");
-    [uses,pure,spec,f] var d = uses[pure ? spec[f] : f];
+    [uses,s] var d = uses[s];
     [] var found = 0;
     [edge,d] while (edge[d]) {
         [pure,bufIndex,edge,d] if (pure || !bufIndex[edge[d]]) {
-            [found] if (found) { [put] put(","); }
-            [quote,pure,fnName,impl,seen,d,edge] quote(pure ? fnName[impl[seen[d]]] : edge[d]);
+            [put,argumentLabel,pure,fnName,impl,seen,d,edge,found] stream put(argumentLabel(pure ? fnName[impl[seen[d]]] : edge[d],found,0,1));
             [] found = 1;
         }
         [d] d = d+1;
@@ -67,12 +65,12 @@ unverified proc effectRecord(f,query) uses [viewCells,spec,writeCount,updateCoun
 // any result. No transitive lists are duplicated in this file.
 // Use the same dependency order as graph and source for contracted
 // definitions. Raw procedures retain their declaration order.
-unverified proc effects() uses [put,nb,quote,bufName,num,size,nf,pureCount,schedule,effectRecord] {
+unverified proc effects() uses [put,nb,bufferLabel,bufName,num,size,nf,pureCount,schedule,effectRecord] {
     [put] put("{\"version\":1,\"buffers\":[");
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
-        [b] if (b>1) { [put] put(","); }
-        [put] put("["); [quote,bufName,b] quote(bufName[b]); [put] put(","); [num,size,b] num(size[b]); [put] put("]");
+        [put,bufferLabel,bufName,b] stream put(bufferLabel(bufName[b],b,1));
+        [num,size,b] num(size[b]); [put] put("]");
         [b] b = b+1;
     }
     [put] put("],\"functions\":[");

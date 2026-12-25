@@ -659,7 +659,7 @@ def check_graph_expression(procedures):
     # Each mode-1 path returns within this prefix. Unary minus and binary
     # subtraction share a tag but have distinct operand counts.
     graph, native = ["==", "mode", 1], ["==", "mode", 2]
-    named = ["||", ["||", ["||", ["||", tag("call"), tag("at")], tag("slice")], tag("span")], tag("text")]
+    named = [">=", call("graphTag", "k"), 8]
     child = at("child", ["+", ["*", "e", 8], "j"])
     expr = owners["showExpr"]
     require(expr["args"] == ["e", "mode"] and operations(expr["body"][:7]) == [
@@ -672,9 +672,8 @@ def check_graph_expression(procedures):
         guard(tag("num"),
               guard(native, put("("), ["do", call("showNumber", "v", 2)], ["return", call("put", ["text", ")"])]),
               ["return", call("showNumber", "v", "mode")]),
-        guard(tag("id"), guard(graph, ["return", call("quote", "v")]),
-              guard(native, put("v"), ["return", call("num", at("slot", "e"))]),
-              ["return", call("put", "v")]),
+        guard(tag("id"), guard(native, put("v"), ["return", call("num", at("slot", "e"))]),
+              ["return", ["?:", "mode", call("quote", "v"), call("put", "v")]]),
         guard(graph, put("["), ["do", call("quote", ["?:", tag("neg"), ["text", "-"], "k"])],
               guard(named, put(","), ["do", call("quote", "v")]),
               ["var", "j", 0], ["while", ["<", "j", at("count", "e")], [
@@ -1697,7 +1696,8 @@ FORMAT_FUNCTIONS = ("listing", "reportHead", "reportPaths", "bufferLabel", "rawS
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalDigit", "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "emitBytes", "showExpr", "showBlock", "procBlock", "graphBlock",
-                     "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract")
+                     "emitBlock", "emitProcs", "emitDefinition", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
+                     "showEdges", "effects")
 
 
 def check_format_contracts(functions):
@@ -2057,9 +2057,20 @@ def check_reports(procedures, bodies):
     check = [stream("reportHead", at("fnName", "f"), at("contract", "f"), at("exempt", "f"), at("multiResult", spec)),
              stream("reportPaths", DECIMAL_DIGITS, at("paths", "f"), at("split", "f"))]
     render = [when(["&&", "json", "i"], output(separator)), ["do", call("showSource", "f", "json")]]
-    buffers = ["while", ["<=", "b", at("nb")], [
-        stream("bufferLabel", at("bufName", "b"), "b", "json"), ["do", call("num", at("size", "b"))],
-        output(["?:", "json", ["text", "]"], ["text", "];\n"]]), step("b")]]
+    def buffers(mode):
+        close = ["?:", "json", ["text", "]"], ["text", "];\n"]] if mode == "json" else "]"
+        return ["while", ["<=", "b", at("nb")], [
+            stream("bufferLabel", at("bufName", "b"), "b", mode), ["do", call("num", at("size", "b"))],
+            output(close), step("b")]]
+
+    edge = at("edge", "list")
+    require(bodies["showEdges"] == [
+        output("["), ["var", "start", "list"], ["while", edge, [
+            stream("argumentLabel", edge, ["!=", "list", "start"], 0, "json"), step("list")]],
+        ["return", call("put", ["text", "]"])]], "showEdges: incorrect dependency order or separator")
+    require(bodies["effects"][:4] == [
+        output('{"version":1,"buffers":['), ["var", "b", 1], buffers(1), output('],"functions":[')],
+        "effects: incorrect buffer list")
     tail = ["while", ["<", "i", at("nf")], [
         when(["&&", "json", [">", "i", at("pureCount")]], output(",\n")),
         step("i"), ["do", call("showSource", "i", "json")]]]
@@ -2068,7 +2079,7 @@ def check_reports(procedures, bodies):
         when("json", output(version)), ["var", "i", 0], ["while", ["<", "i", at("pureCount")], [
             ["var", "f", at("schedule", "i")], ["if", "check", check, render], step("i")]],
         when("seq", ["if", "check", [summary], [
-            when("json", output('],"buffers":[')), ["var", "b", 1], buffers,
+            when("json", output('],"buffers":[')), ["var", "b", 1], buffers("json"),
             when("json", output('],"procedures":[\n')), tail]]),
         ["return", call("put", ["?:", "json", ["text", "\n]}\n"], ["text", ""]])]],
         "reportProcs: incorrect report output")
@@ -2155,7 +2166,8 @@ def check_format_output(procedures):
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
-                         ("argumentLabel", {"showContract", "showSource"}), ("rawHead", {"showSource"}),
+                         ("argumentLabel", {"showContract", "showSource", "showEdges", "effectRecord"}),
+                         ("bufferLabel", {"reportProcs", "effects"}), ("rawHead", {"showSource"}),
                          ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}), ("literalDigit", {"emitBytes"}),
                          ("emitBytes", {"procExpr", "showExpr"})):
@@ -7964,35 +7976,41 @@ def check_scope_index(bodies):
     def put(text, op="do"):
         return [op, call("put", ["text", text])]
 
-    def append_name(name):
-        return [guard("found", put(",")), ["do", call("quote", name)], ["set", "found", 1]]
+    def label(name, position):
+        return ["stream", call("put", call("argumentLabel", name, position, 0, 1))]
 
     record_body = bodies["effectRecord"]
     key = at("edge", "dep")
     copy = ["do", call("mergeUse", cell("listedMode", "b"), at("edgeMode", "dep"))]
     update_label = ["?:", [">", "writes", 1], ["text", ',"updates":['], ["text", ',"updates":']]
-    update_name = ["if", at("updateCount", "p"), [guard("listed", put(",")),
-                    ["do", call("quote", at("parameter", "p"))], ["set", "listed", 1]], []]
-    updates = [["var", "writes", at("writeCount", at("spec", "f"))],
+    update_name = ["if", at("updateCount", "p"), [label(at("parameter", "p"), "listed"), ["set", "listed", 1]], []]
+    updates = [["var", "writes", at("writeCount", "s")],
                ["if", "writes", [["do", call("put", update_label)], ["var", "pos", 0], ["var", "listed", 0],
                 ["while", ["<", "pos", at("arity", "f")], [
-                    ["var", "p", ["+", ["*", at("spec", "f"), 8], "pos"]], update_name, advance("pos")]],
+                    ["var", "p", ["+", ["*", "s", 8], "pos"]], update_name, advance("pos")]],
                 guard([">", "writes", 1], put("]"))], []]]
-    require(record_body[:4] == [guard("query", put(',"directEffects":')), put('{"name":'),
+    local_arg = at("local", ["+", ["*", "f", 64], "j"])
+    cells = at("viewCells", "s")
+    require(record_body[:5] == [guard("query", put(',"directEffects":')), put('{"name":'),
                                  ["do", call("quote", at("fnName", "f"))],
-                                 ["var", "pure", ["<=", "f", at("pureCount")]]]
-            and record_body[4][:2] == ["if", "pure"]
-            and record_body[4][2][3:5] == updates
-            and record_body[4][3][-3:] == [
-                ["var", "dep", at("uses", "f")],
+                                 ["var", "pure", ["<=", "f", at("pureCount")]],
+                                 ["var", "s", ["?:", "pure", at("spec", "f"), "f"]]]
+            and record_body[5][:2] == ["if", "pure"]
+            and record_body[5][2][2] == ["if", cells, [put(',"inputCells":'), ["do", call("num", cells)]], []]
+            and record_body[5][2][3:5] == updates
+            and record_body[5][3] == [
+                put(',"unverified":true,"args":['), ["var", "j", 0],
+                ["while", ["<", "j", at("arity", "f")], [label(local_arg, "j"), advance("j")]],
+                ["var", "dep", at("uses", "s")],
                 ["while", key, [["var", "b", at("bufIndex", key)], guard("b", copy), advance("dep")]],
                 ["do", call("showEffects", 0)]],
             "effectRecord: wrong direct effect projection")
     key = at("edge", "d")
     target_name = ["?:", "pure", at("fnName", at("impl", at("seen", "d"))), key]
-    emit_call = ["if", ["||", "pure", ["!", at("bufIndex", key)]], append_name(target_name), []]
-    require(record_body[5:] == [
-        put(',"calls":['), ["var", "d", at("uses", ["?:", "pure", at("spec", "f"), "f"])],
+    emit_call = ["if", ["||", "pure", ["!", at("bufIndex", key)]],
+                 [label(target_name, "found"), ["set", "found", 1]], []]
+    require(record_body[6:] == [
+        put(',"calls":['), ["var", "d", at("uses", "s")],
         ["var", "found", 0], ["while", key, [emit_call, advance("d")]], put("]}"),
         ["return", ["?:", "query", call("showEffects", "f"), 0]]],
         "effectRecord: wrong dependency order")

@@ -23,7 +23,7 @@ unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
 }
 
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [operatorClass,byte,outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [graphTag,operatorClass,byte,outUnit,spec,extent,target,emitBytes,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     // An owned return or local can consume a fresh value directly.
@@ -41,13 +41,12 @@ unverified proc showExpr(e,mode) uses [operatorClass,byte,outUnit,spec,extent,ta
         [showNumber,v,mode] return showNumber(v,mode);
     }
     [k] if (k=="id") {
-        [mode] if (mode==1) { [quote,v] return quote(v); }
         [mode] if (mode==2) { [put] put("v"); [num,slot,e] return num(slot[e]); }
-        [put,v] return put(v);
+        [mode,quote,v,put] return mode ? quote(v) : put(v);
     }
     [mode] if (mode==1) {
         [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);
-        [k] if (k=="call" || k=="at" || k=="slice" || k=="span" || k=="text") { [put] put(","); [quote,v] quote(v); }
+        [graphTag,k] if (graphTag(k)>=8) { [put] put(","); [quote,v] quote(v); }
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [put] put(","); [showExpr,child,e,j] showExpr(child[e*8+j],1);

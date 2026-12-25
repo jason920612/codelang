@@ -194,12 +194,13 @@ unverified proc requireEdge(list,name,at,reference,owner) uses [has,issue,seen,e
     }
     [k] return k;
 }
-unverified proc showEdges(list,json) uses [put,edge,quote] {
+unverified proc showEdges(list,json) uses [put,edge,argumentLabel] {
     [put] put("[");
+    // Only the first edge lacks a comma. Lists may exceed eight names.
+    [list] var start = list;
     [edge,list] while (edge[list]) {
-        [json] if (json) { [quote,edge,list] quote(edge[list]); } else { [put,edge,list] put(edge[list]); }
+        [put,argumentLabel,edge,list,start,json] stream put(argumentLabel(edge[list],list!=start,0,json));
         [list] list = list+1;
-        [edge,list] if (edge[list]) { [put] put(","); }
     }
     [put] return put("]");
 }
