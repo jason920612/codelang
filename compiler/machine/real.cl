@@ -50,15 +50,6 @@ fn realDecimalDigit implements RealDecimalDigit {
         coefficient*10+digitByte-48 : digitByte==48 ? coefficient : -1;
 }
 
-// The stored pattern keeps the magnitude and moves the sign to bit 63.
-intent RealBits<i64>(key: -9218868437227405311..9218868437227405311) -> -9223372036854775807..9218868437227405311 {
-    uses [];
-    ensures result == (key >= 0 ? key : -9223372036854775807 - 1 - key);
-}
-fn realBits implements RealBits {
-    return [key] = key < 0 ? -9223372036854775807 - 1 - key : key;
-}
-
 // Zero divides nothing. Callers test the whole divisor interval.
 intent RealSpansZero<i64>(floor: -9223372036854775807..9223372036854775807,
                           roof: -9223372036854775807..9223372036854775807) -> 0..1 {
@@ -69,15 +60,20 @@ fn realSpansZero implements RealSpansZero {
     return [floor,roof] = floor > 0 || roof < 0 ? 0 : 1;
 }
 
-// Only the five renamed operators denote binary64 arithmetic.
-intent RealOperator(kind: string) -> 0..5 {
+// Only the five binary64 operators may enter packed evaluation.
+// Scalar evaluation also accepts the corresponding binary32 codes.
+intent RealOperator(kind:string, allowSingle:0..1) -> 0..15 {
     uses [];
-    ensures result == (kind == "f+" ? 1 : kind == "f-" ? 2 : kind == "f*" ? 3 :
-        kind == "f/" ? 4 : kind == "fneg" ? 5 : 0);
+    ensures result==(kind=="f+" ? 1 : kind=="f-" ? 2 : kind=="f*" ? 3 :
+        kind=="f/" ? 4 : kind=="fneg" ? 5 : allowSingle==0 ? 0 :
+        kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
+        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0);
 }
 fn realOperator implements RealOperator {
-    return [kind] = kind == "f+" ? 1 : kind == "f-" ? 2 : kind == "f*" ? 3 :
-        kind == "f/" ? 4 : kind == "fneg" ? 5 : 0;
+    return [kind,allowSingle] = kind=="f+" ? 1 : kind=="f-" ? 2 : kind=="f*" ? 3 :
+        kind=="f/" ? 4 : kind=="fneg" ? 5 : allowSingle==0 ? 0 :
+        kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
+        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0;
 }
 
 // Source and graph text keep the ordinary spelling of each operator.
@@ -95,18 +91,22 @@ fn realSpelling implements RealSpelling {
         kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind=="s:sqrt" ? "sqrt" : kind;
 }
 
-// The type checker renames an operator once both operands are binary64.
-// Remainder has no binary64 form. Zero rejects the operator.
-intent RealRename(kind: string) -> string {
+// realSpelling already recovered the source operator. Give each width
+// a distinct cache identity, and reject operators such as remainder.
+intent RealRename(kind:string, precision:1..2) -> string {
     uses [];
-    ensures result == (kind == "+" || kind == "f+" ? "f+" : kind == "-" || kind == "f-" ? "f-" :
-        kind == "*" || kind == "f*" ? "f*" : kind == "/" || kind == "f/" ? "f/" :
-        kind == "neg" || kind == "fneg" ? "fneg" : "");
+    ensures result==(kind=="+" ? (precision==1 ? "f+" : "s+") :
+        kind=="-" ? (precision==1 ? "f-" : "s-") :
+        kind=="*" ? (precision==1 ? "f*" : "s*") :
+        kind=="/" ? (precision==1 ? "f/" : "s/") :
+        kind=="neg" ? (precision==1 ? "fneg" : "sneg") : "");
 }
 fn realRename implements RealRename {
-    return [kind] = kind == "+" || kind == "f+" ? "f+" : kind == "-" || kind == "f-" ? "f-" :
-        kind == "*" || kind == "f*" ? "f*" : kind == "/" || kind == "f/" ? "f/" :
-        kind == "neg" || kind == "fneg" ? "fneg" : "";
+    return [kind,precision] = kind=="+" ? (precision==1 ? "f+" : "s+") :
+        kind=="-" ? (precision==1 ? "f-" : "s-") :
+        kind=="*" ? (precision==1 ? "f*" : "s*") :
+        kind=="/" ? (precision==1 ? "f/" : "s/") :
+        kind=="neg" ? (precision==1 ? "fneg" : "sneg") : "";
 }
 
 // At depth d below the first normal bin the quantum grows by 2^d.
@@ -260,26 +260,6 @@ intent RealResultKind(spelling:-65535..65535) -> 0..2 {
 }
 fn realResultKind implements RealResultKind {
     return [spelling] = spelling<0 ? 2 : spelling>0 ? 1 : 0;
-}
-
-// Each operation has its own identity in the proof and native caches.
-intent SingleName(kind:string) -> string {
-    uses [];
-    ensures result==(kind=="f+" ? "s+" : kind=="f-" ? "s-" : kind=="f*" ? "s*" :
-        kind=="f/" ? "s/" : kind=="fneg" ? "sneg" : "");
-}
-fn singleName implements SingleName {
-    return [kind] = kind=="f+" ? "s+" : kind=="f-" ? "s-" : kind=="f*" ? "s*" :
-        kind=="f/" ? "s/" : kind=="fneg" ? "sneg" : "";
-}
-intent SingleOperator(kind:string) -> 0..15 {
-    uses [];
-    ensures result==(kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
-        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0);
-}
-fn singleOperator implements SingleOperator {
-    return [kind] = kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
-        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0;
 }
 
 // Source-level unsigned widths share the canonical integer interval,
@@ -967,7 +947,7 @@ unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realE
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
 // Only proveLoop requests the entry probe (2), whose result is a bit.
-unverified proc symbolic(e,frame,demand) uses [singleOperator,realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -990,8 +970,8 @@ unverified proc symbolic(e,frame,demand) uses [singleOperator,realCast,target,in
     [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     else {
-        // Binary64 arithmetic has its own rule and takes no integer path below.
-        [realOperator,realCast,singleOperator,k] var realCode = realOperator(k)+realCast(k)+singleOperator(k);
+        // Floating-point arithmetic takes no integer path below.
+        [realOperator,realCast,k] var realCode = realOperator(k,1)+realCast(k);
         [realCode] if (realCode) { [realValue,e,frame,realCode,at] return realValue(e,frame,realCode,at); }
     }
     // Prove membership by containment before replaying alternatives.

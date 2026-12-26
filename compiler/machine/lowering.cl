@@ -23,7 +23,7 @@ proc mPairTerm implements MachinePairTerm {
     [kind] if (kind=="at") {
         [real,sameOwner,directIndex,sameCursor] return real==1 && sameOwner==1 && directIndex==1 && sameCursor==1 ? 1 : 0;
     }
-    [realOperator,kind] return realOperator(kind)==0 ? 0 : 2;
+    [realOperator,kind] return realOperator(kind,0)==0 ? 0 : 2;
 }
 
 // Unaligned MOVDQU between XMM0 and [R8]. F3 precedes the REX.B
@@ -292,7 +292,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [singleOperator,mSingleKey,arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -466,7 +466,7 @@ unverified proc mExpr(f,e) uses [singleOperator,mSingleKey,arity,mLinkId,mLinkSl
             else { [mEmit,mRR] mEmit(mRR(57,0,1)); }
             [mEmit,mBool,cc] return mEmit(mBool(cc));
         }
-        [realOperator,singleOperator,k] var realCode = realOperator(k)+singleOperator(k);
+        [realOperator,k] var realCode = realOperator(k,1);
         [realCode] if (realCode) {
             // Keys in RAX and RCX become bit patterns in XMM0 and XMM1:
             // the magnitude, with the sign moved to bit 63.
@@ -563,7 +563,7 @@ unverified proc mLane(a,b,written,cell) uses [mPairTerm,op,val,slot,target,exten
         [other,val,x,child,cell,mStep,op,y] return (other || val[x]==val[child[cell*8]]) &&
             mStep(op[x],op[y],val[x],val[y],other);
     }
-    [realOperator,k] if (!realOperator(k)) { [] return 0; }
+    [realOperator,k] if (!realOperator(k,0)) { [] return 0; }
     [mLane,child,a,b,written,cell] if (!mLane(child[a*8],child[b*8],written,cell)) { [] return 0; }
     [count,a,mLane,child,b,written,cell] return count[a]<2 || mLane(child[a*8+1],child[b*8+1],written,cell);
 }
@@ -588,7 +588,7 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
     [mRaw] mRaw("66 0f 6f c8 f3 0f 6f 04 24 48 83 c4 10");
     [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f ef c2 66 0f fb c2 66 0f 73 f2 3f 66 0f eb c2");
     [mRaw] mRaw("66 0f 70 d9 f5 66 0f 72 e3 1f 66 0f ef cb 66 0f fb cb 66 0f 73 f3 3f 66 0f eb cb");
-    [realOperator,k] var realCode = realOperator(k);
+    [realOperator,k] var realCode = realOperator(k,0);
     [mRaw,realCode] mRaw(realCode==1 ? "66 0f 58 c1" : realCode==2 ? "66 0f 5c c1" :
         realCode==3 ? "66 0f 59 c1" : "66 0f 5e c1");
     [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f 73 f0 01 66 0f 73 d0 01");

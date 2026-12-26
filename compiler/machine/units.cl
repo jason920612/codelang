@@ -144,7 +144,7 @@ unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measur
 }
 // Integer, binary64 and binary32 have tags 0, 1 and 2. Tag floating
 // operations once so the proof and native paths see the same precision.
-unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,singleName,realCast,op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
+unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,realCast,op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return 0; }
@@ -203,9 +203,9 @@ unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,sin
     [a,b] if (a!=b) { [issue,at,a,b] issue(at,"type",a==2 || b==2 ? "f32 operand" : "f64 operand"); }
     [a] if (!a) { [] return 0; }
     [operatorClass,byte,k] if (operatorClass(byte(k,0),byte(k,1))==3) { [] return 0; }
-    [realRename,realSpelling,k] var renamed = realRename(realSpelling(k));
+    [realRename,realSpelling,k,a] var renamed = realRename(realSpelling(k),a);
     [renamed] if (renamed=="") { [issue,at,k] issue(at,"type",k); }
-    [op,e,renamed,singleName,a] op[e] = a==2 ? singleName(renamed) : renamed;
+    [op,e,renamed] op[e] = renamed;
     [a] return a;
 }
 unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issue,loc] {

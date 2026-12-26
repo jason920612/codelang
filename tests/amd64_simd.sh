@@ -86,4 +86,34 @@ expect 1.0 "$work/moving"
 native "$seed" build examples/vectors.cl dot --strict -o "$work/dot"
 scalar "$work/dot"
 expect 1.0e-20 "$work/dot" 1 1e-20 -1 1e-20 1 1 1 1
+# Identical source operations, but only binary64 may use packed doubles.
+# At 2^24 the binary32 addition of one rounds to the even lower endpoint.
+cat > "$work/narrow.cl" <<'EOF'
+intent Gap<i64>(x[2]:f32 -16777216.0..16777216.0, step:f32 1.0..1.0,
+                out[2]:f32 -40000000.0..40000000.0) -> 0..0 {
+    uses [];
+    updates out[0] = (x[0]+step)-x[0];
+    updates out[1] = (x[1]+step)-x[1];
+    ensures result == 0;
+}
+proc gap implements Gap {
+    [out,x,step] out[0,2] = (x[0,2]+step)-x[0,2];
+    [] return 0;
+}
+EOF
+sed 's/f32 //g' "$work/narrow.cl" > "$work/wide.cl"
+for width in narrow wide; do
+    native "$seed" build "$work/$width.cl" gap --strict -o "$work/$width"
+done
+expect '0 0.0 1.0' "$work/narrow" 16777216 -16777216 1 0 0
+expect '0 1.0 1.0' "$work/wide" 16777216 -16777216 1 0 0
+case "$(image "$work/narrow")" in
+    *660f58c1*|*660f5cc1*) echo 'binary32 used packed doubles' >&2; exit 1 ;;
+    *f30f58c1*f30f5cc1*) ;;
+    *) echo 'missing scalar binary32 operations' >&2; exit 1 ;;
+esac
+case "$(image "$work/wide")" in
+    *660f58c1*660f5cc1*) ;;
+    *) echo 'missing paired binary64 operations' >&2; exit 1 ;;
+esac
 echo 'AMD64 packed dynamic slices, tails and sequential fallbacks passed'
