@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.271/codelang-1.271-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.271/codelang-1.271-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.272/codelang-1.272-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.272/codelang-1.272-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -115,7 +115,7 @@ Linux
 
 第二行會輸出 `50`，第三行重建整個編譯器，第四行用新一代做交叉編譯。[套件說明](bootstrap/SELF.md) 包含三代比對方式。
 
-- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，不寫入中間檔或磁碟快取。
+- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個 AMD64 輸出上限為 8 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
 - AMD64 的 `clself` 另支援 `context`、`check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。需要 `run` 時可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
@@ -786,7 +786,7 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 ./shop 80 30 6
 ```
 
-每個模組最多 16,383 條程序敘述。全部契約加上單一模組本體，須能放入 131,071 個運算式和 65,535 格依賴表，列舉和事件宣告也占用依賴格。整輪仍共用 1,048,576 格詞元表、1,024 個函數與程序名額及 2 MiB 輸出上限。`--module` 可縮小選取範圍。
+每個模組最多 16,383 條程序敘述。全部契約加上單一模組本體，須能放入 131,071 個運算式和 65,535 格依賴表，列舉和事件宣告也占用依賴格。整輪仍共用 1,048,576 格詞元表、1,024 個函數與程序名額及 8 MiB 輸出上限。`--module` 可縮小選取範圍。
 
 `--separate` 可用於 `build`、`check`、`diagnose`、`modules`、`contracts`、`effects` 及三種 `preview-*` 命令，支援相同的審查基準和增量建置。它只接受嚴格驗證的模組專案。`source` 與 `graph` 需要保留所有本體，請用預設模式匯出。
 
@@ -1823,6 +1823,7 @@ ensures result >= x && result >= y && result >= z &&
 | 每個函數的借入陣列元素總和、區域陣列同時配置量、每條路徑的獨立仿射變數 | 1,024 個元素、1,024 個元素、16 個變數 |
 | 符號推導步數 | 預設每次建置 1,000,000 步。AMD64 可用 [分模組預算](#查詢驗證成本與設定預算) |
 | 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
+| AMD64 執行檔大小 | 8 MiB，含檔頭、程式碼、常數和檔案對齊空間 |
 | run 具體執行步數 | 1,000,000 |
 | 原始檔合計或圖輸入大小 | AMD64 `clself` 預設 2 MiB，`--separate` 每份 2 MiB、模組合計 64 MiB。其他前端 1 MiB |
 | 每份來源、清單或圖輸入的換行數 | 最多 1,048,576 個 LF，最後一行可達第 1,048,577 行 |

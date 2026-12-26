@@ -13,7 +13,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mOutputRoom mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mOutputRoom mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -114,6 +114,22 @@ test "$(native "$work/mHexStep" 5 103)" = -2
 test "$(native "$work/mWriteOctet" 255 2097151 256)" = '1 0 2097152'
 test "$(native "$work/mWriteOctet" 0 1048575 144115188075855871)" = '562949953421311 255 1048576'
 
+# Each plane replaces just its own byte, even when later planes are full.
+word=72057594037927935
+scale=1
+for plane in 1 2 3 4 5 6 7; do
+    at=$(((plane+1)*1048576-1))
+    expected=$((word-(255-plane)*scale))
+    test "$(native "$work/mWritePlane" "$word" "$at" "$((256+plane))" "$plane")" = "1 $expected $((at+1))"
+    word=$expected
+    scale=$((scale*256))
+done
+for plane in 1 2 3 4 5 6 7; do
+    test "$(native "$work/mReadPlane" "$word" "$plane")" = "$plane"
+done
+if native "$work/mWritePlane" 0 8388608 256 7 > "$work/out" 2> "$work/err"; then exit 1; fi
+if native "$work/mWritePlane" 0 1048576 256 2 > "$work/out" 2> "$work/err"; then exit 1; fi
+
 # Read the same mnemonic through all three tables. Branches and memory
 # instructions must never overlap, even when their first verb is "cmp".
 packet() {
@@ -123,7 +139,7 @@ packet() {
     ctrl=$(native "$work/mControl" "$mnemonic")
     mem=$(native "$work/mMemoryOp" "$mnemonic")
     probe=$(native "$work/mProbeOp" "$mnemonic")
-    start=$((2097152-4-width))
+    start=$((8388608-4-width))
     room=$(native "$work/mRipRoom" "$start" 524287 34359738367)
     test "$room" = "$width"
     check "$hex" mRipPacket "$ctrl" "$mem" "$probe" "$room"

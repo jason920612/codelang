@@ -78,7 +78,7 @@ test "$(native "$work/mApiSlot" CommandLineToArgvW 0)" = 10
 test "$(native "$work/mApiSlot" CommandLineToArgvW 1)" = 11
 test "$(native "$work/mApiSlot" unknown 1)" = -1
 for index in 0 11; do
-    for position in 1024 1048574 2097146; do
+    for position in 1024 1048574 2097146 8388602; do
         packet=$(native "$work/mApiCall" "$index" "$position")
         test "$((packet%65536))" = "$((0x15ff))"
         test "$((packet/65536/4294967296))" = 1
