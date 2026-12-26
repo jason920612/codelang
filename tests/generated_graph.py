@@ -2700,7 +2700,9 @@ def check(source, graph, effects):
                             ("traceFields", "requires"), ("traceFields", "ensures"),
                             ("showView", "inputs"), ("showView", "requires"), ("showView", "ensures"),
                             ("showView", "uses"), ("layoutKey", "inputs"), ("layoutKey", "requires"),
-                            ("layoutKey", "ensures"), ("layoutKey", "uses"), ("emitBefore", "uses"), ("emitBefore", "requires"),
+                            ("layoutKey", "ensures"), ("layoutKey", "uses"), ("updateOutput", "inputs"),
+                            ("updateOutput", "requires"), ("updateOutput", "uses"), ("updateOutput", "ensures"),
+                            ("emitBefore", "uses"), ("emitBefore", "requires"),
                             ("emitBefore", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
@@ -2760,6 +2762,11 @@ def check(source, graph, effects):
             ("bodyKey", ["at", "extent", ["call", "parameterRow", "p"]], 0),
             ("moduleHeader", ["at", "extent", ["call", "parameterRow", "p"]], 0),
             ("moduleHeader", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
+            ("moduleHeader", ["call", "updateOutput", ["text", "0123456789"], 0, "writes", 0, 0],
+                             ["call", "updateOutput", ["text", "0123456789"], 0, 1, 0, 0]),
+            ("moduleHeader", ["call", "updateOutput", ["text", "0123456789"], "j", "writes", 0, 1],
+                             ["call", "updateOutput", ["text", "0123456789"], 0, "writes", 0, 1]),
+            ("moduleHeader", ["call", "num", "j"], ["call", "num", 0]),
             ("showRange", ["call", "formalPosition", "i"], "i"),
             ("showRange", ["&&", ["!", "p"], ["!", ["at", "typed", "i"]]], ["&&", ["!", ["at", "typed", "i"]], ["!", "p"]]),
             ("showRange", ["at", "paramUnit", "p"], ["at", "paramUnit", "i"]),
@@ -3366,7 +3373,8 @@ def check(source, graph, effects):
             ("emitModule", ["&&", ["==", "mode", 2], ["==", "g", "f"]], ["==", "mode", 2]),
             ("emitModule", ["text", "v0,v1,v2,v3,v4,v5,v6,v7"], ["text", "v1,v0,v2,v3,v4,v5,v6,v7"]),
             ("emitModule", ["&&", "cmd", ["!", "writes"]], ["!", "writes"]),
-            ("emitModule", [">", "writes", 1], [">=", "writes", 1]),
+            ("emitModule", ["+", "cmd", 2], ["+", "cmd", 1]),
+            ("emitModule", ["at", "extent", ["call", "parameterRow", "p"]], ["at", "extent", "p"]),
             ("emitModule", ["at", "updateCount", "p"], ["at", "updateCount", "i"]),
             ("boundary", ["call", "textInput", ["text", "0123456789"], "j", 4],
                           ["call", "textInput", ["text", "0123456789"], "j", 5]),

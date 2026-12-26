@@ -4571,6 +4571,17 @@ proc apart implements Apart {
 
 def check_multi_updates():
     src, graph = work / "multi.cl", work / "multi.json"
+    # Reverse the clauses at full arity. The public layout and result
+    # members still follow the original parameter positions.
+    inputs = ", ".join(f"a{i}[1]: 0..9" for i in range(8))
+    clauses = " ".join(f"updates a{i}[0] = {i+1};" for i in reversed(range(8)))
+    stores = " ".join(f"[a{i}] a{i}[0] = {i+1};" for i in range(8))
+    src.write_text(f"intent Full({inputs}) -> 0..0 {{ uses []; {clauses} ensures result == 0; }}\n"
+                   f"proc full implements Full {{ {stores} [] return 0; }}\n")
+    exported = invoke(clc, "emit-module", src, "full", "--strict")
+    assert b"CL_LAYOUT_v3_8_0_1_2_3_4_5_6_7_8_1_1_1_1_1_1_1_1_full" in exported
+    assert b"cl_arg_full_7 updated7;" in exported and b"r.updated7 = input7;" in exported
+
     # The implementation writes in reverse order. The second clause must
     # still read the input, even when a caller imports both writes at once.
     swap = """intent Swap(a[3]: 0..9, i: 0..2, j: 0..2) -> 0..9 {

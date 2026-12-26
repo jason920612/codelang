@@ -18,21 +18,20 @@ unverified proc moduleSignature(f) uses [pureCount,parameterRow,paramUnit,extent
     }
     [put] return put(")");
 }
-unverified proc moduleHeader(f) uses [layoutKey,parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+unverified proc moduleHeader(f) uses [updateOutput,layoutKey,parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
     // Check same-unit includes and separate linking against the same layout.
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
     [] var j = 0;
     [capture] capture();
     // A single writable parameter keeps the v2 ABI even with multiple cells.
+    [put,updateOutput,writes] stream put(updateOutput("0123456789",0,writes,0,0));
     [writes] if (writes) {
-        [writes] if (writes==1) { [put] put("v2_"); }
-        else { [put] put("v3_"); [num,writes] num(writes); [put] put("_"); }
         [j,arity,f] while (j<arity[f]) {
             [updateCount,s,j] if (updateCount[s*8+j]) { [num,j] num(j); [put] put("_"); }
             [j] j = j+1;
         }
-    } else { [put] put("v1_"); }
+    }
     [outUnit,s] if (outUnit[s]=="$string") { [put] put("t_"); }
     [num,arity,f] num(arity[f]);
     [] j = 0;
@@ -56,7 +55,7 @@ unverified proc moduleHeader(f) uses [layoutKey,parameterRow,paramUnit,outUnit,s
     [j,arity,f] while (j<arity[f]) {
         [parameterRow,extent,s,j] var width = extent[parameterRow(s*8+j)];
         [width] if (width) {
-            [put] put("\n"); [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
+            [put] put("\n"); [put,argType,fnName,f,j] stream put(argType(fnName[f],j)); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
         }
         [j] j = j+1;
     }
@@ -65,9 +64,9 @@ unverified proc moduleHeader(f) uses [layoutKey,parameterRow,paramUnit,outUnit,s
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [updateCount,s,j] if (updateCount[s*8+j]) {
-            [put] put(" "); [put,argType,fnName,f,j] put(argType(fnName[f],j)); [put] put(" updated");
-            [writes] if (writes>1) { [num,j] num(j); }
-            [put] put(";");
+            [put] put(" "); [put,argType,fnName,f,j] stream put(argType(fnName[f],j));
+            [put,updateOutput,j,writes]
+                stream put(updateOutput("0123456789",j,writes,0,1));
         }
         [j] j = j+1;
     }
@@ -78,7 +77,7 @@ unverified proc moduleHeader(f) uses [layoutKey,parameterRow,paramUnit,outUnit,s
 // A command (-1) or module (0..2) owns its preamble and result layout.
 // Runtime wrappers (3 ordinary, 4 direct) follow an existing definition.
 // Each route checks arguments before the precondition and the call.
-unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,entryOffset,boundary,pre,showExpr,entryCall] {
+unverified proc emitModule(f,mode) uses [updateOutput,parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,entryOffset,boundary,pre,showExpr,entryCall] {
     [mode] var cmd = mode<0;
     [] var i = 1;
     [spec,f] var s = spec[f];
@@ -145,14 +144,8 @@ unverified proc emitModule(f,mode) uses [parameterRow,ownedText,emitJoin,emitSpa
     [i,arity,f] while (i<arity[f]) {
         [s,i] var p = s*8+i;
         [updateCount,p] if (updateCount[p]) {
-            [cmd] if (cmd) {
-                [put] put("    for (int j=0; j<"); [parameterRow,num,extent,p] num(extent[parameterRow(p)]);
-                [put] put("; ++j) if (printf(\" %lld\",v"); [num,i] num(i);
-                [put] put("[j])<0) return 2;\n");
-            } else {
-                [put] put("    r.updated"); [writes] if (writes>1) { [num,i] num(i); }
-                [put] put(" = input"); [num,i] num(i); [put] put(";\n");
-            }
+            [put,updateOutput,i,writes,extent,parameterRow,p,cmd]
+                stream put(updateOutput("0123456789",i,writes,extent[parameterRow(p)],cmd+2));
         }
         [i] i = i+1;
     }

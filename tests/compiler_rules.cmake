@@ -219,6 +219,17 @@ reject("${broken}" "proof-required LiteralDeclaration")
 string(REPLACE [=[[width] if (width > 0) { [argType,name,position]]=]
                [=[[width] if (width > 1) { [argType,name,position]]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE [=[[writes,digits] return writes == 0 ? "v1_" : writes == 1]=]
+               [=[[writes,digits] return writes == 0 ? "v1_" : writes == 2]=] broken "${original}")
+reject("${broken}" "proof-required UpdateOutput")
+string(REPLACE [=[var member: string = "updated" + (writes == 1]=]
+               [=[var member: string = "updated" + (writes == 2]=] broken "${original}")
+reject("${broken}" "proof-required UpdateOutput")
+string(REPLACE [=[" = input" + index +]=] [=[" = input0" + index +]=] broken "${original}")
+reject("${broken}" "proof-required UpdateOutput")
+string(REPLACE [=[[digits,widthText,width,index] return "    for (int j=0; j<"]=]
+               [=[[digits,widthText,width,index] return "    for (int j=0; j<="]=] broken "${original}")
+reject("${broken}" "proof-required UpdateOutput")
 string(REPLACE [=[[id] return ",utf8" + id +]=]
                [=[[id] return ",utf8" + "0" +]=] broken "${original}")
 reject("${broken}" "proof-required TextInput")

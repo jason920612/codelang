@@ -617,6 +617,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_format_output, "incorrect cache publication"),
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
         ("emitProcs", "emitModule(g, 4);", "emitModule(g, 3);", check_format_output, "incorrect writer selection"),
+        ("moduleHeader", "var writes = writeCount[s];", "var writes = writeCount[0 * s];",
+         check_format_output, "incorrect parameter layout"),
         ("emitProcs", "boundaryUse[g] % 2", "boundaryUse[g] / 2", check_format_output, "incorrect writer selection"),
         ("readCell", 'rejoinParts("-", end, joinCut, at, 0)', 'rejoinParts("-", width, joinCut, at, 0)',
          check_windows, "incorrect window binding"),

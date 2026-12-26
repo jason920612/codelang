@@ -1787,7 +1787,7 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "e
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
                     "literalRun", "callHead", "operatorText",
-                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "emitBefore")
+                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "updateOutput", "emitBefore")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "effectRecord")
@@ -2182,6 +2182,21 @@ def check_format_contracts(functions):
     layout = ["?:", ["==", "exported", 1], exported, local_key]
     rule("layoutKey", [digits, ["width", [0, 1024]], ["asText", bit], ["writes", [0, 16]], ["exported", bit]],
          ["string"], ["&&", ["==", "result", layout], ["<=", size, 9]], alphabet, uses=["WidthText"], width="i64")
+    # Version and member spelling follow the writable parameter count.
+    # Member suffix and source argument use the original parameter position.
+    number = decimal_digit("position")
+    version = select(equal("writes", 0), ["text", "v1_"], select(equal("writes", 1), ["text", "v2_"],
+                     join(["text", "v3_"], decimal_digit("writes"), ["text", "_"])))
+    printed_array = join(["text", "    for (int j=0; j<"], decimal, ["text", '; ++j) if (printf(" %lld",v'],
+                         number, ["text", "[j])<0) return 2;\n"])
+    suffix = select(equal("writes", 1), ["text", ""], number)
+    member = join(choice("mode", " ", "    r."), join(["text", "updated"], suffix),
+                  select(equal("mode", 1), ["text", ";"], join(["text", " = input"], number, ["text", ";\n"])))
+    output = select(equal("mode", 0), version, select(equal("mode", 3), printed_array, member))
+    valid = select(equal("mode", 0), equal("position", 0), [">", "writes", 0])
+    cells = select(["<", "mode", 2], equal("width", 0), [">", "width", 0])
+    rule("updateOutput", [digits, ["position", [0, 7]], ["writes", [0, 8]], ["width", [0, 1024]], ["mode", [0, 3]]],
+         ["string"], ["==", "result", output], ["&&", ["&&", alphabet, valid], cells], uses=["WidthText"], width="i64")
     # A formal view follows the numeric range in JSON. Locals instead
     # carry a leading width and a nullable value unit before the index unit.
     view_args = [digits, ["width", [0, 1024]], ["unit", ["string"]]]
@@ -2245,6 +2260,10 @@ def check_sites(procedures, callee, expected):
 
 def stream_name(prefix, name):
     return ["stream", call("put", call("cname", ["text", prefix] if isinstance(prefix, str) else prefix, name))]
+
+
+def update_output(position, width, mode):
+    return ["stream", call("put", call("updateOutput", DECIMAL_DIGITS, position, "writes", width, mode))]
 
 
 def check_streams(procedures, bodies):
@@ -2323,9 +2342,19 @@ def check_streams(procedures, bodies):
     next_param = ["set", "j", ["+", "j", 1]]
     params = ["<", "j", at("arity", "f")]
     header = bodies["moduleHeader"]
-    require(header[7:9] == [["set", "j", 0], ["while", params, [
-        ["var", "p", ["+", ["*", "s", 8], "j"]], module_field, next_param]]],
-        "moduleHeader: incorrect parameter layout")
+    check_sites(procedures, "updateOutput", {
+        "moduleHeader": [update_output(0, 0, 0), update_output("j", 0, 1)],
+        "emitModule": [update_output("i", width, ["+", "cmd", 2])]})
+    writable = at("updateCount", ["+", ["*", "s", 8], "j"])
+    position = ["if", writable, [["do", call("num", "j")], ["do", call("put", ["text", "_"])]], []]
+    require(header[:13] == [
+        ["var", "s", at("spec", "f")], ["var", "writes", at("writeCount", "s")], ["var", "j", 0],
+        ["do", call("capture")], update_output(0, 0, 0), ["if", "writes", [["while", params, [position, next_param]]], []],
+        ["if", ["==", at("outUnit", "s"), ["text", "$string"]], [["do", call("put", ["text", "t_"])]], []],
+        ["do", call("num", at("arity", "f"))], ["set", "j", 0], ["while", params, [
+            ["var", "p", ["+", ["*", "s", 8], "j"]], module_field, next_param]],
+        ["do", call("put", ["text", "_"])], ["do", call("put", at("fnName", "f"))],
+        ["var", "layoutName", call("finish")]], "moduleHeader: incorrect parameter layout")
     require(key[2][1:4] == [
         ["do", call("num", at("exempt", "f"))], ["var", "j", 0],
         ["while", params, [["do", call("quote", parameter)],
@@ -2753,7 +2782,7 @@ def check_format_output(procedures):
     def extent(s):
         return at("extent", parameter_row(["+", ["*", s, 8], "j"]))
 
-    tag = put(call("argType", at("fnName", "f"), "j"))
+    tag = ["stream", call("put", call("argType", at("fnName", "f"), "j"))]
     s = at("spec", "f")
     heading = call("signatureHead", at("fnName", "f"), at("arity", "f"), "exported")
     argument = call("moduleArgument", at("fnName", "f"), "j", at("extent", parameter_row("p")),
@@ -2766,12 +2795,11 @@ def check_format_output(procedures):
             ["if", "exported", [["var", "p", index(s)], ["stream", call("put", argument)], num("j")], [raw_arg]]),
         ["return", call("put", ["text", ")"])]], "moduleSignature: incorrect parameter type")
     header = bodies["moduleHeader"]
-    require(header[0] == ["var", "s", s] and header[25:27] == [["set", "j", 0], parameters(
+    require(header[26:28] == [["set", "j", 0], parameters(
         ["var", "width", extent("s")], guard("width", put(["text", "\n"]), tag,
             put(["text", " { long long data["]), num("width"), put(["text", "]; };"])))]
-        and header[30:32] == [["set", "j", 0], parameters(guard(at("updateCount", index("s")),
-            put(["text", " "]), tag, put(["text", " updated"]), guard([">", "writes", 1], num("j")),
-            put(["text", ";"])))], "moduleHeader: incorrect array type")
+        and header[31:33] == [["set", "j", 0], parameters(guard(at("updateCount", index("s")),
+            put(["text", " "]), tag, update_output("j", 0, 1)))], "moduleHeader: incorrect array type")
 
 
 UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
@@ -5017,11 +5045,7 @@ def check_argument_layout(procedures, functions):
         action("put", ["?:", "raw", ["text", "if(!("], select("cmd", "    if (!(", "    r.status = 2;\n    if (!(")]),
         action("showExpr", pre, 2), action("put", ["?:", "raw", ["text", ')) cl_stop("precondition");\n'],
                                                  select("cmd", ")) return 2;\n", ")) return r;\n")])])
-    print_array = [put("    for (int j=0; j<"), num(width), put('; ++j) if (printf(" %lld",v'), num("i"),
-                   put("[j])<0) return 2;\n")]
-    copy_array = [put("    r.updated"), branch([">", "writes", 1], [num("i")]),
-                  put(" = input"), num("i"), put(";\n")]
-    output = branch(at("updateCount", "p"), [branch("cmd", print_array, copy_array)])
+    output = branch(at("updateCount", "p"), [update_output("i", width, ["+", "cmd", 2])])
     finish = select("cmd", "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n",
                     "    r.status = 0;\n    return r;\n}\n")
     position = ["+", row, "i"]

@@ -493,6 +493,37 @@ proc moduleArgument implements ModuleArgument {
     [asText] return asText == 1 ? "struct cl_string input" : "long long v";
 }
 
+// A result carries one member per writable parameter. A single member
+// stays unnumbered. Multiple members use their original parameter slots,
+// independently of write order. Modes 0..3 format the layout version,
+// result member, write-back and command output for this ABI.
+intent UpdateOutput<i64>(digits: string, position: 0..7, writes: 0..8, width: 0..1024, mode: 0..3) -> string {
+    uses [WidthText];
+    requires digits == "0123456789" && (mode == 0 ? position == 0 : writes > 0) &&
+        (mode < 2 ? width == 0 : width > 0);
+    ensures result == (mode == 0 ? (writes == 0 ? "v1_" : writes == 1 ? "v2_" : "v3_" + digits[writes:writes+1] + "_") :
+        mode == 3 ?
+        "    for (int j=0; j<" + ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) +
+        "; ++j) if (printf(\" %lld\",v" + digits[position:position+1] + "[j])<0) return 2;\n" :
+        (mode == 1 ? " " : "    r.") +
+        ("updated" + (writes == 1 ? "" : digits[position:position+1])) +
+        (mode == 1 ? ";" : " = input" + digits[position:position+1] + ";\n"));
+}
+proc updateOutput implements UpdateOutput {
+    [mode] if (mode == 0) {
+        [writes,digits] return writes == 0 ? "v1_" : writes == 1 ? "v2_" : "v3_" + digits[writes:writes+1] + "_";
+    }
+    [digits,position] var index: string = digits[position:position+1];
+    [mode] if (mode == 3) {
+        [digits,widthText,width,index] return "    for (int j=0; j<" + widthText(digits,width) +
+            "; ++j) if (printf(\" %lld\",v" + index + "[j])<0) return 2;\n";
+    }
+    [writes,index] var member: string = "updated" + (writes == 1 ? "" : index);
+    [mode,member,index] return (mode == 1 ? " " : "    r.") +
+        member + (mode == 1 ? ";" : " = input" + index + ";\n");
+}
+
 // Source, graph and proof records share one scheduled implementation.
 intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1, json: 0..1) -> string {
     uses [];
