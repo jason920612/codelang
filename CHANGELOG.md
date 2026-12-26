@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.276
+
+Windows 和 Linux AMD64 會將已證明互相獨立的 binary64 整段更新編成 SSE2 迴圈。每次處理兩格，剩餘一格沿用純量運算。[乘加範例](examples/simd_slice.cl)在這次量測中約加速 1.4 倍。新增三個嚴格實作，豁免程序維持 200 個。詳見[驗收與量測](AUDIT.md#1276-amd64-動態切片的-simd-迴圈)。
+
 ## 1.275
 
 Windows 和 Linux AMD64 支援以參數指定借用長度，並用一條 `updates data[each]` 描述逐格寫回。[範例](examples/dynamic_views.cl) 以歸納法驗證 0 到 100,000 格的原地轉換，呼叫端也證明切片前後的資料不變。新增九個嚴格實作，豁免程序維持 200 個。詳見[審查紀錄](AUDIT.md#1275-amd64-動態切片與整段寫回)。

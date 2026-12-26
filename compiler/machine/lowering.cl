@@ -1,3 +1,45 @@
+// The checked each-loop already requires an exact unit-stride store.
+// SIMD may only broadcast real literals or read that same element.
+// Other operators keep the ordinary scalar evaluation order.
+intent MachinePairTerm(kind:string, real:0..1, sameOwner:0..1,
+                       directIndex:0..1, sameCursor:0..1) -> 0..2 {
+    uses [RealOperator];
+    ensures result==(kind=="num" ? real : kind=="at" ?
+        (real==1 && sameOwner==1 && directIndex==1 && sameCursor==1 ? 1 : 0) :
+        (kind=="f+" || kind=="f-" || kind=="f*" || kind=="f/" || kind=="fneg" ? 2 : 0));
+}
+proc mPairTerm implements MachinePairTerm {
+    [kind] if (kind=="num") { [real] return real; }
+    [kind] if (kind=="at") {
+        [real,sameOwner,directIndex,sameCursor] return real==1 && sameOwner==1 && directIndex==1 && sameCursor==1 ? 1 : 0;
+    }
+    [realOperator,kind] return realOperator(kind)==0 ? 0 : 2;
+}
+
+// Unaligned MOVDQU between XMM0 and [R8]. F3 precedes the REX.B
+// override. The high marker belongs to the emitter, not the image.
+intent MachinePairMemory<i64>(store:0..1) -> 1099511627776..2199023255551 {
+    uses [];
+    ensures result==1099511627776+243+65*256+15*65536+(111+16*store)*16777216;
+}
+proc mPairMemory implements MachinePairMemory {
+    [store] var opcode = store==1 ? 127 : 111;
+    [opcode] return (((65536+opcode)*256+15)*256+65)*256+243;
+}
+
+// R9 counts elements, R8 advances by 2*8 bytes. Select CMP R9,2,
+// ADD R8,16 or SUB R9,2. Only the unsigned >=2 path executes a pair.
+intent MachinePairCounter<i64>(step:0..2) -> 4294967296..8589934591 {
+    uses [];
+    ensures result==4294967296+73+131*256+(step==0 ? 249 : step==1 ? 192 : 233)*65536+
+        (step==1 ? 16 : 2)*16777216;
+}
+proc mPairCounter implements MachinePairCounter {
+    [step] var modrm = step==1 ? 192 : step==2 ? 233 : 249;
+    [step] var amount = step==1 ? 16 : 2;
+    [modrm,amount] return (((256+amount)*256+modrm)*256+131)*256+73;
+}
+
 // Keep a single history bank. An object has a disjoint row of the
 // largest supported width that fits every object in the current build.
 intent MachineCacheStride(total:0..4096) -> 256..1024 {
@@ -385,8 +427,17 @@ unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,lengthSlot,mRR,
 // must not read what the first lane wrote: a read of that array is a
 // lane read at the written index itself. Repeated operands are binary64
 // scalars or elements of other arrays.
-unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,count,realText,realExpr,realOperator,mStep,mLane] {
+unverified proc mLane(a,b,written,cell) uses [mPairTerm,op,val,slot,target,extent,child,count,realText,realExpr,realOperator,mStep,mLane] {
     [op,a] var k = op[a];
+    // A missing second tree requests a pair from one certified loop.
+    [b] if (!b) {
+        [child,a] var index = child[a*8];
+        [mPairTerm,k,realExpr,a,target,written,op,index,slot,child,cell] var term = mPairTerm(
+            k,realExpr[a],target[a]==written,op[index]=="id",slot[index]==slot[child[cell*8]]);
+        [term] if (term<2) { [term] return term; }
+        [mLane,index,written,cell,count,a,child] return mLane(index,0,written,cell) &&
+            (count[a]==1 || mLane(child[a*8+1],0,written,cell));
+    }
     [k,op,b] if (k!=op[b]) { [] return 0; }
     [k] if (k=="num") { [val,a,b,realText] return val[a]==val[b] && realText[a] && realText[b]; }
     [k] if (k=="id") { [slot,a,b,realExpr,extent,target] return slot[a]==slot[b] && realExpr[a] && !extent[target[a]]; }
@@ -404,8 +455,9 @@ unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,co
 }
 // XMM0 receives both lanes as keys. Each operation converts its operands
 // to bit patterns and its result back, with the scalar finite check.
-unverified proc mVector(f,a,b) uses [op,child,val,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRip] {
+unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRip] {
     [op,a] var k = op[a];
+    [b,k] if (!b && k=="at") { [mEmit,mPairMemory] return mEmit(mPairMemory(0)); }
     [k,val,child,a,b] if (k=="num" || k=="id" || k=="at" && val[child[a*8]]==val[child[b*8]]) {
         [mExpr,f,a] mExpr(f,a);
         [mRaw] return mRaw("66 48 0f 6e c0 66 0f 6c c0");
@@ -415,10 +467,10 @@ unverified proc mVector(f,a,b) uses [op,child,val,mExpr,mRaw,mAddress,realOperat
         [mAddress,f,a] mAddress(f,a);
         [mRaw] return mRaw("f3 0f 6f 00");
     }
-    [mVector,f,child,a,b] mVector(f,child[a*8],child[b*8]);
+    [mVector,f,child,a,b] mVector(f,child[a*8],b ? child[b*8] : 0);
     [k] if (k=="fneg") { [mRaw] return mRaw("66 0f ef d2 66 0f fb d0 66 0f 6f c2"); }
     [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
-    [mVector,f,child,a,b] mVector(f,child[a*8+1],child[b*8+1]);
+    [mVector,f,child,a,b] mVector(f,child[a*8+1],b ? child[b*8+1] : 0);
     [mRaw] mRaw("66 0f 6f c8 f3 0f 6f 04 24 48 83 c4 10");
     [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f ef c2 66 0f fb c2 66 0f 73 f2 3f 66 0f eb c2");
     [mRaw] mRaw("66 0f 70 d9 f5 66 0f 72 e3 1f 66 0f ef cb 66 0f fb cb 66 0f 73 f3 3f 66 0f eb cb");
@@ -436,7 +488,7 @@ unverified proc mVector(f,a,b) uses [op,child,val,mExpr,mRaw,mAddress,realOperat
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -445,7 +497,43 @@ unverified proc mBlock(f,i,n) uses [mLane,mVector,heapCells,lengthSlot,mHeapLive
         [k] if (k=="if" || k=="while") {
             [mFresh,mNext] var branch = mFresh(mNext);
             [mFresh,mNext] var done = mFresh(mNext);
-            [k] if (k=="while") { [mMark,branch] mMark(branch); }
+            [k] if (k=="while") {
+                // Only checkUnits-certified whole-slice loops have an
+                // index identifier bound to a view. The sole body store
+                // precedes the unit step. Its two lanes are independent.
+                [spec,f] var s = spec[f];
+                [updateSize,s,updateIndex] var idx = updateSize[s]==1 ? updateIndex[s*16] : 0;
+                [idx,op,target] if (idx && op[idx]=="id" && target[idx]) {
+                    [lhs,yes,i] var dest = lhs[yes[i]];
+                    [rhs,yes,i] var formula = rhs[yes[i]];
+                    [target,dest,idx,mLane,formula] if (target[dest]==target[idx] && mLane(formula,0,target[dest],dest)) {
+                        // R8 and R9 are private to this call-free sequence.
+                        // The packed evaluator uses only RAX, RCX, XMM0..3
+                        // and balanced stack slots for intermediate values.
+                        [mFresh,mNext] var again = mFresh(mNext);
+                        [mFresh,mNext] var tail = mFresh(mNext);
+                        [mEmit,mLocal,slot,dest] mEmit(mLocal(slot[dest],0));
+                        [mEmit,mRR] mEmit(mRR(137,8,0));
+                        [mEmit,mLocal,slot,idx] mEmit(mLocal(slot[idx],0));
+                        [mEmit,mRR] mEmit(mRR(137,9,0));
+                        [mMark,again] mMark(again);
+                        [mEmit,mPairCounter] mEmit(mPairCounter(0));
+                        [mRip,tail] mRip("jb",tail);
+                        [mVector,f,formula] mVector(f,formula,0);
+                        [mEmit,mPairMemory] mEmit(mPairMemory(1));
+                        [mEmit,mPairCounter] mEmit(mPairCounter(1));
+                        [mEmit,mPairCounter] mEmit(mPairCounter(2));
+                        [mRip,again] mRip("jmp",again);
+                        [mMark,tail] mMark(tail);
+                        // Resume the scalar loop at n - remaining. A zero
+                        // length reaches the guard without any memory read.
+                        [mEmit,mLocal,slot,idx] mEmit(mLocal(slot[idx],0));
+                        [mEmit,mRR] mEmit(mRR(41,0,9));
+                        [mEmit,mLocal,slot,child,dest] mEmit(mLocal(slot[child[dest*8]],1));
+                    }
+                }
+                [mMark,branch] mMark(branch);
+            }
             [mExpr,f,e] mExpr(f,e);
             [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
             [mBlock,f,yes,i,n] mBlock(f,yes[i],n);

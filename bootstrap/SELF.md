@@ -99,6 +99,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
 
+Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物的動態切片 SSE2 指令、增量重定位、奇數尾端與依序求值。
+
 ## 在 AMD64 按模組建置
 
 ```sh

@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.275/codelang-1.275-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.275/codelang-1.275-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.276/codelang-1.276-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.276/codelang-1.276-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1228,10 +1228,24 @@ proc axpy implements Axpy {
 ```
 
 - 這條敘述等同依序寫出 `out[0] = k * x[0] + y[0]` 到 `out[3] = k * x[3] + y[3]`。每一道都各自檢查範圍、索引和 `updates`。`source` 和 `graph` 輸出展開後的敘述。
-- 每個切片的寬度須為 1 到 1,024 的整數字面值，否則回報 `slice-length`。參與展開的切片寬度須相同，且起點內不能再展開切片，否則回報 `lane-width`。其餘運算元在每一道重新求值。直接作為函數引數的切片保留借用語意。
+- 直接參與展開的切片寬度須為 1 到 1,024 的整數字面值。參與展開的切片寬度須相同，且起點內不能再展開切片，否則回報 `lane-width`。其餘運算元在每一道重新求值。直接作為函數引數的切片保留借用語意。
 - 目標是純量時依序折疊。`total = total + x[0, 4] * y[0, 4]` 從左到右累加四個乘積，結果與逐項寫出的順序相同。
 - 整數陣列也能使用。在 AMD64 上，編譯器可以用一條 SSE2 指令處理兩個相鄰的 binary64 常數索引。動態索引依序求值，第一道的寫入可能改變第二道的位置。
 - 後面的道會讀到前面的道已寫入的值。來源與目標重疊時，請依[契約指定的陣列更新](#契約指定的陣列更新)的規則安排順序。
+
+### 動態切片的 SIMD 迴圈
+
+Windows 和 Linux AMD64 也能把[整段寫回](#動態切片與整段寫回)的相鄰兩格交給 SSE2。以[逐格乘加](examples/simd_slice.cl)為例，`updates data[each] = data[each] * 0.5 + 1.0;` 只讀本格的入口值。編譯器先驗證每次迭代都把相同公式寫回本格，再產生一次處理兩格的 `MULPD` 和 `ADDPD`。乘法和加法分別捨入。
+
+```sh
+./clself build examples/simd_slice.cl probe --strict -o probe
+./probe 17 19 16 -1
+./probe 17 19 17 -1
+```
+
+兩次都輸出 `0.5`。切片從位置 1 開始，位置 16 由最後一對處理，位置 17 由純量尾端處理。位置 0 和 18 在切片外，仍可分別讀到 `-2.0` 和 `-1.0`。
+
+只有已符合整段歸納規則、且公式由 binary64 數值常數、本格讀取、取負或四則運算構成時，才會啟用這項最佳化。起點無須對齊 16 位元組，剩餘不足兩格時不做向量載入。含條件選擇的公式、可能改變下一個索引的寫入、重疊搬移及依序累加仍使用原順序。
 
 ## 語意型別
 
