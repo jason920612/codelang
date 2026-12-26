@@ -251,8 +251,15 @@ unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedC
 }
 
 // A one-hop view for an editor. Never expand the bodies of other functions.
-unverified proc showLocation(at) uses [put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
+unverified proc showLocation(at) uses [mRecords,mGenericKey,mModuleName,mFileModule,mGenericReport,put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
     [put] put("{\"file\":"); [quote,files,mSourcePages,mSourceOwner,at] quote(files[mSourceOwner(at,mSourcePages[at/32768])]);
     [put] put(",\"line\":"); [num,mSourcePages,mSourceNumber,at] num(mSourceNumber(at,mSourcePages[at/32768]));
+    [mRecords] if (mRecords["@generic"]) {
+        [mModuleName,mFileModule,mSourceOwner,at,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(at,mSourcePages[at/32768])]];
+        [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+        [descriptor] if (descriptor) {
+            [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
+        }
+    }
     [put] return put("}");
 }

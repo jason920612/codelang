@@ -131,6 +131,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 ## 在 AMD64 按模組建置
 
+泛型模組可用 `./clself build examples/slots_demo.clproj lookup --strict --separate --require-modules examples/slots_demo.modules.json -o lookup` 建置。執行 `./lookup 8123 21 100 98` 應輸出 `8123`。Linux 可用 `sh tests/amd64_generic.sh ./clself` 核對型別、切片及快取隔離。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

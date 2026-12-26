@@ -121,12 +121,19 @@ unverified proc showExpr(e,mode) uses [mRecords,mVariantMember,mVariantNote,real
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
+unverified proc showContract(f,s,json,includeUses) uses [mGenericKey,mModuleName,mFileModule,mSourceOwner,mSourcePages,fnLine,mGenericReport,mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
             [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
+            [mRecords] if (mRecords["@generic"]) {
+                [mModuleName,mFileModule,mSourceOwner,fnLine,f,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768])]];
+                [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+                [descriptor] if (descriptor) {
+                    [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
+                }
+            }
             [mRecords] if (mRecords["@variant"]) {
                 [] var n=0;
                 [n,arity,f] while (n<arity[f]) {

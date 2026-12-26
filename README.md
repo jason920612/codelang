@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [泛型模組](#以同一份泛型模組操作不同型別) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.289/codelang-1.289-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.289/codelang-1.289-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.290/codelang-1.290-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.290/codelang-1.290-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -934,12 +934,53 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 {"modules":[{"name":"Pricing","file":"pricing.cl","uses":[],"exports":["netPrice"]},{"name":"Checkout","file":"checkout.cl","uses":["Pricing"],"exports":["payable"]}]}
 ```
 
-- 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱和來源路徑不可重複。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
+- 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱不可重複。只有明列 `for` 型別的泛型實例能共用同一個來源路徑。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
 - 模組的 `uses` 精確列出直接依賴。函數的意圖仍須宣告使用哪些契約，敘述仍須列出直接讀寫與呼叫。間接依賴不授予直接呼叫權。沒有列在 `exports` 的函數只供檔案內使用，不能當作建置入口。
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
 - 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。預設模式可選取 64 份來源、合計最多 2 MiB。它一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
 - `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。用 `./clself context examples/shop/shop.clproj netPrice --module Checkout` 可查到使用 `netPrice` 的 `payable`。未選取的 `Offers` 不會出現在呼叫者清單。
+
+### 以同一份泛型模組操作不同型別
+
+[專案清單](examples/slots_demo.clproj)把同一個[容器模組](examples/slots.cl)分別用在頂點和材質識別碼。兩個實例的值域、單位和依賴分開驗證。
+
+```text
+project modules [
+    Vertices "slots.cl" for Vertex uses [] exports [Vertices_fetch, Vertices_put],
+    Materials "slots.cl" for Material uses [] exports [Materials_fetch, Materials_put],
+    Model "slots_demo.cl" uses [Vertices, Materials] exports [lookup]
+];
+record Vertex(id:0..65535 @Vertex);
+record Material(id:0..255 @Material);
+```
+
+```text
+generic T(id:Value);
+
+intent _Fetch(n:1..1048576, items[n]:Value, index:0..1048575) -> Value {
+    uses [];
+    requires index<n;
+    ensures result==items[index];
+}
+proc _fetch implements _Fetch {
+    [items,index] return items[index];
+}
+```
+
+- `T` 代表 `for` 指定的具名記錄，`Value` 代表該記錄的 `id` 欄位型別。兩個參數名須不同且以大寫英文字母開頭。欄位名可自行選定。這一版限不含借用或字串的數值記錄，選定欄位必須是以記錄名為單位的整數，且 `Value` 必須單獨占用完整的型別位置。
+- 在模板中，以底線開頭的名稱加上實例名稱。兩個實例中的 `_fetch` 分別成為 `Vertices_fetch` 和 `Materials_fetch`。點號後的欄位名和單位名保持原樣。寫入函數接收具名的 `entry:T`，以 `updates items[index]=entry.id` 限定寫入。
+- [呼叫端](examples/slots_demo.cl)建立兩個堆積陣列，將動態長度切片分別交給兩個實例。即使值域相同，頂點和材質仍不能混用。這個容器儲存選定的欄位，沒有複製整筆記錄。
+- `modules`、`contracts`、`context --links` 和 `diagnose` 可追到實例、元素型別及欄位。編譯時按清單展開，沒有實例來源檔寫入磁碟。每個實例的函數及展開後的詞元都計入原有上限。
+
+```sh
+./clself build examples/slots_demo.clproj lookup --strict --separate --require-modules examples/slots_demo.modules.json -o lookup
+./lookup 8123 21 100 98
+./clself context examples/slots_demo.clproj Materials_fetch items --links
+./clself check examples/slots_demo.clproj --module Vertices
+```
+
+範例輸出 `8123`。只載入 `Vertices` 時，編譯器僅核對頂點實例。
 
 ### 逐個模組編譯
 

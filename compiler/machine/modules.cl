@@ -869,6 +869,86 @@ proc mRecordMembers implements RecordMembers {
     [prior] return prior+1;
 }
 
+// A module's argument is written in the manifest. The template must
+// bind a record type and one of its scalar projections explicitly.
+intent GenericKey(instance:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63;
+    ensures result=="@generic/"+instance;
+}
+fn mGenericKey implements GenericKey {
+    return [instance] = "@generic/"+instance;
+}
+// A reusable template is an immutable interval of already scanned
+// tokens, including EOF. Never retain a borrowed read() result.
+intent GenericSpan<i64>(first:0..1048574, stop:1..1048575, bytes:0..2097152) -> 4398046511104..4611686018427387903 {
+    uses [];
+    requires first<stop;
+    ensures result==(stop*1048576+first)*4194304+bytes &&
+        result%4194304==bytes && result/4194304%1048576==first && result/4194304/1048576==stop;
+}
+proc mGenericSpan implements GenericSpan {
+    [first,stop,bytes] return (stop*1048576+first)*4194304+bytes;
+}
+intent GenericSource(instance:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63;
+    ensures result=="@template/"+instance;
+}
+fn mGenericSource implements GenericSource {
+    return [instance] = "@template/"+instance;
+}
+intent GenericReport(instance:string, element:string, fieldName:string, json:0..1) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63 && #element>0 && #element<=63 && #fieldName<=63;
+    ensures result==(json==1 ?
+        ",\"instance\":\""+instance+"\",\"element\":\""+element+"\",\"field\":\""+fieldName+"\"" :
+        instance+"<"+element+(fieldName=="" ? "" : "."+fieldName)+"> ");
+}
+fn mGenericReport implements GenericReport {
+    return [instance,element,fieldName,json] = json==1 ?
+        ",\"instance\":\""+instance+"\",\"element\":\""+element+"\",\"field\":\""+fieldName+"\"" :
+        instance+"<"+element+(fieldName=="" ? "" : "."+fieldName)+"> ";
+}
+intent GenericPath(first:0..1024, previous:0..65535, current:0..65535) -> 0..1 {
+    uses [];
+    ensures result==(first==0 || previous!=0 && current!=0 ? 1 : 0);
+}
+fn mGenericPath implements GenericPath {
+    return [first,previous,current] = first==0 || previous!=0 && current!=0 ? 1 : 0;
+}
+intent GenericField(schema:1..65535, kind:0..131072, indirect:0..1,
+        first:0..255, second:0..255, distinct:0..1) -> 0..1 {
+    uses [];
+    ensures result==(kind==schema*2+1 && indirect==0 && distinct==1 &&
+        first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0);
+}
+fn mGenericField implements GenericField {
+    return [schema,kind,indirect,first,second,distinct] = kind==schema*2+1 && indirect==0 && distinct==1 &&
+        first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0;
+}
+intent GenericName(instance:string, member:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63 && #member>0 && #member<=63;
+    ensures result==(#instance+#member<=63 ? instance+member : "");
+}
+fn mGenericName implements GenericName {
+    return [instance,member] = #instance+#member<=63 ? instance+member : "";
+}
+intent GenericToken<i64>(word:524288..67658620665855, element:1..65535, scalar:1..65535,
+        leading:0..255, typeSite:0..1, groupSite:0..1, memberSite:0..1) -> -1..3 {
+    uses [];
+    ensures result==(word/65536%8!=1 || memberSite==1 ? 0 : word%65536==element ?
+        (typeSite==1 || groupSite==1 ? 1 : -1) :
+        word%65536==scalar ? (typeSite==1 ? 2 : -1) : leading==95 ? 3 : 0);
+}
+proc mGenericToken implements GenericToken {
+    [word,memberSite] if (word/65536%8!=1 || memberSite==1) { [] return 0; }
+    [word,element] if (word%65536==element) { [typeSite,groupSite] return typeSite==1 || groupSite==1 ? 1 : -1; }
+    [word,scalar] if (word%65536==scalar) { [typeSite] return typeSite==1 ? 2 : -1; }
+    [leading] return leading==95 ? 3 : 0;
+}
+
 // A map has an ordinary scalar contract plus one named field.
 // The untouched fields retain their own types, values and dependency edges.
 intent RecordMapName(name:string) -> string {
@@ -1599,7 +1679,7 @@ buffer mEnumIndex[65536];
 // its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1624,9 +1704,20 @@ unverified proc manifest(root,limitId) uses [mVariantStride,mVariantEntry,captur
         [readWord] var relative = readWord(-1);
         [memberPath,directory,relative] var path = memberPath(directory,relative,0);
         [mModuleFile,i,relative] mModuleFile[i] = relative;
+        [] var argument=0;
+        [modular,readWord] if (modular && readWord("for")) {
+            [readWord] argument=readWord(-2);
+            [mRecords,mGenericKey,mModuleName,i,argument] mRecords[mGenericKey(mModuleName[i])]=argument;
+            [mRecords] mRecords["@generic"]=1;
+        }
+        [mModulePathOwner,path] var firstOwner=mModulePathOwner[path];
         [mModuleClaim,mModulePathOwner,path,i] var uniquePath = mModuleClaim(mModulePathOwner[path,1],i);
-        [uniquePath] if (!uniquePath) {
+        [uniquePath,mGenericPath,firstOwner,modular,mRecords,mGenericKey,mModuleName,argument] if (!uniquePath &&
+                !mGenericPath(firstOwner,modular ? mRecords[mGenericKey(mModuleName[firstOwner])] : 0,argument)) {
             [issue,at,path] issue(at,"duplicate-source",path);
+        }
+        [uniquePath] if (!uniquePath) {
+            [mRecords,mGenericSource,mModuleName,firstOwner] mRecords[mGenericSource(mModuleName[firstOwner])]= -1;
         }
         [mModulePath,i,path] mModulePath[i] = path;
         [modular] if (modular) {
@@ -2364,7 +2455,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
+unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGenericSpan,mSourceNumber,mGenericSource,mModulePathOwner,row,mGenericKey,mGenericField,mGenericToken,mGenericName,mModuleName,mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -2375,8 +2466,16 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mReco
     // File zero is a single input or the project itself. Its token
     // range can be reused unless it holds active record templates.
     [i,fileCount] while (i<=fileCount[0]) {
-        [read,files,i] var src = read(files[i]);
-        [len,src] var bytes = len(src);
+        // The first selected instance reads the template once. Later
+        // instances share that exact input, even under --module selection.
+        [] var sourceKey=0;
+        [i,mRecords,mGenericKey,mModuleName,mFileModule] if (i && mRecords["@generic"] &&
+                mRecords[mGenericKey(mModuleName[mFileModule[i]])]) {
+            [mGenericSource,mModuleName,mModulePathOwner,files,i] sourceKey=mGenericSource(mModuleName[mModulePathOwner[files[i]]]);
+        }
+        [sourceKey,mRecords] var saved=sourceKey ? mRecords[sourceKey] : 0;
+        [saved,read,files,i] var src=saved>0 ? 0 : read(files[i]);
+        [saved,len,src] var bytes=saved>0 ? saved%4194304 : len(src);
         [] var page = 0;
         [i] if (i) {
             [separate] if (separate) {
@@ -2393,12 +2492,125 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mReco
             [mModuleBytes,total,bytes,separate] total = mModuleBytes(total,bytes,separate);
             [total] if (total<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","project bytes"); }
         }
-        [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
-        [scan] while (scan>0) {
-            [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
+        [] var end=0;
+        [saved] if (saved<=0) {
+            [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
+            [scan] while (scan>0) {
+                [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
+            }
+            [scan] if (scan<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","source lines"); }
+            [lex,src,next,i,page] end = lex(src,next,i,page);
+            [saved] if (saved<0) {
+                [end,next] if (end==next || end==1048575) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"generic-template","empty or too large"); }
+                [mGenericSpan,next,end,bytes] saved=mGenericSpan(next,end,bytes);
+                [mRecords,sourceKey,saved] mRecords[sourceKey]=saved;
+                [end] next=end+1;
+            }
         }
-        [scan] if (scan<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","source lines"); }
-        [lex,src,next,i,page] var end = lex(src,next,i,page);
+        [saved] if (saved>0) {
+            [saved] var first=saved/4194304%1048576;
+            [saved] var stop=saved/4194304/1048576;
+            [mRecordEnd,next,stop,first] end=mRecordEnd(next,stop-first);
+            [end] if (end<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","generic tokens"); }
+            [next] var dest=next;
+            [first,stop] while (first<=stop) {
+                [tokens,first] var word=tokens[first];
+                [tokenPosition,word] var tokenAt=tokenPosition(word);
+                [mSourceNumber,tokenAt,mSourcePages] var lineId=mSourceNumber(tokenAt,mSourcePages[tokenAt/32768]);
+                [tokens,dest,encodeToken,mCoordinate,i,page,lineId,tokenKind,word,tokenText] tokens[dest]=
+                    encodeToken(mCoordinate(i,page,lineId),tokenKind(word),tokenText(word));
+                [first] first=first+1;
+                [dest] dest=dest+1;
+            }
+        }
+        // Expand only the explicitly selected instance, in the same
+        // token bank as the source. No generated file or implicit import.
+        [i,mRecords] if (i && mRecords["@generic"]) {
+            [mModuleName,mFileModule,i] var instance=mModuleName[mFileModule[i]];
+            [mRecords,mGenericKey,instance] var schema=mRecords[mGenericKey(instance)];
+            [schema] if (schema) {
+                [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
+                [row,currentToken] var site=row(currentToken);
+                [need] need("generic");
+                [readWord] var element=readWord(-2);
+                [need] need("(");
+                [readWord] var member=readWord(-2);
+                [need] need(":");
+                [readWord] var scalar=readWord(-2);
+                [need] need(")"); [need] need(";");
+                [mRecords,mGenericKey,instance,mRecordMapKey,member,schema] mRecords[mGenericKey(instance)]=mRecordMapKey(member,schema);
+                [mRecords,schema,mGenericField,mRecordMapField,member,byte,element,scalar] if (!mRecords[schema] ||
+                        !mGenericField(schema,mRecords[mRecordMapField(schema,member)],mRecords[mRecordMapField(schema,"@")],
+                            byte(element,0),byte(scalar,0),element!=scalar)) {
+                    [issue,site,member] issue(site,"generic-field",member);
+                }
+                [mRecords,schema] var layout=mRecords[schema];
+                [layout] var stop=layout/16%1048576;
+                [layout] var first=layout/16/1048576;
+                [first,stop,tokenText,tokens,member] while (first<stop && tokenText(tokens[first])!=member) {
+                    [first,stop,tokenText,tokens] while (first<stop && tokenText(tokens[first])!=",") { [first] first=first+1; }
+                    [first] first=first+1;
+                }
+                [first,stop,tokenText,tokens] if (first+2>=stop || tokenText(tokens[first+1])!=":") {
+                    [issue,site,member] issue(site,"generic-field",member);
+                }
+                [first] first=first+2;
+                [first] var last=first;
+                [last,stop,tokenText,tokens] while (last<stop && tokenText(tokens[last])!=",") { [last] last=last+1; }
+                [cursor] next=cursor[0];
+                [next] var pos=next;
+                [end] var expanded=end;
+                [pos,end] while (pos<end) {
+                    [tokens,pos] var word=tokens[pos];
+                    [tokenText,word] var name=tokenText(word);
+                    [tokenText,tokens,pos] var before=tokenText(tokens[pos-1]);
+                    [mGenericToken,word,element,scalar,tokenKind,byte,name,before,tokenText,tokens,pos,next] var form=mGenericToken(
+                        word,element,scalar,tokenKind(word)==1 ? byte(name,0) : 0,
+                        before==":" || before=="->",tokenText(tokens[pos+1])=="{" ||
+                            before=="on" && tokenText(tokens[pos+1])=="(",
+                        before=="." || before=="@" || before=="(" && pos>=next+3 && tokenText(tokens[pos-3])=="on");
+                    [form] if (form<0) { [issue,tokenPosition,word,name] issue(tokenPosition(word),"generic-type",name); }
+                    [form] if (form==2) {
+                        // A field type is complete. Do not compose its
+                        // trailing unit with factors from the template.
+                        [tokenText,tokens,pos] var delimiter=tokenText(tokens[pos+1]);
+                        [tokenKind,tokens,pos,delimiter] if (tokenKind(tokens[pos+1])!=4 ||
+                                delimiter!="," && delimiter!=")" && delimiter!="{" && delimiter!="=") {
+                            [issue,tokenPosition,word,name] issue(tokenPosition(word),"generic-type",name);
+                        }
+                        [tokens,pos,encodeToken,tokenPosition,word] tokens[pos]=encodeToken(tokenPosition(word),2,"@generic");
+                        [mRecordEnd,expanded,last,first] expanded=mRecordEnd(expanded,last-first-1);
+                        [expanded] if (expanded<0) { [error] error("limit"); }
+                    }
+                    [form] if (form==1 || form==3) {
+                        [form,schema,mGenericName,instance,name] var concrete=form==1 ? schema : mGenericName(instance,name);
+                        [concrete] if (!concrete) { [issue,tokenPosition,word,name] issue(tokenPosition(word),"generic-name",name); }
+                        [tokens,pos,encodeToken,tokenPosition,word,concrete] tokens[pos]=encodeToken(tokenPosition(word),1,concrete);
+                    }
+                    [pos] pos=pos+1;
+                }
+                [expanded,end] if (expanded==end) { [issue,site,scalar] issue(site,"generic-unused",scalar); }
+                [tokens,expanded,end] tokens[expanded]=tokens[end];
+                [expanded] end=expanded;
+                [pos,next] while (pos>next) {
+                    [pos] pos=pos-1;
+                    [tokens,pos] var word=tokens[pos];
+                    [tokenKind,word,tokenText] if (tokenKind(word)==2 && tokenText(word)=="@generic") {
+                        [last] var fieldEnd=last;
+                        [fieldEnd,first] while (fieldEnd>first) {
+                            [fieldEnd] fieldEnd=fieldEnd-1;
+                            [tokens,fieldEnd] var piece=tokens[fieldEnd];
+                            [mRecordToken,tokens,expanded,pos,encodeToken,tokenPosition,word,tokenKind,piece,tokenText]
+                                expanded=mRecordToken(tokens[expanded-1,1],pos,expanded,
+                                    encodeToken(tokenPosition(word),tokenKind(piece),tokenText(piece)));
+                        }
+                    } else {
+                        [mRecordToken,tokens,expanded,pos,word] expanded=mRecordToken(tokens[expanded-1,1],pos,expanded,word);
+                    }
+                }
+                [expanded,next] if (expanded!=next) { [error] error("generic-layout"); }
+            }
+        }
         // Compact references and parameter groups in place. Each marker
         // yields at least one token, so backward expansion never overwrites
         // a marker or an ordinary source word which is still needed.

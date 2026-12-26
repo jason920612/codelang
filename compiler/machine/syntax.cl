@@ -257,7 +257,7 @@ buffer files[1025];
 buffer tails[1025];
 buffer fileCount[1];
 
-unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,mSourcePages,mSourceOwner,mSourceNumber,warnNum,failAt] {
+unverified proc issue(at,code,detail) uses [mRecords,mGenericKey,mModuleName,mFileModule,mGenericReport,mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,mSourcePages,mSourceOwner,mSourceNumber,warnNum,failAt] {
     [mFlags,mProofSite,currentFn] if (mFlags[18] && mProofSite[0] && currentFn[0]) {
         [mProofSite,at] mProofSite[0] = at;
         [mProofSite,code] mProofSite[2] = code;
@@ -266,6 +266,13 @@ unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportPr
     [diagnostics] if (diagnostics[0]) { [diagnosticError,at,code,detail] diagnosticError(at,code,detail); }
     [warn,files,mSourcePages,mSourceOwner,at] warn(files[mSourceOwner(at,mSourcePages[at/32768])]); [warn] warn(":");
     [warnNum,mSourcePages,mSourceNumber,at] warnNum(mSourceNumber(at,mSourcePages[at/32768])); [warn] warn(": ");
+    [mRecords] if (mRecords["@generic"]) {
+        [mModuleName,mFileModule,mSourceOwner,at,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(at,mSourcePages[at/32768])]];
+        [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+        [descriptor] if (descriptor) {
+            [warn,mGenericReport,instance,descriptor] warn(mGenericReport(instance,descriptor%65536,descriptor/65536,0));
+        }
+    }
     [failAt,code,detail] return failAt(0,code,detail);
 }
 

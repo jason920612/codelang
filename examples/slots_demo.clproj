@@ -1,0 +1,7 @@
+project modules [
+    Vertices "slots.cl" for Vertex uses [] exports [Vertices_fetch, Vertices_put],
+    Materials "slots.cl" for Material uses [] exports [Materials_fetch, Materials_put],
+    Model "slots_demo.cl" uses [Vertices, Materials] exports [lookup]
+];
+record Vertex(id:0..65535 @Vertex);
+record Material(id:0..255 @Material);
