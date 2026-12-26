@@ -2267,8 +2267,8 @@ string(REPLACE [=[rest + slope * moved;]=] [=[rest - slope * moved;]=] broken "$
 reject("${broken}" "proof-required TrialResidual")
 string(REPLACE [=[value - slope * prior;]=] [=[value + slope * prior;]=] broken "${original}")
 reject("${broken}" "output-range trialResidual")
-string(REPLACE "residualTerms(dst,a,b,b,k,0)"
-               "residualTerms(dst,a,b,b,-k,0)" broken "${original}")
+string(REPLACE "residualTerm(v[axis],a[axis],b[axis],ka,kb)"
+               "residualTerm(v[axis],a[axis],b[axis],-ka,kb)" broken "${original}")
 reject("${broken}" "update-value.*dst")
 string(REPLACE "abs(base) > cap"
                "abs(base) >= cap" broken "${original}")
@@ -2380,7 +2380,8 @@ string(REPLACE "loA != hiA || loB != hiB" "loA != hiA && loB != hiB" broken "${o
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "side < 0 && opposite == -9223372036854775808" "side < 0 && opposite == -9223372036854775807" broken "${original}")
 reject("${broken}" "overflow|proof-required")
-string(REPLACE "(1 - da) * (1 - db) > 0" "(1 - da) * (1 + db) > 0" broken "${original}")
+string(REPLACE "right[0] = (1 - da) * (1 - db) > 0 && highCandidate"
+               "right[0] = (1 - da) * (1 + db) > 0 && highCandidate" broken "${original}")
 reject("${broken}" "update-value right")
 string(REPLACE "if (width > available)" "if (width >= available)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
@@ -2462,7 +2463,8 @@ reject("${broken}" "update-value")
 string(REPLACE "[left,max,minimum] left[0] = max(left[0],minimum);" "[left,min,minimum] left[0] = min(left[0],minimum);" broken "${original}")
 string(REPLACE "[right,min,maximum] right[0] = min(right[0],maximum);" "[right,max,maximum] right[0] = max(right[0],maximum);" broken "${broken}")
 reject("${broken}" "update-value")
-string(REPLACE "(1 + da) * (1 + db) > 0" "(1 + da) * (1 + db) >= 0" broken "${original}")
+string(REPLACE "left[0] = (1 + da) * (1 + db) > 0 && lowCandidate"
+               "left[0] = (1 + da) * (1 + db) >= 0 && lowCandidate" broken "${original}")
 reject("${broken}" "update-value left")
 # Each strict pair gets two orientations. An equality must cover all four.
 string(REPLACE "var remaining: 0..4 = prior == 0 ? (signs == 0 ? 4 : 2)"
@@ -2539,8 +2541,9 @@ string(REPLACE "if (loR < 0 && hiR > 0)" "if (loR <= 0 && hiR > 0)" broken "${or
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "position >= total) { [] return -1; }" "position > total) { [] return -1; }" broken "${original}")
 reject("${broken}" "index-range highInput")
-string(REPLACE "if (leftSlot == ret && right == solved)" "if (leftSlot == ret || right == solved)" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE [=[if (leftOp == "id" && leftSlot == ret && right == solved)]=]
+               [=[if (leftOp == "id" && (leftSlot == ret || right == solved))]=] broken "${original}")
+reject("${broken}" "proof-required DirectPost")
 string(REPLACE "return left > 0 ? side : -side;" "return left > 0 ? -side : side;" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 # Mutation checks for half-open regions, the interpreter's continuation
@@ -2663,8 +2666,9 @@ string(REPLACE "[backlink,position] backlink[0] = -position - 1;" "[backlink,pos
 reject("${broken}" "assertion|update-value")
 string(REPLACE "right - left >= leftWidth" "right - left > leftWidth" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "[width] if (width == 0) { [] return -1; }" "[width] if (width == 0) { [] return 0; }" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "if (subscript <= -1 || subscript >= width) { [] return -1; }"
+               "if (subscript <= -1 || subscript >= width) { [] return 0; }" broken "${original}")
+reject("${broken}" "proof-required ElementAt")
 # Each caller-owned write must consume exactly one declared change.
 string(REPLACE "countCell[0] == 0 ? owners[0] + 1 : owners[0]"
                "countCell[0] == 0 ? owners[0] : owners[0]" broken "${original}")
