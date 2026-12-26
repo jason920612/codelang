@@ -28,15 +28,15 @@ unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarg
     [need,json] need(json ? "]" : ";");
     [] return 1;
 }
-unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [updateLine,u] var at = updateLine[u];
-        [bind,updateIndex,u,f,updateValue,mentions,height] if (bind(updateIndex[u],f,-1) || bind(updateValue[u],f,-1) ||
-            mentions(height[updateIndex[u]]) || mentions(height[updateValue[u]])) {
+        [bindName,updateIndex,u,f,updateValue,mentionsResult,height] if (bindName(updateIndex[u],f,-1,0) || bindName(updateValue[u],f,-1,0) ||
+            mentionsResult(height[updateIndex[u]],height[updateValue[u]])) {
             [issue,at] issue(at,"contract","updates requires input expressions");
         }
         [parameterRow,unitPair,indexUnit,p,measure,updateIndex,u,f,at] unitPair(indexUnit[parameterRow(p)],measure(updateIndex[u],f),0,at);
@@ -64,7 +64,7 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,loanCount,accessState,slot
             [child,e,j] var argNode = child[e*8+j];
             [target,argNode] var d = target[argNode];
             [requireWrite,loanCount,d,updateCount,accessState,slot,argNode] var allowed = requireWrite(
-                loanCount,d,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[argNode]]);
+                loanCount,d,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[argNode]]);
             [allowed] if (!allowed) {
                 [issue,loc,argNode,val] issue(loc[argNode],"read-only",val[argNode]);
             }

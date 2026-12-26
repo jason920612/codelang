@@ -891,3 +891,44 @@ proc writeTarget implements WriteTarget {
     [sameName,name,names] if (sameName(name,names[7]) == 1) { [owner] return owner*8+7; }
     [] return 0;
 }
+
+// Reject a released local before inspecting its shape. An incoming
+// window is either the full extent or the literal slice width. A zero
+// required width denotes a scalar context, including text indexing.
+intent ViewFault(k: string, descriptor: 0..24583, status: 0..3,
+                 physical: 0..1024, required: 0..1024, window: 0..1024) -> string {
+    uses [];
+    ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
+        required > 0 ? (window > physical || window != required ? "array-length" : "") :
+        k != "at" && physical > 0 ? "type" : "");
+}
+proc viewFault implements ViewFault {
+    [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
+    [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
+    [required,window,physical] return required == window && window <= physical ? "" : "array-length";
+}
+
+// The index has already been bound. Validate the element interval
+// and preserve the earlier diagnostic when both rules fail.
+intent LoanFault<i64>(actualLow: -9223372036854775808..9223372036854775807,
+              actualHigh: -9223372036854775808..9223372036854775807,
+              minimum: -9223372036854775808..9223372036854775807,
+              maximum: -9223372036854775808..9223372036854775807,
+              actual: 0..65535, required: 0..65535) -> string {
+    uses [];
+    ensures result == (actualLow < minimum || actualHigh > maximum ? "array-range" : actual != required ? "index-unit" : "");
+}
+proc loanFault implements LoanFault {
+    [actualLow,minimum,actualHigh,maximum] if (actualLow < minimum || maximum < actualHigh) { [] return "array-range"; }
+    [actual,required] return required == actual ? "" : "index-unit";
+}
+
+// An update describes the entry state. Neither operand may read the result.
+intent MentionsResult(indexHeight: -64..64, valueHeight: -64..64) -> 0..1 {
+    uses [Mentions];
+    requires indexHeight != 0 && valueHeight != 0;
+    ensures result == (indexHeight < 0 || valueHeight < 0 ? 1 : 0);
+}
+fn mentionsResult implements MentionsResult {
+    return [mentions,indexHeight,valueHeight] = mentions(indexHeight) == 1 ? 1 : mentions(valueHeight);
+}

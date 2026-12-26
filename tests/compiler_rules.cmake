@@ -606,6 +606,12 @@ string(REPLACE "position < params || ctx < -1" "position <= params || ctx < -1" 
 reject("${broken}" "(proof-required|postcondition) ReferenceView")
 string(REPLACE "position < params || ctx < -1" "position < params || ctx <= -1" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ReferenceView")
+string(REPLACE "required == window && window <= physical" "required == window && window < physical" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ViewFault")
+string(REPLACE "actualLow < minimum || maximum < actualHigh" "actualLow < minimum || maximum <= actualHigh" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) LoanFault")
+string(REPLACE "mentions(indexHeight) == 1 ? 1 : mentions(valueHeight)" "mentions(indexHeight) == 1 ? 0 : mentions(valueHeight)" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) MentionsResult")
 # Word, operator and literal classification must hold for every raw byte.
 string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
                "[c,alpha,digit] = alpha(c) == 1 ? 0 : digit(c)" broken "${original}")

@@ -98,7 +98,7 @@ unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,paramUnit,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bind,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -133,10 +133,10 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
                 [fault] if (fault) { [issue,at,bindingFault,fault,subject] issue(at,bindingFault(fault),subject); }
             } else {
                 [transfer] if (transfer) { [issue,at] issue(at,"resource","array name required"); }
-                [bind,l,f,deps,i] bind(l,f,-1-deps[i]);
+                [bindName,l,f,deps,i] bindName(l,f,-1-deps[i],0);
                 [target,l] var d = target[l];
                 [requireWrite,loanCount,d,updateCount,accessState,slot,l,extent] var allowed = requireWrite(
-                    loanCount,extent[d] ? d : 0,d>=16384 ? updateCount[d-16384] : 0,d>=16384 ? 0 : accessState[slot[l]]);
+                    loanCount,extent[d] ? d : 0,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[l]]);
                 [allowed] if (!allowed) {
                     [issue,loc,l,val,d,extent,at] issue(extent[d] ? loc[l] : at,extent[d] ? "read-only" : "immutable",val[l]);
                 }
@@ -144,7 +144,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         }
         [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id");
         [transfer] if (!transfer) {
-            [bind,value,i,f,deps,branch,k] if (bind(value,f,-1-deps[i])!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
+            [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
         [has,deps,i,at] has(deps[i],0,at,0,0);
@@ -164,9 +164,9 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
             [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
         }
         [k] if (k=="while") {
-            [bind,invExpr,i,f,invDeps] if (!bind(invExpr[i],f,-1-invDeps[i])) { [issue,at] issue(at,"type","invariant"); }
+            [bindName,invExpr,i,f,invDeps] if (!bindName(invExpr[i],f,-1-invDeps[i],0)) { [issue,at] issue(at,"type","invariant"); }
             [has,invDeps,i,at] has(invDeps[i],0,at,0,0);
-            [bind,rankExpr,i,f,rankDeps] if (bind(rankExpr[i],f,-1-rankDeps[i])) { [issue,at] issue(at,"type","decreases"); }
+            [bindName,rankExpr,i,f,rankDeps] if (bindName(rankExpr[i],f,-1-rankDeps[i],0)) { [issue,at] issue(at,"type","decreases"); }
             [has,rankDeps,i,at] has(rankDeps[i],0,at,0,0);
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,

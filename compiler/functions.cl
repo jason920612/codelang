@@ -303,36 +303,16 @@ unverified proc link() uses [parameterRow,nameSlots,extent,varLo,varHi,lower,upp
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
 buffer orderedUse[1025];
-unverified proc bind(e,f,ctx) uses [beginExpression,strings,orderedUse,wide,spec,bindName,op,val,loc,issue,count,bind,child,operatorClass,operatorType,byte] {
-    [op,e] var k = op[e];
-    [val,e] var v = val[e];
-    [loc,e] var at = loc[e];
-    [beginExpression,k,v,wide,spec,f,orderedUse,strings] var form =
-        beginExpression(k,v,wide[spec[f]],orderedUse[f,1],strings[0,1],strings[1,1]);
-    [form] if (!form) { [] return 0; }
-    [form] if (form==1) { [bindName,e,f,ctx] return bindName(e,f,ctx,0); }
-    [form] if (form==-1) { [issue,at] issue(at,"range","i32"); }
-    [form] if (form==-2) { [issue,at,v] issue(at,"slice-context",v); }
-    [] var j = 0;
-    [] var bits = 0;
-    [j,count,e] while (j<count[e]) {
-        [bits,bind,child,e,j,f,ctx] bits = bits*2+bind(child[e*8+j],f,ctx);
-        [j] j = j+1;
-    }
-    [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
-    [operatorType,family,j,bits] var category = operatorType(family,j,bits);
-    [category] if (category<0) { [issue,at,k] issue(at,"type",k); }
-    [category] return category;
-}
+
 // Bind once, then follow the recorded slots in declared dependency order.
 // A shared predecessor has already published its wave and order position.
-unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arity,wave,issue,nodeLine,nodeName,bind,nodeExpr,has,nodeDeps,order,dataParent,nextWave,finishNode,error] {
+unverified proc visit(f,i,placed) uses [beginNode,edge,seen,visit,nodeCount,arity,wave,issue,nodeLine,nodeName,bindName,nodeExpr,has,nodeDeps,order,dataParent,nextWave,finishNode,error] {
     [beginNode,wave,i] var stateId = beginNode(wave[i,1]);
     [stateId] if (stateId>0) { [placed] return placed; }
     [stateId] if (stateId<0) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"cycle",nodeName[i]); }
-    [bind,nodeExpr,i,f] if (bind(nodeExpr[i],f,i)) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"type",nodeName[i]); }
-    [has,nodeDeps,i,nodeLine] has(nodeDeps[i],0,nodeLine[i],0,0);
+    [bindName,nodeExpr,i,f] if (bindName(nodeExpr[i],f,i,0)) { [issue,nodeLine,i,nodeName] issue(nodeLine[i],"type",nodeName[i]); }
     [nodeDeps,i] var d = nodeDeps[i];
+    [has,d,i,nodeLine] has(d,0,nodeLine[i],0,0);
     [] var level = 1;
     [edge,d] while (edge[d]) {
         [dataParent,f,arity,nodeCount,seen,d] var parent = dataParent(f,arity[f],nodeCount[f],seen[d]);
@@ -370,7 +350,7 @@ unverified proc sortFn(root) uses [peakCells,cellsUsed,includePeak,error,intentI
     }
     [] return 0;
 }
-unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bind,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,has,uses,sortFn] {
+unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,markStatement,after,action,splitSlot,split,localIndex,local,nameSlots,indexLocal,declSlot,viewSlot,extent,bindUpdate,currentFn,checkUnits,body,bindFlow,arity,fnLine,fnName,link,nf,spec,pre,bindName,issue,intentLine,mentions,height,post,visit,nodeCount,wave,nodeLine,nodeName,has,uses,sortFn] {
     [link] link();
     // Later statements already know the first live sibling in their block.
     [stTop] var point = stTop[0];
@@ -398,17 +378,19 @@ unverified proc resolve() uses [parameterRow,ownedText,stTop,statementAfter,mark
         [split,f] if (split[f]) {
             [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
         }
-        [pre,s,bind,f] if (pre[s] && !bind(pre[s],f,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
+        [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
         [bindUpdate,f,s] bindUpdate(f,s);
-        [bind,post,s,f,mentions,height] if (!bind(post[s],f,-1) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
+        [bindName,post,s,f,mentions,height] if (!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
         [body,f] if (body[f]) {
             [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-        } else { [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0); }
-        [body,f,nodeCount] var i = body[f] ? nodeCount[f] : 0;
-        [i,nodeCount,f] while (i<nodeCount[f]) {
-            [f,i] var n = f*32+i;
-            [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
-            [i] i = i+1;
+        } else {
+            [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0);
+            [] var i = 0;
+            [i,nodeCount,f] while (i<nodeCount[f]) {
+                [f,i] var n = f*32+i;
+                [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
+                [i] i = i+1;
+            }
         }
         [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
         [checkUnits,f,s] checkUnits(f,s);

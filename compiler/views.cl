@@ -5,57 +5,70 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [parameterRow,orderedUse,lengthName,local,nameSlots,op,val,loc,issue,has,nodeDeps,flowScope,arity,slot,localIndex,declSlot,target,accessState,extent,varLo,varHi,indexUnit,bind,child,bindWriteCall,fnIndex,uses,spec,intentName,count,bindName,retSlot,nodeCount,referenceScope,referenceMark,referenceView] {
+unverified proc bindName(e,f,ctx,expected) uses [op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
-    [expected,k] if (expected && k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
-    [] var g = 0;
-    [k] if (k=="call") {
-        [ctx] if (ctx==0 || ctx==-1) { [issue,at,name] issue(at,"contract",name); }
-        [fnIndex,name] g = fnIndex[name];
-        [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
-    } else {
-        [referenceScope,ctx,arity,f,nodeCount,flowScope,k,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],(k=="id" || k=="at" || k=="span") && !expected);
-        // Postconditions can index the result. Its endpoints still need
-        // ordinary binding and must refer only to the public contract.
-        [slot,e,ctx,name,retSlot,arity,f,nodeCount,localIndex,local,n,nameSlots] slot[e] =
-            ctx==-1 && name=="result" ? retSlot(arity[f],nodeCount[f]) : localIndex(local[f*64,64],n,name,nameSlots[name/2]);
-    }
-    [ctx] if (ctx && ctx!=-1) {
-        [has,ctx,nodeDeps,name,at,referenceMark,g,slot,e] has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
-    }
-    [g] if (g) {
-        [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
-        [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
-        [target,e,g] target[e] = g;
-        [] var j = 0;
-        [j,arity,g] while (j<arity[g]) {
-            [child,e,j] var argNode = child[e*8+j];
-            [parameterRow,spec,g,j] var param = parameterRow(spec[g]*8+j);
-            [extent,param] if (extent[param]) { [bindName,argNode,f,ctx,param] bindName(argNode,f,ctx,param); }
-            else { [bind,argNode,f,ctx] if (bind(argNode,f,ctx)) { [issue,at,name] issue(at,"type",name); } }
-            [j] j = j+1;
-        }
-        [bindWriteCall,e,spec,g] return bindWriteCall(e,spec[g]);
-    }
-    [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
-    [referenceView,ctx,arity,f,slot,e,declSlot] var d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
-    [target,e,d] target[e] = d;
-    [d,accessState,slot,e] if (d && d<16384 && accessState[slot[e]]==3) { [issue,at,name] issue(at,"released",name); }
+    // A borrowed view is checked before entering its index. All other
+    // operands are classified once, including operators and literals.
+    [] var form = 1;
     [expected] if (expected) {
-        [k,val,child,e,extent,d] var width = k=="slice" ? val[child[e*8+1]] : extent[d];
-        [extent,d,expected,width] if (width>extent[d] || width!=extent[expected]) { [issue,at,name] issue(at,"array-length",name); }
-        [k,bind,child,e,f,ctx] if (k=="slice" && bind(child[e*8],f,ctx)) { [issue,at,name] issue(at,"type",name); }
-        [varLo,d,expected,varHi] if (varLo[d]<varLo[expected] || varHi[d]>varHi[expected]) { [issue,at,name] issue(at,"array-range",name); }
-        [indexUnit,d,expected] if (indexUnit[d]!=indexUnit[expected]) { [issue,at,name] issue(at,"index-unit",name); }
+        [k] if (k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
     } else {
-        [k,extent,d] if (k!="at" && extent[d]) { [issue,at,name] issue(at,"type",name); }
-        [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
-        [k,bind,child,e,f,ctx] if ((k=="at" || k=="span") && bind(child[e*8],f,ctx)) { [issue,at,name] issue(at,"type",name); }
-        [k,bind,child,e,f,ctx] if (k=="span" && bind(child[e*8+1],f,ctx)) { [issue,at,name] issue(at,"type",name); }
+        [k,beginExpression,name,wide,spec,f,orderedUse,strings] form = beginExpression(k,name,wide[spec[f]],orderedUse[f,1],strings[0,1],strings[1,1]);
     }
-    [] return 0;
+    [form] if (!form) { [] return 0; }
+    [form] if (form<0) { [issue,at,form,name] issue(at,form==-1 ? "range" : "slice-context",form==-1 ? "i32" : name); }
+    [] var g = 0;
+    [] var d = 0;
+    [form] if (form==1) {
+        [k] if (k=="call") {
+            [ctx,fnIndex,name,issue,at] g = ctx==0 || ctx==-1 ? issue(at,"contract",name) : fnIndex[name];
+            [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
+        } else {
+            [referenceScope,ctx,arity,f,nodeCount,flowScope,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],!expected);
+            [slot,e,ctx,name,retSlot,arity,f,nodeCount,localIndex,local,n,nameSlots] slot[e] =
+                ctx==-1 && name=="result" ? retSlot(arity[f],nodeCount[f]) : localIndex(local[f*64,64],n,name,nameSlots[name/2]);
+        }
+        [ctx] if (ctx && ctx!=-1) {
+            [has,ctx,nodeDeps,name,at,referenceMark,g,slot,e] has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
+        }
+        [g] if (g) {
+            [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
+            [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
+            [target,e,g] target[e] = g;
+        } else {
+            [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
+            [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
+            [target,e,d] target[e] = d;
+            [viewFault,k,d,accessState,slot,e,extent,expected,val,child] var fault =
+                viewFault(k,d,accessState[slot[e]],extent[d],extent[expected],
+                          k=="slice" ? val[child[e*8+1]] : extent[d]);
+            [fault] if (fault!="") { [issue,at,fault,name] issue(at,fault,name); }
+            [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
+        }
+    }
+    // All operand lists bind left to right. A slice's width was checked
+    // by the parser and is not an executable operand. A call may publish
+    // writes only after all of its arguments have been checked.
+    [] var j = 0;
+    [] var bits = 0;
+    [j,count,e,k] while (j<count[e]-(k=="slice")) {
+        [g,viewSlot,spec,j,extent,parameterRow] var param = g ? viewSlot(spec[g],j,extent[parameterRow(spec[g]*8+j)]) : 0;
+        [bits,bindName,child,e,j,f,ctx,param] bits = bits*2+bindName(child[e*8+j],f,ctx,param);
+        [bits,form] if (bits && form==1) { [issue,at,name] issue(at,"type",name); }
+        [j] j = j+1;
+    }
+    [g] if (g) { [bindWriteCall,e,spec,g] return bindWriteCall(e,spec[g]); }
+    [expected] if (expected) {
+        [loanFault,varLo,varHi,indexUnit,d,expected] var invalid =
+            loanFault(varLo[d],varHi[d],varLo[expected],varHi[expected],indexUnit[d],indexUnit[expected]);
+        [invalid] if (invalid!="") { [issue,at,invalid,name] issue(at,invalid,name); }
+    }
+    [form] if (form==1) { [] return 0; }
+    [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
+    [operatorType,family,j,bits] var category = operatorType(family,j,bits);
+    [category,issue,at,k] return category<0 ? issue(at,"type",k) : category;
 }
 // A snapshot belongs to one array on one symbolic path. Head zero is
 // the original input. Positive heads capture the first unresolved store.
