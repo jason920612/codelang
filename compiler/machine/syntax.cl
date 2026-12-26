@@ -31,29 +31,95 @@ fn mLaneIndex implements MachineLaneIndex {
 
 // Codelang compiler. Zero is the sentinel for empty lists and empty strings.
 // Token kinds: identifier, integer, quoted string, punctuation.
+// Reserve a page for each file plus the maximum number of additional
+// pages covered by earlier bytes. No two files can claim the same page.
+// Pages 0..32 always belong to the project manifest. Ordinary builds
+// continue to use the shared source coordinate codec.
+intent SourcePage(file:1..1024, prior:0..67108864) -> 33..3104 {
+    uses [];
+    ensures result==32+file+prior/32768;
+}
+fn mSourcePage implements SourcePage {
+    return [file,prior] = 32+file+prior/32768;
+}
+
+intent SourceTag(cell[1]:0..65568, file:1..1024, offset:0..32) -> 0..65568 {
+    uses [];
+    updates cell[0] = cell[0]==0 ? file*64+offset : cell[0];
+    ensures result==(cell[0]!=0 ? 0 : file*64+offset)
+        && (result==0 || result/64==file && result%64==offset);
+}
+proc mSourceTag implements SourceTag {
+    [cell] var old = cell[0];
+    [cell,old,file,offset] cell[0] = old!=0 ? old : file*64+offset;
+    [old,cell] return old!=0 ? 0 : cell[0];
+}
+
+intent SourceOwner(position:0..129048577, tag:0..65568) -> 0..1024 {
+    uses [SourceFile];
+    ensures result==(tag==0 ? position/2000000 : tag/64);
+}
+fn mSourceOwner implements SourceOwner {
+    return [tag,sourceFile,position] = tag==0 ? sourceFile(position) : tag/64;
+}
+
+intent SourceNumber(position:0..129048577, tag:0..65568) -> 0..2097152 {
+    uses [SourceLine];
+    ensures result==(tag==0 ? position%2000000 : tag%64*32768+position%32768+1);
+}
+fn mSourceNumber implements SourceNumber {
+    return [tag,sourceLine,position] = tag==0 ? sourceLine(position) : tag%64*32768+position%32768+1;
+}
+
+// A line inside a page recovers both its page and its one-based
+// line number from the packed coordinate and the matching page tag.
+intent PageCoordinate(page:33..3104, offset:0..32, within:0..32767) -> 1081344..102793215 {
+    uses [];
+    ensures result==(page+offset)*32768+within &&
+        result/32768==page+offset && result%32768==within;
+}
+fn mPageCoordinate implements PageCoordinate {
+    return [page,offset,within] = (page+offset)*32768+within;
+}
+
+intent SourceCoordinate(file:0..1024, page:0..3104, lineIndex:1..1048577) -> 1..129048577 {
+    uses [SourcePosition,PageCoordinate];
+    requires page>=33 || page==0 && file<=64;
+    ensures result==(page==0 ? file*2000000+lineIndex :
+        (page+(lineIndex-1)/32768)*32768+(lineIndex-1)%32768);
+}
+proc mCoordinate implements SourceCoordinate {
+    [page] if (page==0) { [sourcePosition,file,lineIndex] return sourcePosition(file,lineIndex); }
+    [lineIndex] var offset = (lineIndex-1)/32768;
+    [lineIndex] var within = (lineIndex-1)%32768;
+    [mPageCoordinate,page,offset,within] return mPageCoordinate(page,offset,within);
+}
+
+buffer mSourcePages[4096];
+
 buffer tokens[1048576];
 buffer cursor[1];
 buffer currentToken[1];
-buffer files[65];
-buffer tails[65];
+buffer files[1025];
+buffer tails[1025];
 buffer fileCount[1];
 
-unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,sourceFile,sourceLine,warnNum,failAt] {
+unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,mSourcePages,mSourceOwner,mSourceNumber,warnNum,failAt] {
     [mFlags,mProofSite,currentFn] if (mFlags[18] && mProofSite[0] && currentFn[0]) {
         [mProofSite,at] mProofSite[0] = at;
         [mProofSite,code] mProofSite[2] = code;
         [reportProcs,mProofSite] reportProcs(mProofSite[1] ? 7 : 6);
     }
     [diagnostics] if (diagnostics[0]) { [diagnosticError,at,code,detail] diagnosticError(at,code,detail); }
-    [warn,files,sourceFile,at] warn(files[sourceFile(at)]); [warn] warn(":");
-    [warnNum,sourceLine,at] warnNum(sourceLine(at)); [warn] warn(": ");
+    [warn,files,mSourcePages,mSourceOwner,at] warn(files[mSourceOwner(at,mSourcePages[at/32768])]); [warn] warn(":");
+    [warnNum,mSourcePages,mSourceNumber,at] warnNum(mSourceNumber(at,mSourcePages[at/32768])); [warn] warn(": ");
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
-unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,encodeToken,decode,part,scanKind,documentMode,symbolWidth,literalWidth,nameStep,digit] {
+unverified proc lex(src,start,file,page) uses [mCoordinate,byte,len,issue,tokens,encodeToken,decode,part,scanKind,documentMode,symbolWidth,literalWidth,nameStep,digit] {
     [] var i = 0;
     [] var lineIndex = 1;
-    [sourcePosition,file,lineIndex] var lineNo = sourcePosition(file,lineIndex);
+    [mCoordinate,file,page,lineIndex] var lineNo = mCoordinate(file,page,lineIndex);
     [start] var n = start;
     [n] if (n>1048575) { [issue,lineNo] issue(lineNo,"limit","tokens"); }
     [byte,src] if (byte(src,0)==239 && byte(src,1)==187 && byte(src,2)==191) { [] i = 3; }
@@ -67,7 +133,7 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
         [category] if (category<=0) {
             [category] if (category<0) {
                 [lineIndex] lineIndex = lineIndex+1;
-                [sourcePosition,file,lineIndex] lineNo = sourcePosition(file,lineIndex);
+                [mCoordinate,file,page,lineIndex] lineNo = mCoordinate(file,page,lineIndex);
             }
         } else {
             [n,start] if (n==start) {

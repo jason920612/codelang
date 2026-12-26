@@ -11,6 +11,16 @@ proc mReadLimit implements MachineReadLimit {
     [cells] return cells==2 ? 2097152 : -1;
 }
 
+// Only this self frontend consumes a source completely inside lex.
+// All previous compilers and ordinary raw programs keep interned reads.
+intent MachineBorrowSource(self:0..1, counters:0..1048576, pages:0..1048576) -> 0..1 {
+    uses [];
+    ensures result==(self==1 && counters==2 && pages==4096 ? 1 : 0);
+}
+fn mBorrowSource implements MachineBorrowSource {
+    return [self,counters,pages] = self==1 && counters==2 && pages==4096 ? 1 : 0;
+}
+
 // AMD64 runtime emitted by the compiler. Each mRaw group is one or more
 // fixed instructions. Every external address and every branch is linked
 // independently. mRip uses checked instruction names. For a memory
@@ -453,13 +463,14 @@ unverified proc mFault(group,shared) uses [mFaultStart,mFaultSymbol,mFaultText,m
 
 // Pool handle zero is the empty string. Each record is a 32-bit offset
 // and 32-bit length. The tail is the offset of the last terminating NUL.
-unverified proc mPool() uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFault] {
+unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFault] {
     [mBss] var bytesArea = mBss(4194304);
     [mBss] var recordsArea = mBss(524288);
     [mBss] var bucketsArea = mBss(524284);
     [mBss] var lastHandle = mBss(8);
     [mBss] var lastNul = mBss(8);
     [mMark] mMark("ptr");
+    [borrowed] if (borrowed) { [mRip] mRip("test rax js","source_ptr"); }
     [mRip,lastHandle] mRip("load rcx",lastHandle); [mRip] mRip("cmp rax rcx ja","pool_invalid");
     [mRip,recordsArea] mRip("lea r8",recordsArea); [mRaw] mRaw("418b4cc004 418b04c0");
     [mRip,bytesArea] mRip("lea r8",bytesArea); [mRaw] mRaw("4c01c0 c3");
@@ -528,14 +539,25 @@ unverified proc mMessage(message) uses [mRip,mLit] {
     [mRip,mLit,message] mRip("lea rax",mLit(message)); [mRip] return mRip("call","stream_message");
 }
 
-unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault] {
+unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault] {
     // A null cursor selects stdout. Captured bytes reserve one extra
     // byte for the terminating NUL. Only finish allocates a text handle.
     [mBss] var captured = mBss(4194305);
     [mBss] var current = mBss(8);
     [mBss] var written = mBss(16384);
     [mBss] var pendingBytes = mBss(8);
+    [borrowed,mBss] var generation = borrowed ? mBss(8) : 0;
+    [borrowed,mBss] var length = borrowed ? mBss(8) : 0;
+    // Negative handles are valid only until the next read or capture.
+    // Ordinary pool handles retain their previous bounds and semantics.
+    [borrowed] if (borrowed) {
+        [mMark] mMark("source_ptr");
+        [mRip,generation] mRip("load rcx",generation); [mRip] mRip("cmp rax rcx jne","pool_invalid");
+        [mRip,length] mRip("load rcx",length); [mRip] mRip("test rcx je","pool_invalid");
+        [mRip,captured] mRip("lea rax",captured); [mRaw] mRaw("c3");
+    }
     [mMark] mMark("rt_capture"); [mRip,current] mRip("load rax",current); [mRip] mRip("test rax jne","stream_nested");
+    [borrowed] if (borrowed) { [mRip,length] mRip("store rax",length); }
     [mRip,captured] mRip("lea rax",captured); [mRip,current] mRip("store rax",current); [mRip] mRip("jmp","stream_zero");
     [mMark] mMark("rt_matchFile"); [mRip] mRip("call","ptr"); [mRip] mRip("call","stream_take");
     [mRip] mRip("jmp","sys_baseline");
@@ -627,7 +649,7 @@ unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMar
     [mRip] mRip("jmp","sys_exit");
 
     // The new self frontend never reads inside a capture. Check this
-    // before writing any bytes. Intern copies the input before returning.
+    // before writing any bytes. The next read invalidates even an empty span.
     [mReadLimit,mFlags,size,bufIndex] var limit = mReadLimit(mFlags[3],size[bufIndex["mSourceWindow"]]);
     [limit] if (limit<0) { [mError] return mError("invalid source window"); }
     [limit] var shared = limit>1048576;
@@ -637,12 +659,22 @@ unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMar
         [mRip,current] mRip("load rcx",current);
         [mRip] mRip("test rcx jne","stream_nested");
     }
-    [mRip] mRip("call","ptr"); [mRip,sourceBytes] mRip("lea rcx",sourceBytes);
+    [mRip] mRip("call","ptr");
+    [borrowed] if (borrowed) { [mImm] mImm(1,0); [mRip,length] mRip("store rcx",length); }
+    [mRip,sourceBytes] mRip("lea rcx",sourceBytes);
     [mImm,limit] mImm(2,limit+1); [mRip] mRip("call","sys_read"); [mImm,limit] mImm(1,limit);
     [mRip] mRip("cmp rax rcx ja","stream_source"); [mRaw] mRaw("4889c2 4885c0");
     [mRip] mRip("je","stream_intern");
     [mRaw] mRaw("4889c1"); [mRip,sourceBytes] mRip("lea rdi",sourceBytes); [mRaw] mRaw("31c0 fc f2ae");
     [mRip] mRip("je","stream_source");
+    [borrowed] if (borrowed) {
+        // RDI points one past the checked input after REPNE SCASB.
+        // Publish the length and a fresh negative generation. Reject wrap.
+        [mRaw] mRaw("c60700 4889d1"); [mRip,length] mRip("store rcx",length);
+        [mRip,generation] mRip("load rax",generation); [mRaw] mRaw("48ffc8");
+        [mRip] mRip("test rax jns","pool_invalid"); [mRip,generation] mRip("store rax",generation);
+        [mRaw] mRaw("c3");
+    }
     [mMark] mMark("stream_intern"); [mRip,sourceBytes] mRip("lea rax",sourceBytes); [mRaw] mRaw("4889d1");
     [mRip] mRip("jmp","intern");
     [mFault,shared] return mFault(1,shared);
@@ -699,7 +731,7 @@ unverified proc mStrings() uses [mMark,mRaw,mImm,mRip,mLit] {
 
 // Insert immediately after calling the raw entry. Preserve its return
 // value across flush. A failed final flush exits 2, other faults exit 1.
-unverified proc mRuntime() uses [mBss,mRaw,mImm,mRip,mMark,mFault,mSystem,mPool,mStream,mStrings] {
+unverified proc mRuntime() uses [mBss,mRaw,mImm,mRip,mMark,mFault,mSystem,mPool,mStream,mStrings,mFlags,mBorrowSource,size,bufIndex] {
     [mBss] var finishing = mBss(8);
     [mRaw] mRaw("50"); [mImm] mImm(0,1); [mRip,finishing] mRip("store rax",finishing); [mRip] mRip("call","flush");
     [mRaw] mRaw("58"); [mRip] mRip("jmp","sys_exit");
@@ -711,7 +743,9 @@ unverified proc mRuntime() uses [mBss,mRaw,mImm,mRip,mMark,mFault,mSystem,mPool,
     [mMark] mMark("rt_cacheCommit");
     [mImm] mImm(0,0); [mRaw] mRaw("c3");
     [mMark] mMark("rt_nargs"); [mRip] mRip("load rax","argc"); [mRaw] mRaw("c3");
-    [mSystem] mSystem(); [mPool] mPool(); [mStream] mStream();
+    [mBorrowSource,mFlags,size,bufIndex] var borrowed =
+        mBorrowSource(mFlags[3],size[bufIndex["mSourceWindow"]],size[bufIndex["mSourcePages"]]);
+    [mSystem] mSystem(); [mPool,borrowed] mPool(borrowed); [mStream,borrowed] mStream(borrowed);
     [mStrings] return mStrings();
 }
 

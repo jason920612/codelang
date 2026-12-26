@@ -119,7 +119,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -212,7 +212,7 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
             [mModuleRow,member] var d = mModuleRow(member,0);
             [mModuleImports,d] while (mModuleImports[d]) {
                 [mModuleImports,d] var provider = mModuleImports[d];
-                [mModuleUse,mModuleCell,fileId,mModuleSlots,provider] if (mModuleUse[mModuleCell(fileId,mModuleSlots[provider])]!=2) {
+                [mModuleUse,d] if (mModuleUse[d]!=2) {
                     [issue,mModuleLine,member,mModuleName,provider] return issue(mModuleLine[member],"unused-import",mModuleName[provider]);
                 }
                 [d] d = d+1;
@@ -443,8 +443,8 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
     [f] if (!f) {
         [issue,arg] return issue(1,"unknown-entry",arg(3));
     }
-    [modular,mModuleEntry,mFileModule,sourceFile,fnLine,f,mModulePublic,fnName,mModuleIndex,mFlags] if (modular &&
-        !mModuleEntry(mFileModule[sourceFile(fnLine[f])],mModulePublic[fnName[f]],mModuleIndex[mFlags[10]])) {
+    [modular,mModuleEntry,mFileModule,mSourcePages,mSourceOwner,fnLine,f,mModulePublic,fnName,mModuleIndex,mFlags] if (modular &&
+        !mModuleEntry(mFileModule[mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768])],mModulePublic[fnName[f]],mModuleIndex[mFlags[10]])) {
         [issue,fnLine,f,fnName] return issue(fnLine[f],"module-entry",fnName[f]);
     }
     [raw,seq,f,pureCount,arity] if (raw!=seq || raw!=(f>pureCount[0]) || raw && arity[f]) {

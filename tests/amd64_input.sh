@@ -68,7 +68,8 @@ native "$seed" check "$work/app.clproj" --separate > "$work/separate"
 cmp "$work/normal" "$work/separate"
 printf ' ' >> "$work/second.cl"
 reject 'limit project bytes' check "$work/app.clproj"
-reject 'limit project bytes' build "$work/app.clproj" copy --separate -o "$work/rejected"
+native "$seed" build "$work/app.clproj" copy --separate -o "$work/expanded"
+test "$(native "$work/expanded" 7)" = 7
 native "$seed" check "$work/app.clproj" --module First > "$work/one"
 
 # Keep the old location encoding. A block of LF cannot turn a line in
@@ -119,4 +120,47 @@ native "$work/self" "$work/data" > "$work/out" 2> "$work/err" || status=$?
 test "$status" = 1
 test ! -s "$work/out"
 grep -Fq 'nested capture' "$work/err"
+# The page-aware self ABI borrows raw input through the scanner.
+# Only interned pieces may survive a new read or capture.
+cat > "$work/reader.cl" <<'EOF'
+buffer mImage[1048576];
+buffer mImage2[1048576];
+buffer mOutput[1];
+buffer mHost[1];
+buffer mSourceWindow[2];
+buffer mSourcePages[4096];
+unverified proc machine() uses [mImage,mImage2,mOutput,mHost,mSourceWindow,mSourcePages,arg,read,part,put,capture,finish] {
+    [mImage,mImage2,mOutput,mHost,mSourceWindow,mSourcePages] mSourceWindow[0] = mImage[0]+mImage2[0]+mOutput[0]+mHost[0]+mSourcePages[0];
+    [arg,read] var first = read(arg(1));
+    [first,part] var keep = part(first,0,2);
+    [arg] if (arg(3)=="capture") {
+        [capture] capture();
+        [put] put("next");
+        [finish] var unused = finish();
+    } else {
+        [arg,read] var next = read(arg(2));
+    }
+    [arg] if (arg(3)=="piece") { [put,keep] put(keep); }
+    else { [put,first] put(first); }
+    [] return 0;
+}
+EOF
+native "$seed" preview-contracts "$work/reader.clproj" > "$work/contracts.json" 2>"$work/notice"
+native "$seed" preview-effects "$work/reader.clproj" > "$work/effects.json" 2>"$work/notice"
+native "$seed" exemptions "$work/reader.clproj" > "$work/reader.clproj.limits.json"
+native "$seed" build "$work/reader.clproj" machine --allow-procedures --self -o "$work/borrow"
+native "$seed" build "$work/reader.clproj" machine --allow-procedures -o "$work/own"
+printf 'next' > "$work/next"
+: > "$work/empty"
+test "$(native "$work/borrow" "$work/data" "$work/next" piece)" = ri
+test "$(native "$work/own" "$work/data" "$work/next" read)" = right
+for op in capture read empty; do
+    other=$work/next
+    if [ "$op" = empty ]; then other=$work/empty; fi
+    status=0
+    native "$work/borrow" "$work/data" "$other" "$op" > "$work/out" 2>"$work/err" || status=$?
+    test "$status" = 1
+    test ! -s "$work/out"
+    grep -Fq 'invalid text' "$work/err"
+done
 echo 'AMD64 input capacity and line positions passed'
