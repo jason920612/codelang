@@ -619,6 +619,12 @@ string(REPLACE "actualLow < minimum || maximum < actualHigh" "actualLow < minimu
 reject("${broken}" "(proof-required|postcondition) LoanFault")
 string(REPLACE "mentions(indexHeight) == 1 ? 1 : mentions(valueHeight)" "mentions(indexHeight) == 1 ? 0 : mentions(valueHeight)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) MentionsResult")
+# Assignment takes priority over assert. Streamed graph actions require calls.
+string(REPLACE "return 1-destination;" "return destination;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) SourceAction")
+string(REPLACE "[invoked] return invoked == 1" "[invoked] return invoked == 0" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) ActionError")
+
 # Word, operator and literal classification must hold for every raw byte.
 string(REPLACE "[c,alpha,digit] = alpha(c) == 1 ? 1 : digit(c)"
                "[c,alpha,digit] = alpha(c) == 1 ? 0 : digit(c)" broken "${original}")
@@ -824,11 +830,11 @@ reject("${broken}" "proof-required FullWindow")
 
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
-string(REPLACE "return\n        first >= 0 && first <= last && first <= limit"
-               "return\n        first >= -1 && first <= last && first <= limit" broken "${original}")
+string(REPLACE "return\n        first >= 0 && first < limit+1 && first <= last"
+               "return\n        first >= -1 && first < limit+1 && first <= last" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
-string(REPLACE "least <= most && most <= capacityLimit ? 1 : 0;"
-               "least <= most && most < capacityLimit ? 1 : 0;" broken "${original}")
+string(REPLACE "most < capacityLimit+1 && least <= most ? 1 : 0;"
+               "most < capacityLimit && least <= most ? 1 : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
 string(REPLACE "[highEnd] return highEnd;"
   "[lowEnd] return lowEnd;" broken "${original}")
@@ -2115,6 +2121,12 @@ string(REPLACE "[width] if (width == 0) { [] return \"\"; }"
 reject("${broken}" "proof-required ShowView")
 string(REPLACE "widthText(digits,width) + \"<=\" + tmp" "widthText(digits,width) + \"<\" + tmp" broken "${original}")
 reject("${broken}" "proof-required EmitBefore")
+string(REPLACE [=[widthText(digits,width) + "+1"]=] [=[widthText(digits,width) + "+2"]=] broken "${original}")
+reject("${broken}" "proof-required SliceBoundText")
+string(REPLACE [=[return "cl_index(";]=] [=[return "(";]=] broken "${original}")
+reject("${broken}" "proof-required RawOperation")
+string(REPLACE "mathOp(#kind,kind[0],1,2,3,4,5)" "mathOp(#kind,kind[0],2,1,3,4,5)" broken "${original}")
+reject("${broken}" "proof-required RawOperation")
 string(REPLACE "window != expected"
                "window < expected" broken "${original}")
 reject("${broken}" "proof-required.*ViewStarts")
@@ -2347,12 +2359,12 @@ string(REPLACE "firstIndex >= pastIndex || firstIndex >= width || pastIndex > wi
 reject("${broken}" "proof-required ProjectWrite")
 string(REPLACE "first + ((startHigh - startLow) + (pastIndex - firstIndex));"
   "first + ((startHigh - startLow) + (pastIndex - firstIndex)) - 1;" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
+reject("${broken}" "local-range limit")
 string(REPLACE "first: 0..1023 = startLow + firstIndex;"
   "first: 0..1023 = startLow + firstIndex + 1;" broken "${original}")
 reject("${broken}" "local-range first")
-string(REPLACE "startHigh > 1024 - width"
-  "startHigh >= 1024 - width" broken "${original}")
+string(REPLACE "startHigh >= 1025-width"
+  "startHigh >= 1024-width" broken "${original}")
 reject("${broken}" "proof-required ProjectWrite")
 string(REPLACE "(startHigh + width);"
   "(startHigh + width - 1);" broken "${original}")

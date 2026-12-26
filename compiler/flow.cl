@@ -63,23 +63,6 @@ unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,type
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-unverified proc readProof(i) uses [invLine,rankLine,row,wire,need,readWord,error,invDeps,edges,invExpr,graphExpr,rankDeps,rankExpr,currentToken] {
-    [wire] var json = wire[0];
-    [invLine,i,row,currentToken] invLine[i] = row(currentToken);
-    [json] if (json) { [need] need("["); }
-    else { [readWord] if (!readWord("invariant")) { [error] error("loop-invariant"); } }
-    [invDeps,i,edges] invDeps[i] = edges();
-    [json] if (json) { [need] need(","); }
-    [invExpr,i,json,graphExpr] invExpr[i] = graphExpr(json!=0);
-    [need,json] need(json ? "," : ";");
-    [rankLine,i,row,currentToken] rankLine[i] = row(currentToken);
-    [json,readWord] if (!json && !readWord("decreases")) { [error] error("loop-decreases"); }
-    [rankDeps,i,edges] rankDeps[i] = edges();
-    [json] if (json) { [need] need(","); }
-    [rankExpr,i,json,graphExpr] rankExpr[i] = graphExpr(json!=0);
-    [json] if (json) { [need] need("]"); }
-    [need,json] return need(json ? "," : ";");
-}
 unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,paramUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,lower,upper,varLo,varHi,showUnit] {
     [formalPosition,i] var p = formalPosition(i);
     [p,typed,i] if (!p && !typed[i]) { [] return 0; }

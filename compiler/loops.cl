@@ -84,7 +84,7 @@ intent ProjectWrite(startLow: -1..1048575, startHigh: -1..1048575,
         (result == 0 || result / 32768 < result % 32768 && result % 32768 <= 1024);
 }
 proc projectWrite implements ProjectWrite {
-    [startLow,startHigh,width] if (startLow < 0 || startLow > startHigh || startHigh > 1024 - width || startLow > 1024 - width) { [] return 0; }
+    [startLow,startHigh,width] if (startLow < 0 || startLow >= startHigh+1 || startHigh >= 1025-width || startLow >= 1025-width) { [] return 0; }
     [firstIndex,pastIndex,width] if (firstIndex >= pastIndex || firstIndex >= width || pastIndex > width) {
         [startLow,startHigh,width] return startLow * 32768 + (startHigh + width);
     }

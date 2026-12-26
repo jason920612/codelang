@@ -227,7 +227,7 @@ fn edgeFault implements EdgeFault {
 intent FinishEdges(cursorCell[1]: 0..65535, first: 1..65535, stop: 1..65535,
                    terminal: 0..65535, marker: 0..1024) -> 1..65535 {
     uses [];
-    requires first == cursorCell[0] + 1 && first <= stop && terminal == 0 && marker == 0;
+    requires first == cursorCell[0] + 1 && first < stop + 1 && terminal == 0 && marker == 0;
     updates cursorCell[0] = stop;
     ensures result == first && result > cursorCell[0] && result <= stop;
 }
@@ -243,7 +243,7 @@ proc finishEdges implements FinishEdges {
 intent ScanEdge(first: 1..65535, position: 1..65535, declared: 0..65535,
                 requested: 0..65535, binding: 0..1024, cached: 0..65535) -> -65536..65535 {
     uses [];
-    requires first <= position && (position < 65535 || declared == 0) && (declared != 0 || binding == 0);
+    requires first < position + 1 && (declared == 0 ? binding == 0 : position < 65535);
     ensures result == (requested != 0 && cached == first ? -65536 : declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :
         (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1);
 }
@@ -280,7 +280,7 @@ proc indexEdge implements IndexEdge {
 intent DeclareEdge<i64>(positions[1]: 0..4294967295, entry[1]: 0..65535,
                         first: 1..65535, position: 1..65535, key: 1..65535) -> -1..65535 {
     uses [];
-    requires entry[0] == 0 && first <= position && positions[0] % 65536 < position;
+    requires entry[0] == 0 && first < position + 1 && positions[0] % 65536 < position;
     updates entry[0] = positions[0] % 65536 >= first || position == 65535 ? 0 : key;
     updates positions[0] = positions[0] % 65536 >= first || position == 65535 ?
         positions[0] : (positions[0] / 65536) * 65536 + position;
@@ -931,4 +931,34 @@ intent MentionsResult(indexHeight: -64..64, valueHeight: -64..64) -> 0..1 {
 }
 fn mentionsResult implements MentionsResult {
     return [mentions,indexHeight,valueHeight] = mentions(indexHeight) == 1 ? 1 : mentions(valueHeight);
+}
+
+// Only a following identifier introduces a resource transfer or a
+// streamed call. Assignment and indexing take precedence over assert.
+intent SourceAction(k: string, safe: 0..1, following: 0..7, destination: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (k == "if" || k == "while" || k == "var" || k == "return" ||
+        safe == 1 && k == "assert" && destination == 0 ||
+        following == 1 && (safe == 1 ? k == "seal" || k == "release" : k == "stream") ? 1 : 0);
+}
+proc sourceAction implements SourceAction {
+    [k] if (k == "if" || k == "while" || k == "var" || k == "return") { [] return 1; }
+    [safe,k] if (safe == 1 && k == "assert") { [destination] return 1-destination; }
+    [following] if (following != 1) { [] return 0; }
+    [safe,k] return safe == 1 ? (k == "seal" || k == "release" ? 1 : 0) : k == "stream" ? 1 : 0;
+}
+
+intent ActionError(k: string, safe: 0..1, json: 0..1, invoked: 0..1) -> string {
+    uses [];
+    ensures result == (k == "do" || safe == 0 && json == 1 && k == "stream" ?
+        (invoked == 1 ? "" : "statement") :
+        json == 0 || k == "var" || k == "set" || k == "return" ||
+        safe == 1 && (k == "seal" || k == "release" || k == "assert") ? "" : "action");
+}
+proc actionError implements ActionError {
+    [k,safe,json] if (k == "do" || safe == 0 && json == 1 && k == "stream") {
+        [invoked] return invoked == 1 ? "" : "statement";
+    }
+    [json,k] if (json == 0 || k == "var" || k == "set" || k == "return") { [] return ""; }
+    [safe,k] return safe == 1 && (k == "assert" || k == "seal" || k == "release") ? "" : "action";
 }

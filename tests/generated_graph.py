@@ -1474,14 +1474,14 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("parseExpr", ["call", "readOperands", "k", ["-", "x"], "at", "y", "level", 0],
                       ["call", "readOperands", "k", "x", "at", "y", "level", 0]),
         ("procBlock", ["call", "storeRow", "stTop", 16383], ["call", "storeRow", "stTop", 16384]),
-        ("graphBlock", ["call", "storeRow", "stTop", 16383], ["call", "storeRow", "stTop", 8191]),
+        ("graphBlock", ["at", "after", "tail"], ["at", "after", "i"]),
         ("graphExpr", ["-", "depth", 1], "depth"),
         ("graphExpr", ["call", "parseExpr", 1, 0, 0], ["call", "parseExpr", 1, 0, 1]),
         ("graphExpr", ["call", "graphTag", "k"], 1),
         ("graphExpr", ["==", "form", 11], ["==", "form", 10]),
         ("readFn", ["call", "graphExpr", "json"], ["call", "graphExpr", 1]),
-        ("readProof", [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", ["!=", "json", 0]]],
-                      [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", "json"]]),
+        ("graphBlock", [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", "json"]],
+                       [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", 0]]),
     ]:
         changed = mutate_body(name, before, after)
         rejects(lambda: check_expression_storage(changed, buffers), name + ": wrong expression operands")
@@ -1572,7 +1572,7 @@ def check_dispatch_mutations(graph):
     def alter(name, change):
         reject_change("functions", name, lambda p: change(p["body"]))
 
-    for name in ("installNames", "builtin", "mathOp", "globalName"):
+    for name in ("installNames", "builtin", "mathOp", "globalName", "rawOperation"):
         reject_change("functions", name, lambda f: f.update(unverified=True))
         reject_change("functions", name, lambda f: f.update(ensures=["==", "result", 0]))
         alter(name, lambda b: b.pop(0))
@@ -1604,7 +1604,6 @@ def check_dispatch_mutations(graph):
     def change_call(name, callee, index, value):
         def replace(p):
             stmt = next(s for s in graph_statements(p["body"]) if callee in s[0])
-            # The arithmetic helper is selected only for non-call nodes.
             expr = stmt[3]
             target = expr[3] if expr[0] == "?:" else expr
             require(target[:2] == ["call", callee] and target[index] != value, "stale dispatch mutation")
@@ -1626,9 +1625,11 @@ def check_dispatch_mutations(graph):
     wrong_lookup("checkProcs", 2, ["at", "bufIndex", "i"])
     wrong_lookup("checkProcs", 3, ["at", "bufIndex", "key"], 1)
     wrong_lookup("checkProcs", 4, ["call", "builtin", "i", ["call", "len", "key"], "builtinNames"], 1)
-    change_call("procExpr", "mathOp", 2, 1)
-    change_call("procExpr", "mathOp", 3, ["call", "byte", "k", 1])
-    change_call("procExpr", "mathOp", 4, ["text", "cl_sub"])
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(2, 1))
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(3, ["at", "kind", 1]))
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(4, 2))
+    alter("rawOperation", lambda b: b[-1][2].__setitem__(2, ["text", "cl_sub("]))
+    alter("rawOperation", lambda b: b[3][3][0].__setitem__(2, ["text", "("]))
 
 
 def graph_writes(procedures, specs, buffers):
@@ -2365,6 +2366,8 @@ def check(source, graph, effects):
                             ("alpha", "ensures"), ("digit", "ensures"), ("wordByte", "uses"),
                             ("nameStep", "ensures"), ("nameStep", "inputs"), ("nameStep", "uses"),
                             ("wordMode", "inputs"), ("wordMode", "ensures"), ("wordError", "ensures"),
+                            ("sourceAction", "inputs"), ("sourceAction", "ensures"),
+                            ("actionError", "inputs"), ("actionError", "ensures"),
                             ("documentMode", "ensures"), ("scanKind", "ensures"),
                             ("symbolWidth", "inputs"), ("symbolWidth", "ensures"),
                             ("literalWidth", "inputs"), ("literalWidth", "ensures"),
@@ -2706,7 +2709,8 @@ def check(source, graph, effects):
                             ("layoutKey", "ensures"), ("layoutKey", "uses"), ("updateOutput", "inputs"),
                             ("updateOutput", "requires"), ("updateOutput", "uses"), ("updateOutput", "ensures"),
                             ("emitBefore", "uses"), ("emitBefore", "requires"),
-                            ("emitBefore", "ensures")):
+                            ("emitBefore", "ensures"), ("sliceBoundText", "uses"),
+                            ("sliceBoundText", "requires"), ("sliceBoundText", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_format_contracts(changed), name + ": missing formatter condition")
         for name, needle, replacement in [
@@ -2807,8 +2811,8 @@ def check(source, graph, effects):
             ("showBlock", ["?:", ["==", "k", ["text", "do"]], ["at", "rhs", "i"], ["at", "lhs", "i"]],
                           ["at", "rhs", "i"]),
             ("showBlock", ["?:", "json", ["==", "k", ["text", "if"]], ["at", "no", "i"]], ["at", "no", "i"]),
-            ("procBlock", ["at", "lhs", "i"], ["at", "lhs", "v"]),
-            ("graphBlock", ["==", "k", ["text", "set"]], ["==", "k", ["text", "var"]]),
+            ("procBlock", ["at", "lhs", "i"], ["at", "lhs", "first"]),
+            ("procBlock", ["==", "k", ["text", "set"]], ["==", "k", ["text", "var"]]),
             ("showBlock", ["call", "proofHead", "json", "j"], ["call", "proofHead", "json", 0]),
             ("showBlock", ["&&", ["!=", "json", 2], ["at", "invExpr", "i"]], ["at", "invExpr", "i"]),
             ("showBlock", ["?:", "j", ["at", "rankDeps", "i"], ["at", "invDeps", "i"]],
@@ -3113,25 +3117,28 @@ def check(source, graph, effects):
             ("procExpr", ["call", "num", ["at", "slot", "e"]], ["call", "num", ["at", "slot", 0]]),
             ("procExpr", [["showExpr", "e"], "do", ["call", "showExpr", "e", 2]],
                          [["showExpr", "e"], "do", ["call", "showExpr", "e", 1]]),
-            ("procExpr", ["?:", ["at", "slot", "e"], ["text", "w_"], ["text", "z_"]],
-                         ["?:", ["at", "slot", "e"], ["text", "z_"], ["text", "w_"]]),
+            ("procExpr", ["call", "rawOperation", "k", ["at", "val", "e"], ["at", "slot", "e"]],
+                         ["call", "rawOperation", "k", ["at", "val", "e"], 0]),
             ("checkProcExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
             ("checkProcExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 1),
             ("checkProcExpr", ["slice", "boundaryUse", "g", 1], ["slice", "boundaryUse", "e", 1]),
             ("checkProcExpr", ["+", ["at", "slot", "e"], 1], 1),
             ("procExpr", ["call", "saveOperands", "k", ["at", "count", "e"]], 0),
-            ("procExpr", ["||", ["==", "k", ["text", "call"]], "m"], "m"),
+            ("procExpr", ["!=", ["call", "operatorClass", ["call", "byte", "k", 0], ["call", "byte", "k", 1]], 3], 1),
+            ("procExpr", ["||", "pass", "mask"], "pass"),
+            ("procExpr", ["%", "mask", 2], 0),
             ("procExpr", ["?:", "apply", ["text", ","], "k"], ["text", ","]),
-            ("procExpr", ["call", "procExpr", "argNode", "next"], ["call", "procExpr", "argNode", "t"]),
+            ("procExpr", ["call", "procExpr", "b", "next"], ["call", "procExpr", "b", "t"]),
             ("procExpr", ["call", "procExpr", "y", "t"], ["call", "procExpr", "x", "t"]),
-            ("procExpr", [["t"], "set", "next", "t"], [[], "set", "next", 0]),
-            ("procExpr", ["at", "target", "a"], ["at", "target", "argNode"]),
-            ("procExpr", ["at", "target", "argNode"], ["at", "target", "e"]),
-            ("emitGuards", ["at", "target", "b"], ["at", "target", "a"]),
+            ("procExpr", [["t"], "var", "next", "t"], [[], "var", "next", 0]),
+            ("procExpr", ["at", "target", "a"], ["at", "target", "b"]),
+            ("procExpr", ["at", "target", "b"], ["at", "target", "a"]),
+            ("procExpr", ["at", "child", ["+", "base", "i"]], ["at", "child", ["+", "base", "j"]]),
             ("showC", ["at", "scratch", "f"], ["at", "scratch", 0]),
-            ("emitGuards", ["at", "child", ["+", ["*", "a", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 1]]),
-            ("emitGuards", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 0]]),
-            ("procExpr", ["text", "cl_index("], ["text", "("]),
+            ("procExpr", ["at", "child", ["+", ["*", "a", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 1]]),
+            ("procExpr", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 0]]),
+            ("procExpr", ["call", "sliceBoundText", ["at", "val", "e"], ["at", "val", "y"], ["text", "0123456789"]],
+                         ["call", "sliceBoundText", ["at", "val", "e"], ["at", "val", "x"], ["text", "0123456789"]]),
             ("bindBuffers", ["slice", "loanTerms", "j", 1], ["slice", "loanTerms", 0, 1]),
             ("bindBuffers", ["?:", ["==", ["at", "op", "lhsId"], ["text", "id"]], ["at", "val", "lhsId"], 0],
              ["at", "val", "rhsId"]),
@@ -3168,7 +3175,10 @@ def check(source, graph, effects):
             ("readIntent", ["text", "allows"], ["text", "ensures"]),
             ("readIntent", ["text", "i32"], ["text", "i64"]),
             ("procBlock", ["call", "tokenKind", "ahead"], ["call", "tokenKind", ["at", "currentToken", 0]]),
-            ("procBlock", ["!=", ["call", "tokenText", "ahead"], ["text", "["]], 1),
+            ("procBlock", ["==", ["call", "tokenText", "ahead"], ["text", "["]], 0),
+            ("procBlock", ["==", ["call", "tokenKind", ["at", "currentToken", 0]], 1], 1),
+            ("procBlock", ["&&", ["!", "json"], ["==", "k", ["text", "do"]]], ["!", "json"]),
+            ("procBlock", ["==", ["at", "op", ["at", "rhs", "i"]], ["text", "call"]], 1),
             ("graphFn", ["||", "skip", ["!", ["call", "readWord", ["text", "proc"]]]], "skip"),
             ("readFn", ["slice", "nodeCount", "f", 1], ["slice", "nodeCount", 0, 1]),
             ("readFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
@@ -3216,7 +3226,11 @@ def check(source, graph, effects):
             ("graphProcs", [">", ["at", "size", "b"], 1048576], 0),
             ("graphProcs", ["call", "need", ["text", "unverified"]], ["call", "need", ["text", "fn"]]),
             ("readProcs", ["call", "graphBlock", 0, 0], ["call", "graphBlock", 0, 1]),
-            ("readProcs", ["call", "procBlock", 0, 0], ["call", "procBlock", 0, 1]),
+            ("graphFn", ["call", "graphBlock", 0, 1], ["call", "graphBlock", 0, 0]),
+            ("graphBlock", ["&&", "safe", ["!", "depth"]], "safe"),
+            ("graphBlock", ["call", "readWord", ["text", "invariant"]], 1),
+            ("graphBlock", ["||", "json", ["call", "readWord", ["text", "else"]]], "json"),
+            ("graphBlock", ["at", "rankDeps", "i"], ["at", "invDeps", "i"]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_token_storage(changed, buffers), name + ": incorrect packed token access")

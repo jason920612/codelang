@@ -802,3 +802,35 @@ proc entryCall implements EntryCall {
         invocation + (asText == 1 ? ");\n    if (printf(\"%s\",result.data)<0) return 2;\n" :
         ");\n    if (printf(\"%lld\",result)<0) return 2;\n");
 }
+
+intent SliceBoundText<i64>(name: string, width: 1..1024, digits: string) -> string {
+    uses [WidthText];
+    requires #name > 0 && #name <= 63 && digits == "0123456789";
+    ensures result == ",sizeof(b_" + name + ")/sizeof(b_" + name + "[0])-" +
+        ((width < 100 ? "" : width/100 == 10 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1]) + "+1";
+}
+proc sliceBoundText implements SliceBoundText {
+    [name,widthText,digits,width] return ",sizeof(b_" + name + ")/sizeof(b_" + name + "[0])-" + widthText(digits,width) + "+1";
+}
+
+intent RawOperation(kind: string, name: string, direct: 0..1) -> string {
+    uses [MathOp];
+    requires #kind > 0 && #kind <= 5 && #name <= 63 &&
+        (kind != "call" && kind != "at" && kind != "slice" || #name > 0);
+    ensures result == (kind == "!" ? "(!" : kind == "neg" ? "cl_sub(0," :
+        kind == "at" ? "AT(b_" + name + "," : kind == "slice" ? "cl_index(" :
+        kind == "call" ? (direct == 1 ? "w_" : "z_") + name + "(" : #kind != 1 ? "" :
+        kind[0] == 43 ? "cl_add(" : kind[0] == 45 ? "cl_sub(" : kind[0] == 42 ? "cl_mul(" :
+        kind[0] == 47 ? "cl_div(" : kind[0] == 37 ? "cl_mod(" : "");
+}
+proc rawOperation implements RawOperation {
+    [kind] if (kind == "!") { [] return "(!"; }
+    [kind] if (kind == "neg") { [] return "cl_sub(0,"; }
+    [kind] if (kind == "at") { [name] return "AT(b_" + name + ","; }
+    [kind] if (kind == "slice") { [] return "cl_index("; }
+    [kind] if (kind == "call") { [direct,name] return (direct == 1 ? "w_" : "z_") + name + "("; }
+    [kind,mathOp] var code: 0..5 = mathOp(#kind,kind[0],1,2,3,4,5);
+    [code] return code == 1 ? "cl_add(" : code == 2 ? "cl_sub(" : code == 3 ? "cl_mul(" :
+        code == 4 ? "cl_div(" : code == 5 ? "cl_mod(" : "";
+}

@@ -19,66 +19,61 @@ buffer varLine[16384];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
-unverified proc procBlock(depth,safe) uses [varLine,tokenText,tokens,tokenKind,nextToken,cursor,storeRow,readProof,readRange,error,need,readWord,stTop,after,stLine,row,deps,edges,peek,action,rhs,graphExpr,yes,procBlock,no,variable,op,lhs,currentToken] {
-    [depth] if (depth>48) { [error] error("limit"); }
-    [need] need("{");
-    [] var start = 0;
-    [] var tail = 0;
-    // At the outer checked block the reader owns the optional proof
-    // and closing brace. Every ordinary statement starts with its edges.
-    [safe,depth,peek,currentToken,readWord] while (safe && !depth ? peek(currentToken,"$string")=="[" : !readWord("}")) {
-        [storeRow,stTop] var i = storeRow(stTop,16383);
-        [i] if (!i) { [error] error("limit"); }
-        [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] start = i; }
-        [i] tail = i;
-        [stLine,i,row,currentToken] stLine[i] = row(currentToken);
-        [deps,i,edges] deps[i] = edges();
-        [peek,currentToken] var k = peek(currentToken,"$string");
-        [k] if (k=="if" || k=="while") {
-            [action,i,readWord] action[i] = readWord(0);
-            [need] need("(");
-            [rhs,i,graphExpr] rhs[i] = graphExpr(0);
-            [need] need(")");
-            [safe,k] if (safe && k=="while") { [readProof,i] readProof(i); }
-            [yes,i,procBlock,depth,safe] yes[i] = procBlock(depth+1,safe);
-            [k,readWord] if (k=="if" && readWord("else")) { [no,i,procBlock,depth,safe] no[i] = procBlock(depth+1,safe); }
+// Decode one row. A source expression statement begins with a name,
+// so its first expression is an assignment target or the complete call.
+unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
+    [json] if (json) { [need] need("["); }
+    [storeRow,stTop] var i = storeRow(stTop,16383);
+    [i] if (!i) { [error] error("limit"); }
+    [stLine,i,row,currentToken] stLine[i] = row(currentToken);
+    [deps,i,edges] deps[i] = edges();
+    [] var k = 0;
+    [] var first = 0;
+    [json] if (json) {
+        [need] need(",");
+        [readWord] k = readWord(-1);
+        [need] need(",");
+    } else {
+        [tokens,nextToken,cursor,currentToken] var ahead = tokens[nextToken(cursor,currentToken)];
+        // Only identifiers are keywords. A malformed numeric spelling
+        // can exceed the string limit and must still reach integer().
+        [sourceAction,currentToken,safe,tokenKind,ahead,tokenText] if (tokenKind(currentToken[0])==1 && sourceAction(
+            tokenText(currentToken[0]),safe,tokenKind(ahead),tokenText(ahead)=="=" || tokenText(ahead)=="[")) {
+            [readWord] k = readWord(0);
         } else {
-            [readWord] if (readWord("var")) {
-                [action,i] action[i] = "var";
-                [varLine,i,row,currentToken] varLine[i] = row(currentToken);
-                [variable,i,readWord] variable[i] = readWord(-2);
-                [safe] if (safe) { [readRange,i] readRange(i); }
-                [need] need("=");
-                [rhs,i,graphExpr] rhs[i] = graphExpr(0);
-            } else {
-                [tokens,nextToken,cursor,currentToken] var ahead = tokens[nextToken(cursor,currentToken)];
-                [k,safe,tokenKind,ahead] var transfer = (safe ? k=="seal" || k=="release" : k=="stream") && tokenKind(ahead)==1;
-                [transfer,k,safe,tokenText,ahead] if (transfer || k=="return" ||
-                    safe && k=="assert" && tokenText(ahead)!="=" && tokenText(ahead)!="[") {
-                    [action,i,readWord] action[i] = readWord(0);
-                    [rhs,i,graphExpr] rhs[i] = graphExpr(0);
-                } else {
-                    [graphExpr] var v = graphExpr(0);
-                    [readWord] if (readWord("=")) {
-                        [op,v] if (op[v]!="id" && op[v]!="at") { [error] error("assignment"); }
-                        [action,i] action[i] = "set";
-                        [lhs,i,v] lhs[i] = v;
-                        [rhs,i,graphExpr] rhs[i] = graphExpr(0);
-                    } else {
-                        [op,v] if (op[v]!="call") { [error] error("statement"); }
-                        [action,i] action[i] = "do";
-                        [rhs,i,v] rhs[i] = v;
-                    }
-                }
-            }
-            [need] need(";");
+            [graphExpr,json] first = graphExpr(json);
+            [readWord] k = readWord("=") ? "set" : "do";
         }
     }
-    [start] return start;
+    [action,i,k] action[i] = k;
+    [k] if (k=="var") {
+        [varLine,i,row,currentToken] varLine[i] = row(currentToken);
+        [variable,i,readWord] variable[i] = readWord(-2);
+        [json] if (json) { [need] need(","); }
+        [safe] if (safe) { [readRange,i] readRange(i); }
+        [json] if (!json) { [need] need("="); }
+    }
+    [k] if (k=="set") {
+        [json] if (json) { [graphExpr,json] first = graphExpr(json); }
+        [op,first] if (op[first]!="id" && op[first]!="at") { [error] error("assignment"); }
+        [lhs,i,first] lhs[i] = first;
+        [json] if (json) { [need] need(","); }
+    }
+    [k] var branch = k=="if" || k=="while";
+    [branch,json] if (branch && !json) { [need] need("("); }
+    [rhs,i,k,json,first,graphExpr] rhs[i] = !json && k=="do" ? first : graphExpr(json);
+    [branch] if (branch) {
+        [need,json] need(json ? "," : ")");
+    } else {
+        [actionError,k,safe,json,op,rhs,i] var fault = actionError(k,safe,json,op[rhs[i]]=="call");
+        [fault] if (fault!="") { [error,fault] error(fault); }
+        [json] if (!json) { [need] need(";"); }
+    }
+    [i] return i;
 }
 // The outer reader has consumed the two keywords or their graph fields.
 // Both formats now register argument names, slots and locations together.
-unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,error,row,readDeclaration,arity,argLine,addLocal,uses,edges,body,graphBlock,procBlock,currentToken] {
+unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,error,row,readDeclaration,arity,argLine,addLocal,uses,edges,body,graphBlock,currentToken] {
     [readDeclaration] var f = readDeclaration(0);
     [json] if (json) { [field] field("args",","); }
     [need,json] need(json ? "[" : "(");
@@ -99,9 +94,8 @@ unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,
     }
     [json] if (json) { [field] field("uses",","); } else { [need] need("uses"); }
     [uses,f,edges] uses[f] = edges();
-    [json] if (json) {
-        [field] field("body",","); [body,f,graphBlock] body[f] = graphBlock(0,0);
-    } else { [body,f,procBlock] body[f] = procBlock(0,0); }
+    [json] if (json) { [field] field("body",","); }
+    [body,f,graphBlock] body[f] = graphBlock(0,0);
     [] return 0;
 }
 // A stateful call occupies the root of one statement. Its 8 arguments
@@ -358,37 +352,13 @@ unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,
 
 buffer capacity[1];
 
-unverified proc emitGuards(e,t,mask) uses [child,put,emitBefore,capacity,val,advanceTemp,op,target] {
-    [] var j = 0;
-    [t] var right = t;
-    [mask] while (mask) {
-        [child,e,j] var b = child[e*8+j];
-        [] var i = 0;
-        [t] var left = t;
-        [i,j] while (i<j) {
-            [child,e,i] var a = child[e*8+i];
-            [mask] if (mask%2) {
-                [put] put("((");
-                [put,emitBefore,capacity,left,val,child,a,right] stream put(emitBefore("0123456789",capacity[0],left,val[child[a*8+1]],right));
-                [put] put("||");
-                [put,emitBefore,capacity,right,val,child,b,left] stream put(emitBefore("0123456789",capacity[0],right,val[child[b*8+1]],left));
-                [put] put(")?0:cl_stop(\"update-alias\")),");
-            }
-            [mask] mask = mask/2;
-            [advanceTemp,left,op,target,a] left = advanceTemp(left,op[a]=="id",target[a]);
-            [i] i = i+1;
-        }
-        [advanceTemp,right,op,target,b] right = advanceTemp(right,op[b]=="id",target[b]);
-        [j] j = j+1;
-    }
-    [] return 0;
-}
 // Lower side effects left-to-right. Only short-circuit operators and
 // conditionals use C evaluation order directly.
-unverified proc procExpr(e,t) uses [len,byte,saveOperands,advanceTemp,target,count,op,child,put,val,cname,showExpr,procExpr,tmp,capacity,mathOp,num,writeSite,guardPairs,emitGuards,slot] {
+unverified proc procExpr(e,t) uses [sliceBoundText,operatorClass,byte,saveOperands,advanceTemp,target,count,op,child,put,val,cname,showExpr,procExpr,tmp,capacity,rawOperation,num,writeSite,guardPairs,emitBefore,slot] {
     [op,e] var k = op[e];
-    [child,e] var x = child[e*8];
-    [child,e] var y = child[e*8+1];
+    [e] var base = e*8;
+    [child,base] var x = child[base];
+    [child,base] var y = child[base+1];
     [k] if (k=="num") { [showExpr,e] return showExpr(e,2); }
     [k] if (k=="id") { [put,cname,val,e] stream put(cname("v_",val[e])); [] return 0; }
     [k] if (k=="text") {
@@ -396,19 +366,12 @@ unverified proc procExpr(e,t) uses [len,byte,saveOperands,advanceTemp,target,cou
         [put] put("cl_literal(&l["); [num,slot,e] num(slot[e]); [put] put("],");
         [showExpr,e] showExpr(e,2); [put] return put(")");
     }
-    [k] if (k=="at") {
-        [put,cname,val,e] stream put(cname("AT(b_",val[e])); [put] put(","); [procExpr,x,t] procExpr(x,t); [put] return put(")");
-    }
-    [k] if (k=="slice") {
-        // Save a checked offset in argument order. sizeof binds the current
-        // backing length even when this C body was reused from the cache.
-        [put] put("cl_index("); [procExpr,x,t] procExpr(x,t);
-        [put,cname,val,e] stream put(cname(",sizeof(b_",val[e])); [put,cname,val,e] stream put(cname(")/sizeof(b_",val[e]));
-        [put] put("[0])-"); [num,val,y] num(val[y]); [put] return put("+1)");
-    }
-    [k] if (k=="neg" || k=="!") {
-        [put,k] put(k=="neg" ? "cl_sub(0," : "(!");
+    [k] if (k=="at" || k=="slice" || k=="neg" || k=="!") {
+        [put,rawOperation,k,val,e] stream put(rawOperation(k,val[e],0));
         [procExpr,x,t] procExpr(x,t);
+        [k] if (k=="slice") {
+            [put,sliceBoundText,val,e,y] stream put(sliceBoundText(val[e],val[y],"0123456789"));
+        }
         [put] return put(")");
     }
     [put] put("(");
@@ -416,47 +379,59 @@ unverified proc procExpr(e,t) uses [len,byte,saveOperands,advanceTemp,target,cou
         [procExpr,x,t] procExpr(x,t);
         [put,k] put(k=="?:" ? "?" : k);
         [procExpr,y,t] procExpr(y,t);
-        [k] if (k=="?:") { [put] put(":"); [procExpr,child,e,t] procExpr(child[e*8+2],t); }
+        [k] if (k=="?:") { [put] put(":"); [procExpr,child,base,t] procExpr(child[base+2],t); }
         [put] return put(")");
     }
 
-    // Match checkProcExpr's save pass for calls and eager binary operators.
-    // Only a whole buffer skips its slot. A slice saves its checked offset.
-    [] var j = 0;
-    [t] var next = t;
-    [j,count,e] while (j<count[e]) {
-        [child,e,j] var argNode = child[e*8+j];
-        [advanceTemp,next,op,target,argNode] var end = advanceTemp(next,op[argNode]=="id",target[argNode]);
-        [end,next] if (end!=next) {
-            [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0])); [put] put("=");
-            [procExpr,argNode,next] procExpr(argNode,next); [put] put(",");
+    // Match checkProcExpr's temporary layout in all passes. Save every
+    // argument first, check slice pairs, then use the saved values.
+    [operatorClass,byte,k] var apply = operatorClass(byte(k,0),byte(k,1))!=3;
+    [guardPairs,writeSite,e] var mask = guardPairs[writeSite[e]];
+    [] var pass = 0;
+    [pass] while (pass<3) {
+        [pass] if (pass==2) {
+            [put,rawOperation,k,val,e,slot] stream put(rawOperation(k,val[e],slot[e]));
+        }
+        [] var j = 0;
+        [t] var next = t;
+        [j,count,e] while (j<count[e]) {
+            [child,base,j] var b = child[base+j];
+            [advanceTemp,next,op,target,b] var end = advanceTemp(next,op[b]=="id",target[b]);
+            [pass] if (!pass) {
+                [end,next] if (end!=next) {
+                    [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0])); [put] put("=");
+                    [procExpr,b,next] procExpr(b,next); [put] put(",");
+                }
+            } else {
+                [pass] if (pass==1) {
+                    [] var i = 0;
+                    [t] var left = t;
+                    [i,j] while (i<j) {
+                        [child,base,i] var a = child[base+i];
+                        [mask] if (mask%2) {
+                            [put] put("((");
+                            [put,emitBefore,capacity,left,val,child,a,next] stream put(emitBefore("0123456789",capacity[0],left,val[child[a*8+1]],next));
+                            [put] put("||");
+                            [put,emitBefore,capacity,next,val,child,b,left] stream put(emitBefore("0123456789",capacity[0],next,val[child[b*8+1]],left));
+                            [put] put(")?0:cl_stop(\"update-alias\")),");
+                        }
+                        [mask] mask = mask/2;
+                        [advanceTemp,left,op,target,a] left = advanceTemp(left,op[a]=="id",target[a]);
+                        [i] i = i+1;
+                    }
+                } else {
+                    [j] if (j) { [put,apply,k] put(apply ? "," : k); }
+                    [end,next] if (end==next) { [put,cname,val,b] stream put(cname("b_",val[b])); }
+                    else {
+                        [op,b] if (op[b]=="slice") { [put,cname,val,b] stream put(cname("b_",val[b])); [put] put("+"); }
+                        [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0]));
+                    }
+                }
+            }
             [end] next = end;
+            [j] j = j+1;
         }
-        [j] j = j+1;
-    }
-
-    // Calls and checked arithmetic use comma-separated arguments. For
-    // comparisons the operator itself separates the two saved operands.
-    [k,mathOp,len,byte] var m = k=="call" ? 0 : mathOp(len(k),byte(k,0),"cl_add","cl_sub","cl_mul","cl_div","cl_mod");
-    [k] if (k=="call") {
-        [guardPairs,writeSite,e] var mask = guardPairs[writeSite[e]];
-        [mask] if (mask) { [emitGuards,e,t,mask] emitGuards(e,t,mask); }
-        [put,cname,slot,e,val] stream put(cname(slot[e] ? "w_" : "z_",val[e]));
-    } else { [m] if (m) { [put,m] put(m); } }
-    [k,m] var apply = k=="call" || m;
-    [apply] if (apply) { [put] put("("); }
-    [] j = 0;
-    [t] next = t;
-    [j,count,e] while (j<count[e]) {
-        [j] if (j) { [put,apply,k] put(apply ? "," : k); }
-        [child,e,j] var a = child[e*8+j];
-        [advanceTemp,next,op,target,a] var end = advanceTemp(next,op[a]=="id",target[a]);
-        [end,next] if (end==next) { [put,cname,val,a] stream put(cname("b_",val[a])); }
-        else {
-            [op,a] if (op[a]=="slice") { [put,cname,val,a] stream put(cname("b_",val[a])); [put] put("+"); }
-            [put,tmp,next,capacity] stream put(tmp("0123456789",next,capacity[0])); [end] next = end;
-        }
-        [j] j = j+1;
+        [pass,mask] pass = pass || mask ? pass+1 : 2;
     }
     [put,apply] return put(apply ? "))" : ")");
 }

@@ -106,7 +106,7 @@ BUILTINS = {"capture": 0, "finish": 0, "cacheCommit": 0, "cacheOpen": 1, "matchF
 CACHE_STUBS = {"z_cacheOpen", "z_cacheGet", "z_cachePut", "z_cacheCommit"}
 
 
-DISPATCH_FUNCTIONS = ("installNames", "builtin", "mathOp", "globalName")
+DISPATCH_FUNCTIONS = ("installNames", "builtin", "mathOp", "globalName", "rawOperation")
 BUILTIN_KEYS = {"graphProcs": "name", "checkProcExpr": "name", "checkProcs": ["at", "fnName", "f"]}
 DISPATCH_PROCEDURES = ("main", "procExpr", *BUILTIN_KEYS, "checkBlock")
 
@@ -198,6 +198,28 @@ def check_dispatch_tables(graph):
     contract("mathOp", [width, ["head", [0, 255]], *[[x, handle] for x in helpers]],
              [0, 65535], *decide(cases, 0))
 
+    # Every operation prefix is a complete C spelling. Match both the
+    # contract on source opcodes and its mapping through mathOp.
+    wrap = ["?:", ["==", "direct", 1], ["text", "w_"], ["text", "z_"]]
+    prefixes = [("!", ["text", "(!"]), ("neg", ["text", "cl_sub(0,"]),
+                ("at", ["+", ["+", ["text", "AT(b_"], "name"], ["text", ","]]),
+                ("slice", ["text", "cl_index("]), ("call", ["+", ["+", wrap, "name"], ["text", "("]])]
+    answer = cooked = ["text", ""]
+    for i, (name, op) in reversed(list(enumerate(ARITH.items(), 1))):
+        target = ["text", name + "("]
+        answer = ["?:", ["==", at("kind"), ord(op)], target, answer]
+        cooked = ["?:", ["==", "code", i], target, cooked]
+    answer = ["?:", ["!=", ["#", "kind"], 1], ["text", ""], answer]
+    answer, body = decide([(["==", "kind", ["text", k]], leaf(v)) for k, v in prefixes], answer)
+    body[-1:] = [["var", "code", [0, 0, 5], call("mathOp", ["#", "kind"], at("kind"), 1, 2, 3, 4, 5)],
+                 ["return", cooked]]
+    other = ["&&", ["&&", ["!=", "kind", ["text", "call"]], ["!=", "kind", ["text", "at"]]],
+             ["!=", "kind", ["text", "slice"]]]
+    pre = ["&&", ["&&", ["&&", [">", ["#", "kind"], 0], ["<=", ["#", "kind"], 5]], ["<=", ["#", "name"], 63]],
+           ["||", other, [">", ["#", "name"], 0]]]
+    contract("rawOperation", [["kind", ["string"]], ["name", ["string"]], ["direct", [0, 1]]], ["string"],
+             answer, body, pre, uses=["MathOp"])
+
     # Scan each operand once. Literal text is data, never a buffer
     # reference. Reject extra reads, aliases, calls or subsequent writes.
     def accesses(expr):
@@ -211,7 +233,7 @@ def check_dispatch_tables(graph):
                 yield from accesses(node)
 
     expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
-                "procExpr": [arithmetic_dispatch()]}
+                "procExpr": [call("rawOperation", "k", at("val", "e"), flag) for flag in (0, at("slot", "e"))]}
     for owner, key in BUILTIN_KEYS.items():
         expected[owner] = [builtin_lookup(key), "builtinNames"]
     for owner, key in (("checkBlock", at("variable", "i")),
@@ -301,12 +323,12 @@ def debit(cost, variable="charged", reason="proof-budget"):
 # A quoted word (-1) or identifier (-2) must stay at its exact grammar site.
 WORD_INPUTS = {
     "edges": [(1, -2)], "primary": [(3, -2)], "readDeclaration": [(0, -2)],
-    "procBlock": [(4, -2)], "readProcs": [(1, -2)],
+    "procBlock": [(0, -1), (3, -2)], "readProcs": [(1, -2)],
     "field": [(0, -1)], "graphExpr": [(0, -2), (2, -1), (3, -1), (4, -2)],
     "readParams": [(2, -2)], "readFn": [(1, -2)],
     "graphFn": [(0, -1), (5, -1), (8, -2), (10, -2)], "readRange": [(2, -2)],
     "readClause": [(1, -2)], "dimension": [(1, -1), (3, -2)],
-    "graphBlock": [(1, -1), (2, -2)], "graphProcs": [(2, -2)],
+    "graphProcs": [(2, -2)],
     "manifest": [(0, -1), (5, -1)],
 }
 INTEGER_INPUTS = {
@@ -327,9 +349,9 @@ INTEGER_OUTPUTS = {
 }
 # Each root has a fixed reader and depth. Shared clauses normalize
 # graph format versions to 1 so version 2 does not lose a nesting level.
-GRAPH_ROOTS = {"graphFn": (2, 1), "graphBlock": (2, 1),
-               "readIntent": (2, 0), "readFn": (1, "json"), "procBlock": (5, 0),
-               "readProof": (2, ["!=", "json", 0]), "readClause": (2, "json")}
+GRAPH_ROOTS = {"graphFn": (2, 1), "graphBlock": (2, "json"),
+               "readIntent": (2, 0), "readFn": (1, "json"), "procBlock": (3, "json"),
+               "readClause": (2, "json")}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "showNumber", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
@@ -404,12 +426,12 @@ def check_expression_storage(procedures, buffers):
     require(set(EXPRESSION_PROCEDURES) <= owners.keys(), "missing expression procedure")
     reserve = [["var", "i", call("storeRow", "stTop", LAST_STATEMENT)],
                ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]]
-    for reader, first, prefix in (("procBlock", "start", []), ("graphBlock", "first", [["do", call("need", ["text", "["])]])):
-        sequence = prefix + reserve + [
-            ["if", "tail", [["set", at("after", "tail"), "i"]], [["set", first, "i"]]], ["set", "tail", "i"]]
-        loops = [st for st in operations(owners[reader]["body"]) if st[0] == "while"]
-        require(len(loops) == 1 and loops[0][2][:len(sequence)] == sequence,
-                reader + ": incorrect statement reservation")
+    require(operations(owners["procBlock"]["body"])[1:3] == reserve, "procBlock: incorrect statement reservation")
+    loops = [st for st in operations(owners["graphBlock"]["body"]) if st[0] == "while"]
+    require(len(loops) == 1 and loops[0][2][:3] == [
+        ["var", "i", call("procBlock", "safe", "json")],
+        ["if", "tail", [["set", at("after", "tail"), "i"]], [["set", "first", "i"]]],
+        ["set", "tail", "i"]], "graphBlock: incorrect statement linkage")
 
     def check(name, args, body):
         proc = owners[name]
@@ -663,7 +685,7 @@ def check_graph_expression(procedures):
                 name + ": incorrect integer output mode or value")
 
     raw = operations(owners["procExpr"]["body"])
-    require(raw[3:4] == [guard(tag("num"), ["return", call("showExpr", "e", 2)])],
+    require(raw[4:5] == [guard(tag("num"), ["return", call("showExpr", "e", 2)])],
             "procExpr: incorrect numeric literal forwarding")
 
     # Each mode-1 path returns within this prefix. Unary minus and binary
@@ -1078,8 +1100,8 @@ def check_window_rules(functions):
     rule("sliceLimit", [["available", [0, 1048576]], width], [-1, 1048575],
          ["?:", ["<", "available", "width"], -1, ["-", "available", "width"]])
     source = reduce(lambda a, b: ["&&", a, b], [
-        [">=", "first", 0], ["<=", "first", "last"], ["<=", "first", "limit"],
-        [">=", "least", 0], ["<=", "least", "most"], ["<=", "most", "capacityLimit"]])
+        [">=", "first", 0], ["<", "first", ["+", "limit", 1]], ["<=", "first", "last"],
+        [">=", "least", 0], ["<", "most", ["+", "capacityLimit", 1]], ["<=", "least", "most"]])
     rule("windowSource", [[k, full] for k in ("first", "last", "least", "most")] +
          [["capacityLimit", [1, 1024]], ["limit", [-1, 1023]]], bit, ["?:", source, 1, 0], width="i64")
     rule("windowPrefix", ends, [-1, 1024],
@@ -1748,10 +1770,10 @@ TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
     "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0),
-    "procBlock": (2, 2), "readProcs": (1, 0), "field": (1, 0), "graphExpr": (1, 0),
+    "procBlock": (2, 0), "readProcs": (1, 0), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
-    "readFn": (2, 0), "graphFn": (3, 0), "readPure": (0, 4), "readProof": (2, 0),
-    "readClause": (1, 0), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
+    "readFn": (2, 0), "graphFn": (3, 0), "readPure": (0, 4),
+    "readClause": (1, 0), "dimension": (1, 0), "graphBlock": (2, 1), "graphProcs": (1, 1),
     "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
 TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", *TOKEN_READERS, *TOKEN_QUERIES)))
@@ -1786,7 +1808,7 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "e
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
                     "literalRun", "callHead", "operatorText",
-                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "updateOutput", "emitBefore")
+                    "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "updateOutput", "emitBefore", "sliceBoundText")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
                      "effectRecord")
@@ -2196,6 +2218,9 @@ def check_format_contracts(functions):
     cells = select(["<", "mode", 2], equal("width", 0), [">", "width", 0])
     rule("updateOutput", [digits, ["position", [0, 7]], ["writes", [0, 8]], ["width", [0, 1024]], ["mode", [0, 3]]],
          ["string"], ["==", "result", output], ["&&", ["&&", alphabet, valid], cells], uses=["WidthText"], width="i64")
+    bound = join(["text", ",sizeof(b_"], "name", ["text", ")/sizeof(b_"], "name", ["text", "[0])-"], decimal, ["text", "+1"])
+    rule("sliceBoundText", [["name", ["string"]], ["width", [1, 1024]], digits], ["string"], ["==", "result", bound],
+         ["&&", name_limit, alphabet], uses=["WidthText"], width="i64")
     # A formal view follows the numeric range in JSON. Locals instead
     # carry a leading width and a nullable value unit before the index unit.
     view_args = [digits, ["width", [0, 1024]], ["unit", ["string"]]]
@@ -2272,9 +2297,7 @@ def check_streams(procedures, bodies):
     # Keep the order even where the same buffer is reused on both sides.
     value = at("val", "e")
     operands = {
-        "procExpr": [(prefix, value) for prefix in ("v_", "AT(b_", ",sizeof(b_", ")/sizeof(b_")] +
-                    [(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], value)] +
-                    [("b_", at("val", "a"))] * 2,
+        "procExpr": [("v_", value)] + [("b_", at("val", "b"))] * 2,
         "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
         "moduleSignature": [("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
         "emitProcs": [("static V b_", at("bufName", "i"))],
@@ -2331,6 +2354,8 @@ def check_streams(procedures, bodies):
     as_text = ["==", at("paramUnit", "p"), ["text", "$string"]]
     key_field = ["stream", call("put", call("layoutKey", DECIMAL_DIGITS, width, as_text, at("updateCount", "p"), 0))]
     module_field = ["stream", call("put", call("layoutKey", DECIMAL_DIGITS, width, as_text, 0, 1))]
+    bound = call("sliceBoundText", at("val", "e"), at("val", "y"), DECIMAL_DIGITS)
+    check_sites(procedures, "sliceBoundText", {"procExpr": [["stream", call("put", bound)]]})
     check_sites(procedures, "layoutKey", {"bodyKey": [key_field], "moduleHeader": [module_field]})
     suffix = ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]
     check_sites(procedures, "showView", {"showC": [suffix], "boundary": [suffix]})
@@ -2680,7 +2705,7 @@ def check_format_output(procedures):
     # The opening span is one level deeper than the closing span.
     # The JSON path never takes a slice of the single '[' byte.
     limit = guard([">", "depth", 48], ["do", call("error", ["text", "limit"])])
-    require(all(bodies[name][0] == limit for name in ("procBlock", "graphBlock")), "wrong block depth")
+    require(bodies["graphBlock"][0] == limit, "wrong block depth")
     block = bodies["showBlock"]
     lead = call("part", ["text", " " * 73], 0, call("indent", ["+", "d", 1]))
     close = put(call("part", "lead", 0, call("indent", "d")))
@@ -2700,20 +2725,18 @@ def check_format_output(procedures):
     def stream(name, *args):
         return ["stream", call("put", call(name, *args))]
 
-    # Only assignments populate lhs. Both readers allocate a fresh index
+    # Only assignments populate lhs. Both formats share a fresh index
     # before storing the left operand, which must have a name.
     left, right = at("lhs", "i"), at("rhs", "i")
     writers = [(p["proc"], s[2], s[3]) for p in procedures for s in graph_statements(p["body"])
                if s[1] == "set" and isinstance(s[2], list) and s[2][:2] == ["at", "lhs"]]
-    require(sorted(writers) == [("graphBlock", left, "l"), ("procBlock", left, "v")],
-            "unexpected assignment operand writer")
-    for owner, key, test in (("graphBlock", "l", kind("set")), ("procBlock", "v", call("readWord", ["text", "="]))):
-        branches = [operations(s[3]) for p in procedures if p["proc"] == owner
-                    for s in graph_statements(p["body"]) if s[1:3] == ["if", test]]
-        valid = ["&&", ["!=", at("op", key), ["text", "id"]], ["!=", at("op", key), ["text", "at"]]]
-        require(len(branches) == 1 and ["set", left, key] in branches[0] and
-                guard(valid, ["do", call("error", ["text", "assignment"])]) in branches[0],
-                owner + ": missing assignment validation")
+    require(writers == [("procBlock", left, "first")], "unexpected assignment operand writer")
+    branches = [s for s in bodies["procBlock"] if s[:2] == ["if", kind("set")]]
+    valid = ["&&", ["!=", at("op", "first"), ["text", "id"]], ["!=", at("op", "first"), ["text", "at"]]]
+    require(branches == [guard(kind("set"), guard("json", ["set", "first", call("graphExpr", "json")]),
+                               guard(valid, ["do", call("error", ["text", "assignment"])]),
+                               ["set", left, "first"], guard("json", ["do", call("need", ["text", ","])]))],
+            "procBlock: missing assignment validation")
 
     items = block[3][2]
     name = at("val", ["?:", kind("do"), right, left])
@@ -3545,7 +3568,7 @@ def check_unit_storage(procedures, buffers):
     # A graph local carries a mandatory width (zero for a scalar); an
     # explicit view must have a positive width in either spelling.
     check_sites(procedures, "readRange", {"procBlock": [do("readRange", "i")],
-                                         "graphBlock": [do("readRange", "i")], "readParams": [view, view]})
+                                         "readParams": [view, view]})
     local, length, extent, index = ["!", "owner"], at("lengthName", "i"), at("extent", "i"), at("indexUnit", "i")
     low, high = at("varLo", "i"), at("varHi", "i")
     named = ["&&", local, call("typeToken", "currentToken", "json", 0)]
@@ -3666,7 +3689,7 @@ def check_declarations(procedures):
             require(name in declarations, name + ": unexpected symbol registration")
 
 
-LEX_FUNCTIONS = ("digit", "alpha", "wordByte", "nameStep", "wordMode", "wordError", "scanKind", "documentMode",
+LEX_FUNCTIONS = ("sourceAction", "actionError", "digit", "alpha", "wordByte", "nameStep", "wordMode", "wordError", "scanKind", "documentMode",
                  "symbolWidth", "literalWidth", "memberLength", "memberStep")
 
 
@@ -3965,7 +3988,7 @@ def check_binding_rules(functions):
     cursor = at("cursorCell")
     rule("finishEdges", [["cursorCell", field, [1]], first, stop, ["terminal", field], ["marker", mark]], row,
          both(["==", "result", "first"], [">", "result", cursor], ["<=", "result", "stop"]),
-         both(["==", "first", ["+", cursor, 1]], ["<=", "first", "stop"],
+         both(["==", "first", ["+", cursor, 1]], ["<", "first", ["+", "stop", 1]],
               ["==", "terminal", 0], ["==", "marker", 0]), ["cursorCell", 0, "stop"], full_post=True)
     empty = ["==", "declared", 0]
     hit = either(both(["==", "requested", 0], ["==", "binding", 0]), ["==", "requested", "declared"])
@@ -3973,8 +3996,7 @@ def check_binding_rules(functions):
     cached = both(["!=", "requested", 0], ["==", "cached", "first"])
     rule("scanEdge", [first, position, declared, ["requested", field], ["binding", mark], ["cached", field]], [-65536, 65535],
          cases([(cached, -65536), (empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor),
-         both(["<=", "first", "position"], either(["<", "position", 65535], empty),
-              either(["!=", "declared", 0], ["==", "binding", 0])))
+         both(["<", "first", successor], ["?:", empty, ["==", "binding", 0], ["<", "position", 65535]]))
     bound = at("binding")
     same, fresh = ["==", "declared", "requested"], ["==", bound, 0]
     closing, lookup = ["==", "requested", 0], [">", "requested", 0]
@@ -3999,7 +4021,7 @@ def check_binding_rules(functions):
     rejected = either(duplicate, full)
     rule("declareEdge", [positions, ["entry", field, [1]], first, position, ["key", row]], [-1, 65535],
          cases([(duplicate, -1), (full, 0)], successor),
-         both(["==", at("entry"), 0], ["<=", "first", "position"], ["<", low, "position"]),
+         both(["==", at("entry"), 0], ["<", "first", successor], ["<", low, "position"]),
          [["entry", 0, ["?:", rejected, 0, "key"]], ["positions", 0, ["?:", rejected, at("positions"), local]]],
          width="i64")
 
@@ -4051,6 +4073,23 @@ def check_lex_rules(functions):
 
     def either(*parts):
         return reduce(lambda a, b: ["||", a, b], parts)
+
+    def word(name):
+        return ["==", "k", ["text", name]]
+
+    safe = ["==", "safe", 1]
+    head = either(*(word(name) for name in ("if", "while", "var", "return")),
+                  ["&&", ["&&", safe, word("assert")], ["==", "destination", 0]],
+                  ["&&", ["==", "following", 1], ["?:", safe, either(word("seal"), word("release")), word("stream")]])
+    context = [["k", ["string"]], ["safe", bit]]
+    rule("sourceAction", [*context, ["following", [0, 7]], ["destination", bit]], bit, ["?:", head, 1, 0])
+    invoke = either(word("do"), ["&&", ["&&", ["==", "safe", 0], ["==", "json", 1]], word("stream")])
+    valid = either(["==", "json", 0], word("var"), word("set"), word("return"),
+                   ["&&", safe, either(word("seal"), word("release"), word("assert"))])
+    empty = ["text", ""]
+    rule("actionError", [*context, ["json", bit], ["invoked", bit]], ["string"],
+         ["?:", invoke, ["?:", ["==", "invoked", 1], empty, ["text", "statement"]],
+          ["?:", valid, empty, ["text", "action"]]])
 
     def one_of(name, chars):
         return either(*[["==", name, ord(c)] for c in chars])
@@ -4249,11 +4288,10 @@ def check_token_requests(procedures):
 
     read = call("readWord", 0)
     consume = ["do", read]
-    action = ["set", at("action", "i"), read]
     reads = {
         "integer": [consume], "bounds": [consume], "readRange": [consume],
         "primary": [consume, ["return", call("make", ["text", "text"], read, "at")]],
-        "parseExpr": [["var", "k", read]], "procBlock": [action, action],
+        "parseExpr": [["var", "k", read]], "procBlock": [["set", "k", read]],
     }
 
     def requests(expr):
@@ -4470,8 +4508,8 @@ def check_token_storage(procedures, buffers):
         and raw_reader[5:] == [
             ["if", "json", [field("uses", ",")], [need("uses")]],
             ["set", at("uses", "f"), call("edges")],
-            ["if", "json", [field("body", ","), ["set", at("body", "f"), call("graphBlock", 0, 0)]],
-             [["set", at("body", "f"), call("procBlock", 0, 0)]]], ["return", 0]],
+            ["if", "json", [field("body", ",")], []],
+            ["set", at("body", "f"), call("graphBlock", 0, 0)], ["return", 0]],
         "readProcs: incorrect raw signature, edges or body")
     tail = bodies["graphProcs"]
     source_arm = [need("unverified"), need("proc"), ["do", call("readProcs", 0)]]
@@ -4528,7 +4566,7 @@ def check_token_storage(procedures, buffers):
             {"readFn": ["f", "json"], "graphFn": [], "readClause": ["s"]}, "incorrect declaration reader arguments")
     require(definition[4] == ["if", "dataflow", [nodes], [
         reject_if(at("exempt", "f"), "contract"), ["set", at("nodeCount", "f"), 1],
-        ["set", at("body", "f"), ["?:", "json", call("graphBlock", 0, 1), call("procBlock", 0, 1)]],
+        ["set", at("body", "f"), call("graphBlock", 0, 1)],
         reject_if(["!", at("body", "f")], "missing-return")]], "graphFn: incorrect definition form")
     require({p["proc"] for p in procedures if "node" in p["uses"]} == {"readFn"}, "unexpected node allocator client")
     reader = bodies["readFn"]
@@ -4549,16 +4587,68 @@ def check_token_storage(procedures, buffers):
     def keyword(name):
         return ["==", "k", ["text", name]]
 
-    transfer = ["?:", "safe", ["||", keyword("seal"), keyword("release")], keyword("stream")]
-    condition = ["&&", "safe", keyword("assert")]
-    for spelling in ("=", "["):
-        condition = ["&&", condition, ["!=", call("tokenText", "ahead"), ["text", spelling]]]
-    block = bodies["procBlock"][4][2][-1][3][0][3]
-    require(block[:2] == [
-        ["var", "ahead", at("tokens", ahead)],
-        ["var", "transfer", ["&&", transfer, ["==", call("tokenKind", "ahead"), 1]]]]
-        and block[2][:2] == ["if", ["||", ["||", "transfer", keyword("return")], condition]],
-        "procBlock: incorrect statement lookahead")
+    def when(test, *body):
+        return ["if", test, list(body), []]
+
+    def delimiter(graph, source):
+        return ["do", call("need", ["?:", "json", ["text", graph], ["text", source]])]
+
+    heads = ["||", keyword("if"), keyword("while")]
+    ahead_text = call("tokenText", "ahead")
+    destination = ["||", ["==", ahead_text, ["text", "="]], ["==", ahead_text, ["text", "["]]]
+    match = call("sourceAction", call("tokenText", current), "safe", call("tokenKind", "ahead"), destination)
+    parse = call("graphExpr", "json")
+    comma = when("json", need(","))
+    invoked = ["==", at("op", at("rhs", "i")), ["text", "call"]]
+    args = {p["proc"]: p["args"] for p in procedures}
+    statement = bodies["procBlock"]
+    require(args["procBlock"] == ["safe", "json"] and statement[:1] == [when("json", need("["))]
+            and statement[3:10] == [
+                ["set", at("stLine", "i"), row], ["set", at("deps", "i"), call("edges")],
+                ["var", "k", 0], ["var", "first", 0],
+                ["if", "json", [need(","), ["set", "k", call("readWord", -1)], need(",")], [
+                    ["var", "ahead", at("tokens", ahead)],
+                    ["if", ["&&", ["==", call("tokenKind", current), 1], match],
+                     [["set", "k", call("readWord", 0)]],
+                     [["set", "first", parse], ["set", "k", ["?:", take("="), ["text", "set"], ["text", "do"]]]]]]],
+                ["set", at("action", "i"), "k"],
+                when(keyword("var"), ["set", at("varLine", "i"), row], ["set", at("variable", "i"), call("readWord", -2)],
+                     comma, when("safe", ["do", call("readRange", "i")]), when(["!", "json"], need("=")))]
+            and statement[10][:2] == ["if", keyword("set")] and statement[11:] == [
+                ["var", "branch", heads], when(["&&", "branch", ["!", "json"]], need("(")),
+                ["set", at("rhs", "i"), ["?:", ["&&", ["!", "json"], keyword("do")], "first", parse]],
+                ["if", "branch", [delimiter(",", ")")], [
+                    ["var", "fault", call("actionError", "k", "safe", "json", invoked)],
+                    when(["!=", "fault", ["text", ""]], ["do", call("error", "fault")]),
+                    when(["!", "json"], need(";"))]], ["return", "i"]],
+            "procBlock: incorrect statement lookahead or action")
+
+    # The parent checks depth and links each allocated row once. Proof
+    # clauses and the optional else precede the next statement in both formats.
+    proof = []
+    for prefix, label in (("inv", "invariant"), ("rank", "decreases")):
+        missing = ["!", take(label)]
+        check = (["if", "json", [need("[")], [reject_if(missing, "loop-invariant")]]
+                 if prefix == "inv" else reject_if(["&&", ["!", "json"], missing], "loop-decreases"))
+        proof.extend([["set", at(prefix + "Line", "i"), row], check,
+                      ["set", at(prefix + "Deps", "i"), call("edges")], comma,
+                      ["set", at(prefix + "Expr", "i"), parse]])
+        if prefix == "rank":
+            proof.append(when("json", need("]")))
+        proof.append(delimiter(",", ";"))
+    block = bodies["graphBlock"]
+    nested = call("graphBlock", ["+", "depth", 1], "safe")
+    more = ["?:", ["&&", "safe", ["!", "depth"]], ["==", peek, ["text", "["]], ["!", take("}")]]
+    require(args["graphBlock"] == ["depth", "safe"] and block[1:6] == [
+        ["var", "json", ["!=", at("wire"), 0]], delimiter("[", "{"), ["var", "first", 0], ["var", "tail", 0],
+        ["var", "more", ["||", ["!", "json"], ["!", take("]")]]]]
+        and block[6][:2] == ["while", ["?:", "json", "more", more]] and block[6][2][3:] == [
+            ["var", "k", at("action", "i")],
+            when(heads, when(["&&", "safe", keyword("while")], *proof), ["set", at("yes", "i"), nested],
+                 when(["&&", keyword("if"), ["||", "json", take("else")]], comma, ["set", at("no", "i"), nested])),
+            when("json", need("]"), ["set", "more", take(",")])]
+        and block[7:] == [when(["&&", "json", "first"], need("]")), ["return", "first"]],
+        "graphBlock: incorrect block structure or proof")
 
     # Every table use is a complete, checked operation. Do not descend
     # into one after matching it: its operand tree is compared in full.
@@ -4581,7 +4671,8 @@ def check_token_storage(procedures, buffers):
         "readWord": [*[call(field, current) for field in TOKEN_READERS["readWord"]], consume],
         "bounds": [call("typeToken", "currentToken", "json", ["text", "string"])],
         "readRange": [call("typeToken", "currentToken", "json", t) for t in (0, ["text", "string"])],
-        "procBlock": [at("tokens", ahead), *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
+        "procBlock": [at("tokens", ahead), call("tokenKind", current), call("tokenText", current),
+                      *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
         "loadProgram": [call("lex", call("read", "root"), 0, 0), select(0), call("lex", "src", "next", "i"),
                         select("next"), at("tails", "i"), at("cursor"),
                         select(at("tails", "j"))],
@@ -4820,16 +4911,11 @@ def check_guard_plan(bodies):
                       guard(at("viewCells", callee), ["do", call("bindBuffers", "e", "f", "d", callee)]))],
             "checkProcExpr: incorrect call boundary or slice binding")
     emit = bodies["procExpr"]
-    require(emit[1:3] == [["var", "x", child("e")], ["var", "y", child("e", 1)]] and
-            emit[7] == guard(["==", "k", ["text", "slice"]],
-                put("cl_index("), ["do", call("procExpr", "x", "t")],
-                stream_name(",sizeof(b_", at("val", "e")),
-                stream_name(")/sizeof(b_", at("val", "e")),
-                put("[0])-"), ["do", call("num", at("val", "y"))],
-                ["return", call("put", ["text", "+1)"])]), "procExpr: incorrect slice bounds")
+    require(emit[1:4] == [["var", "base", ["*", "e", 8]], ["var", "x", at("child", "base")],
+                          ["var", "y", at("child", ["+", "base", 1])]], "procExpr: incorrect slice bounds")
 
 
-LITERAL_PROCEDURES = ("checkProcExpr", "showC", "procExpr", "emitGuards",
+LITERAL_PROCEDURES = ("checkProcExpr", "showC", "procExpr",
                       "bindBuffers", "planGuards", "bodyKey")
 
 
@@ -4856,16 +4942,11 @@ def check_literal_layout(procedures):
             ["stream", call("put", call("literalDeclaration", DECIMAL_DIGITS, count))],
             "incorrect literal extent")
     emit = bodies["procExpr"]
-    require(emit[0] == kind and emit[5] == ["if", text, [
+    require(emit[0] == kind and emit[6] == ["if", text, [
         ["if", ["!", value], [put("(0LL)", "return")], []],
         put("cl_literal(&l["), ["do", call("num", position)], put("],"),
         ["do", call("showExpr", "e", 2)], put(")", "return")], []], "incorrect literal address")
     check_temp_layout(procedures, bodies, put)
-
-
-def arithmetic_dispatch():
-    from prove_runtime import ARITH
-    return call("mathOp", call("len", "k"), call("byte", "k", 0), *[["text", n] for n in ARITH])
 
 
 def check_temp_layout(procedures, bodies, put):
@@ -4880,7 +4961,6 @@ def check_temp_layout(procedures, bodies, put):
 
     count = at("count", "e")
     eager = call("saveOperands", "k", count)
-    is_call = ["==", "k", ["text", "call"]]
     more = ["<", "j", count]
     inc = ["set", "j", ["+", "j", 1]]
     arg = ["var", "argNode", child("j")]
@@ -4920,46 +5000,44 @@ def check_temp_layout(procedures, bodies, put):
     def choose(condition, yes, no, action="do"):
         return [action, call("put", ["?:", condition, ["text", yes], no])]
 
-    # Only the eager path may enter the two loops. Check where it begins
-    # so neither short-circuiting nor the unselected arm can be evaluated.
-    unary = ["||", token("neg"), token("!")]
-    lazy = ["!", eager]
-    require(emit[8:11] == [
-        ["if", unary, [choose(token("neg"), "cl_sub(0,", ["text", "(!"]), operand("x"), put(")", "return")], []],
-        put("("),
-        ["if", lazy, [operand("x"), choose(token("?:"), "?", "k"), operand("y"),
-                      ["if", token("?:"), [put(":"), operand(child(2))], []], put(")", "return")], []]],
+    def guard(condition, *items):
+        return ["if", condition, list(items), []]
+
+    def stream(fn, *args):
+        return ["stream", call("put", call(fn, *args))]
+
+    # The eager path must not run on lazy or unary nodes.
+    name = at("val", "e")
+    unary = ["||", ["||", ["||", token("at"), token("slice")], token("neg")], token("!")]
+    bound = stream("sliceBoundText", name, at("val", "y"), DECIMAL_DIGITS)
+    require(emit[5] == guard(token("id"), stream_name("v_", name), ["return", 0]) and emit[7:10] == [
+        guard(unary, stream("rawOperation", "k", name, 0), operand("x"), guard(token("slice"), bound), put(")", "return")),
+        put("("), guard(["!", eager], operand("x"), choose(token("?:"), "?", "k"), operand("y"),
+                        guard(token("?:"), put(":"), operand(at("child", ["+", "base", 2]))), put(")", "return"))],
         "procExpr: incorrect lazy or unary evaluation")
 
-    # Both passes must walk the same arguments in the same order. Only
-    # whole buffers skip a slot and the guards run after the last save.
-    change = ["set", "next", "end"]
-    save = ["while", more, [arg, ["var", "end", step("next", "argNode")],
-            ["if", ["!=", "end", "next"], [tmp, put("="), operand("argNode", "next"), put(","), change], []], inc]]
-    base = stream_name("b_", at("val", "a"))
-    sliced = ["if", ["==", at("op", "a"), ["text", "slice"]], [base, put("+")], []]
-    reload = ["while", more, [["if", "j", [choose("apply", ",", "k")], []], ["var", "a", child("j")],
-              ["var", "end", step("next", "a")], ["if", ["==", "end", "next"], [base], [sliced, tmp, change]], inc]]
-    require(emit[11:] == [
-        ["var", "j", 0], ["var", "next", "t"], save,
-        ["var", "m", ["?:", is_call, 0, arithmetic_dispatch()]],
-        ["if", is_call, [
-            ["var", "mask", at("guardPairs", at("writeSite", "e"))],
-            ["if", "mask", [["do", call("emitGuards", "e", "t", "mask")]], []],
-            stream_name(["?:", at("slot", "e"), ["text", "w_"], ["text", "z_"]], at("val", "e"))],
-            [["if", "m", [["do", call("put", "m")]], []]]],
-        ["var", "apply", ["||", is_call, "m"]], ["if", "apply", [put("(")], []],
-        ["set", "j", 0], ["set", "next", "t"], reload, choose("apply", "))", ["text", ")"], "return")],
-        "procExpr: incorrect temporary order")
-    require(bodies["emitGuards"] == [
-        ["var", "j", 0], ["var", "right", "t"], ["while", "mask", [
-            ["var", "b", child("j")], ["var", "i", 0], ["var", "left", "t"],
-            ["while", ["<", "i", "j"], [["var", "a", child("i")],
-                ["if", ["%", "mask", 2], [put("(("), before("a", "left", "right"),
-                    put("||"), before("b", "right", "left"),
-                    put(')?0:cl_stop("update-alias")),')], []],
-                ["set", "mask", ["/", "mask", 2]], ["set", "left", step("left", "a")], ["set", "i", ["+", "i", 1]]]],
-            ["set", "right", step("right", "b")], inc]], ["return", 0]], "emitGuards: incorrect temporary pair")
+    # Save, check non-overlap, then reload using the same cursor walk.
+    # Only an empty mask permits skipping the middle pass.
+    save = guard(["!=", "end", "next"], tmp, put("="), operand("b", "next"), put(","))
+    pairs = [["var", "i", 0], ["var", "left", "t"], ["while", ["<", "i", "j"], [
+        ["var", "a", at("child", ["+", "base", "i"])],
+        guard(["%", "mask", 2], put("(("), before("a", "left", "next"), put("||"),
+              before("b", "next", "left"), put(')?0:cl_stop("update-alias")),')),
+        ["set", "mask", ["/", "mask", 2]], ["set", "left", step("left", "a")], ["set", "i", ["+", "i", 1]]]]]
+    base = stream_name("b_", at("val", "b"))
+    sliced = guard(["==", at("op", "b"), ["text", "slice"]], base, put("+"))
+    reload = [guard("j", choose("apply", ",", "k")), ["if", ["==", "end", "next"], [base], [sliced, tmp]]]
+    walk = ["while", more, [
+        ["var", "b", at("child", ["+", "base", "j"])], ["var", "end", step("next", "b")],
+        ["if", ["!", "pass"], [save], [["if", ["==", "pass", 1], pairs, reload]]], ["set", "next", "end"], inc]]
+    family = call("operatorClass", call("byte", "k", 0), call("byte", "k", 1))
+    require(emit[10:] == [
+        ["var", "apply", ["!=", family, 3]], ["var", "mask", at("guardPairs", at("writeSite", "e"))],
+        ["var", "pass", 0], ["while", ["<", "pass", 3], [
+            guard(["==", "pass", 2], stream("rawOperation", "k", name, at("slot", "e"))),
+            ["var", "j", 0], ["var", "next", "t"], walk,
+            ["set", "pass", ["?:", ["||", "pass", "mask"], ["+", "pass", 1], 2]]]],
+        choose("apply", "))", ["text", ")"], "return")], "procExpr: incorrect temporary order")
 
 
 ARGUMENT_PROCEDURES = ("runPure", "emitModule", "boundary")
@@ -5314,7 +5392,7 @@ def check_write_history(procedures):
         ("writeTarget", {"readClause"}), ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
-        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
+        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock"}),
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
@@ -9817,8 +9895,8 @@ def check_partition_rules(functions):
     pending = ["<", live, prefix]
     digit = at("digits")
     selected = ["?:", pending, digit, "first"]
-    bounds = ["?:", ["==", "factKind", 3], both(["==", "first", 0], [">", "last", 0]),
-              both(["<", "last", 2], ["||", ["!=", "factKind", 2], ["==", "first", "last"]])]
+    bounds = ["?:", [">", "factKind", 2], both(["==", "first", 0], [">", "last", 0]),
+              both(["<", "last", 2], ["?:", ["<", "factKind", 2], ["<", "first", ["+", "last", 1]], ["==", "first", "last"]])]
     identity = [["saved", 0, "siteId"], ["saved", 1, "first"], ["saved", 2, "last"], ["kinds", 0, "factKind"]]
     matching = both(*[["==", at(buf, offset), value] for buf, offset, value in identity],
                     ["<", "first", ["+", digit, 1]], ["<", digit, ["+", "last", 1]])
@@ -9826,7 +9904,7 @@ def check_partition_rules(functions):
                           ["siteId", [1, 4294967295]], ["first", [-1, 7]], ["last", [-1, 7]], kind],
          [1, 32], following, [*identity, ["digits", 0, selected],
          ["progress", 2, ["?:", ["<", selected, "last"], following, pivot]], ["progress", 0, following]],
-         both(["<", live, 32], ["<", pivot, following], ["<", "first", ["+", "last", 1]], bounds,
+         both(["<", live, 32], ["<", pivot, following], bounds,
               ["||", [">=", live, prefix], matching]), "i64")
 
     digit = at("digitCell")

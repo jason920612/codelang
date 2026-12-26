@@ -91,13 +91,13 @@ intent WindowSource<i64>(first: -9223372036854775808..9223372036854775807,
                        most: -9223372036854775808..9223372036854775807,
                        capacityLimit: 1..1024, limit: -1..1023) -> 0..1 {
     uses [];
-    ensures result == (first >= 0 && first <= last && first <= limit &&
-                       least >= 0 && least <= most && most <= capacityLimit ? 1 : 0);
+    ensures result == (first >= 0 && first < limit+1 && first <= last &&
+                       least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0);
 }
 proc windowSource implements WindowSource {
     [first,last,limit,least,most,capacityLimit] return
-        first >= 0 && first <= last && first <= limit &&
-        least >= 0 && least <= most && most <= capacityLimit ? 1 : 0;
+        first >= 0 && first < limit+1 && first <= last &&
+        least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0;
 }
 
 // For start = base + offset use the greatest possible offset. A
@@ -152,7 +152,7 @@ proc setExtent implements SetExtent {
     [j] if (j < 0) { [width] width[0] = width[0]; [] return "unknown-value"; }
     [descriptors,minimum,maximum,units,j,index] var status: string =
         descriptors[j] != 0 ? "array-length" :
-        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > 1024 ? "array-size" :
+        minimum[j] < 0 || maximum[j] < 1 || maximum[j] >= 1025 ? "array-size" :
         units[j] != 0 && units[j] != index ? "index-unit" : "";
     [width,maximum,status,j] width[0] = status == "" ? maximum[j] : width[0];
     [status] return status;
@@ -451,8 +451,8 @@ intent RecordChoice<i64>(progress[3]: 0..32, saved[3]: -1..4294967295,
                     siteId: 1..4294967295, first: -1..7, last: -1..7, factKind: 0..3) -> 1..32 {
     uses [];
     requires progress[0] < 32 && progress[2] < progress[0] + 1 &&
-        first < last + 1 && (factKind == 3 ? first == 0 && last > 0 :
-        last < 2 && (factKind != 2 || first == last)) &&
+        (factKind > 2 ? first == 0 && last > 0 :
+        last < 2 && (factKind < 2 ? first < last + 1 : first == last)) &&
         (progress[0] >= progress[1] ||
             (saved[0] == siteId && saved[1] == first && saved[2] == last &&
              kinds[0] == factKind && first < digits[0] + 1 && digits[0] < last + 1));

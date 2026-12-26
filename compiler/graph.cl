@@ -1,48 +1,43 @@
-// Graph v2 represents an ordered block as an array of statements. The
-// 'unverified' tag is mandatory on each exported procedure.
-unverified proc graphBlock(depth,safe) uses [varLine,storeRow,readProof,readRange,error,need,readWord,stTop,after,stLine,row,deps,edges,action,variable,graphExpr,op,lhs,rhs,yes,graphBlock,no,currentToken] {
+// Source and graph blocks publish one linked sequence. At the outer
+// checked source block the caller owns the optional proof and closing brace.
+unverified proc graphBlock(depth,safe) uses [error,wire,need,readWord,peek,currentToken,procBlock,after,action,invLine,row,invDeps,edges,invExpr,graphExpr,rankLine,rankDeps,rankExpr,yes,graphBlock,no] {
     [depth] if (depth>48) { [error] error("limit"); }
-    [need] need("[");
+    [wire] var json = wire[0]!=0;
+    [need,json] need(json ? "[" : "{");
     [] var first = 0;
     [] var tail = 0;
-    [readWord] if (readWord("]")) { [] return 0; }
-    [] var more = 1;
-    [more] while (more) {
-        [need] need("[");
-        [storeRow,stTop] var i = storeRow(stTop,16383);
-        [i] if (!i) { [error] error("limit"); }
+    [json,readWord] var more = !json || !readWord("]");
+    [json,more,safe,depth,peek,currentToken,readWord] while (json ? more : safe && !depth ? peek(currentToken,"$string")=="[" : !readWord("}")) {
+        [procBlock,safe,json] var i = procBlock(safe,json);
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] first = i; }
         [i] tail = i;
-        [stLine,i,row,currentToken] stLine[i] = row(currentToken);
-        [deps,i,edges] deps[i] = edges();
-        [need] need(",");
-        [readWord] var k = readWord(-1);
-        [action,i,k] action[i] = k;
-        [need] need(",");
-        [k] if (k=="var") { [varLine,i,row,currentToken] varLine[i] = row(currentToken); [variable,i,readWord] variable[i] = readWord(-2); [need] need(","); [safe] if (safe) { [readRange,i] readRange(i); } }
-        [k] if (k=="set") {
-            [graphExpr] var l = graphExpr(1);
-            [op,l] if (op[l]!="id" && op[l]!="at") { [error] error("assignment"); }
-            [lhs,i,l] lhs[i] = l;
-            [need] need(",");
-        }
-        [rhs,i,graphExpr] rhs[i] = graphExpr(1);
+        [action,i] var k = action[i];
         [k] if (k=="if" || k=="while") {
-            [need] need(",");
-            [safe,k] if (safe && k=="while") { [readProof,i] readProof(i); }
+            [safe,k] if (safe && k=="while") {
+                [invLine,i,row,currentToken] invLine[i] = row(currentToken);
+                [json] if (json) { [need] need("["); }
+                else { [readWord] if (!readWord("invariant")) { [error] error("loop-invariant"); } }
+                [invDeps,i,edges] invDeps[i] = edges();
+                [json] if (json) { [need] need(","); }
+                [invExpr,i,json,graphExpr] invExpr[i] = graphExpr(json);
+                [need,json] need(json ? "," : ";");
+                [rankLine,i,row,currentToken] rankLine[i] = row(currentToken);
+                [json,readWord] if (!json && !readWord("decreases")) { [error] error("loop-decreases"); }
+                [rankDeps,i,edges] rankDeps[i] = edges();
+                [json] if (json) { [need] need(","); }
+                [rankExpr,i,json,graphExpr] rankExpr[i] = graphExpr(json);
+                [json] if (json) { [need] need("]"); }
+                [need,json] need(json ? "," : ";");
+            }
             [yes,i,graphBlock,depth,safe] yes[i] = graphBlock(depth+1,safe);
-            [k] if (k=="if") { [need] need(","); [no,i,graphBlock,depth,safe] no[i] = graphBlock(depth+1,safe); }
-        } else {
-            [k,safe] if (k=="do" || !safe && k=="stream") {
-                [op,rhs,i] if (op[rhs[i]]!="call") { [error] error("statement"); }
-            } else {
-                [k,safe] if (k!="var" && k!="set" && k!="return" && !(safe && (k=="seal" || k=="release" || k=="assert"))) { [error] error("action"); }
+            [k,json,readWord] if (k=="if" && (json || readWord("else"))) {
+                [json] if (json) { [need] need(","); }
+                [no,i,graphBlock,depth,safe] no[i] = graphBlock(depth+1,safe);
             }
         }
-        [need] need("]");
-        [readWord] more = readWord(",");
+        [json] if (json) { [need] need("]"); [readWord] more = readWord(","); }
     }
-    [need] need("]");
+    [json,first] if (json && first) { [need] need("]"); }
     [first] return first;
 }
 // Source permits buffers between procedures. A version 2 graph puts

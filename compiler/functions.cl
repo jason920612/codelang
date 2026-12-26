@@ -161,7 +161,7 @@ unverified proc readFn(f,json) uses [need,node,nodeCount,nodeLine,row,currentTok
 }
 // Graphs pair an intent with its implementation. A source definition
 // names its intent separately. Both forms share the body and proof.
-unverified proc graphFn() uses [wire,readWord,field,readDeclaration,contract,intentName,need,tokenText,currentToken,error,wide,exempt,uses,edges,readParams,bounds,preLine,row,pre,graphExpr,readClause,updateSize,postLine,multiResult,post,readFn,nodeCount,body,graphBlock,procBlock,splitLine,split,cut,integer] {
+unverified proc graphFn() uses [wire,readWord,field,readDeclaration,contract,intentName,need,tokenText,currentToken,error,wide,exempt,uses,edges,readParams,bounds,preLine,row,pre,graphExpr,readClause,updateSize,postLine,multiResult,post,readFn,nodeCount,body,graphBlock,splitLine,split,cut,integer] {
     [wire] var json = wire[0]!=0;
     [] var f = 0;
     [] var dataflow = 1;
@@ -219,7 +219,7 @@ unverified proc graphFn() uses [wire,readWord,field,readDeclaration,contract,int
     else {
         [exempt,f] if (exempt[f]) { [error] error("contract"); }
         [nodeCount,f] nodeCount[f] = 1;
-        [body,f,json,graphBlock,procBlock] body[f] = json ? graphBlock(0,1) : procBlock(0,1);
+        [body,f,graphBlock] body[f] = graphBlock(0,1);
         [body,f] if (!body[f]) { [error] error("missing-return"); }
     }
     [json,readWord] if (readWord(json ? "," : "proof")) {
