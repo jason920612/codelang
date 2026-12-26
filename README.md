@@ -72,7 +72,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-從 [macOS ARM64 bootstrap](https://github.com/jason920612/codelang/actions/workflows/macos-arm64.yml) 成功的執行紀錄下載 `codelang-macos-arm64`，解開其中的 `codelang-macos-arm64.tar.gz`。已有工作目錄時，只需將套件中的 `clself` 放在根目錄。執行前比對[種子摘要](bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.245.1/codelang-1.245.1-macos-arm64.tar.gz)。已有工作目錄時，只需將套件中的 `clself` 放在根目錄。執行前比對[種子摘要](bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.2/codelang-1.244.2-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.2/codelang-1.244.2-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.245.1/codelang-1.245.1-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.245.1/codelang-1.245.1-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
 
 Windows PowerShell
 
@@ -591,7 +591,7 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 ## 日常增量建置
 
-### 在自舉編譯器重用證明
+### 在自舉編譯器重用證明與機器碼
 
 `clself` 加上 `--incremental` 後立即工作一次。每收到一行輸入就重讀同一份原始碼、專案清單及基準。用下列指令檢查 [checkout](examples/checkout.cl)，看到第一輪結果後按 Enter，就能看到第二輪的結果。使用舊的 1.244 種子時，先用新來源連續自舉兩次再啟用此選項。
 
@@ -613,7 +613,8 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- 證明只保留在目前程序，容量用完的項目會重新驗證。每次建置仍會重新產生機器碼並連結。關閉程序後不留下快取檔。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。函數位置改變時會重新計算呼叫位址。含字串常值、私有儲存空間或超出[快取範圍](AUDIT.md#12451-amd64-函數級增量編譯)的函數會重新產碼。從舊種子升級時先用新來源連續自舉兩次。
+- Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取
 

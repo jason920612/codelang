@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.245.1
+
+Windows 及 Linux AMD64 的 `clself build --incremental` 可在記憶體重用[受檢函數的機器碼](AUDIT.md#12451-amd64-函數級增量編譯)。直接呼叫會依新位置重新連結。自舉共 687 個可達函數，未修改時可重用 423 個。新增一項儲存位置契約，豁免程序仍為 182 個。從先前種子升級時請連續自舉兩次。
+
 ## 1.245
 
 [Apple Silicon 原生自舉](AUDIT.md#1245-apple-silicon-建置流程)。Mac 上的 `clself` 直接以 Codelang 產生 ARM64 指令、連結 Mach-O 並寫入 SHA-256 ad hoc 簽章。支援 `--incremental` 與 `--self`，建置無須 Apple Clang 或外部簽章工具。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)

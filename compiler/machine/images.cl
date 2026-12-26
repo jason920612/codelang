@@ -150,7 +150,7 @@ unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
@@ -168,6 +168,13 @@ unverified proc mLink() uses [mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,
     [i,mValueCount] while (i<mValueCount[0]) {
         [mCString,mValues,i] mCString(mValues[i]);
         [i] i = i+1;
+    }
+    [incremental] if (incremental[0]) {
+        [warn] warn("native compiled=");
+        [warnNum,emitted] warnNum(emitted[0]);
+        [warn] warn(" code_hits=");
+        [warnNum,codeHits] warnNum(codeHits[0]);
+        [warn] warn("\n");
     }
     [total] return total;
 }

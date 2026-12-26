@@ -323,7 +323,7 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,m
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
             [mError] return mError("invalid self interface");
@@ -346,7 +346,7 @@ unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mIntera
     [mAlias,mBss] mAlias("depth",mBss(8));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
-        [listedMode,b] if (listedMode[b]) {
+        [listedMode,b,mSymbols] if (listedMode[b] && !mSymbols[71000+b]) {
             [mAlias,b,mBss,size] mAlias(71000+b,mBss(size[b]*8));
         }
         [b] b = b+1;

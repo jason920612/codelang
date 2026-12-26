@@ -1,7 +1,16 @@
 // Only a --self executable has this private two-generation store. Each
-// bank has 2048 pointers followed by 4 MiB of (length, value[16], key).
+// bank has 2048 or 3072 pointers followed by 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
-unverified proc mProofStore() uses [mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mIf,bufIndex,mImm,mRR] {
+// Without mHistory, emit the previous two-group ABI byte for byte.
+unverified proc mProofStore() uses [mError,size,mAlias,mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mIf,bufIndex,mImm,mRR] {
+    [bufIndex] var history = bufIndex["mHistory"];
+    [size,history] if (history && size[history]!=1048576) {
+        [mError] return mError("invalid code cache");
+    }
+    [history] if (history) {
+        [mAlias,history,mBss] mAlias(71000+history,mBss(8388608));
+    }
+    [history] var capacity = history ? 4218880 : 4210688;
     [mBss] var previous = mBss(8);
     [mBss] var building = mBss(8);
     [mBss] var cursorAt = mBss(8);
@@ -9,23 +18,27 @@ unverified proc mProofStore() uses [mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mI
     [mBuiltin] mBuiltin["cacheOpen"] = "proof_open";
     [mBuiltin] mBuiltin["cacheGet"] = "proof_get";
     [mBuiltin] mBuiltin["cachePut"] = "proof_put";
-    [mRip,mBss] mRip(141,0,mBss(4210688));
+    [mRip,mBss,capacity] mRip(141,0,mBss(capacity));
     [mRip,previous] mRip(137,0,previous);
-    [mRip,mBss] mRip(141,7,mBss(4210688));
+    [mRip,mBss,capacity] mRip(141,7,mBss(capacity));
     [mJump] mJump("proof_begin");
 
     [mMark] mMark("proof_open");
-    [mRaw] mRaw("b801000000 c3");
+    [mRaw,history] mRaw(history ? "b802000000 c3" : "b801000000 c3");
     // RAX = kind. Bind both parts to the same 1-based function row.
     // The interface key includes the function name. The body is only
     // eligible together with its matching interface at this same row.
     [mMark] mMark("proof_get");
+    // For a native fragment, RCX names the function being emitted.
+    [history] if (history) { [mRaw] mRaw("4989c8"); }
     [mCall] mCall("stream_take");
     [mRaw] mRaw("4885c9");
     [mIf] mIf(4,"stream_no_capture");
-    [mRaw] mRaw("48ffc8 4883f801");
+    [mRaw,history] mRaw(history ? "48ffc8 4883f802" : "48ffc8 4883f801");
     [mIf] mIf(7,"bad");
+    [history] if (history) { [mIf] mIf(4,"proof_slot"); }
     [mRip,bufIndex] mRip(139,8,71000+bufIndex["currentFn"]);
+    [history] if (history) { [mMark] mMark("proof_slot"); }
     [mRaw] mRaw("49ffc8 4981f8ff030000");
     [mIf] mIf(7,"bad");
     [mRaw] mRaw("48c1e00a 4c01c0");
@@ -36,7 +49,7 @@ unverified proc mProofStore() uses [mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mI
     [mRip,cursorAt] mRip(139,10,cursorAt);
     [mRip,building] mRip(139,11,building);
     [mRaw] mRaw("4d8d441218");
-    [mImm] mImm(9,4210688);
+    [mImm,capacity] mImm(9,capacity);
     [mRaw] mRaw("4d01d9 4d39c8");
     [mIf] mIf(7,"stream_zero");
     [mRip,cursorAt] mRip(137,8,cursorAt);
@@ -73,7 +86,7 @@ unverified proc mProofStore() uses [mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mI
     [mRip,previous] mRip(137,0,previous);
     [mMark] mMark("proof_begin");
     [mRip,building] mRip(137,7,building);
-    [mRaw] mRaw("31c0 b900080000 fc f348ab");
+    [mRaw,history] mRaw(history ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
     [mRip,cursorAt] mRip(137,7,cursorAt);
     [mRip,newRow] mRip(137,0,newRow);
     [] return 0;

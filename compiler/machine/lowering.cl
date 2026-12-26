@@ -1,3 +1,13 @@
+// Each 1-based function ID has a private row. Even the last row
+// fits in the single bank. Two cells describe its length and labels.
+intent MachineCacheRow(f:1..1024) -> 0..1047552 {
+    uses [];
+    ensures result == 1024*(f-1) && result+1023<1048576;
+}
+fn mCacheRow implements MachineCacheRow {
+    return [f] = (f-1)*1024;
+}
+
 // Signed x86 condition codes. Zero is not a comparison here.
 intent MachineCondition(k: string) -> 0..15 {
     uses [];
@@ -246,21 +256,112 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
     [] return 0;
 }
 
-unverified proc mFunction(f) uses [mMark,mPrologue,body,mBlock,arity,mJump,nodeCount,order,mExpr,nodeExpr,mLocal,dataSlot,mReturn] {
+// Code is local to a single build session with one fixed target. Each
+// 1024-cell row holds a length, label count and bytes or relocation markers.
+// A negative cell replaces four bytes. -1 denotes the shared error label,
+// -65537..-66560 a checked call, and delta-2000000 an internal branch.
+// The latter cannot overlap the other tags in a fragment of <=1022 bytes.
+// Unreachable functions never publish a key. A key and its bytes are
+// eligible together only after the preceding request succeeded.
+buffer mHistory[1048576];
+
+unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
+    [mPos] var start = mPos[0];
+    [mRefCount] var refs = mRefCount[0];
+    [mNext] var labels = mNext[0];
+    [mCacheRow,f] var base = mCacheRow(f);
+    [spec,f] var s = spec[f];
+    [incremental,s,cacheOpen] var saving = incremental[0] && s && cacheOpen(0)==2;
+    [] var i = 0;
+    [saving] if (saving) {
+        [capture] capture();
+        [showSource,f] showSource(f,4);
+        // Compare the same interface rows already checked for proof reuse.
+        [interfaceMatch,s] var same = interfaceMatch[s];
+        // Canonical graph order alone does not identify frame slots.
+        [i,nodeCount,f] while (i<nodeCount[f]) {
+            [put] put(":");
+            [num,order,f,i] num(order[f*32+i]);
+            [i] i = i+1;
+        }
+        [uses,s] var d = uses[s];
+        [edge,d] while (edge[d]) {
+            [impl,seen,d] var g = impl[seen[d]];
+            [put] put(":");
+            [num,g] num(g);
+            [same,interfaceMatch,seen,d] same = same && interfaceMatch[seen[d]];
+            [d] d = d+1;
+        }
+        [cacheGet,f] var hit = cacheGet(3,f,0);
+        [hit,same,mHistory,base,labels] if (hit && same && mHistory[base] && labels+mHistory[base+1]<=262144) {
+            [mNext,labels,mHistory,base] mNext[0] = labels+mHistory[base+1];
+            [] i = 1;
+            [i,mHistory,base] while (i<=mHistory[base]) {
+                [mHistory,base,i] var word = mHistory[base+1+i];
+                [word] if (word<0) {
+                    [word] if (word< -1000000) {
+                        [mDword,word] mDword(word+2000000);
+                    } else {
+                        [mRel,word] mRel(word==-1 ? "bad" : -word);
+                    }
+                    [i] i = i+4;
+                } else {
+                    [mByte,word] mByte(word);
+                    [i] i = i+1;
+                }
+            }
+            [codeHits] codeHits[0] = codeHits[0]+1;
+            [cachePut,f] return cachePut(3,f,0,"1");
+        }
+    }
+    [emitted] emitted[0] = emitted[0]+1;
     [mPrologue,f] mPrologue(f);
     [body,f] if (body[f]) {
         [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
-        [mJump] return mJump("bad");
-    }
-    [] var j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var rowId = order[f*32+j];
-        [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
-        [j] j = j+1;
-        [j,nodeCount,f] if (j<nodeCount[f]) {
-            [mLocal,dataSlot,arity,f,rowId,nodeCount] mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1);
+        [mJump] mJump("bad");
+    } else {
+        [] var j = 0;
+        [j,nodeCount,f] while (j<nodeCount[f]) {
+            [order,f,j] var rowId = order[f*32+j];
+            [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
+            [j] j = j+1;
+            [j,nodeCount,f] if (j<nodeCount[f]) {
+                [mLocal,dataSlot,arity,f,rowId,nodeCount] mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1);
+            }
         }
+        [mReturn,f] mReturn(f);
     }
-    [mReturn,f] return mReturn(f);
+    [saving] if (saving) {
+        [mHistory,base] mHistory[base] = 0;
+        [mPos,start] var n = mPos[0]-start;
+        // External calls and failure branches are linked again. Only
+        // displacements inside this fragment can be carried over.
+        [n,mPos] if (n<=1022 && mPos[0]<=1048576) {
+            [mHistory,base,mNext,labels] mHistory[base+1] = mNext[0]-labels;
+            [] i = 0;
+            [i,n] while (i<n) {
+                [mHistory,base,i,mImage,start] mHistory[base+2+i] = mImage[start+i];
+                [i] i = i+1;
+            }
+            [refs,mRefCount] while (refs<mRefCount[0]) {
+                [mRefs,refs] var record = mRefs[refs];
+                [record] var label = record%262144;
+                [record] var p = record/262144;
+                [label] var marker = label=="bad" ? -1 : -label;
+                [label,labels,mSymbols] if (label>=labels && mSymbols[label]%4==1) {
+                    [mSymbols,label,mBias,p] marker = mSymbols[label]/4-mBias[0]-p-4-2000000;
+                } else {
+                    [label] if (label!="bad" && (label<=65536 || label>66560)) {
+                        [cachePut,f] return cachePut(3,f,0,"");
+                    }
+                }
+                [mHistory,base,p,start,marker] mHistory[base+2+p-start] = marker;
+                [refs] refs = refs+1;
+            }
+            [mHistory,base,n] mHistory[base] = n;
+        }
+        [cachePut,f] return cachePut(3,f,0,"1");
+    }
+    [] return 0;
 }

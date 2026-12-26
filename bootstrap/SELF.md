@@ -66,4 +66,6 @@ sha256sum clself next third
 
 執行 `./clself check examples/checkout.cl --strict --incremental`。Windows 使用 `.\clself.exe`。第一輪立即檢查，之後每按一次 Enter 就重讀原始碼和基準。沒有修改時，第二輪會顯示 `incremental verified=0 proof_hits=2 bytes=0`。結束輸入即釋放快取。
 
-`build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。編譯器每次都產碼及連結，證明只保留在程序記憶體。任何一輪失敗都會結束程序。
+`build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
+
+AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。從舊種子升級須連續自舉兩代才能啟用。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對兩種輸出。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
