@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.255/codelang-1.255-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.255/codelang-1.255-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。1.256 的堆積陣列尚未包含在 1.255 套件內，請以該套件重建一代，重建結果應符合[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。1.257 的堆積陣列尚未包含在 1.256 套件內，請以該套件重建一代，重建結果應符合[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -116,7 +116,7 @@ Linux
 - 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
-- `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
+- AMD64 的 `clself` 另支援 `context`、`check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。需要 `run` 時可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
 - 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
 
 ### 持續處理事件
@@ -574,7 +574,7 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
 - 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。每輪選取的來源合計最多 64 份、2 MiB。預設模式一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
-- `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。若要用完整開發前端的 `context` 查詢區域變數，可先用 `clself graph` 匯出選取部分的程式圖。
+- `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。用 `./clself context examples/shop/shop.clproj netPrice --module Checkout` 可查到使用 `netPrice` 的 `payable`。未選取的 `Offers` 不會出現在呼叫者清單。
 
 ### 逐個模組編譯
 
@@ -618,6 +618,19 @@ contracts "contracts.json";
 - 增量工具也接受這兩個選項。CMake 自舉與 `tools/build.py` 建置編譯器時會自動套用 [核心契約基準](compiler/contracts.json)。
 
 ## 從變數查到相關程式碼
+
+Windows 和 Linux AMD64 的 `clself` 可以直接查詢。要找修改一個函數時需要一起檢查的程式碼，先用 `context FILE SYMBOL` 查看 `dependencies` 和 `dependents`。要追蹤變數的每次讀寫，再指定函數名和變數名。以下範例在 Windows 套件根目錄執行，Linux 改用 `./clself`。
+
+```powershell
+.\clself.exe context examples/checkout.cl sub --strict
+.\clself.exe context examples/inventory.cl twoOrders stock --links --strict
+.\clself.exe context examples/delivery.clproj delivery pending --links
+.\clself.exe events examples/delivery.clproj
+```
+
+在最後兩份圖中，`events.handler` 對應查詢的 `function`。按名稱把 `events.input.parameter`、`events.invariant` 和 `events.effects.updates` 對到該函數的參數。範例的 `pending` 是第 2 個參數，`updates` 位置以 `targets:[2]` 標出它，`writes` 則標出實作中寫入它的位置。
+
+`clself context` 支援 `--module` 和契約、副作用、模組及事件基準。查詢需要保留本體，不接受 `--separate`。原生增量工作階段只支援 `check` 和 `build`。以下的 `clc context` 範例也可以在 AMD64 使用 `clself context`，無須建立磁碟快取。
 
 AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴圖。以下命令只驗證一次，輸出 JSON 到標準輸出。原始碼、專案清單和 `graph` 產生的 JSON 都能當作輸入。
 
@@ -1593,7 +1606,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tests/generated_graph.py`、`tools/translation.py` | 從 C 語法樹核對每個實作的參數、運算子、常數、分支、暫存與陣列讀寫。原生稽核工具可用時，更新種子前也會先核對 |
 | `tests/check.cmake` | 純函數、契約、相依圖、反例與原生程式測試 |
 | `tests/bootstrap.cmake` | 跨代比對、修改傳遞、程序安全檢查、離線合成資料驗收 |
-| `compiler/module.cl` | C11 模組介面與資料流排程 |
+| `compiler/module.cl`、`compiler/waves.cl` | C11 模組輸出及與原生查詢共用的資料流排程 |
 | `compiler/trace.cl`、`tests/local_graph.py` | 單一變數、函數與全專案的宣告、讀寫、運算式及呼叫引數關係查詢，以及來源、程式圖與查詢結果的交叉比對 |
 | `compiler/units.cl`、`compiler/effects.cl` | 名義型別檢查、直接讀寫與可達副作用 |
 | `compiler/flow.cl`、`compiler/views.cl`、`tests/flow.py` | 有契約程序的驗證與測試，包含迴圈、區域陣列、圖往返和 C 輸出 |

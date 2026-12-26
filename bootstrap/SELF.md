@@ -63,8 +63,21 @@ AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
 - `--allow-procedures` 只適用於明確豁免、沒有參數的程序入口。`--self` 另外啟用編譯器的檔案輸出介面，並逐項比對自舉專案的豁免清單。一般程式請省略這兩個選項。
 - 重建其他版本的編譯器時，`--self` 會按目標來源選用介面。沒有宣告 `mNextOutput` 的舊專案只啟用基本輸出功能。宣告這個緩衝區的專案還需具備完整的增量驗證欄位。
-- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `context` 與 `run`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
-- 單一輸出上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `run` 或在 Mac 使用 `context`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
+
+- 單一執行檔上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+
+## 在 AMD64 查詢函數與變數
+
+Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫者，再依變數名稱找讀寫和每次呼叫傳遞的參數。
+
+```sh
+./clself context examples/shop/shop.clproj netPrice --module Checkout
+./clself context examples/inventory.cl twoOrders stock --links --strict
+./clself context compiler/self.clproj showSource --locals
+```
+
+最後一條若只查同名變數 `j`，可用 `./clself context compiler/self.clproj showSource j`。全專案的 `--locals` 與 `--links` 都逐一輸出各函數的資料，不寫入索引。查詢支援契約、副作用、模組及事件基準。請不要搭配 `--separate` 或 `--incremental`。Linux 可用 `sh tests/amd64_context.sh ./clself` 比對前端並檢查模組與事件範圍。
 
 ## 在同一個程序重用證明
 

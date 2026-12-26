@@ -187,8 +187,7 @@ test "$(native "$work/text" 0 0 0 0 80000 0 0 1)" = '80000 80000 0 1 1 80001 3'
 test "$(native "$work/text" 0 0 65535 2093055 262143 0 65535 4097)" = '262143 262143 65535 65536 2097152 262144 8372223'
 # The final four-byte site, maximum label and maximum expression hint
 # must all survive packing. Check both extreme signed text offsets.
-sed '/^unverified proc mPatch/,$d' compiler/machine/fixups.cl > "$work/refs.cl"
-native "$seed" build "$work/refs.cl" mRel --strict -o "$work/relative"
+native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 2097148 524287 0 34359738367)" = '0 2097152 524288 72057594037141503'
 sed '/^intent MachineCondition/,$d' compiler/machine/lowering.cl > "$work/markers.cl"
 native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
