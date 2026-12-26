@@ -95,6 +95,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 ## AMD64 帶資料的列舉
 
+直接回傳可用 `./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle`。執行 `./handle 8 1 42` 輸出 `42`，執行 `./handle 7 1 42` 輸出 `-8`。Linux 可用 `sh tests/amd64_variant_return.sh ./clself` 驗收。
+
 用 `./clself build examples/import_result.clproj decode --strict --separate --require-records examples/import_result.records.json -o decode` 建置匯入範例。執行 `./decode 1 17` 應輸出 `-18`。Linux 可用 `sh tests/amd64_variant.sh ./clself` 驗收。
 
 ## AMD64 本地記錄

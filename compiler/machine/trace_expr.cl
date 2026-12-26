@@ -3,7 +3,7 @@
 // Both passes use the same binding, operand order and borrowing mode.
 // Expression zero is only used on pass zero for a binding with no AST
 // node (a definition, dynamic length or split). Then raw is its ID.
-unverified proc traceExpr(e,raw,mode,pass) uses [heapResult,traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [mRecords,mVariantMember,mVariantNote,outUnit,byte,len,part,heapResult,traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
@@ -52,6 +52,14 @@ unverified proc traceExpr(e,raw,mode,pass) uses [heapResult,traceVar,op,target,t
         [put] put(",\"binding\":"); [num,binding] num(binding);
         [put] put(",\"access\":"); [quote,mode] quote(mode==1 ? "read" : mode==2 ? "write" : "readwrite");
     }
+    [k,g] if (k=="+" && g) {
+        [put,mVariantNote,g,val,e,mRecords,mVariantMember] stream put(
+            mVariantNote(g,val[e],mRecords[mVariantMember(g,val[e])],1));
+    }
+    [g,k] if (g && (k=="/" || k=="-")) {
+        [put] put(",\"variant\":"); [quote,g] quote(g);
+        [put,k] put(k=="/" ? ",\"projection\":\"tag\"" : ",\"projection\":\"value\"");
+    }
     [k] if (k=="num") { [put] put(",\"value\":"); [showExpr,e] showExpr(e,1); }
     [k] if (k=="text") { [put] put(",\"value\":"); [quote,val,e] quote(val[e]); }
     [k] if (k=="call") {
@@ -68,6 +76,10 @@ unverified proc traceExpr(e,raw,mode,pass) uses [heapResult,traceVar,op,target,t
             [j] j = j+1;
         }
         [put] put("]");
+        [outUnit,calleeSpec] var unitId=outUnit[calleeSpec];
+        [unitId,byte] if (unitId && byte(unitId,0)==64) {
+            [put] put(",\"returnsVariant\":"); [quote,part,unitId,len] quote(part(unitId,9,len(unitId)-9));
+        }
         // A builder's final formal is the binding defined by the
         // surrounding declaration. It is not an evaluated input.
         [g,j,arity] if (g && j<arity[g]) {

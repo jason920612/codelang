@@ -102,7 +102,7 @@ unverified proc rangeBounds(d,s) uses [wide,wire,typeToken,currentToken,readWord
     [realEdge,highBound] realEdge[1] = highBound;
     [lowBound] return lowBound;
 }
-unverified proc bounds(s,p) uses [issue,row,heapSignature,heapResult,inputs,parameter,lengthName,lengthSlot,rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
+unverified proc bounds(s,p) uses [mRecords,mVariantName,mVariantMember,mVariantLimit,tokenKind,tokenText,issue,row,heapSignature,heapResult,inputs,parameter,lengthName,lengthSlot,rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.
     [wire] var json = wire[0]!=0;
@@ -110,6 +110,16 @@ unverified proc bounds(s,p) uses [issue,row,heapSignature,heapResult,inputs,para
     [p] if (!p) {
         // Signature rows are reused by separate compilation.
         [heapResult,s] heapResult[s]=0;
+        [json,mRecords,tokenKind,currentToken,tokenText] if (!json && mRecords["@variant"] &&
+                tokenKind(currentToken[0])==1 && mRecords[tokenText(currentToken[0])]>=16777216) {
+            [tokenText,currentToken] var schema=tokenText(currentToken[0]);
+            [mVariantName,schema] var unitId=mVariantName(schema);
+            [mRecords,mVariantMember,schema] var stride=mRecords[mVariantMember(schema,":")];
+            [stride] if (!stride) { [issue,row,currentToken,schema] issue(row(currentToken),"variant-output",schema); }
+            [readWord] readWord(-2);
+            [storeBounds,outLo,s,outHi,outUnit,mVariantLimit,mRecords,unitId,stride,wide] return
+                storeBounds(outLo[s,1],outHi[s,1],outUnit[s,1],0,mVariantLimit(mRecords[unitId],stride),unitId,wide[s]);
+        }
         [typeToken,currentToken,json] if (typeToken(currentToken,json,"heap")) {
             [readWord] readWord(0);
             [json] if (json) { [need] need(","); }

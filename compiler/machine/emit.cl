@@ -1,5 +1,5 @@
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [slot,e] var idx = slot[e];
     [val,e] var v = val[e];
@@ -25,6 +25,17 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
     }
     // A graph always prefixes each child with a comma. Other calls
     // separate arguments and borrow the result only for a C string.
+    [mode,k,target,e] if (mode==1 && k=="+" && target[e]) {
+        [target,e] var schema=target[e];
+        [put,mVariantNote,schema,v,mRecords,mVariantMember] stream put(
+            mVariantNote(schema,v,mRecords[mVariantMember(schema,v)],0));
+        [num,mRecords,mVariantMember,schema] num(mRecords[mVariantMember(schema,":")]);
+        [put] put(",");
+        [showExpr,child,e,mode] showExpr(child[e*8],mode);
+        [put] put(",");
+        [showExpr,child,e,mode] showExpr(child[e*8+1],mode);
+        [put] return put("]");
+    }
     [mode,k] if (mode==1 || k=="call") {
         [mode] if (mode==1) {
             [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);

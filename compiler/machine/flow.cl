@@ -393,7 +393,7 @@ buffer invLine[16384];
 buffer rankLine[16384];
 // Row i describes a parameter or local. A nonzero signature s instead
 // selects its output. Keep numeric spelling identical across all three.
-unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+unverified proc showRange(i,s,json) uses [mRecords,mVariantMember,mVariantOutput,num,byte,len,part,heapResult,parameter,op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
     [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
     [s,heapResult] if (s && heapResult[s]) {
@@ -403,6 +403,14 @@ unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,r
         [quote,outputName] return quote(outputName);
     }
     [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
+    [s,u,json,byte] if (s && json && u && byte(u,0)==64) {
+        [part,u,len] var schema=part(u,9,len(u)-9);
+        [put,mVariantOutput,schema,mRecords,mVariantMember] stream put(
+            mVariantOutput(schema,mRecords[mVariantMember(schema,"#")]));
+        [num,mRecords,mVariantMember,schema] num(mRecords[mVariantMember(schema,":")]);
+        [put] put(",\"cases\":[");
+        [put,mRecords,mVariantMember,schema] return put(mRecords[mVariantMember(schema,"@")]);
+    }
     [u] if (u=="$string") {
         [s] if (s) { [put,json] return put(json ? "\"string\"" : "string"); }
         [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string");

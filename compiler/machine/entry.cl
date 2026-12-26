@@ -257,8 +257,11 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
+    [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
+        [mError] return mError("variant-unhandled: build a result handler as the entry point");
+    }
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
     [mEventPolicy] var reported = mEventPolicy[4]!=0;

@@ -17,7 +17,11 @@ buffer indexUnit[24584];
 
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.
-unverified proc unitPair(a,b,mode,at) uses [unitRule,issue,factorState,concreteUnit,parseFactors,canonicalUnit] {
+unverified proc unitPair(a,b,mode,at) uses [mRecords,mVariantPair,byte,unitRule,issue,factorState,concreteUnit,parseFactors,canonicalUnit] {
+    [mRecords,mVariantPair,a,b,mode,byte] if (mRecords["@variant"] &&
+            !mVariantPair(a,b,mode,a>0 && a<65536 && byte(a,0)==64 || b>0 && b<65536 && byte(b,0)==64)) {
+        [issue,at] issue(at,"variant-type","expected matching constructor");
+    }
     [unitRule,a,b,mode] var tag = unitRule(a,b,mode,"$string");
     [tag] if (tag==-3) { [issue,at] issue(at,"type","string"); }
     [tag] if (tag==-1) { [issue,at,b,a] issue(at,"unit-mismatch",b ? b : a); }
@@ -27,7 +31,7 @@ unverified proc unitPair(a,b,mode,at) uses [unitRule,issue,factorState,concreteU
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -50,6 +54,11 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
         [resultType] if (resultType=="$string") { [ownedText,f] ownedText[f] = 1; }
         [resultType] return resultType;
     }
+    // Only the two projections built by the adjacent handler may
+    // unpack a return word. Their input is a checked producer binding.
+    [d,k] if (d && (k=="/" || k=="-")) {
+        [k,mRecords,mVariantMember,d] return k=="/" ? mRecords[mVariantMember(d,"#")] : 0;
+    }
     // Identifiers and text views resolve their source from the same binding.
     [k,measure,child,e,f] var a = k=="id" ? 0 : measure(child[e*8],f);
     [k,extent,d] if (k=="id" || k=="span" || k=="at" && !extent[d]) {
@@ -68,6 +77,9 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
         }
         [] return 0;
     }
+    [a,byte,k,mRecords] if (mRecords["@variant"] && a>0 && a<65536 && byte(a,0)==64 && k!="==" && k!="!=") {
+        [issue,at,k] issue(at,"variant-type",k);
+    }
     [k] if (k=="at" || k=="slice") {
         [unitPair,indexUnit,d,a,at] unitPair(indexUnit[d],a,0,at);
         [varUnit,d] return varUnit[d];
@@ -80,6 +92,10 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
         [a] return a;
     }
     [measure,child,e,f] var b = measure(child[e*8+1],f);
+    [k,d] if (k=="+" && d) {
+        [unitPair,b,at] unitPair(0,b,0,at);
+        [mVariantName,d] return mVariantName(d);
+    }
     [k] if (k=="?:") {
         [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
     }

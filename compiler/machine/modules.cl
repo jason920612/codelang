@@ -1354,6 +1354,75 @@ proc mVariantLocal implements VariantLocal {
     [] return 0;
 }
 
+// A returned variant uses one nonnegative i32. Its payload interval
+// must start at zero. No unused values lie between consecutive cases.
+intent VariantStride<i64>(lowerBound:-9223372036854775808..9223372036854775807,
+        upperBound:-9223372036854775808..9223372036854775807, unitId:0..65535, cases:1..65534) -> 0..65536 {
+    uses [];
+    ensures result==(lowerBound==0 && upperBound>=0 && upperBound<=65535 &&
+        unitId==0 && cases<=32768 ? upperBound+1 : 0);
+}
+proc mVariantStride implements VariantStride {
+    [lowerBound,upperBound,unitId,cases] if (lowerBound!=0 || upperBound<0 || upperBound>65535 ||
+        unitId!=0 || cases>32768) { [] return 0; }
+    [upperBound] return upperBound+1;
+}
+intent VariantLimit<i64>(cases:1..32768, stride:1..65536) -> 0..2147483647 {
+    uses [];
+    ensures result==cases*stride-1;
+}
+fn mVariantLimit implements VariantLimit {
+    return [cases,stride] = cases*stride-1;
+}
+intent VariantOffset(ordinal:0..32767, stride:1..65536) -> 0..2147418112 {
+    uses [];
+    ensures result==ordinal*stride;
+}
+fn mVariantOffset implements VariantOffset {
+    return [ordinal,stride] = ordinal*stride;
+}
+
+// Internal result units start with @. Neither plain literals nor
+// multiplication or division can cross this nominal boundary.
+intent VariantPair(a:0..65536, b:0..65536, mode:-1..1, tagged:0..1) -> 0..1 {
+    uses [];
+    ensures result==(tagged==0 || mode==0 && a==b ? 1 : 0);
+}
+fn mVariantPair implements VariantPair {
+    return [tagged,mode,a,b] = tagged==0 || mode==0 && a==b ? 1 : 0;
+}
+intent VariantConsumer(shape[2]:0..1048575, schema:1..65535, arityCount:0..8) -> 0..1 {
+    uses [];
+    ensures result==(arityCount==2 && shape[0]==schema*16+1 && shape[1]==schema*16+2 ? 1 : 0);
+}
+fn mVariantConsumer implements VariantConsumer {
+    return [arityCount,shape,schema] = arityCount==2 && shape[0]==schema*16+1 &&
+        shape[1]==schema*16+2 ? 1 : 0;
+}
+
+// Use the same constructor identity in the proof key and link report.
+// A changed stride invalidates even the zero-offset constructor.
+intent VariantNote(schema:string, label:string, fieldName:string, trace:0..1) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #label>0 && #label<=63 && #fieldName>0 && #fieldName<=63;
+    ensures result==(trace==1 ?
+        ",\"variant\":\""+schema+"\",\"case\":\""+label+"\",\"field\":\""+fieldName+"\"" :
+        "[\"variant\",\""+schema+"\",\""+label+"\",\""+fieldName+"\",");
+}
+fn mVariantNote implements VariantNote {
+    return [trace,schema,label,fieldName] = trace==1 ?
+        ",\"variant\":\""+schema+"\",\"case\":\""+label+"\",\"field\":\""+fieldName+"\"" :
+        "[\"variant\",\""+schema+"\",\""+label+"\",\""+fieldName+"\",";
+}
+intent VariantOutput(schema:string, tag:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #tag>0 && #tag<=63;
+    ensures result=="\"variant\",\""+schema+"\",{\"tag\":\""+tag+"\",\"stride\":";
+}
+fn mVariantOutput implements VariantOutput {
+    return [schema,tag] = "\"variant\",\""+schema+"\",{\"tag\":\""+tag+"\",\"stride\":";
+}
+
 // Common fields occupy slots 0..2. Modules and event declarations
 // keep their own metadata and cannot index the common policy array.
 intent ProjectField(keyword:string, modular:0..1) -> -1..8 {
@@ -1530,7 +1599,7 @@ buffer mEnumIndex[65536];
 // its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1804,6 +1873,7 @@ unverified proc manifest(root,limitId) uses [mVariantEntry,capture,put,finish,mV
                     [variant] if (variant) {
                         [paramUnit,p,mEnumIndex] var domain=mEnumIndex[paramUnit[p]];
                         [fieldCount,domain] if (fieldCount==1 && domain>0) {
+                            [mRecords,mVariantMember,schema,paramUnit,p] mRecords[mVariantMember(schema,"#")]=paramUnit[p];
                             [capture] capture();
                             [domain] var entry=domain%65536;
                             [edge,entry] while (edge[entry]) {
@@ -1821,6 +1891,10 @@ unverified proc manifest(root,limitId) uses [mVariantEntry,capture,put,finish,mV
                         [mVariantField,fieldCount,parameter,p,indirect,realVar,d,variant,domain] if (!mVariantField(
                                 fieldCount,parameter[p],!indirect && !realVar[d],variant,domain/65536)) {
                             [issue,argLine,p,parameter] issue(argLine[p],"variant-field",parameter[p]);
+                        }
+                        [fieldCount] if (fieldCount==2) {
+                            [mRecords,mVariantMember,schema,mVariantStride,lower,p,upper,paramUnit,variant]
+                                mRecords[mVariantMember(schema,":")]=mVariantStride(lower[p],upper[p],paramUnit[p],variant);
                         }
                     }
                     [readWord] moreFields=readWord(",");
@@ -1894,7 +1968,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -1902,6 +1976,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         [] var variant=0;
         [] var payload=0;
         [mRecords] if (mRecords["@variant"]) {
+            [outUnit,spec,f] var output=outUnit[spec[f]];
+            [output,byte] if (output && byte(output,0)==64) {
+                [mRecords,mVariantMember,fnName,f,part,output,len] mRecords[mVariantMember(fnName[f],"$")]=part(output,9,len(output)-9);
+            }
             [spec,f] var pos=spec[f]*8;
             [pos,spec,f,arity] while (pos<spec[f]*8+arity[f]) {
                 [mRecords,pos] var shape=mRecords[65536+pos];
@@ -2090,25 +2168,33 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [] var j = 0;
                 [j,count,callId] while (j<count[callId]) {
                     [child,callId,j] var input = child[callId*8+j];
-                    [op,input] if (op[input]=="case") {
-                        [callee,j] var pos=callee*8+j;
-                        [paramUnit,pos] var unitId=paramUnit[pos];
-                        [mEnumIndex,unitId] var domain=mEnumIndex[unitId];
-                        [domain,mEnumOrdinal,has,val,input,loc] var ordinal=domain>0 ?
-                            mEnumOrdinal(domain%65536,domain/65536,has(domain%65536,val[input],loc[input],-1,1)) : -1;
-                        [mVariantArgument,op,input,val,target,mRecords,pos,unitId,ordinal] var accepted=mVariantArgument(
-                                op[input,1],val[input,1],target[input,1],mRecords[65536+pos,2],unitId,ordinal,"num");
-                        [accepted] if (!accepted) {
-                            [issue,loc,input,val,callId] issue(loc[input],"variant-argument",val[callId]);
+                    [op,input,target] if (op[input]=="/" && target[input]) {
+                        [mVariantConsumer,mRecords,callee,target,input,arity,fnIndex,val,callId] if (!mVariantConsumer(
+                                mRecords[65536+callee*8,2],target[input],arity[fnIndex[val[callId]]])) {
+                            [issue,loc,input,val,callId] issue(loc[input],"variant-handler",val[callId]);
                         }
-                        [j] j=j+2;
+                        [] j=2;
                     } else {
-                        [op,input] var named = op[input]=="id";
-                        [mRecordArgument,mRecords,callee,j,named,val,input] var key = mRecordArgument(
-                            mRecords[65536+callee*8+j],named ? mRecords[val[input]] : 0,named);
-                        [key] if (key<0) { [issue,loc,input,val,callId] issue(loc[input],"record-argument",val[callId]); }
-                        [key] if (key) { [val,input,key] val[input] = key; }
-                        [j] j = j+1;
+                        [op,input] if (op[input]=="case") {
+                            [callee,j] var pos=callee*8+j;
+                            [paramUnit,pos] var unitId=paramUnit[pos];
+                            [mEnumIndex,unitId] var domain=mEnumIndex[unitId];
+                            [domain,mEnumOrdinal,has,val,input,loc] var ordinal=domain>0 ?
+                                mEnumOrdinal(domain%65536,domain/65536,has(domain%65536,val[input],loc[input],-1,1)) : -1;
+                            [mVariantArgument,op,input,val,target,mRecords,pos,unitId,ordinal] var accepted=mVariantArgument(
+                                    op[input,1],val[input,1],target[input,1],mRecords[65536+pos,2],unitId,ordinal,"num");
+                            [accepted] if (!accepted) {
+                                [issue,loc,input,val,callId] issue(loc[input],"variant-argument",val[callId]);
+                            }
+                            [j] j=j+2;
+                        } else {
+                            [op,input] var named = op[input]=="id";
+                            [mRecordArgument,mRecords,callee,j,named,val,input] var key = mRecordArgument(
+                                mRecords[65536+callee*8+j],named ? mRecords[val[input]] : 0,named);
+                            [key] if (key<0) { [issue,loc,input,val,callId] issue(loc[input],"record-argument",val[callId]); }
+                            [key] if (key) { [val,input,key] val[input] = key; }
+                            [j] j = j+1;
+                        }
                     }
                 }
             }

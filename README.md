@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.288/codelang-1.288-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.288/codelang-1.288-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.289/codelang-1.289-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.289/codelang-1.289-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -330,7 +330,36 @@ match importResult implements Import {
 
 範例把錯誤原因和資料編成兩段互不重疊的負數，輸入 `1 17` 會輸出 `-18`。這是範例的輸出約定。編譯器將 `variant` 當成兩個連續的參數位置。`contracts` 和 `records` 會列出分支名稱、欄位及綁定編號。查詢整個專案的 `context --links` 可同時看到列舉常數與對應的參數。
 
-目前 Windows 和 Linux AMD64 每個函數可以接收一個這類參數。建構式限直接呼叫時使用，資料須共用同一個整數範圍及單位。尚不支援儲存或直接回傳 `variant`、巢狀使用或讓不同分支攜帶不同型別。
+Windows 和 Linux AMD64 每個函數可以接收一個這類參數，所有分支共用同一個整數範圍及單位。尚不支援巢狀使用或讓不同分支攜帶不同型別。
+
+#### 從函數回傳匯入結果
+
+[讀取函數](examples/read_mesh.cl)示範如何檢查已讀取的標頭。這個範例假設標頭需要八個位元組，支援的格式代號是 1。`-> ImportResult` 讓處理者保留原始的網格識別碼、截斷位移或格式代號。
+
+```text
+intent ReadMesh(available:0..65535, format:0..65535, mesh:0..65535) -> ImportResult {
+    uses [];
+    ensures result==(available<8 ? ImportResult{Truncated:available} :
+        format!=1 ? ImportResult{Unsupported:format} : ImportResult{Loaded:mesh});
+}
+```
+
+[呼叫端](examples/handle.cl)取得結果後，下一條敘述必須用 `return` 把它交給只接收這個型別的完整 `match`。讀取函數執行一次，呼叫端不能直接取出標籤或共用的整數，也不能把結果丟掉。
+
+```text
+[readMesh,available,format,mesh] var reply:ImportResult=readMesh(available,format,mesh);
+[importResult,reply] return importResult(reply);
+```
+
+```sh
+./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle
+./handle 8 1 42
+./handle 7 1 42
+./handle 8 17 42
+./clself context examples/handle.clproj handle reply --links
+```
+
+三次輸出依序為 `42`、`-8`、`-65554`。回傳型別最多有 32,768 個標籤，資料須為不帶單位、從零開始且上限不超過 65,535 的整數。請把消費結果的函數選作執行檔入口。可用 `--require-records` 鎖定回傳型別和分支欄位，即使生產端和處理端分屬不同模組。
 
 ### 具名記錄與欄位依賴
 
@@ -382,7 +411,7 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 ./clself context examples/vertex.clproj edit mesh.normal.z --links
 ```
 
-程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準涵蓋記錄參數和 `map` 宣告。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。一般函數傳參仍限共八個位置。
+程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準涵蓋記錄參數、`map` 宣告和 `variant` 回傳型別。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。一般函數傳參仍限共八個位置。
 
 #### 逐欄建構記錄
 
