@@ -2,9 +2,9 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
-[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。原生程式由系統 C 編譯器建置。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
+[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。已驗證程式可由建置工具直接產生 Windows 或 Linux 的 AMD64 執行檔，無需 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -69,6 +69,24 @@ ensures result * boxes == boxes * (base + bonus);
 - 除了非零常數和範圍排除零的輸入，也能用前提約束相同的輸入運算式。例如 `2 <= data[i]` 保證 `data[i]` 非零，`data[i] != data[j]` 保證它們的差非零。兩處的陣列和索引運算式都須相符，索引不可引用 `result`。只在判斷是否為零時略去最外層的負號。原始算式的溢位和索引檢查仍然有效。
 - `result * result == x * x` 在回傳範圍限定非負或非正時最多有一個解。當 `x` 是輸入、輸入陣列的元素或整數常值，且與回傳值在同一半軸上，呼叫端可代入 `x`。例如 `0..9` 內的 `result * result == 4 * 4` 可以代入 `4`。若回傳範圍是 `-9..9`，正負 4 都符合，不能確認唯一性。`result * result == 0` 在兩個半軸上都只能得到零。編譯器不會把 `result` 的正負範圍套在 `result - 1` 上。
 - 「答案唯一」與「已知可代入的式子」分開記錄。以 `2*(7-result) == 0` 為例，編譯器可以確認唯一性，卻不會將右邊的 `0` 當成回傳值。若呼叫端需要直接代入答案，可明寫 `ensures result == 7;`。
+
+## 直接產生 AMD64 執行檔
+
+使用已建好的 `build/clc.exe` 或 `build/clc` 和 Python 3.9 以上的標準函式庫。下列兩條命令在 Windows 或 Linux 都能執行。Linux 上可將 `python` 改成 `python3`。不指定 `--target` 時，在 AMD64 主機選用本機格式。
+
+```sh
+python -B tools/build.py examples/checkout.cl checkout --strict --target windows-amd64 -o build/checkout.exe
+python -B tools/build.py examples/checkout.cl checkout --strict --target linux-amd64 -o build/checkout
+```
+
+在 Windows 執行 `.\build\checkout.exe 80 30`，在 Linux 執行 `./build/checkout 80 30`，結果都是 `50`。從 Windows 複製到 Linux 後若沒有執行權限，先執行 `chmod +x build/checkout`。Windows 使用 PE32+，Linux 使用靜態 ELF64。執行產物本身不需要 Python、`clc` 或 GCC。
+
+[建置工具](tools/build.py) 先用 `clc graph` 驗證完整的原始碼、專案或 JSON 程式圖，再按 `uses` 走訪入口可達的實作。可照常指定 `--clc`、`--require-contracts` 和 `--require-effects`。機器碼在記憶體內編碼和定位，全程不呼叫 C 編譯器、組譯器或連結器。
+
+- 支援有契約的 `fn`、`proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。整份程式不得含豁免或原始緩衝區。`--strict` 另要求答案唯一。含豁免的程式和完整自舉仍須明列 `--cc gcc` 選擇 C 後端。兩個選項 `--target` 和 `--cc` 互斥。
+- 命令列參數按形參順序傳入，陣列每個元素占一個參數。數量、範圍或前置條件不符時，程式以狀態 2 結束，沒有標準輸出。成功時先輸出結果，再按形參順序輸出每個受更新陣列的完整終值。字串保留原始位元組，兩平台均在整筆結果後附加 LF。
+- Windows 可重用同一份 `.clcache` 證明快取，Linux 會重新驗證。每次都在記憶體產生機器碼，內容相同就保留舊執行檔，改變時才以暫存的新檔替換。直接產碼不建立 `.clpack`、C 原始檔、組合語言檔或物件檔。
+- 契約證明涵蓋程式圖。Python 後端、指令編碼與兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
 
 ## 在本機試用
 
@@ -277,7 +295,7 @@ unverified proc main() uses [put,fieldLine,nargs,arg] {
 ```
 
 ```powershell
-python tools/build.py examples/stream.cl main -o build/stream.exe
+python tools/build.py examples/stream.cl main --cc gcc -o build/stream.exe
 .\build\stream.exe 小林
 .\build\clc.exe context examples/stream.cl main --links
 ```
@@ -311,7 +329,7 @@ python -B tools/audit_native.py --cc gcc
 
 第一條命令要求 121 個純函數和 405 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
-自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 5,027 條敘述、24,899 個運算式節點與 21,199 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，應用程式仍按其宣告和 `--strict` 設定檢查。
+自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 5,027 條敘述、24,899 個運算式節點與 21,199 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。直接產碼另要求全圖無豁免。
 
 直接讀取清單的工具請改讀 `procedures` 內每個名稱下的 `statements`、`expressions` 和 `dependencySlots`，將各欄加總即可取得全體數量。兩種舊格式只供[歷史比對](AUDIT.md#跨版本豁免比對)。
 
@@ -480,15 +498,17 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 .\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
 ```
 
+### 選用 C 後端
+
 要連同 GCC 編譯和連結一起重用，可用 [tools/build.py](tools/build.py)。需要 Python 3.9 以上的標準函式庫、GCC 和已建好的 `build/clc.exe`。在 Windows 上建置編譯器或使用 `arg` 的原生程式還需要 `windres`。以下兩次建置使用相同的輸出路徑。
 
 ```powershell
-python tools/build.py examples/checkout.cl checkout -o build/checkout.exe
-python tools/build.py examples/checkout.cl checkout -o build/checkout.exe
+python tools/build.py examples/checkout.cl checkout --cc gcc -o build/checkout.exe
+python tools/build.py examples/checkout.cl checkout --cc gcc -o build/checkout.exe
 .\build\checkout.exe 80 30
 
 # 用現有的 clc 增量建置下一個開發版，保留原編譯器
-python tools/build.py compiler/compiler.cl main -o build/clc-dev.exe
+python tools/build.py compiler/compiler.cl main --cc gcc -o build/clc-dev.exe
 .\build\clc-dev.exe check compiler/compiler.cl
 ```
 
@@ -512,7 +532,7 @@ python tools/build.py compiler/compiler.cl main -o build/clc-dev.exe
 ### 檔案和信任範圍
 
 - 增量模式一次只處理一筆待寫入紀錄。產生的 C 和索引鍵用完即釋放，不佔用永久文字池。單一 C 本體超過 2 MiB 時會直接寫出已產生的部分並串流後續內容，保留上次快取。契約與副作用基準會分段比對，不受來源檔 1 MiB 的讀入限制。
-- 每個輸出只保留最新一份 `.clcache` 和一份 `.clpack`。前者保存契約、證明結果與 C 本體，內容上限 2 MiB 和 3,072 筆。載入時按群組及名稱排序，查找時用二分搜尋並逐位元組比對鍵。後者集中儲存物件與建置資訊，上限 8 MiB。超限會略過該次儲存。快取內容相同時不重寫。
+- C 後端每個輸出只保留最新一份 `.clcache` 和一份 `.clpack`。前者保存契約、證明結果與 C 本體，內容上限 2 MiB 和 3,072 筆。載入時按群組及名稱排序，查找時用二分搜尋並逐位元組比對鍵。後者集中儲存物件與建置資訊，上限 8 MiB。超限會略過該次儲存。快取內容相同時不重寫。
 - GCC 從標準輸入讀 C，分組建置會使用專案提供的執行期標頭，避免引用工作目錄的同名檔案。最多分成 8 組函數與 1 個入口，較大的程式按名稱固定分組。連結時的物件和新執行檔放在同一個暫存目錄，正常完成或建置失敗時會清掉。更新 `.clcache` 時一次只建立一個暫存檔。若同名 `.tmp` 已存在，會保留該檔並嘗試帶程序編號的備用名稱，寫入成功後才替換快取。完全命中時不執行 GCC 或連結器。
 - 快取檔案不存在時可建立新檔。若檔案標記不符，或開啟、讀取、關閉檔案時出錯，會保留原檔並停用這次的寫回。若標記相符但內容過期或損壞，則捨棄整份索引，從頭驗證並嘗試重建。成功更新回報 `cache=updated`，內容一致回報 `cache=unchanged`。
 - Windows 版編譯器透過系統的 [Compression API](https://learn.microsoft.com/en-us/windows/win32/api/compressapi/nf-compressapi-compress) 壓縮快取，需 Windows 8 或 Windows Server 2012 以上版本。CMake 會連結 `crypt32` 和 `cabinet`。此需求限於啟用快取的編譯器。一般應用程式不需要這兩個函式庫。
@@ -1294,7 +1314,7 @@ ensures result >= x && result >= y && result >= z &&
 
 直譯器依函數及運算式編號記錄求值位置。引數都算完才進入下一個呼叫框，最多容納 1,024 層有契約的函數。每一層各有 64 個純量槽和 1,024 個陣列槽。呼叫框起點必須對齊 64 格，借入的陣列只能指向尚未返回的上層呼叫框或獨立的入口引數區。整陣與切片都不得跨區。這與豁免程序的 C 呼叫深度計數分開。直譯器有獨立的 100 萬步執行預算。每次開始求值一個運算式節點用一步，從子節點返回時不重複計算，未走到的分支不計步。驗證通過的長迴圈仍可能超出這個預算。大型程式匯出的圖與文字若超出輸入上限，也可能無法重新讀取。
 
-原生程式需要足夠的執行緒堆疊。若每層同時保留 1,024 個 64 位元元素，1,024 層光是區域陣列就需 8 MiB。`tools/build.py` 在 Windows 以 GCC 連結時預留 16 MiB 堆疊。自行連結輸出或使用 OpenMP 時，請依 `effects` 的 `peakCells` 和工具鏈的額外開銷，為每個工作執行緒預留空間。
+經 C 後端建置的程式需要足夠的執行緒堆疊。若每層同時保留 1,024 個 64 位元元素，1,024 層光是區域陣列就需 8 MiB。`tools/build.py` 在 Windows 以 GCC 連結時預留 16 MiB 堆疊。自行連結輸出或使用 OpenMP 時，請依 `effects` 的 `peakCells` 和工具鏈的額外開銷，為每個工作執行緒預留空間。
 
 驗證只涵蓋宣告的有限域及本版語義。規格仍可能寫錯、過弱或與實作一起被修改。編譯器及 C 後端仍需信任，未實作機器碼等價性證明。共享緩衝區與檔案存取只在豁免程序中使用。尚未實作一般指標、跨函數動態所有權轉移或共享可變狀態的並行執行。
 
@@ -1329,7 +1349,9 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_capture.py`、`tools/prove_capture_cache.py` | 輸出容量、擁有權移交、超限串流及快取欄位檢查 |
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
-| `tools/build.py` | 選用的 GCC 增量建置工具，分組、重用物件和連結 |
+| `tools/build.py` | 直接產生 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
+| `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py` | 從已驗證的程式圖產生指令，處理引數、輸出與程式退出 |
+| `tools/pe64.py`、`tools/elf64.py` | Windows PE32+ 和 Linux ELF64 執行檔格式 |
 | `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
 | `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |
 | `tests/generated_graph.py`、`tools/translation.py` | 從 C 語法樹核對每個實作的參數、運算子、常數、分支、暫存與陣列讀寫。原生稽核工具可用時，更新種子前也會先核對 |

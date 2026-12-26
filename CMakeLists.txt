@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.236.0 LANGUAGES C)
+project(codelang VERSION 1.237.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -182,6 +182,10 @@ foreach(suite check bootstrap)
     "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/${suite}.cmake")
 endforeach()
 if(Python3_Interpreter_FOUND)
+  foreach(target windows-amd64 linux-amd64)
+    add_test(NAME native-${target} COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_amd64.py" "$<TARGET_FILE:clc>" "${target}")
+  endforeach()
   add_test(NAME local-graph COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_graph.py" "$<TARGET_FILE:clc>")
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

@@ -1,4 +1,4 @@
-"""Optional GCC driver. All language checks and C lowering stay in clc."""
+"""Build a checked program directly for AMD64, or use the explicit C backend."""
 import argparse
 import hashlib
 import io
@@ -196,11 +196,75 @@ def protect_inputs(source, outputs, inputs):
         raise ValueError("output would overwrite a build input")
 
 
+def with_snapshot(translate, cache, clean, rollback):
+    if clean or (rollback and not cache.exists()):
+        with staging_directory(cache.parent) as folder:
+            fresh = Path(folder) / "new.clcache"
+            result = translate(fresh)
+            if fresh.exists():
+                os.replace(fresh, cache)
+            return result
+    if rollback:
+        # clc commits its own proofs before the final compiler or backend checks.
+        # Keep a bounded rollback copy in RAM. No scratch path on a warm hit.
+        # Oversized files cannot be valid snapshots. Let clc apply its
+        # existing invalid-file policy without loading them into memory.
+        previous = None
+        if cache.stat().st_size <= LIMIT:
+            with cache.open("rb") as stream:
+                previous = stream.read(LIMIT + 1)
+        try:
+            return translate(cache)
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            if previous is not None and len(previous) <= LIMIT and cache.is_file() and not cache.is_symlink():
+                with cache.open("rb") as stream:
+                    changed = stream.read(len(previous) + 1) != previous
+                if not changed:
+                    raise
+                with staging_directory(cache.parent) as folder:
+                    saved = Path(folder) / "previous.clcache"
+                    saved.write_bytes(previous)
+                    os.replace(saved, cache)
+            raise
+    return translate(cache)
+
+
+def direct(args, command, out, cache):
+    from native import compile_graph
+
+    target = args.target
+    if not target:
+        import platform
+        if platform.machine().lower() in ("amd64", "x86_64"):
+            target = {"win32": "windows-amd64", "linux": "linux-amd64"}.get(sys.platform)
+        if not target:
+            raise ValueError("choose --target windows-amd64 or linux-amd64")
+
+    def generate(path):
+        # clc owns validation, scheduling and (on Windows) the proof cache.
+        # Never accept user JSON directly as checked input to the encoder.
+        options = ["--incremental", path] if os.name == "nt" else []
+        checked = subprocess.check_output([*command, *options])
+        graph = json.loads(checked.decode("utf-8", "surrogateescape"))
+        return compile_graph(graph, args.entry, target)
+
+    image = with_snapshot(generate, cache, args.clean, True) if os.name == "nt" else generate(None)
+    # Compare actual bytes, never infer validity from an existing file or
+    # its timestamp. No object cache or temporary files on an unchanged hit.
+    if (not args.clean and out.is_file() and out.stat().st_size == len(image)
+            and out.read_bytes() == image and (os.name == "nt" or os.access(out, os.X_OK))):
+        print(f"native target={target} bytes={len(image)} unchanged", file=sys.stderr)
+        return
+    with staging_directory(out.parent) as folder:
+        program = Path(folder) / "program"
+        program.write_bytes(image)
+        if os.name != "nt":
+            program.chmod(0o755)
+        os.replace(program, out)
+    print(f"native target={target} bytes={len(image)} written", file=sys.stderr)
+
+
 def run(args):
-    cc = shutil.which(args.cc)
-    if not cc:
-        raise ValueError("GCC not found, set --cc")
-    cc_file = Path(cc).resolve()
     clc = args.clc
     if clc.parent == Path("."):
         clc = Path(shutil.which(str(clc)) or clc).absolute()
@@ -221,7 +285,7 @@ def run(args):
         raise ValueError("use the compiler's reviewed effects.json")
     # Resolve verification tools from the project even when this driver
     # was started through a launcher symlink in another directory.
-    inputs = {args.source.resolve(), clc.resolve(), cc_file, Path(sys.executable),
+    inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable),
               Path(__file__), Path(audit_native.__file__), audit_native.RECORD, audit_native.EXEMPTIONS,
               TOOLS / "prove_runtime.py", TOOLS / "prove_products.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
               TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
@@ -229,6 +293,13 @@ def run(args):
               TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py", TOOLS / "prove_reference.py"}
     inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
     inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest"))
+    inputs.update(TOOLS / name for name in ("native.py", "amd64.py", "amd64_io.py", "pe64.py", "elf64.py"))
+    if args.cc:
+        cc = shutil.which(args.cc)
+        if not cc:
+            raise ValueError("GCC not found, set --cc")
+        cc_file = Path(cc).resolve()
+        inputs.add(cc_file)
     if effects:
         inputs.add(effects.resolve())
     if contract:
@@ -238,15 +309,17 @@ def run(args):
     if cache.is_symlink() or pack.is_symlink():
         raise ValueError("use regular files for the cache")
     protect_inputs(args.source, (out, cache, pack), inputs)
-    audit_native.check_sources(audit_native.RUNTIME, cc)
     out.parent.mkdir(parents=True, exist_ok=True)
-    command = [clc, "emit-c", args.source, args.entry]
+    command = [clc, "emit-c", args.source, args.entry] if args.cc else [clc, "graph", args.source]
     if contract:
         command += ["--require-contracts", contract]
     if effects:
         command += ["--require-effects", effects]
     if args.strict:
         command.append("--strict")
+    if not args.cc:
+        return direct(args, command, out, cache)
+    audit_native.check_sources(audit_native.RUNTIME, cc)
     # Include the toolchain, runtime and build recipe. Rebuild with --clean
     # after replacing system headers/libraries in place.
     # The compiler is the only program built with access to the proof store.
@@ -285,36 +358,7 @@ def run(args):
                 audit_native.audit_compiler(clc, code.replace(b"\r\n", b"\n"))
         return result
 
-    if args.clean or (compiler_source and not cache.exists()):
-        with staging_directory(out.parent) as folder:
-            fresh = Path(folder) / "new.clcache"
-            units = translate(fresh)
-            if fresh.exists():
-                os.replace(fresh, cache)
-    elif compiler_source:
-        # clc commits its own proofs before the independent graph audit.
-        # Keep a bounded rollback copy in RAM. No scratch path on a warm hit.
-        # Oversized files cannot be valid snapshots. Let clc apply its
-        # existing invalid-file policy without loading them into memory.
-        previous = None
-        if cache.stat().st_size <= LIMIT:
-            with cache.open("rb") as stream:
-                previous = stream.read(LIMIT + 1)
-        try:
-            units = translate(cache)
-        except (ValueError, OSError, subprocess.CalledProcessError):
-            if previous is not None and len(previous) <= LIMIT and cache.is_file() and not cache.is_symlink():
-                with cache.open("rb") as stream:
-                    changed = stream.read(len(previous) + 1) != previous
-                if not changed:
-                    raise
-                with staging_directory(out.parent) as folder:
-                    saved = Path(folder) / "previous.clcache"
-                    saved.write_bytes(previous)
-                    os.replace(saved, cache)
-            raise
-    else:
-        units = translate(cache)
+    units = with_snapshot(translate, cache, args.clean, compiler_source)
     # The compiler and raw programs that call arg() receive the C runtime's
     # argv. On Windows enable UTF-8 in their executable. The two resource
     # inputs affect linking only. A fully reused build never runs windres.
@@ -383,7 +427,10 @@ if __name__ == "__main__":
     parser.add_argument("entry")
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--clc", type=Path, default=ROOT / "build" / ("clc.exe" if os.name=="nt" else "clc"))
-    parser.add_argument("--cc", default="gcc")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--target", choices=("windows-amd64", "linux-amd64"),
+                         help="direct executable format (default: local AMD64 platform)")
+    backend.add_argument("--cc", help="use the C backend with this GCC executable")
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--strict", action="store_true", help="reject all unverified code")
     parser.add_argument("--require-effects", type=Path, action=RequireBaseline,
