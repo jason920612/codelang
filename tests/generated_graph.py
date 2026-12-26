@@ -2692,7 +2692,7 @@ def check(source, graph, effects):
                             ("runtimeEntry", "ensures"), ("runtimeEntry", "requires"), ("bindingText", "uses"),
                             ("resultDeclaration", "ensures"), ("resultDeclaration", "requires"),
                             ("moduleArgument", "inputs"),
-                            ("bindingText", "ensures"), ("tempDeclaration", "requires"),
+                            ("bindingText", "ensures"), ("tempDeclaration", "uses"), ("tempDeclaration", "requires"),
                             ("tempDeclaration", "ensures"), ("literalDeclaration", "inputs"),
                             ("literalDeclaration", "ensures"),
                             ("moduleArgument", "uses"), ("moduleArgument", "requires"), ("moduleArgument", "ensures"),
@@ -2743,8 +2743,9 @@ def check(source, graph, effects):
             ("emitBlock", ["at", "child", ["*", ["at", "rhs", "i"], 8]], ["at", "rhs", "i"]),
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("moduleSignature", ["text", "V v_"], ["text", "V b_"]),
-            ("bodyKey", [["showBlock", "body", "f"], "return", ["call", "showBlock", ["at", "body", "f"], 2, 0]],
-                       [[], "return", 0]),
+            ("bodyKey", ["call", "showBlock", "i", 2, 0], ["call", "showBlock", "i", 1, 0]),
+            ("bodyKey", ["call", "showExpr", ["at", "nodeExpr", "n"], 1], ["call", "showExpr", ["at", "nodeExpr", "j"], 1]),
+            ("bodyKey", ["-", "n", ["*", "f", 32]], "n"),
             ("bodyKey", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
             ("bodyKey", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
             ("bodyKey", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
@@ -2803,7 +2804,12 @@ def check(source, graph, effects):
             ("showSource", ["==", "mode", 4], ["==", "mode", 3]),
             ("showSource", ["call", "effectRecord", ["at", "uses", "s"], 1], ["call", "effectRecord", ["at", "uses", "f"], 1]),
             ("showSource", [">=", "mode", 2], [">", "mode", 2]),
-            ("contracts", ["call", "showSource", "f", 2], ["call", "showSource", "f", 3]),
+            ("contracts", ["!", ["at", "byName", 1]], 0),
+            ("contracts", ["-", "right", "i"], "right"),
+            ("contracts", ["<", "left", "width"], ["<=", "left", "width"]),
+            ("contracts", ["==", "right", "stop"], ["!=", "right", "stop"]),
+            ("contracts", ["call", "showSource", ["at", "byName", "i"], 2], ["call", "showSource", "i", 2]),
+            ("contracts", ["call", "showSource", ["at", "byName", "i"], 2], ["call", "showSource", ["at", "byName", "i"], 3]),
             ("describe", ["call", "showSource", "f", 3], ["call", "showSource", "f", 2]),
             ("reuseProof", ["call", "showSource", "f", 3], ["call", "showSource", "f", 2]),
             ("context", ["call", "showSource", "f", 1], ["call", "showSource", "f", 0]),
@@ -2860,7 +2866,7 @@ def check(source, graph, effects):
         changed = mutate_body("main", usage, [usage[0], *usage])
         rejects(lambda: check_format_output(changed), "main: extra operation before usage exit")
         key = next(p["body"] for p in graph["procedures"] if p["proc"] == "bodyKey")
-        guard = next(s for s in graph_statements(key) if s[1:3] == ["if", ["at", "spec", "f"]])
+        guard = next(s for s in graph_statements(key) if s[1:3] == ["if", "s"])
         altered = list(guard)
         altered[2] = 1
         changed = mutate_body("bodyKey", guard, altered)
@@ -3027,7 +3033,7 @@ def check(source, graph, effects):
             changed = mutate_body("showExpr", branch, wrong)
             rejects(lambda: check_unit_storage(changed, buffers), "borrowed string escaped")
         check_expression_mutations(graph["procedures"], buffers, mutate_body)
-        for name in ("cliFlags", "fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
+        for name in ("cliFlags", "byName", "mergedNames", "fnName", "extent", "nodeName", "local", "traceCalls", "traceBits", "traceRefs", "traceMode", "edgeMode",
                      "action", "varSlot", "statementAfter", "traceRows", "traceSlots", "traceVar", "lastStore", "guardPairs",
                      "env", "flowMemory", "entryMemory", "listedMode", "termValue", "termBase", "termOffset", "termTrial", "termChain"):
             changed = dict(buffers, **{name: buffers[name] - 1})
@@ -3158,9 +3164,10 @@ def check(source, graph, effects):
             ("planGuards", ["==", "guard", 1], ["==", "guard", 0]),
             ("planGuards", ["slice", "guardPairs", "site", 1], ["slice", "guardPairs", "e", 1]),
             ("bodyKey", ["at", "ownedText", "f"], ["at", "strings", 0]),
-            ("bodyKey", ["at", "outUnit", ["at", "spec", "f"]], ["at", "outUnit", "f"]),
+            ("bodyKey", ["at", "outUnit", "s"], ["at", "outUnit", "f"]),
             ("bodyKey", ["at", "outUnit", ["at", "seen", "d"]], ["at", "outUnit", "d"]),
             ("bodyKey", ["+", "d", 1], ["at", "edge", "d"]),
+            ("bodyKey", ["!", "s"], "s"),
             ("bodyKey", ["at", "lastGuard", "f"], ["at", "lastGuard", 0]),
         ]:
             changed = mutate_body(name, needle, replacement)
@@ -3673,7 +3680,7 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
-            ("add", value_comparison("a", "b"), value_comparison("b", "b")),
+            ("add", ["call", "sameTermOperand", "a", "b", -1], ["call", "sameTermOperand", "b", "b", -1]),
             ("offsetEvidence", value_comparison("u", "a"), value_comparison("w", "a")),
             ("compareValues", ["call", "sameTermOperand", "q", "u", -1], ["call", "sameTermOperand", "q", "u", 0]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formA", "a"], "y", -1], ["call", "sameTermOperand", "x", "y", -1]),

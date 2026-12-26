@@ -207,22 +207,22 @@ reject("${broken}" "proof-required ResultDeclaration")
 string(REPLACE [=[[name] return "int main(int n,char **a){cl_ac=n;]=]
                [=[[name] return "int main(int n,char **a){cl_ac=1;]=] broken "${original}")
 reject("${broken}" "proof-required RuntimeEntry")
-string(REPLACE [=[[mode,asText] if (mode == 3 && asText == 1)]=]
-               [=[[mode,asText] if (mode == 2 && asText == 1)]=] broken "${original}")
+string(REPLACE [=[[mode,asText] if (mode == 2 || (mode == 3 && asText == 0))]=]
+               [=[[mode,asText] if (mode == 2 || (mode == 2 && asText == 0))]=] broken "${original}")
 reject("${broken}" "proof-required BindingText")
 string(REPLACE [=[[asText,index] return (asText == 1 ? "    return s"]=]
                [=[[asText,index] return (asText == 0 ? "    return s"]=] broken "${original}")
 reject("${broken}" "proof-required BindingText")
-string(REPLACE [=[[digits,words] return "{" + (words == 0]=]
-               [=[[digits,words] return "{" + (words <= 1]=] broken "${original}")
+string(REPLACE [=[[digits,words,widthText] return "{" + (words == 0]=]
+               [=[[digits,words,widthText] return "{" + (words <= 1]=] broken "${original}")
 reject("${broken}" "proof-required TempDeclaration")
 string(REPLACE [=[[digits,literals] return (literals == 0]=]
                [=[[digits,literals] return (literals <= 1]=] broken "${original}")
 reject("${broken}" "proof-required LiteralDeclaration")
 string(REPLACE [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
-        (literals < 10000]=]
+        (digits[literals/10000:literals/10000+(literals+55536)]=]
                [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
-        (literals <= 10000]=] broken "${original}")
+        (digits[literals/10000:literals/10000+(literals+55535)]=] broken "${original}")
 reject("${broken}" "proof-required LiteralDeclaration")
 string(REPLACE [=[[width,asText,argType,name,position,digits] return (position == 0 ? "" : ", ") +
             (width == 0]=]
@@ -246,6 +246,9 @@ reject("${broken}" "proof-required TextInput")
 string(REPLACE [=[[partId] if (partId >= 2 && partId <= 3)]=]
                [=[[partId] if (partId >= 2 && partId < 3)]=] broken "${original}")
 reject("${broken}" "proof-required TextInput")
+string(REPLACE [=[var n: string = width == 0 ? "" : widthText]=]
+               [=[var n: string = width <= 1 ? "" : widthText]=] broken "${original}")
+reject("${broken}" "proof-required NumberInput")
 string(REPLACE [=[[writes,id,n] return (writes > 0 ?]=]
                [=[[writes,id,n] return (writes > 1 ?]=] broken "${original}")
 reject("${broken}" "proof-required NumberInput")
@@ -775,7 +778,9 @@ reject_spelling("(-9223372036854775807LL - 1LL)" "(-9223372036854775807LL - 0LL)
 reject_spelling("9+x%10" "9-x%10")
 reject_spelling("x/10 == 0 ?" "x/11 == 0 ?")
 reject_spelling("x/1000 == 0 ?" "x/100 == 0 ?")
-reject_spelling("1-1/(1+x/100*" "1-1/(1+x/101*")
+reject_spelling("x/100+100000000000000000" "x/101+100000000000000000")
+reject_spelling("x == 0 ? (mode == 2" "x == 1 ? (mode == 2")
+reject_spelling("%10+9)/10" "%10+8)/10")
 reject_spelling("x/10%10" "x/100%10")
 reject_spelling("x/1000000000000000000:" "x/100000000000000000:")
 string(REPLACE "fn identity" "unverified fn identity" exempt "${base}")
@@ -2506,7 +2511,9 @@ string(REPLACE "fact[0] / scale == wanted[0]" "fact[0] / scale == -wanted[0]" br
 reject("${before_multiple}${broken}" "postcondition|proof-required")
 string(REPLACE "fact[15] / scale == wanted[15]" "fact[15] / scale == wanted[14]" broken "${multiple}")
 reject("${before_multiple}${broken}" "postcondition|proof-required")
-string(REPLACE "(fact[0] % scale + 72057594037927936) % 72057594037927936" "fact[0] % scale" broken "${multiple}")
+string(REPLACE "(fact[0] % scale - 72057594037927936) % 72057594037927936" "fact[0] % scale" broken "${multiple}")
+reject("${before_multiple}${broken}" "postcondition|proof-required")
+string(REPLACE "fact[3] % scale + 72057594037927936" "fact[3] % scale - 72057594037927936" broken "${multiple}")
 reject("${before_multiple}${broken}" "postcondition|proof-required")
 string(REPLACE "fact[15] % scale" "fact[14] % scale" broken "${multiple}")
 reject("${before_multiple}${broken}" "postcondition|proof-required")

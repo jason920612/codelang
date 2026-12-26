@@ -1,48 +1,51 @@
 // A reviewed contract snapshot lives outside the disposable cache. Compare
 // the public pure function interfaces even when every proof is reusable.
 buffer byName[1025];
-buffer mergedNames[1025];
-// Sort the index, never the declarations. Ten merge passes suffice
-// even for 1024 reverse-ordered names with a long common prefix.
+buffer mergedNames[512];
+// Declarations don't change between baseline checks and the final command.
+// Sort only the first time, copying the left run into reusable scratch.
+// The unread right suffix is already in place when the left run ends.
 unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnName,put,showSource] {
     [] var i = 1;
-    [i,pureCount] while (i<=pureCount[0]) {
-        [byName,i] byName[i] = i;
-        [i] i = i+1;
-    }
-    [] var width = 1;
-    [width,pureCount] while (width<pureCount[0]) {
-        [] i = 1;
-        [i,width,pureCount] while (i+width<=pureCount[0]) {
-            [i] var left = i;
-            [i,width] var mid = i+width;
-            [mid] var right = mid;
-            [min,mid,width,pureCount] var stop = min(mid+width,pureCount[0]+1);
-            [i] var j = i;
-            [j,stop] while (j<stop) {
-                [right,stop,left,mid,precedes,fnName,byName] if (right==stop || (left<mid && precedes(fnName[byName[left]],fnName[byName[right]]))) {
-                    [mergedNames,j,byName,left] mergedNames[j] = byName[left];
-                    [left] left = left+1;
-                } else {
-                    [mergedNames,j,byName,right] mergedNames[j] = byName[right];
+    [byName] if (!byName[1]) {
+        [i,pureCount] while (i<=pureCount[0]) {
+            [byName,i] byName[i] = i;
+            [i] i = i+1;
+        }
+        [] var width = 1;
+        [width,pureCount] while (width<pureCount[0]) {
+            [] i = 1;
+            [i,width,pureCount] while (i+width<=pureCount[0]) {
+                [i,width] var mid = i+width;
+                [min,mid,width,pureCount] var stop = min(mid+width,pureCount[0]+1);
+                [i] var right = i;
+                [right,mid] while (right<mid) {
+                    [mergedNames,right,i,byName] mergedNames[right-i] = byName[right];
                     [right] right = right+1;
                 }
-                [j] j = j+1;
+                [] var left = 0;
+                [left,width] while (left<width) {
+                    [right,stop,precedes,fnName,mergedNames,left,byName] if (right==stop ||
+                        precedes(fnName[mergedNames[left]],fnName[byName[right]])) {
+                        [byName,i,mergedNames,left] byName[i] = mergedNames[left];
+                        [left] left = left+1;
+                    } else {
+                        [byName,i,right] byName[i] = byName[right];
+                        [right] right = right+1;
+                    }
+                    [i] i = i+1;
+                }
+                [stop] i = stop;
             }
-            [i,stop] while (i<stop) {
-                [byName,i,mergedNames] byName[i] = mergedNames[i];
-                [i] i = i+1;
-            }
+            [width] width = width*2;
         }
-        [width] width = width*2;
     }
     [put] put("{\"version\":1,\"contracts\":[");
-    [] i = 1;
-    [i,pureCount] while (i<=pureCount[0]) {
-        [i] if (i>1) { [put] put(","); }
-        [byName,i] var f = byName[i];
-        [showSource,f] showSource(f,2);
+    [] i = 0;
+    [i,pureCount] while (i<pureCount[0]) {
+        [i] if (i) { [put] put(","); }
         [i] i = i+1;
+        [showSource,byName,i] showSource(byName[i],2);
     }
     [put] return put("]}");
 }

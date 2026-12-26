@@ -284,7 +284,7 @@ static V b_proofHits[1];
 static V b_codeHits[1];
 static V b_emitted[1];
 static V b_byName[1025];
-static V b_mergedNames[1025];
+static V b_mergedNames[512];
 static V b_builtinNames[21];
 static V b_diagnostics[1];
 static V b_currentFn[1];
@@ -1089,7 +1089,7 @@ static long long f_quoteInteger(long long v0) {
 static V z_quoteInteger(V v0){
 return f_quoteInteger(v0);}
 static struct cl_string f_showNumber(long long v0, long long v1, const char *v2) {
-return cl_text_join((((v1 == (2LL)) && (v0 == ((-9223372036854775807LL - 1LL)))) ? "(-9223372036854775807LL - 1LL)" : cl_text_join(cl_text_join(cl_text_join(cl_text_join((((v1 == (1LL)) && ((v0 < (-9007199254740991LL)) || (v0 > (9007199254740991LL)))) ? "\042" : ""),((v0 < (0LL)) ? "-" : "")).data,(((v0 / (10LL)) == (0LL)) ? "" : cl_text_join(cl_text_join((((v0 / (1000LL)) == (0LL)) ? "" : cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_span(v2,((9LL) + (v0 / (1000000000000000000LL))),(((9LL) + (v0 / (1000000000000000000LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (1000000000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100000000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (10000000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (1000000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (10000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (1000000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (10000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (1000000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (10000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (1000000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000LL)) % (10LL))),(((9LL) + ((v0 / (100000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000LL)) % (10LL))),(((9LL) + ((v0 / (10000LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (10000LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000LL)) % (10LL))),(((9LL) + ((v0 / (1000LL)) % (10LL))) + (1LL))).data).data),cl_text_span(v2,((9LL) + ((v0 / (100LL)) % (10LL))),(((9LL) + ((v0 / (100LL)) % (10LL))) + ((1LL) - ((1LL) / ((1LL) + ((v0 / (100LL)) * ((v0 < (0LL)) ? (-1LL) : (1LL)))))))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10LL)) % (10LL))),(((9LL) + ((v0 / (10LL)) % (10LL))) + (1LL))).data).data)).data,cl_text_span(v2,((9LL) + (v0 % (10LL))),(((9LL) + (v0 % (10LL))) + (1LL))).data).data,((v1 == (2LL)) ? "LL" : (((v1 == (1LL)) && ((v0 < (-9007199254740991LL)) || (v0 > (9007199254740991LL)))) ? "\042" : ""))).data),"");
+return cl_text_join(((v0 == (0LL)) ? ((v1 == (2LL)) ? "0LL" : "0") : (((v1 == (2LL)) && (v0 == ((-9223372036854775807LL - 1LL)))) ? "(-9223372036854775807LL - 1LL)" : cl_text_join(cl_text_join(cl_text_join(cl_text_join((((v1 == (1LL)) && ((v0 < (-9007199254740991LL)) || (v0 > (9007199254740991LL)))) ? "\042" : ""),((v0 < (0LL)) ? "-" : "")).data,(((v0 / (10LL)) == (0LL)) ? "" : cl_text_join(cl_text_join((((v0 / (1000LL)) == (0LL)) ? "" : cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_span(v2,((9LL) + (v0 / (1000000000000000000LL))),(((9LL) + (v0 / (1000000000000000000LL))) + (((((v0 / (1000000000000000000LL)) + (10LL)) % (10LL)) + (9LL)) / (10LL)))).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000000000LL)) % (10LL))) + (((((v0 / (100000000000000000LL)) + (100LL)) % (100LL)) + (99LL)) / (100LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000000000LL)) % (10LL))) + (((((v0 / (10000000000000000LL)) + (1000LL)) % (1000LL)) + (999LL)) / (1000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000000000LL)) % (10LL))) + (((((v0 / (1000000000000000LL)) + (10000LL)) % (10000LL)) + (9999LL)) / (10000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000000LL)) % (10LL))) + (((((v0 / (100000000000000LL)) + (100000LL)) % (100000LL)) + (99999LL)) / (100000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000000LL)) % (10LL))) + (((((v0 / (10000000000000LL)) + (1000000LL)) % (1000000LL)) + (999999LL)) / (1000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000000LL)) % (10LL))) + (((((v0 / (1000000000000LL)) + (10000000LL)) % (10000000LL)) + (9999999LL)) / (10000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000000LL)) % (10LL))) + (((((v0 / (100000000000LL)) + (100000000LL)) % (100000000LL)) + (99999999LL)) / (100000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000000LL)) % (10LL))) + (((((v0 / (10000000000LL)) + (1000000000LL)) % (1000000000LL)) + (999999999LL)) / (1000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000000LL)) % (10LL))) + (((((v0 / (1000000000LL)) + (10000000000LL)) % (10000000000LL)) + (9999999999LL)) / (10000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000000LL)) % (10LL))),(((9LL) + ((v0 / (100000000LL)) % (10LL))) + (((((v0 / (100000000LL)) + (100000000000LL)) % (100000000000LL)) + (99999999999LL)) / (100000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000000LL)) % (10LL))),(((9LL) + ((v0 / (10000000LL)) % (10LL))) + (((((v0 / (10000000LL)) + (1000000000000LL)) % (1000000000000LL)) + (999999999999LL)) / (1000000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000000LL)) % (10LL))),(((9LL) + ((v0 / (1000000LL)) % (10LL))) + (((((v0 / (1000000LL)) + (10000000000000LL)) % (10000000000000LL)) + (9999999999999LL)) / (10000000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (100000LL)) % (10LL))),(((9LL) + ((v0 / (100000LL)) % (10LL))) + (((((v0 / (100000LL)) + (100000000000000LL)) % (100000000000000LL)) + (99999999999999LL)) / (100000000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10000LL)) % (10LL))),(((9LL) + ((v0 / (10000LL)) % (10LL))) + (((((v0 / (10000LL)) + (1000000000000000LL)) % (1000000000000000LL)) + (999999999999999LL)) / (1000000000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (1000LL)) % (10LL))),(((9LL) + ((v0 / (1000LL)) % (10LL))) + (1LL))).data).data),cl_text_span(v2,((9LL) + ((v0 / (100LL)) % (10LL))),(((9LL) + ((v0 / (100LL)) % (10LL))) + (((((v0 / (100LL)) + (100000000000000000LL)) % (100000000000000000LL)) + (99999999999999999LL)) / (100000000000000000LL)))).data).data,cl_text_span(v2,((9LL) + ((v0 / (10LL)) % (10LL))),(((9LL) + ((v0 / (10LL)) % (10LL))) + (1LL))).data).data)).data,cl_text_span(v2,((9LL) + (v0 % (10LL))),(((9LL) + (v0 % (10LL))) + (1LL))).data).data,((v1 == (2LL)) ? "LL" : (((v1 == (1LL)) && ((v0 < (-9007199254740991LL)) || (v0 > (9007199254740991LL)))) ? "\042" : ""))).data)),"");
 }
 static V w_showNumber(V v0,V v1,V t2){
 if(v1<0LL||v1>2LL) cl_stop("argument-range");
@@ -3021,7 +3021,7 @@ if(v1<0LL||v1>64LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_signedCoefficient(v0,v1,v2);}
 static long long f_zeroMultiple(long long v0, const long long v1[16], const long long v2[16]) {
-    long long v3 = ((((((((((((((((((((v1[(0LL)] / v0) == v2[(0LL)]) && ((v1[(1LL)] / v0) == v2[(1LL)])) && ((v1[(2LL)] / v0) == v2[(2LL)])) && ((v1[(3LL)] / v0) == v2[(3LL)])) && (((((((v1[(0LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(1LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(2LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(3LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL))) && ((v1[(4LL)] / v0) == v2[(4LL)])) && ((v1[(5LL)] / v0) == v2[(5LL)])) && ((v1[(6LL)] / v0) == v2[(6LL)])) && ((v1[(7LL)] / v0) == v2[(7LL)])) && ((v1[(8LL)] / v0) == v2[(8LL)])) && ((v1[(9LL)] / v0) == v2[(9LL)])) && ((v1[(10LL)] / v0) == v2[(10LL)])) && ((v1[(11LL)] / v0) == v2[(11LL)])) && ((v1[(12LL)] / v0) == v2[(12LL)])) && ((v1[(13LL)] / v0) == v2[(13LL)])) && ((v1[(14LL)] / v0) == v2[(14LL)])) && ((v1[(15LL)] / v0) == v2[(15LL)])) && (((((((((((((((v1[(4LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(5LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(6LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(7LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(8LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(9LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(10LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(11LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(12LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(13LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(14LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(15LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL))) == (0LL))) ? (1LL) : (0LL));
+    long long v3 = ((((((((((((((((((((v1[(0LL)] / v0) == v2[(0LL)]) && ((v1[(1LL)] / v0) == v2[(1LL)])) && ((v1[(2LL)] / v0) == v2[(2LL)])) && ((v1[(3LL)] / v0) == v2[(3LL)])) && ((((((v1[(0LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(1LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(2LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) == (((v1[(3LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL)))) && ((v1[(4LL)] / v0) == v2[(4LL)])) && ((v1[(5LL)] / v0) == v2[(5LL)])) && ((v1[(6LL)] / v0) == v2[(6LL)])) && ((v1[(7LL)] / v0) == v2[(7LL)])) && ((v1[(8LL)] / v0) == v2[(8LL)])) && ((v1[(9LL)] / v0) == v2[(9LL)])) && ((v1[(10LL)] / v0) == v2[(10LL)])) && ((v1[(11LL)] / v0) == v2[(11LL)])) && ((v1[(12LL)] / v0) == v2[(12LL)])) && ((v1[(13LL)] / v0) == v2[(13LL)])) && ((v1[(14LL)] / v0) == v2[(14LL)])) && ((v1[(15LL)] / v0) == v2[(15LL)])) && ((((((((((((((v1[(4LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL)) + (((v1[(5LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(6LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(7LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(8LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(9LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(10LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(11LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(12LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(13LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) + (((v1[(14LL)] % v0) - (72057594037927936LL)) % (72057594037927936LL))) == (((v1[(15LL)] % v0) + (72057594037927936LL)) % (72057594037927936LL)))) ? (1LL) : (0LL));
     return v3;
 }
 static V z_zeroMultiple(V v0,const V v1[16],const V v2[16]){
@@ -6759,6 +6759,9 @@ if(v3<0LL||v3>8LL) cl_stop("argument-range");
 if(!(((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))))) cl_stop("precondition");
 struct cl_string out=f_functionHead(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_bindingText(const char *v0, long long v1, long long v2, long long v3) {
+if(((v3 == (2LL)) || ((v3 == (3LL)) && (v2 == (0LL))))){
+return cl_text_join(";\012","");
+}
 struct cl_string s4=f_widthText(v0, v1);
 const char *v4=s4.data;
 if((v3 < (2LL))){
@@ -6767,10 +6770,7 @@ return cl_text_join(cl_text_join(((v2 == (1LL)) ? "    struct cl_string s" : "  
 if((v3 == (4LL))){
 return cl_text_join(cl_text_join(((v2 == (1LL)) ? "    return s" : "    return v"),v4).data,";\012}\012");
 }
-if(((v3 == (3LL)) && (v2 == (1LL)))){
 return cl_text_join(cl_text_join(cl_text_join(cl_text_join(";\012    const char *v",v4).data," = s").data,v4).data,".data;\012");
-}
-return cl_text_join(";\012","");
 }
 static V w_bindingText(V t0,V v1,V v2,V v3){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
@@ -6780,7 +6780,7 @@ if(v3<0LL||v3>4LL) cl_stop("argument-range");
 if(!((cl_text_different(v0,"0123456789")==0))) cl_stop("precondition");
 struct cl_string out=f_bindingText(v0,v1,v2,v3);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_tempDeclaration(const char *v0, long long v1) {
-return cl_text_join("{",((v1 == (0LL)) ? "" : cl_text_join(cl_text_join(cl_text_join("V t[",((v1 < (10LL)) ? "" : cl_text_span(v0,(v1 / (10LL)),((v1 / (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data).data,"];").data));
+return cl_text_join("{",((v1 == (0LL)) ? "" : cl_text_join(cl_text_join("V t[",f_widthText(v0, v1).data).data,"];").data));
 }
 static V w_tempDeclaration(V t0,V v1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
@@ -6788,7 +6788,7 @@ if(v1<0LL||v1>64LL) cl_stop("argument-range");
 if(!((cl_text_different(v0,"0123456789")==0))) cl_stop("precondition");
 struct cl_string out=f_tempDeclaration(v0,v1);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_literalDeclaration(const char *v0, long long v1) {
-return cl_text_join(((v1 == (0LL)) ? "" : cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join("static V l[",((v1 < (10000LL)) ? "" : cl_text_span(v0,(v1 / (10000LL)),((v1 / (10000LL)) + (1LL))).data)).data,((v1 < (1000LL)) ? "" : cl_text_span(v0,((v1 / (1000LL)) % (10LL)),(((v1 / (1000LL)) % (10LL)) + (1LL))).data)).data,((v1 < (100LL)) ? "" : cl_text_span(v0,((v1 / (100LL)) % (10LL)),(((v1 / (100LL)) % (10LL)) + (1LL))).data)).data,((v1 < (10LL)) ? "" : cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + (1LL))).data)).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data).data,"];").data),"cl_enter();\012");
+return cl_text_join(((v1 == (0LL)) ? "" : cl_text_join(cl_text_join("static V l[",cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_span(v0,(v1 / (10000LL)),((v1 / (10000LL)) + ((v1 + (55536LL)) / (65536LL)))).data,cl_text_span(v0,((v1 / (1000LL)) % (10LL)),(((v1 / (1000LL)) % (10LL)) + ((v1 + (64536LL)) / (65536LL)))).data).data,cl_text_span(v0,((v1 / (100LL)) % (10LL)),(((v1 / (100LL)) % (10LL)) + ((v1 + (65436LL)) / (65536LL)))).data).data,cl_text_span(v0,((v1 / (10LL)) % (10LL)),(((v1 / (10LL)) % (10LL)) + ((v1 + (65526LL)) / (65536LL)))).data).data,cl_text_span(v0,(v1 % (10LL)),((v1 % (10LL)) + (1LL))).data).data).data,"];").data),"cl_enter();\012");
 }
 static V w_literalDeclaration(V t0,V v1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
@@ -7038,20 +7038,20 @@ if(v2<0LL||v2>5LL) cl_stop("argument-range");
 if(!((cl_text_different(v0,"0123456789")==0))) cl_stop("precondition");
 struct cl_string out=f_textInput(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
 static struct cl_string f_numberInput(const char *v0, long long v1, long long v2, long long v3, long long v4) {
-struct cl_string s5=cl_text_span(v0,v1,(v1 + (1LL)));
+struct cl_string s5=cl_text_join(((v2 == (0LL)) ? "" : f_widthText(v0, v2).data),"");
 const char *v5=s5.data;
-struct cl_string s6=f_widthText(v0, v2);
-const char *v6=s6.data;
 if((v4 >= (2LL))){
-return cl_text_join(((v2 == (0LL)) ? "" : cl_text_join(cl_text_join("for(int j=0;j<",v6).data,";++j) ").data),"if(v");
+return cl_text_join(((v2 == (0LL)) ? "" : cl_text_join(cl_text_join("for(int j=0;j<",v5).data,";++j) ").data),"if(v");
 }
+struct cl_string s6=cl_text_span(v0,v1,(v1 + (1LL)));
+const char *v6=s6.data;
 if((v4 == (0LL))){
 if((v2 == (0LL))){
 return cl_text_join("    if (v","");
 }
-return cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(((v3 > (0LL)) ? "    long long *v" : "    const long long *v"),v5).data," = input").data,v5).data,".data;\012    for (int j=0; j<").data,v6).data,"; ++j)\012").data,"    if (v");
+return cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(((v3 > (0LL)) ? "    long long *v" : "    const long long *v"),v6).data," = input").data,v6).data,".data;\012    for (int j=0; j<").data,v5).data,"; ++j)\012").data,"    if (v");
 }
-return cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join(cl_text_join("    long long v",v5).data,((v2 == (0LL)) ? ";\012" : cl_text_join(cl_text_join(cl_text_join(cl_text_join("[",v6).data,"];\012    for(int j=0; j<").data,v6).data,"; ++j) {\012").data)).data,"    errno=0;\012    v").data,v5).data,((v2 == (0LL)) ? "" : "[j]")).data,"=strtoll(argv[");
+return cl_text_join(cl_text_join(cl_text_join("    long long v",v6).data,((v2 == (0LL)) ? ";\012" : cl_text_join(cl_text_join(cl_text_join(cl_text_join("[",v5).data,"];\012    for(int j=0; j<").data,v5).data,"; ++j) {\012").data)).data,cl_text_join(cl_text_join(cl_text_join("    errno=0;\012    v",v6).data,((v2 == (0LL)) ? "" : "[j]")).data,"=strtoll(argv[").data);
 }
 static V w_numberInput(V t0,V v1,V v2,V v3,V v4){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
@@ -14469,12 +14469,13 @@ return cl_leave((t[0]=(2LL),t[1]=v_name,t[2]=(0LL),t[3]=v_proof,z_cachePut(t[0],
 static V z_bodyKey(V v_f){V t[5];static V l[9];cl_enter();
 {
 (z_capture());
-if(AT(b_spec,v_f)){
+V v_s=AT(b_spec,v_f);
+if(v_s){
 if(AT(b_ownedText,v_f)){
-if((t[0]=AT(b_outUnit,AT(b_spec,v_f)),t[1]=cl_literal(&l[0],"$string"),t[0]==t[1])){
+if((t[0]=AT(b_outUnit,v_s),t[1]=cl_literal(&l[0],"$string"),t[0]==t[1])){
 (t[0]=cl_literal(&l[1],"t"),z_put(t[0]));
 }
-V v_d=AT(b_uses,AT(b_spec,v_f));
+V v_d=AT(b_uses,v_s);
 while(AT(b_edge,v_d)){
 if((t[0]=AT(b_outUnit,AT(b_seen,v_d)),t[1]=cl_literal(&l[2],"$string"),t[0]==t[1])){
 (t[0]=cl_literal(&l[3],"+"),z_put(t[0]));
@@ -14487,35 +14488,36 @@ v_d=(t[0]=v_d,t[1]=(1LL),cl_add(t[0],t[1]));
 V v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_arity,v_f),t[0]<t[1])){
 (t[0]=AT(b_local,(t[0]=(t[0]=v_f,t[1]=(64LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]))),z_quote(t[0]));
-V v_p=(t[0]=(t[0]=AT(b_spec,v_f),t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
+V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1]));
 (t[0]=cl_literal(&l[4],"0123456789"),t[1]=AT(b_extent,(t[1]=v_p,z_parameterRow(t[1]))),t[2]=(t[2]=AT(b_paramUnit,v_p),t[3]=cl_literal(&l[5],"$string"),t[2]==t[3]),t[3]=AT(b_updateCount,v_p),t[4]=(0LL),w_layoutKey(t[0],t[1],t[2],t[3],t[4]));
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-if(AT(b_body,v_f)){
-return cl_leave((t[0]=AT(b_body,v_f),t[1]=(2LL),t[2]=(0LL),z_showBlock(t[0],t[1],t[2])));
-}
-v_j=(0LL);
-while((t[0]=v_j,t[1]=AT(b_nodeCount,v_f),t[0]<t[1])){
-V v_n=AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
-(t[0]=cl_literal(&l[6],"|"),z_put(t[0]));
-(t[0]=(t[0]=v_n,t[1]=(t[1]=v_f,t[2]=(32LL),cl_mul(t[1],t[2])),cl_sub(t[0],t[1])),z_num(t[0]));
-(t[0]=AT(b_nodeName,v_n),z_quote(t[0]));
-(t[0]=AT(b_nodeExpr,v_n),t[1]=(1LL),z_showExpr(t[0],t[1]));
 v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 else {
 (t[0]=v_f,t[1]=(0LL),z_moduleSignature(t[0],t[1]));
-(t[0]=AT(b_body,v_f),t[1]=(2LL),t[2]=(0LL),z_showBlock(t[0],t[1],t[2]));
+}
 V v_i=AT(b_body,v_f);
-while((t[0]=v_i,t[1]=AT(b_lastGuard,v_f),t[0]<=t[1])){
+if(v_i){
+(t[0]=v_i,t[1]=(2LL),t[2]=(0LL),z_showBlock(t[0],t[1],t[2]));
+while(((!v_s)&&(t[0]=v_i,t[1]=AT(b_lastGuard,v_f),t[0]<=t[1]))){
 if(AT(b_guardPairs,v_i)){
-(t[0]=cl_literal(&l[7],"!"),z_put(t[0]));
+(t[0]=cl_literal(&l[6],"!"),z_put(t[0]));
 (t[0]=(t[0]=v_i,t[1]=AT(b_body,v_f),cl_sub(t[0],t[1])),z_num(t[0]));
-(t[0]=cl_literal(&l[8],"="),z_put(t[0]));
+(t[0]=cl_literal(&l[7],"="),z_put(t[0]));
 (t[0]=AT(b_guardPairs,v_i),z_num(t[0]));
 }
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+}
+else {
+V v_j=(0LL);
+while((t[0]=v_j,t[1]=AT(b_nodeCount,v_f),t[0]<t[1])){
+V v_n=AT(b_order,(t[0]=(t[0]=v_f,t[1]=(32LL),cl_mul(t[0],t[1])),t[1]=v_j,cl_add(t[0],t[1])));
+(t[0]=cl_literal(&l[8],"|"),z_put(t[0]));
+(t[0]=(t[0]=v_n,t[1]=(t[1]=v_f,t[2]=(32LL),cl_mul(t[1],t[2])),cl_sub(t[0],t[1])),z_num(t[0]));
+(t[0]=AT(b_nodeName,v_n),z_quote(t[0]));
+(t[0]=AT(b_nodeExpr,v_n),t[1]=(1LL),z_showExpr(t[0],t[1]));
+v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 }
 return cl_leave((0LL));
@@ -14548,6 +14550,7 @@ return cl_leave((t[0]=v_f,t[1]=(0LL),z_showC(t[0],t[1])));
 static V z_contracts(void){V t[3];static V l[3];cl_enter();
 {
 V v_i=(1LL);
+if((!AT(b_byName,(1LL)))){
 while((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])){
 t[0]=CL_INDEX(b_byName,v_i);
 b_byName[t[0]]=v_i;
@@ -14557,41 +14560,41 @@ V v_width=(1LL);
 while((t[0]=v_width,t[1]=AT(b_pureCount,(0LL)),t[0]<t[1])){
 v_i=(1LL);
 while((t[0]=(t[0]=v_i,t[1]=v_width,cl_add(t[0],t[1])),t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])){
-V v_left=v_i;
 V v_mid=(t[0]=v_i,t[1]=v_width,cl_add(t[0],t[1]));
-V v_right=v_mid;
 V v_stop=(t[0]=(t[0]=v_mid,t[1]=v_width,cl_add(t[0],t[1])),t[1]=(t[1]=AT(b_pureCount,(0LL)),t[2]=(1LL),cl_add(t[1],t[2])),z_min(t[0],t[1]));
-V v_j=v_i;
-while((t[0]=v_j,t[1]=v_stop,t[0]<t[1])){
-if(((t[0]=v_right,t[1]=v_stop,t[0]==t[1])||((t[0]=v_left,t[1]=v_mid,t[0]<t[1])&&(t[0]=AT(b_fnName,AT(b_byName,v_left)),t[1]=AT(b_fnName,AT(b_byName,v_right)),z_precedes(t[0],t[1]))))){
-t[0]=CL_INDEX(b_mergedNames,v_j);
-b_mergedNames[t[0]]=AT(b_byName,v_left);
-v_left=(t[0]=v_left,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-else {
-t[0]=CL_INDEX(b_mergedNames,v_j);
+V v_right=v_i;
+while((t[0]=v_right,t[1]=v_mid,t[0]<t[1])){
+t[0]=CL_INDEX(b_mergedNames,(t[0]=v_right,t[1]=v_i,cl_sub(t[0],t[1])));
 b_mergedNames[t[0]]=AT(b_byName,v_right);
 v_right=(t[0]=v_right,t[1]=(1LL),cl_add(t[0],t[1]));
 }
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-while((t[0]=v_i,t[1]=v_stop,t[0]<t[1])){
+V v_left=(0LL);
+while((t[0]=v_left,t[1]=v_width,t[0]<t[1])){
+if(((t[0]=v_right,t[1]=v_stop,t[0]==t[1])||(t[0]=AT(b_fnName,AT(b_mergedNames,v_left)),t[1]=AT(b_fnName,AT(b_byName,v_right)),z_precedes(t[0],t[1])))){
 t[0]=CL_INDEX(b_byName,v_i);
-b_byName[t[0]]=AT(b_mergedNames,v_i);
+b_byName[t[0]]=AT(b_mergedNames,v_left);
+v_left=(t[0]=v_left,t[1]=(1LL),cl_add(t[0],t[1]));
+}
+else {
+t[0]=CL_INDEX(b_byName,v_i);
+b_byName[t[0]]=AT(b_byName,v_right);
+v_right=(t[0]=v_right,t[1]=(1LL),cl_add(t[0],t[1]));
+}
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
+v_i=v_stop;
 }
 v_width=(t[0]=v_width,t[1]=(2LL),cl_mul(t[0],t[1]));
 }
+}
 (t[0]=cl_literal(&l[0],"{\042version\042:1,\042contracts\042:["),z_put(t[0]));
-v_i=(1LL);
-while((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<=t[1])){
-if((t[0]=v_i,t[1]=(1LL),t[0]>t[1])){
+v_i=(0LL);
+while((t[0]=v_i,t[1]=AT(b_pureCount,(0LL)),t[0]<t[1])){
+if(v_i){
 (t[0]=cl_literal(&l[1],","),z_put(t[0]));
 }
-V v_f=AT(b_byName,v_i);
-(t[0]=v_f,t[1]=(2LL),z_showSource(t[0],t[1]));
 v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
+(t[0]=AT(b_byName,v_i),t[1]=(2LL),z_showSource(t[0],t[1]));
 }
 return cl_leave((t[0]=cl_literal(&l[2],"]}"),z_put(t[0])));
 }

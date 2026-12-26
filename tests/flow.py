@@ -1493,6 +1493,12 @@ def check_multiples():
         residue = zeros.copy()
         residue[j] = -limit + 1
         compare(-limit, residue, zeros)
+    # Identical nonzero remainders on the two sides of either equality.
+    # Reversing the last normalization sign would incorrectly admit them.
+    for first, last in ((0, 3), (4, 15)):
+        residue = zeros.copy()
+        residue[first] = residue[last] = 1
+        compare(2, residue, zeros)
     # Two opposite errors, first in one block, then across the split.
     compare(1, [1, -1] + [0] * 14, zeros)
     compare(1, [0] * 3 + [1, -1] + [0] * 11, zeros)

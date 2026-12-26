@@ -1,8 +1,7 @@
-// With |scale| <= 2^54 each signed remainder has magnitude below
-// B = 2^56. (r+B)%B is nonnegative and vanishes only for r=0.
-// A sum of 16 such terms fits i64, and opposite signs cannot cancel.
-// Compare all 16 quotients without multiplying. Test the first four
-// coordinates before the remaining twelve. Even 16 residues fit i64.
+// Check the quotients directly. For B = 2^56, |r| < |scale| <= 2^54.
+// Truncating remainders (r-B)%B are nonpositive and (r+B)%B is
+// nonnegative. Their two sides agree only when all remainders vanish.
+// Eleven terms fit i64. Check four coordinates before the other twelve.
 intent ZeroMultiple<i64>(scale: -18014398509481984..18014398509481984,
                          fact[16]: -18014398509481984..18014398509481984,
                          wanted[16]: -18014398509481984..18014398509481984) -> 0..1 {
@@ -13,10 +12,10 @@ intent ZeroMultiple<i64>(scale: -18014398509481984..18014398509481984,
         fact[1] / scale == wanted[1] &&
         fact[2] / scale == wanted[2] &&
         fact[3] / scale == wanted[3] &&
-        ((fact[0] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[1] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[2] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[3] % scale + 72057594037927936) % 72057594037927936 == 0) &&
+        ((fact[0] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[1] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[2] % scale - 72057594037927936) % 72057594037927936 ==
+         (fact[3] % scale + 72057594037927936) % 72057594037927936) &&
         fact[4] / scale == wanted[4] &&
         fact[5] / scale == wanted[5] &&
         fact[6] / scale == wanted[6] &&
@@ -29,18 +28,18 @@ intent ZeroMultiple<i64>(scale: -18014398509481984..18014398509481984,
         fact[13] / scale == wanted[13] &&
         fact[14] / scale == wanted[14] &&
         fact[15] / scale == wanted[15] &&
-        ((fact[4] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[5] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[6] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[7] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[8] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[9] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[10] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[11] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[12] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[13] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[14] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[15] % scale + 72057594037927936) % 72057594037927936 == 0) ? 1 : 0);
+        ((fact[4] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[5] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[6] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[7] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[8] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[9] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[10] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[11] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[12] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[13] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[14] % scale - 72057594037927936) % 72057594037927936 ==
+         (fact[15] % scale + 72057594037927936) % 72057594037927936) ? 1 : 0);
 }
 fn zeroMultiple implements ZeroMultiple {
     return [fact,scale,wanted] =
@@ -48,10 +47,10 @@ fn zeroMultiple implements ZeroMultiple {
         fact[1] / scale == wanted[1] &&
         fact[2] / scale == wanted[2] &&
         fact[3] / scale == wanted[3] &&
-        ((fact[0] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[1] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[2] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[3] % scale + 72057594037927936) % 72057594037927936 == 0) &&
+        ((fact[0] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[1] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[2] % scale - 72057594037927936) % 72057594037927936 ==
+         (fact[3] % scale + 72057594037927936) % 72057594037927936) &&
         fact[4] / scale == wanted[4] &&
         fact[5] / scale == wanted[5] &&
         fact[6] / scale == wanted[6] &&
@@ -64,18 +63,18 @@ fn zeroMultiple implements ZeroMultiple {
         fact[13] / scale == wanted[13] &&
         fact[14] / scale == wanted[14] &&
         fact[15] / scale == wanted[15] &&
-        ((fact[4] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[5] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[6] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[7] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[8] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[9] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[10] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[11] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[12] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[13] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[14] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[15] % scale + 72057594037927936) % 72057594037927936 == 0) ? 1 : 0;
+        ((fact[4] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[5] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[6] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[7] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[8] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[9] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[10] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[11] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[12] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[13] % scale - 72057594037927936) % 72057594037927936 +
+         (fact[14] % scale - 72057594037927936) % 72057594037927936 ==
+         (fact[15] % scale + 72057594037927936) % 72057594037927936) ? 1 : 0;
 }
 
 // Only + and * permit reordering a pair of symbolic operands. Numeric

@@ -154,12 +154,14 @@ proc showView implements ShowView {
 intent LayoutKey<i64>(digits: string, width: 0..1024, asText: 0..1, writes: 0..16, exported: 0..1) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == (exported == 1 ? "_" + (asText == 1 ? "t" :
-        digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) :
-        (asText == 1 ? "t" : "") + (writes > 0 ? "!" : "") + (width == 0 ? "" :
-        ",[" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "]")) &&
+    ensures result == (exported == 1 ? "" :
+        (asText == 1 ? "t" : "") + (writes > 0 ? "!" : "")) +
+        (exported == 1 && asText == 1 ? "_t" :
+        exported == 0 && width == 0 ? "" :
+        (exported == 1 ? "_" : ",[") +
+        (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +
+        (exported == 1 ? "" : "]")) &&
         #result <= 9;
 }
 proc layoutKey implements LayoutKey {
@@ -433,14 +435,15 @@ proc functionHead implements FunctionHead {
 intent BindingText(digits: string, position: 0..39, asText: 0..1, mode: 0..4) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == (mode < 2 ?
-        (asText == 1 ? "    struct cl_string s" : "    long long v") + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) +
-        (mode == 0 ? " = " : "") : mode == 4 ?
-        (asText == 1 ? "    return s" : "    return v") + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + ";\n}\n" :
-        mode == 3 && asText == 1 ?
-        ";\n    const char *v" + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + " = s" + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + ".data;\n" : ";\n");
+    ensures result == (mode == 2 || (mode == 3 && asText == 0) ? ";\n" :
+        (mode < 2 ? (asText == 1 ? "    struct cl_string s" : "    long long v") :
+        mode == 4 ? (asText == 1 ? "    return s" : "    return v") :
+        ";\n    const char *v" + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + " = s") +
+        (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) +
+        (mode == 4 ? ";\n}\n" : mode == 3 ? ".data;\n" : mode == 0 ? " = " : ""));
 }
 proc bindingText implements BindingText {
+    [mode,asText] if (mode == 2 || (mode == 3 && asText == 0)) { [] return ";\n"; }
     [widthText,digits,position] var index: string = widthText(digits,position);
     [mode] if (mode < 2) {
         [asText,index,mode] return (asText == 1 ? "    struct cl_string s" : "    long long v") + index +
@@ -449,41 +452,39 @@ proc bindingText implements BindingText {
     [mode] if (mode == 4) {
         [asText,index] return (asText == 1 ? "    return s" : "    return v") + index + ";\n}\n";
     }
-    [mode,asText] if (mode == 3 && asText == 1) {
-        [index] return ";\n    const char *v" + index + " = s" + index + ".data;\n";
-    }
-    [] return ";\n";
+    [index] return ";\n    const char *v" + index + " = s" + index + ".data;\n";
 }
 
 // Keep the two independent storage bounds in separate proofs.
 intent TempDeclaration(digits: string, words: 0..64) -> string {
-    uses [];
+    uses [WidthText];
     requires digits == "0123456789";
     ensures result == "{" + (words == 0 ? "" : "V t[" +
-        (words < 10 ? "" : digits[words/10:words/10+1]) + digits[words%10:words%10+1] + "];");
+        (digits[words/10:words/10+(words+1014)/1024] + digits[words%10:words%10+1]) + "];");
 }
 proc tempDeclaration implements TempDeclaration {
-    [digits,words] return "{" + (words == 0 ? "" : "V t[" +
-        (words < 10 ? "" : digits[words/10:words/10+1]) + digits[words%10:words%10+1] + "];");
+    [digits,words,widthText] return "{" + (words == 0 ? "" : "V t[" + widthText(digits,words) + "];");
 }
 
+// For each place p, (literals + (65536 - p)) / 65536 is exactly
+// the span length, zero before p and one from p through 65535.
 intent LiteralDeclaration(digits: string, literals: 0..65535) -> string {
     uses [];
     requires digits == "0123456789";
     ensures result == (literals == 0 ? "" : "static V l[" +
-        (literals < 10000 ? "" : digits[literals/10000:literals/10000+1]) +
-        (literals < 1000 ? "" : digits[literals/1000%10:literals/1000%10+1]) +
-        (literals < 100 ? "" : digits[literals/100%10:literals/100%10+1]) +
-        (literals < 10 ? "" : digits[literals/10%10:literals/10%10+1]) +
-        digits[literals%10:literals%10+1] + "];") + "cl_enter();\n";
+        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
+        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
+        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
+        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
 }
 proc literalDeclaration implements LiteralDeclaration {
     [digits,literals] return (literals == 0 ? "" : "static V l[" +
-        (literals < 10000 ? "" : digits[literals/10000:literals/10000+1]) +
-        (literals < 1000 ? "" : digits[literals/1000%10:literals/1000%10+1]) +
-        (literals < 100 ? "" : digits[literals/100%10:literals/100%10+1]) +
-        (literals < 10 ? "" : digits[literals/10%10:literals/10%10+1]) +
-        digits[literals%10:literals%10+1] + "];") + "cl_enter();\n";
+        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
+        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
+        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
+        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
 }
 
 // Mode 0 passes public module inputs by value. Modes 1 and 2 spell
@@ -774,22 +775,23 @@ proc textInput implements TextInput {
 intent NumberInput<i64>(digits: string, position: 0..7, width: 0..1024, writes: 0..16, mode: 0..3) -> string {
     uses [WidthText];
     requires digits == "0123456789";
-    ensures result == (mode >= 2 ? (width == 0 ? "" : "for(int j=0;j<" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + ";++j) ") + "if(v" :
-        mode == 1 ? "    long long v" + digits[position:position+1] +
-        (width == 0 ? ";\n" : "[" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "];\n    for(int j=0; j<" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "; ++j) {\n") +
-        "    errno=0;\n    v" + digits[position:position+1] + (width == 0 ? "" : "[j]") + "=strtoll(argv[" :
-        (width == 0 ? "" : (writes > 0 ? "    long long *v" : "    const long long *v") +
-        digits[position:position+1] + " = input" + digits[position:position+1] + ".data;\n    for (int j=0; j<" +
-        (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
-        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "; ++j)\n") + "    if (v");
+    ensures result == (mode == 1 ? "    long long v" + digits[position:position+1] : "") +
+        (width == 0 ? (mode == 1 ? ";\n" : "") :
+            (mode >= 2 ? "for(int j=0;j<" :
+            mode == 1 ? "[" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+            digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "];\n    for(int j=0; j<" :
+            (writes > 0 ? "    long long *v" : "    const long long *v") +
+            digits[position:position+1] + " = input" + digits[position:position+1] + ".data;\n    for (int j=0; j<") +
+            (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+            digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +
+            (mode >= 2 ? ";++j) " : mode == 1 ? "; ++j) {\n" : "; ++j)\n")) +
+        (mode >= 2 ? "if(v" : mode == 1 ? "    errno=0;\n    v" + digits[position:position+1] +
+        (width == 0 ? "" : "[j]") + "=strtoll(argv[" : "    if (v");
 }
 proc numberInput implements NumberInput {
-    [digits,position] var id: string = digits[position:position+1];
-    [digits,width,widthText] var n: string = widthText(digits,width);
+    [digits,width,widthText] var n: string = width == 0 ? "" : widthText(digits,width);
     [mode] if (mode >= 2) { [width,n] return (width == 0 ? "" : "for(int j=0;j<" + n + ";++j) ") + "if(v"; }
+    [digits,position] var id: string = digits[position:position+1];
     [mode] if (mode == 0) {
         [width] if (width == 0) { [] return "    if (v"; }
         [writes,id,n] return (writes > 0 ? "    long long *v" : "    const long long *v") +
@@ -797,7 +799,7 @@ proc numberInput implements NumberInput {
     }
     [id,width,n] return "    long long v" + id +
         (width == 0 ? ";\n" : "[" + n + "];\n    for(int j=0; j<" + n + "; ++j) {\n") +
-        "    errno=0;\n    v" + id + (width == 0 ? "" : "[j]") + "=strtoll(argv[";
+        ("    errno=0;\n    v" + id + (width == 0 ? "" : "[j]") + "=strtoll(argv[");
 }
 
 // Both limits must compare the same parameter or array element.

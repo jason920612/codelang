@@ -383,7 +383,8 @@ def check_definition_storage(buffers):
                "impl spec contract exempt inputs outLo outHi pre post multiResult nodeCount split splitSlot "
                "cut splitLine preLine postLine state visitParent schedule orderedUse paths solution cellsUsed "
                "viewCells updateSize writeCount outUnit peakCells reached pending stepId returnPoint "
-               "callParent interfaceMatch byName mergedNames"),
+               "callParent interfaceMatch byName"),
+        frames // 2: "mergedNames",
         globals_: "bufName bufLine size traceGlobal listedMode",
         rows * 8: "argLine parameter lower upper updateCount paramUnit",
         STATEMENT_ROWS: ("action stLine deps lhs rhs yes no after variable varLine guardPairs typed "
@@ -856,15 +857,15 @@ INTEGER_FUNCTIONS = ("quoteInteger", "showNumber", "integerToken", "integerHead"
 
 def check_integer_rules(functions):
     """Keep parser and emitter in agreement over the entire signed range."""
+    from prove_runtime import require
     rule = contract_rule(functions, INTEGER_FUNCTIONS, "integer spelling", "i64")
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     limit = (1 << 53) - 1
     safe = ["&&", ["<=", -limit, "x"], ["<=", "x", limit]]
     rule("quoteInteger", [["x", full]], [0, 1], ["?:", safe, 0, 1])
     quoted = ["&&", ["==", "mode", 1], ["||", ["<", "x", -limit], [">", "x", limit]]]
-    # Signed division truncates toward zero. For q = trunc(x / place),
-    # |q| <= 2**63 // 10 on every non-unit step. Hence 1/(1+|q|)
-    # is 1 only for an absent leading digit. Never negate x itself.
+    # Mirror each signed decimal remainder about index 9. For each
+    # optional place, choose the exact decimal modulus covering |x/P|.
     quote = ["?:", quoted, ["text", chr(34)], ["text", ""]]
     negative = ["<", "x", 0]
     sign = ["?:", negative, ["text", "-"], ["text", ""]]
@@ -873,8 +874,18 @@ def check_integer_rules(functions):
         divisor = 10**power
         q = ["/", "x", str(divisor) if divisor > limit else divisor] if power else "x"
         index = ["+", 9, q if power == 18 else ["%", q, 10]]
-        magnitude = ["*", q, ["?:", negative, -1, 1]]
-        width = 1 if power in (0, 1, 3) else ["-", 1, ["/", 1, ["+", 1, magnitude]]]
+        width = 1
+        if power not in (0, 1, 3):
+            # -B < q < B implies 0 < q+B < 2B, so the C remainder
+            # is in [0,B) and vanishes iff q is zero. Both sums fit
+            # even for MIN. The final division is a 0/1 presence bit.
+            bound = 10**(19-power)
+            require((1 << 63) // divisor < bound and 2*bound < (1 << 63),
+                    "decimal digit presence calculation exceeds its signed bounds")
+            modulus = str(bound) if bound > limit else bound
+            offset = str(bound-1) if bound-1 > limit else bound-1
+            residue = ["%", ["+", q, modulus], modulus]
+            width = ["/", ["+", residue, offset], modulus]
         digit = ["span", "d", index, ["+", index, width]]
         if power == 0:
             text = ["+", ["+", ["+", quote, sign], prefix], digit]
@@ -886,8 +897,9 @@ def check_integer_rules(functions):
     native = ["==", "mode", 2]
     minimum = ["&&", native, ["==", "x", full[0]]]
     rendered = ["+", text, ["?:", native, ["text", "LL"], quote]]
+    zero = ["?:", native, ["text", "0LL"], ["text", "0"]]
     rule("showNumber", [["x", full], ["mode", [0, 2]], ["d", ["string"]]], ["string"],
-         ["?:", minimum, ["text", "(-9223372036854775807LL - 1LL)"], rendered],
+         ["?:", ["==", "x", 0], zero, ["?:", minimum, ["text", "(-9223372036854775807LL - 1LL)"], rendered]],
          pre=["==", "d", ["text", "9876543210123456789"]])
     bit, octet = [0, 1], [0, 255]
     minus = ["||", ["==", "mode", 1], ["&&", ["==", "mode", 2], ["==", "minus", 1]]]
@@ -1820,21 +1832,21 @@ def decimal_digit(index, length=1):
 
 
 def count_text(key):
-    # On 0..1024 this length is one iff the place is significant.
-    # Positions end at 39, buffer counts at 512, all other counts at 1024.
-    def place(value, scale):
-        return decimal_digit(value, ["/", ["+", key, 1024 - scale], 1024])
-
-    ones = decimal_digit(["%", key, 10])
-    tens = ["/", key, 10]
-    if key == "position":
-        return ["+", place(tens, 10), ones]
-    hundreds = ["/", key, 100]
-    if key == "buffers":
-        prefix = place(hundreds, 100)
-    else:
-        prefix = ["+", decimal_digit(1, ["/", key, 1000]), place(["%", hundreds, 10], 100)]
-    return ["+", ["+", prefix, place(["%", tens, 10], 10)], ones]
+    # With 0 <= key <= base and place > 0, key + base - place
+    # reaches base exactly at the first significant digit, never 2*base.
+    base = 65536 if key == "literals" else 1024
+    top = {"position": 10, "words": 10, "buffers": 100, "literals": 10000}.get(key, 1000)
+    place, result = top, None
+    while place > 1:
+        high = ["/", key, place]
+        if place == top == 1000:   # 1024 is the largest four-digit count.
+            digit = decimal_digit(1, high)
+        else:
+            value = high if place == top else ["%", high, 10]
+            digit = decimal_digit(value, ["/", ["+", key, base - place], base])
+        result = digit if result is None else ["+", result, digit]
+        place //= 10
+    return ["+", result, decimal_digit(["%", key, 10])]
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
@@ -1850,7 +1862,7 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "e
                     "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "updateOutput", "emitBefore", "sliceBoundText")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
-                     "effectRecord", "diagnosticError")
+                     "effectRecord", "diagnosticError", "contracts")
 
 
 def stream_number(value, mode):
@@ -1973,21 +1985,21 @@ def check_format_contracts(functions):
 
     zero = ["==", "width", 0]
     command = ["==", "mode", 1]
-    array = join(["text", "["], decimal, ["text", "];\n    for(int j=0; j<"], decimal, ["text", "; ++j) {\n"])
-    parse = join(["text", "    long long v"], index, ["?:", zero, ["text", ";\n"], array],
-                 ["text", "    errno=0;\n    v"], index, ["?:", zero, ["text", ""], ["text", "[j]"]],
-                 ["text", "=strtoll(argv["])
+    native = [">=", "mode", 2]
+    declaration = ["?:", command, join(["text", "    long long v"], index), ["text", ""]]
+    array = join(["text", "["], decimal, ["text", "];\n    for(int j=0; j<"])
     writable = [">", "writes", 0]
     pointer = ["?:", writable, ["text", "    long long *v"], ["text", "    const long long *v"]]
-    view = join(pointer, index, ["text", " = input"], index, ["text", ".data;\n    for (int j=0; j<"],
-                decimal, ["text", "; ++j)\n"])
-    borrow = join(["?:", zero, ["text", ""], view], ["text", "    if (v"])
-    native = join(["text", "for(int j=0;j<"], decimal, ["text", ";++j) "])
-    checked = join(["?:", zero, ["text", ""], native], ["text", "if(v"])
+    view = join(pointer, index, ["text", " = input"], index, ["text", ".data;\n    for (int j=0; j<"])
+    start = ["?:", native, ["text", "for(int j=0;j<"], ["?:", command, array, view]]
+    end = ["?:", native, ["text", ";++j) "], choice("mode", "; ++j) {\n", "; ++j)\n")]
+    loop = ["?:", zero, choice("mode", ";\n", ""), join(start, decimal, end)]
+    parse = join(["text", "    errno=0;\n    v"], index, ["?:", zero, ["text", ""], ["text", "[j]"]],
+                 ["text", "=strtoll(argv["])
+    check_input = ["?:", native, ["text", "if(v"], ["?:", command, parse, ["text", "    if (v"]]]
     mode = ["mode", [0, 3]]
     rule("numberInput", [digits, pos, ["width", [0, 1024]], ["writes", [0, 16]], mode], ["string"],
-         ["==", "result", ["?:", [">=", "mode", 2], checked, ["?:", command, parse, borrow]]],
-         alphabet, uses=["WidthText"], width="i64")
+         ["==", "result", join(declaration, loop, check_input)], alphabet, uses=["WidthText"], width="i64")
     suffix = ["?:", zero, ["text", ""], ["text", "[j]"]]
     operator = ["?:", ["==", "mode", 0], choice("upperSide", " > ", " < "), choice("upperSide", ">", "<")]
     rule("boundOperator", [digits, pos, ["width", [0, 1024]], mode, ["upperSide", bit]], ["string"],
@@ -2037,33 +2049,25 @@ def check_format_contracts(functions):
                             ["writes", [0, 16]], ["mode", [0, 2]]], ["string"], ["==", "result", formal],
          ["&&", valid, ["||", ["==", "width", 0], ["==", "asText", 0]]], uses=["ArgType", "WidthText"], width="i64")
 
-    def places(key, top):
-        place = top
-        while place > 1:
-            high = ["/", key, place]
-            value = high if place == top else ["%", high, 10]
-            yield ["?:", ["<", key, place], ["text", ""], decimal_digit(value)]
-            place //= 10
-        yield decimal_digit(["%", key, 10])
-
     index = count_text("position")
-    prefix = join(choice("asText", "    struct cl_string s", "    long long v"), index,
-                  ["?:", ["==", "mode", 0], ["text", " = "], ["text", ""]])
-    result = join(choice("asText", "    return s", "    return v"), index, ["text", ";\n}\n"])
-    alias = join(["text", ";\n    const char *v"], index, ["text", " = s"], index, ["text", ".data;\n"])
-    ending = ["?:", ["&&", ["==", "mode", 3], ["==", "asText", 1]], alias, ["text", ";\n"]]
-    binding = ["?:", ["<", "mode", 2], prefix, ["?:", ["==", "mode", 4], result, ending]]
+    simple = ["||", ["==", "mode", 2], ["&&", ["==", "mode", 3], ["==", "asText", 0]]]
+    alias = join(["text", ";\n    const char *v"], index, ["text", " = s"])
+    prefix = ["?:", ["<", "mode", 2], choice("asText", "    struct cl_string s", "    long long v"),
+              ["?:", ["==", "mode", 4], choice("asText", "    return s", "    return v"), alias]]
+    ending = ["?:", ["==", "mode", 4], ["text", ";\n}\n"], ["?:", ["==", "mode", 3], ["text", ".data;\n"],
+              ["?:", ["==", "mode", 0], ["text", " = "], ["text", ""]]]]
+    binding = ["?:", simple, ["text", ";\n"], join(prefix, index, ending)]
     rule("bindingText", [digits, ["position", [0, 39]], ["asText", bit], ["mode", [0, 4]]],
          ["string"], ["==", "result", binding], alphabet, uses=["WidthText"])
 
-    def storage(key, prefix, top):
-        array = join(["text", prefix], *places(key, top), ["text", "];"])
+    def storage(key, prefix):
+        array = join(["text", prefix], count_text(key), ["text", "];"])
         return ["?:", ["==", key, 0], ["text", ""], array]
 
     rule("tempDeclaration", [digits, ["words", [0, 64]]], ["string"],
-         ["==", "result", join(["text", "{"], storage("words", "V t[", 10))], alphabet)
+         ["==", "result", join(["text", "{"], storage("words", "V t["))], alphabet, uses=["WidthText"])
     rule("literalDeclaration", [digits, ["literals", [0, 65535]]], ["string"],
-         ["==", "result", join(storage("literals", "static V l[", 10000), ["text", "cl_enter();\n"])], alphabet)
+         ["==", "result", join(storage("literals", "static V l["), ["text", "cl_enter();\n"])], alphabet)
 
     names = ["&&", ["&&", name_limit, [">", ["#", "rule"], 0]], ["<=", ["#", "rule"], 63]]
     record = join(["text", '{"fn":"'], "name", ["text", '","intent":"'], "rule", ["text", '"'],
@@ -2252,11 +2256,12 @@ def check_format_contracts(functions):
     # Exported layouts bind writable positions separately. In code keys
     # both markers precede the optional width. Neither uses proof units.
     text_flag = ["==", "asText", 1]
-    exported = ["+", ["text", "_"], ["?:", text_flag, ["text", "t"], decimal]]
-    local_key = join(["?:", text_flag, ["text", "t"], ["text", ""]],
-                     ["?:", [">", "writes", 0], ["text", "!"], ["text", ""]],
-                     ["?:", ["==", "width", 0], ["text", ""], join(["text", ",["], decimal, ["text", "]"])])
-    layout = ["?:", ["==", "exported", 1], exported, local_key]
+    exported = equal("exported", 1)
+    tags = join(choice("asText", "t", ""), select([">", "writes", 0], ["text", "!"], ["text", ""]))
+    width = join(choice("exported", "_", ",["), decimal, choice("exported", "", "]"))
+    scalar = ["&&", equal("exported", 0), equal("width", 0)]
+    field = select(["&&", exported, text_flag], ["text", "_t"], select(scalar, ["text", ""], width))
+    layout = join(select(exported, ["text", ""], tags), field)
     rule("layoutKey", [digits, ["width", [0, 1024]], ["asText", bit], ["writes", [0, 16]], ["exported", bit]],
          ["string"], ["&&", ["==", "result", layout], ["<=", size, 9]], alphabet, uses=["WidthText"], width="i64")
     # Version and member spelling follow the writable parameter count.
@@ -2374,9 +2379,9 @@ def check_streams(procedures, bodies):
         "emitProcs": [signature("i")], "showC": [signature("f"), signature("f", 1)], "bodyKey": [signature("f")],
         "moduleHeader": [signature("f")], "emitModule": [signature("f")], "boundary": [signature("f", 2)]})
     limit = at("pureCount")
-    key = bodies["bodyKey"][1]
-    require(key[:2] == ["if", at("spec", "f")]
-            and key[3][:1] == [signature("f")],
+    key = bodies["bodyKey"]
+    require(len(key) == 6 and key[:2] == [["do", call("capture")], ["var", "s", at("spec", "f")]]
+            and key[2][:2] == ["if", "s"] and key[2][3] == [signature("f")],
             "bodyKey: incorrect signature selection")
     raw = [">", "f", limit]
     require(bodies["showC"][0] == ["if", raw, [
@@ -2436,12 +2441,19 @@ def check_streams(procedures, bodies):
         ["do", call("num", "args")], ["set", "j", 0], ["while", remaining, [
             ["var", "p", ["+", ["*", "s", 8], "j"]], module_field, next_param]],
         stream_name("_", at("fnName", "f")), ["var", "layoutName", call("finish")]], "moduleHeader: incorrect parameter layout")
-    require(key[2][1:5] == [
+    require(key[2][2][1:] == [
         ["do", call("num", at("exempt", "f"))], ["var", "j", 0],
         ["while", params, [["do", call("quote", parameter)],
-                           ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]], key_field, next_param]],
-        ["if", at("body", "f"), [["return", call("showBlock", at("body", "f"), 2, 0)]], []]],
+                           ["var", "p", ["+", ["*", "s", 8], "j"]], key_field, next_param]]],
         "bodyKey: incorrect parameter identity or array width")
+    base = ["*", "f", 32]
+    nodes = [["var", "j", 0], ["while", ["<", "j", at("nodeCount", "f")], [
+        ["var", "n", at("order", ["+", base, "j"])], ["do", call("put", ["text", "|"])],
+        ["do", call("num", ["-", "n", base])], ["do", call("quote", at("nodeName", "n"))],
+        ["do", call("showExpr", at("nodeExpr", "n"), 1)], next_param]]]
+    require(key[3] == ["var", "i", at("body", "f")] and key[4][:2] == ["if", "i"]
+            and key[4][2][:1] == [["do", call("showBlock", "i", 2, 0)]]
+            and key[4][3] == nodes and key[5] == ["return", 0], "bodyKey: incorrect block or node projection")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
     inner = at("child", ["*", "root", 8])
@@ -2640,8 +2652,31 @@ def check_reports(procedures, bodies):
         "reportProcs": [["do", call("showSource", "f", "mode")]],
         "context": [["do", call("showSource", "f", 1)]],
         "describe": [["do", call("showSource", "f", 3)]],
-        "contracts": [["do", call("showSource", "f", 2)]],
+        "contracts": [["do", call("showSource", at("byName", "i"), 2)]],
         "reuseProof": [["do", call("showSource", "f", mode)] for mode in (3, 4)]})
+
+    # Only the left run is copied. While left < width, right - i == width - left
+    # keeps the write strictly below unread right entries. The terminal suffix
+    # needs no copy. No other procedure may alter the sorted index between uses.
+    require({p["proc"] for p in procedures if {"byName", "mergedNames"}.intersection(p["uses"])} == {"contracts"},
+            "contracts: shared sort storage")
+    count = at("pureCount")
+    row, left, right = at("byName", "i"), at("mergedNames", "left"), at("byName", "right")
+    prefer = ["||", ["==", "right", "stop"], call("precedes", at("fnName", left), at("fnName", right))]
+    merge = [["var", "mid", ["+", "i", "width"]], ["var", "stop", call("min", ["+", "mid", "width"], ["+", count, 1])],
+             ["var", "right", "i"], ["while", ["<", "right", "mid"], [
+                 ["set", at("mergedNames", ["-", "right", "i"]), right], step("right")]],
+             ["var", "left", 0], ["while", ["<", "left", "width"], [
+                 ["if", prefer, [["set", row, left], step("left")], [["set", row, right], step("right")]], step("i")]],
+             ["set", "i", "stop"]]
+    require(bodies["contracts"] == [
+        ["var", "i", 1], when(["!", at("byName", 1)],
+            ["while", ["<=", "i", count], [["set", row, "i"], step("i")]], ["var", "width", 1],
+            ["while", ["<", "width", count], [["set", "i", 1], ["while", ["<=", ["+", "i", "width"], count], merge],
+                                              ["set", "width", ["*", "width", 2]]]]),
+        output('{"version":1,"contracts":['), ["set", "i", 0], ["while", ["<", "i", count], [
+            when("i", output(",")), step("i"), ["do", call("showSource", row, 2)]]],
+        ["return", call("put", ["text", "]}"])]], "contracts: incorrect sorted contract order")
 
     def spelling(graph, source):
         return ["?:", "json", ["text", graph], ["text", source]]
@@ -5014,17 +5049,17 @@ def check_guard_plan(bodies):
     # uses points to the first contiguous name. Following edge[d] as
     # a cursor can cycle or skip a directly imported string result.
     string = ["text", "$string"]
-    spec = at("spec", "f")
     dep = at("seen", "d")
-    require(bodies["bodyKey"][-2][2][0] == guard(at("ownedText", "f"),
-            guard(["==", at("outUnit", spec), string], put("t")),
-            ["var", "d", at("uses", spec)],
+    key = bodies["bodyKey"]
+    require(key[1] == ["var", "s", at("spec", "f")] and key[2][2][0] == guard(at("ownedText", "f"),
+            guard(["==", at("outUnit", "s"), string], put("t")),
+            ["var", "d", at("uses", "s")],
             ["while", at("edge", "d"), [
                 guard(["==", at("outUnit", dep), string], put("+"),
                       ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]]),
             "bodyKey: incorrect string dependency traversal")
-    require(bodies["bodyKey"][-2][3][-2:] == [
-        ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
+    require(key[3] == ["var", "i", first] and key[4][2][1:] == [
+        ["while", ["&&", ["!", "s"], ["<=", "i", at("lastGuard", "f")]], [
             guard(index, put("!"), ["do", call("num", ["-", "i", first])], put("="), ["do", call("num", index)]),
             step("i", "+")]]], "bodyKey: incorrect slice guard key")
     callee = at("spec", "g")
@@ -7237,19 +7272,20 @@ def check_range_rules(functions):
          choose(forward, exact, choose(inverse, ["/", "fact", "wanted"], 0)),
          ["!=", "fact", 0], [["plan", j, value] for j, value in enumerate(plan)])
 
-    # The quotient is compared directly. Each remainder r satisfies
-    # |r| < m, so (r+B)%B lies in [0,B) and is zero iff r=0. Even 16
-    # terms fit i64. Keep the first four axes as an independent check.
-    modulus = 4 * m
+    # |r| < m < B. Truncating (r-B)%B lies in (-B,0] and (r+B)%B
+    # lies in [0,B). They vanish only at r=0, so the sum on the left
+    # equals the last term on the right exactly for an integral ratio
+    # on every axis. Even eleven terms have magnitude below 2^60.
+    modulus = str(4 * m)
 
-    def residue(j):
-        return ["%", ["+", ["%", at("fact", j), "scale"], str(modulus)], str(modulus)]
+    def residue(j, op):
+        return ["%", [op, ["%", at("fact", j), "scale"], modulus], modulus]
 
     checks = []
     for start, end in ((0, 4), (4, 16)):
         checks.extend(["==", ["/", at("fact", j), "scale"], at("wanted", j)] for j in range(start, end))
-        total = reduce(lambda a, b: ["+", a, b], map(residue, range(start, end)))
-        checks.append(["==", total, 0])
+        lhs = reduce(lambda a, b: ["+", a, b], (residue(j, "-") for j in range(start, end - 1)))
+        checks.append(["==", lhs, residue(end - 1, "+")])
     rule("zeroMultiple", [["scale", coef], ["fact", coef, [16]], ["wanted", coef, [16]]], bit,
          choose(reduce(lambda a, b: ["&&", a, b], checks)), ["!=", "scale", 0])
 

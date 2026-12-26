@@ -900,6 +900,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_literal_layout, "incorrect string dependency traversal"),
         ("bodyKey", "(i <= lastGuard[f])", "(i < lastGuard[f])",
          check_literal_layout, "incorrect slice guard key"),
+        ("contracts", "(right < mid)", "(right <= mid)", check_format_output, "incorrect sorted contract order"),
         ("summarize", "pending[tail, 1]", "pending[tail * 0, 1]",
          check_trace_storage, "wrong reachable dependency traversal"),
         ("summarize", "callMask(((key - 1) % 32))", "callMask((key % 32))",
@@ -2256,7 +2257,17 @@ def verify_capacity(work):
     assert "1 MiB" in execute(*check, ok=False)[1] and cache.read_bytes() == before
     build(functions, "f0", 1024)
     before = cache.read_bytes()
+    # The largest merge copies 512 names. A matching baseline and the
+    # command itself must use the same sorted index after reordering.
+    reviewed = work / "reviewed.json"
+    ordered = execute(CLC, "contracts", src)[0]
+    names = [row["fn"] for row in json.loads(ordered)["contracts"]]
+    assert names == sorted(f"f{i}" for i in range(1024))
+    reviewed.write_bytes(ordered)
     build(list(reversed(functions)), "f0", 1024)
+    output, log = execute(CLC, "contracts", src, "--require-contracts", reviewed, "--incremental", cache)
+    assert output == ordered and "proof_hits=1024 " in log and "cache=unchanged" in log, log[-300:]
+    reviewed.unlink()
     assert cache.read_bytes() == before
     build(functions[:128] + procs[:896], "p0", 128)
     build(procs, "p0", 0)
