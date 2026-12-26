@@ -178,3 +178,138 @@ for mode in ordinary separate; do
     rm "$work/first" "$work/same" "$work/changed" "$work/fresh"
 done
 echo 'AMD64 record binding, updates and incremental checks passed'
+
+# The event and record locks describe the same flattened bindings.
+sample=examples/admission.clproj
+native "$seed" events "$sample" > "$work/service"
+grep -Fq '"parameter":"input.line","status":"input.status"' "$work/service"
+grep -Fq '"invariant":["state.count","state.capacity"]' "$work/service"
+grep -Fq '"updates":"state.count"' "$work/service"
+native "$seed" records "$sample" --separate > "$work/types"
+native "$seed" context "$sample" --links --require-records "$work/types" \
+    --require-events "$work/service" > "$work/graph"
+grep -Fq "\"recordFields\":$(cat "$work/types")" "$work/graph"
+native "$seed" context "$sample" admit input.status --links > "$work/refs"
+grep -Fq '"matches":[4]' "$work/refs"
+native "$seed" build "$sample" admit --module Gate --separate --require-events "$work/service" \
+    --require-records "$work/types" -o "$work/gate"
+printf 'enter\nskip\nenter\r\nenter\n' | native "$work/gate" 1 3 > "$work/out"
+printf '2\n2\n3\n3\n3\n' | cmp - "$work/out"
+status=0
+native "$work/gate" 4 3 </dev/null > "$work/out" || status=$?
+test "$status" = 2
+test ! -s "$work/out"
+status=0
+printf 'enter\nenter' | native "$work/gate" 0 3 > "$work/out" || status=$?
+test "$status" = 2
+printf '1\n-1\n' | cmp - "$work/out"
+
+# The manifest does not have to put types before the handler.
+app=$work/gate.clproj
+cp examples/admission.cl "$work/"
+sed '2,3d' "$sample" > "$app"
+reject 'record boundary' build "$app" admit --events -o "$work/rejected"
+sed -n '2,3p' "$sample" >> "$app"
+native "$seed" build "$app" admit --separate --require-events "$work/service" -o "$work/reordered"
+cmp "$work/gate" "$work/reordered"
+event_bad() {
+    sed "$2" "$sample" > "$app"
+    reject "$1" build "$app" admit --separate -o "$work/rejected"
+}
+event_bad 'missing-dependency state.capacity' 's/, state.capacity//'
+event_bad 'missing-dependency state.count' 's/state.count,/state,/'
+event_bad 'duplicate state.count' 's/state.capacity/state.count/'
+event_bad 'unused-dependency input.line' 's/state.capacity/state.capacity, input.line/'
+event_bad 'event-parameter' 's/input.line, input.status/input.status/'
+event_bad 'event-parameter' 's/input.line, input.status/input.status, input.line/'
+event_bad 'event-parameter' 's/input.status/input.unknown/'
+event_bad 'event-parameter' 's/Request(line/Request(extra:0..1, line/'
+event_bad 'event-parameter' 's/@InputStatus/@Other/'
+event_bad 'event-enum Line' 's/Line, End/End, Line/'
+event_bad 'expected' 's/input.line/"input".line/'
+event_bad 'expected' 's/input.line/input.line.extra/'
+event_bad 'expected' 's/Line, End/Line.Dot, End/'
+event_bad 'expected' 's/exports \[admit\]/exports [admit.fake]/'
+event_bad 'expected' 's/reads \[stdin\]/reads [stdin.fake]/'
+cp "$sample" "$app"
+sed 's/requires state/requires input.status==InputStatus.Line \&\& state/' \
+    examples/admission.cl > "$work/admission.cl"
+reject event-input-invariant check "$app"
+# The weakened bounds satisfy the isolated update and output contracts
+# but would let a full gate admit another person.
+sed -e 's/<state.capacity/<1000000/g' -e 's/count,state.capacity/count/' \
+    examples/admission.cl > "$work/admission.cl"
+sed '2,3d' "$sample" > "$work/plain.clproj"
+native "$seed" check "$work/plain.clproj" > "$work/out"
+reject 'event-invariant Admit' check "$app" --separate
+cp examples/admission.cl "$work/admission.cl"
+# A new type name changes only the record lock. Reordering the invariant
+# in the manifest changes only the event lock.
+sed 's/Request/Message/g' "$sample" > "$app"
+sed 's/Request/Message/g' examples/admission.cl > "$work/admission.cl"
+native "$seed" check "$app" --require-events "$work/service" > "$work/out"
+reject record-mismatch build "$app" admit --require-records "$work/types" -o "$work/rejected"
+cp examples/admission.cl "$work/admission.cl"
+sed 's/state.count, state.capacity/state.capacity, state.count/' "$sample" > "$app"
+native "$seed" check "$app" --require-records "$work/types" > "$work/out"
+reject event-mismatch build "$app" admit --require-events "$work/service" -o "$work/rejected"
+
+# Each of two separate parameters may also be a whole record.
+sed -e 's/Request(line:string, status/Request(line:string); record Kind(status/' \
+    -e 's/input.status/tag.status/g' "$sample" > "$app"
+sed -e 's/input:Request/input:Request, tag:Kind/' -e 's/input.status/tag.status/g' \
+    examples/admission.cl > "$work/admission.cl"
+native "$seed" build "$app" admit -o "$work/whole"
+printf 'enter\n' | native "$work/whole" 0 1 > "$work/out"
+printf '1\n1\n' | cmp - "$work/out"
+cp examples/admission.cl "$work/admission.cl"
+
+# A complete one-field record works as a single event, including the
+# longest legal qualified name. Contextual dots never join quoted text.
+name=$(printf '%058d' 0 | tr 0 x)
+cat > "$work/read.cl" <<EOF
+intent Read($name:One) -> 0..9 { uses []; ensures result==$name.code; }
+fn readOne implements Read { return [$name.code] = $name.code; }
+EOF
+cat > "$app" <<EOF
+project ["read.cl"];
+record One(code:0..9);
+events readOne($name . code) reads [stdin] writes [stdout] invariant [];
+EOF
+native "$seed" build "$app" readOne -o "$work/single"
+test "$(printf '9\n' | native "$work/single")" = 9
+sed 's/ . code/ . extra/' "$app" > "$work/long.clproj"
+reject record-field-limit check "$work/long.clproj"
+
+# A warm hit must still bind the event to the exact current field list.
+for mode in ordinary separate; do
+    if [ "$mode" = ordinary ]; then set --; else set -- --separate; fi
+    cp "$sample" "$app"
+    native "$seed" build "$app" admit "$@" --incremental -o "$work/cold" \
+        <"$work/request" 2>"$work/reply" &
+    pid=$!
+    exec 3>"$work/request" 4<"$work/reply"
+    round 1 0
+    printf '%s\n' "$work/warm" >&3
+    round 0 1
+    if [ "$mode" = separate ]; then cmp "$work/gate" "$work/cold"; fi
+    cmp "$work/cold" "$work/warm"
+    if [ "$mode" = ordinary ]; then
+        sed 's/, state.capacity//' "$sample" > "$app"
+        error='missing-dependency state.capacity'
+    else
+        sed 's/input.line, input.status/input.status/' "$sample" > "$app"
+        error='event-parameter'
+    fi
+    printf '%s\n' "$work/rejected" >&3
+    exec 3>&-
+    cat <&4 > "$work/error"
+    exec 4<&-
+    status=0
+    wait "$pid" || status=$?
+    test "$status" = 1
+    grep -Fq "$error" "$work/error"
+    test ! -e "$work/rejected"
+    rm "$work/cold" "$work/warm"
+done
+echo 'AMD64 record event fields, parameter boundaries and warm checks passed'

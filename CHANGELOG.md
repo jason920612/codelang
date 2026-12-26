@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.264
+
+Windows 和 Linux AMD64 的事件宣告可引用記錄欄位。[入場計數器](examples/admission.clproj)用 `input.line`、`input.status` 接收每筆輸入，以 `state.count` 和 `state.capacity` 維持人數上限。編譯器也會拒絕用 `--events` 把記錄的一部分當作啟動引數。
+
+自舉編譯器新增整數讀入指令、跳脫字元及診斷訊息的契約。移除一個豁免程序，豁免內減少 40 條敘述。現有 655 個嚴格實作、179 個豁免程序和 306 個緩衝區。兩平台均可逐位元組重建 1.263。詳見[審查紀錄](AUDIT.md#1264-amd64-事件欄位與記錄邊界)。
+
 ## 1.263
 
 Windows 和 Linux AMD64 可在專案清單宣告具名記錄。函數以 `item:Parcel` 接收記錄，以 `Parcel{item}` 跨函數傳遞。編譯器對每個欄位分別檢查型別、依賴與寫回。`records` 和 `--require-records` 可核對欄位名稱與次序。詳見[收貨範例](examples/parcel.clproj)。

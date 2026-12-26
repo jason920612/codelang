@@ -1,0 +1,6 @@
+project modules [Gate "admission.cl" uses [] exports [admit]];
+events admit(input.line, input.status) reads [stdin] writes [stdout]
+    invariant [state.count, state.capacity];
+record GateState(count[1]:0..1000000, capacity:0..1000000);
+record Request(line:string, status:0..5 @InputStatus);
+enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];

@@ -11,8 +11,9 @@ native() { PATH='' "$@"; }
     cat compiler/amd64.cl
     sed '/^unverified proc mEmit/,$d' compiler/machine/assembler.cl
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
+    sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -53,6 +54,32 @@ check 1840f003e80 mInputProbe 3
 check 1830fee394c mInputProbe 4
 check 1850fe6394c mInputProbe 5
 check 1850ff68545 mInputProbe 6
+# Raw byte and UTF-16 input differ at exactly three reads. Every
+# relative target is a defined row or an explicit failure destination.
+row=0
+for bytes in read 120f983 104fa83f7518d 12bf983c88949 12df983 read 1c031 \
+             109f98330e983 10ac06b48 1c82948 read 12df88341 1d8f748 1c3; do
+    if [ "$bytes" = read ]; then
+        check 1c6ff480eb60f mNumberPacket "$row" 0
+        check 102c683480eb70f mNumberPacket "$row" 1
+    else
+        check "$bytes" mNumberPacket "$row" 0
+        check "$bytes" mNumberPacket "$row" 1
+    fi
+    row=$((row+1))
+done
+row=0
+for edge in '-2:' '0:je' '0:jbe' '5:je' '6:jne' '-2:' '-2:' '-1:ja' '-1:jo' '-1:jo' \
+            '7:test rcx jne' '13:je' '-1:jo' '-2:'; do
+    test "$(native "$work/mNumberTarget" "$row"):$(native "$work/mNumberBranch" "$row")" = "$edge"
+    row=$((row+1))
+done
+row=0
+for pair in '0d:\r' '0a:\n' '09:\t' '22:\"' '5c:\\'; do
+    check "1850f${pair%:*}3c" mEscapeProbe "$row"
+    test "$(native "$work/mEscapeText" "$row")" = "${pair#*:}"
+    row=$((row+1))
+done
 test "$(native "$work/mOutputSize" 1 8192)" = 176128
 test "$(native "$work/mOutputSize" 0 0)" = 20
 check 1c0c749 mMoveHead 8 -2147483648

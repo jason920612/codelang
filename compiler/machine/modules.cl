@@ -665,20 +665,38 @@ proc mRecordReset implements RecordReset {
     [] return 0;
 }
 
+// Phase 3 is a source file. In a manifest, only the events clause
+// admits field references. Enter it on the first word after a real
+// semicolon. A quoted filename or policy path never switches phases.
+intent RecordSection<i64>(phase:0..3, word:524288..67658620665855,
+                          separator:1..65535, events:1..65535) -> 0..3 {
+    uses [TokenKind,TokenText];
+    ensures result==(phase==3 ? 3 : word/65536%8==4 && word%65536==separator ? 1 :
+        phase==2 || phase==1 && word/65536%8==1 && word%65536==events ? 2 : 0);
+}
+proc mRecordSection implements RecordSection {
+    [phase] if (phase==3) { [] return 3; }
+    [tokenKind,word,tokenText,separator] if (tokenKind(word)==4 && tokenText(word)==separator) { [] return 1; }
+    [phase,tokenKind,word,tokenText,events] return phase==2 ||
+        phase==1 && tokenKind(word)==1 && tokenText(word)==events ? 2 : 0;
+}
+
 // A field reference, formal group, or explicit projection into a call.
-// Keep quoted text, arithmetic and enum match labels out of the rewrite.
-intent RecordForm<i64>(words[4]:524288..67658620665855, inList:0..1,
+// Place 1 follows ( or comma. Place 2 follows [. The manifest may
+// only fold references, never declarations or whole-record projections.
+intent RecordForm<i64>(words[4]:524288..67658620665855, phase:0..3, place:0..2,
         dot:1..65535, colon:1..65535, left:1..65535, right:1..65535) -> 0..3 {
     uses [TokenKind,TokenText];
     ensures result==((words[0]/65536)%8!=1 || (words[1]/65536)%8!=4 || (words[2]/65536)%8!=1 ? 0 :
-        words[1]%65536==dot ? 1 : inList==0 ? 0 : words[1]%65536==colon ? 2 :
+        words[1]%65536==dot ? (phase==3 || phase==2 && place>0 ? 1 : 0) :
+        phase!=3 || place!=1 ? 0 : words[1]%65536==colon ? 2 :
         words[1]%65536==left && (words[3]/65536)%8==4 && words[3]%65536==right ? 3 : 0);
 }
 proc mRecordForm implements RecordForm {
     [tokenKind,words] if (tokenKind(words[0])!=1 || tokenKind(words[1])!=4 || tokenKind(words[2])!=1) { [] return 0; }
     [tokenText,words] var middle = tokenText(words[1]);
-    [middle,dot] if (middle==dot) { [] return 1; }
-    [inList] if (inList==0) { [] return 0; }
+    [middle,dot] if (middle==dot) { [phase,place] return phase==3 || phase==2 && place>0 ? 1 : 0; }
+    [phase,place] if (phase!=3 || place!=1) { [] return 0; }
     [middle,colon] if (middle==colon) { [] return 2; }
     [middle,left,tokenKind,words,tokenText,right] return middle==left && tokenKind(words[3])==4 && tokenText(words[3])==right ? 3 : 0;
 }
@@ -1438,7 +1456,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1464,7 +1482,9 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRec
         // Compact references and parameter groups in place. Each marker
         // yields at least one token, so backward expansion never overwrites
         // a marker or an ordinary source word which is still needed.
-        [i,mRecords] if (i && mRecords[0]) {
+        [i,mRecords,tokenKind,tokens,next,tokenText] if (i ? mRecords[0] :
+                tokenKind(tokens[next])==1 && tokenText(tokens[next])=="project") {
+            [i] var phase = i ? 3 : 0;
             [next] var from = next;
             [next] var compact = next;
             [next] var expanded = next;
@@ -1473,14 +1493,15 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRec
             [from,end] while (from<end) {
                 [tokens,from] var word = tokens[from];
                 [from,next,tokenText,tokens] var prev = from==next ? 0 : tokenText(tokens[from-1]);
-                [from,end,mRecordForm,tokens,prev] var form = from+3<=end ?
-                    mRecordForm(tokens[from,4],prev=="(" || prev==",",".",":","{","}") : 0;
-                [word,tokenText,prev,from,next,tokenKind] if ((from==next || prev=="}") &&
+                [phase,mRecordSection,word] phase = mRecordSection(phase,word,";","events");
+                [from,end,mRecordForm,tokens,prev,phase] var form = phase>=2 && from+3<=end ?
+                    mRecordForm(tokens[from,4],phase,prev=="(" || prev=="," ? 1 : prev=="[" ? 2 : 0,".",":","{","}") : 0;
+                [i,word,tokenText,prev,from,next,tokenKind] if (i && (from==next || prev=="}") &&
                         tokenKind(word)==1 && tokenText(word)=="intent") {
                     [tokens,from,tokenText] scope = tokenText(tokens[from+1]);
                     [] inInputs = 1;
                 }
-                [prev,word,tokenKind,tokens,from,tokenText] if (prev=="implements" && tokenKind(word)==1 &&
+                [i,prev,word,tokenKind,tokens,from,tokenText] if (i && prev=="implements" && tokenKind(word)==1 &&
                         tokenText(tokens[from+1])=="{") { [tokenText,word] scope = tokenText(word); }
                 [word,tokenText] if (tokenText(word)==")") { [] inInputs = 0; }
                 [inInputs,prev,tokenKind,word,form] if (inInputs && (prev=="(" || prev==",") && tokenKind(word)==1 && form==0) {
@@ -1530,7 +1551,9 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRec
             }
             [tokens,expanded,end] tokens[expanded] = tokens[end];
             [expanded] end = expanded;
-            [compact,next] while (compact>next) {
+            // The manifest has only contractions. Its record templates
+            // will be indexed after compaction by the signature reader.
+            [i,compact,next] while (i && compact>next) {
                 [compact] compact = compact-1;
                 [tokens,compact] var code = -tokens[compact];
                 [code] if (code<0) {
@@ -1564,7 +1587,7 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRec
                     }
                 }
             }
-            [expanded,next] if (expanded!=next) { [issue,files,i] issue(1,"record-layout",files[i]); }
+            [i,expanded,next] if (i && expanded!=next) { [issue,files,i] issue(1,"record-layout",files[i]); }
         }
         [mEnums] if (mEnums[0]) {
             [next] var pos = next;
@@ -1698,8 +1721,9 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecords,mRec
         [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
         [mEventPolicy] var reported = mEventPolicy[4]!=0;
         [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
-        [mStartup,params,lastWidth,reported] var startup = mStartup(params,lastWidth,1,reported);
         [params,input,reported] var payload = params<=reported ? 0 : input-reported;
+        [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
+            mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
         [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,lower,upper,lastWidth] var validInput =
             mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
                 parameter[input]==mEventPolicy[4],paramUnit[input]=="InputStatus",lower[input],upper[input],lastWidth);
