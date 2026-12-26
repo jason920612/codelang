@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.284/codelang-1.284-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.284/codelang-1.284-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.285/codelang-1.285-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.285/codelang-1.285-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -348,7 +348,23 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 ./clself context examples/vertex.clproj edit mesh.normal.z --links
 ```
 
-程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準只涵蓋參數。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。跨函數傳參仍限共八個位置。
+程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準只涵蓋參數。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。跨函數傳參仍限共八個位置。
+
+#### 複製整筆記錄
+
+[整筆複製範例](examples/vertex_copy.cl)把頂點寫進陣列、修改位置，然後保存一份獨立的值。再覆寫同一格，已保存的座標仍是 `next`。
+
+```cl
+[mesh,index,source] mesh[index]=Vertex{source};
+[mesh.position.x,index,next] mesh[index].position.x=next;
+[mesh,index] var saved:Vertex=Vertex{mesh[index]};
+[mesh,index,source] mesh[index]=Vertex{source};
+[saved.position.x] return saved.position.x;
+```
+
+來源、明列的型別與目的地必須是同一個具名數值記錄。可從本地記錄、記錄陣列元素或數值記錄參數複製，也能用 `[source] saved=Vertex{source};` 覆寫現有本地值。整筆複製的索引可用整數常值或獨立純量名稱。先將計算結果或本地記錄欄位存入獨立純量，再拿來當索引。記錄陣列本身仍以零初始化。
+
+相依清單列出來源、索引和被寫入的陣列。整筆複製會展開為每個末端欄位各自的讀寫。用 `./clself context examples/vertex_copy.clproj edit mesh.normal.z --links` 可追到 `source.normal.z`、`index` 和 `saved.normal.z`。
 
 #### 將巢狀記錄交給現有函數
 
@@ -974,7 +990,7 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。選取的實作合計最多 1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一塊記憶體依專案規模分配。實作合計最多 256、512、1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 4,094、2,046、1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
 - Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取

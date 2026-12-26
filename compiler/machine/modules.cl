@@ -1375,8 +1375,8 @@ buffer mEnumIndex[65536];
 // a projection, and intent/path a declaration or pending claim. Direct
 // members use type@member and type>key retains intermediate type names.
 // Slots 65536+p hold the formal shapes.
-// 73736+i stores the local root, positive on the first leaf and
-// negative on later leaves of the same declaration.
+// 73736+i stores +(type*65536+root) on the first local leaf and
+// its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
 unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {

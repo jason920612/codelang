@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.285
+
+Windows 和 Linux AMD64 支援[整筆複製具名數值記錄](examples/vertex_copy.cl)，可從指定的陣列元素建立本地值，也可複製到另一個元素。對最多 512 個實作的專案，重用同一塊記憶體快取較長的函數。跨函數仍限八個參數位置。詳見[審查紀錄](AUDIT.md#1285-amd64-整筆複製記錄)。
+
 ## 1.284
 
 Windows 和 Linux AMD64 可以建立含 15 個以內數值欄位的本地記錄與固定長度記錄陣列，支援 `mesh[index].position.x` 讀寫與欄位依賴追蹤。傳參仍限八個位置。詳見[頂點範例](examples/vertex.clproj)及[審查紀錄](AUDIT.md#1284-amd64-本地記錄與索引)。

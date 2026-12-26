@@ -163,7 +163,7 @@ unverified proc bindName(e,f,ctx,expected) uses [mRecords,heapResult,writeRoot,r
             [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
             [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
             [k,target,e] if (k=="at" && target[e]) {
-                [d,mRecords] var group=d && d<16384 ? mRecords[73736+d] : 0;
+                [d,mRecords] var group=d && d<16384 ? mRecords[73736+d]%65536 : 0;
                 [target,e,group] if (target[e]!=group && target[e]!= -group) {
                     [issue,at,name] issue(at,"record-index",name);
                 }

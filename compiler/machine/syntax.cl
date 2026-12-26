@@ -8,11 +8,57 @@ fn mIntegerLiteral implements MachineIntegerLiteral {
     return [kind,spelling] = spelling==0 && kind=="num" ? 1 : 0;
 }
 
+// The sign marks the first leaf. Keep the declared type with every
+// field so a later copy can check the actual in-scope bindings.
+intent LocalRecordId<i64>(schema:1..65535, root:1..65535, first:0..1) -> -4294967295..4294967295 {
+    uses [];
+    ensures result==(first==1 ? schema*65536+root : -(schema*65536+root));
+}
+fn mLocalRecordId implements LocalRecordId {
+    return [first,schema,root] = first==1 ? schema*65536+root : -(schema*65536+root);
+}
+
+// A copy may read an immutable numeric formal, or a local field.
+// A scalar without a record descriptor and a borrowed view both fail.
+intent RecordCopyType<i64>(mark:-4294967295..4294967295,
+        owner:-4294967295..4294967295, formal:0..1048575) -> 0..1 {
+    uses [];
+    requires mark>=65536 || mark<= -65536;
+    ensures result==((mark<0 ? -mark : mark)/65536==
+        (formal!=0 ? formal/16 : (owner<0 ? -owner : owner)/65536) ? 1 : 0);
+}
+fn mRecordCopyType implements RecordCopyType {
+    return [mark,formal,owner] = (mark<0 ? -mark : mark)/65536==
+        (formal!=0 ? formal/16 : (owner<0 ? -owner : owner)/65536) ? 1 : 0;
+}
+
+// An index is read once per leaf. Only a literal or a scalar name
+// independent of the destination is stable throughout the copy.
+intent RecordCopyForm(kind:string, indexKind:string, decimal:0..1) -> 0..1 {
+    uses [];
+    ensures result==(kind=="id" || kind=="at" &&
+        (indexKind=="id" || indexKind=="num" && decimal==0) ? 1 : 0);
+}
+fn mRecordCopyForm implements RecordCopyForm {
+    return [kind,indexKind,decimal] = kind=="id" || kind=="at" &&
+        (indexKind=="id" || indexKind=="num" && decimal==0) ? 1 : 0;
+}
+
+intent RecordCopyEdge(name:1..65535, source:1..65535, dest:0..65535,
+        readPath:1..65535, writePath:1..65535) -> 1..65535 {
+    uses [];
+    ensures result==(name==source ? readPath : name==dest ? writePath : name);
+}
+fn mRecordCopyEdge implements RecordCopyEdge {
+    return [name,source,readPath,dest,writePath] =
+        name==source ? readPath : name==dest ? writePath : name;
+}
+
 // One local binding per terminal field. Fixed record arrays use an
 // array per field, preserving the declared element and index units.
-intent LocalRecordField(name[1]:0..65535, extentCell[1]:0..1024,
+intent LocalRecordField<i64>(name[1]:0..65535, extentCell[1]:0..1024,
         indexCell[1]:0..65535, path:1..65535, width:0..1024,
-        indexTag:0..65535, owner[1]:-65535..65535, root:-65535..65535) -> 0..0 {
+        indexTag:0..65535, owner[1]:-4294967295..4294967295, root:-4294967295..4294967295) -> 0..0 {
     uses [];
     updates name[0]=path;
     updates extentCell[0]=width;
@@ -29,14 +75,15 @@ proc mLocalRecordField implements LocalRecordField {
 }
 
 intent LocalRecordCheck(root:string, namedLength:0..1, zero:0..1,
-        reservedName:0..1) -> string {
+        reservedName:0..1, declared:1..65535, copied:0..65535, array:0..1) -> string {
     uses [];
-    ensures result==(root=="result" || reservedName==1 ? "record-binding" :
-        namedLength==1 ? "record-length" : zero==0 ? "zero-initializer" : "");
+    ensures result==(root=="result" || reservedName==1 || copied>0 && (declared!=copied || array==1) ?
+        "record-binding" : namedLength==1 ? "record-length" : copied==0 && zero==0 ? "zero-initializer" : "");
 }
 proc mLocalRecordCheck implements LocalRecordCheck {
     [root,reservedName] if (root=="result" || reservedName==1) { [] return "record-binding"; }
-    [namedLength,zero] return namedLength==1 ? "record-length" : zero==0 ? "zero-initializer" : "";
+    [copied,declared,array] if (copied!=0 && (copied!=declared || array==1)) { [] return "record-binding"; }
+    [namedLength,zero,copied] return namedLength==1 ? "record-length" : copied==0 && zero==0 ? "zero-initializer" : "";
 }
 
 intent LocalRecordCollision(root:0..65535, name:1..65535, claimed:-65535..65535,
@@ -606,15 +653,17 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+    [mRecords,i] var copying=mRecords[73736+i];
     [action,i] if (action[i]=="record") {
         [variable,i] var root=variable[i];
         [varUnit,i] var schema=varUnit[i];
         [varUnit,i] varUnit[i]=0;
         [stLine,i] var at=stLine[i];
         [rhs,i] var initial=rhs[i];
-        [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex] var fault=mLocalRecordCheck(
-            root,lengthName[i]!=0,op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial],mEnumIndex[root]!=0);
+        [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex,copying,schema,extent] var fault=mLocalRecordCheck(
+            root,lengthName[i]!=0,op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial],
+            mEnumIndex[root]!=0,schema,copying,extent[i]!=0);
         [fault] if (fault!="") { [issue,at,fault,root] issue(at,fault,root); }
         [contract,currentFn,nf] var scope=contract[currentFn[0] ? currentFn[0] : nf[0]];
         [mRecordSymbol,scope,root] var ownerKey=mRecordSymbol(scope,root,0);
@@ -651,15 +700,17 @@ unverified proc laneExpand(i,safe) uses [mLocalRecordCheck,mLocalRecordField,mLo
                 [k] k=k+1;
             }
             [peek,currentToken] if (peek(currentToken,"$string")!=":") { [issue,at,path] issue(at,"record-storage",path); }
-            [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root] mLocalRecordField(
-                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],r==i ? root : -root);
+            [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root,mLocalRecordId,schema] mLocalRecordField(
+                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],mLocalRecordId(schema,root,r==i));
             [readRange,r,varUnit] if (readRange(r) || varUnit[r]=="$string") { [issue,at,path] issue(at,"record-storage",path); }
             [action,r] action[r]="var";
             [varLine,r,i] varLine[r]=varLine[i];
             [stLine,r,at] stLine[r]=at;
             [deps,r,i] deps[r]=deps[i];
-            [rhs,r,i,initial,make,at] rhs[r]=r==i ? initial : make("num",0,at,0,0);
-            [realVar,r] if (realVar[r]) { [realText,rhs,r] realText[rhs[r]]="0.0"; }
+            [copying] if (!copying) {
+                [rhs,r,i,initial,make,at] rhs[r]=r==i ? initial : make("num",0,at,0,0);
+                [realVar,r] if (realVar[r]) { [realText,rhs,r] realText[rhs[r]]="0.0"; }
+            }
             [readWord] more=readWord(",");
             [more] if (more) {
                 [storeRow,stTop] var next=storeRow(stTop,16383);
@@ -669,36 +720,95 @@ unverified proc laneExpand(i,safe) uses [mLocalRecordCheck,mLocalRecordField,mLo
             }
         }
         [setToken,cursor,currentToken,saved,tokens] setToken(cursor,currentToken,saved,tokens[saved]);
-        [r] return r;
+        [copying] if (!copying) { [r] return r; }
     }
-    [action,i,wire,safe] if (action[i]!="set" || wire[0] || !safe) { [i] return i; }
+    [copying,action,i,wire,safe] if (!copying && (action[i]!="set" || wire[0] || !safe)) { [i] return i; }
     [lhs,i] var sink = lhs[i];
     [rhs,i] var value = rhs[i];
-    [mLaneCount,laneWidth,sink,value] var lanes = mLaneCount(laneWidth(sink,0),laneWidth(value,0));
+    [copying] var schema=copying;
+    [deps,i] var declared=deps[i];
+    [] var pos=0;
+    [] var stop=0;
+    [] var lanes=0;
+    [schema] if (schema) {
+        [sink,value] var operand=sink ? sink : value;
+        [operand] while (operand) {
+            [child,operand] var subscript=child[operand*8];
+            [mRecordCopyForm,op,operand,subscript,realText] if (!mRecordCopyForm(
+                    op[operand],op[subscript],realText[subscript]!=0)) {
+                [issue,stLine,i] issue(stLine[i],"record-copy","expected name or indexed element");
+            }
+            [operand,value,op] if (operand==value || op[operand]=="at") {
+                [has,declared,val,operand,stLine,i] has(declared,val[operand],stLine[i],1,0);
+            }
+            [operand,sink,value] operand=operand==sink ? value : 0;
+        }
+        [mRecords,schema] var layout=mRecords[schema];
+        [layout] pos=layout/16/1048576;
+        [layout] stop=layout/16%1048576;
+        [layout] lanes=layout%16;
+    } else {
+        [mLaneCount,laneWidth,sink,value] lanes=mLaneCount(laneWidth(sink,0),laneWidth(value,0));
+    }
     [lanes] if (lanes<0) { [issue,stLine,i] issue(stLine[i],"lane-width","slices differ"); }
     [lanes] if (!lanes) { [i] return i; }
     [i] var r = i;
     [] var j = 0;
     [j,lanes] while (j<lanes) {
-        [j] if (j) {
+        // An initializer already has a declaration row for every field.
+        [j,sink] if (j && !sink) { [after,r] r=after[r]; }
+        [j,sink] if (j && sink) {
             [storeRow,stTop] var next = storeRow(stTop,16383);
             [next] if (!next) { [error] error("limit"); }
             [stLine,next,i] stLine[next] = stLine[i];
             [action,next] action[next] = "set";
-            // Every lane reads and writes the same names, so the list is shared.
+            // Ordinary vector lanes share the same names.
             [deps,next,i] deps[next] = deps[i];
             [after,r,next] after[r] = next;
             [next] r = next;
         }
-        [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0);
+        [sink] if (sink) { [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0); }
         [rhs,r,laneCopy,value,j] rhs[r] = laneCopy(value,j,0,0);
+        [schema] if (schema) {
+            // Walk the flattened declaration exactly once, in field order.
+            [pos,stop] if (pos>=stop) { [issue,stLine,i,schema] issue(stLine[i],"record-layout",schema); }
+            [tokenText,tokens,pos] var member=tokenText(tokens[pos]);
+            [pos,stop,tokenText,tokens] while (pos<stop && tokenText(tokens[pos])!=",") { [pos] pos=pos+1; }
+            [pos] pos=pos+1;
+            [sink,mRecordKey,val,member,variable,r] var dest=sink ? mRecordKey(val[sink],member) : variable[r];
+            [mRecordKey,val,value,member] var source=mRecordKey(val[value],member);
+            [dest,source] if (!dest || !source) { [issue,stLine,i,schema] issue(stLine[i],"record-field-limit",schema); }
+            [sink] if (sink) {
+                [val,lhs,r,dest] val[lhs[r]]=dest;
+                [mRecords,r,schema] mRecords[73736+r]=schema*65536;
+            }
+            [val,rhs,r,source] val[rhs[r]]=source;
+
+            // Project only the declared roots. The normal binder still
+            // checks the index dependencies and rejects every extra edge.
+            [nextIndex,edgeTop] var base=nextIndex(edgeTop[0],65536);
+            [base] if (!base) { [error] error("limit"); }
+            [edgeWindow] edgeWindow[0]=0;
+            [base] var out=base;
+            [declared] var linkId=declared;
+            [edge,linkId] while (edge[linkId]) {
+                [mRecordCopyEdge,edge,linkId,val,value,op,sink,source,dest] var name=mRecordCopyEdge(
+                    edge[linkId],val[value],op[sink]=="at" ? val[sink] : 0,source,dest);
+                [declareEdge,edgeIndex,name,edge,out,base] out=declareEdge(edgeIndex[name,1],edge[out,1],base,out,name);
+                [out] if (out<0) { [issue,stLine,i,name] issue(stLine[i],"duplicate",name); }
+                [out] if (!out) { [error] error("limit"); }
+                [linkId] linkId=linkId+1;
+            }
+            [finishEdges,edgeTop,base,out,edge,seen] var head=finishEdges(edgeTop,base,out,edge[out],seen[out]);
+            [deps,r,head] deps[r]=head;
+        }
         [j] j = j+1;
     }
     [r] return r;
 }
 // Decode one row. A source expression statement begins with a name,
 // so its first expression is an assignment target or the complete call.
-unverified proc procBlock(safe,json) uses [varUnit,need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
+unverified proc procBlock(safe,json) uses [mRecords,varUnit,need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
     [json] if (json) { [need] need("["); }
     [storeRow,stTop] var i = storeRow(stTop,16383);
     [i] if (!i) { [error] error("limit"); }
@@ -743,9 +853,17 @@ unverified proc procBlock(safe,json) uses [varUnit,need,storeRow,stTop,error,stL
         [lhs,i,first] lhs[i] = first;
         [json] if (json) { [need] need(","); }
     }
+    [k,action,i,safe,json,tokenKind,currentToken,mRecords,tokenText,tokens,nextToken,cursor] if (
+        (k=="set" || action[i]=="record") && safe && !json &&
+        tokenKind(currentToken[0])==1 && mRecords[tokenText(currentToken[0])]>=16777216 &&
+        tokenText(tokens[nextToken(cursor,currentToken)])=="{") {
+        [mRecords,i,readWord] mRecords[73736+i]=readWord(-2);
+        [need] need("{");
+    }
     [k] var branch = k=="if" || k=="while";
     [branch,json] if (branch && !json) { [need] need("("); }
     [rhs,i,k,json,first,graphExpr] rhs[i] = !json && k=="do" ? first : graphExpr(json);
+    [mRecords,i] if (mRecords[73736+i]) { [need] need("}"); }
     [branch] if (branch) {
         [need,json] need(json ? "," : ")");
     } else {

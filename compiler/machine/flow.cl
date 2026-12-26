@@ -438,7 +438,7 @@ unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -574,17 +574,37 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mLocalRecordCollision,mRec
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
+        [mRecords,i,k,op,value] if (mRecords[73736+i] && (k=="set" || k=="var" && op[value]!="num")) {
+            [l,value] var operand=l ? l : value;
+            [operand] while (operand) {
+                [target,operand] var home=target[operand];
+                [home,operand,value,slot,arity,f,mRecords,spec] var formal=
+                    !home && operand==value && slot[operand]<arity[f] ? mRecords[65536+spec[f]*8+slot[operand]] : 0;
+                [home,mRecordCopyType,mRecords,i,formal] if (home>=16384 ||
+                        !mRecordCopyType(mRecords[73736+i],mRecords[73736+home],formal)) {
+                    [issue,at,val,operand] issue(at,"record-binding",val[operand]);
+                }
+                [op,operand] if (op[operand]=="at") {
+                    [child,operand] var subscript=child[operand*8];
+                    [target,subscript] var indexHome=target[subscript];
+                    [indexHome,mRecords] if (indexHome && indexHome<16384 && mRecords[73736+indexHome]) {
+                        [issue,at,val,subscript] issue(at,"record-index",val[subscript]);
+                    }
+                }
+                [operand,l,value] operand=operand==l ? value : 0;
+            }
+        }
         [has,deps,i,at] has(deps[i],0,at,0,0);
         [k] if (k=="var") {
             [variable,i] var name = variable[i];
             [mRecords] if (mRecords[0]) {
                 // Leaf slots store values. The first also reserves the
                 // root for exactly the enclosing lexical scope.
-                [mRecords,i] var root=mRecords[73736+i];
+                [mRecords,i] var root=mRecords[73736+i]%65536;
                 [root,fnIndex,mCatalogName] if (root>0 && (fnIndex[root] || mCatalogName[root])) { [issue,at,root] issue(at,"reserved",root); }
                 [arity,f] var live=arity[f];
                 [root,live,n] while (root>=0 && live<n) {
-                    [mRecords,declSlot,live] var claimed=mRecords[73736+declSlot[live]];
+                    [mRecords,declSlot,live] var claimed=mRecords[73736+declSlot[live]]%65536;
                     [mLocalRecordCollision,root,claimed,local,f,live,name] if (mLocalRecordCollision(root,name,claimed,local[f*64+live])) {
                         [issue,at,root,name] issue(at,"duplicate",root ? root : name);
                     }

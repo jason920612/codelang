@@ -42,22 +42,27 @@ proc mPairCounter implements MachinePairCounter {
 
 // Keep a single history bank. An object has a disjoint row of the
 // largest supported width that fits every object in the current build.
-intent MachineCacheStride(total:0..4096) -> 256..1024 {
+intent MachineCacheStride(total:0..4096) -> 256..4096 {
     uses [];
-    ensures result==(total<=1024 ? 1024 : total<=2048 ? 512 : 256);
+    ensures result==(total<=256 ? 4096 : total<=512 ? 2048 :
+        total<=1024 ? 1024 : total<=2048 ? 512 : 256);
 }
 fn mCacheStride implements MachineCacheStride {
-    return [total] = total<=1024 ? 1024 : total<=2048 ? 512 : 256;
+    return [total] = total<=256 ? 4096 : total<=512 ? 2048 :
+        total<=1024 ? 1024 : total<=2048 ? 512 : 256;
 }
 
-intent MachineCacheRow(f:1..4096, stride:256..1024) -> 0..1048320 {
+intent MachineCacheRow(f:1..4096, stride:256..4096) -> 0..1048320 {
     uses [];
-    requires stride==256 || stride==512 && f<=2048 || stride==1024 && f<=1024;
-    ensures result == (stride==256 ? 256*(f-1) : stride==512 ? 512*(f-1) : 1024*(f-1))
+    requires stride==256 || stride==512 && f<=2048 || stride==1024 && f<=1024 ||
+        stride==2048 && f<=512 || stride==4096 && f<=256;
+    ensures result==(stride==4096 ? 4096*(f-1) : stride==2048 ? 2048*(f-1) :
+        stride==1024 ? 1024*(f-1) : stride==512 ? 512*(f-1) : 256*(f-1))
         && result+stride<=1048576;
 }
 fn mCacheRow implements MachineCacheRow {
-    return [stride,f] = stride==1024 ? (f-1)*1024 : stride==512 ? (f-1)*512 : (f-1)*256;
+    return [stride,f] = stride==4096 ? (f-1)*4096 : stride==2048 ? (f-1)*2048 :
+        stride==1024 ? (f-1)*1024 : stride==512 ? (f-1)*512 : (f-1)*256;
 }
 
 // Intern handles cannot cross requests. A checked body calls only these
@@ -139,7 +144,7 @@ proc mCountCode implements MachineCountCode {
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
 intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
-    binding:0..8589934591, imageBase:0..8395776, place:0..1018, bytes:4..1022, anchor:1..131071) -> -2001022..0 {
+    binding:0..8589934591, imageBase:0..8395776, place:0..4090, bytes:4..4094, anchor:1..131071) -> -2004094..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+4<=bytes;
     ensures result == (record/262144/8388608!=0 ?
@@ -150,7 +155,7 @@ intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
         binding/4-imageBase-place-4-2000000 : 0)
         && (result==0 || (result>= -69632 && result<= -65537) ||
             (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
-            (result>= -2001022 && result<= -1998978));
+            (result>= -2004094 && result<= -1995906));
 }
 proc mMarker implements MachineMarker {
     [record] var hint = record/262144/8388608;
@@ -168,7 +173,7 @@ proc mMarker implements MachineMarker {
 // A hit consumes exactly the original label budget. No mutation on a
 // miss, including the last row when the label table is already full.
 intent MachineReuseLabels(nextLabel[1]:80000..262144, used:0..182144,
-    bytes:0..1022, eligible:0..1) -> 0..1 {
+    bytes:0..4094, eligible:0..1) -> 0..1 {
     uses [];
     updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
         nextLabel[0]+used : nextLabel[0];
@@ -714,7 +719,7 @@ unverified proc mBlock(f,i,n) uses [heapResult,memOffset,spec,updateSize,updateI
 }
 
 // Code is local to a single build session with one fixed target. Each
-// 256-, 512- or 1024-cell row holds a length, label count and bytes or relocation markers.
+// 256- to 4096-cell row holds a length, label count and bytes or relocation markers.
 // A negative cell replaces four bytes. -1..-9 encode runtime names,
 // -65537..-69632 checked calls, -100001..-108192 fresh allocations,
 // -368930..-631070 literal references, and delta-2000000 local jumps.
@@ -728,7 +733,7 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
-    [mCacheStride,mCatalog] var stride = mCacheStride(mCatalog[0]);
+    [mCacheStride,mCatalog,nf] var stride = mCacheStride(mCatalog[0] ? mCatalog[0] : nf[0]);
     [mCacheRow,objectId,stride] var base = mCacheRow(objectId,stride);
     [spec,f] var s = spec[f];
     // Relative expression positions are fixed by the complete body key
@@ -754,14 +759,14 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
         // An expanded assignment can share a proof with handwritten
         // statements. The original slice nodes still precede its copies,
         // shifting later string references. Keep the displacement of
-        // every assignment in the native key, relative to this body only.
+        // each assignment and initializer in the native key relative to this body.
         [body,f] if (body[f]) {
             [f] var next = f+1;
             [next,nf,body] while (next<=nf[0] && !body[next]) { [next] next = next+1; }
             [next,nf,body,stTop] var stop = next<=nf[0] ? body[next] : stTop[0]+1;
             [body,f] var rowId = body[f];
             [rowId,stop] while (rowId<stop) {
-                [action,rowId] if (action[rowId]=="set") {
+                [action,rowId] if (action[rowId]=="set" || action[rowId]=="var") {
                     [put] put("@");
                     [num,rhs,rowId,anchor] num(rhs[rowId]-anchor);
                 }
