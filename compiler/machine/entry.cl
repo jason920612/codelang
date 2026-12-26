@@ -12,12 +12,24 @@ proc mDisplacement implements MachineDisplacement {
     [position] return -8*(position+1);
 }
 
+// An event handler has one line input after its persistent arguments.
+// A negative result rejects a missing or array-valued last parameter.
+intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1) -> -1..8 {
+    uses [];
+    ensures result == (events==0 ? params : params==0 || lastWidth!=0 ? -1 : params-1);
+}
+proc mStartup implements MachineStartup {
+    [events] if (events==0) { [params] return params; }
+    [lastWidth] if (lastWidth!=0) { [] return -1; }
+    [params] return params-1;
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[9];
+buffer mFlags[10];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
@@ -106,13 +118,19 @@ unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish] {
+unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
     [spec,f] var s = spec[f];
-    [mConsoleStart,entryOffset,arity,f,extent,parameterRow,s] mConsoleStart(entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
+    [mFlags] var events = mFlags[9];
+    [arity,f] var n = arity[f];
+    [mStartup,n,extent,parameterRow,s,events] var startup = mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events);
+    [startup] if (startup<0) {
+        [mError] return mError("--events requires a final string or integer parameter");
+    }
+    [mConsoleStart,entryOffset,startup,extent,parameterRow,s] mConsoleStart(entryOffset(1,startup,extent[parameterRow(s*8),8]));
     [mRaw] mRaw("55 4889e5 4881ec00020000");
     [] var j = 0;
     [] var changed = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [j,startup] while (j<startup) {
         [s,j] var p = s*8+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
         [w] if (w) {
@@ -132,10 +150,24 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
         }
         [j] j = j+1;
     }
+    // Keep the frame and its array storage across calls. The line is
+    // valid only until the handler's result has been written.
+    [events] if (events) {
+        [mSession] mSession();
+        [s,startup] var input = s*8+startup;
+        [paramUnit,input] if (paramUnit[input]!="$string") {
+            [mRaw] mRaw("4889c6");
+            [mCall] mCall("io_integer");
+            [mGuard,input] mGuard(input,"bad");
+        }
+        [mLocal,startup] mLocal(startup,1);
+        [] changed = 0;
+    }
     [mCheckedCall,f] mCheckedCall(f,"bad");
     [outUnit,s] var isText = outUnit[s]=="$string";
     [mBegin,isText,changed] mBegin((isText ? 4096 : 20)+21*changed);
     [mAppend,isText] mAppend(isText);
+    [events] if (events) { [mFinish] return mFinish(); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;

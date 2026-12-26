@@ -92,26 +92,38 @@ unverified proc mProofStore() uses [mError,size,mAlias,mBss,mBuiltin,mRip,mJump,
     [] return 0;
 }
 
-// One successful command per line. Blank lines repeat check or -o -.
-// File builds take a fresh UTF-8 output path. EOF ends the session.
-// The command, source path, target and policy flags remain fixed.
-unverified proc mSession() uses [mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
+// The application and compiler share the same bounded LF/CRLF reader.
+// For an event, return the byte string in RAX without interning it.
+// Only the compiler protocol rotates proof banks or clears state.
+unverified proc mSession() uses [mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
     [mBss] var line = mBss(4097);
-    [mJump] mJump("proof_round");
-    [mMark] mMark("proof_wait");
-    [mCall] mCall("flush");
-    [mMessage] mMessage("incremental verified=");
-    [mRip,bufIndex] mRip(139,0,71000+bufIndex["pureCount"]);
-    [mRip,bufIndex] mRip(139,1,71000+bufIndex["proofHits"]);
-    [mRR] mRR(41,0,1);
-    [mCall] mCall("rt_warnNum");
-    [mMessage] mMessage(" proof_hits=");
-    [mRip,bufIndex] mRip(139,0,71000+bufIndex["proofHits"]);
-    [mCall] mCall("rt_warnNum");
-    [mMessage] mMessage(" bytes=");
-    [mRip] mRip(139,0,"published_bytes");
-    [mCall] mCall("rt_warnNum");
-    [mMessage] mMessage("\n");
+    [mFlags] var events = mFlags[9];
+    // An event stream can contain several complete lines per read.
+    // Keep the unread suffix across handler calls. A fresh BSS starts
+    // with both pointers equal. The compiler protocol still reads just
+    // one request at a time, with no change to its published images.
+    [events,mBss] var block = events ? mBss(4096) : 0;
+    [events,mBss] var head = events ? mBss(8) : 0;
+    [events,mBss] var stop = events ? mBss(8) : 0;
+    [events] if (events) {
+        [mMark] mMark("event_next");
+    } else {
+        [mJump] mJump("proof_round");
+        [mMark] mMark("proof_wait");
+        [mCall] mCall("flush");
+        [mMessage] mMessage("incremental verified=");
+        [mRip,bufIndex] mRip(139,0,71000+bufIndex["pureCount"]);
+        [mRip,bufIndex] mRip(139,1,71000+bufIndex["proofHits"]);
+        [mRR] mRR(41,0,1);
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage(" proof_hits=");
+        [mRip,bufIndex] mRip(139,0,71000+bufIndex["proofHits"]);
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage(" bytes=");
+        [mRip] mRip(139,0,"published_bytes");
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage("\n");
+    }
     [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mRip,line] mRip(141,12,line);
     [mRaw] mRaw("4c89e6 4d8dac2400100000 4531f6");
@@ -121,8 +133,15 @@ unverified proc mSession() uses [mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,m
         [mRR] mRR(137,3,0);
     }
     [mMark] mMark("proof_read");
+    [events] if (events) {
+        [mRip,head] mRip(139,0,head);
+        [mRip,stop] mRip(59,0,stop);
+        [mIf] mIf(5,"event_byte");
+        [mRip,block] mRip(141,7,block);
+    }
     [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4889d9 4889f2 41b801000000 4c8d4c2428 48c744242000000000");
+        [mRaw,events] mRaw(events ? "4889d9 4889fa 41b800100000" : "4889d9 4889f2 41b801000000");
+        [mRaw] mRaw("4c8d4c2428 48c744242000000000");
         [mApi] mApi("ReadFile");
         [mRaw] mRaw("85c0");
         [mIf] mIf(5,"proof_bytes");
@@ -137,13 +156,24 @@ unverified proc mSession() uses [mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,m
         [mMark] mMark("proof_bytes");
         [mRaw] mRaw("8b442428");
     } else {
-        [mRaw] mRaw("31c0 31ff ba01000000 0f05 4883f8fc");
+        // For block reads preserve the line cursor in R8 across read(2).
+        [mRaw,events] mRaw(events ? "4989f0 4889fe 31c0 31ff ba00100000 0f05 4c89c6 4883f8fc" :
+            "31c0 31ff ba01000000 0f05 4883f8fc");
         [mIf] mIf(4,"proof_read");
         [mRaw] mRaw("4885c0");
         [mIf] mIf(8,"proof_input_error");
     }
     [mRaw] mRaw("85c0");
     [mIf] mIf(4,"proof_eof");
+    [events] if (events) {
+        [mRip,block] mRip(141,2,block);
+        [mRR] mRR(1,0,2);
+        [mRip,stop] mRip(137,0,stop);
+        [mRR] mRR(137,0,2);
+        [mMark] mMark("event_byte");
+        [mRaw] mRaw("8a10 8816 48ffc0");
+        [mRip,head] mRip(137,0,head);
+    }
     [mRaw] mRaw("803e0a");
     [mIf] mIf(4,"proof_line");
     [mRaw] mRaw("4585f6");
@@ -164,10 +194,17 @@ unverified proc mSession() uses [mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,m
     [mIf] mIf(5,"proof_input");
     [mRaw] mRaw("4585f6");
     [mIf] mIf(5,"proof_input");
-    [mRaw] mRaw("31c0");
-    [mJump] mJump("sys_exit");
-    [mFault] mFault("proof_input_error","cannot read incremental requests\n");
-    [mFault] mFault("proof_input","expected a complete incremental request line (up to 4096 bytes)\n");
+    [events] if (events) {
+        [mJump] mJump("event_end");
+        [mMark] mMark("proof_input_error");
+        [mMark] mMark("proof_input");
+        [mJump] mJump("bad");
+    } else {
+        [mRaw] mRaw("31c0");
+        [mJump] mJump("sys_exit");
+        [mFault] mFault("proof_input_error","cannot read incremental requests\n");
+        [mFault] mFault("proof_input","expected a complete incremental request line (up to 4096 bytes)\n");
+    }
 
     // Keep argv, input and both cache banks. Clear the whole mutable
     // compiler, including lazily initialized literal handles, before
@@ -176,6 +213,9 @@ unverified proc mSession() uses [mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,m
     [mRaw] mRaw("c60600");
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("c9");
+    }
+    [events] if (events) {
+        [mRip,line] return mRip(141,0,line);
     }
     [mRip] mRip(141,7,"wipe_start");
     [mRip] mRip(141,1,"wipe_end");

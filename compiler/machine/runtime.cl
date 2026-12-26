@@ -145,20 +145,26 @@ unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf
 
 // Accept ASCII whitespace, an optional sign, then at least one decimal
 // digit. Accumulate negatively so the signed minimum remains representable.
+// Windows event programs need both UTF-16 argv and byte-stream decoders.
 unverified proc mParseNumber(isWide,problem) uses [mMark,mRaw,mIf] {
     [isWide] var readChar = isWide ? "0fb70e 4883c602" : "0fb60e 48ffc6";
-    [mMark] mMark("io_integer"); [mRaw,readChar] mRaw(readChar);
-    [mRaw] mRaw("83f920"); [mIf] mIf(4,"io_integer");
-    [mRaw] mRaw("8d51f7 83fa04"); [mIf] mIf(6,"io_integer");
-    [mRaw] mRaw("4989c8 83f92b"); [mIf] mIf(4,"io_sign"); [mRaw] mRaw("83f92d"); [mIf] mIf(5,"io_first");
-    [mMark] mMark("io_sign"); [mRaw,readChar] mRaw(readChar);
-    [mMark] mMark("io_first"); [mRaw] mRaw("31c0");
-    [mMark] mMark("io_digit"); [mRaw] mRaw("83e930 83f909"); [mIf,problem] mIf(7,problem);
+    [isWide] var begin = isWide ? "wide_integer" : "io_integer";
+    [isWide] var signPart = isWide ? "wide_sign" : "io_sign";
+    [isWide] var firstDigit = isWide ? "wide_first" : "io_first";
+    [isWide] var more = isWide ? "wide_digit" : "io_digit";
+    [isWide] var done = isWide ? "wide_done" : "io_done";
+    [mMark,begin] mMark(begin); [mRaw,readChar] mRaw(readChar);
+    [mRaw] mRaw("83f920"); [mIf,begin] mIf(4,begin);
+    [mRaw] mRaw("8d51f7 83fa04"); [mIf,begin] mIf(6,begin);
+    [mRaw] mRaw("4989c8 83f92b"); [mIf,signPart] mIf(4,signPart); [mRaw] mRaw("83f92d"); [mIf,firstDigit] mIf(5,firstDigit);
+    [mMark,signPart] mMark(signPart); [mRaw,readChar] mRaw(readChar);
+    [mMark,firstDigit] mMark(firstDigit); [mRaw] mRaw("31c0");
+    [mMark,more] mMark(more); [mRaw] mRaw("83e930 83f909"); [mIf,problem] mIf(7,problem);
     [mRaw] mRaw("486bc00a"); [mIf,problem] mIf(0,problem);
     [mRaw] mRaw("4829c8"); [mIf,problem] mIf(0,problem);
-    [mRaw,readChar] mRaw(readChar); [mRaw] mRaw("4885c9"); [mIf] mIf(5,"io_digit");
-    [mRaw] mRaw("4183f82d"); [mIf] mIf(4,"io_done"); [mRaw] mRaw("48f7d8"); [mIf,problem] mIf(0,problem);
-    [mMark] mMark("io_done"); [mRaw] return mRaw("c3");
+    [mRaw,readChar] mRaw(readChar); [mRaw] mRaw("4885c9"); [mIf,more] mIf(5,more);
+    [mRaw] mRaw("4183f82d"); [mIf,done] mIf(4,done); [mRaw] mRaw("48f7d8"); [mIf,problem] mIf(0,problem);
+    [mMark,done] mMark(done); [mRaw] return mRaw("c3");
 }
 
 unverified proc mFault(symbol,detail) uses [mMark,mRip,mLit,mJump] {
@@ -432,13 +438,13 @@ unverified proc mConsoleStart(expectedArgs) uses [mRaw,mWindows,mApi,mIf,mImm] {
     }
     [mImm,expectedArgs] mImm(1,expectedArgs); [mRaw] mRaw("4839c8"); [mIf] return mIf(5,"bad");
 }
-unverified proc mArgument(asText) uses [mRaw,mRip,mBss,mCall] {
+unverified proc mArgument(asText) uses [mRaw,mRip,mBss,mCall,mWindows] {
     [mRaw] mRaw("498b3424 4983c408");
     [asText] if (asText) {
         [mRip,mBss] mRip(141,0,mBss(4097));
         [mCall] return mCall("io_string");
     }
-    [mCall] return mCall("io_integer");
+    [mCall,mWindows] return mCall(mWindows[0] ? "wide_integer" : "io_integer");
 }
 unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
     [mAlias,mBss,maxBytes] mAlias("io_buffer",mBss(maxBytes+1));
@@ -458,7 +464,7 @@ unverified proc mAppend(asText) uses [mCall,mFresh,mRaw,mMark,mIf,mJump,mNext] {
 unverified proc mSpace() uses [mRaw,mIf] {
     [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad"); [mRaw] return mRaw("c60720 48ffc7");
 }
-unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mFrameCode,mParseNumber,mStrings] {
+unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip(141,6,"io_buffer"); [mRaw] mRaw("4829f7");
     [mWindows] if (mWindows[0]) {
@@ -470,6 +476,12 @@ unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf
     [mMark] mMark("io_write"); [mTransfer] mTransfer(0);
     [mRaw] mRaw("4885c0"); [mIf] mIf(14,"bad");
     [mRaw] mRaw("4801c6 4829c7"); [mIf] mIf(5,"io_write");
+    [mFlags] if (mFlags[9]) {
+        // Discard Windows call space. RBP still names the startup frame.
+        [mWindows] if (mWindows[0]) { [mRaw] mRaw("488da500feffff"); }
+        [mJump] mJump("event_next");
+        [mMark] mMark("event_end");
+    }
     [mWindows] var statusReg = mWindows[0] ? 1 : 7;
     [mImm,statusReg] mImm(statusReg,0); [mJump] mJump("io_exit");
     [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
@@ -492,6 +504,9 @@ unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf
     }
     [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
     [mParseNumber,mWindows] mParseNumber(mWindows[0],"bad");
+    [mWindows,mFlags] if (mWindows[0] && mFlags[9]) {
+        [mParseNumber] mParseNumber(0,"bad");
+    }
 
     // Print signed results from 24 bytes of temporary stack space.
     [mMark] mMark("io_decimal"); [mRaw] mRaw("4889e6 4883ec18 4989c0"); [mImm] mImm(1,10);
