@@ -12,19 +12,19 @@ proc backendScope implements BackendScope {
     [mode] return mode<7 ? 0 : mode==7 ? 1 : 2;
 }
 
-// Numeric keys, heap addresses and variable-width parameters cannot be
-// passed to an integer-only back end with a fixed argument layout.
+// Only the interpreter can evaluate real keys. Both entry conventions
+// still require a fixed argument layout and stack-backed arrays.
 intent BackendUse(scope:0..2, live:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
     uses [];
     ensures result==(scope==0 || scope==1 && live==0 ? "" :
         heap==1 ? "reference-heap" : dynamic==1 ? "reference-view" :
-        floating==1 ? "reference-float" : "");
+        scope==2 && floating==1 ? "reference-float" : "");
 }
 proc backendUse implements BackendUse {
     [scope,live] if (scope==0 || scope==1 && live==0) { [] return ""; }
     [heap] if (heap==1) { [] return "reference-heap"; }
     [dynamic] if (dynamic==1) { [] return "reference-view"; }
-    [floating] return floating==1 ? "reference-float" : "";
+    [scope,floating] return scope==2 && floating==1 ? "reference-float" : "";
 }
 
 buffer mFlags[22];

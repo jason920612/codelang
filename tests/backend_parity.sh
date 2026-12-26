@@ -49,6 +49,84 @@ evaluate() {
     fi
 }
 
+# Compare the independent SSE2 and interpreted paths, with a fixed
+# expected string so a shared formatting or operand mistake also fails.
+real_case() {
+    real_src=$1
+    real_fn=$2
+    real_want=$3
+    shift 3
+    evaluate "$real_src" "$real_fn" "$real_want" "$@"
+    expect "$real_want" "$ref" run "$real_src" "$real_fn" "$@" --strict
+}
+reference_numbers() {
+    cat > "$work/same.cl" <<'SOURCE'
+intent Same<i64>(x:f64) -> f64 { uses []; ensures result==x; }
+fn same implements Same { return [x]=x; }
+intent Under<i64>() -> 0.0..0.0 { uses []; ensures result==0.0; }
+fn under implements Under { return []=5.0e-324/2.0; }
+intent Edge<i64>(x:0..10) -> 0..10 { uses [ViaReal]; ensures result==x; }
+fn edge implements Edge { return [viaReal,x]=viaReal(x); }
+intent ViaReal<i64>(x:0..10) -> 0..10 { uses []; ensures result==x; }
+fn viaReal implements ViaReal { return [x]=truncI64(toF64(x)); }
+SOURCE
+    real_case "$work/same.cl" same 5.0e-324 4.9e-324
+    real_case "$work/same.cl" same 2.225073858507201e-308 2.2250738585072011e-308
+    real_case "$work/same.cl" same 2.2250738585072014e-308 2.2250738585072014e-308
+    real_case "$work/same.cl" same 1.7976931348623157e308 1.7976931348623157e308
+    real_case "$work/same.cl" same 9007199254740992.0 9007199254740993
+    real_case "$work/same.cl" same 9007199254740996.0 9007199254740995
+    real_case "$work/same.cl" same 0.0 -0.0
+    real_case "$work/same.cl" same 0.00001 '  +1E-5'
+    real_case "$work/same.cl" same -1.0e-6 -1e-6
+    real_case "$work/same.cl" same 1000000000000000.0 1e15
+    real_case "$work/same.cl" same 1.0e16 1e16
+    real_case "$work/same.cl" same 1.0e23 1e23
+    real_case "$work/same.cl" under 0.0
+    real_case "$work/same.cl" edge 9 9
+    real_case "$work/ties.cl" down 1.0
+    real_case "$work/ties.cl" up 1.0000000000000004
+    real_case examples/f64.cl tenths 0.30000000000000004
+    real_case examples/f64.cl mix 1.5 1 3 0.25
+    real_case examples/f64.cl speed 10.438413361169102 100 9.58
+    real_case examples/root.cl normalX 0.6 3 4
+    real_case examples/root.cl root64 -1.0 -1
+    real_case examples/f32.cl single 9007200328482816.0 9007199791611905
+    real_case examples/f32.cl address32 540 1920 1080 0.5
+    real_case examples/f32.cl vertexScale '0.010000000707805156 0.010000000707805156 -0.10000000149011612' 0.1 -1 0.1
+    real_case examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
+    real_case examples/vectors.cl decay '0 0.5 1.0 1.5 2.0' 1 2 3 4 0.5
+    real_case examples/vectors.cl axpy '0 -1.0 1.0 3.0 5.0' 0.5 -4 0 4 8 1 1 1 1 0 0 0 0
+    native "$seed" graph examples/vectors.cl --strict > "$work/floats.json"
+    expect 1.0e-20 "$ref" run "$work/floats.json" dot 1 1e-20 -1 1e-20 1 1 1 1 --strict
+    expect Guest "$ref" run examples/strings.cl welcome '' --strict
+    cat > "$work/order.cl" <<'SOURCE'
+intent Order(n:0..2, a[1]:0..3) -> 0..5 { uses []; ensures result==n+a[0]; }
+fn ordered implements Order { return [n,a]=n+a[0]; }
+SOURCE
+    reject 'argument-range a' "$ref" run "$work/order.cl" ordered 3 4 --strict
+    reject 'argument-range n' "$ref" run "$work/order.cl" ordered 3 2 --strict
+    for invalid in '1e309' '1e-400' '2.4e-324' '1e' 'nan' 'inf' '0x1p-1' '1.' '++1' '1234567890123456789'; do
+        status=0
+        native "$ref" run "$work/same.cl" same "$invalid" --strict > "$work/out" || status=$?
+        test "$status" = 2 && test ! -s "$work/out" || { echo "unexpected result for $invalid" >&2; exit 1; }
+    done
+    reject 'division-by-zero' "$ref" run "$work/zero.cl" invert 1 --strict
+    test ! -s "$work/out"
+    echo 'Interpreted floating arguments, rounding, calls and vector writes passed'
+}
+
+cat > "$work/ties.cl" <<'SOURCE'
+intent Down<i64>() -> 1.0..1.0 { uses []; ensures result==1.0; }
+fn down implements Down { return [] = 1.0+1.1102230246251565e-16; }
+intent Up<i64>() -> 1.0000000000000004..1.0000000000000004 { uses []; ensures result==1.0000000000000004; }
+fn up implements Up { return [] = 1.0000000000000002+1.1102230246251565e-16; }
+SOURCE
+cat > "$work/zero.cl" <<'SOURCE'
+intent Invert<i64>(x:-1.0..1.0) -> f64 { uses []; ensures result==1.0/x; }
+fn invert implements Invert { return [x] = 1.0/x; }
+SOURCE
+
 lanes=examples/integer_lanes.cl
 if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; then
     cc=${3:-}
@@ -127,6 +205,7 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; the
                 cmp "$work/expected" "$work/actual"
             done
         done
+        reference_numbers
         expect -34 "$ref" run "$lanes" prefixSum -10 --strict
         expect 46 "$ref" run "$lanes" prefixSum 10 --strict
         expect '0 4 -3 500 -500' "$ref" run examples/vectors.cl halve 9 -7 1000 -1000 --strict
@@ -158,8 +237,10 @@ SOURCE
         for op in run emit-c emit-header emit-module emit-parallel; do
             reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
             test ! -s "$work/out"
-            reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
-            test ! -s "$work/out"
+            if [ "$op" != run ]; then
+                reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
+                test ! -s "$work/out"
+            fi
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
             test ! -s "$work/out"
         done
@@ -185,12 +266,6 @@ evaluate examples/f64.cl tenths 0.30000000000000004
 evaluate examples/vectors.cl halve '0 4 -3 500 -500' 9 -7 1000 -1000
 evaluate examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
 
-cat > "$work/ties.cl" <<'SOURCE'
-intent Down<i64>() -> 1.0..1.0 { uses []; ensures result==1.0; }
-fn down implements Down { return [] = 1.0+1.1102230246251565e-16; }
-intent Up<i64>() -> 1.0000000000000004..1.0000000000000004 { uses []; ensures result==1.0000000000000004; }
-fn up implements Up { return [] = 1.0000000000000002+1.1102230246251565e-16; }
-SOURCE
 evaluate "$work/ties.cl" down 1.0
 evaluate "$work/ties.cl" up 1.0000000000000004
 
@@ -203,10 +278,6 @@ proc late implements Late {
 }
 SOURCE
 reject 'released a' "$seed" check "$work/release.cl" --strict
-cat > "$work/zero.cl" <<'SOURCE'
-intent Invert<i64>(x:-1.0..1.0) -> f64 { uses []; ensures result==1.0/x; }
-fn invert implements Invert { return [x] = 1.0/x; }
-SOURCE
 reject 'division-by-zero' "$seed" check "$work/zero.cl" --strict
 sed 's/v\[0,3\]/v[0,2]/' "$lanes" > "$work/width.cl"
 reject 'lane-width' "$seed" check "$work/width.cl" --strict

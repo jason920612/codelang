@@ -56,10 +56,11 @@ project [
     "format_entry.cl",
     "c_procedures.cl",
     "module.cl",
-    "run_entry.cl",
+    "machine/reference_run.cl",
     "interpret.cl",
     "c_incremental.cl",
     "machine/reference.cl",
+    "machine/reference_decimal.cl",
     "commands.cl"
 ];
 contracts "reference_contracts.json";
