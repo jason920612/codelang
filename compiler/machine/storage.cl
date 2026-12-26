@@ -1,67 +1,75 @@
-// Normalize before extracting bytes. In particular this never negates INT64_MIN.
-intent MachineWord<i64>(x:-9223372036854775808..9223372036854775807) -> 0..4294967295 {
+// For a new MOV lane use 2^(16*phase). A partially emitted instruction
+// needs no shift, so the divisor stays at one.
+intent A64Scale<i64>(phase:0..83886079) -> 1..281474976710656 {
     uses [];
-    ensures result == (x%4294967296+4294967296)%4294967296;
+    ensures result == (phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1);
 }
-fn mWord implements MachineWord {
-    return [x] = (x%4294967296+4294967296)%4294967296;
+fn a64Scale implements A64Scale {
+    return [phase] = phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1;
+}
+
+// MOVN uses the one's complement to avoid negating INT64_MIN.
+// A pending word precedes a marker for the next halfword lane. Marker
+// four finishes the sequence. Values below four skip an unchanged lane.
+intent A64Packet<i64>(mode:127..159, value:-9223372036854775808..9223372036854775807,
+                      phase:0..83886079, bits:0..9223372036854775807,
+                      scale:1..281474976710656) -> 1..21474836479 {
+    uses [];
+    requires (phase<4 || phase>=256) && ((mode!=127 && mode!=159) || value>=0 && value<=4294967551) &&
+        bits==(value<0 ? -1-value : value) &&
+        scale==(phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1);
+    ensures result == (phase>=256 ? phase : mode==127 || mode==159 ?
+        (value<4294967296 ? 17179869184+value : 1024+value-4294967296) :
+        bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :
+        (bits/scale<65536 ? 4 : phase+1)*4294967296+
+        2097152*phase+(mode-128)+
+        (bits%scale==0 ? (value<0 ? 2457862144 : 3531603968)+32*(bits/scale%65536) :
+          4068474880+32*(value<0 ? 65535-bits/scale%65536 : bits/scale%65536)));
+}
+proc a64Packet implements A64Packet {
+    [phase] if (phase>=256) { [phase] return phase; }
+    [mode] if (mode==127 || mode==159) {
+        [value] return value<4294967296 ? 17179869184+value : 1024+value-4294967296;
+    }
+    [bits,scale,phase,mode,value] return bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :
+        (bits/scale<65536 ? 4 : phase+1)*4294967296+
+        2097152*phase+(mode-128)+
+        (bits%scale==0 ? (value<0 ? 2457862144 : 3531603968)+32*(bits/scale%65536) :
+          4068474880+32*(value<0 ? 65535-bits/scale%65536 : bits/scale%65536));
+}
+
+// A new 32-bit instruction must fit before writing its first byte.
+// Both views use the offset within a bank. Select one bank per byte
+// so that even an unaligned word can cross the boundary.
+intent MacPut<i64>(loCell[1]:0..255,hiCell[1]:0..255,
+                  cursorCell[2]:0..2097152,packet:256..21474836479) -> 1..83886079 {
+    uses [];
+    requires cursorCell[0]<2097152 &&
+        (packet<4294967296 || cursorCell[0]<=2097148);
+    updates loCell[0] = cursorCell[0]<1048576 ? packet%256 : loCell[0];
+    updates hiCell[0] = cursorCell[0]>=1048576 ? packet%256 : hiCell[0];
+    updates cursorCell[0] = cursorCell[0]+1;
+    ensures result == packet/256;
+}
+proc macPut implements MacPut {
+    [loCell,packet,cursorCell] loCell[0] = cursorCell[0]<1048576 ? packet%256 : loCell[0];
+    [hiCell,packet,cursorCell] hiCell[0] = cursorCell[0]>=1048576 ? packet%256 : hiCell[0];
+    [cursorCell] cursorCell[0] = cursorCell[0]+1;
+    [packet] return packet/256;
 }
 
 // One image per invocation. The two banks hold one byte per cell.
 buffer mImage[1048576];
 buffer mImage2[1048576];
-buffer mPos[1];
+// Image position and relocation count.
+buffer mPos[2];
 buffer mBias[1];
 buffer mNext[1];
 buffer mSymbols[262144];
 buffer mRefs[524288];
-buffer mRefCount[1];
 buffer mZero[1];
 buffer mLiteral[65536];
 buffer mValues[65536];
-buffer mValueCount[1];
-buffer mDataBytes[1];
+// Literal byte cursor and number of distinct values.
+buffer mDataBytes[2];
 buffer mPage[1];
-
-unverified proc mByte(x) uses [mPos,mImage,mImage2,mError] {
-    [mPos] var p = mPos[0];
-    [x,p] if (x<0 || x>255 || p<0 || p>=2097152) { [mError] return mError("invalid byte or image too large"); }
-    [p] if (p<1048576) { [mImage,p,x] mImage[p] = x; }
-    else { [mImage2,p,x] mImage2[p-1048576] = x; }
-    [mPos,p] mPos[0] = p+1;
-    [] return 0;
-}
-
-unverified proc mDword(x) uses [mWord,mByte] {
-    [mWord,x] var v = mWord(x);
-    [mByte,v] mByte(v%256);
-    [mByte,v] mByte(v/256%256);
-    [mByte,v] mByte(v/65536%256);
-    [mByte,v] return mByte(v/16777216);
-}
-
-unverified proc mPutWord(p,x) uses [mPos,mDword] {
-    [mPos] var saved = mPos[0];
-    [mPos,p] mPos[0] = p;
-    [mDword,x] mDword(x);
-    [mPos,saved] mPos[0] = saved;
-    [] return 0;
-}
-
-unverified proc mRaw(hex) uses [byte,len,mByte,mError] {
-    [] var i = 0;
-    [] var half = -1;
-    [len,hex] var n = len(hex);
-    [i,n] while (i<n) {
-        [byte,hex,i] var c = byte(hex,i);
-        [c] if (c!=32 && (c<9 || c>13)) {
-            [c] var d = c>=48 && c<=57 ? c-48 : (c>=97 && c<=102 ? c-87 : -1);
-            [d] if (d<0) { [mError] return mError("invalid hex"); }
-            [half] if (half<0) { [d] half = d; }
-            else { [mByte,half,d] mByte(16*half+d); [] half = -1; }
-        }
-        [i] i = i+1;
-    }
-    [half] if (half>=0) { [mError] return mError("incomplete hex"); }
-    [] return 0;
-}

@@ -781,3 +781,34 @@ unverified proc mSession() uses [mEmit,mFlags,mEventPolicy,mInputLabel,mInputPro
     [mMark] mMark("proof_round");
     [mAlias,mBss] return mAlias("wipe_start",mBss(8));
 }
+
+// Preserve the published AMD64 argument name for its effect baseline.
+// The selected assembler interprets the target ID and rejects other IDs.
+unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
+    [] var i = 0;
+    [i] while (i<21) {
+        [capture] capture();
+        [put] put("rt_");
+        [put,builtinNames,i] put(builtinNames[i]);
+        [mBuiltin,builtinNames,i,finish] mBuiltin[builtinNames[i]] = finish();
+        [i] i = i+1;
+    }
+    [summarize,f] summarize(f);
+    [mInit,windows] mInit(windows);
+    [spec,f] if (spec[f]) {
+        [mApplication,f] mApplication(f);
+    } else {
+        [mProgram,f,self] mProgram(f,self);
+    }
+    [] i = 1;
+    [i,nf] while (i<=nf[0]) {
+        [reached,i] if (reached[i]) {
+            [mFunction,i] mFunction(i);
+        }
+        [i] i = i+1;
+    }
+    [self] if (self) {
+        [mAlias,mBss] mAlias("wipe_end",mBss(8));
+    }
+    [mLink] return mLink();
+}

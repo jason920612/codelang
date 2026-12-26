@@ -1,273 +1,330 @@
-// The assembler maps these predicate IDs to AArch64 condition codes.
-intent MachineCondition(k: string) -> 0..15 {
+// The dynamic span width must fit before subtracting. B.LO signals
+// unsigned borrow. Restore the saved index only on success.
+intent ArmSliceGuard() -> string {
     uses [];
-    ensures result == (k=="==" ? 4 : k=="!=" ? 5 : k=="<" ? 12 :
-        k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0);
+    ensures result == "hex 000001eb;b.lo bad;hex e10300aa e00741f8;";
 }
-fn mCondition implements MachineCondition {
-    return [k] = k=="==" ? 4 : k=="!=" ? 5 : k=="<" ? 12 :
-        k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0;
+fn armSliceGuard implements ArmSliceGuard {
+    return [] =
+        "hex 000001eb;b.lo bad;" + // subs x0,x0,x1
+        "hex e10300aa e00741f8;"; // mov x1,x0; ldr x0,[sp],#16
 }
 
-// An indexed store must finish checking its destination before evaluating
-// its RHS. Check the entire slice as an unsigned offset <= length - width.
-// Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
-unverified proc mAddress(f,e) uses [target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,mIf,extent,slot,mRaw,mPush,mPop] {
-    [target,e] var d = target[e];
-    [op,e,val,child] var w = op[e]=="slice" ? val[child[e*8+1]] : 1;
-    [mExpr,f,child,e] mExpr(f,child[e*8]);
-    [spec,f] if (!spec[f]) {
-        [mImm,size,d,w] mImm(1,size[d]-w);
-        [mRR] mRR(57,0,1);
-        [mIf] mIf(7,"fault:buffer bounds");
-        [mRip,d] mRip(141,1,71000+d);
-        [mRaw] return mRaw("200c008b"); // add x0,x1,x0,lsl #3
-    }
-    [lengthName,d] if (lengthName[d]) {
-        [mPush] mPush(0);
-        [mLocal,lengthSlot,d] mLocal(lengthSlot[d],0);
-        [mImm,w] mImm(1,w);
-        [mRR] mRR(41,0,1);
-        [mIf] mIf(2,"bad");
-        [mRR] mRR(137,1,0);
-        [mPop] mPop(0);
-    } else { [mImm,extent,d,w] mImm(1,extent[d]-w); }
-    [mRR] mRR(57,0,1);
-    [mIf] mIf(7,"bad");
-    [mRR] mRR(137,1,0);
-    [mLocal,slot,e] mLocal(slot[e],0);
-    [mRaw] return mRaw("000c018b"); // add x0,x0,x1,lsl #3
+// The dataflow row must belong to this function. Its position follows
+// the parameters in the frame and determines STR X0's scaled offset.
+intent ArmNodeStore<i64>(params:0..8, f:1..1024, rowId:32..32799, nodes:1..32) -> 4177527712..4177567648 {
+    uses [];
+    requires rowId>=f*32 && rowId<f*32+nodes;
+    ensures result == 4177527712+1024*(params+rowId-f*32);
+}
+fn armNodeStore implements ArmNodeStore {
+    let j [rowId,f,params] = params+(rowId-f*32);
+    return [j] = 4177527712+1024*j;
+}
+
+// Test X1 for zero and then for -1. Only -1 requires comparing X0
+// against the signed minimum. MOVN and MOVK form INT64_MIN (1)
+// or the sign extension of INT32_MIN (2) in X2 before CMP.
+intent ArmDivisionGuard(fault:string,minimum:0..2) -> string {
+    uses [];
+    requires fault=="bad" || fault=="fault:invalid division" || fault=="fault:invalid remainder";
+    ensures result == (minimum==0 ? "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;" :
+        (minimum==1 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2")+" 1f0002eb;b.eq "+fault+";");
+}
+fn armDivisionGuard implements ArmDivisionGuard {
+    let materialize [minimum] = minimum==1 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2";
+    return [minimum,fault,materialize] = minimum==0 ? "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;" :
+        materialize+" 1f0002eb;b.eq "+fault+";";
+}
+
+// TST followed by CSET normalizes a raw logical result. Checked
+// logical operands already contain zero or one. SDIV truncates
+// towards zero and MSUB computes the remainder as n-q*d.
+// ADDS, SUBS and NEGS signal signed overflow through V. For MUL the
+// signed high half must equal the sign extension of the low half.
+// Checked 32-bit results must also survive sign extension from W0.
+// CSET is CSINC X0,XZR,XZR,!cond. Each comparison selects its
+// inverse condition: NE, EQ, GE, LT, GT or LE. StringRule reserves
+// mode three for concatenation and other nonzero modes for compare.
+intent ArmArithmetic(k:string,isChecked:0..1,narrowInt:0..1,mode:0..3) -> string {
+    uses [];
+    requires (k=="+" || k=="-" || k=="neg" || k=="*" || k=="==" || k=="!=" ||
+              k=="<" || k==">=" || k=="<=" || k==">" || k=="!" || k=="#" ||
+              k=="&&" || k=="||" || k=="/" || k=="%") && narrowInt<=isChecked;
+    ensures result == (k=="!" ? "hex 1f0000ea e0179f9a;" : k=="#" ? "bl length;" :
+        k=="&&" || k=="||" ? (isChecked==1 ? "" : "hex 1f0000ea e0079f9a;") :
+        k=="/" ? "hex 000cc19a;" : k=="%" ? "hex 020cc19a 4080019b;" :
+        mode==3 ? "bss3 4097;bl join;" :
+        k=="+" || k=="-" || k=="neg" || k=="*" ?
+        (k=="*" ? "hex 027c419b 007c019b 5ffc80eb;b.ne " :
+        k=="+" ? "hex 000001ab;b.vs " : k=="neg" ? "hex e00300eb;b.vs " : "hex 000001eb;b.vs ") +
+        (isChecked==1 ? "bad;" : k=="+" ? "fault:addition overflow;" :
+            k=="*" ? "fault:multiplication overflow;" : "fault:subtraction overflow;") +
+        (narrowInt==1 ? "hex 1fc020eb;b.ne bad;" : "") :
+        (mode==0 ? "hex 1f0001eb;" : "bl compare;")+
+        (k=="==" ? "hex e0179f9a;" : k=="!=" ? "hex e0079f9a;" : k=="<" ? "hex e0a79f9a;" :
+         k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : "hex e0d79f9a;"));
+}
+fn armArithmetic implements ArmArithmetic {
+    let test [k] = k=="*" ? "027c419b 007c019b 5ffc80eb;b.ne " : k=="+" ? "000001ab;b.vs " :
+        k=="neg" ? "e00300eb;b.vs " : "000001eb;b.vs ";
+    let fault [isChecked,k] = isChecked==1 ? "bad;" : k=="*" ? "fault:multiplication overflow;" :
+        k=="+" ? "fault:addition overflow;" : "fault:subtraction overflow;";
+    let inverse [k] = k=="==" ? "hex e0179f9a;" : k=="!=" ? "hex e0079f9a;" : k=="<" ? "hex e0a79f9a;" :
+        k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : k==">" ? "hex e0d79f9a;" : "";
+    return [k,mode,inverse,test,fault,narrowInt,isChecked] = k=="#" ? "bl length;" : k=="!" ? "hex 1f0000ea e0179f9a;" :
+        k=="%" ? "hex 020cc19a 4080019b;" : k=="/" ? "hex 000cc19a;" :
+        k=="&&" || k=="||" ? (isChecked==0 ? "hex 1f0000ea e0079f9a;" : "") :
+        mode==3 ? "bss3 4097;bl join;" : inverse!="" ?
+        (mode==0 ? "hex 1f0001eb;" : "bl compare;")+inverse :
+        "hex "+test+fault+(narrowInt==1 ? "hex 1fc020eb;b.ne bad;" : "");
+}
+
+// The first-use branch skips ADDR, BL and STORE, five instructions.
+// Retain the assembler's two-word forward branch below one MiB.
+intent ArmReady(p:4096..2097152) -> string {
+    uses [];
+    ensures result == (p+4<1048576 ? "hex 1f0000ea 40000054 06000014;" : "hex 1f0000ea c1000054;");
+}
+fn armReady implements ArmReady {
+    return [p] = p>=1048572 ? "hex 1f0000ea c1000054;" : "hex 1f0000ea 40000054 06000014;";
+}
+
+// LDR X0,[FP,#8*j] uses 03+4*j as its second byte. For array
+// addresses (1), reject starts above length-width, then scale by eight.
+// Byte access (0) rejects offsets at or above length. A span (2)
+// restores the saved start from the stack and passes the end in X2.
+intent ArmRef(mode:0..2,j:0..63,table:string) -> string {
+    uses [];
+    requires table=="03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff";
+    ensures result == (mode==1 ? "hex 1f0001eb;b.hi bad;hex e10300aa;" : "hex e20300aa;")
+        +"hex a0"+table[2*j:2*j+2]+"40f9;"+
+        (mode==1 ? "hex 000c018b;" : mode==0 ? "hex e10300aa;bl length;hex 5f0000eb;b.hs bad;hex 20686238;" :
+            "hex e10741f8;bss3 4097;bl span;");
+}
+fn armRef implements ArmRef {
+    let offset [j] = j*2;
+    let before [mode] = mode==1 ? "hex 1f0001eb;b.hi bad;hex e10300aa;" : "hex e20300aa;";
+    let suffixCode [mode] = mode==0 ? "hex e10300aa;bl length;hex 5f0000eb;b.hs bad;hex 20686238;" :
+        mode==1 ? "hex 000c018b;" : "hex e10741f8;bss3 4097;bl span;";
+    return [before,table,offset,suffixCode] = before+"hex a0"+table[offset:offset+2]+"40f9;"+suffixCode;
+}
+
+// Branches take codes 0 and 1, value statements 2 through 6.
+// Assertions and resource transitions generate no instructions.
+intent ArmAction(k:string) -> 0..7 {
+    uses [];
+    ensures result == (k=="if" ? 0 : k=="while" ? 1 : k=="var" ? 2 : k=="set" ? 3 :
+        k=="return" ? 4 : k=="stream" ? 5 : k=="do" ? 6 : 7);
+}
+fn armAction implements ArmAction {
+    return [k] = k=="if" ? 0 : k=="while" ? 1 : k=="var" ? 2 : k=="set" ? 3 :
+        k=="return" ? 4 : k=="stream" ? 5 : k=="do" ? 6 : 7;
+}
+
+// STR shares the frame offsets used by ArmRef. A full frame can
+// still return or call a function, but no store may use cell 64.
+// Indexed assignments pop their previously checked destination.
+intent ArmFinish(k:2..6,indexed:0..1,j:0..64,isText:0..1,raw:0..1,table:string) -> string {
+    uses [ArmReturn];
+    requires table=="03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff" && (k>=4 || indexed==1 || j<64);
+    ensures result == (k==4 ? (raw==1 ? "load1 depth;hex 210400d1;store1 depth;hex bf030891 fd7bc1a8 c0035fd6;" :
+        "hex bf030891 fd7bc1a8 c0035fd6;") : k>4 ? "" :
+        indexed==1 ? "hex e10741f8 200000f9;" :
+        (isText==1 ? "bss3 4097;bl copy;" : "")+"hex a0"+table[2*j:2*j+2]+"00f9;");
+}
+fn armFinish implements ArmFinish {
+    let offset [j] = 2*j;
+    let copyValue [isText] = isText==1 ? "bss3 4097;bl copy;" : "";
+    return [k,raw,armReturn,indexed,copyValue,table,offset] =
+        k==4 ? armReturn(raw) : k>4 ? "" : indexed==1 ? "hex e10741f8 200000f9;" :
+        copyValue+"hex a0"+table[offset:offset+2]+"00f9;";
 }
 
 // Expression results live in X0. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mDrop,mLocal,mExpr,mAddress,mCondition] {
-    [op,e] var k = op[e];
+// A negative exprId validates and saves an indexed store destination
+// before evaluation of the right hand side.
+unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,armDivisionGuard,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,armSliceGuard,lengthName,lengthSlot,size] {
     [spec,f] var s = spec[f];
+    // Expression rows end at 131071. The next two requests issue
+    // a checked call from a command entry or a raw boundary.
+    [exprId] if (exprId>=131072) {
+        [pre,s] var test = pre[s];
+        [test] if (test) { [mExpr,f,test] mExpr(f,test); }
+        [mStream,armArguments,arity,f,test,exprId]
+            mStream(armArguments(arity[f],test,exprId,
+                "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;"));
+        [mPatch,f] mPatch(65536+f,15);
+        [mStream,armCallExit,arity,f] return mStream(armCallExit(arity[f],0,
+            "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
+    }
+    [exprId] var e = exprId<0 ? -exprId : exprId;
+    [op,e] var k = op[e];
     [val,e] var v = val[e];
     [target,e] var g = target[e];
     [slot,e] var idx = slot[e];
-    [k] if (k=="num") { [mImm,v] return mImm(0,v); }
+    [k] if (k=="num") { [mPatch,v] return mPatch(v,128); }
     [k] if (k=="id") {
-        [s,g] if (!s && g) { [mRip,g] return mRip(141,0,71000+g); }
-        [mLocal,idx] return mLocal(idx,0);
+        [s,g] if (!s && g) { [mPatch,g] return mPatch(71000+g,32); }
+        [mPatch,armLoad,idx] return mPatch(armLoad(idx),127);
     }
     [k] if (k=="text") {
-        [s] if (s) { [mRip,mLit,v] return mRip(141,0,mLit(v)); }
-        [v] if (!v) { [mImm] return mImm(0,0); }
+        [s] if (s) { [mStream,v] return mStream(65536+v); }
+        [v] if (!v) { [mPatch] return mPatch(0,128); }
         // Raw literals are intern handles. Intern lazily on the first visit.
-        [mBss] var cell = mBss(8);
-        [mFresh] var ready = mFresh();
-        [mRip,cell] mRip(139,0,cell);
-        [mRR] mRR(133,0,0);
-        [mIf,ready] mIf(5,ready);
-        [mRip,mLit,v] mRip(141,0,mLit(v));
-        [mCall] mCall("cstr");
-        [mRip,cell] mRip(137,0,cell);
-        [mMark,ready] return mMark(ready);
+        [mPatch,mNext] var cell = mPatch(mNext[0],-8);
+        [mPatch,cell] mPatch(cell,64); // adrp/ldr x0
+        [mStream,armReady,mPos] mStream(armReady(mPos[0]));
+        [mStream,v] mStream(65536+v); // adrp/add x0
+        [mStream] mStream("bl cstr;");
+        [mPatch,cell] return mPatch(cell,96); // adrp/str x0
     }
-    [k] if (k=="call") {
-        [count,e] var n = count[e];
+    // A zero expression visits all rows in dataflow order. Keep the
+    // last result in X0. Ordinary calls visit arguments in source order.
+    [k,e] if (k=="call" || !e) {
+        [e,count,nodeCount,f] var n = e ? count[e] : nodeCount[f];
         [] var j = 0;
         [j,n] while (j<n) {
-            [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
-            [g,n] if (g || n>1) { [mPush] mPush(0); }
+            [e,order,f,j] var rowId = e ? 0 : order[f*32+j];
+            [mExpr,f,rowId,nodeExpr,child,e,j] mExpr(f,rowId ? nodeExpr[rowId] : child[e*8+j]);
             [j] j = j+1;
-        }
-        [g] if (!g) {
-            // Builtins consume X0..X3. A single input is already in X0.
-            [j,n] while (j && n>1) {
-                [j] j = j-1;
-                [mPop,j] mPop(j);
+            [rowId] if (rowId) {
+                [j,n] if (j<n) {
+                    [mPatch,armNodeStore,arity,f,rowId,n] mPatch(armNodeStore(arity[f],f,rowId,n),127);
+                }
+            } else {
+                [g,n] if (g || n>1) { [mStream] mStream("hex e00f1ff8;"); }
             }
-            [mCall,mBuiltin,v] return mCall(mBuiltin[v]);
+        }
+        [g,e] if (!g || !e) {
+            // Builtins consume X0..X3. A single input is already in X0.
+            [mStream,e,macBuiltin,v,n,armEpilogue] return mStream(e ? macBuiltin(v,n) : armEpilogue());
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mCall,s,spec,g,idx] mCall((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
-        [n] if (n) {
-            [mDrop,n] mDrop(n);
-        }
-        [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
-            [mRip,mBss] mRip(141,3,mBss(4097));
-            [mCall] mCall("copy");
-        }
-        [] return 0;
+        [mPatch,s,spec,g,idx] mPatch((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g,15);
+        [mStream,armCallExit,n,s,outUnit,spec,g]
+            return mStream(armCallExit(n,s && outUnit[spec[g]]=="$string",
+                "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
     }
-    [child,e] var x = child[e*8];
-    [k] if (k=="slice") { [mAddress,f,e] return mAddress(f,e); }
-    [k] if (k=="at") {
-        [s,extent,g] if (s && !extent[g]) {
-            [mExpr,f,x] mExpr(f,x);
-            [mRR] mRR(137,2,0);
-            [mLocal,idx] mLocal(idx,0);
-            // length preserves the byte pointer and index in X1 and X2.
-            [mRR] mRR(137,1,0);
-            [mCall] mCall("length");
-            [mRR] mRR(57,2,0);
-            [mIf] mIf(3,"bad");
-            [mRaw] return mRaw("20686238");
-        }
-        [mAddress,f,e] mAddress(f,e);
-        [mRaw] return mRaw("000040f9");
-    }
-    [mExpr,f,x] mExpr(f,x);
-    [k] if (k=="#") { [mCall] return mCall("length"); }
-    [k] if (k=="!") {
-        [mRR] mRR(133,0,0);
-        [mBool] return mBool(4);
-    }
+    [mExpr,f,child,e] mExpr(f,child[e*8]);
     [child,e] var y = child[e*8+1];
-    [k] if (k=="&&" || k=="||" || k=="?:") {
-        [mFresh] var other = mFresh();
-        [mRR] mRR(133,0,0);
-        [mIf,k,other] mIf(k=="||" ? 5 : 4,other);
-        [mExpr,f,y] mExpr(f,y);
-        [k] if (k=="?:") {
-            [mFresh] var done = mFresh();
-            [mJump,done] mJump(done);
-            [mMark,other] mMark(other);
-            [mExpr,f,child,e] mExpr(f,child[e*8+2]);
-            [mMark,done] return mMark(done);
+    [k] if (k=="at" || k=="slice") {
+        [s,extent,g,k] if (s && !extent[g] && k=="at") {
+            [mStream,armRef,idx] return mStream(armRef(0,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
         }
-        [mMark,other] mMark(other);
-        [s] if (!s) { [mRR] mRR(133,0,0); [mBool] mBool(5); }
-        [] return 0;
+        // For both loads and stores the last legal start is length-width.
+        [k,val,y] var w = k=="slice" ? val[y] : 1;
+        [s] if (!s) {
+            [mPatch,size,g,w] mPatch(size[g]-w,129);
+            [mStream] mStream("hex 1f0001eb;b.hi fault:buffer bounds;"); // cmp x0,x1
+            [mPatch,g] mPatch(71000+g,33); // adrp/add x1
+            [mStream] mStream("hex 200c008b;"); // add x0,x1,x0,lsl #3
+        } else {
+            [lengthName,g] if (lengthName[g]) {
+                [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
+                [mPatch,armLoad,lengthSlot,g] mPatch(armLoad(lengthSlot[g]),127);
+                [mPatch,w] mPatch(w,129);
+                [mStream,armSliceGuard] mStream(armSliceGuard());
+            } else { [mPatch,extent,g,w] mPatch(extent[g]-w,129); }
+            [mStream,armRef,idx] mStream(armRef(1,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
+        }
+        [exprId,k,mStream] return k=="at" && mStream(exprId>0 ? "hex 000040f9;" : "hex e00f1ff8;");
     }
     [s,wide] var narrowInt = s && !wide[s];
-    [k] if (k=="neg") {
-        [mRaw] mRaw("e00300eb"); // negs x0,x0
+    [k] if (k=="&&" || k=="||" || k=="?:") {
+        [mFresh,mNext] var other = mFresh(mNext);
+        [mStream] mStream("hex 1f0000ea;"); // tst x0,x0
+        [mPatch,k,other] mPatch(other,k=="||" ? 1 : 0);
+        [mExpr,f,y] mExpr(f,y);
+        [k] if (k=="?:") {
+            [mFresh,mNext] var done = mFresh(mNext);
+            [mPatch,done] mPatch(done,14);
+            [mPatch,other] mPatch(other,-1);
+            [mExpr,f,child,e] mExpr(f,child[e*8+2]);
+            [mPatch,done] return mPatch(done,-1);
+        }
+        [mPatch,other] mPatch(other,-1);
     } else {
-        [op,y,k] if (op[y]=="num" && k!="span") {
-            [mImm,val,y] mImm(1,val[y]);
-        } else {
-            [mPush] mPush(0);
-            [mExpr,f,y] mExpr(f,y);
-            [k] if (k=="span") {
-                // span(source, start, end, destination)
-                [mRR] mRR(137,2,0);
-                [mLocal,idx] mLocal(idx,0);
-                [mPop] mPop(1);
+        [count,e] if (count[e]>1) {
+            [op,y,k] if (op[y]=="num" && k!="span") {
+                [mPatch,val,y] mPatch(val[y],129);
             } else {
-                [mRR] mRR(137,1,0);
-                [mPop] mPop(0);
-            }
-        }
-        [k,idx] if (k=="span" || k=="+" && idx==3) {
-            [mRip,mBss] mRip(141,3,mBss(4097));
-            [mCall,k] return mCall(k=="span" ? "span" : "join");
-        }
-        [mCondition,k] var cc = mCondition(k);
-        [cc] if (cc) {
-            [idx] if (idx) { [mCall] mCall("compare"); }
-            else { [mRR] mRR(57,0,1); }
-            [mBool,cc] return mBool(cc);
-        }
-        [k] if (k=="/" || k=="%") {
-            [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
-            [mFresh] var safe = mFresh();
-            [mRR] mRR(133,1,1);
-            [mIf,fault] mIf(4,fault);
-            [mRaw] mRaw("3f0400b1"); // cmn x1,#1
-            [mIf,safe] mIf(5,safe);
-            [mImm,narrowInt] mImm(2,narrowInt ? -2147483648 : -9223372036854775808);
-            [mRR] mRR(57,0,2);
-            [mIf,fault] mIf(4,fault);
-            [mMark,safe] mMark(safe);
-            // Signed division rounds towards zero. MSUB computes n-q*d.
-            [mRaw,k] return mRaw(k=="%" ? "020cc19a 4080019b" : "000cc19a");
-        }
-        [k] if (k=="*") {
-            // SMULH must equal the sign extension of MUL's low half.
-            [mRaw] mRaw("027c419b 007c019b 5ffc80eb");
-        } else { [mRR,k] mRR(k=="+" ? 1 : 41,0,1); }
-    }
-    [mIf,s,k] mIf(k=="*" ? 5 : 0,s ? "bad" : k=="+" ? "fault:addition overflow" :
-        k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
-    [narrowInt] if (narrowInt) {
-        [mRaw] mRaw("1fc020eb"); // cmp x0,w0,sxtw
-        [mIf] mIf(5,"bad");
-    }
-    [] return 0;
-}
-
-// Both arms start at the same lexical slot. Declarations in a nested
-// block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn] {
-    [i] while (i) {
-        [action,i] var k = action[i];
-        [rhs,i] var e = rhs[i];
-        [k] if (k=="if" || k=="while") {
-            [mFresh] var branch = mFresh();
-            [mFresh] var done = mFresh();
-            [k] if (k=="while") { [mMark,branch] mMark(branch); }
-            [mExpr,f,e] mExpr(f,e);
-            [mRR] mRR(133,0,0);
-            [mIf,k,done,branch] mIf(4,k=="while" ? done : branch);
-            [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
-            [k] if (k=="while") { [mJump,branch] mJump(branch); }
-            else {
-                [no,i] if (no[i]) { [mJump,done] mJump(done); }
-                [mMark,branch] mMark(branch);
-                [mBlock,f,no,i,n] mBlock(f,no[i],n);
-            }
-            [mMark,done] mMark(done);
-        }
-        [k] if (k=="var" || k=="set") {
-            [lhs,i] var l = lhs[i];
-            [l,op] if (l && op[l]=="at") {
-                [mAddress,f,l] mAddress(f,l);
-                [mPush] mPush(0);
-                [mExpr,f,e] mExpr(f,e);
-                [mPop] mPop(1);
-                [mRaw] mRaw("200000f9");
-            } else {
-                [l,extent,i] if (!l && extent[i]) {
-                    // Checked calls are acyclic. Each local array owns
-                    // one backing region, cleared on every declaration.
-                    [mRip,mBss,extent,i] mRip(141,0,mBss(8*extent[i]));
-                    [mLocal,n] mLocal(n,1);
-                    [mImm,extent,i] mImm(1,extent[i]);
-                    // str xzr,[x0],#8; subs x1,x1,#1; b.ne -8
-                    [mRaw] mRaw("1f8400f8 210400f1 c1ffff54");
+                [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
+                [mExpr,f,y] mExpr(f,y);
+                [k] if (k=="span") {
+                    [mStream,armRef,idx] return mStream(armRef(2,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
                 } else {
-                    [mExpr,f,e] mExpr(f,e);
-                    [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
-                        [mRip,mBss] mRip(141,3,mBss(4097));
-                        [mCall] mCall("copy");
-                    }
-                    [mLocal,l,slot,n] mLocal(l ? slot[l] : n,1);
+                    [mStream] mStream("hex e10300aa e00741f8;"); // mov x1,x0; ldr x0,[sp],#16
                 }
             }
-            [k] if (k=="var") { [n] n = n+1; }
+            [k] if (k=="/" || k=="%") {
+                [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
+                [mFresh,mNext] var safe = mFresh(mNext);
+                [mStream,armDivisionGuard,fault] mStream(armDivisionGuard(fault,0));
+                [mPatch,safe] mPatch(safe,1);
+                [mStream,armDivisionGuard,fault,narrowInt] mStream(armDivisionGuard(fault,narrowInt+1));
+                [mPatch,safe] mPatch(safe,-1);
+            }
         }
-        [k] if (k=="return") {
-            [mExpr,f,e] mExpr(f,e);
-            [mReturn,f] return mReturn(f);
-        }
-        [k] if (k=="do" || k=="stream") {
-            [mExpr,f,k,child,e] mExpr(f,k=="stream" ? child[e*8] : e);
+    }
+    [mStream,armArithmetic,k,s,narrowInt,idx] return mStream(armArithmetic(k,!!s,narrowInt,idx));
+}
+
+// Only a negative statement index starts a function and builds a frame.
+// Both arms start at the same lexical slot. Declarations in a nested
+// block cannot advance the parent's cursor. Proof statements emit no code.
+unverified proc mBlock(f,i,n) uses [armFinish,spec,body,armFrame,armAction,mStream,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mFresh,mNext,mExpr,mBlock,mPatch] {
+    [i] if (i<0) {
+        [mPatch,f] mPatch(65536+f,-1);
+        [mStream,armFrame,spec,f,n] mStream(armFrame(spec[f],n));
+        [body,f] if (!body[f]) { [mExpr,f] return mExpr(f,0); }
+        [mBlock,f,body,n] mBlock(f,body[f],n);
+        [mStream] return mStream("b bad;");
+    }
+    [i] while (i) {
+        [armAction,action,i] var k = armAction(action[i]);
+        [k] if (k<2) {
+            [mFresh,mNext] var branch = mFresh(mNext);
+            [mFresh,mNext] var done = mFresh(mNext);
+            [k] if (k) { [mPatch,branch] mPatch(branch,-1); }
+            [mExpr,f,rhs,i] mExpr(f,rhs[i]);
+            [mStream] mStream("hex 1f0000ea;"); // tst x0,x0
+            [mPatch,k,done,branch] mPatch(k ? done : branch,0);
+            [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
+            [k] if (k) { [mPatch,branch] mPatch(branch,14); }
+            else {
+                [no,i] if (no[i]) { [mPatch,done] mPatch(done,14); }
+                [mPatch,branch] mPatch(branch,-1);
+                [mBlock,f,no,i,n] mBlock(f,no[i],n);
+            }
+            [mPatch,done] mPatch(done,-1);
+        } else {
+            [k] if (k<7) {
+                [lhs,i] var l = lhs[i];
+                [extent,i] var width = extent[i];
+                [op,l] if (op[l]=="at") {
+                    [mExpr,f,l] mExpr(f,-l);
+                }
+                [width] if (width) {
+                    [mPatch,mNext,width] mPatch(mPatch(mNext[0],-8*width),32);
+                } else {
+                    [mExpr,f,k,child,rhs,i] mExpr(f,k==5 ? child[rhs[i]*8] : rhs[i]);
+                }
+                [mStream,armFinish,k,op,l,slot,n,varUnit,target,i,spec,f]
+                    mStream(armFinish(k,op[l]=="at",l ? slot[l] : n,
+                        varUnit[l ? target[l] : i]=="$string",!spec[f],"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
+                [width] if (width) {
+                    // Clear each local array on every declaration:
+                    // str xzr,[x0],#8; subs x1,x1,#1; b.ne -8
+                    [mPatch,width] mPatch(width,129);
+                    [mStream] mStream("hex 1f8400f8 210400f1 c1ffff54;");
+                }
+                [n,k] n = n+(k==2);
+            }
         }
         [after,i] i = after[i];
     }
     [] return 0;
-}
-
-unverified proc mFunction(f) uses [mMark,mPrologue,body,mBlock,arity,mJump,nodeCount,order,mExpr,nodeExpr,mLocal,dataSlot,mReturn] {
-    [mMark,f] mMark(65536+f);
-    [mPrologue,f] mPrologue(f);
-    [body,f] if (body[f]) {
-        [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
-        [mJump] return mJump("bad");
-    }
-    [] var j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var rowId = order[f*32+j];
-        [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
-        [j] j = j+1;
-        [j,nodeCount,f] if (j<nodeCount[f]) {
-            [mLocal,dataSlot,arity,f,rowId,nodeCount] mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1);
-        }
-    }
-    [mReturn,f] return mReturn(f);
 }

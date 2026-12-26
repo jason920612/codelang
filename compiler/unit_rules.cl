@@ -540,3 +540,154 @@ intent Precedes(a: string, b: string) -> 0..1 {
 proc precedes implements Precedes {
     [a,b] return a < b ? 1 : 0;
 }
+
+// Accept only a non-exempt, single-result string contract. Zero is
+// the missing-function sentinel. Raw procedures follow the checked set.
+intent StreamTarget(callee: 0..1024, limit: 0..1024, skipped: 0..1,
+                    relationOnly: 0..1, textResult: 0..1) -> 0..1 {
+    uses [];
+    ensures result == (callee > 0 && callee <= limit && skipped == 0 &&
+        relationOnly == 0 && textResult == 1 ? 1 : 0);
+}
+proc streamTarget implements StreamTarget {
+    [callee,limit] if (callee == 0 || callee > limit) { [] return 0; }
+    [skipped,relationOnly,textResult] return skipped == 1 || relationOnly == 1 ? 0 : textResult;
+}
+
+// All fragments are compiler literals. The name has already passed
+// the source or graph identifier check. Keep both components intact.
+intent CName(prefix: string, name: string) -> string {
+    uses [];
+    requires #prefix <= 12 && #name > 0 && #name <= 63;
+    ensures result == prefix + name && #result == #prefix + #name && #result <= 75 &&
+        result[0:#prefix] == prefix && result[#prefix:#result] == name;
+}
+proc cname implements CName {
+    [prefix,name] return prefix + name;
+}
+
+// Statement indentation covers the outer level plus at most 48
+// nested blocks. Beyond eight levels add only one space per level.
+intent Indent(depth: 0..49) -> 0..73 {
+    uses [];
+    ensures result == (depth <= 8 ? 4 * depth : 32 + (depth - 8));
+}
+proc indent implements Indent {
+    [depth] if (depth > 8) { [depth] return depth + 24; }
+    [depth] return depth * 4;
+}
+
+// A single module can expose up to eight array parameters. The
+// spelling is shared by declarations, signatures and returned arrays.
+intent ArgType(name: string, position: 0..7, digits: string) -> string {
+    uses [];
+    requires digits == "0123456789" && #name > 0 && #name <= 63;
+    ensures result == "struct cl_arg_" + name + "_" + digits[position:position+1] &&
+        #result == 14 + #name + 2 && #result <= 79;
+}
+proc argType implements ArgType {
+    [name,position,digits] return "struct cl_arg_" + name + "_" + digits[position:position+1];
+}
+
+// Keep printable ASCII except for C delimiters and possible trigraphs.
+// A zero byte marks the end of the last literal span.
+intent LiteralCode(c: 0..255) -> -1..255 {
+    uses [];
+    ensures result == (c < 32 || c >= 127 || c == 34 || c == 63 || c == 92 ? c : -1);
+}
+proc literalCode implements LiteralCode {
+    [c] return c >= 32 && c <= 126 && c != 34 && c != 63 && c != 92 ? -1 : c;
+}
+
+// NUL closes the literal. Every other boundary takes exactly three
+// octal digits so the next byte cannot extend the escape.
+intent LiteralEnd(c: 0..255, digits: string) -> string {
+    uses [];
+    requires digits == "01234567";
+    ensures result == (c == 0 ? "\"" : "\\" + digits[c/64:c/64+1] +
+        digits[c/8%8:c/8%8+1] + digits[c%8:c%8+1]) && #result == (c == 0 ? 1 : 4);
+}
+proc literalEnd implements LiteralEnd {
+    [c] if (c == 0) { [] return "\""; }
+    [digits,c] return "\\" + digits[c/64:c/64+1] + digits[c/8%8:c/8%8+1] + digits[c%8:c%8+1];
+}
+
+// Stream the original bytes without allocating an interned substring.
+intent LiteralRun(text: string, first: 0..4095, end: 1..4096) -> string {
+    uses [];
+    requires first < end && end <= #text;
+    ensures result == text[first:end] && #result == end-first;
+}
+proc literalRun implements LiteralRun {
+    [text,first,end] return text[first:end];
+}
+
+// Source and C calls share their argument list. Only C prefixes the name.
+intent CallHead(name: string, native: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (native == 1 ? "f_" : "") + name + "(" && #result <= 66;
+}
+proc callHead implements CallHead {
+    [native,name] return (native == 1 ? "f_" : "") + name + "(";
+}
+
+// Emit the infix operator, or compare the signed string-order result with zero.
+intent OperatorText(kind: string, comparison: 0..1) -> string {
+    uses [];
+    requires #kind > 0 && #kind <= 2;
+    ensures result == (comparison == 1 ? ")" + kind + "0)" :
+        kind == "?:" ? " ? " : " " + kind + " ") && #result <= 5;
+}
+proc operatorText implements OperatorText {
+    [comparison,kind] return comparison == 1 ? ")" + kind + "0)" :
+        kind == "?:" ? " ? " : " " + kind + " ";
+}
+
+// Sixteen 63-byte names and their separators, with a leading 1 if
+// all factors are in the denominator. Canonical names need no escaping.
+intent ShowUnit(unit: string, json: 0..1) -> string {
+    uses [];
+    requires #unit <= 1025;
+    ensures result == (#unit == 0 ? "" : json == 1 ? ",\"" + unit + "\"" : " @" + unit) &&
+        #result == (#unit == 0 ? 0 : #unit + (json == 1 ? 3 : 2));
+}
+proc showUnit implements ShowUnit {
+    [unit] if (#unit == 0) { [] return ""; }
+    [json] if (json == 1) { [unit] return ",\"" + unit + "\""; }
+    [unit] return " @" + unit;
+}
+
+// For 0 <= n <= 1024, (n + 1024 - place) / 1024 is exactly n >= place.
+// A zero-length slice drops a leading digit. The thousands digit, if
+// present, is always 1. The implementation still branches on the width.
+intent WidthText<i64>(digits: string, width: 0..1024) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1] &&
+        #result >= 1 && #result <= 4;
+}
+proc widthText implements WidthText {
+    [digits,width] return (width < 100 ? "" : width >= 1000 ? "10" : digits[width/100:width/100+1]) +
+        (width < 10 ? "" : digits[width/10%10:width/10%10+1]) + digits[width%10:width%10+1];
+}
+
+// Source (0) and contract JSON (1) retain units for arrays.
+intent ShowView<i64>(digits: string, width: 0..1024, unit: string, mode: 0..1) -> string {
+    uses [WidthText,ShowUnit];
+    requires digits == "0123456789" && #unit <= 1025;
+    ensures result == (width == 0 ? "" :
+        (mode == 0 ? "[" : ",[") + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +
+        (#unit == 0 ? "" : mode == 1 ? ",\"" + unit + "\"" : " @" + unit) + "]") &&
+        #result <= 1035;
+}
+proc showView implements ShowView {
+    [width] if (width == 0) { [] return ""; }
+    [width,unit] if (width == 1 && #unit == 0) {
+        [mode] return mode == 0 ? "[1]" : ",[1]";
+    }
+    [digits,width,widthText] var decimal: string = widthText(digits,width);
+    [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
+}

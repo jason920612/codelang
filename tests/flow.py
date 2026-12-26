@@ -737,7 +737,7 @@ fn pack implements Pack {{ return [a,b,c] = {expression}; }}"""
         src.write_text(label.replace(old, new), encoding="utf-8")
         invoke(clc, "emit-c", src, "label", "--strict", error=error)
     # Use the compiler's own formatter to check the combined width.
-    formatter = (root / "compiler/format.cl").read_text(encoding="utf-8")
+    formatter = (root / "compiler/unit_rules.cl").read_text(encoding="utf-8")
     # The standalone ArgType contract has no imports. Other formatters use MathOp.
     formatter = formatter[formatter.index("intent ArgType("):formatter.index("\n}", formatter.index("proc argType ")) + 2]
     assert "14 + #name + 2" in formatter
