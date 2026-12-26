@@ -136,11 +136,29 @@ unverified proc rangeBounds(d,s) uses [wordLimit,tokenText,tokenKind,peek,realAp
     [realEdge,highBound] realEdge[1] = highBound;
     [lowBound] return lowBound;
 }
-unverified proc bounds(s,p) uses [mRecords,mVariantName,mVariantMember,mVariantLimit,tokenKind,tokenText,issue,row,heapSignature,heapResult,inputs,parameter,lengthName,lengthSlot,rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
+unverified proc bounds(s,p) uses [mRecordSymbol,intentName,cursor,tokens,setToken,mRecords,mVariantName,mVariantMember,mVariantLimit,tokenKind,tokenText,issue,row,heapSignature,heapResult,inputs,parameter,lengthName,lengthSlot,rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.
     [wire] var json = wire[0]!=0;
     [json] if (json) { [need] need("["); }
+    [] var resume=0;
+    [json,p,s,mRecords] if (!json && (!p || p==s*8) && mRecords["@result"]) {
+        [mRecords,mRecordSymbol,intentName,s] var returning=mRecords[mRecordSymbol(intentName[s],"@result",0)];
+        [returning] if (returning) {
+            [returning] var schema=returning/65536;
+            [readWord,schema] if (readWord(-2)!=schema) { [issue,row,currentToken,schema] issue(row(currentToken),"record-return-type",schema); }
+            [cursor] resume=cursor[0];
+            [mRecords,schema] var layout=mRecords[schema];
+            [layout] var pos=layout/16/1048576;
+            [layout] var stop=layout/16%1048576;
+            [pos,stop,tokenText,tokens,returning] while (pos<stop && tokenText(tokens[pos])!=returning%65536) {
+                [pos,stop,tokenText,tokens] while (pos<stop && tokenText(tokens[pos])!=",") { [pos] pos=pos+1; }
+                [pos] pos=pos+1;
+            }
+            [pos,stop,tokenText,tokens] if (pos+2>=stop || tokenText(tokens[pos+1])!=":") { [error] error("record-return-field"); }
+            [setToken,cursor,currentToken,pos,tokens] setToken(cursor,currentToken,pos+2,tokens[pos+2]);
+        }
+    }
     [p] if (!p) {
         // Signature rows are reused by separate compilation.
         [heapResult,s] heapResult[s]=0;
@@ -189,6 +207,7 @@ unverified proc bounds(s,p) uses [mRecords,mVariantName,mVariantMember,mVariantL
         [storeBounds,outLo,s,outHi,outUnit,lowBound,highBound,tag,wide] valid =
             storeBounds(outLo[s,1],outHi[s,1],outUnit[s,1],lowBound,highBound,tag,wide[s]);
     }
+    [resume] if (resume) { [setToken,cursor,currentToken,resume,tokens] setToken(cursor,currentToken,resume,tokens[resume]); }
     [valid] if (!valid) { [error] error("range"); }
     [] return 0;
 }

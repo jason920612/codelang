@@ -159,6 +159,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 [本機套件](../tools/PACKAGES.md)沿用自舉編譯器的模組驗證。執行 `./clself check examples/packages/app.clproj --separate` 可直接核對隨附的來源與版本。Linux 可用 `sh tests/amd64_packages.sh ./clself` 驗收兩個共用套件的專案、版本衝突和增量升級。編譯器自舉仍只使用本機來源和種子。
 
+執行 `./clself check examples/vertex_return.clproj --strict --separate` 可驗證一般函數回傳 12 欄頂點、寫進陣列並讀回後的保留性質。Linux 可用 `sh tests/amd64_record_return.sh ./clself` 一併驗收型別、依賴和暖建置。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

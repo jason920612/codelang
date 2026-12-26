@@ -126,12 +126,17 @@ unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariant
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [mGenericKey,mModuleName,mFileModule,mSourceOwner,mSourcePages,fnLine,mGenericReport,mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
+unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMapName,mRecordResultName,mGenericKey,mModuleName,mFileModule,mSourceOwner,mSourcePages,fnLine,mGenericReport,mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
             [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
+            [mRecords,mRecordSymbol,fnName,f] var base=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [base] if (base) {
+                [mRecords,mRecordMapName,fnName,f] var info=mRecords[mRecordMapName(fnName[f])];
+                [put,mRecordResultName,info,base] stream put(mRecordResultName(info/65536,base,info%65536));
+            }
             [mRecords] if (mRecords["@generic"]) {
                 [mModuleName,mFileModule,mSourceOwner,fnLine,f,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768])]];
                 [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;

@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.303/codelang-1.303-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.303/codelang-1.303-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.304/codelang-1.304-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.304/codelang-1.304-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -405,7 +405,7 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 - `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
 - `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
 - 一般函數以記錄作為輸入參數時，欄位可以是其他具名記錄、具範圍與單位的整數、浮點數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
-- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。單欄轉換可用下方的 `map` 回傳整筆數值記錄。尚未支援透過 `source`、`graph` 匯出平面檔案。
+- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。可用 `fn`、`proc` 和 `map` 回傳單欄變更後的整筆數值記錄。尚未支援透過 `source`、`graph` 匯出平面檔案。
 
 #### 建立本地記錄和記錄陣列
 
@@ -453,6 +453,45 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 相依清單列出來源、索引和被寫入的陣列。整筆複製會展開為每個末端欄位各自的讀寫。用 `./clself context examples/vertex_copy.clproj edit mesh.normal.z --links` 可追到 `source.normal.z`、`index` 和 `saved.normal.z`。
 
+#### 函數回傳整筆具名記錄
+
+[整筆回傳範例](examples/vertex_return.clproj)沿用[頂點編輯器](examples/vertex_map.cl)的 12 欄記錄。它呼叫一般的 [`fn translate`](examples/translate_value.cl)，取得新的 `Vertex`，寫入陣列再按索引讀回。輸入頂點維持原值。
+
+```cl
+intent Translate(vertex:Vertex with position.x, delta:-50..50 @Metre) -> Vertex {
+    uses [];
+    requires vertex.position.x+delta>= -100 && vertex.position.x+delta<=100;
+    ensures result.position.x==vertex.position.x+delta;
+}
+fn translate implements Translate {
+    let next [vertex.position.x,delta] = vertex.position.x+delta;
+    return [next] = vertex with position.x=next;
+}
+```
+
+第一個參數的 `with position.x` 指定唯一可改的欄位。回傳型別必須與此參數同名。每個回傳點都要寫出相同的來源和欄位。其餘欄位依型別宣告順序從來源逐欄複製，法線與 UV 各有獨立的讀寫依賴。換成一般的 `proc` 時可以這樣寫。
+
+```cl
+proc translate implements Translate {
+    [vertex.position.x,delta] return vertex with position.x=vertex.position.x+delta;
+}
+```
+
+在呼叫端用 `[translate,source,delta] var moved:Vertex=translate(source,delta);` 接收結果。可用以下命令檢查完整依賴與建置結果。
+
+```sh
+./clself contracts examples/vertex_return.clproj
+./clself records examples/vertex_return.clproj
+./clself context examples/vertex_return.clproj edit moved.position.x --links
+./clself context examples/vertex_return.clproj edit mesh.normal.z --links
+./clself build examples/vertex_return.clproj edit --strict --separate -o edit
+./edit 2 -10 -8 -0.5 0.75 168
+```
+
+輸出 `-18`。契約的 `recordResult` 給出完整型別、來源、指定欄位與其餘欄位保留規則。`inputs` 的第一項和 `output` 記錄指定欄位的值域及單位。`records` 中的 `record` 與 `returns` 固定整筆型別，每個欄位另有 `preserved`。
+
+這個形式限 1 至 15 個數值欄位，第一個參數為記錄，另可有最多七個純量參數。一次只能更新一個欄位，多次修改可將回傳值交給下一次呼叫。輸入需是具名記錄，結果須由同型的單筆本地記錄接收。編譯器拒絕字串或借用欄位、同形異型、純量接收，及直接作為命令列或事件入口。需提供純量呼叫的轉換可用下面的 `map`。
+
 #### 以整筆記錄呼叫單欄轉換
 
 [頂點平移範例](examples/vertex_map.clproj)把 12 欄的 `Vertex` 交給 [`translate`](examples/translate.cl)，取得同型別的新頂點。宣告以 `on Vertex(position.x)` 指定唯一可以改變的欄位。第一個純量參數對應舊的 X 座標，純量回傳值決定新的 X 座標。
@@ -481,7 +520,7 @@ map translate implements Translate on Vertex(position.x) {
 
 - `map` 同時提供原有的純量呼叫和上面的整筆轉換。整筆形式只用於初始化單筆本地記錄，第一個實參須為同型的具名記錄，其他實參限數值常值或純量名稱。要傳入陣列中的頂點，先將該元素取出到本地記錄。
 - 轉換只支援數值記錄。每次指定一個末端欄位，該欄位與第一個參數、輸出必須有相同的數值種類及單位。呼叫處還要證明範圍和前置條件。可把結果交給另一個轉換。
-- `contracts` 記錄純量行為。`records` 和全專案 `context --links` 的 `recordFields` 列出記錄輸入、輸出、所選欄位，以及依宣告順序排列的欄位、巢狀型別與保留狀態。用 [`--require-records`](examples/vertex_map.records.json) 固定這些對應。一般 `fn` 和 `proc` 仍不接受 `-> Vertex`。
+- `contracts` 記錄純量行為。`records` 和全專案 `context --links` 的 `recordFields` 列出記錄輸入、輸出、所選欄位，以及依宣告順序排列的欄位、巢狀型別與保留狀態。用 [`--require-records`](examples/vertex_map.records.json) 固定這些對應。
 
 #### 將巢狀記錄交給現有函數
 

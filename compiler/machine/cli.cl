@@ -95,14 +95,14 @@ fn mRecordReport implements RecordReport {
 
 // A record function uses binding 1 for exactly one field. Its
 // ordered result layout includes the nested nominal types of every leaf.
-intent RecordMapReport(owner:string, schema:string, member:string) -> string {
+intent RecordMapReport(owner:string, schema:string, member:string, whole:0..1) -> string {
     uses [];
     requires #owner>0 && #owner<=63 && #schema>0 && #schema<=63 && #member>0 && #member<=63;
-    ensures result=="{\"function\":\""+owner+"\",\"map\":\""+schema+"\",\"returns\":\""+schema+
+    ensures result=="{\"function\":\""+owner+(whole==1 ? "\",\"record\":\"" : "\",\"map\":\"")+schema+"\",\"returns\":\""+schema+
         "\",\"binding\":1,\"field\":\""+member+"\",\"fields\":[";
 }
 fn mRecordMapReport implements RecordMapReport {
-    return [owner,schema,member] = "{\"function\":\""+owner+"\",\"map\":\""+schema+"\",\"returns\":\""+schema+
+    return [owner,whole,schema,member] = "{\"function\":\""+owner+(whole==1 ? "\",\"record\":\"" : "\",\"map\":\"")+schema+"\",\"returns\":\""+schema+
         "\",\"binding\":1,\"field\":\""+member+"\",\"fields\":[";
 }
 
@@ -315,7 +315,8 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
                     [mRecords,mapping] var layout=mRecords[mapping/65536];
                     [layout] var pos=layout/16/1048576;
                     [layout] var stop=layout/16%1048576;
-                    [put,mRecordMapReport,name,mapping] stream put(mRecordMapReport(name,mapping/65536,mapping%65536));
+                    [put,mRecordMapReport,name,mapping,mRecords,mRecordSymbol] stream put(mRecordMapReport(
+                        name,mapping/65536,mapping%65536,mRecords["@result"] && mRecords[mRecordSymbol(name,"@whole",0)]));
                     [pos,stop] while (pos<stop) {
                         [pos,layout] if (pos!=layout/16/1048576) { [put] put(","); }
                         [tokenText,tokens,pos] var leaf=tokenText(tokens[pos]);

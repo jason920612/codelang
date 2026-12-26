@@ -999,6 +999,7 @@ unverified proc laneExpand(i,safe) uses [mVariantMember,storeBounds,varLo,varHi,
             [rhs,r,laneCopy,nodeId] rhs[r]=laneCopy(nodeId,0,0,0);
             [member,selected,rhs,r,child] var sourceId=member==selected ? child[rhs[r]*8] : rhs[r];
             [val,sourceId,source] val[sourceId]=source;
+            [member,selected] if (member==selected) { [target,rhs,r] target[rhs[r]]= -1; }
 
             // Project only the declared roots. The normal binder still
             // checks the index dependencies and rejects every extra edge.

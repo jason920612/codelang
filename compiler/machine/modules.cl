@@ -949,6 +949,46 @@ proc mGenericToken implements GenericToken {
     [leading] return leading==95 ? 3 : 0;
 }
 
+// Contextual keywords also remain valid identifiers inside expressions.
+intent RecordReturnSite(form:0..1, previous:string, kind:0..7, name:string) -> 0..1 {
+    uses [];
+    ensures result==(kind==1 && name=="return" && (form==1 ? previous=="]" :
+        previous=="{" || previous==";") ? 1 : 0);
+}
+fn mRecordReturnSite implements RecordReturnSite {
+    return [name,kind,form,previous] = name!="return" || kind!=1 ? 0 :
+        (form==0 ? previous=="{" || previous==";" : previous=="]") ? 1 : 0;
+}
+
+// A record-valued return always preserves the declared source. Only
+// its chosen leaf is computed by the verified numeric body.
+intent RecordReturnPrefix<i64>(words[4]:524288..67658620665855,
+        baseName:1..65535, change:1..65535, member:1..65535, equals:1..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result==(words[0]/65536%8==1 && words[0]%65536==baseName &&
+        words[1]/65536%8==1 && words[1]%65536==change &&
+        words[2]/65536%8==1 && words[2]%65536==member &&
+        words[3]/65536%8==4 && words[3]%65536==equals ? 1 : 0);
+}
+fn mRecordReturnPrefix implements RecordReturnPrefix {
+    return [words,tokenKind,tokenText,baseName,change,member,equals] =
+        tokenKind(words[0])==1 && tokenText(words[0])==baseName &&
+        tokenKind(words[1])==1 && tokenText(words[1])==change &&
+        tokenKind(words[2])==1 && tokenText(words[2])==member &&
+        tokenKind(words[3])==4 && tokenText(words[3])==equals ? 1 : 0;
+}
+
+intent RecordResultName(schema:string, root:string, member:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #root>0 && #root<=63 && #member>0 && #member<=63;
+    ensures result==",\"recordResult\":{\"type\":\""+schema+"\",\"source\":\""+root+
+        "\",\"field\":\""+member+"\",\"preserveOthers\":true}";
+}
+fn mRecordResultName implements RecordResultName {
+    return [schema,root,member] = ",\"recordResult\":{\"type\":\""+schema+"\",\"source\":\""+root+
+        "\",\"field\":\""+member+"\",\"preserveOthers\":true}";
+}
+
 // A map has an ordinary scalar contract plus one named field.
 // The untouched fields retain their own types, values and dependency edges.
 intent RecordMapName(name:string) -> string {
@@ -2133,7 +2173,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mRecordReturnSite,mRecordSymbol,mRecordMapName,tokenPosition,tokenKind,mRecordReturnPrefix,outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -2158,9 +2198,47 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [pos] pos=pos+1;
             }
         }
-        [separate,mBodyForm,object] if (separate || mBodyForm[object]) {
+        [separate,mBodyStart,object] if (separate || mBodyStart[object]) {
             [currentFn,f] currentFn[0]=f;
             [mBodyStart,object] var pos = mBodyStart[object];
+            // Require the same whole-record source and field on every
+            // return. Drop only the checked prefix, keeping source spans.
+            [mRecords,mRecordSymbol,fnName,f] var root=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [root] if (root) {
+                [mRecords,mRecordMapName,fnName,f] var leaf=mRecords[mRecordMapName(fnName[f])]%65536;
+                [mBodyForm,object] var form=mBodyForm[object];
+                [form] if (form>=2) { [issue,fnLine,f,fnName] issue(fnLine[f],"record-result-context",fnName[f]); }
+                [pos] var scan=pos;
+                [pos] var dest=pos;
+                [mBodyEnd,object] var limitId=mBodyEnd[object];
+                [scan,limitId] while (scan<limitId) {
+                    [tokens,scan] var word=tokens[scan];
+                    [tokens,dest,word] tokens[dest]=word;
+                    [dest] dest=dest+1;
+                    [scan] scan=scan+1;
+                    [scan,pos,mRecordReturnSite,form,tokenText,tokens,tokenKind,word] if (scan>pos+1 &&
+                            mRecordReturnSite(form,tokenText(tokens[scan-2]),tokenKind(word),tokenText(word))) {
+                        [form] if (!form) {
+                            [scan,limitId,tokenText,tokens] while (scan<limitId && tokenText(tokens[scan])!="=") {
+                                [tokens,dest,scan] tokens[dest]=tokens[scan];
+                                [dest] dest=dest+1;
+                                [scan] scan=scan+1;
+                            }
+                            [scan,limitId] if (scan>=limitId) { [error] error("record-return"); }
+                            [tokens,dest,scan] tokens[dest]=tokens[scan];
+                            [dest] dest=dest+1;
+                            [scan] scan=scan+1;
+                        }
+                        [scan,limitId,mRecordReturnPrefix,tokens,root,leaf] if (scan+4>=limitId ||
+                                !mRecordReturnPrefix(tokens[scan,4],root,"with",leaf,"=")) {
+                            [issue,tokenPosition,word,leaf] issue(tokenPosition(word),"record-return",leaf);
+                        }
+                        [scan] scan=scan+4;
+                    }
+                }
+                [dest,tokens,limitId] tokens[dest]=tokens[limitId];
+                [mBodyEnd,object,dest] mBodyEnd[object]=dest;
+            }
             [mModuleResume,pos,mBodyEnd,object,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
                 mModuleResume(pos,mBodyEnd[object],mBodyForm[object],nodeCount[f,1],cursor,currentToken,tokens[pos]);
             [block] if (block>=2) {
@@ -2383,7 +2461,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         // Deferred lets are added in declaration order before binding.
         [] var j = 0;
         [j,arity,f,nodeCount] while (j<arity[f]+nodeCount[f]-1) {
-            [j,arity,f,separate] if (j>=arity[f] && separate) {
+            [j,arity,f,separate,mBodyStart] if (j>=arity[f] && (separate || mBodyStart[f])) {
                 [f,j,arity] var rowId = f*32+j-arity[f];
                 [nodeName,rowId] var name = nodeName[rowId];
                 [name,fnIndex,mCatalogName] if (name=="result" || fnIndex[name] || mCatalogName[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
@@ -2398,7 +2476,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [j] j = j+1;
             }
         }
-        [separate] if (separate) { [local,f,j] local[f*64+j] = "result"; }
+        [separate,mBodyStart,f] if (separate || mBodyStart[f]) { [local,f,j] local[f*64+j] = "result"; }
         // The proof and its dependency report refer to the same parameter.
         [split,f] if (split[f]) {
             [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
@@ -2747,6 +2825,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
             [next] var expanded = next;
             [] var scope = 0;
             [] var inInputs = 0;
+            [] var inClause = 0;
             [from,end] while (from<end) {
                 [tokens,from] var word = tokens[from];
                 [from,next,tokenText,tokens] var prev = from==next ? 0 : tokenText(tokens[from-1]);
@@ -2763,6 +2842,49 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                 [word,tokenText] if (tokenText(word)==")") { [] inInputs = 0; }
                 [inInputs,prev,tokenKind,word,form] if (inInputs && (prev=="(" || prev==",") && tokenKind(word)==1 && form==0) {
                     [] form = 4;
+                }
+                // The first parameter may identify a single numeric update
+                // of a whole record. Keep the type at both signature sites.
+                [form,inInputs,prev,from,end,tokenKind,tokens,tokenText,scope] if (
+                        form==2 && inInputs && prev=="(" && from+4<end && scope &&
+                        tokenKind(tokens[from+3])==1 && tokenText(tokens[from+3])=="with") {
+                    [tokenPosition,word] var at=tokenPosition(word);
+                    [tokenText,word] var rootName=tokenText(word);
+                    [tokens,from] var colon=tokens[from+1];
+                    [tokens,from] var typeWord=tokens[from+2];
+                    [tokenText,typeWord] var schema=tokenText(typeWord);
+                    [setToken,cursor,currentToken,from,tokens] setToken(cursor,currentToken,from+4,tokens[from+4]);
+                    [readWord] var member=readWord(-2);
+                    [readWord] while (readWord(".")) {
+                        [mRecordKey,member,readWord] member=mRecordKey(member,readWord(-2));
+                        [member] if (!member) { [issue,at,rootName] issue(at,"record-field-limit",rootName); }
+                    }
+                    [mRecordKey,rootName,member] var qualified=mRecordKey(rootName,member);
+                    [mRecords,mRecordMapField,schema,member,qualified,rootName,mEnumIndex,mRecordKey] if (
+                            !qualified || !mRecordKey("result",member) || rootName=="result" || mEnumIndex[rootName] ||
+                            !mRecords[mRecordMapField(schema,member)] || mRecords[mRecordMapField(schema,"@")]) {
+                        [issue,at,member] issue(at,"record-return-field",member);
+                    }
+                    [mRecordClaim,mRecords,mRecordSymbol,scope,rootName] var claimed=mRecordClaim(
+                            mRecords[mRecordSymbol(scope,rootName,0),1],0,0);
+                    [claimed] if (!claimed) { [issue,at,rootName] issue(at,"record-binding",rootName); }
+                    [mRecords,mRecordSymbol,scope,mRecordMapKey,schema,member] mRecords[mRecordSymbol(scope,"@result",0)]=mRecordMapKey(schema,member);
+                    [mRecords,mRecordSymbol,scope,rootName] mRecords[mRecordSymbol(scope,"@base",0)]=rootName;
+                    [mRecords] mRecords["@result"]=1;
+                    [mRecords] mRecords["@map"]=1;
+                    [encodeToken,at,qualified] word=encodeToken(at,1,qualified);
+                    [cursor] from=cursor[0]-3;
+                    [tokens,from,colon] tokens[from+1]=colon;
+                    [tokens,from,typeWord] tokens[from+2]=typeWord;
+                    [] form=0;
+                }
+                [word,tokenKind,tokenText,prev] if (prev==";" && tokenKind(word)==1 &&
+                        (tokenText(word)=="ensures" || tokenText(word)=="allows")) { [] inClause=1; }
+                [word,tokenKind,tokenText] if (tokenKind(word)==4 && tokenText(word)==";") { [] inClause=0; }
+                [form,scope,word,tokenKind,tokenText,mRecords,mRecordSymbol,inClause,prev] if (inClause && prev!="." && !form && scope &&
+                        tokenKind(word)==1 && tokenText(word)=="result" && mRecords["@result"] &&
+                        mRecords[mRecordSymbol(scope,"@result",0)]) {
+                    [issue,tokenPosition,word,scope] issue(tokenPosition(word),"record-result",scope);
                 }
                 [] var growth = 1;
                 [form] if (form) {
@@ -2788,6 +2910,13 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                         }
                         [mRecordKey,leftName,rightName] var path = mRecordKey(leftName,rightName);
                         [path] if (!path) { [issue,where,leftName] issue(where,"record-field-limit",leftName); }
+                        [inClause,leftName,mRecords,scope,mRecordSymbol] if (inClause && leftName=="result" && mRecords["@result"] && scope &&
+                                mRecords[mRecordSymbol(scope,"@result",0)]) {
+                            [rightName,mRecords,mRecordSymbol,scope] if (rightName!=mRecords[mRecordSymbol(scope,"@result",0)]%65536) {
+                                [issue,where,rightName] issue(where,"record-result",rightName);
+                            }
+                            [] path="result";
+                        }
                         [encodeToken,where,path] word = encodeToken(where,1,path);
                         [from] from = from+2;
                     }
@@ -2911,6 +3040,9 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                     (separate || sourceSection(currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc"))) {
                     [peek,currentToken] var kind = peek(currentToken,"$string");
                     [mModuleForm,len,kind,separate,deferred,mRecords] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred || mRecords[0]);
+                    // Plain record projects may put the implementation in
+                    // an earlier file than its record-valued intent.
+                    [mRecords,kind] if (mRecords[0] && kind=="fn") { [] block=0; }
                     [block,separate] if (block<0 && separate) {
                         [cursor] var startAt = cursor[0];
                         [need] need("intent");
@@ -3183,6 +3315,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                     [owner,n] var p = owner*8+n;
                     [parameter,p] var key = parameter[p];
                     [mRecords,key] var prefix = mRecords[key];
+                    [mRecords,mRecordSymbol,intentName,owner,n] if (!n && mRecords["@result"] && mRecords[mRecordSymbol(intentName[owner],"@result",0)]) { [] prefix=0; }
                     [prefix] if (prefix>0 && prefix<=65535) {
                         [mRecords,mRecordSymbol,intentName,owner,prefix] var schema =
                             mRecords[mRecordSymbol(intentName[owner],prefix,0)]-1;
@@ -3221,6 +3354,16 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
             [] var f=1;
             [f,nf] while (f<=nf[0]) {
                 [mRecords,mRecordMapName,fnName,f] var mapKey=mRecords[mRecordMapName(fnName[f])];
+                [mRecords,contract,f,mRecordSymbol] var full=mRecords["@result"] ? mRecords[mRecordSymbol(contract[f],"@result",0)] : 0;
+                [full] if (full) {
+                    [mapKey,mRecords,mRecordSymbol,entryName,fnName,f,mEventPolicy] if (
+                            mapKey && !mRecords[mRecordSymbol(fnName[f],"@whole",0)] || entryName==fnName[f] || mEventPolicy[1]==fnName[f]) {
+                        [issue,fnLine,f,fnName] issue(fnLine[f],"record-result-context",fnName[f]);
+                    }
+                    [full] mapKey=full;
+                    [mRecords,mRecordMapName,fnName,f,full] mRecords[mRecordMapName(fnName[f])]=full;
+                    [mRecords,mRecordSymbol,fnName,f,contract] mRecords[mRecordSymbol(fnName[f],"@whole",0)]=mRecords[mRecordSymbol(contract[f],"@base",0)];
+                }
                 [mapKey] if (mapKey) {
                     [spec,f] var s=spec[f];
                     [s] var p=s*8;
