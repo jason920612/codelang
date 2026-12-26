@@ -24,14 +24,16 @@ fn mOption implements MachineOption {
 intent MachineOptionUse(flagId:0..21, present:0..1, command:string) -> 0..2 {
     uses [];
     ensures result==(present==1 || flagId==0 ? 0 :
-        flagId>=14 && flagId<=15 && command!="context" ? 0 :
-        command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9 || flagId>=20) ? 0 :
-        flagId>=18 && command!="build" && command!="check" && command!="diagnose" ? 0 :
-        flagId==8 && command!="check" && command!="build" ? 0 :
-        flagId==12 && command!="build" && command!="check" && command!="diagnose" &&
-            command!="contracts" && command!="effects" && command!="modules" && command!="events" && command!="enums" && command!="preview-enums" && command!="records" &&
-            command!="preview-contracts" && command!="preview-effects" && command!="preview-modules" ? 0 :
-        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 || flagId==13 || flagId==16 || flagId==17 || flagId==19 ? 2 : 1);
+        flagId==12 ? (command=="build" || command=="check" || command=="diagnose" ||
+            command=="contracts" || command=="effects" || command=="modules" ||
+            command=="events" || command=="enums" || command=="preview-enums" || command=="records" ||
+            command=="preview-contracts" || command=="preview-effects" || command=="preview-modules" ? 1 : 0) :
+        flagId==8 ? (command=="build" || command=="check" ? 1 : 0) :
+        flagId>=14 && flagId<=15 ? (command=="context" ? 1 : 0) :
+        flagId>=18 && flagId<=19 ? (command=="build" || command=="check" || command=="diagnose" ? (flagId==19 ? 2 : 1) : 0) :
+        flagId==1 ? 1 :
+        (flagId>=5 && flagId<=6) || (flagId>=10 && flagId<=17) ? 2 :
+        command!="build" ? 0 : flagId>=4 && flagId<=7 ? 2 : 1);
 }
 match mOptionUse implements MachineOptionUse {
     [flagId]
@@ -59,6 +61,24 @@ match mOptionUse implements MachineOptionUse {
             0 : flagId==19 ? 2 : 1;
     }
     20..21 { [present,command] return present==0 && command=="build" ? 1 : 0; }
+}
+
+// Module selection, separate compilation, events and library exports all
+// require strict verification. Only an explicit raw build may bootstrap.
+// Return -1 for conflicting options, 1 for strict mode, 0 otherwise.
+intent MachineVerificationMode(strictFlag:0..1, raw:0..1, self:0..1, events:0..1,
+        selected:0..1, separate:0..1, library:0..1) -> -1..1 {
+    uses [];
+    ensures result==(self==1 && raw==0 ? -1 :
+        strictFlag==1 || events==1 || selected==1 || separate==1 || library==1 ? (raw==1 ? -1 : 1) : 0);
+}
+proc mVerificationMode implements MachineVerificationMode {
+    [self,raw] if (self==1 && raw==0) { [] return -1; }
+    [strictFlag,events,selected,separate,library] if (strictFlag==1 || events==1 || selected==1 ||
+            separate==1 || library==1) {
+        [raw] return raw==1 ? -1 : 1;
+    }
+    [] return 0;
 }
 
 // Context requests carry at most a function and a binding before the
@@ -144,7 +164,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mVerificationMode,read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -192,9 +212,10 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
     [inspecting,mQueryMode,names,mFlags] var query = inspecting ? mQueryMode(names,mFlags[14],mFlags[15]) : 0;
     [query] if (query<0) { [warn,mUsage] warn(mUsage()); [] return 2; }
     [mFlags] var separate = mFlags[12];
-    [mFlags,separate] var strict = separate || mFlags[21] || mFlags[1] || mFlags[9] || mFlags[10];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
+    [mVerificationMode,mFlags,raw,self,separate] var strict = mVerificationMode(
+        mFlags[1],raw,self,mFlags[9],mFlags[10]!=0,separate,mFlags[21]);
     [mFlags] var platform = mFlags[4];
     [building,mFlags] if (building && !mFlags[7]) {
         [warn,mUsage] warn(mUsage()); [] return 2;
@@ -212,7 +233,7 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
         }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
-    [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
+    [strict,i,argc,platform] if (strict<0 || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
         [warn,mUsage] warn(mUsage()); [] return 2;
     }
     [mFlags] if (mFlags[21]) {

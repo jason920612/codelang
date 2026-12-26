@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.316
+
+AMD64 編譯器用嚴格契約判定命令列的驗證模式，涵蓋旗標衝突、自舉及隱含嚴格模式的選項。依旗標分組檢查適用命令，選項行為維持不變。自舉驗證減少 3,510 步。[審查紀錄](AUDIT.md#1316-amd64-命令列驗證模式) · [#46](https://github.com/jason920612/codelang/issues/46)
+
 ## 1.315
 
 整數與浮點常值共用數字讀取流程，移除一次整數前綴掃描。小數點分流改用嚴格契約，範圍端點共用帶符號數字讀取。AMD64 自舉的豁免程序從 200 降為 198。[審查紀錄](AUDIT.md#1315-amd64-數字分流) · [#32](https://github.com/jason920612/codelang/issues/32) · [#40](https://github.com/jason920612/codelang/issues/40)
