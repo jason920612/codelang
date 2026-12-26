@@ -87,8 +87,9 @@ unverified proc mPop(reg) uses [mDword] {
 }
 
 // CSET X0,cond aliases CSINC X0,XZR,XZR,!cond.
-unverified proc mBool(cc) uses [mDword,a64Condition] {
+unverified proc mBool(cc) uses [mDword,a64Condition,mError] {
     [a64Condition,cc] var cond = a64Condition(cc);
+    [cond] if (cond==15) { [mError] return mError("unsupported condition"); }
     [mDword,cond] return mDword(2594113504+(cond+1-2*(cond%2))*4096);
 }
 

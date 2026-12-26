@@ -52,7 +52,10 @@ jobs:
       - name: Package the tested seed with its sources
         run: |
           mv clself-macos-arm64 clself
-          tar -czf codelang-macos-arm64.tar.gz clself compiler examples tests/macos_arm64.sh bootstrap/SELF.md bootstrap/macos-arm64.sha256
+          mkdir -p package/bootstrap
+          sed 's/  clself-macos-arm64$/  clself/' bootstrap/macos-arm64.sha256 > package/bootstrap/macos-arm64.sha256
+          shasum -a 256 -c package/bootstrap/macos-arm64.sha256
+          tar -czf codelang-macos-arm64.tar.gz clself compiler examples tests/macos_arm64.sh bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: codelang-macos-arm64

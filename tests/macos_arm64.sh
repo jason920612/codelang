@@ -151,6 +151,16 @@ expect_line "name=$name" "$work/stream" "$name"
 build sequence examples/sequence.cl main --allow-procedures
 expect_line 7 "$work/sequence"
 
+# An inaccessible file takes precedence over a missing capture.
+cat > "$work/match.cl" <<'EOF'
+unverified proc main() uses [arg,matchFile] {
+    [arg,matchFile] return matchFile(arg(1));
+}
+EOF
+build match "$work/match.cl" main --allow-procedures
+reject 2 'cannot read file' "$work/match" "$work/missing"
+reject 1 'no active capture' "$work/match" "$work/match.cl"
+
 # Force code signing and binary publication across the 1 MiB bank boundary.
 awk 'BEGIN {
     print "unverified proc main() uses [put] {"

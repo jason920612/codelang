@@ -7,7 +7,7 @@
 先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
 
 ```sh
-shasum -a 256 clself
+shasum -a 256 -c bootstrap/macos-arm64.sha256
 codesign --verify --strict ./clself
 ./clself check examples/strings.cl --strict
 ./clself build examples/checkout.cl checkout --strict -o checkout

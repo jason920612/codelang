@@ -6,7 +6,7 @@
 
 [Apple Silicon 原生自舉](AUDIT.md#1245-apple-silicon-建置流程)。Mac 上的 `clself` 直接以 Codelang 產生 ARM64 指令、連結 Mach-O 並寫入 SHA-256 ad hoc 簽章。支援 `--incremental` 與 `--self`，建置無須 Apple Clang 或外部簽章工具。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)
 
-修正選用的 CMake 參考測試在 macOS 上取得 SDK 的方式，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
+Mac 套件內的摘要清單可直接驗證解壓後的 `clself`。統一 `matchFile` 的錯誤優先順序，拒絕不支援的布林條件碼。選用的 CMake 參考測試沿用指定的 macOS SDK，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
 
 ## 1.244
 

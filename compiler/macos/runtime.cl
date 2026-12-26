@@ -67,7 +67,7 @@ unverified proc mIO() uses [mMark,mRaw,mIf,mJump,mAlias,mBss,mRip] {
 }
 
 // LC_MAIN supplies argc and a vector of NUL-terminated byte strings.
-unverified proc mSystem() uses [mMark,mRaw,mRip,mAlias,mBss,mJump,mIf,mCall,mMessage] {
+unverified proc mSystem() uses [mMark,mRaw,mRip,mAlias,mBss,mJump,mIf,mCall,mMessage,mPush,mPop] {
     [mMark] mMark("sys_init");
     [mRaw] mRaw("e003002a"); // mov w0,w0
     [mRip] mRip(137,0,"argc");
@@ -75,7 +75,8 @@ unverified proc mSystem() uses [mMark,mRaw,mRip,mAlias,mBss,mJump,mIf,mCall,mMes
     [mRaw] mRaw("c0035fd6"); // ret
 
     // sys_read(path, destination, capacity) returns the byte count.
-    // sys_baseline(path, expected, length) accepts only trailing CR or LF.
+    // sys_baseline(path) takes the capture only after opening the file.
+    // Match AMD64 and the reference runtime's file error precedence.
     // Keep the file descriptor, path, cursor and remaining length in x8..x11.
     [mAlias,mBss] mAlias("file_block",mBss(4096));
     [mMark] mMark("sys_read");
@@ -95,6 +96,12 @@ unverified proc mSystem() uses [mMark,mRaw,mRip,mAlias,mBss,mJump,mIf,mCall,mMes
     [mJump] mJump("sys_file_error");
     [mMark] mMark("sys_opened");
     [mRaw] mRaw("e80300aa"); // mov x8,x0
+    [mRaw] mRaw("9f0100f1"); // cmp x12,#0
+    [mIf] mIf(4,"sys_chunk");
+    [mPush] mPush(30);
+    [mCall] mCall("stream_take");
+    [mPop] mPop(30);
+    [mRaw] mRaw("ea0301aa eb0302aa ed0302aa"); // mov x10,x1; mov x11,x2; mov x13,x2
     [mMark] mMark("sys_chunk");
     [mRaw] mRaw("9f0100f1"); // cmp x12,#0
     [mIf] mIf(5,"sys_compare");
@@ -369,7 +376,6 @@ unverified proc mStream() uses [mAlias,mBss,mMark,mRip,mRaw,mIf,mJump,mPush,mCal
     [mMark] mMark("rt_matchFile");
     [mPush] mPush(30);
     [mCall] mCall("ptr");
-    [mCall] mCall("stream_take");
     [mPop] mPop(30);
     [mJump] mJump("sys_baseline");
     [mMark] mMark("rt_finish");

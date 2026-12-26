@@ -31,7 +31,10 @@ endforeach()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set(mac_sdk "${CMAKE_OSX_SYSROOT}")
   if(NOT IS_ABSOLUTE "${mac_sdk}")
-    execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
+    if(NOT mac_sdk)
+      set(mac_sdk macosx)
+    endif()
+    execute_process(COMMAND xcrun --sdk "${mac_sdk}" --show-sdk-path
       OUTPUT_VARIABLE mac_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
   endif()
   if(NOT IS_DIRECTORY "${mac_sdk}")
