@@ -1557,6 +1557,20 @@ fn mProjectField implements ProjectField {
         keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : keyword=="record" ? 7 : keyword=="variant" ? 8 : -1;
 }
 
+// The host delivers one fixed-size byte block and a signed
+// byte count. All terminal events have a fully zeroed payload.
+intent FileEventInputs<i64>(payload:0..1,countName:0..1,plain:0..1,cellsIn:0..1024,
+        lowByte:-9223372036854775808..9223372036854775807,highByte:-9223372036854775808..9223372036854775807,
+        minCount:-9223372036854775808..9223372036854775807,maxCount:-9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result==(payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255 ? 0 :
+        countName==0 || minCount!= -4 || maxCount!=cellsIn ? -1 : 1);
+}
+proc mFileEventInputs implements FileEventInputs {
+    [payload,plain,cellsIn,lowByte,highByte] if (payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255) { [] return 0; }
+    [countName,minCount,maxCount,cellsIn] return countName==1 && minCount== -4 && maxCount==cellsIn ? 1 : -1;
+}
+
 // Entry points for inductive streams are selected by the manifest.
 // A declared status channel consumes two scalar positions. The producer
 // can deliver any of the six outcomes, so the tagged interval is exact.
@@ -1704,7 +1718,7 @@ buffer mSourceWindow[2];
 // Source row, handler, line parameter, invariant list, optional status
 // parameter and the exclusive end of the persistent argument prefix.
 // Optional reservation: view, capacity, request and resolved view slot.
-buffer mEventPolicy[10];
+buffer mEventPolicy[12];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -1955,11 +1969,15 @@ unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGen
                         [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
                     }
                     [need] need(")");
-                    [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
+                    [need] need("reads"); [need] need("[");
+                    [mEventPolicy,readWord] mEventPolicy[10]=readWord("file");
+                    [mEventPolicy] if (!mEventPolicy[10]) { [need] need("stdin"); }
+                    [need] need("]");
                     [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
                     [need] need("invariant");
                     [mEventPolicy,edges] mEventPolicy[3] = edges();
                     [readWord] if (readWord("reserve")) {
+                        [mEventPolicy] if (mEventPolicy[10]) { [error] error("event-reserve"); }
                         [mEventPolicy,readWord] mEventPolicy[6]=readWord(-2);
                         [need] need("(");
                         [mEventPolicy,readWord] mEventPolicy[7]=readWord(-2);
@@ -2607,7 +2625,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,mProjectLocks,mModuleRow,mModuleImports,mModuleLast,mModuleLine,mPackageRow,mPackageStep,mPackageNeed,mPackageConflict,quote,mGenericSpan,mSourceNumber,mGenericSource,mModulePathOwner,row,mGenericKey,mGenericField,mGenericToken,mGenericName,mModuleName,mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
+unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mFileEventInputs,put,mProjectLocks,mModuleRow,mModuleImports,mModuleLast,mModuleLine,mPackageRow,mPackageStep,mPackageNeed,mPackageConflict,quote,mGenericSpan,mSourceNumber,mGenericSource,mModulePathOwner,row,mGenericKey,mGenericField,mGenericToken,mGenericName,mModuleName,mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -3416,6 +3434,18 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                 mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
                     parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
                     lower[input],upper[input],lastWidth);
+            [mEventPolicy,candidate] if (mEventPolicy[10] && candidate) {
+                [reported,payload] if (!reported || !payload) {
+                    [issue,mEventPolicy,handler] issue(mEventPolicy[0],"event-parameter",handler);
+                }
+                [mEventPolicy,extent,parameterRow,payload] mEventPolicy[11]=extent[parameterRow(payload)];
+                [mFileEventInputs,payload,parameter,mEventPolicy,input,paramUnit,realVar,parameterRow,lower,upper,indexUnit,lengthName,lastWidth,updateCount] validInput =
+                    mFileEventInputs(parameter[payload]==mEventPolicy[2],
+                        parameter[input]==mEventPolicy[4] && !paramUnit[input] && !realVar[parameterRow(input)] && !lastWidth,
+                        !paramUnit[payload] && !realVar[parameterRow(payload)] && !updateCount[payload] &&
+                        !indexUnit[parameterRow(payload)] && !lengthName[parameterRow(payload)],
+                        mEventPolicy[11],lower[payload],upper[payload],lower[input],upper[input]);
+            }
             [candidate,mFileModule,mSourcePages,mSourceOwner,fnLine] var owner = candidate ? mFileModule[mSourceOwner(fnLine[candidate],mSourcePages[fnLine[candidate]/32768])] : 0;
             [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
                 !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
@@ -3426,7 +3456,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,m
                     bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
             }
             [mEnumIndex] var statusId = mEnumIndex["InputStatus"]%65536;
-            [reported,statusId] if (reported && statusId) {
+            [reported,statusId,mEventPolicy] if (reported && statusId && !mEventPolicy[10]) {
                 [] var code = 0;
                 [code] while (code<6) {
                     [mEnumInput,code] var label = mEnumInput(code);

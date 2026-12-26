@@ -1,4 +1,40 @@
-# 處理檔案傳輸結果
+# 二進位檔案與分段傳輸
+
+## 直接讀取二進位檔案
+
+[檔案事件專案](../examples/inspect.clproj)讓編譯器產生 Windows 或 Linux AMD64 的開啟、定位、讀取和關閉程式碼。輸入是命令列指定的本機路徑，輸出是每次處理的結果。無須先載入整份檔案。
+
+```text
+project modules [Reader "inspect.cl" uses [] exports [inspect]];
+events inspect(block,count) reads [file] writes [stdout] invariant [];
+```
+
+```sh
+./clself events examples/inspect.clproj
+./clself build examples/inspect.clproj inspect --strict --separate -o inspect
+./inspect 0 examples/inspect.cl
+```
+
+Windows 可用 `.\clself.exe build examples/inspect.clproj inspect --strict -o inspect.exe`，再執行 `.\inspect.exe 0 examples/inspect.cl`。第一個數字是起始位移。若有持久參數，先依宣告順序給初值，再給位移和路徑。位移為 0 時從目前起點讀取，不額外定位。正位移會要求絕對定位。負數或無法表示為非負 64 位元有號整數的位移會在開啟檔案前遭拒。
+
+[處理函數](../examples/inspect.cl)在有資料時輸出 `count*1000000 + 第一個位元組*1000 + 最後一個有效位元組`，結束或錯誤時輸出收到的終止碼。輸入可以含有零、換行和任何非文字位元組。
+
+| 計數參數 | 本次收到的資料 |
+| --- | --- |
+| `1..N` | 前面的指定數量有效，下一次從其後繼續讀取 |
+| `0` | 正常檔尾且關閉成功 |
+| `-1` | 開啟失敗 |
+| `-2` | 定位失敗 |
+| `-3` | 讀取失敗 |
+| `-4` | 關閉失敗，優先於先前的讀取或定位失敗 |
+
+最後兩個參數必須是固定長度的唯讀 `block[N]:u8` 和 `count:-4..N`，其中 `N` 為 1 至 1,024 的常值。兩者均不可附帶單位。事件不變式只能引用先前宣告的持久參數。區塊和其他固定陣列合計最多 1,024 格。需保留跨次狀態時，可縮小區塊。可用 `--require-events` 核對已審查的輸入來源、區塊容量、結果和契約。
+
+短讀仍會繼續。每次呼叫前，執行期把未收到的尾端清零。終止時整個區塊都是零。只有 `count>0` 且索引小於 `count` 才屬本次讀入的資料。檔案長度不足時，可用累積有效長度和預期長度判斷截斷。輸入終止碼會交給處理函數一次，之後正常退出為 0，檔案失敗為 1，參數或執行期檢查失敗為 2。重試時重新啟動並提供欲恢復的位置。
+
+程式使用主機的同步檔案介面。處理函數的契約涵蓋所有允許的區塊值和計數。作業系統回報、指令輸出、實際定位和清零流程仍在形式化保證之外。
+
+## 處理檔案傳輸結果
 
 [files.clproj](files.clproj) 是 Windows 和 Linux AMD64 的嚴格模式函式庫。呼叫端提供每次操作的主機回報。函式庫核對可用長度、存取模式、檔案識別碼、位移和失敗後能否發布新資料。**這些函數不會開啟磁碟檔案或發出系統呼叫。** 實際傳輸、回報的正確性與磁碟上的原子替換仍屬主機責任。
 

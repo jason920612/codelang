@@ -163,6 +163,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself check stdlib/files.clproj --strict --separate` 驗證分段檔案傳輸的狀態契約。Linux 可用 `sh tests/amd64_files.sh ./clself` 驗收位置上限、錯誤回報與重試路徑。範例以已知的回報模擬主機，不會讀寫使用者的資料檔案。
 
+用 `./clself build examples/inspect.clproj inspect --strict --separate -o inspect` 建置實際讀取二進位檔案的程式，再用 `./inspect 0 examples/inspect.cl` 讀取範例來源。Linux 可用 `sh tests/amd64_file_input.sh ./clself` 驗收檔案定位、短讀清零、失敗終止與事件基準。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

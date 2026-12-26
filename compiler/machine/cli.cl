@@ -484,11 +484,18 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
         [handler] if (!handler) { [issue,arg] return issue(1,"expected-events",arg(2)); }
         [capture] capture();
         [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
-        [put] put(",\"input\":{\"source\":\"stdin\",\"parameter\":");
+        [put,mEventPolicy] put(mEventPolicy[10] ? ",\"input\":{\"source\":\"file\",\"parameter\":" :
+            ",\"input\":{\"source\":\"stdin\",\"parameter\":");
         [quote,mEventPolicy] quote(mEventPolicy[2]);
         [mEventPolicy] if (mEventPolicy[4]) {
             [put] put(",\"status\":"); [quote,mEventPolicy] quote(mEventPolicy[4]);
-            [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
+            [mEventPolicy] if (mEventPolicy[10]) {
+                [put] put(",\"arguments\":[\"offset\",\"path\"],\"capacity\":");
+                [num,mEventPolicy] num(mEventPolicy[11]);
+                [put] put(",\"zeroTail\":true,\"outcomes\":{\"end\":0,\"open\":-1,\"seek\":-2,\"read\":-3,\"close\":-4}");
+            } else {
+                [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
+            }
         }
         [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);

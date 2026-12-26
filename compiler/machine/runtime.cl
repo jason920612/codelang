@@ -811,7 +811,7 @@ unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,m
     }
     [mRip] return mRip("call","io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("lea rsi","io_buffer"); [mRaw] mRaw("4829f7");
     [mWindows] if (mWindows[0]) {
@@ -830,15 +830,25 @@ unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mR
         // legacy interface. The handler cannot change scalar arguments.
         [terminalSlot] if (terminalSlot) {
             [mEmit,mLocal,terminalSlot] mEmit(mLocal(terminalSlot,0));
-            [mRaw] mRaw("4883f801");
-            [mRip] mRip("je","event_end");
-            [mRip] mRip("ja","bad");
+            [mEventPolicy] if (mEventPolicy[10]) {
+                [mRip] mRip("test rax je","event_end");
+                [mRip] mRip("js","file_failure");
+            } else {
+                [mRaw] mRaw("4883f801");
+                [mRip] mRip("je","event_end");
+                [mRip] mRip("ja","bad");
+            }
         }
         [mRip] mRip("jmp","event_next");
         [mMark] mMark("event_end");
     }
     [mWindows] var statusReg = mWindows[0] ? 1 : 7;
     [mImm,statusReg] mImm(statusReg,0); [mRip] mRip("jmp","io_exit");
+    [mEventPolicy] if (mEventPolicy[10]) {
+        [mMark] mMark("file_failure");
+        [mImm,statusReg] mImm(statusReg,1);
+        [mRip] mRip("jmp","io_exit");
+    }
     [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
     [mMark] mMark("io_exit"); [mOsExit] mOsExit();
 

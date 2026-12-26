@@ -20,39 +20,39 @@ fn mImportOffset implements MachineImportOffset {
 
 // No import can use a null terminator. The optional GetLastError
 // changes both the end of the first list and the base of the second.
-intent MachineApiSlot(name:string, extra:0..1) -> -1..11 {
+intent MachineApiSlot(name:string, extra:0..1, fileSource:0..1) -> -1..11 {
     uses [];
     ensures result==(name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
         name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1)
         && result!=9+extra && result<=10+extra;
 }
 fn mApiSlot implements MachineApiSlot {
-    return [name,extra] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
+    return [name,extra,fileSource] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
         name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1;
 }
 
-intent MachineImportName(index:0..11, extra:0..1) -> string {
+intent MachineImportName(index:0..11, extra:0..1, fileSource:0..1) -> string {
     uses [MachineApiSlot,MachineImportOffset];
     requires index<11+extra;
     ensures result==(index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
-        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
         index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW");
 }
 proc mImportName implements MachineImportName {
-    [index,extra] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
+    [index,extra,fileSource] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
-        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
         index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW";
-    [mApiSlot,name,extra,index] assert mApiSlot(name,extra)==(index==9+extra ? -1 : index);
+    [mApiSlot,name,extra,index,fileSource] assert mApiSlot(name,extra,fileSource)==(index==9+extra ? -1 : index);
     // Two hint bytes precede every function. Every name includes a NUL.
     [mImportOffset,index,extra,name] assert mImportOffset(index,extra)+
         (index==9+extra ? 0 : 2)+#name+1<=mImportOffset(index+1,extra);
@@ -239,7 +239,7 @@ unverified proc mCString(s) uses [mEmit,byte,len,mOctetPacket] {
 // For .idata only, RVA = file offset + 4096 - 512.
 // Heap support is decided after emitting or replaying every body.
 // Retain the ordinary import slots and replace only the PE header page.
-unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
+unverified proc mImports(heap) uses [mEventPolicy,mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
     [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
     [mPos] var saved = mPos[0];
     [heap] if (heap) {
@@ -266,7 +266,7 @@ unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapIm
             [mImportEntry,mImage,i,extra,offset] var textOffset = mImportEntry(mImage[512,208],i,extra,offset);
             [mPos,textOffset] mPos[0] = textOffset;
         }
-        [mCString,mImportName,i,extra] mCString(mImportName(i,extra));
+        [mCString,mImportName,i,extra,mEventPolicy] mCString(mImportName(i,extra,mEventPolicy[10]));
         [i] i = i+1;
     }
     [heap] if (heap) {
@@ -289,10 +289,10 @@ unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapIm
 }
 
 // The heap layout holds three more table rows than the default one.
-unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
+unverified proc mApi(name) uses [mEventPolicy,mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
     [mImportSizes] var extra = mImportSizes[0]==104 || mImportSizes[0]==128;
-    [mApiSlot,name,extra] var i = name=="VirtualAlloc" ? 12+extra :
-        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra);
+    [mApiSlot,name,extra,mEventPolicy] var i = name=="VirtualAlloc" ? 12+extra :
+        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra,mEventPolicy[10]);
     [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
     [mPos] if (mPos[0]>8388602) { [mError] return mError("image too large"); }
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
