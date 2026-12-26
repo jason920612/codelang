@@ -12,16 +12,37 @@ proc mDisplacement implements MachineDisplacement {
     [position] return -8*(position+1);
 }
 
+// The event suffix must begin at a parameter boundary. A second
+// input may either start another parameter or finish the same record.
+// The end of the signature is necessarily a parameter boundary.
+intent MachineEventGroup(first:0..1048575, last:0..1048575, reported:0..1) -> 0..1 {
+    uses [];
+    ensures result==((first==0 || first/16>0 && first%16==1) &&
+        (reported==0 ? last==first : last==0 || last/16>0 && last%16==1 ||
+            first>0 && last/16==first/16 && last%16==2) ? 1 : 0);
+}
+proc mEventGroup implements MachineEventGroup {
+    [first] if (first!=0 && (first/16==0 || first%16!=1)) { [] return 0; }
+    [reported] if (reported==0) { [first,last] return last==first ? 1 : 0; }
+    [last] if (last==0 || last/16>0 && last%16==1) { [] return 1; }
+    [first,last] return first!=0 && first/16==last/16 && last%16==2 ? 1 : 0;
+}
+
 // Reserve a trailing line and, when declared, a tagged input status.
 // Ordinary entries use all their parameters as startup arguments.
-intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1, reported:0..1) -> -1..8 {
-    uses [];
-    ensures result == (events==0 ? params : params<=reported || lastWidth!=0 ? -1 : params-1-reported)
+intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1, reported:0..1,
+                      first:0..1048575, last:0..1048575) -> -1..8 {
+    uses [MachineEventGroup];
+    ensures result == (events==0 ? params :
+        params<=reported || lastWidth!=0 ? -1 :
+        ((first==0 || first/16>0 && first%16==1) &&
+         (reported==0 ? last==first : last==0 || last/16>0 && last%16==1 ||
+            first>0 && last/16==first/16 && last%16==2) ? params-1-reported : -1))
         && (events==0 || result<0 || result+reported+1==params && result<=7);
 }
 proc mStartup implements MachineStartup {
     [events] if (events==0) { [params] return params; }
-    [lastWidth,params,reported] if (lastWidth!=0 || params<=reported) { [] return -1; }
+    [lastWidth,params,reported,mEventGroup,first,last] if (lastWidth!=0 || params<=reported || mEventGroup(first,last,reported)==0) { [] return -1; }
     [params,reported] return params-1-reported;
 }
 
@@ -109,7 +130,7 @@ proc mLocal implements MachineLocal {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[17];
+buffer mFlags[18];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
@@ -186,15 +207,17 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,s
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession] {
+unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
     [mEventPolicy] var reported = mEventPolicy[4]!=0;
-    [mStartup,n,extent,parameterRow,s,events,reported] var startup =
-        mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events,reported);
+    [s,n] var last = s*8+n-1;
+    [mStartup,n,extent,parameterRow,last,events,reported,mRecords] var startup =
+        mStartup(n,n ? extent[parameterRow(last)] : 0,events,reported,
+            mRecords[65536+last-reported],mRecords[65536+last]);
     [startup] if (startup<0) {
-        [mError] return mError("--events requires a final string or integer parameter");
+        [mError] return mError("--events requires a final string or integer parameter at a record boundary");
     }
     [mConsoleStart,entryOffset,startup,extent,parameterRow,s] mConsoleStart(entryOffset(1,startup,extent[parameterRow(s*8),8]));
     [mRaw] mRaw("55 4889e5 4881ec00020000");
@@ -684,8 +707,7 @@ unverified proc mSession() uses [mEmit,mFlags,mEventPolicy,mInputLabel,mInputPro
     } else {
         [mRaw] mRaw("31c0");
         [mRip] mRip("jmp","sys_exit");
-        [mFault] mFault("proof_input_error","cannot read incremental requests\n");
-        [mFault] mFault("proof_input","expected a complete incremental request line (up to 4096 bytes)\n");
+        [mFault] mFault(3,0);
     }
 
     // Keep argv, input and both cache banks. Clear the whole mutable

@@ -41,6 +41,253 @@ proc mOutputByte implements MachineOutputByte {
     [cell] return cell==1 ? "c60720 48ffc7" : "aa";
 }
 
+// Each row emits one nonempty packet, optionally preceded by a
+// label and followed by one relative branch. The leading 1 bounds
+// the number of emitted bytes. Only the three reads depend on width.
+intent MachineNumberPacket<i64>(step:0..13, wideInput:0..1) -> 256..144115188075855871 {
+    uses [];
+    ensures result==((step==0 || step==5 || step==10) ? (wideInput==1 ? 72838811143288591 : 500274704594447) :
+        step==1 ? 18938243 :
+        step==2 ? 286948979069325 :
+        step==3 ? 329825634519369 :
+        step==4 ? 19790211 :
+        step==6 ? 114737 :
+        step==7 ? 292442229238147 :
+        step==8 ? 4475349832 :
+        step==9 ? 29894984 :
+        step==11 ? 5066228545 :
+        step==12 ? 30996296 :
+        451);
+}
+proc mNumberPacket implements MachineNumberPacket {
+    [step] if (step==0 || step==5 || step==10) {
+        // MOVZX ECX,word [RSI] and ADD RSI,2
+        [wideInput] if (wideInput==1) { [] return ((((((256+2)*256+198)*256+131)*256+72)*256+14)*256+183)*256+15; }
+        // MOVZX ECX,byte [RSI] and INC RSI
+        [] return (((((256+198)*256+255)*256+72)*256+14)*256+182)*256+15;
+    }
+    // CMP ECX, space
+    [step] if (step==1) { [] return ((256+32)*256+249)*256+131; }
+    // LEA EDX,[RCX-9] and CMP EDX,4
+    [step] if (step==2) { [] return (((((256+4)*256+250)*256+131)*256+247)*256+81)*256+141; }
+    // MOV R8,RCX and CMP ECX, plus
+    [step] if (step==3) { [] return (((((256+43)*256+249)*256+131)*256+200)*256+137)*256+73; }
+    // CMP ECX, minus
+    [step] if (step==4) { [] return ((256+45)*256+249)*256+131; }
+    // XOR EAX,EAX
+    [step] if (step==6) { [] return (256+192)*256+49; }
+    // SUB ECX, zero digit and CMP ECX,9
+    [step] if (step==7) { [] return (((((256+9)*256+249)*256+131)*256+48)*256+233)*256+131; }
+    // IMUL RAX,RAX,10
+    [step] if (step==8) { [] return (((256+10)*256+192)*256+107)*256+72; }
+    // SUB RAX,RCX
+    [step] if (step==9) { [] return ((256+200)*256+41)*256+72; }
+    // CMP R8D, minus
+    [step] if (step==11) { [] return (((256+45)*256+248)*256+131)*256+65; }
+    // NEG RAX
+    [step] if (step==12) { [] return ((256+216)*256+247)*256+72; }
+    // RET
+    [] return 256+195;
+}
+
+intent MachineNumberLabel(step:0..13, wideInput:0..1) -> string {
+    uses [];
+    ensures result==(step==0 ? (wideInput==1 ? "wide_integer" : "io_integer") :
+        step==5 ? (wideInput==1 ? "wide_sign" : "io_sign") :
+        step==6 ? (wideInput==1 ? "wide_first" : "io_first") :
+        step==7 ? (wideInput==1 ? "wide_digit" : "io_digit") :
+        step==13 ? (wideInput==1 ? "wide_done" : "io_done") : "");
+}
+proc mNumberLabel implements MachineNumberLabel {
+    [step] if (step==0) { [wideInput] return wideInput==1 ? "wide_integer" : "io_integer"; }
+    [step] if (step==5) { [wideInput] return wideInput==1 ? "wide_sign" : "io_sign"; }
+    [step] if (step==6) { [wideInput] return wideInput==1 ? "wide_first" : "io_first"; }
+    [step] if (step==7) { [wideInput] return wideInput==1 ? "wide_digit" : "io_digit"; }
+    [step] if (step==13) { [wideInput] return wideInput==1 ? "wide_done" : "io_done"; }
+    [] return "";
+}
+
+// -2 falls through. -1 selects the caller's failure destination.
+// No internal jump can land between instructions in a packet.
+intent MachineNumberTarget(step:0..13) -> -2..13 {
+    uses [];
+    ensures result==(step==1 || step==2 ? 0 : step==3 ? 5 : step==4 ? 6 :
+        step==10 ? 7 : step==11 ? 13 : step>=7 && step<=9 || step==12 ? -1 : -2)
+        && (result<0 || result==0 || result==5 || result==6 || result==7 || result==13);
+}
+proc mNumberTarget implements MachineNumberTarget {
+    [step] if (step==0 || step==5 || step==6 || step==13) { [] return -2; }
+    [step] if (step<=2) { [] return 0; }
+    [step] if (step<=4) { [step] return step+2; }
+    [step] return step==10 ? 7 : step==11 ? 13 : -1;
+}
+
+intent MachineNumberBranch(step:0..13) -> string {
+    uses [];
+    ensures result==(step==1 || step==3 || step==11 ? "je" : step==2 ? "jbe" :
+        step==4 ? "jne" : step==7 ? "ja" : step==10 ? "test rcx jne" :
+        step==8 || step==9 || step==12 ? "jo" : "");
+}
+proc mNumberBranch implements MachineNumberBranch {
+    [step] if (step==0 || step==5 || step==6 || step==13) { [] return ""; }
+    [step] if (step==1 || step==3 || step==11) { [] return "je"; }
+    [step] if (step<=4) { [step] return step==2 ? "jbe" : "jne"; }
+    [step] return step==7 ? "ja" : step==10 ? "test rcx jne" : "jo";
+}
+
+// The four ranges belong to the pool, stream, checked calls and
+// incremental input respectively. Preserve the order of definitions
+// and literals so that older compiler sources reproduce the same image.
+intent MachineFaultStart(group:0..4) -> 0..26 {
+    uses [];
+    ensures result==(group==0 ? 0 : group==1 ? 8 : group==2 ? 13 : group==3 ? 24 : 26);
+}
+fn mFaultStart implements MachineFaultStart {
+    return [group] = group==0 ? 0 : group==1 ? 8 : group==2 ? 13 : group==3 ? 24 : 26;
+}
+
+intent MachineFaultSymbol(index:0..25) -> string {
+    uses [];
+    ensures result==(index==0 ? "pool_invalid" :
+        index==1 ? "pool_arg" :
+        index==2 ? "pool_bounds" :
+        index==3 ? "pool_nul" :
+        index==4 ? "pool_full" :
+        index==5 ? "pool_number" :
+        index==6 ? "pool_literal" :
+        index==7 ? "pool_escape" :
+        index==8 ? "stream_nested" :
+        index==9 ? "stream_no_capture" :
+        index==10 ? "stream_capacity" :
+        index==11 ? "stream_control" :
+        index==12 ? "stream_source" :
+        index==13 ? "fault:subtraction overflow" :
+        index==14 ? "fault:addition overflow" :
+        index==15 ? "fault:multiplication overflow" :
+        index==16 ? "fault:invalid division" :
+        index==17 ? "fault:invalid remainder" :
+        index==18 ? "fault:call depth" :
+        index==19 ? "fault:buffer bounds" :
+        index==20 ? "fault:argument-range" :
+        index==21 ? "fault:string-length" :
+        index==22 ? "fault:precondition" :
+        index==23 ? "fault:update-alias" :
+        index==24 ? "proof_input_error" :
+        "proof_input");
+}
+match mFaultSymbol implements MachineFaultSymbol {
+    [index]
+    0 { [] return "pool_invalid"; }
+    1 { [] return "pool_arg"; }
+    2 { [] return "pool_bounds"; }
+    3 { [] return "pool_nul"; }
+    4 { [] return "pool_full"; }
+    5 { [] return "pool_number"; }
+    6 { [] return "pool_literal"; }
+    7 { [] return "pool_escape"; }
+    8 { [] return "stream_nested"; }
+    9 { [] return "stream_no_capture"; }
+    10 { [] return "stream_capacity"; }
+    11 { [] return "stream_control"; }
+    12 { [] return "stream_source"; }
+    13 { [] return "fault:subtraction overflow"; }
+    14 { [] return "fault:addition overflow"; }
+    15 { [] return "fault:multiplication overflow"; }
+    16 { [] return "fault:invalid division"; }
+    17 { [] return "fault:invalid remainder"; }
+    18 { [] return "fault:call depth"; }
+    19 { [] return "fault:buffer bounds"; }
+    20 { [] return "fault:argument-range"; }
+    21 { [] return "fault:string-length"; }
+    22 { [] return "fault:precondition"; }
+    23 { [] return "fault:update-alias"; }
+    24 { [] return "proof_input_error"; }
+    25 { [] return "proof_input"; }
+}
+
+intent MachineFaultText(index:0..25, shared:0..1) -> string {
+    uses [];
+    ensures result==(index==0 ? "runtime: invalid text\n" :
+        index==1 ? "runtime: buffer bounds\n" :
+        index==2 ? "runtime: substring bounds\n" :
+        index==3 ? "runtime: NUL in text\n" :
+        index==4 ? "runtime: text capacity\n" :
+        index==5 ? "runtime: integer range or syntax\n" :
+        index==6 ? "runtime: invalid string literal\n" :
+        index==7 ? "runtime: invalid escape\n" :
+        index==8 ? "runtime: nested capture\n" :
+        index==9 ? "runtime: no active capture\n" :
+        index==10 ? "runtime: capture capacity\n" :
+        index==11 ? "runtime: invalid text character\n" :
+        index==12 ? (shared==1 ? "runtime: expected text up to 2 MiB without NUL\n" : "runtime: expected text up to 1 MiB without NUL\n") :
+        index==13 ? "runtime: subtraction overflow\n" :
+        index==14 ? "runtime: addition overflow\n" :
+        index==15 ? "runtime: multiplication overflow\n" :
+        index==16 ? "runtime: invalid division\n" :
+        index==17 ? "runtime: invalid remainder\n" :
+        index==18 ? "runtime: call depth\n" :
+        index==19 ? "runtime: buffer bounds\n" :
+        index==20 ? "runtime: argument-range\n" :
+        index==21 ? "runtime: string-length\n" :
+        index==22 ? "runtime: precondition\n" :
+        index==23 ? "runtime: update-alias\n" :
+        index==24 ? "cannot read incremental requests\n" :
+        "expected a complete incremental request line (up to 4096 bytes)\n");
+}
+match mFaultText implements MachineFaultText {
+    [index]
+    0 { [] return "runtime: invalid text\n"; }
+    1 { [] return "runtime: buffer bounds\n"; }
+    2 { [] return "runtime: substring bounds\n"; }
+    3 { [] return "runtime: NUL in text\n"; }
+    4 { [] return "runtime: text capacity\n"; }
+    5 { [] return "runtime: integer range or syntax\n"; }
+    6 { [] return "runtime: invalid string literal\n"; }
+    7 { [] return "runtime: invalid escape\n"; }
+    8 { [] return "runtime: nested capture\n"; }
+    9 { [] return "runtime: no active capture\n"; }
+    10 { [] return "runtime: capture capacity\n"; }
+    11 { [] return "runtime: invalid text character\n"; }
+    12 { [shared] return (shared==1 ? "runtime: expected text up to 2 MiB without NUL\n" : "runtime: expected text up to 1 MiB without NUL\n"); }
+    13 { [] return "runtime: subtraction overflow\n"; }
+    14 { [] return "runtime: addition overflow\n"; }
+    15 { [] return "runtime: multiplication overflow\n"; }
+    16 { [] return "runtime: invalid division\n"; }
+    17 { [] return "runtime: invalid remainder\n"; }
+    18 { [] return "runtime: call depth\n"; }
+    19 { [] return "runtime: buffer bounds\n"; }
+    20 { [] return "runtime: argument-range\n"; }
+    21 { [] return "runtime: string-length\n"; }
+    22 { [] return "runtime: precondition\n"; }
+    23 { [] return "runtime: update-alias\n"; }
+    24 { [] return "cannot read incremental requests\n"; }
+    25 { [] return "expected a complete incremental request line (up to 4096 bytes)\n"; }
+}
+
+// CMP AL,byte then JNE rel32. Bundle the test with the branch.
+// Only the address of the next probe remains for the linker.
+intent MachineEscapeProbe<i64>(step:0..4) -> 4294967296..8589934591 {
+    uses [MachineBranch];
+    ensures result==(((256+133)*256+15)*256+
+        (step==0 ? 13 : step==1 ? 10 : step==2 ? 9 : step==3 ? 34 : 92))*256+60;
+}
+proc mEscapeProbe implements MachineEscapeProbe {
+    [step] var ch = step==0 ? 13 : step==1 ? 10 : step==2 ? 9 : step==3 ? 34 : 92;
+    [mBranch,ch] return (mBranch(5)*256+ch)*256+60;
+}
+
+intent MachineEscapeText(step:0..4) -> string {
+    uses [];
+    ensures #result==2 && result==(step==0 ? "\\r" : step==1 ? "\\n" : step==2 ? "\\t" :
+        step==3 ? "\\\"" : "\\\\");
+}
+proc mEscapeText implements MachineEscapeText {
+    [step] if (step==0) { [] return "\\r"; }
+    [step] if (step==1) { [] return "\\n"; }
+    [step] if (step==2) { [] return "\\t"; }
+    [step] return step==3 ? "\\\"" : "\\\\";
+}
+
 unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4883e4f0 4883ec20");
@@ -168,29 +415,32 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
 // Accept ASCII whitespace, an optional sign, then at least one decimal
 // digit. Accumulate negatively so the signed minimum remains representable.
 // Windows event programs need both UTF-16 argv and byte-stream decoders.
-unverified proc mParseNumber(isWide,problem) uses [mMark,mRaw,mRip] {
-    [isWide] var readChar = isWide ? "0fb70e 4883c602" : "0fb60e 48ffc6";
-    [isWide] var begin = isWide ? "wide_integer" : "io_integer";
-    [isWide] var signPart = isWide ? "wide_sign" : "io_sign";
-    [isWide] var firstDigit = isWide ? "wide_first" : "io_first";
-    [isWide] var more = isWide ? "wide_digit" : "io_digit";
-    [isWide] var done = isWide ? "wide_done" : "io_done";
-    [mMark,begin] mMark(begin); [mRaw,readChar] mRaw(readChar);
-    [mRaw] mRaw("83f920"); [mRip,begin] mRip("je",begin);
-    [mRaw] mRaw("8d51f7 83fa04"); [mRip,begin] mRip("jbe",begin);
-    [mRaw] mRaw("4989c8 83f92b"); [mRip,signPart] mRip("je",signPart); [mRaw] mRaw("83f92d"); [mRip,firstDigit] mRip("jne",firstDigit);
-    [mMark,signPart] mMark(signPart); [mRaw,readChar] mRaw(readChar);
-    [mMark,firstDigit] mMark(firstDigit); [mRaw] mRaw("31c0");
-    [mMark,more] mMark(more); [mRaw] mRaw("83e930 83f909"); [mRip,problem] mRip("ja",problem);
-    [mRaw] mRaw("486bc00a"); [mRip,problem] mRip("jo",problem);
-    [mRaw] mRaw("4829c8"); [mRip,problem] mRip("jo",problem);
-    [mRaw,readChar] mRaw(readChar); [mRip,more] mRip("test rcx jne",more);
-    [mRaw] mRaw("4183f82d"); [mRip,done] mRip("je",done); [mRaw] mRaw("48f7d8"); [mRip,problem] mRip("jo",problem);
-    [mMark,done] mMark(done); [mRaw] return mRaw("c3");
+unverified proc mParseNumber(isWide,problem) uses [mMark,mEmit,mRip,mNumberLabel,mNumberPacket,mNumberTarget,mNumberBranch] {
+    [] var step = 0;
+    [step] while (step<14) {
+        [mNumberLabel,step,isWide] var label = mNumberLabel(step,isWide);
+        [label] if (label) { [mMark,label] mMark(label); }
+        [mEmit,mNumberPacket,step,isWide] mEmit(mNumberPacket(step,isWide));
+        [mNumberTarget,step] var dest = mNumberTarget(step);
+        [dest] if (dest!= -2) {
+            [mRip,mNumberBranch,step,dest,problem,mNumberLabel,isWide] mRip(
+                mNumberBranch(step),dest<0 ? problem : mNumberLabel(dest,isWide));
+        }
+        [step] step = step+1;
+    }
+    [] return 0;
 }
 
-unverified proc mFault(symbol,detail) uses [mMark,mRip,mLit] {
-    [mMark,symbol] mMark(symbol); [mRip,mLit,detail] mRip("lea rax",mLit(detail)); [mRip] return mRip("jmp","panic");
+unverified proc mFault(group,shared) uses [mFaultStart,mFaultSymbol,mFaultText,mMark,mRip,mLit] {
+    [mFaultStart,group] var index = mFaultStart(group);
+    [mFaultStart,group] var stop = mFaultStart(group+1);
+    [index,stop] while (index<stop) {
+        [mMark,mFaultSymbol,index] mMark(mFaultSymbol(index));
+        [mRip,mLit,mFaultText,index,shared] mRip("lea rax",mLit(mFaultText(index,shared)));
+        [mRip] mRip("jmp","panic");
+        [index] index = index+1;
+    }
+    [] return 0;
 }
 
 // Pool handle zero is the empty string. Each record is a 32-bit offset
@@ -263,30 +513,14 @@ unverified proc mPool() uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFault] {
     [mMark] mMark("pool_put"); [mRaw] mRaw("aa ffc1"); [mRip] mRip("jmp","pool_decode");
     [mMark] mMark("pool_decoded"); [mRip,decoded] mRip("lea rax",decoded); [mRip] mRip("jmp","intern");
 
-    [mFault] mFault("pool_invalid","runtime: invalid text\n");
-    [mFault] mFault("pool_arg","runtime: buffer bounds\n");
-    [mFault] mFault("pool_bounds","runtime: substring bounds\n");
-    [mFault] mFault("pool_nul","runtime: NUL in text\n");
-    [mFault] mFault("pool_full","runtime: text capacity\n");
-    [mFault] mFault("pool_number","runtime: integer range or syntax\n");
-    [mFault] mFault("pool_literal","runtime: invalid string literal\n");
-    [mFault] return mFault("pool_escape","runtime: invalid escape\n");
-}
-
-// Emit one escaped byte and resume scanning. Each escape consists of
-// exactly two bytes. A nonmatching byte falls through to the next test.
-unverified proc mEscape(compareBytes,escaped) uses [mFresh,mRaw,mRip,mLit,mMark,mNext] {
-    [mFresh,mNext] var nextTest = mFresh(mNext);
-    [mRaw,compareBytes] mRaw(compareBytes); [mRip,nextTest] mRip("jne",nextTest);
-    [mRip,mLit,escaped] mRip("lea rax",mLit(escaped)); [mRip] mRip("jmp","stream_escaped");
-    [mMark,nextTest] return mMark(nextTest);
+    [mFault] return mFault(0,0);
 }
 
 unverified proc mMessage(message) uses [mRip,mLit] {
     [mRip,mLit,message] mRip("lea rax",mLit(message)); [mRip] return mRip("call","stream_message");
 }
 
-unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mEscape,mMessage,mFault] {
+unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault] {
     // A null cursor selects stdout. Captured bytes reserve one extra
     // byte for the terminating NUL. Only finish allocates a text handle.
     [mBss] var captured = mBss(4194305);
@@ -351,8 +585,17 @@ unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMar
     [mRaw] mRaw("56 4889d0 4889f1 4829d1"); [mRip] mRip("call","stream_write"); [mRaw] mRaw("5e");
     [mMark] mMark("stream_special"); [mRaw] mRaw("0fb606 4885c0"); [mRip] mRip("je","stream_close");
     [mRaw] mRaw("48ffc6");
-    [mEscape] mEscape("3c0d","\\r"); [mEscape] mEscape("3c0a","\\n"); [mEscape] mEscape("3c09","\\t");
-    [mEscape] mEscape("3c22","\\\""); [mEscape] mEscape("3c5c","\\\\"); [mRip] mRip("jmp","stream_control");
+    [] var step = 0;
+    [step] while (step<5) {
+        [mFresh,mNext] var nextTest = mFresh(mNext);
+        [mEmit,mEscapeProbe,step] mEmit(mEscapeProbe(step));
+        [mRel,mPos,mRefCount,mRefs,nextTest] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],nextTest);
+        [mRip,mLit,mEscapeText,step] mRip("lea rax",mLit(mEscapeText(step)));
+        [mRip] mRip("jmp","stream_escaped");
+        [mMark,nextTest] mMark(nextTest);
+        [step] step = step+1;
+    }
+    [mRip] mRip("jmp","stream_control");
     [mMark] mMark("stream_escaped"); [mRaw] mRaw("56"); [mImm] mImm(1,2); [mRip] mRip("call","stream_write");
     [mRaw] mRaw("5e"); [mRip] mRip("jmp","stream_run");
     [mMark] mMark("stream_close"); [mRip,mLit] mRip("lea rax",mLit("\"")); [mRip] mRip("jmp","stream");
@@ -394,12 +637,7 @@ unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMar
     [mRip] mRip("je","stream_source");
     [mMark] mMark("stream_intern"); [mRip,sourceBytes] mRip("lea rax",sourceBytes); [mRaw] mRaw("4889d1");
     [mRip] mRip("jmp","intern");
-    [mFault] mFault("stream_nested","runtime: nested capture\n");
-    [mFault] mFault("stream_no_capture","runtime: no active capture\n");
-    [mFault] mFault("stream_capacity","runtime: capture capacity\n");
-    [mFault] mFault("stream_control","runtime: invalid text character\n");
-    [mFault,shared] return mFault("stream_source",shared ? "runtime: expected text up to 2 MiB without NUL\n" :
-        "runtime: expected text up to 1 MiB without NUL\n");
+    [mFault,shared] return mFault(1,shared);
 }
 
 // Checked text values are terminated byte strings. A join or span writes
@@ -431,17 +669,7 @@ unverified proc mRuntime() uses [mBss,mRaw,mImm,mRip,mMark,mFault,mSystem,mPool,
     [mRaw] mRaw("58"); [mRip] mRip("jmp","sys_exit");
     [mMark] mMark("bad"); [mRip,finishing] mRip("load rax",finishing); [mRaw] mRaw("48ffc0");
     [mRip] mRip("jmp","sys_exit");
-    [mFault] mFault("fault:subtraction overflow","runtime: subtraction overflow\n");
-    [mFault] mFault("fault:addition overflow","runtime: addition overflow\n");
-    [mFault] mFault("fault:multiplication overflow","runtime: multiplication overflow\n");
-    [mFault] mFault("fault:invalid division","runtime: invalid division\n");
-    [mFault] mFault("fault:invalid remainder","runtime: invalid remainder\n");
-    [mFault] mFault("fault:call depth","runtime: call depth\n");
-    [mFault] mFault("fault:buffer bounds","runtime: buffer bounds\n");
-    [mFault] mFault("fault:argument-range","runtime: argument-range\n");
-    [mFault] mFault("fault:string-length","runtime: string-length\n");
-    [mFault] mFault("fault:precondition","runtime: precondition\n");
-    [mFault] mFault("fault:update-alias","runtime: update-alias\n");
+    [mFault] mFault(2,0);
     // No application receives access to the proof store.
     [mMark] mMark("rt_cacheOpen"); [mMark] mMark("rt_cacheGet"); [mMark] mMark("rt_cachePut");
     [mMark] mMark("rt_cacheCommit");
