@@ -1,0 +1,10 @@
+project modules [
+    Vertices "pool.cl" for Vertex uses [] exports [Vertices_open, Vertices_next, Vertices_take, Vertices_resolve, Vertices_drop],
+    Edges "pool.cl" for Edge uses [] exports [Edges_open, Edges_next, Edges_take, Edges_resolve, Edges_drop],
+    Faces "pool.cl" for Face uses [] exports [Faces_open, Faces_next, Faces_take, Faces_resolve, Faces_drop],
+    Checks "lifecycle.cl" uses [Edges] exports [lifecycle],
+    Mesh "split.cl" uses [Vertices, Edges, Faces] exports [split]
+];
+record Vertex(id:0..2147483646 @Vertex, slot:0..1048575, pool:0..2147483646 @Vertex);
+record Edge(id:0..2147483646 @Edge, slot:0..1048575, pool:0..2147483646 @Edge);
+record Face(id:0..2147483646 @Face, slot:0..1048575, pool:0..2147483646 @Face);

@@ -133,6 +133,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 泛型模組可用 `./clself build examples/slots_demo.clproj lookup --strict --separate --require-modules examples/slots_demo.modules.json -o lookup` 建置。執行 `./lookup 8123 21 100 98` 應輸出 `8123`。Linux 可用 `sh tests/amd64_generic.sh ./clself` 核對型別、切片及快取隔離。
 
+用 `./clself build stdlib/mesh.clproj split --strict --separate -o split` 建置物件池範例。執行 `./split 0 1` 和 `./split 0 2` 應輸出 `132` 和 `231`。Linux 可用 `sh tests/amd64_pool.sh ./clself` 檢查刪除重用、跨池參照、版本耗盡和分割失敗。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

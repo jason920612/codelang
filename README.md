@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [泛型模組](#以同一份泛型模組操作不同型別) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [泛型模組](#以同一份泛型模組操作不同型別) · [物件池](#以物件池檢查跨物件參照) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.290/codelang-1.290-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.290/codelang-1.290-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.291/codelang-1.291-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.291/codelang-1.291-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -981,6 +981,32 @@ proc _fetch implements _Fetch {
 ```
 
 範例輸出 `8123`。只載入 `Vertices` 時，編譯器僅核對頂點實例。
+
+### 以物件池檢查跨物件參照
+
+若選取清單仍保存一條已刪除的邊，重用同一格後，原參照也必須失效。AMD64 的[物件池](stdlib/pool.cl)用三個欄位保存一個識別碼。以 `Edge` 為例，`id` 是版本，`slot` 是位置，`pool` 是池編號。必須保留整筆值。同形的 `Vertex` 無法交給 `Edges_resolve`。
+
+```sh
+./clself build stdlib/mesh.clproj split --strict --separate -o split
+./split 0 1
+./split 0 2
+./split 2 1
+./clself context stdlib/mesh.clproj Edges_drop key.id --links
+```
+
+[網格範例](stdlib/split.cl)在兩側共用的邊上加入頂點 3。前兩次輸出 `132` 和 `231`，依序表示沿兩個方向走到的頂點。第三次因第二條邊的位置已占用而輸出 `102`，中間的零表示仍從 1 直達 2。把第一個參數改為 `1` 可試中點已占用的情況。
+
+在自己的專案可沿用[清單](stdlib/mesh.clproj)的型別宣告及 `for Edge` 模組，將 `pool.cl` 放在清單可讀的位置。建立長度 `n` 為 2 到 1,048,576 的零初始化陣列，元素為 `0..2147483646 @Edge`。第 0 格保留給池編號，物件資料由呼叫端另存。每種型別共用一個相同元素型別、長度為 1 的計數器。
+
+| 函數 | 用途與失敗結果 |
+|---|---|
+| `Edges_open(n,cells[0,n],last)` | 分配池編號。重複開啟或編號耗盡時回傳 0，池與計數器保持原值。 |
+| `Edges_next(n,cells[0,n],slot)` | 預覽指定位置的下一個版本，直到池改變前有效。 |
+| `Edges_take(n,cells[0,n],slot)` | 在指定位置建立物件，回傳版本。這兩個操作都要求 `1 <= slot < n`。池未開啟、位置已占用或已退役時回傳 0。 |
+| `Edges_resolve(n,cells[0,n],Edge{key})` | 核對池、位置與版本。成功回傳可用的位置，失效時回傳 0。取用外部資料前先檢查結果。 |
+| `Edges_drop(n,cells[0,n],Edge{key})` | 成功回傳 1 並讓原識別碼失效。失敗回傳 0，池保持原值。外部資料由呼叫端清理。 |
+
+[生命週期範例](stdlib/lifecycle.cl)示範如何組合及保存整筆識別碼。同型池須共用持續遞增的計數器，並維持每個池的原始起點和版本資料。若自行重設、複製池狀態或重組識別碼，可能產生相同參照。函式庫不會自動分配空格或管理並行寫入。
 
 ### 逐個模組編譯
 
