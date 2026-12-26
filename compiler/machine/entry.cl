@@ -134,7 +134,7 @@ buffer mFlags[18];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,arity,mByte,mLocal] {
+unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,arity,mOctetPacket,mLocal] {
     [spec,f] if (!spec[f]) {
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
@@ -146,7 +146,7 @@ unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,arity,mByte,mLocal] {
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [mRaw] mRaw("488b45");
-        [mByte,arity,f,j] mByte(8*(1+arity[f]-j));
+        [mEmit,mOctetPacket,arity,f,j] mEmit(mOctetPacket(8*(1+arity[f]-j)));
         [mEmit,mLocal,j] mEmit(mLocal(j,1));
         [j] j = j+1;
     }
@@ -185,7 +185,7 @@ unverified proc mElements(j,p,w,reading) uses [mEmit,mLocal,mRR,mImm,mFresh,mMar
     [mRip,again] return mRip("jne",again);
 }
 
-unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mByte] {
+unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mOctetPacket] {
     [spec,f] var s = spec[f];
     [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
     [guard] if (guard) {
@@ -202,7 +202,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,s
     [mRip,f] mRip("call",65536+f);
     [j] if (j) {
         [mRaw] mRaw("4883c4");
-        [mByte,j] mByte(8*j);
+        [mEmit,mOctetPacket,j] mEmit(mOctetPacket(8*j));
     }
     [] return 0;
 }

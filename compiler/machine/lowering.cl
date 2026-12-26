@@ -166,7 +166,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -211,7 +211,7 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
         [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
-            [mByte,n] mByte(n*8);
+            [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
@@ -375,7 +375,7 @@ unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -423,7 +423,7 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
                 [mHistory,base,i] var word = mHistory[base+1+i];
                 [word] if (word<0) {
                     [word] if (word< -1000000) {
-                        [mDword,word] mDword(word+2000000);
+                        [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
                         [word,mRuntimeName] var symbol = word>= -6 ? mRuntimeName(word) : -word;
                         [word] if (word<= -100001) {
@@ -437,7 +437,7 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
                     }
                     [i] i = i+4;
                 } else {
-                    [mByte,word] mByte(word);
+                    [mEmit,mOctetPacket,word] mEmit(mOctetPacket(word));
                     [i] i = i+1;
                 }
             }

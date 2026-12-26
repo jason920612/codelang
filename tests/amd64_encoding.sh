@@ -9,11 +9,11 @@ trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 {
     cat compiler/amd64.cl
-    sed '/^unverified proc mEmit/,$d' compiler/machine/assembler.cl
+    sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -90,6 +90,21 @@ test "$(native "$work/mUpperWord" -9223372036854775808)" = -2147483648
 test "$(native "$work/mUpperWord" -4294967297)" = -2
 test "$(native "$work/mUpperWord" -4294967296)" = -1
 test "$(native "$work/mUpperWord" 9223372036854775807)" = 2147483647
+# Both data and code pass through the same packet writer. Leading
+# zero bytes need the marker even when the low word is entirely zero.
+check 100 mOctetPacket 0
+check 1ff mOctetPacket 255
+check 100000000 mWordPacket -9223372036854775808
+check 1fffffffc mWordPacket -4
+check 100000000 mWordPacket 4294967296
+check 1ffffffff mWordPacket 9223372036854775807
+check a mHexStep -1 97
+check a mHexStep 10 9
+check a mHexStep 10 32
+check 1a0 mHexStep 10 48
+check 1ff mHexStep 15 102
+test "$(native "$work/mHexStep" -1 65)" = -2
+test "$(native "$work/mHexStep" 5 103)" = -2
 test "$(native "$work/mWriteOctet" 255 2097151 256)" = '1 0 2097152'
 test "$(native "$work/mWriteOctet" 0 1048575 144115188075855871)" = '562949953421311 255 1048576'
 
