@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.299/codelang-1.299-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.299/codelang-1.299-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.300/codelang-1.300-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.300/codelang-1.300-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -613,6 +613,19 @@ cmake --build build --target check-reference
 兩次執行應分別輸出 `50` 和 `0`。折抵超過原價時，條件式不會呼叫要求被減數較大的 `sub`。
 
 ## 字串
+
+Windows 和 Linux AMD64 的[UTF-8 函式庫](stdlib/TEXT.md)支援逐字走訪、跨區塊驗證、長文字擴容和名稱清單。原有 `string` 維持位元組索引。長文字以 `u8` 堆積陣列保存，每個陣列最多容納 1,048,576 個文字位元組。切片前先驗證內容，端點以 Unicode 純量邊界判定。
+
+```sh
+./clself build stdlib/text.clproj readNames --strict --separate -o names
+./names 1
+./clself build stdlib/text.clproj editDocument --strict --separate -o edit
+./edit 4096 8192
+```
+
+第一個範例從名稱「A中」讀出「中」的值 `20013`。第二個範例將文字擴充至 4,100 位元組，改寫並讀回最後一個字元，輸出 `128578`。
+
+### 基本位元組字串
 
 [字串範例](examples/strings.cl) 讓未填姓名的使用者顯示為 `Guest`。`ensures` 要求所有非空姓名保持原樣。漏列 `[name]`、把姓名當成整數，或只在其中一條路徑回傳錯誤內容，都會在編譯時遭到拒絕。
 
