@@ -19,8 +19,44 @@ proc moveOwner implements MoveOwner {
     [reason] return reason;
 }
 
+intent HeapSignature(s:1..1024, n:0..8, named:0..1, dynamic:0..1,
+        zeroFits:0..1) -> 0..8199 {
+    uses [];
+    ensures result==(n>=2 && named==1 && dynamic==1 && zeroFits==1 ? s*8+n-1 : 0)
+        && (result==0 || result>=9 && result>=s*8 && result<s*8+8);
+}
+proc heapSignature implements HeapSignature {
+    [n,named,dynamic,zeroFits] if (n<2 || named==0 || dynamic==0 || zeroFits==0) { [] return 0; }
+    [s,n] return s*8+n-1;
+}
+
+// Entry storage for an owned output is fresh on both ABI paths.
+// Borrowed inputs retain the full element range from their contracts.
+intent FreshOwner(descriptor:0..24583, owned:0..8199) -> 0..1 {
+    uses [];
+    ensures result==(owned>=9 && descriptor==16384+owned ? 1 : 0);
+}
+fn freshOwner implements FreshOwner {
+    return [descriptor,owned] = owned>=9 && descriptor-16384==owned ? 1 : 0;
+}
+
+// Every return must reference exactly the designated output, never
+// a borrowed input, an unrelated local or a scalar pointer value.
+intent HeapExit(position[1]:-1..63, dest[1]:0..65535, p:9..8199,
+        kind:string, actual:0..65535, declared:1..65535) -> 0..1 {
+    uses [ParameterRow];
+    updates position[0]=p%8;
+    updates dest[0]=16384+p;
+    ensures result==(kind=="id" && actual==declared ? 1 : 0);
+}
+proc heapExit implements HeapExit {
+    [position,p] position[0]=p%8;
+    [dest,p,parameterRow] dest[0]=parameterRow(p);
+    [kind,actual,declared] return kind=="id" && actual==declared ? 1 : 0;
+}
+
 // A constructor is a checked procedure with one writable view, last
-// in its signature. Its only scalar result is the unit value zero.
+// in its signature. It returns this owner or the unit value zero.
 // The destination is a fresh local, never an older name from the scope.
 intent HeapBuilder(site:0..16383, locals:0..64, supplied:0..8, expected:0..8,
         outputs:0..8, writes:0..16, checkedUnit:0..1, zeroFits:0..1) -> 0..16383 {
@@ -355,9 +391,15 @@ buffer invLine[16384];
 buffer rankLine[16384];
 // Row i describes a parameter or local. A nonzero signature s instead
 // selects its output. Keep numeric spelling identical across all three.
-unverified proc showRange(i,s,json) uses [op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
     [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
+    [s,heapResult] if (s && heapResult[s]) {
+        [put,json] put(json ? "\"heap\"," : "heap ");
+        [parameter,heapResult,s] var outputName=parameter[heapResult[s]];
+        [json] if (!json) { [put,outputName] return put(outputName); }
+        [quote,outputName] return quote(outputName);
+    }
     [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
     [u] if (u=="$string") {
         [s] if (s) { [put,json] return put(json ? "\"string\"" : "string"); }
@@ -394,7 +436,7 @@ unverified proc showRange(i,s,json) uses [op,rhs,viewTail,realVar,realLow,realHi
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -466,9 +508,9 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [make,heapBuilder,builderVi
             [spec,maker] var sig=spec[maker];
             [count,value] var supplied=count[value];
             [sig,supplied] var final=sig*8+supplied%8;
-            [heapBuilder,i,n,supplied,arity,maker,writeCount,sig,updateCount,final,exempt,outLo,outHi,outUnit,realOutLow,typed,varLo,varHi,writeRoot] writeRoot[0]=
+            [heapBuilder,i,n,supplied,arity,maker,writeCount,sig,updateCount,final,exempt,heapResult,outLo,outHi,outUnit,realOutLow,typed,varLo,varHi,writeRoot] writeRoot[0]=
                 heapBuilder(i,n,supplied,arity[maker],writeCount[sig],updateCount[final],
-                    sig && !exempt[maker] && !outLo[sig] && !outHi[sig] && !outUnit[sig] && !realOutLow[sig],
+                    sig && !exempt[maker] && (heapResult[sig] || !outLo[sig] && !outHi[sig] && !outUnit[sig] && !realOutLow[sig]),
                     typed[i] && varLo[i]<=0 && varHi[i]>=0);
             [writeRoot] if (!writeRoot[0]) { [issue,at,val,value] issue(at,"heap-builder",val[value]); }
             [parameterRow,final] var formal=parameterRow(final);
@@ -517,7 +559,16 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [make,heapBuilder,builderVi
             }
             [orderedUse,f] orderedUse[f]=1;
         }
-        [transfer,reserving] if (!transfer && !reserving) {
+        [k,heapResult,spec,f] var returning=k=="return" ? heapResult[spec[f]] : 0;
+        [returning] if (returning) {
+            [heapExit,slot,value,target,returning,op,val,parameter] var allowed=heapExit(
+                slot[value,1],target[value,1],returning,op[value],op[value]=="id" ? val[value] : 0,parameter[returning]);
+            [allowed] if (!allowed) {
+                [issue,at,parameter,returning] issue(at,"heap-return",parameter[returning]);
+            }
+            [has,deps,i,val,value,at] has(deps[i],val[value],at,1,0);
+        }
+        [transfer,reserving,returning] if (!transfer && !reserving && !returning) {
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
@@ -796,7 +847,7 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [orderAnswer,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [freshOwner,heapResult,spec,currentFn,orderAnswer,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     // Negative fallback values count pending element transforms.
@@ -859,7 +910,9 @@ unverified proc storedCell(d,x,i,at,fallback) uses [orderAnswer,formRow,offsetEv
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback>0 ? fallback : snapshotCell(d,x,i,at); }
         [i,regionParent,historyPrevious,entry] i = i<0 ? regionParent(entry) : historyPrevious(entry);
     }
-    [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
+    [i,d,freshOwner,heapResult,spec,currentFn] if (!i && (d<16384 || freshOwner(d,heapResult[spec[currentFn[0]]]))) {
+        [interval] return interval(0,0,2);
+    }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
 }
 
@@ -1007,6 +1060,11 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
                 // updates to that version without clearing it afterwards.
                 [lastStore,i] lastStore[i]=0;
                 [symbolic,rhs,i] symbolic(rhs[i],0,0);
+            }
+            // Only a named owned output may reach a return as a view.
+            // Its observable scalar is the declared immutable length.
+            [k,op,rhs,i,target] if (k=="return" && op[rhs[i]]=="id" && target[rhs[i]]>=16384) {
+                [env,lengthSlot,target,rhs,i] return env[lengthSlot[target[rhs[i]]]];
             }
             [moving,constructing,k] if (!moving && !constructing && k!="seal" && k!="release") {
                 [yes,i] var dest = yes[i];

@@ -494,7 +494,7 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -636,14 +636,19 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
                             [mImm] mImm(0,0);
                             [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
                         } else {
+                            [op,e,heapResult,spec,target] var returned=op[e]=="call" && heapResult[spec[target[e]]];
                             [memOffset,i] if (!(memOffset[i]%2)) {
-                                [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
-                                [mEmit,mRR] mEmit(mRR(137,1,0));
-                                [mRip] mRip("call","alloc");
+                                [returned] if (returned) { [mImm] mImm(0,0); }
+                                else {
+                                    [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
+                                    [mEmit,mRR] mEmit(mRR(137,1,0));
+                                    [mRip] mRip("call","alloc");
+                                }
                                 [mEmit,mLocal,n] mEmit(mLocal(n,1));
                             }
+                            [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
+                            [returned] if (returned) { [mEmit,mLocal,n] mEmit(mLocal(n,1)); }
                         }
-                        [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
                         [mHeapLive,n,i] mHeapLive[n] = i;
                         [mHeapUse] mHeapUse[0] = 1;
                     } else {
@@ -668,8 +673,8 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
         }
         [k] if (k=="return") {
             [mExpr,f,e] mExpr(f,e);
-            // Every exit frees all heap arrays still in scope. The
-            // result is already in RAX and owns none of that storage.
+            // A named output occupies the final formal slot, outside
+            // local cleanup. Preserve it or the scalar result in RAX.
             [] var owned = 0;
             [arity,f] var j = arity[f];
             [j,n,owned] while (j<n && !owned) {

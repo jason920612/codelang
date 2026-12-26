@@ -101,7 +101,7 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -149,6 +149,9 @@ unverified proc bindName(e,f,ctx,expected) uses [writeRoot,rhs,heapCells,eachInp
         }
         [g] if (g) {
             [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
+            [heapResult,spec,g,count,e,arity] if (heapResult[spec[g]] && count[e]==arity[g]) {
+                [issue,at,name] issue(at,"heap-context",name);
+            }
             [count,e,arity,g] if (count[e]!=arity[g]) {
                 [writeRoot] var site=writeRoot[0];
                 [heapCells,site,rhs,e,count,arity,g] if (!heapCells[site] || rhs[site]!=e || count[e]+1!=arity[g]) {
@@ -461,7 +464,10 @@ unverified proc readClause(s) uses [lengthName,op,val,target,wire,row,currentTok
     [need,json] need(json ? "]" : ";");
     [] return 1;
 }
-unverified proc bindUpdate(f,s) uses [nodeUnit,op,slot,target,lengthSlot,exempt,mEventId,parameter,writeTarget,mLive,parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+unverified proc bindUpdate(f,s) uses [heapResult,writeCount,updateCount,nodeUnit,op,slot,target,lengthSlot,exempt,mEventId,parameter,writeTarget,mLive,parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+    [heapResult,s] var owned=heapResult[s];
+    [owned,exempt,f,mEventId,writeCount,s,updateCount] if (owned && (exempt[f] || mEventId[0]==f ||
+        writeCount[s]!=1 || !updateCount[owned])) { [issue,intentLine,s,intentName] issue(intentLine[s],"heap-result",intentName[s]); }
     [updateSize,s,body,f,mLive] if (updateSize[s] && !body[f] && f>mLive[0]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {

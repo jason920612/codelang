@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.282
+
+Windows 和 Linux AMD64 的受檢程序可以用 `-> heap data` 和 `return data` 把新陣列的所有權交給呼叫端。可直接配置或使用呼叫端預留的容量。詳見[範例](examples/heap_return.cl)和[審查紀錄](AUDIT.md#1282-amd64-傳回堆積陣列)。
+
 ## 1.281
 
 Windows 和 Linux AMD64 的堆積陣列可用受檢函數直接初始化。呼叫端保有所有權，依賴圖會列出函數的輸出參數與接收寫入的陣列。新增兩個嚴格實作，豁免程序維持 200 個。詳見[建構範例](examples/heap_builder.cl)和[審查紀錄](AUDIT.md#1281-amd64-堆積陣列的建構函數)。

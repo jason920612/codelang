@@ -14,6 +14,10 @@ buffer lower[8200];
 buffer upper[8200];
 buffer outLo[1025];
 buffer outHi[1025];
+// The named output is the last view in the logical signature. The
+// machine returns its pointer, while result in ensures is its length.
+buffer heapResult[1025];
+
 buffer pre[1025];
 buffer post[1025];
 buffer multiResult[1025];
@@ -98,11 +102,29 @@ unverified proc rangeBounds(d,s) uses [wide,wire,typeToken,currentToken,readWord
     [realEdge,highBound] realEdge[1] = highBound;
     [lowBound] return lowBound;
 }
-unverified proc bounds(s,p) uses [rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
+unverified proc bounds(s,p) uses [issue,row,heapSignature,heapResult,inputs,parameter,lengthName,lengthSlot,rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.
     [wire] var json = wire[0]!=0;
     [json] if (json) { [need] need("["); }
+    [p] if (!p) {
+        // Signature rows are reused by separate compilation.
+        [heapResult,s] heapResult[s]=0;
+        [typeToken,currentToken,json] if (typeToken(currentToken,json,"heap")) {
+            [readWord] readWord(0);
+            [json] if (json) { [need] need(","); }
+            [row,currentToken] var outputLine=row(currentToken);
+            [readWord] var outputName=readWord(-2);
+            [json] if (json) { [need] need("]"); }
+            [s,inputs] var last=s*8+inputs[s]-1;
+            [heapResult,s,heapSignature,inputs,parameter,last,outputName,lengthName,lower,upper] heapResult[s]=heapSignature(
+                s,inputs[s],parameter[last]==outputName,lengthName[16384+last]!=0,lower[last]<=0 && upper[last]>=0);
+            [heapResult,s] if (!heapResult[s]) { [issue,outputLine,outputName] issue(outputLine,"heap-result",outputName); }
+            [s,lengthSlot,last] var sizePos=s*8+lengthSlot[16384+last];
+            [storeBounds,outLo,s,outHi,outUnit,lower,sizePos,upper,paramUnit,wide] return
+                storeBounds(outLo[s,1],outHi[s,1],outUnit[s,1],lower[sizePos],upper[sizePos],paramUnit[sizePos],wide[s]);
+        }
+    }
     [] var lowBound = 0;
     [] var highBound = 536870912;
     [] var tag = "$string";

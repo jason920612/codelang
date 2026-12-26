@@ -352,7 +352,7 @@ buffer chosenCell[1152];
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
+unverified proc evaluateGuard(e) uses [freshOwner,heapResult,spec,currentFn,trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
     [mProofSite,loc,e] mProofSite[0] = loc[e];
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
@@ -378,6 +378,10 @@ unverified proc evaluateGuard(e) uses [trialAddress,trialAppend,lengthSlot,lengt
             [trialAddress,slot,e,index,env,argumentSlot,lengthSlot,d] var first =
                 trialAddress(slot[e],index,env[argumentSlot(64,lengthSlot[d])]);
             [first] if (first<0) { [] return 0; }
+            [freshOwner,d,heapResult,spec,currentFn] if (freshOwner(d,heapResult[spec[currentFn[0]]])) {
+                [evalValue,e] evalValue[e]=0;
+                [] return 1;
+            }
             [chosenCell,base] var used = chosenCell[base];
             [] var pos = 0;
             [pos,used,evalValue,child,chosenCell,first,index] while (pos<used &&

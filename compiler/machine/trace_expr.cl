@@ -3,7 +3,7 @@
 // Both passes use the same binding, operand order and borrowing mode.
 // Expression zero is only used on pass zero for a binding with no AST
 // node (a definition, dynamic length or split). Then raw is its ID.
-unverified proc traceExpr(e,raw,mode,pass) uses [traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [heapResult,traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
@@ -75,6 +75,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [traceVar,op,target,traceRef,tra
             [num,traceParameter,j,arity,g] num(traceParameter(j,arity[g]));
             [put] put(",\"name\":");
             [quote,local,traceParameterCell,g,j,arity] quote(local[traceParameterCell(g,j,arity[g])]);
+            [heapResult,calleeSpec] if (heapResult[calleeSpec]) { [put] put(",\"ownership\":\"return\""); }
             [put] put(",\"access\":\"readwrite\",\"destination\":");
             [num,traceVar,target,child,e,j] num(traceVar[target[child[e*8+j]]]);
             [put] put("}");

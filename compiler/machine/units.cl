@@ -98,7 +98,7 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
     [] return 0;
 }
 
-unverified proc measureBlock(i,f) uses [ownedText,issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
+unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [measure,rhs,i,f] var u = measure(rhs[i],f);
@@ -106,7 +106,7 @@ unverified proc measureBlock(i,f) uses [ownedText,issue,action,measure,rhs,stLin
         [k,u] if (k=="var" && u=="$string") { [ownedText,f] ownedText[f] = 1; }
         [k] if (k=="var") { [unitPair,varUnit,i,u,at] unitPair(varUnit[i],u,0,at); }
         [k] if (k=="set") { [unitPair,measure,lhs,i,f,u,at] unitPair(measure(lhs[i],f),u,0,at); }
-        [k] if (k=="return") { [unitPair,outUnit,spec,f,u,at] unitPair(outUnit[spec[f]],u,0,at); }
+        [k,heapResult,spec,f] if (k=="return" && !heapResult[spec[f]]) { [unitPair,outUnit,spec,f,u,at] unitPair(outUnit[spec[f]],u,0,at); }
         [k] if (k=="while") { [measure,invExpr,i,f] measure(invExpr[i],f); [measure,rankExpr,i,f] if (measure(rankExpr[i],f)=="$string") { [issue,at] issue(at,"type","decreases"); } }
         [yes,i] if (yes[i]) { [measureBlock,yes,i,f] measureBlock(yes[i],f); }
         [no,i] if (no[i]) { [measureBlock,no,i,f] measureBlock(no[i],f); }
@@ -174,7 +174,7 @@ unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issu
     [realExpr,e,kind] realExpr[e] = kind;
     [kind] return kind;
 }
-unverified proc classifyBlock(i,f) uses [mEnumIndex,varUnit,lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
+unverified proc classifyBlock(i,f) uses [heapResult,mEnumIndex,varUnit,lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
     [i] while (i) {
         [action,i] var k = action[i];
         [classify,rhs,i,f] var kind = classify(rhs[i],f);
@@ -191,7 +191,7 @@ unverified proc classifyBlock(i,f) uses [mEnumIndex,varUnit,lengthName,lengthSlo
             [realVar,i,kind] realVar[i] = kind;
         }
         [k,classify,lhs,i,f,kind] if (k=="set" && classify(lhs[i],f)!=kind) { [issue,at] issue(at,"type","f64 value"); }
-        [k,realOutLow,spec,f,kind] if (k=="return" && (realOutLow[spec[f]]!=0)!=kind) { [issue,at] issue(at,"type","f64 value"); }
+        [k,heapResult,realOutLow,spec,f,kind] if (k=="return" && !heapResult[spec[f]] && (realOutLow[spec[f]]!=0)!=kind) { [issue,at] issue(at,"type","f64 value"); }
         [k,kind] if ((k=="if" || k=="while") && kind) { [issue,at] issue(at,"type","f64 value"); }
         [k] if (k=="while") {
             [classify,invExpr,i,f] classify(invExpr[i],f);

@@ -169,7 +169,7 @@ buffer mFlags[20];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,arity,mOctetPacket,mLocal] {
+unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mRR,mMark,mEmit,spec,mRip,mRaw,arity,mOctetPacket,mLocal] {
     [spec,f] if (!spec[f]) {
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
@@ -184,6 +184,20 @@ unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,arity,mOctetPacket,mLoca
         [mEmit,mOctetPacket,arity,f,j] mEmit(mOctetPacket(8*(1+arity[f]-j)));
         [mEmit,mLocal,j] mEmit(mLocal(j,1));
         [j] j = j+1;
+    }
+    // A reservation supplies an existing, fresh zero-filled mapping.
+    // A null output slot requests an allocation by this function.
+    [heapResult,spec,f] var owned=heapResult[spec[f]];
+    [owned] if (owned) {
+        [mFresh,mNext] var ready=mFresh(mNext);
+        [mEmit,mLocal,owned] mEmit(mLocal(owned%8,0));
+        [mRip,ready] mRip("test rax jne",ready);
+        [mEmit,mLocal,lengthSlot,owned] mEmit(mLocal(lengthSlot[16384+owned],0));
+        [mEmit,mRR] mEmit(mRR(137,1,0));
+        [mRip] mRip("call","alloc");
+        [mEmit,mLocal,owned] mEmit(mLocal(owned%8,1));
+        [mMark,ready] mMark(ready);
+        [mHeapUse] mHeapUse[0]=1;
     }
     [] return 0;
 }
