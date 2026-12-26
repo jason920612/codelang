@@ -146,10 +146,11 @@ unverified proc planGuards(e,f,s) uses [parameterRow,count,child,extent,updateCo
 
 // Keep the base buffer ID for effects and alias checks. Only the offset
 // may enter a numeric slot.
-unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,has,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
+unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeContext,writeCount,writeRoot,rhs,count,extent,child,val,op,bufIndex,issue,loc,viewStarts,size,has,uses,target,mergeUse,edgeMode,updateCount,planGuards,loanTerms,loanShift,literalOffset] {
     [] var j = 0;
     // The raw caller can skip a proof, but must keep a write visible.
-    [writeCount,s,writeRoot,rhs,e] if (writeCount[s] && (!writeRoot[0] || rhs[writeRoot[0]]!=e)) {
+    [writeContext,writeCount,s,writeRoot,rhs,e] var site = writeContext(writeCount[s],writeRoot[0],rhs[writeRoot[0]],e);
+    [site] if (site<0) {
         [issue,loc,e,val] issue(loc[e],"update-context",val[e]);
     }
     [j,count,e] while (j<count[e]) {
@@ -161,9 +162,8 @@ unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs
             [op,a] var sliced = op[a]=="slice";
             [op,a,sliced,bufIndex,name] var b = (op[a]=="id" || sliced) ? bufIndex[name] : 0;
             [b] if (!b) { [issue,loc,a,val,e] issue(loc[a],"array-boundary",val[e]); }
-            [sliced,val,child,a] var window = sliced ? val[child[a*8+1]] : 0;
-            [viewStarts,size,b,window,width] if (!viewStarts(size[b],window,width)) { [issue,loc,a,name] issue(loc[a],"array-length",name); }
-            [sliced,writeCount,s] if (sliced && writeCount[s]) {
+            [viewStarts,size,b,sliced,val,child,a,width] if (!viewStarts(size[b],sliced ? val[child[a*8+1]] : 0,width)) { [issue,loc,a,name] issue(loc[a],"array-length",name); }
+            [sliced,site] if (sliced && site) {
                 [child,a] var start = child[a*8];
                 [child,start] var lhsId = child[start*8];
                 [child,start] var rhsId = child[start*8+1];
@@ -181,7 +181,7 @@ unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeCount,writeRoot,rhs
         }
         [j] j = j+1;
     }
-    [writeCount,s] if (writeCount[s]) { [planGuards,e,f,s] planGuards(e,f,s); }
+    [site] if (site) { [planGuards,e,f,s] planGuards(e,f,s); }
     [] return 0;
 }
 // Count temporary slots in the existing binding walk. Eager calls and
@@ -247,7 +247,7 @@ unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers
     }
     [words] return words;
 }
-unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamTarget,local,nameSlots,varLine,writeRoot,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,builtin,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
+unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,multiResult,spec,outUnit,streamTarget,local,nameSlots,varLine,writeRoot,writeGate,issue,stLine,fnName,action,lhs,op,slot,localIndex,val,loc,checkProcExpr,deps,rhs,globalName,builtin,len,builtinNames,bufIndex,fnIndex,variable,addLocal,checkBlock,yes,no,after,scratch,peak,tempUse] {
     [] var exits = 0;
     [i] while (i) {
         [exits] if (exits) { [issue,stLine,i,fnName,f] issue(stLine[i],"dead-node",fnName[f]); }
@@ -259,13 +259,12 @@ unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,mu
                 [slot,l,localIndex,local,f,n,val,nameSlots] slot[l] = localIndex(local[f*64,64],n,val[l],nameSlots[val[l]/2]);
                 [slot,l] if (slot[l]<0) { [issue,loc,l,val] issue(loc[l],"unknown-value",val[l]); }
             } else {
-                [checkProcExpr,l,f,n,deps,i] var indexWords = checkProcExpr(l,f,n,deps[i],1);
-                [scratch,f,peak,indexWords] scratch[f] = peak(scratch[f],0,indexWords);
+                [scratch,f,peak,checkProcExpr,l,n,deps,i] scratch[f] = peak(scratch[f],0,checkProcExpr(l,f,n,deps[i],1));
                 // Keep the destination index alive while evaluating the RHS.
                 [] held = 1;
             }
         }
-        [k,op,l] if (k=="var" || k=="return" || k=="do" || (k=="set" && op[l]=="id")) { [writeRoot,i] writeRoot[0] = i; }
+        [writeGate,writeRoot,i,k,op,l] var branch = writeGate(writeRoot,i,k,0,op[l]=="id",1);
         // Keep both calls in the graph. The outer put has no temporary
         // string handle. Bind the producer in the ordinary argument walk.
         [rhs,i] var root = rhs[i];
@@ -294,7 +293,7 @@ unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,mu
             [addLocal,local,f,n,variable,i,nameSlots] n = addLocal(local[f*64,64],n,variable[i],nameSlots[variable[i]/2,1]);
             [n] if (!n) { [issue,varLine,i,variable] issue(varLine[i],"duplicate",variable[i]); }
         }
-        [k] if (k=="if" || k=="while") {
+        [branch] if (branch) {
             [checkBlock,f,yes,i,n] var left = checkBlock(f,yes[i],n);
             // Check the second arm even when the first one falls through.
             [checkBlock,f,no,i,n,left] exits = checkBlock(f,no[i],n) && left;

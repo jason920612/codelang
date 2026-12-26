@@ -230,6 +230,7 @@ def check_dispatch_tables(graph):
                 yield from accesses(node)
 
     expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
+                "sameTermOperand": [call("mathOp", ["at", "formKind", "x"])],
                 "applyValue": [call("mathOp", "k")], "evaluateGuard": [call("mathOp", "k")],
                 "procExpr": [call("rawOperation", "k", at("val", "e"), flag) for flag in (0, at("slot", "e"))]}
     for owner, key in BUILTIN_KEYS.items():
@@ -796,11 +797,9 @@ def check_propagation(procedures):
             ["set", "edgesLeft", ["+", "edgesLeft", 1]]]
     refine = [["do", call("refine", v, "at")] for v in (right, left)]
     op = at("formKind", "root")
-    difference = ["==", op, ["text", "-"]]
     inverse = [*debit(4, "inverseCharged"),
                ["var", "left", at("identity", at("formA", "root"))],
                ["var", "right", at("identity", at("formB", "root"))],
-               ["var", "diff", difference],
                ["var", "firstMove", recover("left", "right", "diff")],
                ["var", "secondMove", recover("right", "left", ["-", "diff"])],
                ["var", "status", call("projectionState", *pair("x"), *pair("left"), *pair("right"),
@@ -815,20 +814,21 @@ def check_propagation(procedures):
     inverse.extend([
         ["set", "x", ["?:", ["||", ["!", "descend"], "diff"], 0, choose]], ["set", "descend", 0],
         ["set", "root", ["?:", "x", at("formRow", "x"), 0]],
-        ["if", ["||", ["||", wrong, not_width("formA")], not_width("formB")], [["set", "root", 0]], []]])
+        ["set", "diff", ["?:", ["||", ["||", wrong, not_width("formA")], not_width("formB")], 4, 0]]])
     a, b, sign = (at(key, "edgeId") for key in ("orderLeft", "orderRight", "orderDir"))
     sweep = [["var", "x", ["?:", "reverse", b, a]], ["var", "y", ["?:", "reverse", a, b]],
              ["var", "side", ["?:", "reverse", ["-", sign], sign]],
              ["var", "tightened", call("applyOrder", *target("x"), *pair("y"), "side")],
              remember("tightened"), ["var", "root", at("formRow", "x")],
-             ["if", ["==", op, ["text", "#"]], [
+             ["var", "diff", call("inverseMode", op)],
+             ["if", ["==", "diff", 3], [
                  ["if", [">", *pair("x")], [["return", 1]], []],
                  ["var", "subject", at("identity", at("formA", "root"))],
                  ["var", "moved", call("applyOrder", *target("subject"), call("textEndpoint", at("lo", "x"), 0),
                                         call("textEndpoint", at("hi", "x"), 1), 0)], remember("moved"),
                  ["if", [">", *pair("subject")], [["return", 1]], []]], []],
              ["var", "descend", 1],
-             ["while", ["&&", "root", ["||", ["==", op, ["text", "+"]], difference]], inverse],
+             ["while", ["<", "diff", 3], inverse],
              ["set", "reverse", ["+", "reverse", 1]]]
     edge = [["var", "edgeId", ["?:", "backwards", "i", ["-", ["+", count, 1], "i"]]],
             ["if", a, [["var", "reverse", 0], ["while", ["<", "reverse", 2], sweep]], []],
@@ -1356,7 +1356,7 @@ def check_windows(procedures):
                 pair, step("i")]], step("j")]], ["return", 0]], "proveLoans: incorrect view disjointness")
 
 
-LOOKUP_FUNCTIONS = ("followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
+LOOKUP_FUNCTIONS = ("sharedOperand", "operandProbe", "followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
                     "orderRoute", "equalValue", "rootMatch", "initialOrder", "operandRow", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart",
@@ -1419,16 +1419,38 @@ def check_lookup_rules(functions):
                 (i < j) == (i == 0 and j == 1) for i in (0, 1) for j in (0, 1)), "stepOrder: sign bits")
 
     def signed_step(slot, up):
-        return ["?:", [">", "lo" + slot, 0], up, ["?:", ["<", "hi" + slot, 0], ["-", up], 3]]
+        lo, hi = "lo" + slot, "hi" + slot
+        at_zero = ["?:", ["==", lo, 0], ["?:", ["==", hi, 0], 0, ["*", 2, up]],
+                   ["?:", ["==", hi, 0], ["*", -2, up], 3]]
+        return ["?:", [">", lo, 0], up, ["?:", ["<", hi, 0], ["-", up], at_zero]]
 
     orientation = ["-", 1, ["*", 2, "reverse"]]
     direct = ["*", ["-", 1, ["*", 2, "minus"]], orientation]
     bad = ["||", [">", "loX", "hiX"], [">", "loY", "hiY"]]
     commuted = ["<", "minus", "matchY"]
     rule("stepOrder", [[key, bit] for key in ("minus", "matchX", "matchY", "reverse")] +
-         [[key, full] for key in ("loX", "hiX", "loY", "hiY")], [-1, 3],
+         [[key, full] for key in ("loX", "hiX", "loY", "hiY")], [-2, 3],
          ["?:", bad, 3, ["?:", ["==", "matchX", 1], signed_step("Y", direct),
                         ["?:", commuted, signed_step("X", orientation), 3]]], width="i64")
+
+    # Only addition and multiplication permit crossed pairs. For / and %
+    # this proves congruence, never an implication in the other direction.
+    unsupported = ["!=", "head", ord("+")]
+    for symbol in "-*/%":
+        unsupported = ["&&", unsupported, ["!=", "head", ord(symbol)]]
+    ordered = ["&&", ["!=", "head", ord("*")], ["!=", "head", ord("+")]]
+    crossed = ["?:", ["==", "crossed", 1], 3, ["?:", ["==", "oppositePair", 1], 4, 0]]
+    rule("sharedOperand", [["head", [0, 255]]] + [[k, bit] for k in
+         ("firstPair", "lastPair", "crossed", "oppositePair")], [0, 4],
+         ["?:", unsupported, 0, ["?:", ["==", "firstPair", 1], 1,
+          ["?:", ["==", "lastPair", 1], 2, ["?:", ordered, 0, crossed]]]])
+    # Step probes cannot re-enter knownOrder or construct a scratch difference.
+    rule("operandProbe", [["request", [-3, 0]], ["entries", [0, 96]], ["used", [0, 84192]],
+                          ["equality", bit], ["linear", bit]], [0, 3],
+         ["?:", [">=", "used", 65536], 0, ["?:", ["==", "request", -3], ["?:", ["==", "entries", 96], 1, 0],
+          ["?:", ["==", "equality", 1], ["+", 2, "linear"], ["-", 1, "linear"]]]],
+         ["||", ["==", "request", -3], ["==", "request", 0]], uses=["ProbeLimit"])
+
     def unit(n):
         return ["&&", ["==", "lowEnd", n], ["==", "highEnd", n]]
 
@@ -1701,7 +1723,7 @@ def check_order_search(procedures):
     kind = at("formKind", "source")
     minus = ["==", kind, ["text", "-"]]
     live = ["||", ["<", "probe", 2], ["!=", "source", at("formRow", "value")]]
-    operands = [["||", value_comparison(k, "base"), exact(k, "base")] for k in ("stepLeft", "stepRight")]
+    operands = [call("sameTermOperand", k, "base", -3) for k in ("stepLeft", "stepRight")]
     step = call("stepOrder", minus, *operands, "flip",
                 *[at(bound, key) for key in ("stepLeft", "stepRight") for bound in ("lo", "hi")])
     inspect = [["var", "flip", ["%", "probe", 2]],
@@ -1710,7 +1732,8 @@ def check_order_search(procedures):
                ["if", ["&&", live, ["||", ["==", kind, ["text", "+"]], minus]], [
                    ["var", "base", ["?:", "flip", "a", "b"]],
                    ["var", "stepLeft", at("formA", "source")], ["var", "stepRight", at("formB", "source")],
-                   ["var", "step", step], stop(["!=", "step", 3], "step")], []],
+                   ["set", "inclusive", call("mergeRange", "inclusive", step, 0)],
+                   stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive")], []],
                ["set", "probe", ["+", "probe", 1]]]
     expected = [["var", "inclusive", call("initialOrder", *value_comparison("a", "b")[2:], "equalityOnly")],
                 stop(["!=", "inclusive", 3], "inclusive"),
@@ -1753,7 +1776,8 @@ def check_value_arguments(procedures):
             request = "direct" if name == "arithmeticTerm" else -1
             expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
         else:
-            expected = [value_comparison(a, b) for a, b in pairs]
+            expected = [call("sameTermOperand", a, b, -3) if name == "knownOrder" and b == "base"
+                        else value_comparison(a, b) for a, b in pairs]
         require(callers[name] == expected, f"{name}: incorrect symbolic value arguments")
 
 
@@ -2696,7 +2720,7 @@ def check_format_output(procedures):
                          *((name, {"reportProcs"}) for name in ("reportOpening", "reportIndex", "bufferLabel",
                                                                "reportHead", "reportPaths", "reportSeparator", "rawSummary")),
                          ("showRange", {"showBlock", "showContract"}), ("showUnit", {"showRange", "showContract"}),
-                         ("formalPosition", {"showRange"}), ("rangeHead", {"showRange"}), ("rangeTail", {"showRange"}),
+                         ("formalPosition", {"showRange", "bindWriteCall"}), ("rangeHead", {"showRange"}), ("rangeTail", {"showRange"}),
                          ("requiresHead", {"showSource"}), ("updateHeader", {"showSource"}), ("outcomeHead", {"showSource"}),
                          ("statementHead", {"showBlock"}), ("proofHead", {"showBlock"}),
                          ("indent", {"showBlock"}), ("groupHead", {"showBlock"}),
@@ -3733,7 +3757,7 @@ def extent_binding():
 
 
 BINDING_FUNCTIONS = ("viewFault", "loanFault", "mentionsResult", "setExtent", "prepareLocal", "accessRow", "changeAccess", "saveAccess", "mergeAccess",
-                     "transition", "bindingFault", "beginBinding", "beginExpression", "writeGate", "publishLocal", "requireWrite",
+                     "transition", "bindingFault", "beginBinding", "beginExpression", "writeGate", "writeContext", "publishLocal", "requireWrite",
                      "parameterRow", "formalPosition", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
                      "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
@@ -3872,9 +3896,13 @@ def check_binding_rules(functions):
                  ["scope", 0, "n"], ["saved", 0, ["?:", named("while"), "n", at("saved")]]])
     zero = ["==", "width", 0]
     writable = either(named("return"), both(named("var"), zero), both(named("set"), ["==", "direct", 1]))
+    writable = either(writable, both(["==", "raw", 1], named("do")))
     rule("writeGate", [["root", [0, LAST_STATEMENT], [1]], ["site", site], ["k", ["string"]],
-                       ["width", [0, 1024]], ["direct", bit]], bit, ["?:", either(named("if"), named("while")), 1, 0],
+                       ["width", [0, 1024]], ["direct", bit], ["raw", bit]], bit, ["?:", either(named("if"), named("while")), 1, 0],
          writes=["root", 0, ["?:", writable, "site", 0]])
+    rule("writeContext", [["writes", [0, 8]], ["site", [0, LAST_STATEMENT]], ["rootId", [0, 65535]],
+                          ["expr", [1, 65535]]], [-1, LAST_STATEMENT],
+         ["?:", ["==", "writes", 0], 0, ["?:", either(["==", "site", 0], ["!=", "rootId", "expr"]), -1, "site"]])
     cells, index = [0, 1024, "Cells"], ["-", "sizeInSlots", 1]
     end, peak = ["+", "used", "width"], at("cellPeak")
     grows = both([">", "width", 0], ["<=", end, 1024], [">", end, peak])
@@ -4864,6 +4892,11 @@ def check_loan_rules(functions):
             "appendGuard: incorrect guard mask")
 
 
+def write_context():
+    site = at("writeRoot")
+    return call("writeContext", at("writeCount", "s"), site, at("rhs", site), "e")
+
+
 def check_guard_plan(bodies):
     """Link each pair and each eliminated check to the exact original argument."""
     from prove_runtime import require
@@ -4897,32 +4930,29 @@ def check_guard_plan(bodies):
         return ["set", i, [change, i, 1]]
 
     count = at("count", "e")
-    write = at("writeCount", "s")
-    root = at("writeRoot")
     left, right = at("target", "a"), at("target", "b")
     sign = ["?:", kind("start", "+"), 1, ["?:", kind("start", "-"), -1, 0]]
     shift = call("loanShift", cell("loanTerms", "j"), local("start"), sign, local("lhsId"), local("rhsId"),
                  literal("lhsId"), literal("rhsId"))
-    offset = guard(["&&", "sliced", write], ["var", "start", child("a")],
+    offset = guard(["&&", "sliced", "site"], ["var", "start", child("a")],
                    ["var", "lhsId", child("start")], ["var", "rhsId", child("start", 1)],
                    ["var", "shift", shift], ["set", at("loanTerms", ["+", 8, "j"]), "shift"])
     pos = at("loc", "a")
     mode = cell("edgeMode", "idx")
+    window = ["?:", "sliced", at("val", child("a", 1)), 0]
     bind = [
         ["var", "a", child("e", "j")], ["var", "name", at("val", "a")], ["var", "sliced", kind("a", "slice")],
         ["var", "b", ["?:", ["||", kind("a", "id"), "sliced"], at("bufIndex", "name"), 0]],
         guard(["!", "b"], issue("a", "array-boundary", at("val", "e"))),
-        ["var", "window", ["?:", "sliced", at("val", child("a", 1)), 0]],
-        guard(["!", call("viewStarts", at("size", "b"), "window", "width")], issue("a", "array-length", "name")),
+        guard(["!", call("viewStarts", at("size", "b"), window, "width")], issue("a", "array-length", "name")),
         offset, ["do", call("has", "d", "name", pos, 1, 0)],
         ["var", "idx", call("has", at("uses", "f"), "name", pos, 1, 1)],
         ["set", left, "b"], ["do", call("mergeUse", mode, ["?:", at("updateCount", "p"), 3, 1])]]
-    invalid = ["||", ["!", root], ["!=", at("rhs", root), "e"]]
     require(bodies["bindBuffers"] == [
-        ["var", "j", 0], guard(["&&", write, invalid], issue("e", "update-context", at("val", "e"))),
+        ["var", "j", 0], ["var", "site", write_context()], guard(["<", "site", 0], issue("e", "update-context", at("val", "e"))),
         ["while", ["<", "j", count], [["var", "p", param("j")], ["var", "width", extent("p")],
                                       guard("width", *bind), step("j", "+")]],
-        guard(write, ["do", call("planGuards", "e", "f", "s")]), ["return", 0]],
+        guard("site", ["do", call("planGuards", "e", "f", "s")]), ["return", 0]],
         "bindBuffers: incorrect slice arguments")
     terms = [at("loanTerms", i) for i in ("i", "j", ["+", 8, "i"], ["+", 8, "j"])]
     pair = guard(["&&", extent("p"), extent("q")],
@@ -4939,7 +4969,7 @@ def check_guard_plan(bodies):
             ["var", "q", param("j")], ["var", "b", child("e", "j")], ["var", "i", "j"],
             ["while", "i", [step("i", "-"), ["var", "p", param("i")], ["var", "a", child("e", "i")],
                             ["var", "guard", 0], pair, ["set", "mask", call("appendGuard", "mask", "guard")]]],
-            step("j", "-")]], ["var", "site", root],
+            step("j", "-")]], ["var", "site", at("writeRoot")],
         ["return", call("publishGuards", cell("writeSite", "e"), cell("guardPairs", "site"),
                         cell("lastGuard", "f"), "site", "mask")]], "planGuards: incorrect slice guards")
 
@@ -4958,7 +4988,7 @@ def check_guard_plan(bodies):
             ["var", "d", at("uses", spec)],
             ["while", at("edge", "d"), [
                 guard(["==", at("outUnit", dep), string], put("+"),
-                      ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]], put("owned")),
+                      ["do", call("quote", at("fnName", at("impl", dep)))]), step("d", "+")]]),
             "bodyKey: incorrect string dependency traversal")
     require(bodies["bodyKey"][-2][3][-2:] == [
         ["var", "i", first], ["while", ["<=", "i", at("lastGuard", "f")], [
@@ -5461,7 +5491,8 @@ def check_write_history(procedures):
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
-        ("beginBinding", {"bindFlow"}), ("writeGate", {"bindFlow"}),
+        ("beginBinding", {"bindFlow"}), ("writeGate", {"bindFlow", "checkBlock"}),
+        ("writeContext", {"bindWriteCall", "bindBuffers"}),
         ("publishLocal", {"bindFlow"}), ("changeAccess", set()),
         ("accessRow", {"bindBranches"}), ("saveAccess", {"bindBranches"}), ("mergeAccess", {"bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
@@ -5625,19 +5656,32 @@ def check_loop_writes(bodies):
     # The caller publishes its site after checking all write permissions.
     # Both proof consumers read the same bound argument via child and target.
     checked_call = bodies["bindWriteCall"]
-    forward = checked_call[4]
     require(checked_call[:4] == [
-        leave(["!", at("writeCount", "s")], 0), ["var", "i", at("writeRoot")],
-        when(["||", ["!", "i"], ["!=", at("rhs", "i"), "e"]],
+        ["var", "i", write_context()], leave(["!", "i"], 0), when(["<", "i", 0],
              ["do", call("issue", at("loc", "e"), ["text", "update-context"], at("val", "e"))]),
         ["var", "j", 0]] and checked_call[5:] == [["set", at("writeSite", "e"), "i"], ["return", 0]],
         "bindWriteCall: incomplete write binding")
-    arg = ["+", ["*", "e", 8], "j"]
-    require(forward[:2] == ["while", ["<", "j", at("inputs", "s")]] and
-            forward[2][0] == ["var", "p", ["+", ["*", "s", 8], "j"]] and
-            forward[2][1][:2] == ["if", at("updateCount", "p")] and
-            forward[2][1][2][:4] == [["var", "argNode", at("child", arg)], *write_permission("argNode")] and
-            forward[2][2:] == [["set", "j", ["+", "j", 1]]],
+    # One full-array borrow aliases every other view of that storage.
+    # Only a pair of slices can defer separation to the caller's proof.
+    def child(j):
+        return at("child", ["+", ["*", "e", 8], j])
+
+    def param(j):
+        return ["+", ["*", "s", 8], j]
+
+    def whole(node):
+        return ["!=", at("op", node), ["text", "slice"]]
+
+    def each(j, *body):
+        return ["while", ["<", j, at("inputs", "s")], [*body, ["set", j, ["+", j, 1]]]]
+
+    view = at("extent", parameter_row(param("h")))
+    shared = ["&&", ["&&", ["!=", "h", "j"], view], ["==", at("target", child("h")), "d"]]
+    conflict = ["&&", shared, ["||", whole("argNode"), whole(child("h"))]]
+    reject = ["do", call("issue", at("loc", "e"), ["text", "update-alias"], at("val", "argNode"))]
+    require(checked_call[4] == each("j", ["var", "p", param("j")],
+            when(at("updateCount", "p"), ["var", "argNode", child("j")], *write_permission("argNode"),
+                 ["var", "h", 0], each("h", when(conflict, reject)))),
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
     body = at("yes", "i")
@@ -8039,11 +8083,28 @@ def check_product_evidence(procedures, functions):
     def inverse_pair(k, lo, hi):
         return ["?:", ["==", "highEnd", 0], sum_outcome(k, False, *lo), sum_outcome(k, False, *hi)]
 
+    modes = 4
+    for value, op in reversed(list(enumerate("+-*#"))):
+        modes = ["?:", ["==", "kind", ["text", op]], value, modes]
+    contract("inverseMode", [["kind", ["string"]]], [0, 4], modes)
+    # For a fixed nonzero factor p, truncating division by p is monotone
+    # and exact at every reachable product. Reverse the endpoints for p < 0.
+    low = ["==", "highEnd", 0]
+    negative = ["?:", low, "totalHi", "totalLo"]
+    endpoint = ["?:", [">", "peerLo", 0], ["?:", low, "totalLo", "totalHi"], negative]
+    unknown = ["||", ["!=", "peerLo", "peerHi"], ["==", "peerLo", 0]]
+    overflow = ["&&", ["==", "peerLo", -1], ["==", negative, str(MIN)]]
+    quotient = ["?:", unknown, ["?:", low, str(MIN), str(MAX)],
+                ["?:", overflow, str(MAX), ["/", endpoint, "peerLo"]]]
+    product = ["||", ["==", "mode", 2], ["==", "mode", -2]]
     contract("inverseEnd", [[key, full] for key in ("totalLo", "totalHi", "peerLo", "peerHi")] +
-             [["mode", [-1, 1]], ["highEnd", bit]], full,
-             ["?:", ["==", "mode", 1], inverse_pair(1, ("totalLo", "peerLo"), ("totalHi", "peerHi")),
-              ["?:", ["==", "mode", -1], inverse_pair(-1, ("peerLo", "totalHi"), ("peerHi", "totalLo")),
-               inverse_pair(-1, ("totalLo", "peerHi"), ("totalHi", "peerLo"))]])
+             [["mode", [-2, 2]], ["highEnd", bit]], full,
+             ["?:", product, quotient,
+              ["?:", ["==", "mode", 1], inverse_pair(1, ("totalLo", "peerLo"), ("totalHi", "peerHi")),
+               ["?:", ["==", "mode", -1], inverse_pair(-1, ("peerLo", "totalHi"), ("peerHi", "totalLo")),
+                inverse_pair(-1, ("totalLo", "peerHi"), ("totalHi", "peerLo"))]]])
+    require(specs["inverseEnd"].get("uses") == ["SumEnd", "TrialPart"] and
+            specs["inverseEnd"].get("arithmetic") == "i64", "inverseEnd: wrong arithmetic or dependencies")
 
     # Side zero is also the exact interval intersection used for the
     # two inverse updates. Tie all five directions to ApplyOrder.
@@ -8721,7 +8782,7 @@ SHIFT_FUNCTIONS = ("shiftPair", "shiftBase", "differentShifts", "shiftRow", "sub
 
 
 def check_shift_contract(functions):
-    """Modes 0/1 are boolean. Mode 2 encodes the sign plus two after peeling."""
+    """Modes 0/1 preserve the earlier answer. Mode 2 records the sign plus two."""
     from prove_products import _mul
     from prove_runtime import ID, LAST, ONE, entails, require
     rules = [f for f in functions if f["fn"] == "shiftPair"]
@@ -8730,7 +8791,7 @@ def check_shift_contract(functions):
     minimum = str(-(1 << 63))
     inputs = [["leftRow", [33, 32767]], ["rightRow", [33, 32767]],
               ["first", [-32767, 32767]], ["second", [-32767, 32767]],
-              ["request", [0, 2]], ["total", [minimum, str((1 << 63) - 1)]]]
+              ["request", [0, 2]], ["total", [minimum, str((1 << 63) - 1)]], ["prior", [1, 3]]]
     negative = ["<", "total", 0]
     zero = ["==", "total", 0]
     valid = ["||", ["||", ["==", "request", 2], ["&&", ["==", "request", 1], negative]],
@@ -8749,7 +8810,7 @@ def check_shift_contract(functions):
         valid = ["&&", valid, ["<=", x, limit]]
         decreases.append(["<", x, limit])
     valid = ["&&", valid, ["||", *decreases]]
-    code = ["?:", ["||", ["!=", "request", 2], negative], 1, ["?:", zero, 2, 3]]
+    code = ["?:", ["!=", "request", 2], "prior", ["?:", negative, 1, ["?:", zero, 2, 3]]]
     require(spec.get("unverified") is False and spec.get("arithmetic") == "i64" and spec["uses"] == []
             and spec["inputs"] == inputs and spec["output"] == [0, 3] and spec.get("requires") is None
             and not spec.get("updates") and spec.get("ensures") == ["==", "result", ["?:", valid, code, 0]],
@@ -8893,7 +8954,8 @@ def check_term_evidence(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
     for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
-                                               "symbolic", "readCell", "compareReads", "sameTermOperand", "matchCell"}),
+                                               "symbolic", "readCell", "compareReads", "sameTermOperand", "matchCell", "knownOrder"}),
+                          ("operandProbe", {"sameTermOperand"}), ("sharedOperand", {"sameTermOperand", "compareValues"}),
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
                           ("initialOrder", {"sameTermOperand", "knownOrder"}),
@@ -8954,7 +9016,7 @@ def check_term_evidence(procedures):
             first = [op, first, expr]
         return first
 
-    scratch = chain("&&", at("orderCount", 2), "linear", at("facts"), ["<", at("top"), 32767],
+    scratch = chain("&&", ["==", "plan", 3], at("facts"), ["<", at("top"), 32767],
                     call("subtractionFits", at("lo", "a"), at("hi", "b")),
                     call("subtractionFits", at("hi", "a"), at("lo", "b")))
     # Project a difference using one fixed operand per step. Both passes
@@ -8983,16 +9045,14 @@ def check_term_evidence(procedures):
             ["if", ["!", "pass"], [["set", "first", "signedRow"], ["set", "signedRow", ["-", "b"]]], []],
             ["set", "pass", ["+", "pass", 1]]]]]
     shift = [
+        stop(["==", "request", -3]),
         ["var", "signedRow", "a"], ["var", "first", 0], ["var", "total", 0], ["var", "pass", 0],
         ["while", ["<", "pass", 2], visit],
-        ["var", "candidate", call("shiftPair", "a", "b", "first", "signedRow", "request", "total")],
-        stop(["!", "candidate"]),
-        ["if", ["==", "request", 2], [["set", "proof", "candidate"]], []],
+        ["set", "proof", call("shiftPair", "a", "b", "first", "signedRow", "request", "total", "proof")],
         ["set", "request", 0], ["set", "a", call("abs", "first")], ["set", "b", call("abs", "signedRow")]]
     x_kind, y_kind = at("formKind", "x"), at("formKind", "y")
-    kind = ["?:", ["==", x_kind, y_kind], x_kind, 0]
-    eligible = recognized("kind", ("+", "-", "*"))
-    shared = call("sharedOperand", call("byte", "kind", 0),
+    eligible = ["&&", ["&&", x_kind, ["==", x_kind, y_kind]], call("mathOp", x_kind)]
+    shared = call("sharedOperand", call("byte", x_kind, 0),
                   *[call("sameTermOperand", x, y, -1) for x, y in VALUE_PAIRS["sameTermOperand"]])
     fields = [at("form"+side, root) for root in ("x", "y") for side in ("A", "B")]
     match = [
@@ -9002,12 +9062,13 @@ def check_term_evidence(procedures):
             ["set", "b", call("operandRow", "pair", -1, "b", *fields)]], []]]
     probe = [
         ["var", "direct", call("initialOrder", *value_comparison("a", "b")[2:], 0)],
-        stop(["||", ["!=", "direct", 3], ["<", "request", 0]], ["?:", "direct", 0, "proof"]),
+        stop(["||", ["!=", "direct", 3], ["==", "request", -1]], ["?:", "direct", 0, "proof"]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameTerms", terms("a"), terms("b"))],
              ["?:", ["==", at("origin", "a"), at("origin", "b")], "proof", 0]),
-        stop(["!", call("probeLimit", at("termCount", 1), ["||", at("orderCount", 2), ["!", "linear"]])]),
-        ["var", "before", at("steps")], ["var", "side", ["?:", at("orderCount", 2), call("knownOrder", "a", "b", 1), 3]],
+        ["var", "plan", call("operandProbe", "request", at("termCount"), at("termCount", 1), at("orderCount", 2), "linear")],
+        stop(["!", "plan"]),
+        ["var", "before", at("steps")], ["var", "side", ["?:", [">=", "plan", 2], call("knownOrder", "a", "b", 1), 3]],
         ["do", call("chargeProbe", cell("termCount", 1), ["-", at("steps"), "before"], at("facts"))],
         stop(["==", "side", 0], "proof"),
         ["if", scratch, [
@@ -9015,9 +9076,9 @@ def check_term_evidence(procedures):
             ["var", "equal", ["==", call("classifyOffset", *bounds("diff")), 1]],
             ["set", at("top"), "saved"], stop("equal", "proof")], []],
         ["var", "x", at("formRow", "a")], ["var", "y", at("formRow", "b")],
-        ["var", "kind", kind], ["if", eligible, match, []]]
+        ["if", eligible, match, []]]
     probe = [["var", "pair", 0], ["if", ["<=", "request", 0], probe, []], ["if", ["!", "pair"], shift, []]]
-    require(bodies["sameTermOperand"] == [pair_scan(), ["var", "proof", 1], ["while", ["&&", "a", "b"], probe], ["return", 0]],
+    require(bodies["sameTermOperand"] == [pair_scan(), ["var", "proof", 1], ["while", ["&&", ["&&", "a", "b"], "proof"], probe], ["return", 0]],
         "sameTermOperand: unproved operand equality")
 
     # The original form feeds cancellation and division. Only a lookup
@@ -9380,17 +9441,22 @@ def begin_binding():
 
 
 def write_permission(expr, *, indexed=False):
-    borrowed = [">=", "d", STATEMENT_ROWS]
-    count = ["?:", borrowed, at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
+    descriptor = at("target", expr)
     status = at("accessState", at("slot", expr))
-    descriptor, line, code = "d", at("loc", expr), ["text", "read-only"]
+    error, denied = ["text", "read-only"], ["!", "allowed"]
     if indexed:
-        width = at("extent", "d")
-        descriptor = ["?:", width, "d", 0]
-        line, code = ["?:", width, line, "at"], ["?:", width, code, ["text", "immutable"]]
-    return [["var", "d", at("target", expr)],
-            ["var", "allowed", call("requireWrite", "loanCount", descriptor, count, status)],
-            ["if", ["!", "allowed"], [["do", call("issue", line, code, at("val", expr))]], []]]
+        descriptor = ["?:", at("extent", descriptor), descriptor, 0]
+        count = ["?:", [">=", "d", STATEMENT_ROWS], at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
+        line, code = ["?:", "d", at("loc", expr), "at"], ["?:", "d", error, ["text", "immutable"]]
+    else:
+        count = at("updateCount", call("formalPosition", "d"))
+        for bound in ("varLo", "varHi"):
+            denied = ["||", denied, ["!=", at(bound, "d"), at(bound, parameter_row("p"))]]
+        line = at("loc", ["?:", "allowed", "e", expr])
+        code = ["?:", "allowed", ["text", "array-range"], error]
+    return [["var", "d", descriptor],
+            ["var", "allowed", call("requireWrite", "loanCount", "d", count, status)],
+            ["if", denied, [["do", call("issue", line, code, at("val", expr))]], []]]
 
 
 def target_binding():
@@ -9470,7 +9536,7 @@ def check_flow_links(bodies):
     direct = ["==", at("op", "l"), ["text", "id"]]
     predicate = ["||", "branch", tag("assert")]
     check_value = ["!=", call("bindName", "value", "f", ["-", -1, at("deps", "i")], 0), predicate]
-    require(bind[11:14] == [["var", "branch", call("writeGate", "writeRoot", "i", "k", "width", direct)],
+    require(bind[11:14] == [["var", "branch", call("writeGate", "writeRoot", "i", "k", "width", direct, 0)],
         ["if", ["!", "transfer"], [
             ["if", check_value, [["do", call("issue", "at", ["text", "type"], "k")]], []],
             ["set", at("writeRoot"), 0]], []],
@@ -9671,11 +9737,20 @@ def check_scope_index(bodies):
                      guard([">=", "n", 64], issue(at("varLine", "i"), "limit", variable))),
             "checkBlock: incorrect local reservation")
     # The right block must be visited even if the left did not return.
-    branch = ["||", ["==", "k", ["text", "if"]], ["==", "k", ["text", "while"]]]
+    raw = bodies["checkBlock"][1][2]
+    direct = ["==", at("op", "l"), ["text", "id"]]
+    require(raw[1:4] == [["var", "k", at("action", "i")], ["var", "l", at("lhs", "i")], ["var", "held", 0]]
+            and raw[4][:2] == ["if", "l"] and raw[4][2][0][:2] == ["if", direct]
+            and raw[4][2][0][3] == [
+                ["set", at("scratch", "f"), call("peak", at("scratch", "f"), 0,
+                                                    call("checkProcExpr", "l", "f", "n", at("deps", "i"), 1))],
+                ["set", "held", 1]]
+            and raw[5] == ["var", "branch", call("writeGate", "writeRoot", "i", "k", 0, direct, 1)],
+            "checkBlock: incorrect raw write gate")
     left = call("checkBlock", "f", at("yes", "i"), "n")
     right = call("checkBlock", "f", at("no", "i"), "n")
-    require(bodies["checkBlock"][1][2][-3:] == [
-        ["if", branch, [["var", "left", left], ["set", "exits", ["&&", right, "left"]]], []],
+    require(raw[-3:] == [
+        ["if", "branch", [["var", "left", left], ["set", "exits", ["&&", right, "left"]]], []],
         guard(["==", "k", ["text", "return"]], ["set", "exits", 1]),
         ["set", "i", at("after", "i")]], "checkBlock: incorrect branch traversal")
     name, line = at("fnName", "f"), at("fnLine", "f")

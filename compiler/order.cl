@@ -316,29 +316,35 @@ proc initialOrder implements InitialOrder {
     [loA,hiB] return loA > hiB ? 1 : 3;
 }
 
-// Establish a strict relation to one operand of a completed sum or
-// difference without evaluating the difference again. Zero step or
-// an interval that includes zero gives no strict evidence (3).
+// Compare a completed sum or difference against one operand. A zero
+// step gives equality. Touching zero on one side proves only an
+// inclusive relation (+/-2). Crossing zero gives no evidence (3).
 // Each sign flip contributes 1 - 2*bit. Only addition can exchange operands.
 intent StepOrder<i64>(minus: 0..1, matchX: 0..1, matchY: 0..1, reverse: 0..1,
     loX: -9223372036854775808..9223372036854775807, hiX: -9223372036854775808..9223372036854775807,
-    loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807) -> -1..3 {
+    loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807) -> -2..3 {
     uses [];
     ensures result == (loX > hiX || loY > hiY ? 3 :
         matchX == 1 ? (loY > 0 ? (1 - 2*minus)*(1 - 2*reverse) :
-                       hiY < 0 ? -((1 - 2*minus)*(1 - 2*reverse)) : 3) :
+                       hiY < 0 ? -((1 - 2*minus)*(1 - 2*reverse)) :
+                       loY == 0 ? (hiY == 0 ? 0 : 2*((1 - 2*minus)*(1 - 2*reverse))) :
+                       hiY == 0 ? -2*((1 - 2*minus)*(1 - 2*reverse)) : 3) :
         minus < matchY ? (loX > 0 ? 1 - 2*reverse :
-                        hiX < 0 ? -(1 - 2*reverse) : 3) : 3);
+                        hiX < 0 ? -(1 - 2*reverse) :
+                        loX == 0 ? (hiX == 0 ? 0 : 2*(1 - 2*reverse)) :
+                        hiX == 0 ? -2*(1 - 2*reverse) : 3) : 3);
 }
 proc stepOrder implements StepOrder {
     [loX,hiX,loY,hiY] if (loX > hiX || loY > hiY) { [] return 3; }
     [reverse] var orientation = 1 - 2*reverse;
     [matchX] if (matchX == 1) {
         [minus,orientation] var stepDirection = (1 - 2*minus)*orientation;
-        [loY,hiY,stepDirection] return loY > 0 ? stepDirection : hiY < 0 ? -stepDirection : 3;
+        [loY,hiY,stepDirection] return loY > 0 ? stepDirection : hiY < 0 ? -stepDirection :
+            loY == 0 ? (hiY == 0 ? 0 : 2*stepDirection) : hiY == 0 ? -2*stepDirection : 3;
     }
     [minus,matchY] if (minus >= matchY) { [] return 3; }
-    [loX,hiX,orientation] return loX > 0 ? orientation : hiX < 0 ? -orientation : 3;
+    [loX,hiX,orientation] return loX > 0 ? orientation : hiX < 0 ? -orientation :
+        loX == 0 ? (hiX == 0 ? 0 : 2*orientation) : hiX == 0 ? -2*orientation : 3;
 }
 
 // Return only the exact signed unit, with no negation of an input.
@@ -546,19 +552,21 @@ proc enqueue implements Enqueue {
 // A comparison of two arithmetic results may keep only the unequal
 // operands. Codes 1,2 remove matching left or right operands. Codes 3,4
 // remove crossed operands, which requires a commutative operator.
-// Division, remainder and every other operation deliberately return 0.
+// For division and remainder this is a congruence rule only. Matching
+// one input leaves the other to prove equal in its original position.
+// The separate order comparison permits only +, - and *.
 intent SharedOperand(head: 0..255, firstPair: 0..1, lastPair: 0..1,
                      crossed: 0..1, oppositePair: 0..1) -> 0..4 {
     uses [];
-    ensures result == (head != 43 && head != 45 && head != 42 ? 0 :
-        firstPair == 1 ? 1 : lastPair == 1 ? 2 : head == 45 ? 0 :
+    ensures result == (head != 43 && head != 45 && head != 42 && head != 47 && head != 37 ? 0 :
+        firstPair == 1 ? 1 : lastPair == 1 ? 2 : head != 42 && head != 43 ? 0 :
         crossed == 1 ? 3 : oppositePair == 1 ? 4 : 0);
 }
 proc sharedOperand implements SharedOperand {
-    [head] if (head != 42 && head != 43 && head != 45) { [] return 0; }
+    [head] if (head != 42 && head != 43 && head != 45 && head != 47 && head != 37) { [] return 0; }
     [firstPair] if (firstPair == 1) { [] return 1; }
     [lastPair] if (lastPair == 1) { [] return 2; }
-    [head] if (head == 45) { [] return 0; }
+    [head] if (head == 45 || head == 47 || head == 37) { [] return 0; }
     [crossed,oppositePair] return crossed == 1 ? 3 : oppositePair != 0 ? 4 : 0;
 }
 
@@ -658,19 +666,20 @@ proc subtractShift implements SubtractShift {
 // Each signed row contributes one base to a difference. Accept only
 // opposite signs and a strictly smaller pair. Requests 0 and 1 ask
 // for zero and negative shifts. Request 2 preserves the sign as
-// 1/2/3 for negative/zero/positive. Zero always means no evidence.
+// 1/2/3 for negative/zero/positive. Later equality checks preserve
+// that result. Zero always means no evidence.
 // Squaring preserves the order of magnitudes. Only bounded row numbers
 // enter products (at most 32767 squared), never the signed displacement.
 intent ShiftPair<i64>(leftRow: 33..32767, rightRow: 33..32767,
     first: -32767..32767, second: -32767..32767,
-    request: 0..2, total: -9223372036854775808..9223372036854775807) -> 0..3 {
+    request: 0..2, total: -9223372036854775808..9223372036854775807, prior: 1..3) -> 0..3 {
     uses [];
     ensures result == ((request == 2 || request == 1 && total < 0 || request == 0 && total == 0) &&
         total != -9223372036854775808 &&
         first * second < 0 &&
         first*first <= leftRow*leftRow && second*second <= rightRow*rightRow &&
         (first*first < leftRow*leftRow || second*second < rightRow*rightRow) ?
-        (request != 2 || total < 0 ? 1 : total == 0 ? 2 : 3) : 0);
+        (request != 2 ? prior : total < 0 ? 1 : total == 0 ? 2 : 3) : 0);
 }
 proc shiftPair implements ShiftPair {
     [total,request] if (request == 0 && total != 0 || request == 1 && total >= 0) { [] return 0; }
@@ -683,7 +692,7 @@ proc shiftPair implements ShiftPair {
     [x,leftLimit,y,rightLimit] if (x > leftLimit || y > rightLimit || x == leftLimit && y == rightLimit) {
         [] return 0;
     }
-    [request,total] return request < 2 ? 1 : total > 0 ? 3 : total < 0 ? 1 : 2;
+    [request,total,prior] return request < 2 ? prior : total > 0 ? 3 : total < 0 ? 1 : 2;
 }
 
 // Positive slope preserves the order, negative slope reverses it.
@@ -856,3 +865,19 @@ proc chargeProbe implements ChargeProbe {
     [used] return used[0];
 }
 
+
+// 0 stops, 1 compares completed forms, 2 also checks known equality,
+// 3 also allows the existing affine difference probe. A step query
+// may use only the first two outcomes, even when equalities exist.
+intent OperandProbe(request: -3..0, entries: 0..96, used: 0..84192, equality: 0..1, linear: 0..1) -> 0..3 {
+    uses [ProbeLimit];
+    requires request == -3 || request == 0;
+    ensures result == (used >= 65536 ? 0 : request == -3 ? (entries == 96 ? 1 : 0) :
+        equality == 1 ? 2+linear : 1-linear);
+}
+proc operandProbe implements OperandProbe {
+    [probeLimit,used] if (probeLimit(used,1) == 0) { [] return 0; }
+    [request] if (request == -3) { [entries] return entries < 96 ? 0 : 1; }
+    [equality] if (equality == 0) { [linear] return linear == 0 ? 1 : 0; }
+    [linear] return linear == 0 ? 2 : 3;
+}

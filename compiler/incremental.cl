@@ -52,8 +52,9 @@ unverified proc reuseProof(f,s) uses [fnName,capture,finish,interfaceMatch,cache
 unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnName,impl,layoutKey,extent,parameterRow,spec,updateCount,capture,num,exempt,arity,quote,local,nodeCount,order,put,nodeName,showExpr,nodeExpr,moduleSignature,showBlock,body,lastGuard,guardPairs] {
     [capture] capture();
     [spec,f] if (spec[f]) {
-        // checkUnits marks the function when it returns a string or
-        // calls a string producer. Parameter tags matter independently.
+        // Only string result types affect the emitted expression. An
+        // annotation alone can set ownedText, so use it only to skip work.
+        // Optional t and +"name" fields end at the 0/1 exemption flag.
         [ownedText,f] if (ownedText[f]) {
             [outUnit,spec,f] if (outUnit[spec[f]]=="$string") { [put] put("t"); }
             [uses,spec,f] var d = uses[spec[f]];
@@ -64,7 +65,6 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
                 }
                 [d] d = d+1;
             }
-            [put] put("owned");
         }
         [num,exempt,f] num(exempt[f]);
         [] var j = 0;

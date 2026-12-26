@@ -256,12 +256,15 @@ def run(args):
     link_flags = ["-Wl,--stack,16777216"] if os.name == "nt" else []
     libraries = ["-lcrypt32", "-lcabinet"] if compiler else []
     stamp = [options, str(cc_file), digest(cc_file.read_bytes()),
-             digest(Path(__file__).read_bytes()), digest(clc.read_bytes()),
+             digest(Path(__file__).read_bytes()),
              digest((RUNTIME / "cl_runtime.h").read_bytes()),
              digest((RUNTIME / "local_cache.h").read_bytes()) if compiler else None,
              [os.environ.get(k) for k in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "GCC_EXEC_PREFIX")]]
     old, objects = ({}, {}) if args.clean else unpack(pack)
-    dispatch = {} if compiler_source else None
+    # The translator always verifies the source and emits C. Changing
+    # it requires a new compiler audit, but GCC depends on the resulting
+    # unit bytes, its own toolchain and the build recipe above.
+    dispatch = {"translator": digest(clc.read_bytes())} if compiler_source else None
 
     def translate(snapshot):
         code = subprocess.check_output([*command, "--incremental", snapshot])

@@ -135,10 +135,13 @@ reject("${broken}" "proof-required BeginExpression")
 string(REPLACE [=[[k] if (k == "slice") { [] return -2; }]=]
                [=[[k] if (k == "slice") { [] return 1; }]=] broken "${original}")
 reject("${broken}" "proof-required BeginExpression")
-string(REPLACE [=[root[0] =
-        k == "return" || k == "var" && width == 0 || k == "set" && direct == 1]=]
-               [=[root[0] =
-        k == "return" || k == "var" && width == 0 || k == "set" && direct == 0]=] broken "${original}")
+string(REPLACE [=[root[0] = k == "do" ? (raw == 1 ? site : 0)]=]
+               [=[root[0] = k == "do" ? (raw == 0 ? site : 0)]=] broken "${original}")
+reject("${broken}" "update-value root")
+string(REPLACE "site > 0 && rootId == expr ? site : -1" "site > 0 || rootId == expr ? site : -1" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) WriteContext")
+string(REPLACE [=[k == "set" && direct == 1 ? site : 0;]=]
+               [=[k == "set" && direct == 0 ? site : 0;]=] broken "${original}")
 reject("${broken}" "update-value root")
 string(REPLACE [=[[k] return k == "if" || k == "while" ? 1 : 0;]=]
                [=[[k] return k == "if" || k == "set" ? 1 : 0;]=] broken "${original}")
@@ -1639,6 +1642,18 @@ reject("${broken}" "RangeGuard")
 string(REPLACE "[abs,first,second] return abs(first - second);" "[abs,first,second] return abs(first + second);" broken "${original}")
 reject("${broken}" "proof-required.*ProductSpan")
 # An inverse must use the correct operation, operand order and extremum.
+string(REPLACE "    return [kind] = kind == \"+\" ? 0 : kind == \"-\" ? 1 : kind == \"*\" ? 2"
+               "    return [kind] = kind == \"+\" ? 0 : kind == \"-\" ? 1 : kind == \"*\" ? 1" broken "${original}")
+reject("${broken}" "proof-required.*InverseMode")
+string(REPLACE "if (peerLo != peerHi || peerLo == 0)"
+               "if (peerLo > peerHi || peerLo == 0)" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "peerLo > 0 ? (highEnd == 0 ? totalLo : totalHi) : (highEnd == 0 ? totalHi : totalLo);"
+               "peerLo > 0 ? (highEnd == 0 ? totalLo : totalHi) : (highEnd == 0 ? totalLo : totalHi);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
+string(REPLACE "return trialPart(endpoint,peerLo,0);"
+               "return trialPart(endpoint,peerLo,1);" broken "${original}")
+reject("${broken}" "proof-required.*InverseEnd")
 string(REPLACE "[mode] if (mode == 1) {
         [totalLo,totalHi"
                "[mode] if (mode >= 0) {
@@ -2368,8 +2383,19 @@ string(REPLACE "[relationCell,joined] relationCell[0] = joined;" "[relationCell,
 reject("${broken}" "update-value")
 string(REPLACE "signs[dest] = side;" "signs[dest] = -side;" broken "${original}")
 reject("${broken}" "update-value")
-string(REPLACE "head == 45) { [] return 0;" "head == 43) { [] return 0;" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+# Crossed arguments must never identify a subtraction, quotient or remainder.
+foreach(op 45 47 37)
+  set(guard "head == 45 || head == 47 || head == 37")
+  string(REPLACE "head == ${op}" "head == 43" altered "${guard}")
+  string(REPLACE "${guard}" "${altered}" broken "${original}")
+  reject("${broken}" "(postcondition|proof-required) SharedOperand")
+endforeach()
+string(REPLACE "entries < 96 ? 0 : 1;" "entries < 96 ? 0 : 2;" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) OperandProbe")
+string(REPLACE "request < 2 ? prior : total" "request < 2 ? 4 - prior : total" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) ShiftPair")
+string(REPLACE "hiY == 0 ? 0 : 2*stepDirection" "hiY == 0 ? 0 : stepDirection" broken "${original}")
+reject("${broken}" "(postcondition|proof-required) StepOrder")
 string(REPLACE "selector == 0 ? (pair == 1 || pair == 3 ? a : b) : (pair == 1 || pair == 3 ? b : a)"
                "selector == 0 ? (pair == 1 || pair == 3 ? b : a) : (pair == 1 || pair == 3 ? a : b)" broken "${original}")
 reject("${broken}" "(postcondition|proof-required) OperandRow")
@@ -2882,6 +2908,12 @@ file(WRITE "${sample}" "${original}")
 check_residual(divisionEnd -6 -9 13 -6 -2 0)
 check_residual(divisionEnd 0 -31 -5 2 9 2)
 check_residual(divisionEnd -1 -7 -7 -3 -3 1)
+# An unrepresentable corner of a product interval is not an actual
+# division. Clip its inverse and leave an unfixed or zero peer unconstrained.
+check_residual(inverseEnd 9223372036854775807 -9223372036854775808 3 -1 -1 -2 1)
+check_residual(inverseEnd -3 -9223372036854775808 3 -1 -1 2 0)
+check_residual(inverseEnd -9223372036854775808 12 12 2 3 2 0)
+check_residual(inverseEnd 9223372036854775807 0 0 0 0 -2 1)
 
 # Each parameter spans exactly 2^54. Two strict integer comparisons
 # give a gap of two, including when the premises have opposite signs.

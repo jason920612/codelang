@@ -1211,6 +1211,10 @@ fn pair implements Pair {{ return [x,y] = x-y; }}
         invoke(clc, "check", src, "--strict")
         assert int(invoke(clc, "run", src, "pair", str(x), str(y), "--strict")) == x-y
 
+    # Derive a bound before choosing a witness for the sum. A negative
+    # factor reverses the endpoint, regardless of the order of guards.
+    entry_pair("2*x < 8 && x+y == 13", (3, 10))
+    entry_pair("x+y == 13 && x * -2 > -8", (3, 10))
     pair = "2*x + 3*y == 13 && 5*x + 7*y == 31"
     entry_pair(pair, (2, 3))
     entry_pair("-3*x + 2*y == 29 && 4*x + 5*y == 15", (-5, 7), "x: -100..-1, y: 4..99")
@@ -2329,6 +2333,23 @@ def check_affine_orders():
             else:
                 invoke(clc, "emit-c", path, "fits", "--strict", error="proof-required Fits")
 
+    # This range is too wide for an affine axis. Only an established
+    # nonzero factor may project an exact product back to its operand.
+    times = """intent Times<i64>(x:0..10000000000000000, k:0..4) -> 0..8 {
+        uses []; requires GUARD; ensures result == x;
+    }
+    fn times implements Times { return [] = 4; }
+    """
+    for guard, valid in (("3*x == 12", True), ("x * -3 == -12", True),
+                         ("x*k == 12 && k == 3", True), ("x*k == 12", False),
+                         ("k == 0 && x*k == 0", False), ("3*x == 15", False)):
+        src.write_text(times.replace("GUARD", guard))
+        if valid:
+            graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+            assert int(invoke(clc, "run", graph, "times", "4", "3", "--strict")) == 4
+        else:
+            invoke(clc, "check", src, "--strict", error="proof-required Times")
+
     # Rebuilt affine values do not need a vacant arithmetic term slot.
     fill = "\n".join(f"[available] assert available / {j} <= 9223372036854775807;" for j in range(2, 98))
     src.write_text(code.replace("[payload,header] var", fill + "\n[payload,header] var"))
@@ -2469,6 +2490,41 @@ fn product implements Product {{ return [{deps}] = ({a}) * ({b}); }}
     for x in (0, limit // 2 - 1, limit // 2, limit):
         answer = int(invoke(clc, "run", src, "product", str(x), "--strict"))
         assert answer == int(invoke(work / "product.exe", str(x))) == x * (limit - x)
+
+
+def check_decimal_slices():
+    # A long concatenation exhausts the 96 cached terms. Its last slices
+    # still have identical, ordered division and remainder operands.
+    parts = []
+    digits = "9876543210123456789"
+    for i in reversed(range(19)):
+        index = f"9+x/{10**i}%10" if i else "9+x%10"
+        width = (f"((x/10>=0 ? x/10 : -(x/10))+{10**18-10**(i-1)})/{10**18}"
+                 if i else "1")
+        parts.append(f"digits[{index}:{index}+{width}]")
+
+    def program(terms):
+        expr = " + ".join(terms)
+        return f"""intent Magnitude<i64>(digits: string, x: -9223372036854775808..9223372036854775807) -> string {{
+    uses [];
+    requires digits == "{digits}";
+    ensures result == {expr};
+}}
+proc magnitude implements Magnitude {{
+    [digits,x] return {expr};
+}}
+"""
+
+    src = work / "decimal.cl"
+    src.write_text(program(parts), encoding="utf-8")
+    invoke(clc, "check", src, "--strict")
+    for value in (-(1 << 63), -100, -1, 0, 10, 90, (1 << 63) - 1):
+        assert invoke(clc, "run", src, "magnitude", digits, str(value), "--strict").strip() == str(abs(value)).encode()
+
+    # Changing only the end divisor makes the tens slice run backwards at 90.
+    parts[-2] = parts[-2].replace(":9+x/10%10", ":9+x/11%10")
+    src.write_text(program(parts), encoding="utf-8")
+    invoke(clc, "check", src, "--strict", error="slice-range")
 
 
 def check_order_reductions():
@@ -4180,6 +4236,9 @@ proc stale implements Stale {
          "update-context"),
         (replace + local.replace("buf[4]: 0..100", "buf[4]: 0..99"), "array-range"),
         (replace + local.replace(site, "[buf] seal buf; " + site), "read-only"),
+        # A narrow read fits the input range. On write, sealing must win
+        # before the stricter range equality required for write-back.
+        (replace + local.replace("buf[4]: 0..100", "buf[4]: 0..99").replace(site, "[buf] seal buf; " + site), "read-only"),
         (replace.replace("v: 0..100)", "v: 0..100, other[4]: 0..100)")
          + local.replace("buf,i,v)", "buf,i,v,buf)").replace("buf,i,1)", "buf,i,1,buf)"), "update-alias"),
         (replace.replace(write, loop + "{ " + write + " [n] n = n - 1; }"), "update-required"),
@@ -7194,6 +7253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check_division_forms()
     check_order()
     check_order_reductions()
+    check_decimal_slices()
     check_contract_orders()
     check_equality_paths()
     check_path_replay()

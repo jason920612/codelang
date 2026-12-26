@@ -24,7 +24,7 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
         initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
@@ -45,14 +45,11 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTerms,matchBases,opaque,o
             [flip,a,b] var base = flip ? a : b;
             [formA,source] var stepLeft = formA[source];
             [formB,source] var stepRight = formB[source];
-            [stepOrder,formKind,source,equalValue,identity,stepLeft,base,lo,hi,stepRight,flip,sameTerms,matchBases,opaque,origin,delta] var step =
-                stepOrder(formKind[source]=="-",
-                    equalValue(identity[stepLeft],identity[base],lo[stepLeft],hi[stepLeft],lo[base],hi[base]) ||
-                        matchBases(opaque[stepLeft],opaque[base],origin[stepLeft],origin[base]) && sameTerms(delta[stepLeft*16,16],delta[base*16,16]),
-                    equalValue(identity[stepRight],identity[base],lo[stepRight],hi[stepRight],lo[base],hi[base]) ||
-                        matchBases(opaque[stepRight],opaque[base],origin[stepRight],origin[base]) && sameTerms(delta[stepRight*16,16],delta[base*16,16]),
-                    flip,lo[stepLeft],hi[stepLeft],lo[stepRight],hi[stepRight]);
-            [step] if (step!=3) { [step] return step; }
+            [mergeRange,inclusive,stepOrder,formKind,source,sameTermOperand,stepLeft,base,stepRight,flip,lo,hi] inclusive =
+                mergeRange(inclusive,stepOrder(formKind[source]=="-",
+                    sameTermOperand(stepLeft,base,-3),sameTermOperand(stepRight,base,-3),
+                    flip,lo[stepLeft],hi[stepLeft],lo[stepRight],hi[stepRight]),0);
+            [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
         }
         [probe] probe = probe+1;
     }
@@ -391,13 +388,16 @@ buffer termOffset[96];
 // equivalence test used *inside* that search. Only completed arithmetic
 // may consult equalities established earlier on the current path.
 // Request -2 asks whether an excluded pair matches, in either direction.
+// A step query (-3) first checks identity and equal affine rows. At
+// capacity it can follow matching operations, but never invokes another
+// order search, a projection or the signed shift walk.
 // Request -1 stops at direct identity or matching singleton bounds.
 // Request 0 asks for equality. Request 1 requires a negative shift.
 // Request 2 saves its direction (1/2/3 for less/equal/greater).
 // All later reductions prove only equality of the remaining bases.
-unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,disjointRight,pairTarget,nextPairProbe,sameTermOperand,initialOrder,identity,lo,hi,opaque,origin,sameTerms,delta,probeLimit,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,byte,sharedOperand,operandRow,subtractionFits,shiftRow,advanceShift,shiftPair,subtractShift,abs] {
-    // Only exclusion queries (-2) scan saved pairs. Their equality probes (0)
-    // can call direct tests (-1), which never start another search.
+unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,disjointRight,pairTarget,nextPairProbe,sameTermOperand,initialOrder,identity,lo,hi,opaque,origin,sameTerms,delta,operandProbe,termCount,steps,orderCount,knownOrder,chargeProbe,facts,top,add,classifyOffset,formRow,formA,formB,formKind,mathOp,byte,sharedOperand,operandRow,subtractionFits,shiftRow,advanceShift,shiftPair,subtractShift,abs] {
+    // Only exclusion queries (-2) scan saved pairs. Direct tests (-1)
+    // never start another search.
     [request] if (request == -2) {
         [disjointCount] var remaining = 4*disjointCount[0];
         [remaining] while (remaining>0) {
@@ -408,21 +408,23 @@ unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,di
         [remaining] return remaining<0;
     }
     [] var proof = 1;
-    [a,b] while (a && b) {
+    [a,b,proof] while (a && b && proof) {
         [] var pair = 0;
         [request] if (request<=0) {
             [initialOrder,identity,lo,hi,a,b] var direct = initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],0);
-            [direct,request] if (direct!=3 || request<0) { [direct,proof] return direct ? 0 : proof; }
+            [direct,request] if (direct!=3 || request== -1) { [direct,proof] return direct ? 0 : proof; }
             [opaque,a,b] var linear = !opaque[a] && !opaque[b];
             [linear,a,b,sameTerms,delta] if (linear && sameTerms(delta[a*16,16],delta[b*16,16])) { [origin,a,b,proof] return origin[a]==origin[b] ? proof : 0; }
-            [probeLimit,termCount,orderCount,linear] if (!probeLimit(termCount[1],orderCount[2] || !linear)) { [] return 0; }
+            [operandProbe,request,termCount,orderCount,linear] var plan =
+                operandProbe(request,termCount[0],termCount[1],orderCount[2],linear);
+            [plan] if (!plan) { [] return 0; }
             [steps] var before = steps[0];
-            [orderCount,knownOrder,a,b] var side = orderCount[2] ? knownOrder(a,b,1) : 3;
+            [plan,knownOrder,a,b] var side = plan>=2 ? knownOrder(a,b,1) : 3;
             [chargeProbe,termCount,steps,before,facts] chargeProbe(termCount[1,1],steps[0]-before,facts[0]);
             [side] if (side==0) { [proof] return proof; }
             // A difference for an optional probe may overflow even when both
             // actual operands are valid. Use a scratch row only if it fits.
-            [orderCount,linear,facts,top,subtractionFits,lo,a,hi,b] if (orderCount[2] && linear && facts[0] && top[0]<32767 &&
+            [plan,facts,top,subtractionFits,lo,a,hi,b] if (plan==3 && facts[0] && top[0]<32767 &&
                 subtractionFits(lo[a],hi[b]) && subtractionFits(hi[a],lo[b])) {
                 [top] var saved = top[0];
                 [add,a,b] var diff = add(a,b,-1,1);
@@ -434,10 +436,9 @@ unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,di
             // just one pair to prove equal. Never expand both subexpressions.
             [formRow,a] var x = formRow[a];
             [formRow,b] var y = formRow[b];
-            [formKind,x,y] var kind = formKind[x]==formKind[y] ? formKind[x] : 0;
-            [kind] if (kind=="+" || kind=="-" || kind=="*") {
-                [sharedOperand,byte,kind,sameTermOperand,formA,formB,x,y] pair =
-                    sharedOperand(byte(kind,0),
+            [formKind,x,y,mathOp] if (formKind[x] && formKind[x]==formKind[y] && mathOp(formKind[x])) {
+                [sharedOperand,byte,formKind,sameTermOperand,formA,formB,x,y] pair =
+                    sharedOperand(byte(formKind[x],0),
                         sameTermOperand(formA[x],formA[y],-1),sameTermOperand(formB[x],formB[y],-1),
                         sameTermOperand(formA[x],formB[y],-1),sameTermOperand(formB[x],formA[y],-1));
                 [pair] if (pair) {
@@ -447,6 +448,7 @@ unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,di
             }
         }
         [pair] if (!pair) {
+            [request] if (request== -3) { [] return 0; }
             // Accumulate the constants of a-b. The signed row records
             // the direction of its remaining term. No tree is copied.
             [a] var signedRow = a;
@@ -475,9 +477,7 @@ unverified proc sameTermOperand(a,b,request) uses [disjointCount,disjointLeft,di
                     [pass] pass = pass+1;
                 }
             }
-            [shiftPair,a,b,first,signedRow,request,total] var candidate = shiftPair(a,b,first,signedRow,request,total);
-            [candidate] if (!candidate) { [] return 0; }
-            [request] if (request==2) { [candidate] proof = candidate; }
+            [shiftPair,a,b,first,signedRow,request,total,proof] proof = shiftPair(a,b,first,signedRow,request,total,proof);
             [] request = 0;
             [abs,first] a = abs(first);
             [abs,signedRow] b = abs(signedRow);
@@ -578,7 +578,7 @@ unverified proc arithmeticTerm(v,k,a,b) uses [interval,textBytes,shiftBase,diffe
 // names its original row. Intersect their bounds once, before replaying
 // the order edges. Keep the initial affine coordinates untouched: a guard
 // can narrow a parameter but cannot change its origin or coefficients.
-unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseEnd,formRow,formKind,formA,formB,orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
+unverified proc propagateEntry(n,at) uses [inverseMode,textEndpoint,projectionState,inverseEnd,formRow,formKind,formA,formB,orderCount,chargeSteps,steps,error,orderLeft,orderRight,identity,narrow,refine,lo,hi,orderDir,applyOrder] {
     [n] if (!n) { [] return 0; }
     [] var i = 1;
     [] var edgesLeft = 0;
@@ -632,7 +632,8 @@ unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseE
                     // Invert only recorded, already checked operations. Both operands
                     // refer to live original rows. Neither inversion creates a term.
                     [formRow,x] var root = formRow[x];
-                    [formKind,root] if (formKind[root]=="#") {
+                    [inverseMode,formKind,root] var diff = inverseMode(formKind[root]);
+                    [diff] if (diff==3) {
                         [lo,x,hi] if (lo[x]>hi[x]) { [] return 1; }
                         [identity,formA,root] var subject = identity[formA[root]];
                         [applyOrder,lo,hi,subject,textEndpoint,x] var moved = applyOrder(lo[subject,1],hi[subject,1],
@@ -641,12 +642,11 @@ unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseE
                         [lo,hi,subject] if (lo[subject]>hi[subject]) { [] return 1; }
                     }
                     [] var descend = 1;
-                    [root,formKind] while (root && (formKind[root]=="+" || formKind[root]=="-")) {
+                    [diff] while (diff<3) {
                         [chargeSteps,steps] var inverseCharged = chargeSteps(steps,4);
                         [inverseCharged] if (!inverseCharged) { [error] error("proof-budget"); }
                         [identity,formA,root] var left = identity[formA[root]];
                         [identity,formB,root] var right = identity[formB[root]];
-                        [formKind,root] var diff = formKind[root]=="-";
                         [applyOrder,inverseEnd,lo,hi,x,left,right,diff] var firstMove = applyOrder(lo[left,1],hi[left,1],
                             inverseEnd(lo[x],hi[x],lo[right],hi[right],diff,0),
                             inverseEnd(lo[x],hi[x],lo[right],hi[right],diff,1),0);
@@ -663,10 +663,8 @@ unverified proc propagateEntry(n,at) uses [textEndpoint,projectionState,inverseE
                             lo[right]==hi[right] ? left : lo[left]==hi[left] ? right : 0;
                         [] descend = 0;
                         [formRow,x] root = x ? formRow[x] : 0;
-                        [root,formKind,formRow,formA,formB] if (!root || formKind[root]!="+" ||
-                            formKind[formRow[formA[root]]]!="#" || formKind[formRow[formB[root]]]!="#") {
-                            [] root = 0;
-                        }
+                        [root,formKind,formRow,formA,formB] diff = !root || formKind[root]!="+" ||
+                            formKind[formRow[formA[root]]]!="#" || formKind[formRow[formB[root]]]!="#" ? 4 : 0;
                     }
                     [reverse] reverse = reverse+1;
                 }

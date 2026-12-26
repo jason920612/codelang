@@ -278,18 +278,29 @@ proc beginBinding implements BeginBinding {
     [k] return k == "seal" || k == "release" ? 1 : 0;
 }
 
-// Only an entire scalar right-hand side can pass a writable loan.
-// The expression binder still checks that the call is the root.
+// Both binders permit a writable loan for a scalar assignment or return.
+// Raw procedures additionally accept a standalone call.
 intent WriteGate(root[1]: 0..16383, site: 1..16383, k: string,
-                 width: 0..1024, direct: 0..1) -> 0..1 {
+                 width: 0..1024, direct: 0..1, raw: 0..1) -> 0..1 {
     uses [];
-    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
+    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ||
+        raw == 1 && k == "do" ? site : 0;
     ensures result == (k == "if" || k == "while" ? 1 : 0);
 }
 proc writeGate implements WriteGate {
-    [root,site,k,width,direct] root[0] =
+    [root,site,k,width,direct,raw] root[0] = k == "do" ? (raw == 1 ? site : 0) :
         k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
     [k] return k == "if" || k == "while" ? 1 : 0;
+}
+
+// Only the whole expression may write. Zero is the read-only case,
+// a negative result rejects before any writable arguments are recorded.
+intent WriteContext(writes: 0..8, site: 0..16383, rootId: 0..65535, expr: 1..65535) -> -1..16383 {
+    uses [];
+    ensures result == (writes == 0 ? 0 : site == 0 || rootId != expr ? -1 : site);
+}
+fn writeContext implements WriteContext {
+    return [writes,site,rootId,expr] = writes == 0 ? 0 : site > 0 && rootId == expr ? site : -1;
 }
 
 // Visit only outer locals, never parameters or declarations from an arm.

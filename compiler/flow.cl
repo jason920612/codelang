@@ -117,15 +117,15 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
             } else {
                 [transfer] if (transfer) { [issue,at] issue(at,"resource","array name required"); }
                 [bindName,l,f,deps,i] bindName(l,f,-1-deps[i],0);
-                [target,l] var d = target[l];
-                [requireWrite,loanCount,d,updateCount,accessState,slot,l,extent] var allowed = requireWrite(
-                    loanCount,extent[d] ? d : 0,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[l]]);
+                [extent,target,l] var d = extent[target[l]] ? target[l] : 0;
+                [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
+                    loanCount,d,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[l]]);
                 [allowed] if (!allowed) {
-                    [issue,loc,l,val,d,extent,at] issue(extent[d] ? loc[l] : at,extent[d] ? "read-only" : "immutable",val[l]);
+                    [issue,loc,l,val,d,at] issue(d ? loc[l] : at,d ? "read-only" : "immutable",val[l]);
                 }
             }
         }
-        [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id");
+        [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id",0);
         [transfer] if (!transfer) {
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;

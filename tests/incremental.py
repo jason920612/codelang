@@ -766,7 +766,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_contract_import, "wrong offset comparison"),
         ("arithmeticTerm", "shiftBase(source, owner, offset)", "shiftBase(owner, source, offset)",
          check_term_evidence, "incorrect normalization"),
-        ("sameTermOperand", "proof = candidate;", "proof = candidate + 1;",
+        ("sameTermOperand", "request, total, proof);", "request, total, 4 - proof);",
          check_term_evidence, "unproved operand equality"),
         ("compareValues", "entryOrder(k, collecting[0],", "entryOrder(k, collecting[0] * 0,",
          check_contract_import, "wrong comparison choice"),
@@ -1634,6 +1634,19 @@ def verify_checker_update(work, translator):
     out, log = execute(*command)
     assert audited not in out and "native compiled=0 reused=9 linked=0" in log, log
     assert snapshot() == after and set(exe.parent.iterdir()) == {exe, cache, pack}
+
+    # A different clc driver must rerun the compiler graph audit. GCC
+    # still receives identical C, so retain the native objects and image.
+    wrapper = work / ("clc.cmd" if os.name == "nt" else "clc")
+    wrapper.write_text(f'@"{translator}" %*\n' if os.name == "nt" else
+                       f'#!/bin/sh\nexec {shlex.quote(str(translator))} "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    command[command.index(translator)] = wrapper
+    out, log = execute(*command)
+    assert audited in out and "native compiled=0 reused=9 linked=0" in log, log
+    switched = snapshot()
+    assert switched[:2] == after[:2] and switched[2][0] != after[2][0]
+    assert audited not in execute(*command)[0] and snapshot() == switched
 
 
 def verify_project(work):
@@ -2575,6 +2588,17 @@ def verify_capacity_bounds(work):
 
 def verify_strings(work):
     src, cache = work / "types.cl", work / "types.clcache"
+    # A proof-only join adds the translation-unit helper. The function
+    # still computes the same number from the same parameter.
+    measure = """intent Length(x: string) -> 0..4096 { uses []; ensures result == #x; }
+fn length implements Length { return [x] = #x; }"""
+    call = [CLC, "emit-c", src, "length", "--strict"]
+    for index, program in enumerate((measure, measure.replace("#x;", '#x && result == #(x+"");', 1), measure)):
+        src.write_text(program, encoding="utf-8")
+        code, log = execute(*call, "--incremental", cache)
+        assert code == execute(*call)[0] and (b"cl_text_join(" in code) == (index == 1)
+        assert "verified=1 proof_hits=0" in log and f"code_hits={int(index > 0)}" in log, log
+
     # Same graph shape. Only the return type of the direct callee changes.
     # This changes the inferred let storage and selects content comparison.
     pattern = """intent Value() -> TYPE { uses []; ensures result == LITERAL; }

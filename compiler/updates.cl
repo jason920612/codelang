@@ -53,23 +53,20 @@ buffer loanCount[1];
 buffer writeSite[65536];
 // The bound child already identifies each written array. Only the
 // statement of the fully checked root call needs a separate link.
-unverified proc bindWriteCall(e,s) uses [parameterRow,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
-    [writeCount,s] if (!writeCount[s]) { [] return 0; }
-    [writeRoot] var i = writeRoot[0];
-    [i,rhs,e] if (!i || rhs[i]!=e) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
+unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
+    [writeContext,writeCount,s,writeRoot,rhs,e] var i = writeContext(writeCount[s],writeRoot[0],rhs[writeRoot[0]],e);
+    [i] if (!i) { [] return 0; }
+    [i] if (i<0) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
     [] var j = 0;
     [j,inputs,s] while (j<inputs[s]) {
         [s,j] var p = s*8+j;
         [updateCount,p] if (updateCount[p]) {
             [child,e,j] var argNode = child[e*8+j];
             [target,argNode] var d = target[argNode];
-            [requireWrite,loanCount,d,updateCount,accessState,slot,argNode] var allowed = requireWrite(
-                loanCount,d,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[argNode]]);
-            [allowed] if (!allowed) {
-                [issue,loc,argNode,val] issue(loc[argNode],"read-only",val[argNode]);
-            }
-            [parameterRow,varLo,d,p,varHi] if (varLo[d]!=varLo[parameterRow(p)] || varHi[d]!=varHi[parameterRow(p)]) {
-                [issue,loc,e,val,argNode] issue(loc[e],"array-range",val[argNode]);
+            [requireWrite,loanCount,d,updateCount,formalPosition,accessState,slot,argNode] var allowed = requireWrite(
+                loanCount,d,updateCount[formalPosition(d)],accessState[slot[argNode]]);
+            [allowed,parameterRow,varLo,d,p,varHi] if (!allowed || varLo[d]!=varLo[parameterRow(p)] || varHi[d]!=varHi[parameterRow(p)]) {
+                [issue,loc,allowed,e,argNode,val] issue(loc[allowed ? e : argNode],allowed ? "array-range" : "read-only",val[argNode]);
             }
             [] var h = 0;
             [h,inputs,s] while (h<inputs[s]) {

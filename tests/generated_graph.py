@@ -1960,7 +1960,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     ("bindFlow", "writeGate", {"writeRoot"}), ("bindFlow", None, {"writeRoot"}),
                     ("bindBranches", "mergeAccess", {"accessState"}),
                     *[("bindBranches", "saveAccess", {"accessState", "entryState"})] * 2,
-                    *[("checkBlock", None, {"writeRoot"})] * 2]
+                    ("checkBlock", "writeGate", {"writeRoot"}), ("checkBlock", None, {"writeRoot"})]
     replay_tables = {"facts": 3, "choiceKind": 33, "direction": 33, "choiceInfo": 99, "activeCall": 1}
     require(all(buffers.get(k) == v for k, v in replay_tables.items()), "wrong replay table sizes")
     require(buffers.get("statementAfter") == 16384 and buffers.get("stepId") == 1025,
@@ -2384,6 +2384,7 @@ def check(source, graph, effects):
                             ("loanFault", "inputs"), ("loanFault", "ensures"),
                             ("mentionsResult", "requires"), ("mentionsResult", "ensures"),
                             ("beginBinding", "inputs"), ("beginBinding", "updates"), ("beginBinding", "ensures"),
+                            ("writeContext", "inputs"), ("writeContext", "ensures"),
                             ("writeGate", "inputs"), ("writeGate", "updates"), ("writeGate", "ensures"),
                             ("publishLocal", "uses"), ("publishLocal", "inputs"), ("publishLocal", "updates"),
                             ("publishLocal", "ensures"), ("requireWrite", "inputs"), ("requireWrite", "requires"),
@@ -2554,7 +2555,8 @@ def check(source, graph, effects):
             (["call", "followAffine", "joined", ["at", "origin", "dest"], ["at", "origin", "goal"], "equalityOnly"],
              ["call", "followAffine", "side", ["at", "origin", "goal"], ["at", "origin", "dest"], "equalityOnly"]),
             (["slice", "delta", ["*", "dest", 16], 16], ["slice", "delta", ["*", "goal", 16], 16]),
-            (["slice", "delta", ["*", "stepLeft", 16], 16], ["slice", "delta", ["*", "base", 16], 16]),
+            (["call", "sameTermOperand", "stepLeft", "base", -3], ["call", "sameTermOperand", "base", "base", -3]),
+            (["call", "sameTermOperand", "stepRight", "base", -3], ["call", "sameTermOperand", "stepRight", "base", 0]),
             (["||", ["||", ["at", "opaque", "a"], ["at", "opaque", "b"]], "equalityOnly"], 1),
             (["call", "matchBases", ["at", "opaque", "from"], ["at", "opaque", "x"],
               ["at", "origin", "from"], ["at", "origin", "x"]], 1),
@@ -2649,7 +2651,9 @@ def check(source, graph, effects):
                             ("matchBases", "inputs"), ("matchBases", "ensures"), ("orderRoute", "output"),
                             ("fixedEnd", "inputs"), ("fixedEnd", "ensures"),
                             ("followAffine", "uses"), ("followAffine", "ensures"), ("followAffine", "inputs"),
-                            ("stepOrder", "inputs"), ("stepOrder", "ensures"), ("unitStep", "ensures"),
+                            ("sharedOperand", "ensures"), ("sharedOperand", "inputs"),
+                            ("operandProbe", "ensures"), ("operandProbe", "requires"), ("operandProbe", "uses"),
+                            ("stepOrder", "output"), ("stepOrder", "inputs"), ("stepOrder", "ensures"), ("unitStep", "ensures"),
                             ("adjacentRow", "ensures"), ("adjacentOrder", "ensures"),
                             ("composeOrder", "ensures"), ("mergeOrder", "requires"), ("mergeRange", "ensures"),
                             ("followRange", "output"), ("orderRoute", "ensures"), ("equalValue", "ensures"),
@@ -3151,6 +3155,8 @@ def check(source, graph, effects):
             ("procExpr", ["at", "child", ["+", ["*", "b", 8], 1]], ["at", "child", ["+", ["*", "b", 8], 0]]),
             ("procExpr", ["call", "sliceBoundText", ["at", "val", "e"], ["at", "val", "y"], ["text", "0123456789"]],
                          ["call", "sliceBoundText", ["at", "val", "e"], ["at", "val", "x"], ["text", "0123456789"]]),
+            ("bindBuffers", ["at", "rhs", ["at", "writeRoot", 0]], "e"),
+            ("bindBuffers", ["<", "site", 0], 0),
             ("bindBuffers", ["slice", "loanTerms", "j", 1], ["slice", "loanTerms", 0, 1]),
             ("bindBuffers", ["?:", ["==", ["at", "op", "lhsId"], ["text", "id"]], ["at", "val", "lhsId"], 0],
              ["at", "val", "rhsId"]),
@@ -3158,6 +3164,8 @@ def check(source, graph, effects):
             ("planGuards", ["==", "guard", 1], ["==", "guard", 0]),
             ("planGuards", ["slice", "guardPairs", "site", 1], ["slice", "guardPairs", "e", 1]),
             ("bodyKey", ["at", "ownedText", "f"], ["at", "strings", 0]),
+            ("bodyKey", ["at", "outUnit", ["at", "spec", "f"]], ["at", "outUnit", "f"]),
+            ("bodyKey", ["at", "outUnit", ["at", "seen", "d"]], ["at", "outUnit", "d"]),
             ("bodyKey", ["+", "d", 1], ["at", "edge", "d"]),
             ("bodyKey", ["at", "lastGuard", "f"], ["at", "lastGuard", 0]),
         ]:
@@ -3380,8 +3388,10 @@ def check(source, graph, effects):
             ("bindFlow", ["?:", "n", ["text", "zero-initializer"], ["text", "duplicate"]],
                          ["?:", "n", ["text", "duplicate"], ["text", "zero-initializer"]]),
             ("bindFlow", ["==", "k", ["text", "seal"]], 1),
-            ("bindFlow", ["call", "writeGate", "writeRoot", "i", "k", "width", ["==", ["at", "op", "l"], ["text", "id"]]],
-                         ["call", "writeGate", "writeRoot", "i", "k", "width", 1]),
+            ("bindFlow", ["call", "writeGate", "writeRoot", "i", "k", "width", ["==", ["at", "op", "l"], ["text", "id"]], 0],
+                         ["call", "writeGate", "writeRoot", "i", "k", "width", 1, 0]),
+            ("checkBlock", ["call", "writeGate", "writeRoot", "i", "k", 0, ["==", ["at", "op", "l"], ["text", "id"]], 1],
+                           ["call", "writeGate", "writeRoot", "i", "k", 0, ["==", ["at", "op", "l"], ["text", "id"]], 0]),
             ("bindFlow", ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
                           ["slice", "cellsUsed", "f", 1], "n", "width", "i", "used"],
                          ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
@@ -3460,9 +3470,14 @@ def check(source, graph, effects):
             ("havocBlock", ["-", "p", ["*", "s", 8]], ["at", "slot", "idx"]),
             ("bindWriteCall", ["at", "writeSite", "e"], ["at", "writeSite", "i"]),
             ("bindFlow", ["at", "accessState", ["at", "slot", "l"]], ["at", "accessState", 0]),
-            ("bindFlow", ["?:", ["at", "extent", "d"], "d", 0], "d"),
-            ("bindFlow", ["?:", ["at", "extent", "d"], ["at", "loc", "l"], "at"], "at"),
-            ("bindWriteCall", ["at", "updateCount", ["-", "d", 16384]], ["at", "updateCount", "p"]),
+            ("bindFlow", ["?:", ["at", "extent", ["at", "target", "l"]], ["at", "target", "l"], 0], ["at", "target", "l"]),
+            ("bindFlow", ["?:", "d", ["at", "loc", "l"], "at"], "at"),
+            ("bindWriteCall", ["at", "rhs", ["at", "writeRoot", 0]], "e"),
+            ("bindWriteCall", ["at", "updateCount", ["call", "formalPosition", "d"]], ["at", "updateCount", "p"]),
+            ("bindWriteCall", ["at", "varHi", ["call", "parameterRow", "p"]], ["at", "varHi", "d"]),
+            ("bindWriteCall", ["?:", "allowed", ["text", "array-range"], ["text", "read-only"]], ["text", "array-range"]),
+            ("bindWriteCall", ["!=", "h", "j"], 0),
+            ("bindWriteCall", ["!=", ["at", "op", "argNode"], ["text", "slice"]], 0),
             ("bindBranches", ["call", "loopPlan", "prior", ["at", "loanCount", 0], "left"],
                              ["call", "loopPlan", "prior", "prior", "left"]),
             ("symbolic", ["==", ["at", "slot", "e"], 2], ["==", ["at", "slot", "e"], 1]),
@@ -3610,6 +3625,10 @@ def check(source, graph, effects):
         changed = mutate_body("propagateEntry", ["call", "textEndpoint", ["at", "lo", "x"], 0],
                               ["call", "textEndpoint", ["at", "lo", "x"], 1])
         rejects(lambda: check_propagation(changed), "propagateEntry: wrong string length bound")
+        changed = mutate_body("propagateEntry", ["call", "inverseMode", ["at", "formKind", "root"]], 2)
+        rejects(lambda: check_propagation(changed), "propagateEntry: assumed a product")
+        changed = mutate_body("propagateEntry", ["<", "diff", 3], ["<=", "diff", 3])
+        rejects(lambda: check_propagation(changed), "propagateEntry: inverted a length as a product")
         changed = mutate_body("propagateEntry", ["||", ["!", "descend"], "diff"], "diff")
         rejects(lambda: check_propagation(changed), "propagateEntry: repeat a nested inverse step")
         for name, needle, replacement in [
@@ -3789,12 +3808,19 @@ def check(source, graph, effects):
             ("interval", ["call", "storeRow", "top", 32767], ["call", "storeRow", "top", 32768]),
             ("sameTermOperand", ["==", "side", 0], ["<=", "side", 0]),
             ("sameTermOperand", ["==", ["at", "formKind", "x"], ["at", "formKind", "y"]], 1),
+            ("sameTermOperand", ["call", "mathOp", ["at", "formKind", "x"]], 1),
+            ("sameTermOperand", ["&&", ["&&", "a", "b"], "proof"], ["&&", "a", "b"]),
             ("sameTermOperand", ["-", "b"], "b"),
             ("sameTermOperand", ["<=", "request", 0], ["==", "request", 0]),
-            ("sameTermOperand", ["<", "request", 0], 0),
+            ("sameTermOperand", ["==", "request", -1], 0),
+            ("sameTermOperand", ["==", "request", -3], 0),
             ("sameTermOperand", ["!=", "direct", 3], ["!=", "direct", 0]),
-            ("sameTermOperand", ["==", "request", 2], 1),
-            ("sameTermOperand", [["candidate"], "set", "proof", "candidate"], [[], "set", "proof", 2]),
+            ("sameTermOperand", [">=", "plan", 2], [">=", "plan", 1]),
+            ("sameTermOperand", ["==", "plan", 3], 1),
+            ("sameTermOperand", ["call", "shiftPair", "a", "b", "first", "signedRow", "request", "total", "proof"],
+             ["call", "shiftPair", "a", "b", "first", "signedRow", "request", "total", 1]),
+            ("sameTermOperand", ["call", "operandProbe", "request", ["at", "termCount", 0],
+                                 ["at", "termCount", 1], ["at", "orderCount", 2], "linear"], 3),
             ("sameTermOperand", [[], "set", "request", 0], [[], "set", "request", 2]),
             ("sameTermOperand", ["==", "total", str(-(1 << 63))], 0),
             ("sameTermOperand", ["call", "abs", "first"], ["call", "abs", "signedRow"]),
@@ -3949,6 +3975,7 @@ def check(source, graph, effects):
                             ("setTrial", "updates"), ("setTrial", "ensures"),
                             ("alignTrial", "updates"), ("alignTrial", "ensures"), ("alignTrial", "requires"),
                             ("sumShape", "ensures"), ("sumShape", "inputs"),
+                            ("inverseMode", "ensures"), ("inverseEnd", "uses"), ("inverseEnd", "inputs"),
                             ("inverseEnd", "ensures"), ("sumEnd", "updates"), ("sumEnd", "ensures"), ("sumEnd", "requires"),
                             ("boundRow", "ensures"), ("boundRow", "requires"), ("hasBound", "ensures"),
                             ("offsetRow", "ensures"), ("beginSum", "updates"),

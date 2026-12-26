@@ -93,17 +93,33 @@ proc sumEnd implements SumEnd {
     [x] return x >= 0 ? 9223372036854775807 : -9223372036854775808;
 }
 
-// Invert a completed sum or difference over integer intervals.
-// mode 0: total-peer. 1: total+peer. -1: peer-total.
-// The inverse is evaluated over mathematical integers, then clipped
-// to i64. It never authorizes an unchecked arithmetic operation.
+// A string length (3) uses its own inverse. Mode 4 has no rule.
+intent InverseMode(kind: string) -> 0..4 {
+    uses [];
+    ensures result == (kind == "+" ? 0 : kind == "-" ? 1 : kind == "*" ? 2 : kind == "#" ? 3 : 4);
+}
+fn inverseMode implements InverseMode {
+    return [kind] = kind == "+" ? 0 : kind == "-" ? 1 : kind == "*" ? 2 : kind == "#" ? 3 : 4;
+}
+
+// Invert a completed operation over integer intervals.
+// Mode 0 subtracts the peer, 1 adds it, -1 subtracts the total.
+// In mode +/-2, divide only by a fixed nonzero peer. Division is
+// monotone for a fixed sign and exact at every reachable product.
+// Reverse the endpoints for a negative factor. Saturation at MIN/-1
+// cannot exclude a representable operand.
+// This inference never authorizes an unchecked arithmetic operation.
 intent InverseEnd<i64>(totalLo: -9223372036854775808..9223372036854775807,
     totalHi: -9223372036854775808..9223372036854775807,
     peerLo: -9223372036854775808..9223372036854775807,
     peerHi: -9223372036854775808..9223372036854775807,
-    mode: -1..1, highEnd: 0..1) -> -9223372036854775808..9223372036854775807 {
-    uses [SumEnd];
-    ensures result == (mode == 1 ?
+    mode: -2..2, highEnd: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [SumEnd,TrialPart];
+    ensures result == (mode == 2 || mode == -2 ?
+        (peerLo != peerHi || peerLo == 0 ? (highEnd == 0 ? -9223372036854775808 : 9223372036854775807) :
+         peerLo == -1 && (highEnd == 0 ? totalHi : totalLo) == -9223372036854775808 ? 9223372036854775807 :
+         (peerLo > 0 ? (highEnd == 0 ? totalLo : totalHi) : (highEnd == 0 ? totalHi : totalLo)) / peerLo) :
+        mode == 1 ?
         (highEnd == 0 ?
             (peerLo > 0 && totalLo > 9223372036854775807-peerLo ? 9223372036854775807 :
              peerLo < 0 && totalLo < -9223372036854775808-peerLo ? -9223372036854775808 : totalLo+peerLo) :
@@ -121,6 +137,14 @@ intent InverseEnd<i64>(totalLo: -9223372036854775808..9223372036854775807,
              peerLo < 0 && totalHi > 9223372036854775807+peerLo ? 9223372036854775807 : totalHi-peerLo)));
 }
 proc inverseEnd implements InverseEnd {
+    [mode] if (mode == 2 || mode == -2) {
+        [peerLo,peerHi] if (peerLo != peerHi || peerLo == 0) {
+            [highEnd] return highEnd == 0 ? -9223372036854775808 : 9223372036854775807;
+        }
+        [peerLo,highEnd,totalLo,totalHi] var endpoint =
+            peerLo > 0 ? (highEnd == 0 ? totalLo : totalHi) : (highEnd == 0 ? totalHi : totalLo);
+        [trialPart,endpoint,peerLo] return trialPart(endpoint,peerLo,0);
+    }
     [] var unused[1]: 0..1 = 0;
     [mode] if (mode == 1) {
         [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
