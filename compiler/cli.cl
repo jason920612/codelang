@@ -98,7 +98,7 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
                     [j] if (j) { [put] put(","); }
                     [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":");
                     [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [quote] quote(""); }
-                    else { [put,showNumber,low,j] stream put(showNumber(low[j],1,"9876543210123456789")); }
+                    else { [put,showNumber,low,j] stream put(showNumber(low[j],1,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899")); }
                     [j] j = j+1;
                 }
                 [put] put("}");

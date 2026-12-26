@@ -608,6 +608,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
             assert "preamble" in str(exc)
         else:
             raise AssertionError("damaged string preamble accepted")
+    pairs = "".join(f"{abs(n):02d}" for n in range(-99, 100))
     for owner, old, new, audit, error in [
         ("checkBlock", "checkBlock(f, no[i], n) && left", "left && checkBlock(f, no[i], n)",
          check_edge_index, "incorrect branch traversal"),
@@ -846,7 +847,7 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_expression_storage, "incorrect numeric literal forwarding"),
         ("showExpr", "showExpr(child[((e * 8) + j)], ((mode == 3) ? 2 : mode))", "showExpr(child[((e * 8) + 0 * j)], ((mode == 3) ? 2 : mode))",
          check_graph_expression, "incorrect graph expression serialization"),
-        ("showExpr", 'showNumber(v, mode, "9876543210123456789")', 'showNumber(v, mode, "9876543210123456780")',
+        ("showExpr", f'showNumber(v, mode, "{pairs}")', f'showNumber(v, mode, "{pairs[:-1]}0")',
          check_graph_expression, "incorrect integer output mode or value"),
         ("memberPath", "memberStep(first, byte(name, i))", "memberStep(first, byte(name, i + 1))",
          check_token_storage, "incorrect member scan"),
@@ -882,11 +883,11 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("integer", "return decimalValue(x, neg);", "return decimalValue(x, !(neg));",
          check_graph_expression, "incorrect graph integer input"),
         ("loadProgram", "integer(3)", "integer(0)", check_graph_expression, "incorrect integer input mode"),
-        ("boundary", 'showNumber(lower[p], 2, "9876543210123456789")', 'showNumber(lower[p], 1, "9876543210123456789")',
+        ("boundary", f'showNumber(lower[p], 2, "{pairs}")', f'showNumber(lower[p], 1, "{pairs}")',
          check_graph_expression, "incorrect integer output mode or value"),
         ("boundary", "entryOffset(1, j,", "entryOffset(1, (j + 1),",
          check_argument_layout, "incorrect argument guards"),
-        ("showRange", 'showNumber(varHi[i], json, "9876543210123456789")', 'showNumber(varHi[i], !json, "9876543210123456789")',
+        ("showRange", f'showNumber(varHi[i], json, "{pairs}")', f'showNumber(varHi[i], !json, "{pairs}")',
          check_graph_expression, "incorrect integer output mode or value"),
         ("showSource", "((s * 16) + j)", "((s * 8) + j)",
          check_format_output, "inconsistent graph or source traversal"),

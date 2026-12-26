@@ -9,7 +9,7 @@ from pycparser import c_ast as c, c_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_native import (BUILTINS, check_argument_layout, check_choice_rules, check_coefficient, check_contract_import,
+from audit_native import (BUILTINS, SIGNED_PAIRS, check_argument_layout, check_choice_rules, check_coefficient, check_contract_import,
                           check_copy_sources,
                           check_cursor_contracts, check_declarations, check_registration, check_definition_storage, check_dispatch_tables, check_exclusion_contracts,
                           check_edge_index, check_entry_contracts, check_entry_witness, check_exemptions, compare_exemptions,
@@ -1405,8 +1405,8 @@ def check_expression_mutations(procedures, buffers, mutate_body):
          ["call", "markResult", "k", "v", ["text", "id"], ["text", "at"], ["text", "text"], ["text", "result"]]),
         ("readOperands", ["!", "attached"], 0),
         ("showExpr", ["at", "slot", "e"], ["at", "slot", 0]),
-        ("showExpr", ["call", "showNumber", "v", "mode", ["text", "9876543210123456789"]],
-         ["call", "showNumber", "v", 1, ["text", "9876543210123456789"]]),
+        ("showExpr", ["call", "showNumber", "v", "mode", ["text", SIGNED_PAIRS]],
+         ["call", "showNumber", "v", 1, ["text", SIGNED_PAIRS]]),
         ("showExpr", ["||", ["==", "mode", 1], ["==", "k", ["text", "call"]]], ["==", "mode", 1]),
         ("showExpr", ["call", "callHead", "v", "native"], ["call", "callHead", "v", "mode"]),
         ("showExpr", ["?:", "j", ["text", ", "], ["text", ""]], ["text", ", "]),
@@ -1416,7 +1416,7 @@ def check_expression_mutations(procedures, buffers, mutate_body):
          ["call", "showExpr", ["at", "child", ["+", ["*", "e", 8], "j"]], 1]),
         ("showExpr", [">=", ["call", "graphTag", "k"], 8], [">", ["call", "graphTag", "k"], 8]),
         ("showExpr", ["?:", "mode", ["call", "quote", "v"], ["call", "put", "v"]], ["call", "put", "v"]),
-        ("showExpr", ["text", "9876543210123456789"], ["text", "9876543210123456780"]),
+        ("showExpr", ["text", SIGNED_PAIRS], ["text", SIGNED_PAIRS[:-1] + "0"]),
         ("integer", ["call", "quoteInteger", "x"], ["call", "quoteInteger", 0]),
         ("integer", ["==", "mode", 3], ["==", "mode", 2]),
         ("integer", ["-", "end", "i"], "end"),
@@ -1433,8 +1433,8 @@ def check_expression_mutations(procedures, buffers, mutate_body):
          [["showExpr", "e"], "return", ["call", "showExpr", "e", 1]]),
         ("showRange", ["at", "varLo", "i"], ["at", "varLo", "p"]),
         ("showRange", ["at", "varHi", "i"], ["at", "varLo", "i"]),
-        ("boundary", ["call", "showNumber", ["at", "lower", "p"], 2, ["text", "9876543210123456789"]],
-         ["call", "showNumber", ["at", "lower", "p"], 0, ["text", "9876543210123456789"]]),
+        ("boundary", ["call", "showNumber", ["at", "lower", "p"], 2, ["text", SIGNED_PAIRS]],
+         ["call", "showNumber", ["at", "lower", "p"], 0, ["text", SIGNED_PAIRS]]),
         ("readOperands", ["at", "height", "a"], ["at", "height", "e"]),
         ("readOperands", ["call", "childEdge", "e", "j"], ["call", "childEdge", "a", "j"]),
         ("readOperands", ["<", "nameOrFirst", 0], ["<=", "nameOrFirst", 0]),
@@ -2544,6 +2544,8 @@ def check(source, graph, effects):
             (["call", "followAffine", "joined", ["at", "origin", "dest"], ["at", "origin", "goal"], "equalityOnly"],
              ["call", "followAffine", "side", ["at", "origin", "goal"], ["at", "origin", "dest"], "equalityOnly"]),
             (["slice", "delta", ["*", "dest", 16], 16], ["slice", "delta", ["*", "goal", 16], 16]),
+            (value_comparison("from", "x"), ["call", "sameTermOperand", "from", "x", 0]),
+            (value_comparison("dest", "goal"), value_comparison("from", "goal")),
             (["call", "sameTermOperand", "stepLeft", "base", -3], ["call", "sameTermOperand", "base", "base", -3]),
             (["call", "sameTermOperand", "stepRight", "base", -3], ["call", "sameTermOperand", "stepRight", "base", 0]),
             (["||", ["||", ["at", "opaque", "a"], ["at", "opaque", "b"]], "equalityOnly"], 1),
@@ -2799,7 +2801,7 @@ def check(source, graph, effects):
             ("showSource", ["call", "outcomeHead", "json", "n", ["at", "multiResult", "s"]], 0),
             ("showSource", ["at", "declaredUnit", "n"], ["at", "declaredUnit", "f"]),
             ("showSource", ["at", "order", ["+", ["*", "f", 32], "j"]], ["at", "order", "j"]),
-            ("showSource", ["call", "showNumber", ["at", "cut", "f"], "json", ["text", "9876543210123456789"]], 0),
+            ("showSource", ["call", "showNumber", ["at", "cut", "f"], "json", ["text", SIGNED_PAIRS]], 0),
             ("showSource", ["!=", "mode", 3], ["!=", "mode", 2]),
             ("showSource", ["==", "mode", 4], ["==", "mode", 3]),
             ("showSource", ["call", "effectRecord", ["at", "uses", "s"], 1], ["call", "effectRecord", ["at", "uses", "f"], 1]),
@@ -3184,6 +3186,7 @@ def check(source, graph, effects):
             ("readWord", ["call", "nextToken", "cursor", "currentToken"], ["+", ["at", "cursor", 0], 1]),
             ("need", ["call", "row", "currentToken"], ["call", "row", "cursor"]),
             ("need", ["call", "readWord", "s"], ["call", "readWord", 0]),
+            ("need", ["call", "readWord", "s"], ["!", ["call", "readWord", "s"]]),
             ("readParams", ["call", "readWord", "end"], ["call", "readWord", ["text", ""]]),
             ("readParams", ["?:", "json", ["text", "]"], ["text", ")"]], ["?:", "json", 0, ["text", ")"]]),
             ("readRange", ["call", "readWord", 0], ["call", "readWord", ["text", "string"]]),
@@ -3448,8 +3451,8 @@ def check(source, graph, effects):
             ("boundary", ["text", "+j"], ["text", ""]),
             ("boundary", ["call", "boundOperator", ["text", "0123456789"], "j", "width", "mode", 1],
                          ["call", "boundOperator", ["text", "0123456789"], "j", "width", "mode", 0]),
-            ("boundary", ["call", "showNumber", ["at", "lower", "p"], 2, ["text", "9876543210123456789"]],
-                         ["call", "showNumber", ["at", "upper", "p"], 2, ["text", "9876543210123456789"]]),
+            ("boundary", ["call", "showNumber", ["at", "lower", "p"], 2, ["text", SIGNED_PAIRS]],
+                         ["call", "showNumber", ["at", "upper", "p"], 2, ["text", SIGNED_PAIRS]]),
             ("boundary", ["call", "rangeGuard", ["at", "lower", "p"], ["at", "upper", "p"]], 0),
             ("emitModule", ["call", "showExpr", ["at", "pre", "s"], 2], ["call", "put", 0]),
         ]:
@@ -3681,6 +3684,8 @@ def check(source, graph, effects):
             rejects(lambda: check_equation_projection(changed), name + ": invalid equation evidence")
         for name, needle, replacement in [
             ("add", ["call", "sameTermOperand", "a", "b", -1], ["call", "sameTermOperand", "b", "b", -1]),
+            ("knownOrder", value_comparison("from", "y"), value_comparison("from", "x")),
+            ("multiply", value_comparison("d", "a"), ["call", "sameTermOperand", "d", "a", 0]),
             ("offsetEvidence", value_comparison("u", "a"), value_comparison("w", "a")),
             ("compareValues", ["call", "sameTermOperand", "q", "u", -1], ["call", "sameTermOperand", "q", "u", 0]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formA", "a"], "y", -1], ["call", "sameTermOperand", "x", "y", -1]),
@@ -3937,6 +3942,8 @@ def check(source, graph, effects):
             ("add", ["!", ["at", "sumLimits", 2]], ["!", ["at", "sumLimits", 0]]),
             ("add", ["?:", [">", "k", 0], ["at", "lo", "b"], ["at", "hi", "b"]],
              ["?:", [">", "k", 0], ["at", "hi", "b"], ["at", "lo", "b"]]),
+            ("multiply", value_comparison("a", "b"), value_comparison("a", "a")),
+            ("multiply", value_comparison("d", "b"), value_comparison("d", "a")),
             ("multiply", ["?:", "partial", "partial", "a"], ["?:", "partial", "a", "partial"]),
             ("multiply", ["call", "productRadius", ["at", "lo", "d"], ["at", "hi", "d"]],
              ["call", "productRadius", ["at", "hi", "d"], ["at", "lo", "d"]]),
@@ -4387,6 +4394,12 @@ def check(source, graph, effects):
                             and s[3][2][1] == namespace + "Index")
             register[offset][2] = replacement
             rejects(lambda: check_symbol_writes(procedures, specs, buffers), namespace + ": incorrect registration cell")
+        # A builtin must leave registration unsuccessful and share the duplicate diagnostic.
+        lookup = ["call", "builtin", "name", ["call", "len", "name"], "builtinNames"]
+        for before, after in [([[], "var", "inserted", 0], [[], "var", "inserted", 1]),
+                              (["<", lookup, 0], ["<=", lookup, 0])]:
+            changed = mutate_body("graphProcs", before, after)
+            rejects(lambda: check_declarations(changed), "builtin accepted as buffer")
         # Keeping the tentative ID would let registration fail silently.
         procedures = json.loads(json.dumps(graph["procedures"]))
         body = next(p["body"] for p in procedures if p["proc"] == "readDeclaration")

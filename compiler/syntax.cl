@@ -83,8 +83,7 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
 }
 unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
 unverified proc need(s) uses [readWord,issue,row,currentToken] {
-    [readWord,s] if (!readWord(s)) { [issue,row,s,currentToken] issue(row(currentToken),"expected",s); }
-    [] return 0;
+    [readWord,s,issue,row,currentToken] return readWord(s) ? 0 : issue(row(currentToken),"expected",s);
 }
 buffer wire[1];
 // A positive spelling probes a delimiter. Zero consumes any token,

@@ -88,7 +88,7 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
 // With no requested row, accumulate numeric bounds for a+k*b. With a requested row,
 // only a comparison against that exact value may answer the query.
 // No new order edges are published and no arithmetic gets replayed.
-unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacentOrder,abs,opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,equalValue,identity,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
+unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacentOrder,abs,opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,sameTermOperand,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
     // Affine operands already carry exact coefficients. For opaque
     // operands use recorded order endpoints and completed terms only.
     [wanted,opaque,a,b,orderCount,termCount] var i =
@@ -110,14 +110,12 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacent
         [formKind,root] if (formKind[root]=="+" || formKind[root]=="-") {
             [formA,root] var u = formA[root];
             [formB,root] var w = formB[root];
-            [hasBound,k,byte,formKind,root,equalValue,identity,w,b,lo,hi,a,u] var rule = hasBound(k,byte(formKind[root],0),
-                equalValue(identity[w],identity[b],lo[w],hi[w],lo[b],hi[b]),
-                equalValue(identity[w],identity[a],lo[w],hi[w],lo[a],hi[a]),
-                equalValue(identity[u],identity[b],lo[u],hi[u],lo[b],hi[b]),
-                equalValue(identity[u],identity[a],lo[u],hi[u],lo[a],hi[a]));
+            [hasBound,k,byte,formKind,root,sameTermOperand,w,b,a,u] var rule = hasBound(k,byte(formKind[root],0),
+                sameTermOperand(w,b,-1),sameTermOperand(w,a,-1),
+                sameTermOperand(u,b,-1),sameTermOperand(u,a,-1));
             [rule] if (rule) {
                 [offsetRow,rule,a,b,u,w] var n = offsetRow(rule,1,a,b,u,w);
-                [wanted,equalValue,identity,n,lo,hi] if (!wanted || equalValue(identity[n],identity[wanted],lo[n],hi[n],lo[wanted],hi[wanted])) {
+                [wanted,sameTermOperand,n] if (!wanted || sameTermOperand(n,wanted,-1)) {
                     [offsetRow,rule,a,b,u,w] var x = offsetRow(rule,0,a,b,u,w);
                     [guardDirection,sign,rule,knownOrder,x,term] var way = guardDirection(sign(rule),knownOrder(x,term,0));
                     [wanted] if (wanted) {
@@ -159,7 +157,7 @@ unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,resi
 // Products and reconstructed division results share these two cells.
 // Publish both bounds after any nested product and consume them before reuse.
 buffer cornerRange[2];
-unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,equalValue,identity,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,sameTermOperand,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -189,9 +187,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
         [i] i = i-1;
         [termOp,i] if (termOp[i]=="/") {
             [termB,i] var d = termB[i];
-            [equalValue,identity,d,b,lo,hi,a] var x =
-                equalValue(identity[d],identity[b],lo[d],hi[d],lo[b],hi[b]) ? a :
-                equalValue(identity[d],identity[a],lo[d],hi[d],lo[a],hi[a]) ? b : 0;
+            [sameTermOperand,d,b,a] var x = sameTermOperand(d,b,-1) ? a : sameTermOperand(d,a,-1) ? b : 0;
             [x] if (x) {
                 [termA,i] var n = termA[i];
                 [guardDirection,productSense,lo,d,hi,knownOrder,x,termValue,i] var way =
@@ -210,7 +206,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
     [hull,cornerRange,ll,lh,hl,hh] hull(cornerRange,ll,lh,hl,hh);
     [interval,cornerRange] var v = interval(cornerRange[0],cornerRange[1],0);
     [narrow,lo,v,hi,productLimits] narrow(lo[v,1],hi[v,1],productLimits[0],productLimits[1]);
-    [lo,v,productFloor,equalValue,identity,hi,a,b] lo[v] = productFloor(lo[v],equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b]));
+    [lo,v,productFloor,sameTermOperand,a,b] lo[v] = productFloor(lo[v],sameTermOperand(a,b,-1));
     [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);
     [cap] if (cap<0) { [v] return v; }

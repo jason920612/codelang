@@ -24,7 +24,7 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,equalValue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
         initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
@@ -97,18 +97,17 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
                             matchBases(opaque[b],opaque[y],origin[b],origin[y]) && sameTerms(delta[b*16,16],delta[y*16,16]));
                     }
                     // The queue occupies slots 1..96. Slot zero holds only the current edge.
-                    [orderEndpoint,orderSide,x,y,orderDir,j,equalValue,identity,from,lo,hi,sameTerms,matchBases,opaque,origin,delta,linkForms] var dest =
+                    [orderEndpoint,orderSide,x,y,orderDir,j,sameTermOperand,from,sameTerms,matchBases,opaque,origin,delta,linkForms] var dest =
                         orderEndpoint(orderSide[0,1],x,y,orderDir[j],
-                            equalValue(identity[from],identity[x],lo[from],hi[from],lo[x],hi[x]) ||
+                            sameTermOperand(from,x,-1) ||
                                 linkForms && matchBases(opaque[from],opaque[x],origin[from],origin[x]) && sameTerms(delta[from*16,16],delta[x*16,16]),
-                            equalValue(identity[from],identity[y],lo[from],hi[from],lo[y],hi[y]) ||
+                            sameTermOperand(from,y,-1) ||
                                 linkForms && matchBases(opaque[from],opaque[y],origin[from],origin[y]) && sameTerms(delta[from*16,16],delta[y*16,16]));
                     [dest] if (dest) {
                         [orderSide] var side = orderSide[0];
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
                         [joined] if (joined!=3) {
-                            [equalValue,identity,lo,hi,dest,goal] var atGoal =
-                                equalValue(identity[dest],identity[goal],lo[dest],hi[dest],lo[goal],hi[goal]);
+                            [sameTermOperand,dest,goal] var atGoal = sameTermOperand(dest,goal,-1);
                             [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
                                 mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
                             // A repeated linear expression may have a different

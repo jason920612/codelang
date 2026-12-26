@@ -53,8 +53,11 @@ unverified proc graphProcs(json) uses [nb,nextIndex,error,bufLine,row,readWord,b
             [b] if (!b) { [error] error("limit"); }
             [row,currentToken] var at = row(currentToken);
             [readWord] var name = readWord(-2);
-            [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)>=0) { [issue,at,name] issue(at,"duplicate",name); }
-            [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] var inserted = registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
+            [] var inserted = 0;
+            [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)<0) {
+                [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] inserted =
+                    registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
+            }
             [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
             [need,json] need(json ? "," : "[");
             [size,b,integer] size[b] = integer(0);

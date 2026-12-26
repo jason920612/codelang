@@ -668,7 +668,7 @@ def check_graph_expression(procedures):
     require({n for n, p in owners.items() if "showNumber" in p["uses"]} == INTEGER_OUTPUTS.keys(),
             "unexpected integer output procedure")
     for name, sites in INTEGER_OUTPUTS.items():
-        require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args, ["text", "9876543210123456789"]) for args in sites],
+        require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args, ["text", SIGNED_PAIRS]) for args in sites],
                 name + ": incorrect integer output mode or value")
 
     raw = operations(owners["procExpr"]["body"])
@@ -754,8 +754,12 @@ VALUE_PAIRS = {
 
 
 def value_comparison(a, b):
-    return call("equalValue", at("identity", a), at("identity", b),
-                at("lo", a), at("hi", a), at("lo", b), at("hi", b))
+    return call("sameTermOperand", a, b, -1)
+
+
+def initial_order(equality_only):
+    return call("initialOrder", at("identity", "a"), at("identity", "b"),
+                at("lo", "a"), at("hi", "a"), at("lo", "b"), at("hi", "b"), equality_only)
 
 
 def check_propagation(procedures):
@@ -852,6 +856,7 @@ def contract_rule(functions, names, area, arithmetic="i32"):
     return rule
 
 
+SIGNED_PAIRS = "".join(f"{abs(n):02d}" for n in range(-99, 100))
 INTEGER_FUNCTIONS = ("quoteInteger", "showNumber", "integerToken", "integerHead", "decimalStep", "decimalValue")
 
 
@@ -864,43 +869,48 @@ def check_integer_rules(functions):
     safe = ["&&", ["<=", -limit, "x"], ["<=", "x", limit]]
     rule("quoteInteger", [["x", full]], [0, 1], ["?:", safe, 0, 1])
     quoted = ["&&", ["==", "mode", 1], ["||", ["<", "x", -limit], [">", "x", limit]]]
-    # Mirror each signed decimal remainder about index 9. For each
-    # optional place, choose the exact decimal modulus covering |x/P|.
     quote = ["?:", quoted, ["text", chr(34)], ["text", ""]]
-    negative = ["<", "x", 0]
-    sign = ["?:", negative, ["text", "-"], ["text", ""]]
+    sign = ["?:", ["<", "x", 0], ["text", "-"], ["text", ""]]
+
+    def number(n):
+        return str(n) if n > limit else n
+
+    def quotient(power):
+        return ["/", "x", number(10**power)]
+
+    def present(power):
+        # The enclosing guard establishes these two nonzero quotients.
+        if power in (1, 3):
+            return 1
+        # -B < q < B implies 0 < q+B < 2B. The residue lies in
+        # [0,B) and vanishes iff q is zero. Both sums fit even for MIN.
+        bound = 10**(19-power)
+        require((1 << 63) // 10**power < bound and 2*bound < (1 << 63),
+                "decimal digit presence calculation exceeds its signed bounds")
+        residue = ["%", ["+", quotient(power), number(bound)], number(bound)]
+        return ["/", ["+", residue, number(bound-1)], number(bound)]
+
+    # The signed remainder selects a two-byte record. Its suffix has
+    # zero, one or two bytes according to the two significant places.
     prefix = None
-    for power in reversed(range(19)):
-        divisor = 10**power
-        q = ["/", "x", str(divisor) if divisor > limit else divisor] if power else "x"
-        index = ["+", 9, q if power == 18 else ["%", q, 10]]
-        width = 1
-        if power not in (0, 1, 3):
-            # -B < q < B implies 0 < q+B < 2B, so the C remainder
-            # is in [0,B) and vanishes iff q is zero. Both sums fit
-            # even for MIN. The final division is a 0/1 presence bit.
-            bound = 10**(19-power)
-            require((1 << 63) // divisor < bound and 2*bound < (1 << 63),
-                    "decimal digit presence calculation exceeds its signed bounds")
-            modulus = str(bound) if bound > limit else bound
-            offset = str(bound-1) if bound-1 > limit else bound-1
-            residue = ["%", ["+", q, modulus], modulus]
-            width = ["/", ["+", residue, offset], modulus]
-        digit = ["span", "d", index, ["+", index, width]]
-        if power == 0:
-            text = ["+", ["+", ["+", quote, sign], prefix], digit]
-            break
-        prefix = digit if prefix is None else ["+", prefix, digit]
-        # All higher digits vanish exactly when this quotient is zero.
+    for power in range(17, 0, -2):
+        q = quotient(power)
+        end = ["+", ["*", 2, ["%", q, 100]], 2*100]
+        width = ["+", present(power), present(power+1)]
+        pair = ["span", "d", ["-", end, width], end]
+        prefix = pair if prefix is None else ["+", prefix, pair]
         if power in (1, 3):
             prefix = ["?:", ["==", q, 0], ["text", ""], prefix]
+    last = ["+", ["*", 2, ["%", "x", 10]], 2*100-1]
+    units = ["span", "d", last, ["+", last, 1]]
+    text = ["+", ["+", ["+", quote, sign], prefix], units]
     native = ["==", "mode", 2]
     minimum = ["&&", native, ["==", "x", full[0]]]
     rendered = ["+", text, ["?:", native, ["text", "LL"], quote]]
     zero = ["?:", native, ["text", "0LL"], ["text", "0"]]
     rule("showNumber", [["x", full], ["mode", [0, 2]], ["d", ["string"]]], ["string"],
          ["?:", ["==", "x", 0], zero, ["?:", minimum, ["text", "(-9223372036854775807LL - 1LL)"], rendered]],
-         pre=["==", "d", ["text", "9876543210123456789"]])
+         pre=["==", "d", ["text", SIGNED_PAIRS]])
     bit, octet = [0, 1], [0, 255]
     minus = ["||", ["==", "mode", 1], ["&&", ["==", "mode", 2], ["==", "minus", 1]]]
     string = ["&&", ["&&", ["&&", ["==", "kind", 3], ["==", "json", 1]], ["==", "mode", 2]],
@@ -1759,7 +1769,7 @@ def check_order_search(procedures):
                    ["set", "inclusive", call("mergeRange", "inclusive", step, 0)],
                    stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive")], []],
                ["set", "probe", ["+", "probe", 1]]]
-    expected = [["var", "inclusive", call("initialOrder", *value_comparison("a", "b")[2:], "equalityOnly")],
+    expected = [["var", "inclusive", initial_order("equalityOnly")],
                 stop(["!=", "inclusive", 3], "inclusive"),
                 stop(exact("a", "b", True), call("followAffine", 0, at("origin", "a"), at("origin", "b"), "equalityOnly")),
                 ["var", "probe", 0],
@@ -1796,12 +1806,12 @@ def check_value_arguments(procedures):
                            "compareReads": [pair], "matchCell": [pair]}, "incorrect excluded pair arguments")
     require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
     for name, pairs in VALUE_PAIRS.items():
-        if name in ("add", "compareValues", "sameTermOperand", "symbolic", "arithmeticTerm"):
-            request = "direct" if name == "arithmeticTerm" else -1
-            expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
-        else:
-            expected = [call("sameTermOperand", a, b, -3) if name == "knownOrder" and b == "base"
-                        else value_comparison(a, b) for a, b in pairs]
+        # Only the initial step probes may descend through matching operations.
+        # The term cache selects its pass dynamically. Other direct probes
+        # must stop before any order walk, scratch projection or shift.
+        request = "direct" if name == "arithmeticTerm" else -1
+        expected = [call("sameTermOperand", a, b, -3 if name == "knownOrder" and b == "base" else request)
+                    for a, b in pairs]
         require(callers[name] == expected, f"{name}: incorrect symbolic value arguments")
 
 
@@ -1866,7 +1876,7 @@ FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "
 
 
 def stream_number(value, mode):
-    return ["stream", call("put", call("showNumber", value, mode, ["text", "9876543210123456789"]))]
+    return ["stream", call("put", call("showNumber", value, mode, ["text", SIGNED_PAIRS]))]
 
 
 def entry_fields(command):
@@ -3780,7 +3790,6 @@ def check_declarations(procedures):
         ["if", "isIntent", [["set", "id", register("intent", "ns", "id")]],
          [["set", "id", register("fn", "nf", "id")]]],
         reject("id"), ["return", "id"]], "readDeclaration: incorrect symbol registration")
-    reserved = call("builtin", "name", call("len", "name"), "builtinNames")
     # Only the buffer arm can publish to the global buffer tables.
     listing = operations(declarations["graphProcs"]["body"])
     branch = ["||", "json", call("readWord", ["text", "buffer"])]
@@ -3788,8 +3797,9 @@ def check_declarations(procedures):
             and listing[2][2][0][:2] == ["if", branch], "graphProcs: incorrect declaration selection")
     arm = listing[2][2][0][2]
     require(arm[1:8] == reservation("b", at("nb"), 513) + [
-        ["if", [">=", reserved, 0], duplicate, []],
-        ["var", "inserted", register("buf", "nb", "b")], reject("inserted")], "graphProcs: incorrect symbol registration")
+        ["var", "inserted", 0],
+        ["if", ["<", builtin_lookup("name"), 0], [["set", "inserted", register("buf", "nb", "b")]], []],
+        reject("inserted")], "graphProcs: incorrect symbol registration")
 
     clients = {"graphFn": ["f", "s", "f"], "readProcs": ["f"]}
     for proc in procedures:
@@ -4559,8 +4569,8 @@ def check_token_storage(procedures, buffers):
         "readWord: incorrect token match or consumption")
 
     require(bodies["need"] == [
-        ["if", ["!", call("readWord", "s")], [["do", call("issue", row, ["text", "expected"], "s")]], []],
-        ["return", 0]], "incorrect required token handling")
+        ["return", ["?:", call("readWord", "s"), 0, call("issue", row, ["text", "expected"], "s")]]],
+        "incorrect required token handling")
 
     # A delimiter is fixed by the grammar. Zero is only for fields whose
     # delimiter has already been consumed by their caller.
@@ -9019,8 +9029,8 @@ def check_term_evidence(procedures):
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
-    for rule, callers in (("sameTermOperand", {"add", "compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
-                                               "symbolic", "readCell", "compareReads", "sameTermOperand", "matchCell", "knownOrder"}),
+    for rule, callers in (("sameTermOperand", set(VALUE_PAIRS) | {"unpackDigit", "rejoinParts", "readCell",
+                                                               "compareReads", "matchCell"}),
                           ("operandProbe", {"sameTermOperand"}), ("sharedOperand", {"sameTermOperand", "compareValues"}),
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
@@ -9127,7 +9137,7 @@ def check_term_evidence(procedures):
             ["set", "a", call("operandRow", "pair", 1, "a", *fields)],
             ["set", "b", call("operandRow", "pair", -1, "b", *fields)]], []]]
     probe = [
-        ["var", "direct", call("initialOrder", *value_comparison("a", "b")[2:], 0)],
+        ["var", "direct", initial_order(0)],
         stop(["||", ["!=", "direct", 3], ["==", "request", -1]], ["?:", "direct", 0, "proof"]),
         ["var", "linear", ["&&", ["!", a], ["!", b]]],
         stop(["&&", "linear", call("sameTerms", terms("a"), terms("b"))],
