@@ -205,7 +205,7 @@ unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mEmit,mLocal
     [mRip,again] return mRip("jne",again);
 }
 
-unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mOctetPacket] {
+unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mOctetPacket] {
     [spec,f] var s = spec[f];
     [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
     [guard] if (guard) {
@@ -219,7 +219,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,s
         [mEmit,mPush] mEmit(mPush(0));
         [j] j = j+1;
     }
-    [mRip,f] mRip("call",65536+f);
+    [mRip,f,mLinkId,mLinkSlot] mRip("call",65536+mLinkId(f,mLinkSlot[f]));
     [j] if (j) {
         [mRaw] mRaw("4883c4");
         [mEmit,mOctetPacket,j] mEmit(mOctetPacket(8*j));
@@ -409,9 +409,10 @@ unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAl
     [mRip,bufIndex] mRip("lea rsi",71000+bufIndex["mImage2"]);
     [mEmit,mRR] mEmit(mRR(137,1,2));
     [mRaw] mRaw("4881e900001000");
+    [] var packed = 0;
     [planes] if (planes) {
         [mFresh,mNext] var nextPlane = mFresh(mNext);
-        [mFresh,mNext] var packed = mFresh(mNext);
+        [mFresh,mNext] packed = mFresh(mNext);
         // R8 points at the first selected byte. R9 counts bytes left.
         // Each pass copies min(R9, 1 MiB) one-byte loads, stride eight.
         // Even the last partial plane never reads a word across banks.
@@ -422,13 +423,10 @@ unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAl
         [mRaw] mRaw("ac aa 4883c607 e2f8 4d85c9");
         [mRip,nextPlane] mRip("jne",nextPlane);
         [mRip,packed] mRip("jmp",packed);
-        [mMark,small] mMark(small);
-        [mRaw] mRaw("48ad aa e2fb");
-        [mMark,packed] mMark(packed);
-    } else {
-        [mMark,small] mMark(small);
-        [mRaw] mRaw("48ad aa e2fb");
     }
+    [mMark,small] mMark(small);
+    [mRaw] mRaw("48ad aa e2fb");
+    [planes] if (planes) { [mMark,packed] mMark(packed); }
     // A zero output handle selects stdout. Otherwise create a new path
     // exclusively. The first filesystem write follows successful linking.
     [mFresh,mNext] var toStdout = mFresh(mNext);
@@ -581,7 +579,9 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
     [mRaw,history] mRaw(history ? "48ffc8 4883f802" : "48ffc8 4883f801");
     [mRip] mRip("ja","bad");
     [history] if (history) { [mRip] mRip("je","proof_slot"); }
-    [mRip,bufIndex] mRip("load r8",71000+bufIndex["currentFn"]);
+    [bufIndex] var selector = bufIndex["mLinkSlot"];
+    [selector,size] if (selector && size[selector]!=1025) { [mError] return mError("invalid link slot table"); }
+    [mRip,selector,bufIndex] mRip("load r8",71000+(selector ? selector : bufIndex["currentFn"]));
     [history] if (history) { [mMark] mMark("proof_slot"); }
     [mRaw] mRaw("49ffc8 4981f8ff030000");
     [mRip] mRip("ja","bad");

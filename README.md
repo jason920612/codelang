@@ -95,7 +95,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.272/codelang-1.272-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.272/codelang-1.272-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.273/codelang-1.273-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.273/codelang-1.273-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -789,6 +789,8 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 ```
 
 每個模組最多 16,383 條程序敘述。全部契約加上單一模組本體，須能放入 131,071 個運算式和 65,535 格依賴表，列舉和事件宣告也占用依賴格。整輪仍共用 1,048,576 格詞元表、1,024 個函數與程序名額及 8 MiB 輸出上限。`--module` 可縮小選取範圍。
+
+`--separate --incremental` 先按宣告順序為公開函數分配連結編號，再處理私有函數。增減私有函數不改變公開編號。重用證明前仍須比對介面和實作。機器碼的快取也比對直接呼叫的連結編號，若私有函數換了編號，直接呼叫它的程式碼會重新產生。
 
 `--separate` 可用於 `build`、`check`、`diagnose`、`modules`、`contracts`、`effects` 及三種 `preview-*` 命令，支援相同的審查基準和增量建置。它只接受嚴格驗證的模組專案。`source` 與 `graph` 需要保留所有本體，請用預設模式匯出。
 

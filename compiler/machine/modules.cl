@@ -98,6 +98,32 @@ proc mModuleSlot implements ModuleSlot {
     [next] return next;
 }
 
+// Separate builds assign all public rows first. Inserting a private
+// implementation cannot move any public proof, native row or call label.
+// A duplicate admission or an exhausted table leaves both cells intact.
+intent ModuleLinkSlot(total[1]:0..1024, assigned[1]:0..1024, exported:0..1, pass:0..1) -> -1..1024 {
+    uses [];
+    updates total[0] = pass==exported && assigned[0]==0 && total[0]<1024 ? total[0]+1 : total[0];
+    updates assigned[0] = pass==exported && assigned[0]==0 && total[0]<1024 ? total[0]+1 : assigned[0];
+    ensures result==(pass!=exported ? 0 : assigned[0]!=0 || total[0]==1024 ? -1 : total[0]+1)
+        && (result<=0 || result>total[0] && assigned[0]==0);
+}
+proc mAssignSlot implements ModuleLinkSlot {
+    [pass,exported,assigned,total] var slotId = pass!=exported ? 0 : assigned[0]!=0 || total[0]==1024 ? -1 : total[0]+1;
+    [assigned,slotId] assigned[0] = slotId>0 ? slotId : assigned[0];
+    [total,slotId] total[0] = slotId>0 ? slotId : total[0];
+    [slotId] return slotId;
+}
+
+// Single-pass and raw compilations keep the original identity mapping.
+intent ModuleLinkId(localId:1..1024, assigned:0..1024) -> 1..1024 {
+    uses [];
+    ensures result==(assigned==0 ? localId : assigned);
+}
+fn mLinkId implements ModuleLinkId {
+    return [localId,assigned] = assigned!=0 ? assigned : localId;
+}
+
 // Each export is discharged by its unique local implementation. Both
 // the intent and implementation must come from the owning file.
 intent ModuleDefinition(pendingCell[1]:0..1024, owner:1..1024, declarer:1..1024,
@@ -1133,6 +1159,8 @@ buffer mModuleLast[1025];
 buffer mModulePublic[65536];
 buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
+// Cell zero counts assignments, then selects the current proof cache row.
+buffer mLinkSlot[1025];
 buffer mFileModule[1025];
 buffer mModuleUse[65536];
 // Count and up to 1024 tags in manifest order.
@@ -1711,7 +1739,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mAssignSlot,mLinkSlot,fnName,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -2051,6 +2079,20 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mClearFields,
         }
         [mEventId,bound] mEventId[0] = bound;
         [mEventPolicy,startup] mEventPolicy[5] = startup;
+    }
+    [separate] if (separate) {
+        [] var pass = 1;
+        [pass] while (pass>=0) {
+            [] var localId = 1;
+            [localId,nf] while (localId<=nf[0]) {
+                [mAssignSlot,mLinkSlot,localId,mModulePublic,fnName,pass] var assigned = mAssignSlot(
+                    mLinkSlot[0,1],mLinkSlot[localId,1],mModulePublic[fnName[localId]]!=0,pass);
+                [assigned] if (assigned<0) { [error] error("module-link"); }
+                [localId] localId = localId+1;
+            }
+            [pass] pass = pass-1;
+        }
+        [mLinkSlot,nf] if (mLinkSlot[0]!=nf[0]) { [error] error("module-link"); }
     }
     // A declared edge can plan inclusion but cannot discharge a use.
     // Binding below must still find every reference in the actual body.

@@ -117,7 +117,7 @@ buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
 buffer mProofSite[3];
 
-unverified proc verify(prior,last) uses [mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
+unverified proc verify(prior,last) uses [mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
     [mProofRange,prior,last,nf,scheduled,mProofProgress] if (!mProofRange(prior,last,nf[0],scheduled[0],mProofProgress[0])) {
         [error] error("module-order");
     }
@@ -154,7 +154,10 @@ unverified proc verify(prior,last) uses [mBudgetStart,mFlags,steps,mProofSite,pr
         [proofHits] var hitsBefore = proofHits[0];
         [proofStart,steps] proofStart[0] = steps[0];
         [mProofSite,fnLine,f] mProofSite[0] = fnLine[f];
-        [incremental] if (incremental[0]) { [reuseProof,f,s] reuseProof(f,s); }
+        [incremental] if (incremental[0]) {
+            [mLinkSlot,mLinkId,f] mLinkSlot[0] = mLinkId(f,mLinkSlot[f]);
+            [reuseProof,f,s] reuseProof(f,s);
+        }
         else { [verifyOne,f,s] verifyOne(f,s); }
         [mProofSite] mProofSite[0] = 0;
         [mFlags] if (mFlags[18]) { [reportProcs,proofHits,hitsBefore] reportProcs(4+(proofHits[0]!=hitsBefore)); }
