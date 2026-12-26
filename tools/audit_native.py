@@ -11095,8 +11095,12 @@ def audit_compiler(clc, source=None):
     graph = subprocess.check_output([clc, "graph", project / "compiler.cl",
                                      "--require-contracts", project / "contracts.json",
                                      "--require-effects", project / "effects.json"])
+    audit_graph(json.loads(graph), source)
+
+
+def audit_graph(parsed, source=None):
+    """Audit exactly the checked graph consumed by either compiler backend."""
     try:
-        parsed = json.loads(graph)
         procedures = parsed["procedures"]
         check_definition_storage(dict(parsed["buffers"]))
         check_expression_storage(procedures, dict(parsed["buffers"]))

@@ -80,17 +80,17 @@ class Console:
             a.mov(RAX, RDX)
         a.ret()
 
-    def _integer(self):
+    def _integer(self, label="io_integer", bad="bad"):
         a = self.a
         # Read ASCII digits directly from UTF-16 or byte argv. Long runs of
         # leading zeros do not consume a string slot or hit the text limit.
         read = "0f b7 0e 48 83 c6 02" if self.windows else "0f b6 0e 48 ff c6"
-        a.mark("io_integer")
+        a.mark(label)
         a.raw(read)  # zero-extend next character into ecx
         a.raw("83 f9 20")
-        a.jcc("e", "io_integer")
+        a.jcc("e", label)
         a.raw("8d 51 f7 83 fa 04")  # unsigned (c-9) <= 4
-        a.jcc("be", "io_integer")
+        a.jcc("be", label)
         a.mov(R8, RCX)  # preserve the first non-space character
         sign, first, digit, done = (a.fresh() for _ in range(4))
         a.raw("83 f9 2b")  # '+'
@@ -105,18 +105,18 @@ class Console:
         # Require at least one digit and a NUL immediately after the last.
         a.mark(digit)
         a.raw("83 e9 30 83 f9 09")
-        a.jcc("a", "bad")
+        a.jcc("a", bad)
         a.raw("48 6b c0 0a")  # imul rax,rax,10
-        a.jcc("o", "bad")
+        a.jcc("o", bad)
         a.sub(RAX, RCX)
-        a.jcc("o", "bad")
+        a.jcc("o", bad)
         a.raw(read)
         a.test(RCX)
         a.jcc("ne", digit)
         a.raw("41 83 f8 2d")
         a.jcc("e", done)
         a.raw("48 f7 d8")  # neg rax
-        a.jcc("o", "bad")
+        a.jcc("o", bad)
         a.mark(done)
         a.ret()
 

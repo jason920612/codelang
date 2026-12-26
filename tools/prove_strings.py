@@ -251,65 +251,23 @@ def join_induction():
 
 @lru_cache(maxsize=2)
 def prove_join(source, module):
-    """Recognize the two source-stable copies and prove both loops for all legal lengths."""
-    import re
-    from pycparser import c_ast as c, c_parser
-    from prove_intern import decl, term
-    from prove_runtime import decimal, identifier, require, text_type
+    """Pin both C templates byte for byte, then prove their shared copy loops."""
+    from prove_runtime import require
 
-    require(isinstance(source, str) and source.startswith(JOIN_PREFIX) and source.endswith("\n#endif\n"),
-            "join helper layout or preprocessor guards")
-    code = source[len(JOIN_PREFIX):-len("#endif\n")]
-    # No other directives, comments, escape sequences or preprocessing tokens.
-    require(re.fullmatch(r"[A-Za-z0-9 *,_=;+<().\[\]{}&|\n]+", code) is not None, "unexpected join tokens")
-    unit = c_parser.CParser().parse(code)
-    require(len(unit.ext) == 1 and isinstance(unit.ext[0], c.FuncDef), "one join definition")
-    fn = unit.ext[0]
-
-    def value(t):
-        return (isinstance(t, c.TypeDecl) and not t.quals and not t.align
-                and isinstance(t.type, c.Struct) and t.type.name == "cl_string" and t.type.decls is None)
-
-    sig = fn.decl
-    require(sig.name == "cl_text_join" and sig.storage == ["static"] and sig.funcspec == ["inline"]
-            and not sig.quals and not sig.align and not fn.param_decls
-            and isinstance(sig.type, c.FuncDecl) and value(sig.type.type) and sig.type.args
-            and all(isinstance(x, c.Decl) and not x.storage and not x.funcspec and not x.align
-                    for x in sig.type.args.params)
-            and [(x.name, text_type(x.type)) for x in sig.type.args.params]
-            == [("a", "const char *"), ("b", "const char *")], "join value signature")
-
-    body = fn.body.block_items
-    require(body and len(body) == (6 if module else 7), "join control flow")
-    dest, count, left, right = body[:4]
-    require(isinstance(dest, c.Decl) and dest.name == "out" and value(dest.type)
-            and not dest.storage and not dest.quals and not dest.funcspec and not dest.align,
-            "join output must be a fresh local value")
-    init = dest.init
-    for _ in range(2):
-        require(isinstance(init, c.InitList) and len(init.exprs) == 1, "join initialization")
-        init = init.exprs[0]
-    require(decimal(init) == 0 and decl(count, "n") == 0, "empty join prefix")
-
-    def write(stmt, index):
-        require(isinstance(stmt, c.Assignment) and stmt.op == "=" and isinstance(stmt.lvalue, c.ArrayRef)
-                and term(stmt.lvalue.subscript) == index, "join output cursor")
-        data = stmt.lvalue.name
-        require(isinstance(data, c.StructRef) and data.type == "." and identifier(data.name, "out")
-                and identifier(data.field, "data"), "join destination")
-        return term(stmt.rvalue)
-
-    for loop, name in ((left, "a"), (right, "b")):
-        require(isinstance(loop, c.While) and term(loop.cond) == ("&&", ("<", "n", LIMIT), ("*", name))
-                and write(loop.stmt, ("p++", "n")) == ("*", ("p++", name)), "join copy order or extent")
-    if not module:
-        guard = body[4]
-        require(isinstance(guard, c.If) and not guard.iffalse
-                and term(guard.cond) == ("||", ("*", "a"), ("*", "b"))
-                and isinstance(guard.iftrue, c.FuncCall) and identifier(guard.iftrue.name, "abort")
-                and guard.iftrue.args is None, "join overflow guard")
-    require(write(body[-2], "n") == 0 and isinstance(body[-1], c.Return)
-            and identifier(body[-1].expr, "out"), "joined result and terminator")
+    # Use the same exact-template rule as prove_span. This check also
+    # runs on native-only hosts with no C parser or C toolchain.
+    guard = "" if module else "    if (*a || *b) abort();\n"
+    expected = JOIN_PREFIX + """static inline struct cl_string cl_text_join(const char *a, const char *b) {
+    struct cl_string out = {{0}};
+    int n = 0;
+    while (n < 4096 && *a) out.data[n++] = *a++;
+    while (n < 4096 && *b) out.data[n++] = *b++;
+""" + guard + """    out.data[n] = 0;
+    return out;
+}
+#endif
+"""
+    require(source == expected and LIMIT == 4096, "unexpected join implementation")
     join_induction()
 
 

@@ -231,7 +231,7 @@ def with_snapshot(translate, cache, clean, rollback):
     return translate(cache)
 
 
-def direct(args, command, out, cache, pack):
+def direct(args, command, out, cache, pack, compiler_source):
     from amd64_cache import NativeCache
     from amd64_fields import SEED, SOURCES, load_fields
     from native import compile_graph
@@ -247,6 +247,9 @@ def direct(args, command, out, cache, pack):
     # Check the same generated fields before either a cold build or a hit.
     fields = load_fields()
     sources = (*AMD64_SOURCES, *SOURCES, SEED, command[0])
+    if args.allow_procedures:
+        sources += tuple(TOOLS / name for name in ("amd64_procedures.py", "amd64_system.py",
+                                                   "amd64_stream.py", "amd64_pool.py"))
     objects = NativeCache(pack, out, target, sources, LIMIT, args.clean)
 
     def generate(path):
@@ -255,7 +258,12 @@ def direct(args, command, out, cache, pack):
         options = ["--incremental", path] if os.name == "nt" else []
         checked = subprocess.check_output([*command, *options])
         graph = json.loads(checked.decode("utf-8", "surrogateescape"))
-        return compile_graph(graph, args.entry, target, objects, fields=fields)
+        if compiler_source and args.allow_procedures:
+            import audit_native
+            audit_native.check_exemption_history()
+            audit_native.audit_graph(graph)
+        return compile_graph(graph, args.entry, target, objects, fields=fields,
+                             procedures=args.allow_procedures)
 
     image = with_snapshot(generate, cache, args.clean, True) if os.name == "nt" else generate(None)
     linked = image is not None
@@ -280,6 +288,8 @@ def direct(args, command, out, cache, pack):
 
 
 def run(args):
+    if args.allow_procedures and (args.cc or args.strict):
+        raise ValueError("--allow-procedures cannot be combined with --cc or --strict")
     clc = args.clc
     if clc.parent == Path("."):
         clc = Path(shutil.which(str(clc)) or clc).absolute()
@@ -335,7 +345,7 @@ def run(args):
     if args.strict:
         command.append("--strict")
     if not args.cc:
-        return direct(args, command, out, cache, pack)
+        return direct(args, command, out, cache, pack, compiler_source)
     audit_native.check_sources(audit_native.RUNTIME, cc)
     # Include the toolchain, runtime and build recipe. Rebuild with --clean
     # after replacing system headers/libraries in place.
@@ -450,6 +460,8 @@ if __name__ == "__main__":
     backend.add_argument("--cc", help="use the C backend with this GCC executable")
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--strict", action="store_true", help="reject all unverified code")
+    parser.add_argument("--allow-procedures", action="store_true",
+                        help="use an explicitly unverified zero-argument procedure entry on AMD64")
     parser.add_argument("--require-effects", type=Path, action=RequireBaseline,
                         help="check against reviewed effects")
     parser.add_argument("--require-contracts", type=Path, action=RequireBaseline,

@@ -48,13 +48,25 @@ class NativeCache:
         self.unchanged = False
         self.previous = None
 
-    def select(self, functions, entry):
+    def select(self, functions, entry, raw, buffers):
         """Called only after fresh graph checking and reachability analysis."""
         self.keys = keys(functions)
-        root = functions[entry]
-        # Include layout order and the entry wrapper's additional inputs.
-        self.recipe = digest(encode([list(self.keys.items()), entry, root["output"],
-                                     root["requires"], root.get("updates")]))
+        if raw:
+            layout = {name: ["array", width] for name, width in buffers.items()}
+            layout.update({name: ["raw", len(p["args"])] for name, p in raw.items()})
+            layout.update({name: ["checked", f["inputs"], f["output"]] for name, f in functions.items()})
+            for name, p in raw.items():
+                deps = [layout.get(edge, "builtin") for edge in p["uses"]]
+                self.keys[name] = digest(encode(["procedure", p, deps])).hex()
+            # The entry also emits all boundaries used by raw code. A
+            # changed contract must relink even if its body is identical.
+            boundaries = [[name, f["requires"], f["output"], f.get("updates")]
+                          for name, f in functions.items()]
+            extra = ["procedures", list(buffers.items()), boundaries]
+        else:
+            root = functions[entry]
+            extra = ["checked", root["output"], root["requires"], root.get("updates")]
+        self.recipe = digest(encode([list(self.keys.items()), entry, extra]))
         if self.clean or not self.path.is_file():
             return
         try:

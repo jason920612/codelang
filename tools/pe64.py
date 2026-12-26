@@ -35,15 +35,15 @@ def data_rva(code_size: int) -> int:
     return TEXT_RVA + _align(code_size, SECTION_ALIGNMENT)
 
 
-def _imports():
+def _imports(imports):
     # Parallel address and lookup tables have one zero terminator per DLL.
-    table_size = sum((len(names) + 1) * 8 for _, names in IMPORTS)
+    table_size = sum((len(names) + 1) * 8 for _, names in imports)
     descriptors = 2 * table_size
-    descriptor_size = 20 * (len(IMPORTS) + 1)
+    descriptor_size = 20 * (len(imports) + 1)
     section = bytearray(descriptors + descriptor_size)
     iat = {}
     slot = 0
-    for index, (dll, names) in enumerate(IMPORTS):
+    for index, (dll, names) in enumerate(imports):
         first = IDATA_RVA + slot
         pack_into("<5I", section, descriptors + 20 * index,
                   first + table_size, 0, 0, IDATA_RVA + len(section), first)
@@ -68,11 +68,31 @@ def _imports():
     return bytes(section), iat, directories
 
 
-_IDATA, IAT, _DIRECTORIES = _imports()
+_IDATA, IAT, _DIRECTORIES = _imports(IMPORTS)
 
 
 def make_executable(code: bytes, data: bytes = b"", *, bss_size: int = 0) -> bytes:
     """Wrap position-independent machine code. Entry is the first byte."""
+    return _image(code, data, bss_size, _IDATA, _DIRECTORIES)
+
+
+class _ProcedureImage:
+    """Only procedure programs need file I/O. Keep the strict IAT stable."""
+    TEXT_RVA = TEXT_RVA
+    data_rva = staticmethod(data_rva)
+    _idata, IAT, _directories = _imports((
+        ("kernel32.dll", IMPORTS[0][1] + ("MultiByteToWideChar", "CreateFileW", "ReadFile", "CloseHandle")),
+        IMPORTS[1],
+    ))
+
+    def make_executable(self, code: bytes, data: bytes = b"", *, bss_size: int = 0) -> bytes:
+        return _image(code, data, bss_size, self._idata, self._directories)
+
+
+PROCEDURES = _ProcedureImage()
+
+
+def _image(code, data, bss_size, idata, directories):
     if not isinstance(bss_size, int) or bss_size < 0:
         raise ValueError("expected nonnegative BSS size")
     data_start = data_rva(len(code))
@@ -83,7 +103,7 @@ def make_executable(code: bytes, data: bytes = b"", *, bss_size: int = 0) -> byt
 
     # No section is both writable and executable. A pure BSS section has
     # neither a file offset nor a payload.
-    sections = [(b".idata", IDATA_RVA, _IDATA, len(_IDATA), 0x40000040),
+    sections = [(b".idata", IDATA_RVA, idata, len(idata), 0x40000040),
                 (b".text", TEXT_RVA, code, len(code), 0x60000020)]
     if data_size:
         sections.append((b".data", data_start, data, data_size, 0xC0000040 if data else 0xC0000080))
@@ -91,7 +111,7 @@ def make_executable(code: bytes, data: bytes = b"", *, bss_size: int = 0) -> byt
     optional_size = 112 + 16 * 8
     section_table = pe_offset + 24 + optional_size
     header_size = _align(section_table + 40 * len(sections), FILE_ALIGNMENT)
-    if header_size > IDATA_RVA or len(_IDATA) > TEXT_RVA - IDATA_RVA:
+    if header_size > IDATA_RVA or len(idata) > TEXT_RVA - IDATA_RVA:
         raise ValueError("PE header or imports exceed their reserved page")
     image = bytearray(header_size)
     image[:2] = b"MZ"
@@ -101,12 +121,12 @@ def make_executable(code: bytes, data: bytes = b"", *, bss_size: int = 0) -> byt
               0, 0, 0, optional_size, 0x22)
     opt = pe_offset + 24
     code_bytes = _align(len(code), FILE_ALIGNMENT)
-    init_bytes = _align(len(_IDATA), FILE_ALIGNMENT) + _align(len(data), FILE_ALIGNMENT)
+    init_bytes = _align(len(idata), FILE_ALIGNMENT) + _align(len(data), FILE_ALIGNMENT)
     pack_into("<HBB5I", image, opt, 0x20B, 1, 0, code_bytes, init_bytes, bss_size, TEXT_RVA, TEXT_RVA)
     pack_into("<QII6H", image, opt + 24, IMAGE_BASE, SECTION_ALIGNMENT, FILE_ALIGNMENT, 6, 0, 0, 0, 6, 0)
     pack_into("<4IHH", image, opt + 52, 0, image_size, header_size, 0, 3, DLL_CHARACTERISTICS)
     pack_into("<4QII", image, opt + 72, STACK_RESERVE, STACK_COMMIT, 1 << 20, 4096, 0, 16)
-    for index, (rva, size) in _DIRECTORIES.items():
+    for index, (rva, size) in directories.items():
         pack_into("<II", image, opt + 112 + index * 8, rva, size)
     for i, (name, rva, payload, virtual_size, flags) in enumerate(sections):
         raw_size = _align(len(payload), FILE_ALIGNMENT)

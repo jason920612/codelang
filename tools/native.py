@@ -38,11 +38,15 @@ def reachable(graph, entry):
         intents[row["intent"]] = row["fn"]
     if entry not in functions:
         raise ValueError(f"unknown entry {entry}")
+    return scheduled(functions, intents, [entry])
+
+
+def scheduled(functions, intents, roots):
     # Follow only explicit edges. The front end checked each edge against
     # the body and its contract. Also reject cycles before allocating frames.
     order = TopologicalSorter()
     seen = set()
-    pending = [entry]
+    pending = list(roots)
     while pending:
         name = pending.pop()
         if name not in seen:
@@ -251,17 +255,17 @@ class Program:
         self.a.pop(RAX)
         return text
 
-    def arithmetic(self, op):
+    def arithmetic(self, op, fault="bad"):
         a = self.a
         if op in ("/", "%"):
             safe = a.fresh()
             a.test(RCX)
-            a.jcc("e", "bad")
+            a.jcc("e", fault)
             a.raw("48 83 f9 ff")  # cmp rcx, -1
             a.jcc("ne", safe)
             a.imm(RDX, self.minimum)
             a.cmp(RAX, RDX)
-            a.jcc("e", "bad")
+            a.jcc("e", fault)
             a.mark(safe)
             a.raw("48 99 48 f7 f9")  # cqo / idiv rcx
             if op == "%":
@@ -277,11 +281,11 @@ class Program:
                 a.raw("48 0f af c1")  # imul rax, rcx
             else:
                 raise ValueError(f"unsupported operation {op}")
-            a.jcc("o", "bad")
+            a.jcc("o", fault)
             if self.minimum == -(1 << 31):
                 a.raw("48 63 c8")  # movsxd rcx, eax
                 a.cmp(RAX, RCX)
-                a.jcc("ne", "bad")
+                a.jcc("ne", fault)
 
     def expr(self, node, env):
         """Emit an expression to RAX and report whether it is text."""
@@ -469,26 +473,37 @@ def minimum(f):
     return -(1 << (63 if f.get("arithmetic") == "i64" else 31))
 
 
-def compile_graph(graph, entry, target, cache=None, *, fields=None):
+def compile_graph(graph, entry, target, cache=None, *, fields=None, procedures=False):
     if target not in ("windows-amd64", "linux-amd64"):
         raise ValueError(f"unsupported AMD64 target {target}")
     try:
-        functions = reachable(graph, entry)
+        windows = target == "windows-amd64"
+        if procedures:
+            from amd64_procedures import Procedures, select
+            functions, raw, buffers = select(graph, entry)
+
+            def create():
+                return Procedures(functions, raw, buffers, windows, fields)
+        else:
+            functions = reachable(graph, entry)
+            raw, buffers = {}, {}
+
+            def create():
+                return Program(functions, windows, fields)
         if cache is not None:
-            cache.select(functions, entry)
+            cache.select(functions, entry, raw, buffers)
             if cache.unchanged:
                 return None
-        windows = target == "windows-amd64"
         fragments = {} if cache is None else cache.fragments
         if fragments:
             try:
-                return Program(functions, windows, fields).build(entry, fragments)
+                return create().build(entry, fragments)
             except (ValueError, KeyError, IndexError, TypeError):
                 # Never let an unusable relocation prevent a clean build.
                 # Discard the partially laid out image before retrying.
                 fragments.clear()
                 cache.reused = 0
                 cache.previous = None
-        return Program(functions, windows, fields).build(entry, fragments)
+        return create().build(entry, fragments)
     except (IndexError, KeyError, TypeError, RecursionError) as error:
         raise ValueError(f"unsupported compiler graph: {error}") from error
