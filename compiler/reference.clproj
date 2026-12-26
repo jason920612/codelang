@@ -57,7 +57,7 @@ project [
     "c_procedures.cl",
     "module.cl",
     "machine/reference_run.cl",
-    "interpret.cl",
+    "machine/reference_heap.cl",
     "c_incremental.cl",
     "machine/reference.cl",
     "machine/reference_decimal.cl",

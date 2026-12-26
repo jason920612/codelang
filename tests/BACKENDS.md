@@ -4,14 +4,15 @@
 
 | 輸入 | Windows / Linux AMD64 | macOS ARM64 | `clref emit-c` | `clref run` |
 | --- | --- | --- | --- | --- |
-| [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 驗證後拒絕輸出 | 拒絕執行 `heapBack` |
+| [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 驗證後拒絕輸出 | 已執行 `heapBack` 和 `churn` |
+| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 已執行 | 尚未核對 | 驗證後拒絕輸出 | 已透過受檢呼叫端執行 |
 | [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 驗證後拒絕輸出 | 已執行 `tenths`、`mix` 與 `speed` |
 | [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 驗證後拒絕輸出 | 已執行轉換、除法和陣列寫回 |
 | [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 整份檔案含浮點，拒絕輸出 | 四個入口均已執行 |
 | [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Linux 執行 | 已執行 |
 | 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 已交叉產生 Mach-O，尚待實機執行 | 已產生 C | 已執行 |
 
-## 直接執行浮點和向量
+## 直接執行堆積陣列、浮點和向量
 
 在儲存庫根目錄執行。建置和直譯只需要 `clself` 與套件內的來源檔。Windows PowerShell 7 使用 `.exe` 副檔名。
 
@@ -28,9 +29,19 @@
 
 `clref` 接受單一受檢來源或第 1 版程式圖。可直接檢查表中各類程式及匯出契約、效果與程式圖。專案清單、原始豁免程序與第 2 版圖請使用原本的前端。原生參考版的檔案快取目前無法開啟，指定 `--incremental PATH` 時會提示並執行完整驗證。
 
-整份輸入都要通過驗證。`run` 沿入口的顯式依賴判斷能否執行。直譯可處理整數、字串、有限浮點與定長陣列。浮點數值採用與驗證器相同的有序整數表示，按運算順序個別捨入。輸出採用可讀回相同數值的最短有效位數，並沿用原生版固定小數和科學記號的切換規則。
+整份輸入都要通過驗證。`run` 從選定的入口執行，支援整數、字串、有限浮點與定長、變長、堆積陣列。浮點數值採用與驗證器相同的有序整數表示，按運算順序個別捨入。輸出採用可讀回相同數值的最短有效位數，並沿用原生版固定小數和科學記號的切換規則。
 
-堆積陣列和變長陣列參數仍會分別觸發 `reference-heap` 和 `reference-view`。C 系列命令要求整份來源都能表示，包含沒有被入口呼叫的函數。遇到浮點時以 `reference-float` 停止，不寫出部分 C 程式。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+下列三個範例依序輸出 `93`、`42` 和 `48`。最後一個例子要求把容量從 8 縮到 7，`reserve` 失敗後可繼續讀取原資料。
+
+```sh
+./clref run examples/heap_return.cl take 1048576 93 --strict
+./clref run examples/dynamic_views.cl adjacent 100000 200000 --strict
+./clref run examples/heap_capacity.cl resize 2 8 4 7 48
+```
+
+`resize` 的 `allows` 容許不同配置結果，故省略 `--strict`。直譯器按長度及容量判定 `reserve`。符合限制的請求一律成功，不模擬作業系統配置失敗。未寫入的格子讀為零。移動保留原資料，`release`、離開區塊與提前返回均回收原有儲存格。命令列入口需要固定的參數佈局。請從受檢的呼叫端傳入變長借用和具名堆積輸出，直接指定這類入口會報 `reference-view`。
+
+直譯器每次執行最多求值一百萬次，超限報 `runtime-budget`。例如 `heap_builder.cl` 的 `last 100000` 逐格填值會超限，這類工作可改用 `clself build`。C 系列命令檢查整份來源，包含沒有被入口呼叫的函數。遇到堆積陣列、變長參數或浮點數時分別以 `reference-heap`、`reference-view` 或 `reference-float` 停止，不寫出部分 C 程式。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 用原版前端讀取已展開的程式圖
 
@@ -58,9 +69,9 @@
 | 指令 | 核對範圍 |
 | --- | --- |
 | `sh tests/backend_parity.sh native ./clself` | 在目前平台建置並執行原始語法，含零長度、最後一格、反覆配置、同值取偶、重疊寫入及左折疊。拒絕釋放後讀取、除數可能為零、切片寬度不符。 |
-| `sh tests/backend_parity.sh reference ./clself` | 自行建置 `clref`，核對豁免清單、單檔驗證結果、浮點直譯與原生結果、整數向量 C 輸出、相依函數和不支援的功能診斷。 |
+| `sh tests/backend_parity.sh reference ./clself` | 自行建置 `clref`，核對豁免清單、單檔驗證結果、堆積陣列與浮點的直譯和原生結果、整數向量 C 輸出、相依函數和不支援的功能診斷。 |
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
-| `sh tests/backend_parity.sh run ./clc` | 直接以直譯器執行原始語法，要求達到與 native 相同的標準。原版會在整數切片賦值停止，換成 `./clref` 時會在堆積陣列停止。 |
+| `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
 
 如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。反覆配置可核對迴圈行為，實際記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。

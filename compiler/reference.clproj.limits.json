@@ -148,13 +148,12 @@
 "moduleSignature":{"statements":11,"expressions":58,"dependencySlots":57},
 "moduleHeader":{"statements":59,"expressions":185,"dependencySlots":188},
 "emitModule":{"statements":61,"expressions":228,"dependencySlots":227},
-"runPure":{"statements":140,"expressions":521,"dependencySlots":499},
-"stepFlow":{"statements":26,"expressions":138,"dependencySlots":132},
-"nextRoot":{"statements":17,"expressions":107,"dependencySlots":102},
-"invoke":{"statements":45,"expressions":182,"dependencySlots":178},
+"runPure":{"statements":162,"expressions":684,"dependencySlots":597},
+"refArray":{"statements":69,"expressions":307,"dependencySlots":265},
+"nextRoot":{"statements":73,"expressions":360,"dependencySlots":317},
 "bodyKey":{"statements":39,"expressions":135,"dependencySlots":153},
 "emitUnit":{"statements":14,"expressions":46,"dependencySlots":50},
-"loadProgram":{"statements":54,"expressions":191,"dependencySlots":200},
+"loadProgram":{"statements":52,"expressions":209,"dependencySlots":199},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
 "main":{"statements":80,"expressions":378,"dependencySlots":252}
 }}

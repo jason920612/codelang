@@ -24,7 +24,7 @@ fn refOperand implements RefOperand {
 
 // The entry arrays follow the last local frame. Decode all input before
 // running the body and retain the entry base for ordered write-back.
-unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent,realVar,arg,paramUnit,len,refInputByte,byte,part,capture,put,finish,realParse,realNone,lower,upper,issue,fnLine,parameter,entryCell,entryMemory,entrySlot,env,argumentSlot,entryEnd,steps,nf,reached,realUse,invoke,op,nextOperand,count,evalValue,child,childEdge,pushFrame,enterCall,callParent,returnPoint,target,realOperator,realCast,realApply,refOperand,parentEdge,resumePosition,resumeNode,frameArgument,nextRoot,leaveCall,enterNode,outUnit,realOutLow,updateCount,error,num,refWrite,number,applyValue] {
+unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent,realVar,arg,paramUnit,len,issue,fnLine,parameter,refInputByte,byte,part,capture,put,finish,realParse,realNone,realApply,number,lower,upper,entryCell,entryMemory,entrySlot,env,argumentSlot,entryEnd,steps,stTop,after,refFlow,refPlan,heapCells,action,yes,no,op,nextOperand,count,evalValue,child,target,childEdge,stepId,rhs,refReserve,lengthSlot,memOffset,pushFrame,error,enterCall,callParent,returnPoint,realOperator,realCast,refOperand,applyValue,refArray,parentEdge,resumePosition,resumeNode,frameArgument,nextRoot,leaveCall,enterNode,refPool,refLive,outUnit,realOutLow,refWrite,num,updateCount] {
     [spec,f] var s=spec[f];
     [parameterRow,argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[parameterRow(s*8),8])) { [] return 2; }
     [] var j=0;
@@ -84,28 +84,58 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
         [j] j=j+1;
     }
     [steps] steps[0]=0;
-    // Non-real closures use the original interpreter. A caller with an
-    // integer signature may still reach real-valued arithmetic.
-    [nf] var live=nf[0];
-    [live,reached,realUse] while (live && !(reached[live] && realUse[live])) { [live] live=live-1; }
-    [live,invoke,f] var answer=live ? 0 : invoke(f);
-    [live] if (live) {
-        // Use the same explicit continuation stack and statement machine
-        // as invoke. Only the operation on completed operands is different.
-        [] var frame=0;
-        [] var e=0;
-        [] var resumeAt= -1;
-        [] var done=0;
-        [done] while (!done) {
-            [] var linkIndex=0;
+    // Keep release in execution order even though the proof schedule
+    // treats it as a ghost. Each point remembers the enclosing owner.
+    [] var site=1;
+    [site,stTop] while (site<=stTop[0]) {
+        [site] var rowId=site*2;
+        [after,site] var following=after[site];
+        [refFlow,rowId] var tail=refFlow[rowId];
+        [refFlow,rowId] var owner=refFlow[rowId+1];
+        [refPlan,refFlow,rowId,site,following,heapCells,action] var branch=
+            refPlan(refFlow[rowId,2],site,following,heapCells[site]!=0,action[site]=="while");
+        [following] if (following) {
+            [refFlow,following,tail] refFlow[following*2]=tail;
+            [refFlow,following,rowId] refFlow[following*2+1]=refFlow[rowId+1];
+        }
+        [refFlow,rowId,owner] refFlow[rowId+1]=owner;
+        [yes,site] var arm=yes[site];
+        [arm] if (arm) {
+            [refFlow,arm,branch] refFlow[arm*2]=branch;
+            [refFlow,arm,owner] refFlow[arm*2+1]=owner;
+        }
+        [no,site] arm=no[site];
+        [arm] if (arm) {
+            [refFlow,arm,rowId] refFlow[arm*2]=refFlow[rowId];
+            [refFlow,arm,owner] refFlow[arm*2+1]=owner;
+        }
+        [site] site=site+1;
+    }
+    [] var answer=0;
+    [] var frame=0;
+    [] var e=0;
+    [] var resumeAt= -1;
+    [] var done=0;
+    [done] while (!done) {
+        [] var linkIndex=0;
+        [resumeAt] if (resumeAt>=0) {
+            [op,e] var k=op[e];
+            [nextOperand,count,e,resumeAt,k,evalValue,child,target] resumeAt=k=="call" && !target[e] ? -1 : nextOperand(count[e],resumeAt,k=="?:",
+                resumeAt && evalValue[child[e*8]],k=="&&",k=="||");
             [resumeAt] if (resumeAt>=0) {
-                [op,e] var k=op[e];
-                [nextOperand,count,e,resumeAt,k,evalValue,child] resumeAt=nextOperand(count[e],resumeAt,k=="?:",
-                    resumeAt && evalValue[child[e*8]],k=="&&",k=="||");
-                [resumeAt] if (resumeAt>=0) {
-                    [childEdge,e,resumeAt] linkIndex=childEdge(e,resumeAt);
-                    [child,linkIndex] e=child[linkIndex];
-                    [] resumeAt=0;
+                [childEdge,e,resumeAt] linkIndex=childEdge(e,resumeAt);
+                [child,linkIndex] e=child[linkIndex];
+                [] resumeAt=0;
+            } else {
+                [k,target,e] if (k=="call" && !target[e]) {
+                    // A reserve guard binds the declaration's parameter
+                    // slots directly. Its source operands are names only.
+                    [yes,stepId,f] var dest=yes[stepId[f]];
+                    [op,rhs,dest,target] var source=op[rhs[dest]]=="id" ? target[rhs[dest]] : 0;
+                    [evalValue,e,refReserve,env,argumentSlot,frame,lengthSlot,dest,memOffset,source] evalValue[e]=refReserve(
+                        env[argumentSlot(frame,lengthSlot[dest])],env[argumentSlot(frame,memOffset[dest]/2)],
+                        source ? env[argumentSlot(frame,lengthSlot[source])] : 0,
+                        source ? env[argumentSlot(frame,memOffset[source]/2)] : 0);
                 } else {
                     [k] if (k=="call") {
                         [pushFrame,frame] frame=pushFrame(frame);
@@ -120,49 +150,54 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
                                 evalValue[child[e*8]],evalValue[child[e*8+refOperand(code)]]);
                             [resultKey,realNone] if (resultKey==realNone()) { [error] error("nonfinite"); }
                             [evalValue,e,resultKey] evalValue[e]=resultKey;
-                        } else { [evalValue,e,applyValue,frame] evalValue[e]=applyValue(e,frame); }
-                    }
-                }
-            } else {
-                [parentEdge,e] var back=parentEdge[e];
-                [back] if (back) {
-                    [resumePosition,back] resumeAt=resumePosition(back);
-                    [resumeNode,parentEdge,e] e=resumeNode(parentEdge[e,1]);
-                } else {
-                    [e] if (!e) {
-                        [] j=0;
-                        [j,arity,f] while (j<arity[f]) {
-                            [spec,f,j] var p=spec[f]*8+j;
-                            [frameArgument,env,argumentSlot,frame,j,evalValue,child,childEdge,returnPoint,f,extent,parameterRow,p,lower,upper] var ok=
-                                frameArgument(env[argumentSlot(frame,j),1],frame,frame ? evalValue[child[childEdge(returnPoint[f],j)]] : 0,
-                                    extent[parameterRow(p)],lower[p],upper[p]);
-                            [ok] if (!ok) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]); }
-                            [j] j=j+1;
-                        }
-                    }
-                    [nextRoot,f,frame,e] var next=nextRoot(f,frame,e);
-                    [next] if (next) {
-                        [next] e=next;
-                        [] resumeAt=0;
-                    } else {
-                        [frame] if (!frame) { [evalValue,e] answer=evalValue[e]; [] done=1; }
-                        else {
-                            [returnPoint,f] var savedNode=returnPoint[f];
-                            [callParent,f] var savedParent=callParent[f];
-                            [leaveCall,callParent,f,returnPoint,evalValue,savedNode,e,frame] frame=
-                                leaveCall(callParent[f,1],returnPoint[f,1],evalValue[savedNode,1],evalValue[e],frame);
-                            [savedNode] e=savedNode;
-                            [savedParent] f=savedParent;
+                        } else {
+                            [evalValue,e,applyValue,frame,k,target,extent,refArray] evalValue[e]=
+                                (k=="at" || k=="slice" || k=="id") && target[e]>0 && extent[target[e]] ?
+                                refArray(e,frame,0,0) : applyValue(e,frame);
                         }
                     }
                 }
             }
-            [resumeAt] if (!resumeAt) {
-                [enterNode,parentEdge,e,linkIndex,steps] e=enterNode(parentEdge[e,1],e,linkIndex,steps);
-                [e] if (!e) { [error] error("runtime-budget"); }
+        } else {
+            [parentEdge,e] var back=parentEdge[e];
+            [back] if (back) {
+                [resumePosition,back] resumeAt=resumePosition(back);
+                [resumeNode,parentEdge,e] e=resumeNode(parentEdge[e,1]);
+            } else {
+                [e] if (!e) {
+                    [] j=0;
+                    [j,arity,f] while (j<arity[f]) {
+                        [spec,f,j] var p=spec[f]*8+j;
+                        [frameArgument,env,argumentSlot,frame,j,evalValue,child,childEdge,returnPoint,f,extent,parameterRow,p,lower,upper] var ok=
+                            frameArgument(env[argumentSlot(frame,j),1],frame,frame ? evalValue[child[childEdge(returnPoint[f],j)]] : 0,
+                                extent[parameterRow(p)],lower[p],upper[p]);
+                        [ok] if (!ok) { [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]); }
+                        [j] j=j+1;
+                    }
+                }
+                [nextRoot,f,frame,e] var next=nextRoot(f,frame,e);
+                [next] if (next) {
+                    [next] e=next;
+                    [] resumeAt=0;
+                } else {
+                    [frame] if (!frame) { [evalValue,e] answer=evalValue[e]; [] done=1; }
+                    else {
+                        [returnPoint,f] var savedNode=returnPoint[f];
+                        [callParent,f] var savedParent=callParent[f];
+                        [leaveCall,callParent,f,returnPoint,evalValue,savedNode,e,frame] frame=
+                            leaveCall(callParent[f,1],returnPoint[f,1],evalValue[savedNode,1],evalValue[e],frame);
+                        [savedNode] e=savedNode;
+                        [savedParent] f=savedParent;
+                    }
+                }
             }
         }
+        [resumeAt] if (!resumeAt) {
+            [enterNode,parentEdge,e,linkIndex,steps] e=enterNode(parentEdge[e,1],e,linkIndex,steps);
+            [e] if (!e) { [error] error("runtime-budget"); }
+        }
     }
+    [refPool,refLive] if (refPool[2] || refLive[0]) { [error] error("heap-live"); }
     [outUnit,s] if (outUnit[s]=="$string") { [put,answer] put(answer); }
     else {
         [realOutLow,s] if (realOutLow[s]) { [refWrite,answer] refWrite(answer); }

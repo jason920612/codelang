@@ -49,16 +49,79 @@ evaluate() {
     fi
 }
 
-# Compare the independent SSE2 and interpreted paths, with a fixed
+# Compare the independent AMD64 and interpreted paths, with a fixed
 # expected string so a shared formatting or operand mistake also fails.
-real_case() {
-    real_src=$1
-    real_fn=$2
-    real_want=$3
+compare_case() {
+    case_src=$1
+    case_fn=$2
+    case_want=$3
     shift 3
-    evaluate "$real_src" "$real_fn" "$real_want" "$@"
-    expect "$real_want" "$ref" run "$real_src" "$real_fn" "$@" --strict
+    evaluate "$case_src" "$case_fn" "$case_want" "$@"
+    expect "$case_want" "$ref" run "$case_src" "$case_fn" "$@" --strict
 }
+# The initial mapping and any permitted growth succeed in the sparse
+# interpreter. The same inputs also fit on both AMD64 acceptance hosts.
+reserve_case() {
+    file=$1
+    name=$2
+    expected=$3
+    shift 3
+    if [ ! -f "$work/$name" ]; then
+        native "$seed" build "$file" "$name" -o "$work/$name"
+    fi
+    expect "$expected" "$work/$name" "$@"
+    expect "$expected" "$ref" run "$file" "$name" "$@"
+}
+
+reference_heap() {
+    compare_case examples/heap.cl heapBack 0 0 0 42
+    compare_case examples/heap.cl heapBack -42 1000000 999999 -42
+    compare_case examples/heap.cl churn 1000 500000 1000
+    compare_case examples/heap_move.cl transfer 82 1048576 82
+    compare_case examples/heap_builder.cl make 10 1025 10
+    compare_case examples/heap_builder.cl last 0 0
+    compare_case examples/heap_builder.cl last 100 400
+    compare_case examples/heap_return.cl take 93 1048576 93
+    compare_case examples/heap_return.cl tryTake 73 4 3 73
+    compare_case examples/heap_return.cl tryTake 73 4 8 73
+    compare_case examples/dynamic_views.cl window 0 0 2
+    compare_case examples/dynamic_views.cl window 73 3 5
+    compare_case examples/dynamic_views.cl adjacent 42 100000 200000
+    reserve_case examples/heap_reserve.cl keep 91 1 2 1048576 91
+    reserve_case examples/heap_reserve.cl append 44 4 1048576 42
+    reserve_case examples/heap_reserve.cl append 43 4 3 42
+    reserve_case examples/heap_reserve.cl append 43 4 9223372036854775807 42
+    reserve_case examples/heap_capacity.cl batch 14 1 6 1048576 12
+    reserve_case examples/heap_capacity.cl resize 50 2 8 4 8 48
+    reserve_case examples/heap_capacity.cl resize 48 2 8 4 7 48
+    reserve_case examples/heap_capacity.cl resize 48 2 8 4 3 48
+
+    # The three writes share one bucket. Unlink an interior row, read
+    # the other owner, then allocate again at the same sites.
+    cat > "$work/collision.cl" <<'SOURCE'
+intent Pair(n:262144..262144) -> 33..33 { uses []; ensures result==33; }
+proc pair implements Pair {
+    [n] var a[heap n]:0..99=0;
+    [n] var b[heap n]:0..99=0;
+    [a] a[65537]=11;
+    [a] a[196608]=99;
+    [b] b[0]=22;
+    [a] var saved=a[65537]+a[0];
+    [a] release a;
+    [saved,b] return saved+b[0];
+}
+intent Twice(n:262144..262144) -> 66..66 { uses [Pair]; ensures result==66; }
+fn twice implements Twice { return [pair,n]=pair(n)+pair(n); }
+SOURCE
+    compare_case "$work/collision.cl" twice 66 262144
+    native "$seed" graph examples/heap_return.cl --strict > "$work/ret.json"
+    expect 93 "$ref" run "$work/ret.json" take 1048576 93 --strict
+    reject 'unique-intent-required' "$ref" run examples/heap_capacity.cl batch 1 6 1048576 12 --strict
+    reject runtime-budget "$ref" run examples/heap_builder.cl last 100000 --strict
+    test ! -s "$work/out"
+    echo 'Interpreted heap loans, transfers, reserve and release passed'
+}
+
 reference_numbers() {
     cat > "$work/same.cl" <<'SOURCE'
 intent Same<i64>(x:f64) -> f64 { uses []; ensures result==x; }
@@ -70,33 +133,33 @@ fn edge implements Edge { return [viaReal,x]=viaReal(x); }
 intent ViaReal<i64>(x:0..10) -> 0..10 { uses []; ensures result==x; }
 fn viaReal implements ViaReal { return [x]=truncI64(toF64(x)); }
 SOURCE
-    real_case "$work/same.cl" same 5.0e-324 4.9e-324
-    real_case "$work/same.cl" same 2.225073858507201e-308 2.2250738585072011e-308
-    real_case "$work/same.cl" same 2.2250738585072014e-308 2.2250738585072014e-308
-    real_case "$work/same.cl" same 1.7976931348623157e308 1.7976931348623157e308
-    real_case "$work/same.cl" same 9007199254740992.0 9007199254740993
-    real_case "$work/same.cl" same 9007199254740996.0 9007199254740995
-    real_case "$work/same.cl" same 0.0 -0.0
-    real_case "$work/same.cl" same 0.00001 '  +1E-5'
-    real_case "$work/same.cl" same -1.0e-6 -1e-6
-    real_case "$work/same.cl" same 1000000000000000.0 1e15
-    real_case "$work/same.cl" same 1.0e16 1e16
-    real_case "$work/same.cl" same 1.0e23 1e23
-    real_case "$work/same.cl" under 0.0
-    real_case "$work/same.cl" edge 9 9
-    real_case "$work/ties.cl" down 1.0
-    real_case "$work/ties.cl" up 1.0000000000000004
-    real_case examples/f64.cl tenths 0.30000000000000004
-    real_case examples/f64.cl mix 1.5 1 3 0.25
-    real_case examples/f64.cl speed 10.438413361169102 100 9.58
-    real_case examples/root.cl normalX 0.6 3 4
-    real_case examples/root.cl root64 -1.0 -1
-    real_case examples/f32.cl single 9007200328482816.0 9007199791611905
-    real_case examples/f32.cl address32 540 1920 1080 0.5
-    real_case examples/f32.cl vertexScale '0.010000000707805156 0.010000000707805156 -0.10000000149011612' 0.1 -1 0.1
-    real_case examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
-    real_case examples/vectors.cl decay '0 0.5 1.0 1.5 2.0' 1 2 3 4 0.5
-    real_case examples/vectors.cl axpy '0 -1.0 1.0 3.0 5.0' 0.5 -4 0 4 8 1 1 1 1 0 0 0 0
+    compare_case "$work/same.cl" same 5.0e-324 4.9e-324
+    compare_case "$work/same.cl" same 2.225073858507201e-308 2.2250738585072011e-308
+    compare_case "$work/same.cl" same 2.2250738585072014e-308 2.2250738585072014e-308
+    compare_case "$work/same.cl" same 1.7976931348623157e308 1.7976931348623157e308
+    compare_case "$work/same.cl" same 9007199254740992.0 9007199254740993
+    compare_case "$work/same.cl" same 9007199254740996.0 9007199254740995
+    compare_case "$work/same.cl" same 0.0 -0.0
+    compare_case "$work/same.cl" same 0.00001 '  +1E-5'
+    compare_case "$work/same.cl" same -1.0e-6 -1e-6
+    compare_case "$work/same.cl" same 1000000000000000.0 1e15
+    compare_case "$work/same.cl" same 1.0e16 1e16
+    compare_case "$work/same.cl" same 1.0e23 1e23
+    compare_case "$work/same.cl" under 0.0
+    compare_case "$work/same.cl" edge 9 9
+    compare_case "$work/ties.cl" down 1.0
+    compare_case "$work/ties.cl" up 1.0000000000000004
+    compare_case examples/f64.cl tenths 0.30000000000000004
+    compare_case examples/f64.cl mix 1.5 1 3 0.25
+    compare_case examples/f64.cl speed 10.438413361169102 100 9.58
+    compare_case examples/root.cl normalX 0.6 3 4
+    compare_case examples/root.cl root64 -1.0 -1
+    compare_case examples/f32.cl single 9007200328482816.0 9007199791611905
+    compare_case examples/f32.cl address32 540 1920 1080 0.5
+    compare_case examples/f32.cl vertexScale '0.010000000707805156 0.010000000707805156 -0.10000000149011612' 0.1 -1 0.1
+    compare_case examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
+    compare_case examples/vectors.cl decay '0 0.5 1.0 1.5 2.0' 1 2 3 4 0.5
+    compare_case examples/vectors.cl axpy '0 -1.0 1.0 3.0 5.0' 0.5 -4 0 4 8 1 1 1 1 0 0 0 0
     native "$seed" graph examples/vectors.cl --strict > "$work/floats.json"
     expect 1.0e-20 "$ref" run "$work/floats.json" dot 1 1e-20 -1 1e-20 1 1 1 1 --strict
     expect Guest "$ref" run examples/strings.cl welcome '' --strict
@@ -206,6 +269,7 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; the
             done
         done
         reference_numbers
+        reference_heap
         expect -34 "$ref" run "$lanes" prefixSum -10 --strict
         expect 46 "$ref" run "$lanes" prefixSum 10 --strict
         expect '0 4 -3 500 -500' "$ref" run examples/vectors.cl halve 9 -7 1000 -1000 --strict
@@ -230,14 +294,14 @@ proc alloc implements Alloc {
 }
 SOURCE
         native "$ref" check "$work/nested.cl" --strict > /dev/null
-        reject 'reference-heap alloc' "$ref" run "$work/nested.cl" entry --strict
+        compare_case "$work/nested.cl" entry 0
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
         for op in run emit-c emit-header emit-module emit-parallel; do
-            reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
-            test ! -s "$work/out"
             if [ "$op" != run ]; then
+                reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
+                test ! -s "$work/out"
                 reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
                 test ! -s "$work/out"
             fi
