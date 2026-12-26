@@ -56,6 +56,8 @@ project [
     "trace.cl",
     "calls.cl",
     "trace_sites.cl",
+    "members.cl",
+    "manifest.cl",
     "project.cl",
     "incremental.cl",
     "c_incremental.cl",

@@ -46,6 +46,8 @@ project [
     "memory.cl",
     "graph.cl",
     "calls.cl",
+    "members.cl",
+    "manifest.cl",
     "project.cl",
     "incremental.cl",
     "cli.cl",

@@ -1,0 +1,5 @@
+project modules [
+    Pricing "pricing.cl" uses [] exports [netPrice],
+    Checkout "checkout.cl" uses [Pricing] exports [payable],
+    Offers "offers.cl" uses [Pricing] exports [savings]
+];

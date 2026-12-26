@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.248/codelang-1.248-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.248/codelang-1.248-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.249/codelang-1.249-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.249/codelang-1.249-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)直接重建。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -527,6 +527,38 @@ python -B tools/audit_native.py --cc gcc
 
 編譯器依名稱編號直接檢查重複宣告，匯出的清單保留原順序。查詢反向依賴不會改變已使用標記。清單尚無索引時先比對前八項，需要搜尋更後面的項目時才建立整份清單的索引。檢查未使用的依賴時，一律依宣告順序回報第一個未使用項目。語句與 `uses` 各保留一份目前使用的索引，切換清單時可能重建。兩者共用固定的 524,320 位元組靜態空間，不新增磁碟檔案。各種清單長度的量測見[審查紀錄](AUDIT.md#本機複核結果)。
 
+## 按模組驗證與建置
+
+Windows 和 Linux AMD64 的 `clself` 支援模組專案，強制採用嚴格驗證。[商店範例](examples/shop/shop.clproj)有兩個入口，共用計價規則。
+
+```text
+project modules [
+    Pricing "pricing.cl" uses [] exports [netPrice],
+    Checkout "checkout.cl" uses [Pricing] exports [payable],
+    Offers "offers.cl" uses [Pricing] exports [savings]
+];
+```
+
+```sh
+./clself check examples/shop/shop.clproj
+./clself modules examples/shop/shop.clproj --module Checkout
+./clself build examples/shop/shop.clproj payable --module Checkout -o shop
+./shop 80 30 6
+```
+
+Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 80 折抵 30，再加運費 6，輸出 56。第二行輸出以下 JSON，指出本次需要的來源、直接依賴與公開函數。
+
+```json
+{"modules":[{"name":"Pricing","file":"pricing.cl","uses":[],"exports":["netPrice"]},{"name":"Checkout","file":"checkout.cl","uses":["Pricing"],"exports":["payable"]}]}
+```
+
+- 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱和來源路徑不可重複。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
+- 模組的 `uses` 精確列出直接依賴。函數的意圖仍須宣告使用哪些契約，敘述仍須列出直接讀寫與呼叫。間接依賴不授予直接呼叫權。沒有列在 `exports` 的函數只供檔案內使用，不能當作建置入口。
+- 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
+- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。每輪選取的檔案合計最多 64 份、1 MiB 及 131,071 個運算式。若要驗收超過單輪容量的專案，須分別檢查能涵蓋所有來源的多個入口。一次選取的來源仍共用一套編譯器資料表。
+- `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
+- `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。若要用完整開發前端的 `context` 查詢區域變數，可先用 `clself graph` 匯出選取部分的程式圖。
+
 ## 跨檔專案與意圖保護
 
 [離線範例](examples/offline/quotes.clproj) 的來源清單如下。
@@ -537,7 +569,7 @@ strict;
 contracts "contracts.json";
 ```
 
-`strict;`、`contracts "檔名.json";` 和 `effects "檔名.json";` 是專案清單可選的三種要求，各最多出現一次。編譯器專案自行指定兩份審查基準，核心專案也打開嚴格驗證。比對路徑相對於清單，額外的命令列要求只會增加檢查。需要保護的檔案包括清單和基準本身，外部建置也可以用獨立的 `--require-contracts` 及 `--require-effects` 固定基準。匯出單檔圖或文字會合併來源，專案政策保留在清單內。
+`strict;`、`contracts "檔名.json";` 和 `effects "檔名.json";` 是一般跨檔清單可選的三種要求，各最多出現一次。編譯器專案自行指定兩份審查基準，核心專案也打開嚴格驗證。比對路徑相對於清單，額外的命令列要求只會增加檢查。需要保護的檔案包括清單和基準本身，外部建置也可以用獨立的 `--require-contracts` 及 `--require-effects` 固定基準。匯出單檔圖或文字會合併來源，專案政策保留在清單內。
 
 規格真的需要修改時，`preview-contracts` 與 `preview-effects` 可分別輸出候選 JSON。這兩個命令略過清單中的舊基準，仍遵守嚴格驗證和額外命令列要求，不接受 `--incremental`，也不能執行程式或產生 C。請將候選檔輸出到其他位置，比對後再更新基準。
 
@@ -1467,7 +1499,8 @@ ensures result >= x && result >= y && result >= z &&
 | 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
 | run 具體執行步數 | 1,000,000 |
 | 原始檔合計或圖輸入大小 | 1 MiB |
-| 專案來源檔、緩衝區數量 | 64、512 |
+| 單輪來源檔、緩衝區數量 | 64、512 |
+| AMD64 模組宣告、單一模組直接依賴 | 1,024、63 |
 | 專案依賴表 | 65,535 格，每個名稱占一格，每份清單另占一格作結尾，空清單也占一格 |
 | 有契約的實作數量、每函數參數、資料流節點含回傳 | 1,024、8、32 |
 | 純函數與程序合計、每程序可見參數與區域名稱合計 | 1,024、64 |

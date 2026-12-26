@@ -53,7 +53,7 @@ Get-FileHash clself.exe,next.exe,third.exe
 sha256sum clself next third
 ```
 
-`checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。從固定的 1.244.1 種子升級時須重建兩代，再用第三個檔案比對本版摘要。Linux 可執行 `sh tests/amd64_capacity.sh ./clself` 驗收運算式容量與超限拒絕。最後一行只供核對。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
+`checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。也可使用 1.248 種子，先比對 `bootstrap/amd64-stage0.sha256`。若只有 1.244.1，需先以 1.248 的原始碼重建兩代，才能載入目前的 AMD64 自舉專案。Linux 可執行 `sh tests/amd64_capacity.sh ./clself` 驗收運算式容量與超限拒絕。最後一行只供核對。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
 
 - `-o` 只建立新檔。重跑時請指定新名稱。編譯失敗不會先截斷舊檔。輸出階段若磁碟發生錯誤，請捨棄未完成的新檔。`-o -` 會把二進位資料寫到標準輸出，只適合能保留原始位元組的接收端。
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
@@ -69,6 +69,16 @@ sha256sum clself next third
 `build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
 
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。從舊種子升級須連續自舉兩代才能啟用。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對兩種輸出。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+
+## 在 AMD64 按模組建置
+
+```sh
+./clself modules examples/shop/shop.clproj --module Checkout
+./clself build examples/shop/shop.clproj payable --module Checkout -o shop
+./shop 80 30 6
+```
+
+Windows 請使用 `.\clself.exe`、`-o shop.exe` 和 `.\shop.exe 80 30 6`。只讀取 Pricing 與 Checkout，輸出 56。省略 `--module Checkout` 可檢查整份專案。Linux 可用 `sh tests/amd64_modules.sh ./clself` 驗收模組範圍和增量更新。
 
 ## 在 AMD64 持續處理事件
 
