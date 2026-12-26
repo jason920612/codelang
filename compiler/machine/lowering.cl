@@ -143,15 +143,14 @@ fn mCondition implements MachineCondition {
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
-unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,mIf,extent,slot,mRaw,mPush,mPop] {
+unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,extent,slot,mRaw,mPush,mPop] {
     [target,e] var d = target[e];
     [op,e,val,child] var w = op[e]=="slice" ? val[child[e*8+1]] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [spec,f] if (!spec[f]) {
         [mImm,size,d,w] mImm(1,size[d]-w);
-        [mEmit,mRR] mEmit(mRR(57,0,1));
-        [mIf] mIf(7,"fault:buffer bounds");
-        [mRip,d] mRip(141,1,71000+d);
+        [mRip] mRip("cmp rax rcx ja","fault:buffer bounds");
+        [mRip,d] mRip("lea rcx",71000+d);
         [mRaw] return mRaw("48 8d 04 c1");
     }
     [lengthName,d] if (lengthName[d]) {
@@ -159,12 +158,11 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
         [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
         [mImm,w] mImm(1,w);
         [mEmit,mRR] mEmit(mRR(41,0,1));
-        [mIf] mIf(2,"bad");
+        [mRip] mRip("jb","bad");
         [mEmit,mRR] mEmit(mRR(137,1,0));
         [mEmit,mPop] mEmit(mPop(0));
     } else { [mImm,extent,d,w] mImm(1,extent[d]-w); }
-    [mEmit,mRR] mEmit(mRR(57,0,1));
-    [mIf] mIf(7,"bad");
+    [mRip] mRip("cmp rax rcx ja","bad");
     [mEmit,mRR] mEmit(mRR(137,1,0));
     [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
     [mRaw] return mRaw("48 8d 04 c8");
@@ -172,7 +170,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -180,21 +178,20 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
     [slot,e] var idx = slot[e];
     [k] if (k=="num") { [mImm,v] return mImm(0,v); }
     [k] if (k=="id") {
-        [s,g] if (!s && g) { [mRip,g] return mRip(141,0,71000+g); }
+        [s,g] if (!s && g) { [mRip,g] return mRip("lea rax",71000+g); }
         [mEmit,mLocal,idx] return mEmit(mLocal(idx,0));
     }
     [k] if (k=="text") {
-        [s] if (s) { [mRip,mResource,mLit,v,e] return mRip(141,0,mResource(mLit(v),e)); }
+        [s] if (s) { [mRip,mResource,mLit,v,e] return mRip("lea rax",mResource(mLit(v),e)); }
         [v] if (!v) { [mImm] return mImm(0,0); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mBss] var cell = mBss(8);
         [mFresh,mNext] var ready = mFresh(mNext);
-        [mRip,cell] mRip(139,0,cell);
-        [mEmit,mRR] mEmit(mRR(133,0,0));
-        [mIf,ready] mIf(5,ready);
-        [mRip,mLit,v] mRip(141,0,mLit(v));
-        [mCall] mCall("cstr");
-        [mRip,cell] mRip(137,0,cell);
+        [mRip,cell] mRip("load rax",cell);
+        [mRip,ready] mRip("test rax jne",ready);
+        [mRip,mLit,v] mRip("lea rax",mLit(v));
+        [mRip] mRip("call","cstr");
+        [mRip,cell] mRip("store rax",cell);
         [mMark,ready] return mMark(ready);
     }
     [k] if (k=="call") {
@@ -211,18 +208,18 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
                 [j] j = j-1;
                 [mEmit,mPop,j] mEmit(mPop(j==3 ? 8 : j));
             }
-            [mCall,mBuiltin,v] return mCall(mBuiltin[v]);
+            [mRip,mBuiltin,v] return mRip("call",mBuiltin[v]);
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mCall,s,spec,g,idx] mCall((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
+        [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
             [mByte,n] mByte(n*8);
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
-            [mRip,mResource,mBss] mRip(141,7,mResource(mBss(4097),4097));
-            [mCall] mCall("copy");
+            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+            [mRip] mRip("call","copy");
         }
         [] return 0;
     }
@@ -234,16 +231,15 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
             [mEmit,mRR] mEmit(mRR(137,2,0));
             [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
             [mEmit,mRR] mEmit(mRR(137,6,0));
-            [mCall] mCall("length");
-            [mEmit,mRR] mEmit(mRR(57,2,0));
-            [mIf] mIf(3,"bad");
+            [mRip] mRip("call","length");
+            [mRip] mRip("cmp rdx rax jae","bad");
             [mRaw] return mRaw("0f b6 04 16");
         }
         [mAddress,f,e] mAddress(f,e);
         [mRaw] return mRaw("48 8b 00");
     }
     [mExpr,f,x] mExpr(f,x);
-    [k] if (k=="#") { [mCall] return mCall("length"); }
+    [k] if (k=="#") { [mRip] return mRip("call","length"); }
     [k] if (k=="!") {
         [mEmit,mRR] mEmit(mRR(133,0,0));
         [mEmit,mBool] return mEmit(mBool(4));
@@ -252,11 +248,11 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
     [k] if (k=="&&" || k=="||" || k=="?:") {
         [mFresh,mNext] var other = mFresh(mNext);
         [mEmit,mRR] mEmit(mRR(133,0,0));
-        [mIf,k,other] mIf(k=="||" ? 5 : 4,other);
+        [mRip,k,other] mRip(k=="||" ? "jne" : "je",other);
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
             [mFresh,mNext] var done = mFresh(mNext);
-            [mJump,done] mJump(done);
+            [mRip,done] mRip("jmp",done);
             [mMark,other] mMark(other);
             [mExpr,f,child,e] mExpr(f,child[e*8+2]);
             [mMark,done] return mMark(done);
@@ -278,25 +274,24 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
         }
         [mEmit,mPop] mEmit(mPop(0));
         [k,idx] if (k=="span" || k=="+" && idx==3) {
-            [mRip,mResource,mBss] mRip(141,7,mResource(mBss(4097),4097));
-            [mCall,k] return mCall(k=="span" ? "span" : "join");
+            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+            [mRip,k] return mRip("call",k=="span" ? "span" : "join");
         }
         [mCondition,k] var cc = mCondition(k);
         [cc] if (cc) {
-            [idx] if (idx) { [mCall] mCall("compare"); }
+            [idx] if (idx) { [mRip] mRip("call","compare"); }
             else { [mEmit,mRR] mEmit(mRR(57,0,1)); }
             [mEmit,mBool,cc] return mEmit(mBool(cc));
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
             [mFresh,mNext] var safe = mFresh(mNext);
-            [mEmit,mRR] mEmit(mRR(133,1,1));
-            [mIf,fault] mIf(4,fault);
+            [mRip,fault] mRip("test rcx je",fault);
             [mRaw] mRaw("48 83 f9 ff");
-            [mIf,safe] mIf(5,safe);
+            [mRip,safe] mRip("jne",safe);
             [mImm,narrowInt] mImm(2,narrowInt ? -2147483648 : -9223372036854775808);
             [mEmit,mRR] mEmit(mRR(57,0,2));
-            [mIf,fault] mIf(4,fault);
+            [mRip,fault] mRip("je",fault);
             [mMark,safe] mMark(safe);
             [mRaw] mRaw("48 99 48 f7 f9");
             [k] if (k=="%") { [mEmit,mRR] mEmit(mRR(137,0,2)); }
@@ -305,12 +300,11 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
         [k] if (k=="*") { [mRaw] mRaw("48 0f af c1"); }
         else { [mEmit,mRR,k] mEmit(mRR(k=="+" ? 1 : 41,0,1)); }
     }
-    [mIf,s,k] mIf(0,s ? "bad" : k=="+" ? "fault:addition overflow" :
+    [mRip,s,k] mRip("jo",s ? "bad" : k=="+" ? "fault:addition overflow" :
         k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
     [narrowInt] if (narrowInt) {
         [mRaw] mRaw("48 63 c8");
-        [mEmit,mRR] mEmit(mRR(57,0,1));
-        [mIf] mIf(5,"bad");
+        [mRip] mRip("cmp rax rcx jne","bad");
     }
     [] return 0;
 }
@@ -322,11 +316,11 @@ buffer mHeapUse[1];
 
 // The length parameter is immutable, so its slot still holds the size
 // of the mapping. A null slot makes the call a no-op.
-unverified proc mHeapFree(j,d) uses [mEmit,mLocal,lengthSlot,mRR,mCall] {
+unverified proc mHeapFree(j,d) uses [mEmit,mLocal,lengthSlot,mRR,mRip] {
     [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
     [mEmit,mRR] mEmit(mRR(137,1,0));
     [mEmit,mLocal,j] mEmit(mLocal(j,0));
-    [mCall] return mCall("free");
+    [mRip] return mRip("call","free");
 }
 
 // Free every heap array declared in slots first..n-1. RAX survives when
@@ -345,7 +339,7 @@ unverified proc mHeapLeave(first,n) uses [mHeapLive,mHeapFree] {
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapFree,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapFree,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -356,12 +350,11 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
             [mFresh,mNext] var done = mFresh(mNext);
             [k] if (k=="while") { [mMark,branch] mMark(branch); }
             [mExpr,f,e] mExpr(f,e);
-            [mEmit,mRR] mEmit(mRR(133,0,0));
-            [mIf,k,done,branch] mIf(4,k=="while" ? done : branch);
+            [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
             [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
-            [k] if (k=="while") { [mJump,branch] mJump(branch); }
+            [k] if (k=="while") { [mRip,branch] mRip("jmp",branch); }
             else {
-                [no,i] if (no[i]) { [mJump,done] mJump(done); }
+                [no,i] if (no[i]) { [mRip,done] mRip("jmp",done); }
                 [mMark,branch] mMark(branch);
                 [mBlock,f,no,i,n] mBlock(f,no[i],n);
             }
@@ -382,14 +375,14 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
                         // The operating system supplies zeroed cells.
                         [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
                         [mEmit,mRR] mEmit(mRR(137,1,0));
-                        [mCall] mCall("alloc");
+                        [mRip] mRip("call","alloc");
                         [mEmit,mLocal,n] mEmit(mLocal(n,1));
                         [mHeapLive,n,i] mHeapLive[n] = i;
                         [mHeapUse] mHeapUse[0] = 1;
                     } else {
                         // Checked calls are acyclic. Each local array owns
                         // one backing region, cleared on every declaration.
-                        [mRip,mResource,mBss,extent,i] mRip(141,0,mResource(mBss(8*extent[i]),8*extent[i]));
+                        [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
                         [mEmit,mLocal,n] mEmit(mLocal(n,1));
                         [mEmit,mRR] mEmit(mRR(137,7,0));
                         [mImm,extent,i] mImm(1,extent[i]);
@@ -398,8 +391,8 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
                 } else {
                     [mExpr,f,e] mExpr(f,e);
                     [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
-                        [mRip,mResource,mBss] mRip(141,7,mResource(mBss(4097),4097));
-                        [mCall] mCall("copy");
+                        [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+                        [mRip] mRip("call","copy");
                     }
                     [mEmit,mLocal,l,slot,n] mEmit(mLocal(l ? slot[l] : n,1));
                 }
@@ -457,7 +450,7 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mHeapUse,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -471,6 +464,14 @@ unverified proc mFunction(f) uses [mHeapUse,mEmit,mResourceAt,mRuntimeName,op,mE
     [] var i = 0;
     [saving] if (saving) {
         [capture] capture();
+        // A match and its expanded proc share a proof. Their comparison
+        // nodes are allocated in different orders, so relative literal
+        // offsets are interchangeable only within the same layout.
+        [mBodyForm,f] if (mBodyForm[f]>=2) {
+            [put] put("match:");
+            [num,mBodyForm,f] num(mBodyForm[f]);
+            [put] put(":");
+        }
         [showSource,f] showSource(f,4);
         // Compare the same interface rows already checked for proof reuse.
         [interfaceMatch,s] var same = interfaceMatch[s];
@@ -525,7 +526,7 @@ unverified proc mFunction(f) uses [mHeapUse,mEmit,mResourceAt,mRuntimeName,op,mE
     [mPrologue,f] mPrologue(f);
     [body,f] if (body[f]) {
         [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
-        [mJump] mJump("bad");
+        [mRip] mRip("jmp","bad");
     } else {
         [] var j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {

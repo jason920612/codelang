@@ -1,0 +1,3 @@
+project ["phase.cl"];
+enum Phase [Waiting, Running, Finished];
+enums "phase.enums.json";

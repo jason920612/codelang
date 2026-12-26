@@ -1,0 +1,7 @@
+project modules [
+    Rules "task_rules.cl" uses [] exports [nextPhase],
+    Board "task_board.cl" uses [Rules] exports [dispatch]
+];
+enum Phase [Waiting, Running, Finished];
+enum Command [Start, Finish, Reset];
+enum Lane [Primary, Backup];
