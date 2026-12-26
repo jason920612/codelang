@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.296
+
+Windows 和 Linux AMD64 新增[二至四維向量庫](stdlib/vector.cl)，包含內積、長度、正規化、外積與逐項運算。驗證器在符合浮點條件時可從平方和推導分量除以長度的界線，最多檢查四層。[審查紀錄](AUDIT.md#1296-amd64-向量正規化)
+
 ## 1.295
 
 Windows 和 Linux AMD64 的[標準函式庫](stdlib/trig.clproj)新增弧度制 `sin`、`cos` 和 `atan2(y,x)`。三者都使用雙精度，具明確的定義域、結果範圍和[誤差界推導](stdlib/TRIG.md)。沿用 1.294 的編譯器和重建摘要。[審查紀錄](AUDIT.md#1295-amd64-三角函式庫)

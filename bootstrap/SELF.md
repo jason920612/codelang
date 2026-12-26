@@ -143,6 +143,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build stdlib/trig.clproj atan2 --strict --separate -o heading` 建置方向角範例。執行 `./heading 1 1` 應輸出約 `0.7853981633974484`。Linux 可用 `sh tests/amd64_trig.sh ./clself` 核對三角函數、象限和跨模組增量重用。
 
+用 `./clself build stdlib/vector.cl normalize2 --strict -o unit` 建置正規化範例。執行 `./unit 3 4 0 0` 應輸出 `1 0.6 0.8`。Linux 可用 `sh tests/amd64_vector.sh ./clself` 核對向量運算、下溢界線與驗證拒絕案例。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.295/codelang-1.295-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.295/codelang-1.295-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.296/codelang-1.296-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.296/codelang-1.296-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1479,6 +1479,24 @@ Windows 和 Linux AMD64 的 `sqrt(x)` 接受非負、有限的 `f64` 或 `f32`�
 ```
 
 兩次輸出依序為 `0.0` 和 `0.6`。若要在程式內處理負數，可參考同檔的 `root64` 與 `root32`，兩者都用 `-1` 表示失敗。
+
+### 二至四維向量
+
+[向量庫](stdlib/vector.cl)使用雙精度陣列，分量按 X、Y、Z、W 排列，輸入範圍各為 ±10⁷⁰。把下表的 N 換成 2、3 或 4。接收輸出的陣列必須與輸入分開。
+
+| 呼叫 | 結果 |
+| --- | --- |
+| `addN(a,b,out)`、`subN(a,b,out)`、`scaleN(a,k,out)` | 寫入逐項和、差或純量乘積，回傳 0 |
+| `dotN(a,b)`、`lengthN(v)` | 回傳內積或非負長度 |
+| `normalizeN(v,out)` | 計算長度小於 10⁻⁷⁰ 時寫入零向量並回傳 0，其他情況寫入各分量除以長度的值並回傳 1 |
+| `cross2(a,b)`、`cross3(a,b,out)` | 二維回傳有向面積，三維寫入右手系外積並回傳 0 |
+
+```sh
+./clself build stdlib/vector.cl normalize3 --strict -o unit
+./unit 3 4 0 0 0 0
+```
+
+前三個數是向量，後三個是輸出陣列初值。結果為 `1 0.6 0.8 0.0`。每個正規化分量都已證明落在 [−1,1]。由於浮點捨入，重算長度不一定恰好為 1。
 
 ### 從方向求角度
 

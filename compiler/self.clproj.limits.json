@@ -6,7 +6,7 @@
 "realDiv":{"statements":28,"expressions":104,"dependencySlots":72},
 "realApply":{"statements":78,"expressions":268,"dependencySlots":222},
 "realParse":{"statements":112,"expressions":415,"dependencySlots":278},
-"realValue":{"statements":54,"expressions":346,"dependencySlots":251},
+"realValue":{"statements":69,"expressions":424,"dependencySlots":309},
 "symbolic":{"statements":203,"expressions":1264,"dependencySlots":953},
 "issue":{"statements":16,"expressions":76,"dependencySlots":77},
 "lex":{"statements":70,"expressions":314,"dependencySlots":228},

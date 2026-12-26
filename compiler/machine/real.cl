@@ -341,6 +341,22 @@ fn realLimit implements RealLimit {
         key== -4890909195324358656 ? 1 : 0;
 }
 
+// A binary64 root >= 2^-511 dominates smaller magnitudes outright.
+// Above this cutoff the rounded square is normal and sqrt(RN(x*x))
+// rounds back to |x|. Nonnegative additions cannot lower that bound.
+// Return -1 on a match, zero to stop, otherwise the remaining depth.
+intent RealNormStep<i64>(budget:1..4, radius:0..9218868437227405311,
+        plus:0..1, prefix:0..1, suffix:0..1, matchSquare:0..1) -> -1..3 {
+    uses [];
+    ensures result==(radius<2305843009213693952 ? 0 :
+        matchSquare==1 && (plus==0 || prefix==1) ? -1 : plus==1 && suffix==1 ? budget-1 : 0);
+}
+proc realNormStep implements RealNormStep {
+    [radius] if (radius<2305843009213693952) { [] return 0; }
+    [matchSquare,plus,prefix] if (matchSquare==1 && (plus==0 || prefix==1)) { [] return -1; }
+    [plus,suffix,budget] return plus==1 && suffix==1 ? budget-1 : 0;
+}
+
 // Append two radicand bits to a prefix q*q+r, with r<=2*q.
 // The next root is either 2*q or 2*q+1. A negative result encodes
 // the second choice and the new remainder as -1-remainder.
@@ -747,7 +763,7 @@ buffer realUse[1025];
 // monotone in each operand, so the corners of the operand intervals bound
 // each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
+unverified proc realValue(e,frame,code,at) uses [realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code] var operation=code;
     [code] if (code>=11 && code<=15) { [code] code=code-10; }
@@ -787,6 +803,29 @@ unverified proc realValue(e,frame,code,at) uses [realExact,copyVal,symbolic,chil
     // passed overflow checks. Only matching values can form a square.
     [code] if (code==3) {
         [productFloor,least,sameTermOperand,x,y] least = productFloor(least,sameTermOperand(x,y,-1));
+    }
+    // Only follow the actual left spine, never a reconstructed sum.
+    // A right leaf contributes a bound only if its entire prefix is
+    // nonnegative. Skipping a right operand needs its own sign check.
+    [operation,formKind,formRow,y] if (operation==4 && formKind[formRow[y]]=="sqrt") {
+        [formA,formRow,y] var radicand=formA[formRow[y]];
+        [] var budget=4;
+        [budget] while (budget>0) {
+            [formRow,radicand] var sumRow=formRow[radicand];
+            [formKind,sumRow] var plus=formKind[sumRow]=="f+";
+            [formA,sumRow,radicand,plus] var prefix=plus ? formA[sumRow] : radicand;
+            [formB,sumRow,radicand,plus] var suffix=plus ? formB[sumRow] : radicand;
+            [formRow,suffix] var leaf=formRow[suffix];
+            [formKind,leaf,sameTermOperand,x,formA,formB] var matched=formKind[leaf]=="f*" &&
+                sameTermOperand(x,formA[leaf],-1) && sameTermOperand(x,formB[leaf],-1);
+            [realNormStep,budget,lo,y,plus,prefix,suffix,matched] budget=
+                realNormStep(budget,lo[y],plus,lo[prefix]>=0,lo[suffix]>=0,matched);
+            [prefix] radicand=prefix;
+        }
+        [budget] if (budget<0) {
+            [least,max] least=max(least,-4607182418800017408);
+            [most,min] most=min(most,4607182418800017408);
+        }
     }
     [] var rounded = 0;
     [] var centre = 0;
