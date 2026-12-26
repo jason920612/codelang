@@ -1,4 +1,4 @@
-/* Standalone build driver. Except for the pinned seed, all input to
+/* Standalone AMD64 build driver. Except for the pinned seed, all input to
    the code generator must pass through the Codelang verifier first. */
 #include "host.h"
 #include "pack.h"
@@ -15,37 +15,21 @@
 #define HOST "build/clc-native"
 #endif
 
-#if defined(__APPLE__) && defined(__arm64__)
-#define MAC_ARM64 1
-int clc_main(int argc, char **argv);
-#else
-#define MAC_ARM64 0
-#endif
-
-enum Target { LINUX_AMD64, WINDOWS_AMD64, MACOS_ARM64 };
-
 typedef struct {
     const char *source, *entry, *out, *clc, *contracts, *effects;
-    enum Target target;
-    int strict, procedures, clean;
+    int strict, procedures, windows, clean;
 } Options;
 
 static _Noreturn void usage(void) {
     fail("Usage: clbuild bootstrap [-o PATH]\n"
-#if MAC_ARM64
-         "       clbuild clc COMMAND ...\n"
-         "       clbuild SOURCE ENTRY -o PATH [--target macos-arm64|windows-amd64|linux-amd64]\n"
-#else
          "       clbuild SOURCE ENTRY -o PATH [--target windows-amd64|linux-amd64]\n"
-#endif
          "               [--strict | --allow-procedures] [--clc PATH] [--clean]\n"
          "               [--require-contracts FILE] [--require-effects FILE]");
 }
 
 static Options options(int argc, char **argv) {
     if (argc < 5) usage();
-    Options opt = {.source=argv[1], .entry=argv[2],
-                   .target=MAC_ARM64 ? MACOS_ARM64 : WINDOWS ? WINDOWS_AMD64 : LINUX_AMD64};
+    Options opt = {.source=argv[1], .entry=argv[2], .windows=WINDOWS};
     const char *target = NULL;
     for (int i = 3; i < argc; ++i) {
         const char *flag = argv[i];
@@ -66,9 +50,8 @@ static Options options(int argc, char **argv) {
         }
     }
     if (target) {
-        if (SAME(target,"windows-amd64")) opt.target = WINDOWS_AMD64;
-        else if (SAME(target,"linux-amd64")) opt.target = LINUX_AMD64;
-        else if (MAC_ARM64 && SAME(target,"macos-arm64")) opt.target = MACOS_ARM64;
+        if (SAME(target,"windows-amd64")) opt.windows = 1;
+        else if (SAME(target,"linux-amd64")) opt.windows = 0;
         else fail("unsupported target %s",target);
     }
     if (!opt.out) usage();
@@ -111,15 +94,9 @@ static void compare_graph(const char *seed, const char *graph) {
     }
 }
 
-/* Run the embedded Mac frontend in its own process just like an external
-   clc. Reapply the locks on graph import, which has no project policy. */
-static const char *frontend(const Options *opt, const char *driver, const char *graph, size_t *n) {
-    const char *cmd[12] = {opt->clc ? opt->clc : driver};
-    size_t i = 1;
-    if (!opt->clc) cmd[i++] = "clc";
-    cmd[i++] = graph ? "emit-c" : "graph";
-    cmd[i++] = graph ? graph : opt->source;
-    if (graph) cmd[i++] = opt->entry;
+static const char *verify(const Options *opt, size_t *n) {
+    const char *cmd[10] = {opt->clc,"graph",opt->source};
+    size_t i = 3;
     if (opt->contracts) { cmd[i++] = "--require-contracts"; cmd[i++] = opt->contracts; }
     if (opt->effects) { cmd[i++] = "--require-effects"; cmd[i++] = opt->effects; }
     if (opt->strict) cmd[i++] = "--strict";
@@ -177,7 +154,7 @@ static void members(const char *out, const char *pack, const char *source) {
 }
 
 static void outputs(const Options *o, const char *driver, int boot) {
-    const char *out = o->out, *pack = boot || o->target == MACOS_ARM64 ? NULL : format("%s.clpack",out);
+    const char *out = o->out, *pack = boot ? NULL : format("%s.clpack",out);
     if (protected_suffix(out) || !regular_output(out) ||
         (pack && (!regular_output(pack) || same_file(out,pack)))) fail("unsafe output or cache path");
     protect(out,pack,driver);
@@ -185,81 +162,35 @@ static void outputs(const Options *o, const char *driver, int boot) {
     protect(out,pack,o->contracts);
     protect(out,pack,o->effects);
     protect(out,pack,o->source);
-    if (MAC_ARM64) protect(out,pack,RUNTIME_HEADER);
     members(out,pack,o->source);
     for (size_t i = 0; i < sizeof pins / sizeof *pins; ++i) protect(out,pack,pins[i].file);
 }
 
-#if MAC_ARM64
-/* Import the graph that passed schedule(), never a second read of the
-   application sources. Only publish a successful, signed linker output. */
-static const char *macos_image(const Options *o, const char *driver, const char *graph,
-                               size_t length, int compiler) {
-    if (length > 1024*1024) fail("macos-arm64: verified JSON graph exceeds the 1 MiB clc input limit");
-    make_parents(o->out);
-    const char *input = stage_file(o->out,graph,length,0);
-    const char *code = frontend(o,driver,input,&length);
-    if (compiler && !SAME(digest(code,length),SEED_C_HASH))
-        fail("generated compiler C differs from reviewed seed");
-
-    /* Quoted includes would search the output directory before -I. Supply
-       the reviewed bytes directly, even if a local cl_runtime.h exists. */
-    if (o->procedures) {
-        const char include[] = "#include \"cl_runtime.h\"";
-        const char *at = strstr(code,include);
-        size_t size;
-        const char *runtime = read_file(RUNTIME_HEADER,1024*1024,&size);
-        if (!at || !runtime || !SAME(digest(runtime,size),RUNTIME_HASH))
-            fail("missing or modified reviewed runtime: %s",RUNTIME_HEADER);
-        code = format("%.*s%s%s",(int)(at-code),code,runtime,at+strlen(include));
-        length = strlen(code);
-    }
-    /* Clang interprets leading '-' and '@' in file names as options. */
-    const char *base = *o->out == '/' ? o->out : format("./%s",o->out);
-    const char *source = stage_file(base,code,length,0);
-    const char *exe = stage_file(base,"",0,1);
-    const char *cmd[] = {"/usr/bin/xcrun","--sdk","macosx","clang","-arch","arm64",
-                         "-std=c11","-O1","-Wno-parentheses-equality","-Wl,-stack_size,0x1000000",
-                         "-x","c",source,"-o",exe,NULL};
-    run_graph(cmd,&length);
-    if (!executable(exe)) fail("missing executable from Apple Clang");
-    return exe;
-}
-#endif
-
 static void bootstrap(const char *driver, const char *out) {
-    Options o = {.source=PROJECT, .entry="main", .procedures=1, .out=out,
-                 .contracts=CONTRACTS, .effects=EFFECTS};
+    Options o = {.source=PROJECT, .out=out, .contracts=CONTRACTS, .effects=EFFECTS};
     outputs(&o,driver,1);
     size_t length;
     const char *seed = reviewed(1,&length);
-#if MAC_ARM64
-    o.clc = macos_image(&o,driver,seed,length,1);
-#else
     Plan *p = schedule(parse_json(seed,length),"main",1);
     unsigned char *image = lower(p,WINDOWS,NULL,&length);
     if (!SAME(digest(image,length),images[WINDOWS])) fail("unexpected bootstrap image");
     make_parents(out);
     o.clc = stage_file(out,image,length,1);
-#endif
-    compare_graph(seed,frontend(&o,driver,NULL,&length));
+    compare_graph(seed,verify(&o,&length));
     o.source = SEED;
-    compare_graph(seed,frontend(&o,driver,NULL,&length));
+    compare_graph(seed,verify(&o,&length));
     const char *projects[] = {"compiler/amd64.clproj","compiler/images.clproj"};
     for (size_t i = 0; i < 2; ++i) {
         const char *cmd[] = {o.clc,"check",projects[i],"--strict",NULL};
         run_graph(cmd,&length);
     }
-    if (MAC_ARM64 || !executable(out) || !SAME(fingerprint(out),images[WINDOWS])) publish_file(o.clc,out);
-    fprintf(stderr,"Verified %s compiler from source and seed: %s\n",
-            MAC_ARM64 ? "macos-arm64" : WINDOWS ? "windows-amd64" : "linux-amd64",out);
+    if (!executable(out) || !SAME(fingerprint(out),images[WINDOWS])) publish_file(o.clc,out);
+    fprintf(stderr,"Verified %s-amd64 compiler from source and seed: %s\n",
+            WINDOWS ? "windows" : "linux",out);
 }
 
 int main(int argc, char **argv) {
     if (argc < 2) usage();
-#if MAC_ARM64
-    if (SAME(argv[1],"clc")) return clc_main(argc-1,argv+1);
-#endif
     const char *driver = driver_path(argv[0]);
     if (SAME(argv[1],"bootstrap")) {
         if (argc != 2 && !(argc == 4 && SAME(argv[2],"-o"))) usage();
@@ -267,8 +198,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     Options o = options(argc,argv);
-    int use_host = !MAC_ARM64 && !o.clc;
-    if (use_host) o.clc = HOST;
+    int local = !o.clc;
+    if (local) o.clc = HOST;
     int compiler = same_file(o.source,PROJECT) || same_file(o.source,SEED);
     if (compiler) {
         if ((o.contracts && !same_file(o.contracts,CONTRACTS)) ||
@@ -279,19 +210,19 @@ int main(int argc, char **argv) {
     outputs(&o,driver,0);
     size_t length;
     const char *seed = NULL;
-    if (compiler || use_host || file_present(PROJECT))
+    if (compiler || local || file_present(PROJECT))
         seed = reviewed(compiler,&length);
-    if (use_host && !executable(o.clc)) {
+    if (local && !executable(o.clc)) {
         /* Use a separate compilation so stage zero has its own encoder
            and never imports application fragments or proof snapshots. */
         const char *cmd[] = {driver,"bootstrap",NULL};
         run_graph(cmd,&length);
         outputs(&o,driver,0);
     }
-    const char *verifier = o.clc ? fingerprint(o.clc) : NULL;
-    if (use_host && !SAME(verifier,images[WINDOWS]))
+    const char *verifier = fingerprint(o.clc);
+    if (local && !SAME(verifier,images[WINDOWS]))
         fail("%s differs from reviewed image, run clbuild bootstrap",HOST);
-    const char *graph = frontend(&o,driver,NULL,&length);
+    const char *graph = verify(&o,&length);
     if (compiler) compare_graph(seed,graph);
     Plan *p = schedule(parse_json(graph,length),o.entry,o.procedures);
     if (compiler) {
@@ -299,17 +230,7 @@ int main(int argc, char **argv) {
         printf("Compiler graph: %zu checked definitions, %zu exempt procedures\n",
                p->checked,p->count-p->checked);
     }
-#if MAC_ARM64
-    if (o.target == MACOS_ARM64) {
-        const char *image = macos_image(&o,driver,graph,length,compiler);
-        publish_file(image,o.out);
-        fprintf(stderr,"target=macos-arm64 written: %s\n",o.out);
-        return 0;
-    }
-#endif
-    int windows = o.target == WINDOWS_AMD64;
-    const char *self = fingerprint(driver);
-    const char *tool = format("%s/%s/%d",self,verifier ? verifier : self,windows);
-    build_image(p,windows,o.out,digest(tool,strlen(tool)),compiler ? images[windows] : NULL,o.clean);
+    const char *tool = format("%s/%s/%d",fingerprint(driver),verifier,o.windows);
+    build_image(p,o.windows,o.out,digest(tool,strlen(tool)),compiler ? images[o.windows] : NULL,o.clean);
     return 0;
 }

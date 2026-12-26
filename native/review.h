@@ -7,9 +7,6 @@
 #define PROJECT "compiler/compiler.cl"
 #define CONTRACTS "compiler/contracts.json"
 #define EFFECTS "compiler/effects.json"
-#define RUNTIME_HEADER "bootstrap/cl_runtime.h"
-#define RUNTIME_HASH "1acf4818ad7e9ca9e7417838275d4168462a7fa0f4ba4522d3c75414220951b6"
-#define SEED_C_HASH "b122031bccce56a41b57e4424fc8f50982fcc5ea58fa27777450c462e17be7c7"
 
 static const char *const images[2] = {
     "ca6f34f08216195c6ddf1ed017786c6b21b05561a995ac4b0a43b81e144e2725",

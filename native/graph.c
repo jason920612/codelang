@@ -63,7 +63,7 @@ static void register_graph(Node *graph, int procedures) {
     Node *functions = get(graph,"functions");
     if (!is_array(functions) || functions->n > MAX_UNITS) fail("bad function table");
     if (!procedures && (version != 1 || get(graph,"procedures") || get(graph,"buffers")))
-        fail("expected a verified program without raw procedures or buffers");
+        fail("AMD64 requires a verified program without raw procedures or buffers");
     EACH(i,functions) {
         Node *row = at(functions,i);
         if (!is_false(get(row,"unverified"))) fail("cannot compile unverified functions");

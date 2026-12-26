@@ -6,17 +6,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 add_executable(clbuild driver.c graph.c lower.c amd64.c runtime.c pack.c host.c common.c)
 set_target_properties(clbuild PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$" OR
-     (CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64"))
-    message(FATAL_ERROR "macOS clbuild requires an Apple Silicon host and an arm64 build")
-  endif()
-  target_sources(clbuild PRIVATE macos_seed.c)
-  target_link_options(clbuild PRIVATE -Wl,-stack_size,0x1000000)
-  add_test(NAME standalone-macos-arm64 COMMAND "${CMAKE_COMMAND}"
-    "-DDRIVER=$<TARGET_FILE:clbuild>" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}/.."
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/../tests/macos_arm64.cmake")
-elseif(MSVC)
+if(MSVC)
   target_sources(clbuild PRIVATE ../bootstrap/utf8.manifest)
   set_property(TARGET clbuild PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 elseif(WIN32)
@@ -25,11 +15,9 @@ elseif(WIN32)
   target_include_directories(clbuild PRIVATE ../bootstrap)
 endif()
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  # Install the reviewed inputs and language sources needed for bootstrap.
+  # A relocatable first build needs just the driver, reviewed inputs and
+  # language sources. It creates the local verifier on first use.
   install(TARGETS clbuild RUNTIME DESTINATION .)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    install(FILES ../bootstrap/cl_runtime.h DESTINATION bootstrap)
-  endif()
   install(FILES ../bootstrap/amd64.json ../bootstrap/exemptions.json ../bootstrap/seed.json
           DESTINATION bootstrap)
   install(DIRECTORY ../compiler DESTINATION .

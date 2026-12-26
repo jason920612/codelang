@@ -170,10 +170,14 @@ if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_BUILD_TYPE STREQUAL "R
 endif()
 
 enable_testing()
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
-   (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$" AND
-    (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")))
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_subdirectory(native)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+  set(MACOS_SELF "" CACHE FILEPATH "Path to a trusted Codelang macOS ARM64 seed")
+  if(MACOS_SELF)
+    add_test(NAME self-macos-arm64 COMMAND /bin/sh tests/macos_arm64.sh "${MACOS_SELF}")
+    set_tests_properties(self-macos-arm64 PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
 endif()
 add_custom_target(check-reference
   COMMAND ${cc_env} "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>" "-DCC=${CMAKE_C_COMPILER}"
