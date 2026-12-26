@@ -149,6 +149,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/word.cl encode --strict -o encode` 建置單精度編碼器。執行 `./encode -1` 應輸出 `3212836864`。Linux 可用 `sh tests/amd64_word.sh ./clself` 核對無號範圍、次正規數、負零和非法編碼。
 
+用 `./clself build stdlib/binary.clproj triangleLE --strict --separate -o triangle` 建置二進位頂點範例。執行 `./triangle` 應輸出 `1`。Linux 可用 `sh tests/amd64_binary.sh ./clself` 核對大小端序、位元遮罩、移位、錯誤輸入及增量重用。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

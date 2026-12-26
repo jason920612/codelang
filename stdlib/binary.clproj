@@ -1,0 +1,8 @@
+project modules [
+    Bits "bits.cl" uses [] exports [not8, and8, or8, xor8, shl8, shr8, not16, and16, or16, xor16, shl16, shr16, not32, and32, or32, xor32, shl32, shr32],
+    Bytes "bytes.cl" uses [] exports [loadU16LE, storeU16LE, loadU16BE, storeU16BE, loadU32LE, storeU32LE, loadU32BE, storeU32BE, loadF32LE, storeF32LE, loadF32BE, storeF32BE],
+    Layout "layout.cl" uses [Bytes] exports [recordAt, fieldOffset, vertexAt, storeVertexLE, storeVertexBE, loadVertexLE, loadVertexBE],
+    Triangle "triangle.cl" uses [Bytes, Layout] exports [triangleLE, triangleBE]
+];
+record RecordFormat(start:0..1048576,size:u16,alignment:u16,stride:u16,endian:u8);
+record Vertex(x:f32,y:f32,z:f32);
