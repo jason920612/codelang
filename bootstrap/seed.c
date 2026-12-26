@@ -13381,35 +13381,38 @@ b_realExpr[t[0]]=v_kind;
 return cl_leave(v_kind);
 }
 }
-static V z_classifyBlock(V v_i,V v_f){V t[3];static V l[18];cl_enter();
+static V z_classifyBlock(V v_i,V v_f){V t[3];static V l[20];cl_enter();
 {
 while(v_i){
 V v_k=AT(b_action,v_i);
 V v_kind=(t[0]=AT(b_rhs,v_i),t[1]=v_f,z_classify(t[0],t[1]));
 V v_at=AT(b_stLine,v_i);
 if((t[0]=v_k,t[1]=cl_literal(&l[0],"var"),t[0]==t[1])){
+if((AT(b_lengthName,v_i)&&AT(b_realVar,(t[0]=(t[0]=(t[0]=AT(b_spec,v_f),t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=AT(b_lengthSlot,v_i),cl_add(t[0],t[1])),z_parameterRow(t[0]))))){
+(t[0]=v_at,t[1]=cl_literal(&l[1],"type"),t[2]=cl_literal(&l[2],"f64 length"),z_issue(t[0],t[1],t[2]));
+}
 if((AT(b_realTyped,v_i)&&(t[0]=AT(b_realVar,v_i),t[1]=v_kind,t[0]!=t[1]))){
-(t[0]=v_at,t[1]=cl_literal(&l[1],"type"),t[2]=cl_literal(&l[2],"f64 value"),z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[3],"type"),t[2]=cl_literal(&l[4],"f64 value"),z_issue(t[0],t[1],t[2]));
 }
 if((AT(b_realVar,v_i)&&(!AT(b_wide,AT(b_spec,v_f))))){
-(t[0]=v_at,t[1]=cl_literal(&l[3],"f64-width"),t[2]=cl_literal(&l[4],"i64 intent required"),z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[5],"f64-width"),t[2]=cl_literal(&l[6],"i64 intent required"),z_issue(t[0],t[1],t[2]));
 }
 t[0]=CL_INDEX(b_realVar,v_i);
 b_realVar[t[0]]=v_kind;
 }
-if(((t[0]=v_k,t[1]=cl_literal(&l[5],"set"),t[0]==t[1])&&(t[0]=(t[0]=AT(b_lhs,v_i),t[1]=v_f,z_classify(t[0],t[1])),t[1]=v_kind,t[0]!=t[1]))){
-(t[0]=v_at,t[1]=cl_literal(&l[6],"type"),t[2]=cl_literal(&l[7],"f64 value"),z_issue(t[0],t[1],t[2]));
+if(((t[0]=v_k,t[1]=cl_literal(&l[7],"set"),t[0]==t[1])&&(t[0]=(t[0]=AT(b_lhs,v_i),t[1]=v_f,z_classify(t[0],t[1])),t[1]=v_kind,t[0]!=t[1]))){
+(t[0]=v_at,t[1]=cl_literal(&l[8],"type"),t[2]=cl_literal(&l[9],"f64 value"),z_issue(t[0],t[1],t[2]));
 }
-if(((t[0]=v_k,t[1]=cl_literal(&l[8],"return"),t[0]==t[1])&&(t[0]=(t[0]=AT(b_realOutLow,AT(b_spec,v_f)),t[1]=(0LL),t[0]!=t[1]),t[1]=v_kind,t[0]!=t[1]))){
-(t[0]=v_at,t[1]=cl_literal(&l[9],"type"),t[2]=cl_literal(&l[10],"f64 value"),z_issue(t[0],t[1],t[2]));
+if(((t[0]=v_k,t[1]=cl_literal(&l[10],"return"),t[0]==t[1])&&(t[0]=(t[0]=AT(b_realOutLow,AT(b_spec,v_f)),t[1]=(0LL),t[0]!=t[1]),t[1]=v_kind,t[0]!=t[1]))){
+(t[0]=v_at,t[1]=cl_literal(&l[11],"type"),t[2]=cl_literal(&l[12],"f64 value"),z_issue(t[0],t[1],t[2]));
 }
-if((((t[0]=v_k,t[1]=cl_literal(&l[11],"if"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[12],"while"),t[0]==t[1]))&&v_kind)){
-(t[0]=v_at,t[1]=cl_literal(&l[13],"type"),t[2]=cl_literal(&l[14],"f64 value"),z_issue(t[0],t[1],t[2]));
+if((((t[0]=v_k,t[1]=cl_literal(&l[13],"if"),t[0]==t[1])||(t[0]=v_k,t[1]=cl_literal(&l[14],"while"),t[0]==t[1]))&&v_kind)){
+(t[0]=v_at,t[1]=cl_literal(&l[15],"type"),t[2]=cl_literal(&l[16],"f64 value"),z_issue(t[0],t[1],t[2]));
 }
-if((t[0]=v_k,t[1]=cl_literal(&l[15],"while"),t[0]==t[1])){
+if((t[0]=v_k,t[1]=cl_literal(&l[17],"while"),t[0]==t[1])){
 (t[0]=AT(b_invExpr,v_i),t[1]=v_f,z_classify(t[0],t[1]));
 if((t[0]=AT(b_rankExpr,v_i),t[1]=v_f,z_classify(t[0],t[1]))){
-(t[0]=v_at,t[1]=cl_literal(&l[16],"type"),t[2]=cl_literal(&l[17],"decreases"),z_issue(t[0],t[1],t[2]));
+(t[0]=v_at,t[1]=cl_literal(&l[18],"type"),t[2]=cl_literal(&l[19],"decreases"),z_issue(t[0],t[1],t[2]));
 }
 }
 if(AT(b_yes,v_i)){

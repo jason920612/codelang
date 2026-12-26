@@ -23,7 +23,7 @@
     "checkUnits": {"statements": 23, "expressions": 103, "dependencySlots": 113},
     "checked": {"statements": 5, "expressions": 23, "dependencySlots": 22},
     "classify": {"statements": 7, "expressions": 22, "dependencySlots": 32},
-    "classifyBlock": {"statements": 26, "expressions": 110, "dependencySlots": 114},
+    "classifyBlock": {"statements": 28, "expressions": 126, "dependencySlots": 128},
     "classifyFn": {"statements": 31, "expressions": 144, "dependencySlots": 141},
     "classifyNode": {"statements": 50, "expressions": 246, "dependencySlots": 179},
     "collectChoices": {"statements": 36, "expressions": 149, "dependencySlots": 129},

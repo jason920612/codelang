@@ -238,6 +238,17 @@ reject 'type f64 index' <<'SOURCE'
 intent A<i64>(v[4]: 0..9, x: 0.0..3.0) -> 0..9 { uses []; ensures result == v[x]; }
 fn a implements A { return [v,x] = v[x]; }
 SOURCE
+# These subnormal keys are 1 and 2. They are not integer lengths.
+reject 'type f64 length' <<'SOURCE'
+intent Check<i64>(n: 5.0e-324..1.0e-323) -> 0..0 {
+    uses [];
+    ensures result==0;
+}
+proc checkSize implements Check {
+    [n] var a[n]: 0..1 = 0;
+    [a] return a[0];
+}
+SOURCE
 reject 'type f64 argument' <<'SOURCE'
 intent B<i64>(x: 0.0..1.0) -> 0.0..1.0 { uses []; ensures result == x; }
 fn b implements B { return [x] = x; }

@@ -169,12 +169,17 @@ unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issu
     [realExpr,e,kind] realExpr[e] = kind;
     [kind] return kind;
 }
-unverified proc classifyBlock(i,f) uses [action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
+unverified proc classifyBlock(i,f) uses [lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
     [i] while (i) {
         [action,i] var k = action[i];
         [classify,rhs,i,f] var kind = classify(rhs[i],f);
         [stLine,i] var at = stLine[i];
         [k] if (k=="var") {
+            // A subnormal binary64 key can fit the integer capacity range.
+            // Consult the bound parameter's kind before using it as a length.
+            [lengthName,i,realVar,parameterRow,spec,f,lengthSlot] if (lengthName[i] && realVar[parameterRow(spec[f]*8+lengthSlot[i])]) {
+                [issue,at] issue(at,"type","f64 length");
+            }
             [realTyped,i,realVar,kind] if (realTyped[i] && realVar[i]!=kind) { [issue,at] issue(at,"type","f64 value"); }
             [realVar,i,wide,spec,f] if (realVar[i] && !wide[spec[f]]) { [issue,at] issue(at,"f64-width","i64 intent required"); }
             [realVar,i,kind] realVar[i] = kind;
