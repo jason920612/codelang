@@ -231,7 +231,7 @@ def with_snapshot(translate, cache, clean, rollback):
     return translate(cache)
 
 
-def direct(args, command, out, cache, pack, compiler_source):
+def direct(args, command, out, cache, pack, compiler_source, proof_cache):
     from amd64_cache import NativeCache
     from amd64_fields import SEED, SOURCES, load_fields
     from native import compile_graph
@@ -255,17 +255,16 @@ def direct(args, command, out, cache, pack, compiler_source):
     def generate(path):
         # clc owns validation, scheduling and (on Windows) the proof cache.
         # Never accept user JSON directly as checked input to the encoder.
-        options = ["--incremental", path] if os.name == "nt" else []
+        options = ["--incremental", path] if proof_cache else []
         checked = subprocess.check_output([*command, *options])
         graph = json.loads(checked.decode("utf-8", "surrogateescape"))
         if compiler_source and args.allow_procedures:
-            import audit_native
-            audit_native.check_exemption_history()
-            audit_native.audit_graph(graph)
+            from amd64_procedures import audit_compiler
+            audit_compiler(graph)
         return compile_graph(graph, args.entry, target, objects, fields=fields,
                              procedures=args.allow_procedures)
 
-    image = with_snapshot(generate, cache, args.clean, True) if os.name == "nt" else generate(None)
+    image = with_snapshot(generate, cache, args.clean, True) if proof_cache else generate(None)
     linked = image is not None
     replace = linked and (args.clean or not out.is_file() or out.stat().st_size != len(image)
                           or out.read_bytes() != image or (os.name != "nt" and not os.access(out, os.X_OK)))
@@ -290,7 +289,11 @@ def direct(args, command, out, cache, pack, compiler_source):
 def run(args):
     if args.allow_procedures and (args.cc or args.strict):
         raise ValueError("--allow-procedures cannot be combined with --cc or --strict")
-    clc = args.clc
+    clc = args.clc or ROOT / "build" / ("clc.exe" if os.name == "nt" else "clc")
+    native_host = not args.clc and not args.cc and not clc.exists()
+    if native_host:
+        from bootstrap_native import OUTPUT, bootstrap
+        clc = OUTPUT
     if clc.parent == Path("."):
         clc = Path(shutil.which(str(clc)) or clc).absolute()
     if args.output.is_symlink():
@@ -315,7 +318,7 @@ def run(args):
     inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable), ROOT / "src/cl.h"}
     inputs.update(TOOLS.glob("*.py"))
     inputs.update(ROOT / "compiler" / name for name in ("amd64.cl", "amd64.clproj", "amd64_contracts.json"))
-    inputs.add(RUNTIME / "amd64.json")
+    inputs.update((RUNTIME / "amd64.json", RUNTIME / "seed.json"))
     inputs.update((ROOT / "src").glob("*.c"))
     inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest", "native.json",
                                               "exemptions.json", "cl_runtime.h", "local_cache.h"))
@@ -336,6 +339,8 @@ def run(args):
     if cache.is_symlink() or pack.is_symlink():
         raise ValueError("use regular files for the cache")
     protect_inputs(args.source, (out, cache, pack), inputs)
+    if native_host and not clc.exists():
+        bootstrap()
     out.parent.mkdir(parents=True, exist_ok=True)
     command = [clc, "emit-c", args.source, args.entry] if args.cc else [clc, "graph", args.source]
     if contract:
@@ -345,7 +350,10 @@ def run(args):
     if args.strict:
         command.append("--strict")
     if not args.cc:
-        return direct(args, command, out, cache, pack, compiler_source)
+        # The compiler generated from the graph seed has no persistent
+        # proof store. Avoid even an empty snapshot directory on warm hits.
+        return direct(args, command, out, cache, pack, compiler_source,
+                      proof_cache=os.name == "nt" and not native_host)
     audit_native.check_sources(audit_native.RUNTIME, cc)
     # Include the toolchain, runtime and build recipe. Rebuild with --clean
     # after replacing system headers/libraries in place.
@@ -453,7 +461,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("entry")
     parser.add_argument("-o", "--output", type=Path, required=True)
-    parser.add_argument("--clc", type=Path, default=ROOT / "build" / ("clc.exe" if os.name=="nt" else "clc"))
+    parser.add_argument("--clc", type=Path, help="use this trusted compiler instead of the local default")
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument("--target", choices=("windows-amd64", "linux-amd64"),
                          help="direct executable format (default: local AMD64 platform)")
@@ -470,5 +478,5 @@ if __name__ == "__main__":
         run(parser.parse_args())
     except subprocess.CalledProcessError as failure:
         sys.exit(failure.returncode)
-    except (OSError, ValueError) as failure:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as failure:
         sys.exit(str(failure))

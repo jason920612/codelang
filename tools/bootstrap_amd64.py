@@ -79,10 +79,14 @@ def rebuild(clc, refresh):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--clc", type=Path, default=ROOT / "build" / ("clc.exe" if os.name == "nt" else "clc"))
+    parser.add_argument("--clc", type=Path)
     parser.add_argument("--refresh", action="store_true", help="update the checked field snapshot")
     args = parser.parse_args()
     try:
-        rebuild(args.clc.resolve(), args.refresh)
+        clc = args.clc or ROOT / "build" / ("clc.exe" if os.name == "nt" else "clc")
+        if not args.clc and not clc.exists():
+            from bootstrap_native import OUTPUT
+            clc = OUTPUT
+        rebuild(clc.resolve(), args.refresh)
     except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

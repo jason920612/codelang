@@ -6,10 +6,14 @@ import re
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "compiler/compiler.cl"
 DRIVER = [sys.executable, "-B", "-S", ROOT / "tools/build.py"]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools"))
+import bootstrap_native
 
 
 def run(*command, status=0, stdout=subprocess.PIPE):
@@ -34,8 +38,12 @@ def check(work, clc):
 
     # Distinct output paths prevent the second generation from reusing
     # the first compiler's machine code or its proof snapshot.
-    first, second = work / "first.exe", work / "second.exe"
+    starter, first, second = (work / name for name in ("starter.exe", "first.exe", "second.exe"))
+    # The starter is constructed from reviewed text only. Require the
+    # independent host and the starter to produce identical images.
+    bootstrap_native.bootstrap(starter)
     count = generation(clc, first)
+    assert starter.read_bytes() == first.read_bytes()
     assert generation(first, second) == count
     assert first.read_bytes() == second.read_bytes()
     pack = Path(str(second) + ".clpack")
@@ -43,11 +51,24 @@ def check(work, clc):
     stamps = [f.stat().st_mtime_ns for f in (second, pack)]
     assert generation(first, second, True) == count
     assert stamps == [f.stat().st_mtime_ns for f in (second, pack)]
-    assert set(work.iterdir()) <= {first, second, pack, Path(str(first) + ".clpack"),
+    assert set(work.iterdir()) <= {starter, first, second, pack, Path(str(first) + ".clpack"),
                                    Path(str(first) + ".clcache")}
 
     graph = run(second, "graph", SOURCE).stdout
     assert graph == run(clc, "graph", SOURCE).stdout.replace(b"\r\n", b"\n")
+    reviewed = bootstrap_native.SEED.read_bytes()
+    assert bootstrap_native.snapshot(graph) == reviewed
+    # A valid JSON graph with an unchanged file size still needs approval.
+    altered = work / "altered.json"
+    altered.write_bytes(reviewed.replace(b'"fn":"digit"', b'"fn":"other"', 1))
+    with patch.object(bootstrap_native, "SEED", altered):
+        try:
+            bootstrap_native.bootstrap(starter)
+        except ValueError as error:
+            assert "differs from the reviewed graph" in str(error)
+        else:
+            raise AssertionError("accepted modified compiler seed")
+    assert starter.read_bytes() == second.read_bytes() and not list(work.glob(".clseed-*"))
     # Optional C output is checked independently, never used for the build.
     seed = run(second, "emit-c", SOURCE, "main").stdout
     assert seed == (ROOT / "bootstrap/seed.c").read_bytes().replace(b"\r\n", b"\n")

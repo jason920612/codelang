@@ -22,6 +22,14 @@ BUILTINS = {
 }
 
 
+def audit_compiler(graph):
+    import audit_native
+    if BUILTINS != audit_native.BUILTINS:
+        raise ValueError("AMD64 builtins differ from the reviewed compiler interface")
+    audit_native.check_exemption_history()
+    audit_native.audit_graph(graph)
+
+
 def select(graph, entry):
     if graph["version"] != 2 or any(f["unverified"] for f in graph["functions"]):
         raise ValueError("native procedures require a v2 graph without unverified functions")

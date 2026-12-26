@@ -4,7 +4,7 @@ Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉�
 
 [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
-[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。有了可信任的 `clc` 和 Python，就能直接為 Windows 和 Linux 產生 AMD64 執行檔，包含編譯器本身，無需 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
+[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。在 AMD64 Windows 或 Linux 上，只需 Python 和本專案的原始碼與文字種子，就能直接產生兩個平台的執行檔，包含編譯器本身，無需 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -72,7 +72,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 直接產生 AMD64 執行檔
 
-使用已建好的 `build/clc.exe` 或 `build/clc` 和 Python 3.9 以上的標準函式庫。下列兩條命令在 Windows 或 Linux 都能執行。Linux 上可將 `python` 改成 `python3`。不指定 `--target` 時，在 AMD64 主機選用本機格式。
+從儲存庫根目錄執行下列指令。AMD64 Windows 和 Linux 只需 Python 3.9 以上的標準函式庫。沒有現成編譯器時，第一次建置會從[文字種子](bootstrap/seed.json)自動建立並核對本機編譯器。Linux 上可將 `python` 改成 `python3`。不指定 `--target` 時，在 AMD64 主機選用本機格式。
 
 ```sh
 python -B tools/build.py examples/checkout.cl checkout --strict --target windows-amd64 -o build/checkout.exe
@@ -90,17 +90,19 @@ python -B tools/build.py examples/checkout.cl checkout --strict --target linux-a
 
 ### 不用 GCC 重建編譯器
 
-已有可信任的 `clc` 時，用下列指令建立本機的原生編譯器，再用它產生下一代。Windows 沿用預設的 `build/clc.exe` 作為起點，Linux 預設為 `build/clc`。檔名可以自訂。若手上只有原始碼，先按[本機建置步驟](#在本機試用)從 C 種子取得第一個編譯器。
+若想單獨建立或更新本機編譯器，執行第一條指令。它先核對種子摘要與豁免清單，再用新編譯器分別驗證原始碼和種子。兩者的程式圖必須一致。第二條指令用新編譯器建立下一代，第三條示範交叉建置。在 Linux 上將下列 `build/clc-native.exe` 改成 `build/clc-native`。
 
 ```sh
-python -B tools/build.py compiler/compiler.cl main --allow-procedures -o build/clc-native.exe
+python -B tools/bootstrap_native.py
 python -B tools/build.py compiler/compiler.cl main --allow-procedures --clc build/clc-native.exe -o build/clc-next.exe
 python -B tools/build.py examples/checkout.cl checkout --strict --clc build/clc-next.exe --target linux-amd64 -o build/checkout
 ```
 
+建置工具優先使用 `--clc` 指定的檔案。沒有指定時，先找 `build/clc.exe` 或 `build/clc`，然後找 `build/clc-native.exe` 或 `build/clc-native`。原生建置在兩者皆不存在時自動啟動。請使用可信任的儲存庫及本機建置目錄，更新原始碼後可用上面的第一條指令重新核對並更新原生版本。
+
 原生 `clc` 可獨立驗證、查詢依賴及執行程式。產生執行檔時仍由 Python 標準函式庫和專案中的後端負責指令編碼及連結。原生 `clc` 每次重做證明，在 Windows 收到 `--incremental` 時會提示 `cache unavailable, full compilation`。機器碼仍可從單一 `.clpack` 重用。
 
-編譯器原始碼仍有明列豁免的程序，所以自舉須加 `--allow-procedures`。這個選項要求零參數的 `unverified proc` 入口，允許原始緩衝區及程序呼叫，依然拒絕 `unverified fn`。它不能和 `--strict` 或 `--cc` 並用。建置編譯器時會自動核對契約、副作用及豁免清單。一般有契約的程式不需要這個選項。
+編譯器原始碼仍有明列豁免的程序，所以用 `tools/build.py` 自舉時須加 `--allow-procedures`。這個選項要求零參數的 `unverified proc` 入口，允許原始緩衝區及程序呼叫，依然拒絕 `unverified fn`。它不能和 `--strict` 或 `--cc` 並用。建置編譯器時會自動核對契約、副作用及豁免清單。一般有契約的程式不需要這個選項。
 
 ### 重建 AMD64 指令欄位
 
@@ -598,6 +600,8 @@ ctest --test-dir build-host --output-on-failure
 ```
 
 調整自舉實作後，先核對修改、契約與兩代輸出。若 `seed-source` 顯示保存的 C 種子需要更新，執行 `cmake --build build --target refresh-seed`，再重新建置和跑測試。這個命令只更新啟動版 C，不會改寫契約基準。
+
+若編譯器的程式圖改變，使用可信任的編譯器執行 `python -B tools/bootstrap_native.py --candidate build/clc.exe`，產生 `build/seed-candidate.json` 並顯示摘要。審查差異及跨代輸出後，同步更新 `bootstrap/seed.json` 和 `tools/bootstrap_native.py` 的 `SEED_DIGEST`。再執行 `python -B tools/bootstrap_native.py` 及 `python -B tests/native_bootstrap.py build/clc.exe` 核對兩條啟動路徑。
 
 ### 程式圖與文字
 
@@ -1387,6 +1391,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/amd64_procedures.py`、`tools/amd64_pool.py`、`tools/amd64_stream.py`、`tools/amd64_system.py` | 程序入口、契約呼叫檢查、文字表、輸出及系統介面 |
 | `compiler/amd64.cl`、`tools/amd64_fields.py`、`tools/bootstrap_amd64.py` | 指令欄位契約、表格載入與原生重建 |
 | `tools/pe64.py`、`tools/elf64.py` | Windows PE32+ 和 Linux ELF64 執行檔格式 |
+| `bootstrap/seed.json`、`tools/bootstrap_native.py` | 原生編譯器的文字種子、來源重驗與啟動 |
 | `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
 | `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |
 | `tests/generated_graph.py`、`tools/translation.py` | 從 C 語法樹核對每個實作的參數、運算子、常數、分支、暫存與陣列讀寫。原生稽核工具可用時，更新種子前也會先核對 |
