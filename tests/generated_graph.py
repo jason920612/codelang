@@ -2411,6 +2411,9 @@ def check(source, graph, effects):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_cursor_contracts(changed), name + ": missing cursor condition")
         for name, field in (("guardKind", "ensures"), ("guardKind", "uses"),
+                            ("containsRow", "ensures"), ("containsRow", "inputs"),
+                            ("commonExtreme", "ensures"), ("commonExtreme", "inputs"),
+                            ("opposingBound", "ensures"), ("orderAnswer", "uses"),
                             ("demandLeft", "ensures"), ("demandLeft", "uses"),
                             ("demandEnd", "ensures"), ("demandEnd", "inputs"),
                             ("guardChild", "ensures"), ("guardChild", "requires"),
@@ -2594,7 +2597,9 @@ def check(source, graph, effects):
                             ("finishVisit", "requires"), ("finishVisit", "updates"), ("finishVisit", "uses")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_peak_rules(changed), name + ": altered schedule rule")
-        for name, field in [("expandChoice", "requires"), ("expandChoice", "updates"), ("expandChoice", "ensures"),
+        for name, field in [("resetExtreme", "inputs"), ("resetExtreme", "updates"),
+                            ("projectSides", "inputs"), ("projectSides", "updates"),
+                            ("expandChoice", "requires"), ("expandChoice", "updates"), ("expandChoice", "ensures"),
                             ("choicePeer", "inputs"), ("choicePeer", "updates"), ("choicePeer", "ensures"),
                             ("selectPeers", "ensures"), ("selectPeers", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]

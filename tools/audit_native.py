@@ -1395,16 +1395,21 @@ def check_lookup_rules(functions):
          + [["equalityOnly", bit]], [-1, 3],
          ["?:", ["||", ["==", "idA", "idB"], fixed], 0, ["?:", ["==", "equalityOnly", 1], 3,
           ["?:", ["<", "hiA", "loB"], -1, ["?:", [">", "loA", "hiB"], 1, 3]]]], uses=["SameValue"], width="i64")
-    def signed_step(slot, straight):
-        up, down = ["?:", straight, 1, -1], ["?:", straight, -1, 1]
-        return ["?:", [">", "lo" + slot, 0], up, ["?:", ["<", "hi" + slot, 0], down, 3]]
+    # Each reversal toggles the sign. Exchanging operands is valid only for addition.
+    require(all((1 - 2*i)*(1 - 2*j) == (1 if i == j else -1) and
+                (i < j) == (i == 0 and j == 1) for i in (0, 1) for j in (0, 1)), "stepOrder: sign bits")
 
+    def signed_step(slot, up):
+        return ["?:", [">", "lo" + slot, 0], up, ["?:", ["<", "hi" + slot, 0], ["-", up], 3]]
+
+    orientation = ["-", 1, ["*", 2, "reverse"]]
+    direct = ["*", ["-", 1, ["*", 2, "minus"]], orientation]
     bad = ["||", [">", "loX", "hiX"], [">", "loY", "hiY"]]
-    commuted = ["&&", ["==", "minus", 0], ["==", "matchY", 1]]
+    commuted = ["<", "minus", "matchY"]
     rule("stepOrder", [[key, bit] for key in ("minus", "matchX", "matchY", "reverse")] +
          [[key, full] for key in ("loX", "hiX", "loY", "hiY")], [-1, 3],
-         ["?:", bad, 3, ["?:", ["==", "matchX", 1], signed_step("Y", ["==", "minus", "reverse"]),
-                        ["?:", commuted, signed_step("X", ["==", "reverse", 0]), 3]]], width="i64")
+         ["?:", bad, 3, ["?:", ["==", "matchX", 1], signed_step("Y", direct),
+                        ["?:", commuted, signed_step("X", orientation), 3]]], width="i64")
     def unit(n):
         return ["&&", ["==", "lowEnd", n], ["==", "highEnd", n]]
 
@@ -5871,7 +5876,7 @@ def check_identity(bodies):
         "bindUpdate: result-dependent write")
 
 
-FACTOR_FUNCTIONS = ("demandLeft", "demandEnd",
+FACTOR_FUNCTIONS = ("demandLeft", "demandEnd", "containsRow", "opposingBound", "commonExtreme",
                     "guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
                     "guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
                     "comparisonCode", "relation", "orderSign", "decideRelation", "orderAnswer",
@@ -5909,11 +5914,38 @@ def check_factor_rules(functions):
     bare, suffix = ["==", "tail", 0], ["==", "tail", ord("=")]
     compare = either(both(either(head("<"), head(">")), either(bare, suffix)),
                      both(either(head("!"), head("=")), suffix))
-    dispatch = choose(both(["==", "width", 2], compare), 5)
-    for i, symbol, count in ((4, "?:", 3), (3, "||", 2), (2, "&&", 2), (1, "!", 1)):
-        tail = ord(symbol[1]) if len(symbol) > 1 else 0
-        dispatch = choose(both(head(symbol[0]), ["==", "tail", tail], ["==", "width", count]), i, dispatch)
+
+    def pair(symbol):
+        return both(head(symbol[0]), ["==", "tail", ord(symbol[1]) if len(symbol) > 1 else 0])
+
+    binary = choose(pair("&&"), 2, choose(pair("||"), 3, choose(compare, 5)))
+    dispatch = choose(["==", "width", 1], choose(pair("!"), 1),
+                      choose(["==", "width", 3], choose(pair("?:"), 4), choose(["!=", "width", 2], 0, binary)))
     rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch)
+
+    # No zero divisors: a live row matches iff its pair's product is zero.
+    # Both differences have magnitude <= 32767, an absent factor is one.
+    def hits(i):
+        first, second = (["-", at("rows", j), "rowId"] for j in (i, i + 1))
+        product = ["*", first, choose([">=", "remaining", i + 2], second, 1)]
+        return both([">=", "remaining", i + 1], ["==", product, 0])
+
+    rule("containsRow", [["rows", [0, 32767], [4]], ["remaining", [-2, 8]], ["rowId", [33, 32767]]],
+         bit, choose(either(hits(0), hits(2))))
+    opposite = both(["!=", "prior", 3], ["!=", "against", 3], ["<", ["*", "prior", "against"], 0])
+    rule("opposingBound", [["prior", [-2, 3]], ["against", [-2, 3]]],
+         bit, choose(either(["==", "against", 0], opposite)))
+
+    # Seven squares in 0..4 cannot cancel. Zero is not a valid reference side.
+    def square(i):
+        delta = ["-", at("sides", i), at("sides")]
+        return ["*", delta, delta]
+
+    score = square(1)
+    for i in range(2, 8):
+        score = ["+", score, choose([">=", "amount", i + 1], square(i))]
+    rule("commonExtreme", [["sides", [0, 2], [8]], ["amount", [2, 8]]], [-1, 0],
+         choose(both(["!=", at("sides"), 0], ["==", score, 0]), -1))
 
     rule("demandLeft", [["kind", [0, 5]], ["demand", truth]], truth,
          choose(kind(1), ["-", "demand"], choose(both(kind(2), ["==", "demand", 1]), 1,
@@ -5982,7 +6014,7 @@ def check_factor_rules(functions):
     rule("orderAnswer", [pred, ["known", [-2, 3]]], [0, 2],
          choose(["==", "known", 3], 2, choose(["==", "known", -2], nonpositive,
                 choose(["==", "known", 2], nonnegative, choose(["==", "known", 0], choose(equal), strict)))),
-         uses=["Relation"])
+         uses=["Relation", "DecideRelation"])
     bare, suffix = ["==", "tail", 0], ["==", "tail", ord("=")]
     rule("comparisonCode", [["head", byte], ["tail", byte]], code,
          choose(head("<"), choose(bare, 1, 3), choose(head(">"), choose(bare, 4, 6), choose(head("="), 2, 5))),
@@ -6354,8 +6386,16 @@ def check_replay(bodies):
 
 def check_choice_rules(functions):
     """Both the chosen symbolic row and its peer column must survive the same equalities."""
-    rule = contract_rule(functions, ("expandChoice", "choicePeer", "selectPeers"), "choice")
+    rule = contract_rule(functions, ("expandChoice", "choicePeer", "selectPeers",
+                                     "resetExtreme", "projectSides"), "choice")
     row = [0, 32767]
+    # Every slot starts cleared, even after a proof that stored symbolic
+    # row numbers. Project by the original input slot before comparing.
+    sides = ["sides", [0, 2], [8]]
+    rule("resetExtreme", [sides, ["ids", row, [8]]], [0, 0], 0,
+         writes=[[name, i, 0] for name in ("sides", "ids") for i in range(8)])
+    rule("projectSides", [sides, ["ids", [0, 7], [8]]], [0, 0], 0,
+         writes=[["ids", i, at("sides", at("ids", i))] for i in range(8)])
     expanded = ["&&", ["&&", ["==", "result", ["+", "amount", 1]], ["<", "position", "result"]],
                 ["<", "amount", "result"]]
     rule("expandChoice", [["nodes", [0, 65535], [8]], ["position", [0, 6]], ["amount", [1, 7]],

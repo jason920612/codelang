@@ -821,14 +821,14 @@ reject("${broken}" "(proof-required|postcondition) WindowRoom")
 
 # Rank comparisons must reject a reversed sign, an inexact unit step,
 # subtraction with exchanged operands, or a weak premise treated as strict.
-string(REPLACE "return minus != reverse ? -1 : 1;"
-  "return minus == reverse ? -1 : 1;" broken "${original}")
+string(REPLACE "var stepDirection = (1 - 2*minus)*orientation;"
+               "var stepDirection = (2*minus - 1)*orientation;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StepOrder")
-string(REPLACE "if (minus == 1 || matchY == 0)"
-  "if (minus == 1 && matchY == 0)" broken "${original}")
+string(REPLACE "if (minus >= matchY)"
+               "if (minus > matchY)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StepOrder")
-string(REPLACE "[hiY] if (hiY < 0)"
-  "[hiY] if (hiY <= 0)" broken "${original}")
+string(REPLACE "hiY < 0 ? -stepDirection"
+               "hiY <= 0 ? -stepDirection" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StepOrder")
 string(REPLACE "if (lowEnd != highEnd) { [] return 0; }"
   "if (lowEnd < highEnd) { [] return 0; }" broken "${original}")
@@ -1387,8 +1387,12 @@ string(REPLACE "head == 62 ? 4 : 1" "head == 62 ? 1 : 4" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "predicate >= 4 ? 1" "predicate > 4 ? 1" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "truth != relation(predicate,0)" "truth == relation(predicate,0)" broken "${original}")
-reject("${broken}" "postcondition|proof-required")
+string(REPLACE "[last] if (last == 0) { [predicate] return predicate == 3"
+               "[last] if (last >= 0) { [predicate] return predicate == 3" broken "${original}")
+reject("${broken}" "proof-required DecideRelation")
+string(REPLACE "[first] if (first == 0) { [predicate] return predicate == 6"
+               "[first] if (first == 0) { [predicate] return predicate == 3" broken "${original}")
+reject("${broken}" "proof-required DecideRelation")
 # Inclusive order permits equality. Deliberately use it as a strict
 # comparison, corrupt the import quota or trust an exempt callee.
 string(REPLACE "if (prefix < 0 && suffix > 0 || prefix > 0 && suffix < 0) { [] return 3; }"
@@ -1431,9 +1435,12 @@ reject("${broken}" "proof-required MergeRange")
 string(REPLACE "[predicate] return predicate == 4 ? 1 : 2;"
                "[predicate] return predicate == 4 ? 1 : 1;" broken "${original}")
 reject("${broken}" "proof-required.*ContractOrder")
-string(REPLACE "relation(predicate,known < 0 ? -1 : 1) != equal"
-               "relation(predicate,known < 0 ? -1 : 1) == equal" broken "${original}")
+string(REPLACE "return decideRelation(predicate,-1,0);"
+               "return decideRelation(predicate,-1,-1);" broken "${original}")
 reject("${broken}" "postcondition.*OrderAnswer")
+string(REPLACE "return decideRelation(predicate,0,1);"
+               "return decideRelation(predicate,1,1);" broken "${original}")
+reject("${broken}" "proof-required OrderAnswer")
 string(REPLACE "if (side * stamp == -1)"
                "if (side * stamp < 0)" broken "${original}")
 reject("${broken}" "postcondition.*MergeOrder|proof-required.*MergeOrder")
@@ -1995,11 +2002,17 @@ reject("${broken}" "proof-required RootMatch")
 string(REPLACE "[hiA,loB,hiB,loA] if (hiA < loB || hiB < loA) { [] return 0; }"
                "[hiA,loB,hiB,loA] if (hiA <= loB || hiB < loA) { [] return 0; }" broken "${original}")
 reject("${broken}" "proof-required RootMatch")
-string(REPLACE "remaining > 3 && rows[3] == rowId ? 1 : 0;"
-               "remaining > 4 && rows[3] == rowId ? 1 : 0;" broken "${original}")
+string(REPLACE "(remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;"
+               "(remaining >= 5 ? rows[3]-rowId : 1) == 0 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
-string(REPLACE "prior < 0 && against > 0 || prior > 0 && against < 0"
-               "prior < 0 && against > 0 || prior > 0 && against > 0" broken "${original}")
+string(REPLACE "(remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;"
+               "(remaining >= 4 ? rows[3]-rowId : 0) == 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required.*ContainsRow")
+string(REPLACE "return prior * against < 0 ? 1 : 0;"
+               "return prior * against > 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required.*OpposingBound")
+string(REPLACE "if (prior == 3 || against == 3) { [] return 0; }"
+               "if (prior == 3 && against == 3) { [] return 0; }" broken "${original}")
 reject("${broken}" "proof-required.*OpposingBound")
 string(REPLACE "[boundSlots,position,side] boundSlots[position] = side;"
                "[boundSlots,position,side] boundSlots[7-position] = side;" broken "${original}")
@@ -2016,7 +2029,11 @@ reject("${broken}" "update-value ids")
 string(REPLACE "[ids,sides,i] ids[i] = sides[ids[i]];"
                "[ids,sides,i] ids[i] = sides[ids[7-i]];" broken "${original}")
 reject("${broken}" "update-value ids")
-string(REPLACE "if (sides[7] != first)" "if (sides[6] != first)" broken "${original}")
+string(REPLACE "(amount >= 8 ? (sides[7]-first)*(sides[7]-first) : 0)"
+               "(amount >= 8 ? (sides[6]-first)*(sides[6]-first) : 0)" broken "${original}")
+reject("${broken}" "proof-required.*CommonExtreme")
+string(REPLACE "(amount >= 8 ? (sides[7]-first)*(sides[7]-first) : 0)"
+               "(amount >= 7 ? (sides[7]-first)*(sides[7]-first) : 0)" broken "${original}")
 reject("${broken}" "proof-required.*CommonExtreme")
 # Validate the temporary end cursor and the slice window independently.
 string(REPLACE "peakWords <= 64"
@@ -2204,11 +2221,11 @@ reject("${broken}" "proof-required.*GuardInput")
 string(REPLACE "direct == 0 || position >= total"
                "direct == 0 || position > total" broken "${original}")
 reject("${broken}" "index-range.*lowInput")
-string(REPLACE "head == 33 && tail == 0) { [width] return width == 1"
-               "head == 33 && tail == 0) { [width] return width == 2" broken "${original}")
+string(REPLACE "if (width == 1) { [head,tail] return head == 33"
+               "if (width == 2) { [head,tail] return head == 33" broken "${original}")
 reject("${broken}" "proof-required.*GuardKind")
-string(REPLACE "head == 38 && tail == 38) { [width] return width == 2 ? 2"
-               "head == 38 && tail == 38) { [width] return width == 2 ? 3" broken "${original}")
+string(REPLACE "[head,tail] return head == 38 && tail == 38 ? 2"
+               "[head,tail] return head == 38 && tail == 38 ? 3" broken "${original}")
 reject("${broken}" "proof-required.*GuardKind")
 string(REPLACE "kind == 4 && test <= 0 ? operands[2]"
                "kind == 4 && test < 0 ? operands[2]" broken "${original}")

@@ -191,10 +191,9 @@ proc strictSide implements StrictSide {
     [side] return side;
 }
 
-// A result of 2 means the path must split. No enumeration of input
-// values is needed. A non-singleton interval is [0,1], [-1,0] or
-// [-1,1]. The endpoints of the last interval agree for == and !=,
-// so check its interior sign too.
+// Only >= and < are constant on [0,1], only <= and > on [-1,0].
+// All six predicates vary on [-1,1], including == and != at zero.
+// A result of 2 means the path must split.
 intent DecideRelation(predicate: 1..6 @Predicate, first: -1..1, last: -1..1) -> 0..2 {
     uses [Relation];
     requires first <= last;
@@ -205,13 +204,10 @@ intent DecideRelation(predicate: 1..6 @Predicate, first: -1..1, last: -1..1) -> 
         last == 0 ? (predicate == 3 ? 1 : predicate == 4 ? 0 : 2) : 2);
 }
 proc decideRelation implements DecideRelation {
-    [relation,predicate,first] var truth = relation(predicate,first);
-    [first,last] if (first == last) { [truth] return truth; }
-    [truth,relation,predicate,last] if (truth != relation(predicate,last)) { [] return 2; }
-    [first,last,truth,relation,predicate] if (first < 0 && last > 0 && truth != relation(predicate,0)) {
-        [] return 2;
-    }
-    [truth] return truth;
+    [first,last] if (first == last) { [relation,predicate,first] return relation(predicate,first); }
+    [first] if (first == 0) { [predicate] return predicate == 6 ? 1 : predicate == 1 ? 0 : 2; }
+    [last] if (last == 0) { [predicate] return predicate == 3 ? 1 : predicate == 4 ? 0 : 2; }
+    [] return 2;
 }
 
 // -1 and 1 encode strict inequalities, -2 and 2 permit equality.
@@ -259,7 +255,7 @@ proc mergeOrder implements MergeOrder {
 // A non-strict order is compatible with two signs. Discharge a
 // predicate only if both give the same answer. Two asks for a split.
 intent OrderAnswer(predicate: 1..6 @Predicate, known: -2..3) -> 0..2 {
-    uses [Relation];
+    uses [Relation,DecideRelation];
     ensures result == (known == 3 ? 2 :
         known == -2 ? (predicate == 3 ? 1 : predicate == 4 ? 0 : 2) :
         known == 2 ? (predicate == 6 ? 1 : predicate == 1 ? 0 : 2) :
@@ -269,11 +265,8 @@ intent OrderAnswer(predicate: 1..6 @Predicate, known: -2..3) -> 0..2 {
 }
 proc orderAnswer implements OrderAnswer {
     [known] if (known == 3) { [] return 2; }
-    [known] if (known == -2 || known == 2) {
-        [relation,predicate] var equal = relation(predicate,0);
-        [relation,predicate,known,equal] if (relation(predicate,known < 0 ? -1 : 1) != equal) { [] return 2; }
-        [equal] return equal;
-    }
+    [known] if (known == -2) { [decideRelation,predicate] return decideRelation(predicate,-1,0); }
+    [known] if (known == 2) { [decideRelation,predicate] return decideRelation(predicate,0,1); }
     [relation,predicate,known] return relation(predicate,known);
 }
 
@@ -326,27 +319,26 @@ proc initialOrder implements InitialOrder {
 // Establish a strict relation to one operand of a completed sum or
 // difference without evaluating the difference again. Zero step or
 // an interval that includes zero gives no strict evidence (3).
+// Each sign flip contributes 1 - 2*bit. Only addition can exchange operands.
 intent StepOrder<i64>(minus: 0..1, matchX: 0..1, matchY: 0..1, reverse: 0..1,
     loX: -9223372036854775808..9223372036854775807, hiX: -9223372036854775808..9223372036854775807,
     loY: -9223372036854775808..9223372036854775807, hiY: -9223372036854775808..9223372036854775807) -> -1..3 {
     uses [];
     ensures result == (loX > hiX || loY > hiY ? 3 :
-        matchX == 1 ? (loY > 0 ? (minus == reverse ? 1 : -1) :
-                       hiY < 0 ? (minus == reverse ? -1 : 1) : 3) :
-        minus == 0 && matchY == 1 ? (loX > 0 ? (reverse == 0 ? 1 : -1) :
-                                     hiX < 0 ? (reverse == 0 ? -1 : 1) : 3) : 3);
+        matchX == 1 ? (loY > 0 ? (1 - 2*minus)*(1 - 2*reverse) :
+                       hiY < 0 ? -((1 - 2*minus)*(1 - 2*reverse)) : 3) :
+        minus < matchY ? (loX > 0 ? 1 - 2*reverse :
+                        hiX < 0 ? -(1 - 2*reverse) : 3) : 3);
 }
 proc stepOrder implements StepOrder {
     [loX,hiX,loY,hiY] if (loX > hiX || loY > hiY) { [] return 3; }
+    [reverse] var orientation = 1 - 2*reverse;
     [matchX] if (matchX == 1) {
-        [loY] if (loY > 0) { [minus,reverse] return minus != reverse ? -1 : 1; }
-        [hiY] if (hiY < 0) { [minus,reverse] return minus != reverse ? 1 : -1; }
-        [] return 3;
+        [minus,orientation] var stepDirection = (1 - 2*minus)*orientation;
+        [loY,hiY,stepDirection] return loY > 0 ? stepDirection : hiY < 0 ? -stepDirection : 3;
     }
-    [minus,matchY] if (minus == 1 || matchY == 0) { [] return 3; }
-    [loX] if (loX > 0) { [reverse] return reverse == 1 ? -1 : 1; }
-    [hiX] if (hiX < 0) { [reverse] return reverse == 1 ? 1 : -1; }
-    [] return 3;
+    [minus,matchY] if (minus >= matchY) { [] return 3; }
+    [loX,hiX,orientation] return loX > 0 ? orientation : hiX < 0 ? -orientation : 3;
 }
 
 // Return only the exact signed unit, with no negation of an input.

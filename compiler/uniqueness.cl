@@ -148,20 +148,21 @@ proc guardExcludesZero implements GuardExcludesZero {
 // denote !, &&, ||, ?: and 5 dispatches the six integer comparisons.
 intent GuardKind(head: 0..255, tail: 0..255, width: 0..8) -> 0..5 {
     uses [];
-    ensures result == (head == 33 && tail == 0 && width == 1 ? 1 :
-        head == 38 && tail == 38 && width == 2 ? 2 :
-        head == 124 && tail == 124 && width == 2 ? 3 :
-        head == 63 && tail == 58 && width == 3 ? 4 :
-        width == 2 && ((head == 60 || head == 62) && (tail == 0 || tail == 61) ||
-        (head == 33 || head == 61) && tail == 61) ? 5 : 0);
+    ensures result == (width == 1 ? (head == 33 && tail == 0 ? 1 : 0) :
+        width == 3 ? (head == 63 && tail == 58 ? 4 : 0) :
+        width != 2 ? 0 :
+        head == 38 && tail == 38 ? 2 :
+        head == 124 && tail == 124 ? 3 :
+        (head == 60 || head == 62) && (tail == 0 || tail == 61) ||
+        (head == 33 || head == 61) && tail == 61 ? 5 : 0);
 }
 proc guardKind implements GuardKind {
-    [head,tail] if (head == 33 && tail == 0) { [width] return width == 1 ? 1 : 0; }
-    [head,tail] if (head == 38 && tail == 38) { [width] return width == 2 ? 2 : 0; }
-    [head,tail] if (head == 124 && tail == 124) { [width] return width == 2 ? 3 : 0; }
-    [head,tail] if (head == 63 && tail == 58) { [width] return width == 3 ? 4 : 0; }
+    [width] if (width == 1) { [head,tail] return head == 33 && tail == 0 ? 1 : 0; }
+    [width] if (width == 3) { [head,tail] return head == 63 && tail == 58 ? 4 : 0; }
     [width] if (width != 2) { [] return 0; }
-    [head,tail] return (head == 60 || head == 62) && (tail == 0 || tail == 61) ||
+    [head,tail] return head == 38 && tail == 38 ? 2 :
+        head == 124 && tail == 124 ? 3 :
+        (head == 60 || head == 62) && (tail == 0 || tail == 61) ||
         (head == 33 || head == 61) && tail == 61 ? 5 : 0;
 }
 
@@ -413,19 +414,17 @@ proc groupRow implements GroupRow {
 }
 
 // Compare identities in blocks of four. A partial block contributes
-// only its live prefix. A nonpositive remaining count excludes it.
+// only its live prefix. A missing second factor contributes 1.
+// A product is zero exactly on a hit. Each difference is in -32767..32767.
 intent ContainsRow(rows[4]: 0..32767, remaining: -2..8, rowId: 33..32767) -> 0..1 {
     uses [];
-    ensures result == (remaining > 0 && rows[0] == rowId ||
-        remaining > 1 && rows[1] == rowId || remaining > 2 && rows[2] == rowId ||
-        remaining > 3 && rows[3] == rowId ? 1 : 0);
+    ensures result == (remaining >= 1 && (rows[0]-rowId) * (remaining >= 2 ? rows[1]-rowId : 1) == 0 ||
+        remaining >= 3 && (rows[2]-rowId) * (remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0);
 }
 proc containsRow implements ContainsRow {
     [remaining,rows,rowId] return
-        remaining > 0 && rows[0] == rowId ||
-        remaining > 1 && rows[1] == rowId ||
-        remaining > 2 && rows[2] == rowId ||
-        remaining > 3 && rows[3] == rowId ? 1 : 0;
+        remaining >= 1 && (rows[0]-rowId) * (remaining >= 2 ? rows[1]-rowId : 1) == 0 ||
+        remaining >= 3 && (rows[2]-rowId) * (remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;
 }
 
 // A maximum is an input dominating every candidate, a minimum an
@@ -506,32 +505,27 @@ proc projectSides implements ProjectSides {
     [] return 0;
 }
 
+// Each live squared difference is in 0..4. Their sum is zero exactly
+// when every active side equals the first. Never read inactive entries.
 intent CommonExtreme(sides[8]: 0..2, amount: 2..8) -> -1..0 {
     uses [];
-    ensures result == (sides[0] != 0 && sides[0] == sides[1] &&
-        (amount <= 2 || sides[2] == sides[0]) &&
-        (amount <= 3 || sides[3] == sides[0]) &&
-        (amount <= 4 || sides[4] == sides[0]) &&
-        (amount <= 5 || sides[5] == sides[0]) &&
-        (amount <= 6 || sides[6] == sides[0]) &&
-        (amount <= 7 || sides[7] == sides[0]) ? -1 : 0);
+    ensures result == (sides[0] != 0 && (sides[1]-sides[0])*(sides[1]-sides[0]) +
+        (amount >= 3 ? (sides[2]-sides[0])*(sides[2]-sides[0]) : 0) +
+        (amount >= 4 ? (sides[3]-sides[0])*(sides[3]-sides[0]) : 0) +
+        (amount >= 5 ? (sides[4]-sides[0])*(sides[4]-sides[0]) : 0) +
+        (amount >= 6 ? (sides[5]-sides[0])*(sides[5]-sides[0]) : 0) +
+        (amount >= 7 ? (sides[6]-sides[0])*(sides[6]-sides[0]) : 0) +
+        (amount >= 8 ? (sides[7]-sides[0])*(sides[7]-sides[0]) : 0) == 0 ? -1 : 0);
 }
 proc commonExtreme implements CommonExtreme {
     [sides] var first = sides[0];
-    [first,sides] if (first == 0 || sides[1] != first) { [] return 0; }
-    [amount] if (amount == 2) { [] return -1; }
-    [sides,first] if (sides[2] != first) { [] return 0; }
-    [amount] if (amount == 3) { [] return -1; }
-    [sides,first] if (sides[3] != first) { [] return 0; }
-    [amount] if (amount == 4) { [] return -1; }
-    [sides,first] if (sides[4] != first) { [] return 0; }
-    [amount] if (amount == 5) { [] return -1; }
-    [sides,first] if (sides[5] != first) { [] return 0; }
-    [amount] if (amount == 6) { [] return -1; }
-    [sides,first] if (sides[6] != first) { [] return 0; }
-    [amount] if (amount == 7) { [] return -1; }
-    [sides,first] if (sides[7] != first) { [] return 0; }
-    [] return -1;
+    [sides,first,amount] return first != 0 && (sides[1]-first)*(sides[1]-first) +
+        (amount >= 3 ? (sides[2]-first)*(sides[2]-first) : 0) +
+        (amount >= 4 ? (sides[3]-first)*(sides[3]-first) : 0) +
+        (amount >= 5 ? (sides[4]-first)*(sides[4]-first) : 0) +
+        (amount >= 6 ? (sides[5]-first)*(sides[5]-first) : 0) +
+        (amount >= 7 ? (sides[6]-first)*(sides[6]-first) : 0) +
+        (amount >= 8 ? (sides[7]-first)*(sides[7]-first) : 0) == 0 ? -1 : 0;
 }
 
 // If other <= actual and every candidate for actual is <= other, then
@@ -539,14 +533,12 @@ proc commonExtreme implements CommonExtreme {
 // against a single candidate may discharge only that candidate.
 intent OpposingBound(prior: -2..3, against: -2..3) -> 0..1 {
     uses [];
-    ensures result == (against == 0 ? 1 :
-        (prior == -1 || prior == -2) && (against == 1 || against == 2) ? 1 :
-        (prior == 1 || prior == 2) && (against == -1 || against == -2) ? 1 : 0);
+    ensures result == (against == 0 || prior != 3 && against != 3 && prior * against < 0 ? 1 : 0);
 }
 proc opposingBound implements OpposingBound {
     [against] if (against == 0) { [] return 1; }
     [prior,against] if (prior == 3 || against == 3) { [] return 0; }
-    [prior,against] return prior < 0 && against > 0 || prior > 0 && against < 0 ? 1 : 0;
+    [prior,against] return prior * against < 0 ? 1 : 0;
 }
 
 // Squaring is one-to-one on either side of zero. It is only valid to
