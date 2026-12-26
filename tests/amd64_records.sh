@@ -146,10 +146,21 @@ round() {
     done
     return 1
 }
-for mode in ordinary separate; do
-    if [ "$mode" = ordinary ]; then set --; else set -- --separate; fi
-    cp "$work/original" "$app"
-    cp "$work/source" "$work/client.cl"
+# Check both whole records and a projection whose implementation
+# precedes the declaration. A changed child type must invalidate a
+# warm build even if every expanded field and every source file match.
+sed 's/a:Pair/a:Box/;s/a\./a.info./g;s/Pair{a}/Pair{a.info}/' \
+    "$work/source" > "$work/nested-client"
+cp "$work/original" "$work/nested-app"
+echo 'record Box(info:Pair);' >> "$work/nested-app"
+for mode in ordinary separate nested nested-separate; do
+    case "$mode" in *separate) set -- --separate ;; *) set -- ;; esac
+    case "$mode" in
+      nested*) base=$work/nested-app; client=$work/nested-client ;;
+      *) base=$work/original; client=$work/source ;;
+    esac
+    cp "$base" "$app"
+    cp "$client" "$work/client.cl"
     native "$seed" build "$app" pack "$@" --incremental -o "$work/first" \
         <"$work/request" 2>"$work/reply" &
     pid=$!
@@ -159,13 +170,21 @@ for mode in ordinary separate; do
     printf '%s\n' "$work/same" >&3
     round 0 2
     cmp "$work/first" "$work/same"
-    sed 's/Pair(left:0..9,right:0..9)/Pair(right:0..9,left:0..9)/' "$work/original" > "$app"
+    sed 's/Pair(left:0..9,right:0..9)/Pair(right:0..9,left:0..9)/' "$base" > "$app"
     printf '%s\n' "$work/changed" >&3
     round 2 0
     test "$(native "$work/changed" 1 2)" = 21
     native "$seed" build "$app" pack "$@" -o "$work/fresh"
     cmp "$work/fresh" "$work/changed"
-    sed 's/Pair{a}/Reversed{a}/' "$work/source" > "$work/client.cl"
+    case "$mode" in
+      nested*)
+        sed 's/info:Pair/info:Reversed/' "$app" > "$work/wrong"
+        cp "$work/wrong" "$app"
+        error='record-binding a.info' ;;
+      *)
+        sed 's/Pair{a}/Reversed{a}/' "$work/source" > "$work/client.cl"
+        error='record-binding a' ;;
+    esac
     printf '%s\n' "$work/rejected" >&3
     exec 3>&-
     cat <&4 > "$work/error"
@@ -173,7 +192,7 @@ for mode in ordinary separate; do
     status=0
     wait "$pid" || status=$?
     test "$status" = 1
-    grep -Fq 'record-binding a' "$work/error"
+    grep -Fq "$error" "$work/error"
     test ! -e "$work/rejected"
     rm "$work/first" "$work/same" "$work/changed" "$work/fresh"
 done
@@ -227,7 +246,7 @@ event_bad 'event-parameter' 's/Request(line/Request(extra:0..1, line/'
 event_bad 'event-parameter' 's/@InputStatus/@Other/'
 event_bad 'event-enum Line' 's/Line, End/End, Line/'
 event_bad 'expected' 's/input.line/"input".line/'
-event_bad 'expected' 's/input.line/input.line.extra/'
+event_bad 'event-parameter input.line.extra' 's/input.line/input.line.extra/'
 event_bad 'expected' 's/Line, End/Line.Dot, End/'
 event_bad 'expected' 's/exports \[admit\]/exports [admit.fake]/'
 event_bad 'expected' 's/reads \[stdin\]/reads [stdin.fake]/'
@@ -313,3 +332,88 @@ for mode in ordinary separate; do
     rm "$work/cold" "$work/warm"
 done
 echo 'AMD64 record event fields, parameter boundaries and warm checks passed'
+
+# A three-level parameter crosses a module boundary as two projections.
+# The array is writable only at the contracted index.
+sample=examples/shipment.clproj
+native "$seed" records "$sample" --separate > "$work/nested"
+cmp examples/shipment.records.json "$work/nested"
+native "$seed" context "$sample" --links --require-records "$work/nested" > "$work/all"
+grep -Fq "\"recordFields\":$(cat "$work/nested")" "$work/all"
+native "$seed" context "$sample" unload job.cargo.box.units --links > "$work/leaf"
+grep -Fq '"matches":[2]' "$work/leaf"
+grep -Fq '"name":"shelf.stock","access":"readwrite"' "$work/leaf"
+native "$seed" build "$sample" unload --strict --separate --module Warehouse \
+    --require-records "$work/nested" -o "$work/ship"
+test "$(native "$work/ship" box 6 7 8)" = '6 13 8'
+test "$(native "$work/ship" '' 6 7 8)" = '0 7 8'
+native "$seed" contracts "$sample" > "$work/ship-lock"
+cp examples/parcel.cl examples/parcel_rules.cl examples/shipment.cl "$work/"
+sed 's/Cargo/Freight/g' "$sample" > "$app"
+native "$seed" check "$app" --require-contracts "$work/ship-lock" > "$work/out"
+reject record-mismatch check "$app" --require-records "$work/nested"
+sed 's/box:Parcel/box:Twin/' "$sample" > "$app"
+echo 'record Twin(label:string, units:0..50 @Pieces);' >> "$app"
+reject 'record-binding job.cargo.box' build "$app" unload --separate -o "$work/rejected"
+cp "$sample" "$app"
+sed 's/,job.cargo.box.units,/,job.cargo.box,/' examples/shipment.cl > "$work/shipment.cl"
+reject 'missing-dependency job.cargo.box.units' check "$app"
+sed 's/Parcel{job.cargo.box}/Parcel{job.cargo.box./' examples/shipment.cl > "$work/shipment.cl"
+reject 'record-projection Parcel' check "$app"
+cp examples/shipment.cl "$work/"
+invalid_type() {
+    cp "$sample" "$app"
+    echo "$2" >> "$app"
+    reject "$1" build "$app" unload -o "$work/rejected"
+}
+invalid_type 'record-type Unknown' 'record Broken(a:Unknown);'
+invalid_type 'record-cycle' 'record Loop(a:Loop);'
+invalid_type 'record-cycle' 'record First(a:Second); record Second(b:First);'
+invalid_type 'duplicate-field a' 'record Repeated(a:Parcel,a:Shelf);'
+invalid_type 'arity' 'record Large(a:Shipment,b:Shipment,c:Shipment);'
+invalid_type 'arity' 'record Large(a:Shelf,b:Shelf,c:Shelf,d:Shelf,e:Shelf,f:Shelf,g:Shelf,h:Shelf,i:Shelf);'
+invalid_type 'record-syntax' 'record Broken(a:Shelf,b:",");'
+
+# T{x}.p.q and T{x.p}.q must not share a descriptor.
+cat > "$work/view.cl" <<'EOF'
+intent View(x:T) -> 0..99 { uses []; ensures result==x.p.q*10+x.q; }
+fn view implements View { return [x.p.q,x.q] = x.p.q*10+x.q; }
+fn wrap implements Wrap { return [view,x.p.p.q,x.p.q] = view(T{x.p}); }
+intent Wrap(x:W) -> 0..99 { uses [View]; ensures result==x.p.p.q*10+x.p.q; }
+EOF
+echo 'project ["view.cl"]; record T(p:R,q:0..9); record W(p:T); record R(q:0..9);' > "$app"
+native "$seed" build "$app" wrap -o "$work/deep"
+test "$(native "$work/deep" 1 2)" = 12
+
+# The qualified name limit includes the root and every separator.
+echo 'project ["leaf.cl"];' > "$app"
+path=x
+i=1
+while [ "$i" -lt 31 ]; do
+    echo "record T$i(a:T$((i+1)));" >> "$app"
+    i=$((i+1))
+    path=$path.a
+done
+echo 'record T31(a:0..9);' >> "$app"
+cat > "$work/leaf.cl" <<EOF
+intent Leaf(x:T1) -> 0..9 { uses []; ensures result==$path.a; }
+fn leaf implements Leaf { return [$path.a] = $path.a; }
+EOF
+native "$seed" build "$app" leaf -o "$work/max"
+test "$(native "$work/max" 9)" = 9
+sed 's/(x:T1)/(xx:T1)/' "$work/leaf.cl" > "$work/long-leaf.cl"
+sed 's/"leaf.cl"/"long-leaf.cl"/' "$app" > "$work/over.clproj"
+reject record-field-limit check "$work/over.clproj"
+
+# Event fields must consume the whole outer parameter, including when
+# the request itself begins with a text and status pair.
+sed 's/state\./state.gate./g;s/input\./input.req./g' examples/admission.clproj > "$app"
+echo 'record State(gate:GateState); record Envelope(req:Request);' >> "$app"
+sed 's/state\./state.gate./g;s/input\./input.req./g;s/state:GateState/state:State/;s/input:Request/input:Envelope/' \
+    examples/admission.cl > "$work/admission.cl"
+native "$seed" build "$app" admit --separate -o "$work/nested-gate"
+printf 'enter\nenter\n' | native "$work/nested-gate" 1 2 > "$work/out"
+printf '2\n2\n2\n' | cmp - "$work/out"
+sed 's/Envelope(req/Envelope(header:0..1,req/' "$app" > "$work/split.clproj"
+reject event-parameter build "$work/split.clproj" admit -o "$work/rejected"
+echo 'AMD64 nested record fields, child projections and events passed'

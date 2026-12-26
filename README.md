@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.265/codelang-1.265-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.265/codelang-1.265-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.266/codelang-1.266-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.266/codelang-1.266-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -304,8 +304,32 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 - `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
 - `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
-- 記錄目前用作輸入參數，欄位可為具範圍與單位的整數、字串或固定長度的整數陣列。每個欄位占一個參數位置，整個函數合計最多八個位置。`實例名.欄位名` 含點號最多 63 個字元。命令列依宣告順序傳值。編譯器不在執行期配置記錄物件。
-- 含記錄宣告的專案啟用嚴格驗證。尚未支援巢狀記錄、整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+- 記錄用作輸入參數。欄位可以是其他具名記錄、具範圍與單位的整數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
+- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。尚未支援整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+
+#### 將巢狀記錄交給現有函數
+
+[倉庫模組](examples/shipment.cl)的 `unload(job:Shipment)` 接收一張送貨單。它把其中的包裹與目標貨架交給原來的 `receive`。在[專案清單](examples/shipment.clproj)中，`Shipment` 和 `Cargo` 共用前面的 `Parcel` 和 `Shelf` 定義。
+
+```text
+record Shipment(cargo:Cargo, target:Shelf);
+record Cargo(box:Parcel);
+```
+
+```text
+[receive,job.cargo.box.label,job.cargo.box.units,job.target.stock]
+    return receive(Parcel{job.cargo.box},Shelf{job.target});
+```
+
+`Parcel{job.cargo.box}` 選取一整筆包裹。依賴清單仍要列出標籤和數量，`updates` 仍要指明可寫的庫存格。編譯器在編譯時展開這些路徑，執行時不配置記錄物件。
+
+```sh
+./clself context examples/shipment.clproj unload job.cargo.box.units --links
+./clself build examples/shipment.clproj unload --separate --require-records examples/shipment.records.json -o unload
+./unload box 6 7 8
+```
+
+輸出 `6 13 8`。查詢結果中的第 2 個綁定是包裹數量。[欄位清單](examples/shipment.records.json)以 `type` 標出最外層的 `Shipment`，以 `"nested":["Cargo","Parcel"]` 依序列出中間型別。只改中間型別的名字也會觸發 `--require-records`。沒有中間型別的欄位省略 `nested`。
 
 #### 在事件處理函數中使用記錄
 
@@ -328,7 +352,7 @@ printf 'enter\nskip\nenter\nenter\n' | ./admit 1 3
 初始人數為 1，容量為 3。輸出依序為 `2`、`2`、`3`、`3`、`3`。最後一行是正常結束時的人數。若以 `4 3` 啟動，程式在讀取輸入前以狀態碼 2 退出。
 
 - `invariant` 只列出前置條件實際讀取的持久欄位。即使多個欄位屬於同一筆記錄，仍須分開列名。
-- 事件輸入占用簽章末端的一或兩個位置，必須從完整參數的開頭開始。可以用一筆雙欄記錄，也可以用兩個各占一格的參數。編譯器會拒絕把同一筆記錄拆成啟動引數和逐行輸入，單用 `--events` 也遵守這條規則。
+- 事件輸入占用簽章末端的一或兩個位置，必須從最外層參數的開頭開始。可以用一筆雙欄記錄，也可以用兩個各占一格的參數。編譯器會拒絕把同一筆記錄拆成啟動引數和逐行輸入，單用 `--events` 也遵守這條規則。
 - `--require-events` 核對事件介面、依賴和處理契約。若還要固定記錄的型別名與欄位次序，可同時使用 `--require-records`。
 
 ### 選用的 C11 建置工具

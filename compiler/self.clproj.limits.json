@@ -115,9 +115,9 @@
 "traceNodes":{"statements":13,"expressions":108,"dependencySlots":80},
 "localGraph":{"statements":9,"expressions":50,"dependencySlots":55},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
-"manifest":{"statements":181,"expressions":639,"dependencySlots":584},
+"manifest":{"statements":246,"expressions":928,"dependencySlots":798},
 "resolve":{"statements":217,"expressions":1019,"dependencySlots":885},
-"loadProgram":{"statements":279,"expressions":1400,"dependencySlots":1052},
+"loadProgram":{"statements":302,"expressions":1551,"dependencySlots":1151},
 "verify":{"statements":33,"expressions":136,"dependencySlots":162},
 "reuseProof":{"statements":27,"expressions":106,"dependencySlots":118},
 "proveUpdate":{"statements":34,"expressions":186,"dependencySlots":170},
@@ -177,5 +177,5 @@
 "mSession":{"statements":106,"expressions":315,"dependencySlots":276},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":285,"expressions":1063,"dependencySlots":850}
+"machine":{"statements":285,"expressions":1071,"dependencySlots":852}
 }}
