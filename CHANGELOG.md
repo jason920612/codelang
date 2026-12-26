@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.283
+
+Windows 和 Linux AMD64 的事件專案可以宣告 `reserve cells(capacity,event)`。擴容在處理事件前完成，失敗時保留舊資料和容量，處理函數仍可編輯並讀回資料。詳見[場景範例](examples/grow_scene.clproj)和[審查紀錄](AUDIT.md#1283-amd64-跨事件擴容)。
+
 ## 1.282
 
 Windows 和 Linux AMD64 的受檢程序可以用 `-> heap data` 和 `return data` 把新陣列的所有權交給呼叫端。可直接配置或使用呼叫端預留的容量。詳見[範例](examples/heap_return.cl)和[審查紀錄](AUDIT.md#1282-amd64-傳回堆積陣列)。

@@ -132,8 +132,8 @@
 "traceNodes":{"statements":13,"expressions":108,"dependencySlots":80},
 "localGraph":{"statements":9,"expressions":50,"dependencySlots":55},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
-"manifest":{"statements":247,"expressions":951,"dependencySlots":805},
-"resolve":{"statements":242,"expressions":1147,"dependencySlots":980},
+"manifest":{"statements":254,"expressions":971,"dependencySlots":822},
+"resolve":{"statements":258,"expressions":1282,"dependencySlots":1051},
 "loadProgram":{"statements":556,"expressions":2966,"dependencySlots":2215},
 "verify":{"statements":45,"expressions":192,"dependencySlots":212},
 "reuseProof":{"statements":28,"expressions":111,"dependencySlots":122},
@@ -190,7 +190,7 @@
 "mGuard":{"statements":4,"expressions":14,"dependencySlots":19},
 "mElements":{"statements":14,"expressions":40,"dependencySlots":55},
 "mCheckedCall":{"statements":17,"expressions":54,"dependencySlots":65},
-"mApplication":{"statements":75,"expressions":291,"dependencySlots":276},
+"mApplication":{"statements":102,"expressions":393,"dependencySlots":369},
 "mBoundary":{"statements":65,"expressions":207,"dependencySlots":205},
 "mPublish":{"statements":86,"expressions":261,"dependencySlots":239},
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
@@ -198,5 +198,5 @@
 "mSession":{"statements":106,"expressions":315,"dependencySlots":276},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":323,"expressions":1208,"dependencySlots":964}
+"machine":{"statements":331,"expressions":1227,"dependencySlots":983}
 }}

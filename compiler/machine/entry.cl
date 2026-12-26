@@ -257,7 +257,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -328,6 +328,38 @@ unverified proc mApplication(f) uses [mEventStorage,mHeapUse,lengthSlot,mPush,mP
             [mGuard,input] mGuard(input,"bad");
         }
         [mEmit,mLocal,startup] mEmit(mLocal(startup,1));
+        // Each dispatch borrows a new view of the persistent owner.
+        // Ignore smaller requests, overflow and allocation failure.
+        [mEventPolicy] var owner=mEventPolicy[9];
+        [owner] if (owner) {
+            [lengthSlot,parameterRow,s,owner] var cap=lengthSlot[parameterRow(s*8+owner)];
+            [mFresh,mNext] var dispatch=mFresh(mNext);
+            [mImm,upper,s,cap] mImm(1,upper[s*8+cap]);
+            [mRip,dispatch] mRip("cmp rax rcx ja",dispatch);
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mEmit,mLocal,cap] mEmit(mLocal(cap,0));
+            [mRip,dispatch] mRip("cmp rax rcx jae",dispatch);
+            [mRip] mRip("call","try_heap");
+            [mRip,dispatch] mRip("test rax je",dispatch);
+            // Copy the complete old view before releasing it. The
+            // operating system supplies a zeroed suffix.
+            [mEmit,mPush] mEmit(mPush(0));
+            [mEmit,mRR] mEmit(mRR(137,7,0));
+            [mEmit,mLocal,owner] mEmit(mLocal(owner,0));
+            [mEmit,mRR] mEmit(mRR(137,6,0));
+            [mEmit,mLocal,cap] mEmit(mLocal(cap,0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mRaw] mRaw("f3 48 a5");
+            [mEmit,mLocal,cap] mEmit(mLocal(cap,0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mEmit,mLocal,owner] mEmit(mLocal(owner,0));
+            [mRip] mRip("call","free");
+            [mEmit,mPop] mEmit(mPop(0));
+            [mEmit,mLocal,owner] mEmit(mLocal(owner,1));
+            [mEmit,mLocal,startup] mEmit(mLocal(startup,0));
+            [mEmit,mLocal,cap] mEmit(mLocal(cap,1));
+            [mMark,dispatch] mMark(dispatch);
+        }
         [reported] if (reported) {
             [mEmit,mLocal,startup] mEmit(mLocal(startup+1,2));
         }

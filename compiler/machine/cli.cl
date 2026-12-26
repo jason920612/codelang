@@ -357,6 +357,12 @@ unverified proc machine() uses [mSavedField,mCatalog,mCatalogName,mSavedEffect,m
         }
         [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
+        [mEventPolicy] if (mEventPolicy[6]) {
+            [put] put(",\"reserve\":{\"view\":"); [quote,mEventPolicy] quote(mEventPolicy[6]);
+            [put] put(",\"capacity\":"); [quote,mEventPolicy] quote(mEventPolicy[7]);
+            [put] put(",\"request\":"); [quote,mEventPolicy] quote(mEventPolicy[8]);
+            [put] put("}");
+        }
         [put] put(",\"effects\":");
         [rolling] if (rolling) { [put,mSavedEffect,handler] put(mSavedEffect[handler]); }
         else { [effectRecord,handler] effectRecord(handler,2); }

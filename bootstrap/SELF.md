@@ -111,6 +111,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 `./clself build examples/scene.clproj scene --separate -o scene` 建置可跨事件保存資料的範例。執行 `./scene 3 0 0` 後逐行輸入 `42`、`16`、`-1`，會依序收到 `1`、`2`、`42`。Linux 可用 `sh tests/amd64_event_views.sh ./clself` 驗收。
 
+用 `./clself build examples/grow_scene.clproj scene --strict --separate -o growing` 建置可擴容的場景。執行 `./growing 1 0 0` 後依序輸入 `-42`、`2`、`-71`、`-1000001`，輸出應為 `1`、`2`、`2`、`42`。Linux 可用 `sh tests/amd64_event_reserve.sh ./clself` 驗收多次擴容、配置失敗與資料保存。
+
 Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物的動態切片 SSE2 指令、增量重定位、奇數尾端與依序求值。
 
 ## 在 AMD64 按模組建置

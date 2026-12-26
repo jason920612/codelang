@@ -1269,11 +1269,45 @@ proc mEventGuard implements EventGuard {
     [callee,handler,predicate] return callee!=handler ? 0 : predicate;
 }
 
+// An event may grow one named view before dispatch. The payload must
+// be a plain integer in the same units as its immutable length. The
+// supplied capacity name is checked against the view declaration.
+intent EventReservation(view:0..8199, startup:0..7, length:0..7,
+        named:0..1, zeroFits:0..1, integerInput:0..1, sameInput:0..1,
+        sameUnit:0..1) -> 0..7 {
+    uses [];
+    ensures result==(view>=8 && length<view%8 && view%8<startup && named==1 &&
+        zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0)
+        && (result==0 || length<result && result<startup);
+}
+proc mEventReservation implements EventReservation {
+    [view,length,startup] if (view<8 || length>=view%8 || view%8>=startup) { [] return 0; }
+    [named,zeroFits,integerInput,sameInput,sameUnit,view] return
+        named==1 && zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0;
+}
+
+// A stronger capacity preserves a lower bound on the capacity.
+// Other occurrences are rejected, including any reference to a
+// replaced mapping. An unrelated predicate is unchanged by growth.
+intent EventGrowthReference(view:0..7, length:0..7, position:0..6,
+        comparison:string, directRight:0..1) -> 0..1 {
+    uses [];
+    ensures result==(view==0 || position!=view && (position!=length ||
+        directRight==1 && (comparison=="<" || comparison=="<=")) ? 1 : 0);
+}
+proc mEventGrowthReference implements EventGrowthReference {
+    [view] if (view==0) { [] return 1; }
+    [view,position] if (view==position) { [] return 0; }
+    [position,length,directRight,comparison] return position!=length ||
+        directRight==1 && (comparison=="<" || comparison=="<=") ? 1 : 0;
+}
+
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
 // Source row, handler, line parameter, invariant list, optional status
 // parameter and the exclusive end of the persistent argument prefix.
-buffer mEventPolicy[6];
+// Optional reservation: view, capacity, request and resolved view slot.
+buffer mEventPolicy[10];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -1472,6 +1506,14 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
                     [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
                     [need] need("invariant");
                     [mEventPolicy,edges] mEventPolicy[3] = edges();
+                    [readWord] if (readWord("reserve")) {
+                        [mEventPolicy,readWord] mEventPolicy[6]=readWord(-2);
+                        [need] need("(");
+                        [mEventPolicy,readWord] mEventPolicy[7]=readWord(-2);
+                        [need] need(",");
+                        [mEventPolicy,readWord] mEventPolicy[8]=readWord(-2);
+                        [need] need(")");
+                    }
                     [mFlags] mFlags[9] = 1;
                 } else {
                     [fieldIndex] if (fieldIndex==3 || fieldIndex==6) {
@@ -1626,7 +1668,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -1826,6 +1868,27 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         }
         [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
         [mEventId,f] if (mEventId[0]==f) {
+            [] var sizeSlot=0;
+            [mEventPolicy] if (mEventPolicy[6]) {
+                [writeTarget,parameter,s,mEventPolicy] var outputPos=writeTarget(parameter[s*8,8],s,mEventPolicy[6]);
+                [outputPos] var viewRow=16384+outputPos;
+                [s,mEventPolicy] var requestPos=s*8+mEventPolicy[5];
+                [lengthSlot,viewRow] sizeSlot=lengthSlot[viewRow];
+                [mEventPolicy,mEventReservation,outputPos,sizeSlot,lengthName,viewRow,lower,upper,realVar,requestPos,paramUnit,s] mEventPolicy[9]=
+                    mEventReservation(outputPos,mEventPolicy[5],sizeSlot,lengthName[viewRow]==mEventPolicy[7],
+                        lower[outputPos]<=0 && upper[outputPos]>=0,
+                        !mEventPolicy[4] && !realVar[16384+requestPos] && paramUnit[requestPos]!="$string",
+                        mEventPolicy[8]==mEventPolicy[2],paramUnit[requestPos]==paramUnit[s*8+sizeSlot]);
+                [mEventPolicy] if (!mEventPolicy[9]) { [issue,mEventPolicy] issue(mEventPolicy[0],"event-reserve",mEventPolicy[6]); }
+                // Never change the bound of a second mapping.
+                [s] var otherPos=s*8;
+                [otherPos,requestPos] while (otherPos<requestPos) {
+                    [otherPos,outputPos,lengthName,mEventPolicy] if (otherPos!=outputPos && lengthName[16384+otherPos]==mEventPolicy[7]) {
+                        [issue,mEventPolicy,parameter,otherPos] issue(mEventPolicy[0],"event-shared-length",parameter[otherPos]);
+                    }
+                    [otherPos] otherPos=otherPos+1;
+                }
+            }
             // Each source expression is a contiguous postorder tree.
             // Start at its leftmost leaf, including nested index and
             // slice operands. Check the list even on a proof cache hit.
@@ -1835,6 +1898,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [mEventReference,op,first,slot,mEventPolicy] var mark = mEventReference(op[first],slot[first],mEventPolicy[5]);
                 [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
                 [mark] if (mark) {
+                    [mEventGrowthReference,mEventPolicy,sizeSlot,mark,op,pre,s,first,child] if (!mEventGrowthReference(
+                        mEventPolicy[9],sizeSlot,mark-1,op[pre[s]],first==child[pre[s]*8+1])) {
+                        [issue,loc,first,val] issue(loc[first],"event-growth-invariant",val[first]);
+                    }
                     [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
                 }
                 [first] first = first+1;

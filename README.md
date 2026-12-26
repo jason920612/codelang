@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.282/codelang-1.282-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.282/codelang-1.282-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.283/codelang-1.283-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.283/codelang-1.283-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -170,7 +170,20 @@ printf '%s\n' 42 16 -2 -1 -3 0 | ./scene 3 0 0
 
 依序輸出 `1 2 16 42 -1 2`，每個數字占一行。三個啟動引數分別代表容量、填入所有格子的初值，以及目前的有效筆數。Windows 可使用 `@('42','16','-2','-1','-3','0') | .\scene.exe 3 0 0`。
 
-事件入口每個動態陣列接收一個初值，即使長度為零也會檢查。陣列長度由前面的唯讀整數參數決定。啟動時只配置一次，每次處理事件都會借用同一份資料。啟動時若無法配置，程式會在讀取事件前結束。執行期間可更新內容，容量固定。程式結束時由作業系統回收。
+事件入口每個動態陣列接收一個初值，即使長度為零也會檢查。陣列長度由前面的唯讀整數參數決定。啟動時只配置一次，每次處理事件都會借用同一份資料。啟動時若無法配置，程式會在讀取事件前結束。預設可更新內容，容量固定。程式結束時由作業系統回收。
+
+#### 在事件之間擴容
+
+若載入資料時還不知道最終筆數，可在[專案](examples/grow_scene.clproj)裡宣告 `invariant [used,capacity] reserve cells(capacity,event)`。每次執行[處理函數](examples/grow_scene.cl)前，程式會比較整數事件值與目前容量。值較大且未超過容量參數的上限時，才嘗試配置。成功會保留舊資料、新增部分清零，然後更新容量。失敗、超限或請求較小時都保留原陣列。處理函數讀到的是實際容量，可以決定下一步。
+
+```sh
+./clself build examples/grow_scene.clproj scene --strict --separate -o scene
+printf '%s\n' -42 2 -71 1048577 -1000001 -3000099 -1000001 -1000002 0 | ./scene 1 0 0
+```
+
+依序輸出 `1 2 2 2 42 99 99 71 2`。範例用負數 `-1` 到 `-1000000` 追加正整數，正數要求容量，`0` 讀取筆數。`-1000001` 和 `-1000002` 讀取前兩筆，`-3000099` 將第一筆改成 99。超限請求 `1048577` 回傳舊容量 2。逐筆讀回時可以將標準輸出存檔。
+
+每個事件專案可指定一個陣列。容量參數須由它單獨使用，元素範圍必須包含零。請求須為與容量同單位的整數事件。入口不變式不得讀取這個陣列，若使用容量，只能將它放在最外層 `<` 或 `<=` 的直接右側，例如 `used[0]<=capacity`。擴容只會提高這個上界，因此保留原有不變式。`events` 報告會列出 `reserve` 的三個名稱，`--require-events` 也檢查這項宣告。
 
 #### 讓事件函數處理輸入結束與錯誤
 
