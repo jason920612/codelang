@@ -503,12 +503,13 @@ proc traceRoot implements TraceRoot {
 
 // A write through an array argument is also a read of that argument.
 // Index expressions, literal widths and other operands are read only.
-intent TraceInputMode(contractId: 0..1024, writes: 0..16) -> 1..3 {
+intent TraceInputMode(contractId: 0..1024, writes[8]: 0..16, position: 0..7, total: 1..8) -> 1..3 {
     uses [];
-    ensures result == (contractId != 0 && writes != 0 ? 3 : 1);
+    requires position < total;
+    ensures result == (contractId != 0 && writes[position] != 0 ? 3 : 1);
 }
 fn traceInputMode implements TraceInputMode {
-    return [contractId,writes] = contractId == 0 || writes == 0 ? 1 : 3;
+    return [contractId,writes,position] = contractId == 0 || writes[position] == 0 ? 1 : 3;
 }
 
 // Every edge has an ordered position and a strictly earlier child.

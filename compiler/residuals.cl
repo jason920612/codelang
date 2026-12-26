@@ -73,11 +73,10 @@ fn negativePart implements NegativePart {
     return [x] = x < 0 ? x : 0;
 }
 
-intent LowerEnvelope<i64>(terms[16]: -54043195528445952..54043195528445952, base: -54043195528445952..54043195528445952)
-    -> -918734323983581184..54043195528445952 {
+intent LowerEnvelope<i64>(terms[16]: -54043195528445952..54043195528445952)
+    -> -864691128455135232..0 {
     uses [NegativePart];
-    ensures result == base
-        + terms[0] * ((54043195528445952 - terms[0]) / 54043195528445953)
+    ensures result == terms[0] * ((54043195528445952 - terms[0]) / 54043195528445953)
         + terms[1] * ((54043195528445952 - terms[1]) / 54043195528445953)
         + terms[2] * ((54043195528445952 - terms[2]) / 54043195528445953)
         + terms[3] * ((54043195528445952 - terms[3]) / 54043195528445953)
@@ -95,8 +94,7 @@ intent LowerEnvelope<i64>(terms[16]: -54043195528445952..54043195528445952, base
         + terms[15] * ((54043195528445952 - terms[15]) / 54043195528445953);
 }
 fn lowerEnvelope implements LowerEnvelope {
-    return [base,negativePart,terms] = base
-        + negativePart(terms[0])
+    return [negativePart,terms] = negativePart(terms[0])
         + negativePart(terms[1])
         + negativePart(terms[2])
         + negativePart(terms[3])
@@ -285,6 +283,8 @@ proc applyBound implements ApplyBound {
 // wanted / fact != 0 exactly when |wanted| >= |fact|, including ties.
 // Zero rejects a zero target or a pair with no integral ratio. Only a
 // nonzero result may select rows for the full sixteen-coordinate check.
+// Record the first cell of each selected row.
+// At most 32767*16 + 15 = 524287 can be addressed.
 intent PivotScale<i64>(plan[16]: -9223372036854775808..9223372036854775807,
                        premise: 1..32, value: 1..32767,
                        fact: -18014398509481984..18014398509481984,
@@ -293,21 +293,21 @@ intent PivotScale<i64>(plan[16]: -9223372036854775808..9223372036854775807,
     uses [];
     requires fact != 0;
     updates plan[0] = wanted / fact != 0 ? 0 : 1;
-    updates plan[1] = wanted / fact != 0 ? value : premise;
-    updates plan[2] = wanted / fact != 0 ? premise : value;
+    updates plan[1] = wanted / fact != 0 ? value*16 : premise*16;
+    updates plan[2] = wanted / fact != 0 ? premise*16 : value*16;
     ensures result == (wanted / fact != 0 ? (wanted % fact == 0 ? wanted / fact : 0) :
         wanted != 0 && fact % wanted == 0 ? fact / wanted : 0);
 }
 proc pivotScale implements PivotScale {
     [wanted,fact] if (wanted / fact != 0) {
         [plan] plan[0] = 0;
-        [plan,value] plan[1] = value;
-        [plan,premise] plan[2] = premise;
+        [plan,value] plan[1] = value*16;
+        [plan,premise] plan[2] = premise*16;
         [wanted,fact] return wanted % fact == 0 ? wanted / fact : 0;
     }
     [plan] plan[0] = 1;
-    [plan,premise] plan[1] = premise;
-    [plan,value] plan[2] = value;
+    [plan,premise] plan[1] = premise*16;
+    [plan,value] plan[2] = value*16;
     [wanted] if (wanted == 0) { [] return 0; }
     [fact,wanted] return fact % wanted == 0 ? fact / wanted : 0;
 }
@@ -334,110 +334,54 @@ proc projectionPair implements ProjectionPair {
     [remaining] return remaining;
 }
 
-// Every term equals its negative part plus its positive part. Thus
-// lower + upper = 2*base + sum(terms). Compute only the lower envelope.
-// The contract uses the integer indicator for x < 0 from NegativePart.
-// da = ka * sideA and db = kb * sideB belong to {-1,0,1}.
-// Each positive premise adds at least one to a lower endpoint. Each
-// negative premise subtracts at least one from an upper endpoint.
-// (1+da)*(1+db) is positive exactly when neither premise is negative.
-// (1-da)*(1-db) tests the opposite direction. Both products fit 0..4.
-// In units of 3 * 2^54 the sum is in [-18,18] and the lower envelope
-// in [-17,1]. Their difference fits [-19,35], with room for both signs.
+// Each residual coordinate lies in [-R,R] with R = 3*2^54.
+// Negative terms contribute to the lower endpoint. Subtracting that
+// subtotal from the full sum gives the positive terms for the upper.
+// Even if the subtotal is independent, base + sum - negative lies
+// in [-17R,33R]. Each signed premise adjusts the endpoint by at most one.
 intent ProjectFact<i64>(left[1]: -9223372036854775808..9223372036854775807,
     right[1]: -9223372036854775808..9223372036854775807,
     terms[16]: -54043195528445952..54043195528445952,
-    base: -54043195528445952..54043195528445952, ka: -1..1, kb: -1..1, sideA: -1..1, sideB: -1..1) -> 0..0 {
-    uses [LowerEnvelope,PremiseSign];
-    updates left[0] = (1 + ka*sideA) * (1 + kb*sideB) > 0 && (base
-        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
-        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
-        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
-        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
-        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
-        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
-        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
-        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
-        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
-        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
-        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
-        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
-        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
-        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
-        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
-        + terms[15]*((54043195528445952 - terms[15])/54043195528445953) + ka*sideA + kb*sideB) > left[0] ?
+    base: -54043195528445952..54043195528445952, negative: -864691128455135232..0,
+    da: -1..1, db: -1..1) -> 0..0 {
+    uses [];
+    requires negative == terms[0] * ((54043195528445952 - terms[0]) / 54043195528445953)
+        + terms[1] * ((54043195528445952 - terms[1]) / 54043195528445953)
+        + terms[2] * ((54043195528445952 - terms[2]) / 54043195528445953)
+        + terms[3] * ((54043195528445952 - terms[3]) / 54043195528445953)
+        + terms[4] * ((54043195528445952 - terms[4]) / 54043195528445953)
+        + terms[5] * ((54043195528445952 - terms[5]) / 54043195528445953)
+        + terms[6] * ((54043195528445952 - terms[6]) / 54043195528445953)
+        + terms[7] * ((54043195528445952 - terms[7]) / 54043195528445953)
+        + terms[8] * ((54043195528445952 - terms[8]) / 54043195528445953)
+        + terms[9] * ((54043195528445952 - terms[9]) / 54043195528445953)
+        + terms[10] * ((54043195528445952 - terms[10]) / 54043195528445953)
+        + terms[11] * ((54043195528445952 - terms[11]) / 54043195528445953)
+        + terms[12] * ((54043195528445952 - terms[12]) / 54043195528445953)
+        + terms[13] * ((54043195528445952 - terms[13]) / 54043195528445953)
+        + terms[14] * ((54043195528445952 - terms[14]) / 54043195528445953)
+        + terms[15] * ((54043195528445952 - terms[15]) / 54043195528445953);
+    updates left[0] = (1 + da) * (1 + db) > 0 && base + negative + da + db > left[0] ?
+        base + negative + da + db : left[0];
+    updates right[0] = (1 - da) * (1 - db) > 0 && (base
+        + terms[0] + terms[1] + terms[2] + terms[3]
+        + terms[4] + terms[5] + terms[6] + terms[7]
+        + terms[8] + terms[9] + terms[10] + terms[11]
+        + terms[12] + terms[13] + terms[14] + terms[15] - negative + da + db) < right[0] ?
         (base
-        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
-        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
-        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
-        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
-        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
-        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
-        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
-        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
-        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
-        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
-        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
-        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
-        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
-        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
-        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
-        + terms[15]*((54043195528445952 - terms[15])/54043195528445953) + ka*sideA + kb*sideB) : left[0];
-    updates right[0] = (1 - ka*sideA) * (1 - kb*sideB) > 0 && ((base + base
         + terms[0] + terms[1] + terms[2] + terms[3]
         + terms[4] + terms[5] + terms[6] + terms[7]
         + terms[8] + terms[9] + terms[10] + terms[11]
-        + terms[12] + terms[13] + terms[14] + terms[15]) - (base
-        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
-        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
-        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
-        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
-        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
-        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
-        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
-        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
-        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
-        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
-        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
-        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
-        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
-        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
-        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
-        + terms[15]*((54043195528445952 - terms[15])/54043195528445953)) + ka*sideA + kb*sideB) < right[0] ?
-        ((base + base
-        + terms[0] + terms[1] + terms[2] + terms[3]
-        + terms[4] + terms[5] + terms[6] + terms[7]
-        + terms[8] + terms[9] + terms[10] + terms[11]
-        + terms[12] + terms[13] + terms[14] + terms[15]) - (base
-        + terms[0]*((54043195528445952 - terms[0])/54043195528445953)
-        + terms[1]*((54043195528445952 - terms[1])/54043195528445953)
-        + terms[2]*((54043195528445952 - terms[2])/54043195528445953)
-        + terms[3]*((54043195528445952 - terms[3])/54043195528445953)
-        + terms[4]*((54043195528445952 - terms[4])/54043195528445953)
-        + terms[5]*((54043195528445952 - terms[5])/54043195528445953)
-        + terms[6]*((54043195528445952 - terms[6])/54043195528445953)
-        + terms[7]*((54043195528445952 - terms[7])/54043195528445953)
-        + terms[8]*((54043195528445952 - terms[8])/54043195528445953)
-        + terms[9]*((54043195528445952 - terms[9])/54043195528445953)
-        + terms[10]*((54043195528445952 - terms[10])/54043195528445953)
-        + terms[11]*((54043195528445952 - terms[11])/54043195528445953)
-        + terms[12]*((54043195528445952 - terms[12])/54043195528445953)
-        + terms[13]*((54043195528445952 - terms[13])/54043195528445953)
-        + terms[14]*((54043195528445952 - terms[14])/54043195528445953)
-        + terms[15]*((54043195528445952 - terms[15])/54043195528445953)) + ka*sideA + kb*sideB) : right[0];
+        + terms[12] + terms[13] + terms[14] + terms[15] - negative + da + db) : right[0];
     ensures result == 0;
 }
 proc projectFact implements ProjectFact {
-    [lowerEnvelope,terms,base] var lowerBound = lowerEnvelope(terms,base);
-    [base,terms,lowerBound] var upperBound = (base + base
+    [base,negative,da,db] var lowCandidate = base + negative + da + db;
+    [base,terms,negative,da,db] var highCandidate = base
         + terms[0] + terms[1] + terms[2] + terms[3]
         + terms[4] + terms[5] + terms[6] + terms[7]
         + terms[8] + terms[9] + terms[10] + terms[11]
-        + terms[12] + terms[13] + terms[14] + terms[15]) - lowerBound;
-    [premiseSign,ka,sideA] var da = premiseSign(ka,sideA);
-    [premiseSign,kb,sideB] var db = premiseSign(kb,sideB);
-    [lowerBound,da,db] var lowCandidate = lowerBound + da + db;
-    [upperBound,da,db] var highCandidate = upperBound + da + db;
+        + terms[12] + terms[13] + terms[14] + terms[15] - negative + da + db;
     [left,da,db,lowCandidate] left[0] = (1 + da) * (1 + db) > 0 && lowCandidate > left[0] ? lowCandidate : left[0];
     [right,da,db,highCandidate] right[0] = (1 - da) * (1 - db) > 0 && highCandidate < right[0] ? highCandidate : right[0];
     [] return 0;

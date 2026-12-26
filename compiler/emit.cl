@@ -223,7 +223,7 @@ unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scr
 }
 // The entry boundary has checked the contract. Proof-only loop annotations
 // and range constraints generate no runtime instructions.
-unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
+unverified proc emitFlow(i,asText) uses [bindingText,target,slot,varUnit,executable,statementAfter,put,action,showExpr,rhs,emitFlow,yes,no,num,varSlot,extent,lhs,after] {
     [put] put("{\n");
     [executable,statementAfter,i] i = executable(i,statementAfter[i]);
     [i] while (i) {
@@ -248,10 +248,9 @@ unverified proc emitFlow(i,asText) uses [target,slot,varUnit,executable,statemen
             }
             [extent,i] if (extent[i]) { [put] put("{0}"); }
             else { [showExpr,rhs,i,text] showExpr(rhs[i],text ? 3 : 2); }
-            [put] put(";\n");
             [k,text] if (k=="var" && text) {
-                [put] put("const char *v"); [num,varSlot,i] num(varSlot[i]); [put] put("=s"); [num,varSlot,i] num(varSlot[i]); [put] put(".data;\n");
-            }
+                [put,bindingText,varSlot,i] stream put(bindingText("0123456789",varSlot[i],1,5));
+            } else { [put] put(";\n"); }
         }
         [executable,statementAfter,after,i] i = executable(after[i],statementAfter[after[i]]);
     }

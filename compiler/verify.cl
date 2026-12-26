@@ -57,31 +57,33 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
     [b] return b;
 }
 // Nonrecursive scratch. PivotScale publishes the orientation and two
-// row numbers here. ProjectionPair publishes two weights. Consume either
+// row offsets here. ProjectionPair publishes two weights. Consume either
 // plan before ResidualTerms overwrites all 16 entries for ProjectFact.
 // ProjectEquations reuses this scratch between scans, never during one.
 buffer residualRow[16];
-unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,rowExcess,origin,delta,issue,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
-    [opaque,v] if (opaque[v]) { [refineOrder,v] return refineOrder(v); }
-    [rowExcess,origin,v,delta] if (rowExcess(origin[v],delta[v*16,16])) {
-        [issue,at] issue(at,"proof-required","coefficient limit");
-    }
-    // With both multipliers zero this projects the row itself.
-    [projectFact,lo,v,hi,delta,origin] projectFact(lo[v,1],hi[v,1],delta[v*16,16],origin[v],0,0,0,0);
-    [] var j = 1;
-    [j,facts] while (j<=facts[0]) {
-        // An affine fact contributes once with each sign. Use the same
-        // weight for the entire row, its constant and the premise.
-        [affineFact,choiceKind,j] var weight = affineFact(choiceKind[j]);
-        [weight] while (weight) {
-            [residualTerms,residualRow,delta,v,j,weight] residualTerms(
-                residualRow,delta[v*16,16],delta[j*16,16],delta[j*16,16],weight,0);
-            [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,weight,direction] projectFact(
-                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],origin[j],weight,0),
-                weight,0,direction[j],direction[j]);
-            [weight] weight = weight==1 ? -1 : 0;
+unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,rowExcess,origin,delta,issue,facts,residualTerms,residualRow,projectFact,residualTerm,direction,lowerEnvelope] {
+    [opaque,v] if (!opaque[v]) {
+        [rowExcess,origin,v,delta] if (rowExcess(origin[v],delta[v*16,16])) {
+            [issue,at] issue(at,"proof-required","coefficient limit");
         }
-        [j] j = j+1;
+        // The subtotal must be computed on the exact row being projected.
+        [projectFact,lo,v,hi,delta,origin,lowerEnvelope] projectFact(
+            lo[v,1],hi[v,1],delta[v*16,16],origin[v],lowerEnvelope(delta[v*16,16]),0,0);
+        [] var j = 1;
+        [j,facts] while (j<=facts[0]) {
+            // A non-affine fact starts at zero. The other sequence is
+            // 1, -1, 0. Row zero supplies the unused second premise.
+            [affineFact,choiceKind,j] var weight = affineFact(choiceKind[j]);
+            [weight] while (weight) {
+                [residualTerms,residualRow,delta,v,j,weight] residualTerms(
+                    residualRow,delta[v*16,16],delta[j*16,16],delta[0,16],weight,0);
+                [projectFact,lo,v,hi,residualRow,residualTerm,origin,j,weight,direction,lowerEnvelope] projectFact(
+                    lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[j],0,weight,0),
+                    lowerEnvelope(residualRow),weight*direction[j],0);
+                [weight] weight = (weight+1)/-2;
+            }
+            [j] j = j+1;
+        }
     }
     [refineOrder,v] return refineOrder(v);
 }
@@ -234,7 +236,7 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
 // A single affine fact may bound a scaled copy of its linear part.
 // The first nonzero fact axis proposes the orientation and the ratio. A
 // match requires all 16 axes, with the constants handled separately.
-unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,pivotScale,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,projectionPair,residualTerms,residualRow,projectFact,residualTerm] {
+unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,pivotScale,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,projectionPair,residualTerms,residualRow,projectFact,residualTerm,lowerEnvelope,premiseSign] {
     [rangeState,lo,v,hi,left,right] var verdict = rangeState(lo[v],hi[v],left,right);
     [] var a = 1;
     [verdict,opaque,v,a,facts] while (!verdict && !opaque[v] && a<=facts[0]) {
@@ -243,15 +245,16 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
             [charged] if (!charged) { [error] error("proof-budget"); }
             [firstAxis,delta,a] var j = firstAxis(delta[a*16,16]);
             [j] if (j<16) {
-                // Entries 0..2 hold the inverse flag, dividend and divisor.
+                // Entries 0..2 hold the inverse flag and both coefficient offsets.
                 [pivotScale,residualRow,a,v,delta,j] var scale =
                     pivotScale(residualRow,a,v,delta[a*16+j],delta[v*16+j]);
                 [scale,zeroMultiple,delta,residualRow] if (scale &&
-                    zeroMultiple(scale,delta[residualRow[1]*16,16],delta[residualRow[2]*16,16])) {
-                    [residualRow,dividedBound,origin,v,a,scale,direction,scaledBound] var endpoint =
+                    zeroMultiple(scale,delta[residualRow[1],16],delta[residualRow[2],16])) {
+                    [applyBound,lo,v,hi,residualRow,dividedBound,origin,a,scale,direction,scaledBound] applyBound(
+                        lo[v,1],hi[v,1],
                         residualRow[0] ? dividedBound(origin[v],origin[a],scale,direction[a]) :
-                                  scaledBound(origin[v],origin[a],scale,direction[a]);
-                    [applyBound,lo,v,hi,endpoint,scale,direction,a] applyBound(lo[v,1],hi[v,1],endpoint,scale,direction[a]);
+                                         scaledBound(origin[v],origin[a],scale,direction[a]),
+                        scale,direction[a]);
                     [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
                 }
             }
@@ -271,9 +274,9 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
                         [residualRow] var kb = residualRow[2];
                         [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
                             residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
-                        [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction] projectFact(
+                        [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction,lowerEnvelope,premiseSign] projectFact(
                             lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[a],origin[b],ka,kb),
-                            ka,kb,direction[a],direction[b]);
+                            lowerEnvelope(residualRow),premiseSign(ka,direction[a]),premiseSign(kb,direction[b]));
                         [projectionPair,residualRow,direction,a,b,remaining] remaining =
                             projectionPair(residualRow,remaining,direction[a],direction[b]);
                     }
@@ -482,17 +485,13 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,ide
         // Use the declared result range only for a square of result
         // itself. A shifted or nested square can cross zero elsewhere.
         [k,op,next,slot,r] if (k=="*" && op[next]=="id" && slot[next]==r) {
-            [] var rootLo = -1;
-            [] var rootHi = 1;
-            [b,op,identical,child] if (b && op[b]=="*" && identical(child[b*8],child[b*8+1])) {
-                [child,b] var rootExpr = child[b*8];
-                [op,rootExpr,slot,inputs,s] if ((op[rootExpr]=="id" || op[rootExpr]=="at") && slot[rootExpr]<inputs[s]) {
-                    [rootExpr] term = rootExpr;
-                    [lower,s,slot,rootExpr] rootLo = lower[s*8+slot[rootExpr]];
-                    [upper,s,slot,rootExpr] rootHi = upper[s*8+slot[rootExpr]];
-                }
-            }
-            [squareSide,outLo,s,outHi,rootLo,rootHi] var side = squareSide(outLo[s],outHi[s],rootLo,rootHi);
+            // Zero is its own square. Every other candidate needs two
+            // identical factors on the independent side of the equation.
+            [b,op,val,identical,child] term = b && op[b]=="num" && !val[b] ? b :
+                b && op[b]=="*" && identical(child[b*8],child[b*8+1]) ? child[b*8] : 0;
+            [squareSide,outLo,s,outHi,term,op,val,slot,inputs,lower,upper] var side =
+                squareSide(outLo[s],outHi[s],term ? op[term] : "",val[term],slot[term],inputs[s],
+                    lower[s*8,8],upper[s*8,8]);
             [side,term] return side==1 ? term : side;
         }
         // Adding two copies is multiplication by two.

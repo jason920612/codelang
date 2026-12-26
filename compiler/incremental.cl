@@ -81,6 +81,8 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
     }
     // Raw and contracted blocks use the same executable projection.
     // Mode 2 omits proof-only clauses and keeps the array layout.
+    // Both blocks and nodes use fully parenthesized source expressions.
+    // A literal -1 differs from -(1), and only text gets quotes.
     [body,f] var i = body[f];
     [i] if (i) {
         [showBlock,i] showBlock(i,2,0);
@@ -98,7 +100,7 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
         [] var j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {
             [order,f,j] var n = order[f*32+j];
-            [put] put("|"); [num,n,f] num(n-f*32); [quote,nodeName,n] quote(nodeName[n]); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],1);
+            [put] put("|"); [num,n,f] num(n-f*32); [quote,nodeName,n] quote(nodeName[n]); [showExpr,nodeExpr,n] showExpr(nodeExpr[n],0);
             [j] j = j+1;
         }
     }

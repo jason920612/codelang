@@ -432,15 +432,18 @@ proc functionHead implements FunctionHead {
 
 // Modes 0/1 start serial/parallel bindings. Modes 2/3 end the final/intermediate
 // binding. Only an intermediate string needs a data alias. Mode 4 returns the result.
-intent BindingText(digits: string, position: 0..39, asText: 0..1, mode: 0..4) -> string {
+// Only the unpadded procedure alias has mode / 5 == 1. It requires
+// a string and can use all 64 slots instead of 8 parameters + 32 nodes.
+intent BindingText(digits: string, position: 0..63, asText: 0..1, mode: 0..5) -> string {
     uses [WidthText];
-    requires digits == "0123456789";
+    requires digits == "0123456789" && position <= 39 + 24 * (mode / 5) && asText >= mode / 5;
     ensures result == (mode == 2 || (mode == 3 && asText == 0) ? ";\n" :
         (mode < 2 ? (asText == 1 ? "    struct cl_string s" : "    long long v") :
         mode == 4 ? (asText == 1 ? "    return s" : "    return v") :
-        ";\n    const char *v" + (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + " = s") +
+        (mode == 5 ? ";\nconst char *v" : ";\n    const char *v") +
+        (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + (mode == 5 ? "=s" : " = s")) +
         (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) +
-        (mode == 4 ? ";\n}\n" : mode == 3 ? ".data;\n" : mode == 0 ? " = " : ""));
+        (mode == 4 ? ";\n}\n" : mode >= 3 ? ".data;\n" : mode == 0 ? " = " : ""));
 }
 proc bindingText implements BindingText {
     [mode,asText] if (mode == 2 || (mode == 3 && asText == 0)) { [] return ";\n"; }
@@ -451,6 +454,9 @@ proc bindingText implements BindingText {
     }
     [mode] if (mode == 4) {
         [asText,index] return (asText == 1 ? "    return s" : "    return v") + index + ";\n}\n";
+    }
+    [mode] if (mode == 5) {
+        [index] return ";\nconst char *v" + index + "=s" + index + ".data;\n";
     }
     [index] return ";\n    const char *v" + index + " = s" + index + ".data;\n";
 }

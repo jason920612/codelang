@@ -128,11 +128,12 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
                 traceBits[(key-1)/32,1],callMask((key-1)%32),traceCalls[0,1],traceCalls[rowId,1],key,rowId);
         }
     }
+    [count,e] var operands = count[e];
     [] var j = 0;
-    [j,count,e] while (j<count[e]) {
-        [traceExpr,traceOperand,child,e,j,count,raw,traceInputMode,calleeSpec,updateCount,pass] traceExpr(
-            traceOperand(child[e*8,8],e,j,count[e]),raw,
-            traceInputMode(calleeSpec,updateCount[calleeSpec*8+j]),pass);
+    [j,operands] while (j<operands) {
+        [traceExpr,traceOperand,child,e,j,operands,raw,traceInputMode,calleeSpec,updateCount,pass] traceExpr(
+            traceOperand(child[e*8,8],e,j,operands),raw,
+            calleeSpec ? traceInputMode(calleeSpec,updateCount[calleeSpec*8,8],j,operands) : 1,pass);
         [pass] if (pass) { [] pass = 2; }
         [j] j = j+1;
     }
@@ -143,9 +144,9 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
     [put] put(",\"line\":"); [num,sourceLine,loc,e] num(sourceLine(loc[e]));
     [put] put(",\"inputs\":[");
     [] j = 0;
-    [j,count,e] while (j<count[e]) {
+    [j,operands] while (j<operands) {
         [j] if (j) { [put] put(","); }
-        [num,traceOperand,child,e,j,count] num(traceOperand(child[e*8,8],e,j,count[e]));
+        [num,traceOperand,child,e,j,operands] num(traceOperand(child[e*8,8],e,j,operands));
         [j] j = j+1;
     }
     [put] put("]");
@@ -157,14 +158,13 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
     [k] if (k=="text") { [put] put(",\"value\":"); [quote,val,e] quote(val[e]); }
     [k] if (k=="call") {
         [put] put(",\"callee\":"); [quote,val,e] quote(val[e]);
-        [put] put(",\"builtin\":"); [put,g] put(g ? "false" : "true");
-        [put] put(",\"parameters\":[");
+        [put,g] put(g ? ",\"builtin\":false,\"parameters\":[" : ",\"builtin\":true,\"parameters\":[");
         [] j = 0;
-        [g,j,count,e] while (g && j<count[e]) {
+        [g,j,operands] while (g && j<operands) {
             [j] if (j) { [put] put(","); }
             [put] put("{\"binding\":"); [num,traceParameter,j,arity,g] num(traceParameter(j,arity[g]));
             [put] put(",\"name\":"); [quote,local,traceParameterCell,g,j,arity] quote(local[traceParameterCell(g,j,arity[g])]);
-            [traceInputMode,calleeSpec,updateCount,j] var inputMode = traceInputMode(calleeSpec,updateCount[calleeSpec*8+j]);
+            [traceInputMode,calleeSpec,updateCount,j,operands] var inputMode = traceInputMode(calleeSpec,updateCount[calleeSpec*8,8],j,operands);
             [put] put(",\"access\":"); [quote,inputMode] quote(inputMode==3 ? "readwrite" : "read");
             [put] put("}");
             [j] j = j+1;

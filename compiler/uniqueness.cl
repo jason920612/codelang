@@ -543,20 +543,28 @@ proc opposingBound implements OpposingBound {
     [prior,against] return prior * against < 0 ? 1 : 0;
 }
 
-// Squaring is one-to-one on either side of zero. It is only valid to
-// substitute the other root when both operands are on the same side.
-intent SquareSide<i64>(loR: -9223372036854775808..9223372036854775807,
-                       hiR: -9223372036854775808..9223372036854775807,
-                       loX: -9223372036854775808..9223372036854775807,
-                       hiX: -9223372036854775808..9223372036854775807) -> -1..1 {
+// Squaring is injective on each closed half-axis. A literal zero is
+// the sole root even across both signs. Substitute a candidate only
+// when its own side is known, never from the slot of a computed node.
+intent SquareSide<i64>(loR: -9223372036854775808..9223372036854775807, hiR: -9223372036854775808..9223372036854775807,
+    kind: string, value: -9223372036854775808..9223372036854775807, position: 0..63, total: 0..8,
+    lowInput[8]: -9223372036854775808..9223372036854775807, highInput[8]: -9223372036854775808..9223372036854775807) -> -1..1 {
     uses [];
-    ensures result == (loR < 0 && hiR > 0 ? 0 :
-        loR >= 0 && loX >= 0 || hiR <= 0 && hiX <= 0 ? 1 : -1);
+    ensures result == (kind == "num" && value == 0 ? 1 :
+        loR < 0 && hiR > 0 ? 0 :
+        kind == "num" ? (loR >= 0 && value >= 0 || hiR <= 0 && value <= 0 ? 1 : -1) :
+        (kind == "id" || kind == "at") && position < total &&
+        (loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0) ? 1 : -1);
 }
 proc squareSide implements SquareSide {
-    [loR,loX] if (loR >= 0 && loX >= 0) { [] return 1; }
-    [hiR,hiX] if (hiR <= 0 && hiX <= 0) { [] return 1; }
-    [loR,hiR] return loR >= 0 || hiR <= 0 ? -1 : 0;
+    [kind,value] if (kind == "num" && value == 0) { [] return 1; }
+    [loR,hiR] if (loR < 0 && hiR > 0) { [] return 0; }
+    [kind] if (kind == "num") {
+        [loR,value,hiR] return loR >= 0 && value >= 0 || hiR <= 0 && value <= 0 ? 1 : -1;
+    }
+    [kind,position,total] if (kind != "id" && kind != "at" || position >= total) { [] return -1; }
+    [loR,lowInput,position,hiR,highInput] return
+        loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0 ? 1 : -1;
 }
 
 // The shortcut is for a solved equality on the entry state. Even when

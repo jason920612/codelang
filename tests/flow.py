@@ -1100,6 +1100,20 @@ fn caller implements Caller {{ return [identity,x{forward}] = identity(x{forward
     wide("result * -(1) == 1 * 1", bounds="-1..1", value="-1", caller="1", error="proof-required Caller")
     for bounds in ["0..3037000499", "-3037000499..0"]:
         wide("result * result == x * x", bounds=bounds, caller="x")
+    # A written square supplies its literal root only on the correct
+    # half-axis. Zero is unique even when the result range spans both.
+    for n, bounds in [(3037000499, "0..3037000499"), (-3037000499, "-3037000499..0")]:
+        wide(f"result * result == {n} * {n}", bounds=bounds, value=str(n), caller=str(n))
+        graph.write_bytes(invoke(clc, "graph", src, "--strict"))
+        invoke(clc, "check", graph, "--strict")
+    for zero in ("0", "0 * 0"):
+        wide("result * result == " + zero, bounds="-9223372036854775808..9223372036854775807",
+             value="0", caller="0")
+    wide("result * result == 4 * 4", bounds="-4..4", value="4", error="intent-uniqueness-unproved")
+    wide("result * result == -4 * -4", bounds="0..4", value="4", caller="-4", error="proof-required Caller")
+    wide("result * result == 4", bounds="0..4", value="2", caller="4", error="proof-required Caller")
+    wide("result * result == 0", bounds="-1..1", value="1", error="postcondition Identity")
+    wide("result * result == 3037000500 * 3037000500", value="0", error="overflow")
     # Opposite half-axes touch at zero. Only the nonnegative root is
     # permitted, so the caller's claim fails at x = -1.
     src.write_text("""intent Root<i64>(x: -1..0) -> 0..1 {

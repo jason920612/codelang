@@ -1396,7 +1396,7 @@ def check_update_placement(contracts, buffers):
 
 
 def check_expression_mutations(procedures, buffers, mutate_body):
-    view = ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", ["at", "count", "e"]]
+    view = ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", "operands"]
     for name, before, after in [
         ("traceExpr", ["call", "num", view],
          ["call", "num", [*view[:2], ["slice", "child", ["*", "e", 7], 8], *view[3:]]]),
@@ -2416,6 +2416,7 @@ def check(source, graph, effects):
                             ("traceOperand", "ensures"), ("traceOperand", "requires"),
                             ("guardBranch", "ensures"), ("guardBranch", "uses"),
                             ("guardInput", "ensures"), ("guardInput", "inputs"),
+                            ("squareSide", "ensures"), ("squareSide", "inputs"),
                             ("guardTruth", "ensures"), ("zeroPredicate", "ensures"),
                             ("guardExcludesZero", "ensures"), ("excludesZero", "ensures"),
                             ("relation", "ensures"), ("orderSign", "ensures"), ("comparisonCode", "requires"),
@@ -2694,7 +2695,8 @@ def check(source, graph, effects):
                             ("runtimeEntry", "ensures"), ("runtimeEntry", "requires"), ("bindingText", "uses"),
                             ("resultDeclaration", "ensures"), ("resultDeclaration", "requires"),
                             ("moduleArgument", "inputs"),
-                            ("bindingText", "ensures"), ("tempDeclaration", "uses"), ("tempDeclaration", "requires"),
+                            ("bindingText", "requires"), ("bindingText", "ensures"),
+                            ("tempDeclaration", "uses"), ("tempDeclaration", "requires"),
                             ("tempDeclaration", "ensures"), ("literalDeclaration", "inputs"),
                             ("literalDeclaration", "ensures"),
                             ("moduleArgument", "uses"), ("moduleArgument", "requires"), ("moduleArgument", "ensures"),
@@ -2746,7 +2748,8 @@ def check(source, graph, effects):
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("moduleSignature", ["text", "V v_"], ["text", "V b_"]),
             ("bodyKey", ["call", "showBlock", "i", 2, 0], ["call", "showBlock", "i", 1, 0]),
-            ("bodyKey", ["call", "showExpr", ["at", "nodeExpr", "n"], 1], ["call", "showExpr", ["at", "nodeExpr", "j"], 1]),
+            ("bodyKey", ["call", "showExpr", ["at", "nodeExpr", "n"], 0], ["call", "showExpr", ["at", "nodeExpr", "j"], 0]),
+            ("bodyKey", ["call", "showExpr", ["at", "nodeExpr", "n"], 0], ["call", "showExpr", ["at", "nodeExpr", "n"], 2]),
             ("bodyKey", ["-", "n", ["*", "f", 32]], "n"),
             ("bodyKey", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
             ("bodyKey", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
@@ -2817,7 +2820,9 @@ def check(source, graph, effects):
             ("context", ["call", "showSource", "f", 1], ["call", "showSource", "f", 0]),
             ("reuseProof", ["call", "showSource", "f", 4], ["call", "showSource", "f", 1]),
             ("showBlock", ["text", " " * 73], ["text", " " * 72]),
-            ("showBlock", ["call", "showExpr", ["at", "rhs", "i"], ["!=", "json", 0]],
+            ("showBlock", ["call", "showExpr", ["at", "lhs", "i"], ["==", "json", 1]],
+                          ["call", "showExpr", ["at", "lhs", "i"], ["!=", "json", 0]]),
+            ("showBlock", ["call", "showExpr", ["at", "rhs", "i"], ["==", "json", 1]],
                           ["call", "showExpr", ["at", "rhs", "i"], "json"]),
             ("showBlock", ["?:", ["==", "k", ["text", "do"]], ["at", "rhs", "i"], ["at", "lhs", "i"]],
                           ["at", "rhs", "i"]),
@@ -3074,6 +3079,10 @@ def check(source, graph, effects):
             ("checkBox", ["call", "retSlot", ["at", "arity", "f"], ["at", "nodeCount", "f"]], 0),
             ("reducedFormula", ["at", "height", "b"], ["at", "height", "a"]),
             ("isolate", ["at", "height", "common"], ["at", "height", "next"]),
+            ("isolate", ["!", ["at", "val", "b"]], 1),
+            ("isolate", ["at", "op", "term"], ["at", "op", "a"]),
+            ("isolate", ["at", "val", "term"], ["at", "val", "b"]),
+            ("isolate", ["==", "side", 1], ["!=", "side", 0]),
             ("resolve", ["at", "height", ["at", "post", "s"]], ["at", "height", "s"]),
             ("resolve", ["call", "bindName", ["at", "pre", "s"], "f", 0, 0],
                         ["call", "bindName", ["at", "pre", "s"], "f", -1, 0]),
@@ -3123,6 +3132,8 @@ def check(source, graph, effects):
              ["call", "dataSlot", 0, ["at", "arity", "f"], "f", "n", ["at", "nodeCount", "f"]]),
             ("stepFlow", ["?:", "x", ["at", "yes", "i"], ["at", "no", "i"]],
              ["?:", "x", ["at", "no", "i"], ["at", "yes", "i"]]),
+            ("emitFlow", ["call", "bindingText", ["text", "0123456789"], ["at", "varSlot", "i"], 1, 5],
+                         ["call", "bindingText", ["text", "0123456789"], ["at", "varSlot", "i"], 1, 3]),
             ("emitFlow", ["at", "statementAfter", ["at", "no", "i"]], ["at", "statementAfter", "i"]),
             ("showBlock", ["call", "executable", "i", ["at", "statementAfter", "i"]], "i"),
             ("showBlock", ["&&", "json", "i"], ["&&", "json", ["at", "after", "i"]]),
@@ -3695,8 +3706,11 @@ def check(source, graph, effects):
         changed = mutate_body("proveUnique", ["call", "inRange", "diff", 0, 0], 1)
         rejects(lambda: check_contract_import(changed), "proveUnique: omitted difference check")
         for name, needle, replacement in [
-            ("inRange", ["slice", "delta", ["*", ["at", "residualRow", 2], 16], 16],
-                        ["slice", "delta", ["*", ["at", "residualRow", 1], 16], 16]),
+            ("inRange", ["slice", "delta", ["at", "residualRow", 2], 16],
+                        ["slice", "delta", ["at", "residualRow", 1], 16]),
+            ("inRange", ["call", "lowerEnvelope", "residualRow"], 0),
+            ("inRange", ["call", "premiseSign", "kb", ["at", "direction", "b"]],
+                        ["call", "premiseSign", "ka", ["at", "direction", "b"]]),
             ("inRange", ["call", "affineFact", ["at", "choiceKind", "b"]], 1),
             ("inRange", ["at", "delta", ["+", ["*", "a", 16], "j"]],
                         ["at", "delta", ["+", ["*", "v", 16], "j"]]),
@@ -3713,13 +3727,17 @@ def check(source, graph, effects):
             ("inRange", ["==", "verdict", 1], "verdict"),
             ("refine", ["call", "rowExcess", ["at", "origin", "v"], ["slice", "delta", ["*", "v", 16], 16]], 0),
             ("refine", ["call", "projectFact", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1],
-                        ["slice", "delta", ["*", "v", 16], 16], ["at", "origin", "v"], 0, 0, 0, 0], 0),
+                        ["slice", "delta", ["*", "v", 16], 16], ["at", "origin", "v"],
+                        ["call", "lowerEnvelope", ["slice", "delta", ["*", "v", 16], 16]], 0, 0], 0),
+            ("refine", ["call", "lowerEnvelope", ["slice", "delta", ["*", "v", 16], 16]], 0),
+            ("refine", ["call", "lowerEnvelope", "residualRow"], 0),
+            ("refine", ["*", "weight", ["at", "direction", "j"]], ["at", "direction", "j"]),
             ("refine", ["call", "affineFact", ["at", "choiceKind", "j"]], 1),
             ("inRange", ["slice", "delta", ["*", "b", 16], 16], ["slice", "delta", ["*", "a", 16], 16]),
             ("inRange", ["at", "origin", "b"], ["at", "origin", "a"]),
             ("refine", ["call", "residualTerm", ["at", "origin", "v"], ["at", "origin", "j"],
-                        ["at", "origin", "j"], "weight", 0], 0),
-            ("refine", ["?:", ["==", "weight", 1], -1, 0], 0),
+                        0, "weight", 0], 0),
+            ("refine", ["/", ["+", "weight", 1], -2], 0),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_range_flow(changed), name + ": invalid range evidence")
@@ -3733,7 +3751,8 @@ def check(source, graph, effects):
                             ("coefficientExcess", "ensures"), ("rowExcess", "ensures"),
                             ("premiseSign", "ensures"), ("projectFact", "uses"), ("projectFact", "inputs"),
                             ("residualTerms", "updates"), ("residualTerm", "ensures"), ("negativePart", "output"),
-                            ("lowerEnvelope", "uses"), ("projectionPair", "requires"), ("projectFact", "updates"),
+                            ("lowerEnvelope", "uses"), ("lowerEnvelope", "ensures"), ("lowerEnvelope", "output"),
+                            ("projectionPair", "requires"), ("projectFact", "updates"), ("projectFact", "requires"),
                             ("projectionPair", "updates"), ("projectionPair", "ensures"), ("pivotScale", "requires"),
                             ("pivotScale", "updates"), ("pivotScale", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -4033,9 +4052,14 @@ def check(source, graph, effects):
             ("traceExpr", ["!", "e"], 0),
             ("traceExpr", ["call", "showExpr", "e", 1], ["call", "showExpr", "e", 0]),
             ("traceExpr", ["at", "spec", "g"], ["at", "spec", 0]),
-            ("traceExpr", ["call", "traceExpr", ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", ["at", "count", "e"]],
-                           "raw", ["call", "traceInputMode", "calleeSpec", ["at", "updateCount", ["+", ["*", "calleeSpec", 8], "j"]]], "pass"],
+            ("traceExpr", ["call", "traceExpr", ["call", "traceOperand", ["slice", "child", ["*", "e", 8], 8], "e", "j", "operands"],
+                           "raw", ["?:", "calleeSpec", ["call", "traceInputMode", "calleeSpec",
+                           ["slice", "updateCount", ["*", "calleeSpec", 8], 8], "j", "operands"], 1], "pass"],
                           ["call", "traceExpr", 1, "raw", 1, "pass"]),
+            ("traceExpr", ["at", "count", "e"], ["at", "count", "g"]),
+            ("traceExpr", [["traceInputMode", "calleeSpec", "updateCount", "j", "operands"], "var", "inputMode", ["call", "traceInputMode", "calleeSpec",
+                            ["slice", "updateCount", ["*", "calleeSpec", 8], 8], "j", "operands"]],
+                          ["var", "inputMode", 1]),
             ("traceExpr", ["slice", "traceMode", "binding", 1], ["slice", "traceMode", 1, 1]),
             ("traceExpr", ["slice", "traceRefs", ["+", ["at", "traceRefs", 0], 1], 1],
              ["slice", "traceRefs", ["at", "traceRefs", 0], 1]),
@@ -4151,7 +4175,8 @@ def check(source, graph, effects):
                             ("pushEffect", "ensures"), ("isExempt", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_trace_storage(graph["procedures"], changed), name + ": missing bit rule")
-        for name, field in (("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
+        for name, field in (("traceInputMode", "inputs"), ("traceInputMode", "requires"), ("traceInputMode", "ensures"),
+                            ("traceRef", "requires"), ("traceRef", "updates"), ("traceRef", "ensures"),
                             ("traceRef", "uses"), ("startTrace", "inputs"), ("mergeUse", "ensures"),
                             ("mergeUse", "updates"), ("takeAccess", "updates"), ("takeAccess", "ensures"),
                             ("accessPrefix", "ensures"), ("accessPrefix", "requires"), ("accessPrefix", "uses"),
@@ -4250,6 +4275,13 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_contract_import(changed), name + ": incorrect proof replay")
+        def guard_bounds(upper):
+            # The square rule reads the same pair of slices independently.
+            direct = ["||", ["==", ["at", "op", "basis"], ["text", "id"]],
+                      ["==", ["at", "op", "basis"], ["text", "at"]]]
+            return ["call", "guardInput", direct, ["at", "slot", "basis"], ["at", "inputs", "s"],
+                    ["slice", "lower", ["*", "s", 8], 8], ["slice", upper, ["*", "s", 8], 8]]
+
         for name, needle, replacement in [
             ("guardedFactor", ["at", "count", "e"], 2),
             ("guardedFactor", ["call", "guardChild", ["slice", "child", ["*", "e", 8], 3], "e", "kind", 1, "test"],
@@ -4264,7 +4296,7 @@ def check(source, graph, effects):
             ("guardedFactor", ["at", "val", "literal"], ["at", "val", "subject"]),
             ("isolate", ["<", ["call", "guardedFactor", ["at", "pre", "s"], "basis"], 0],
              ["<=", ["call", "guardedFactor", ["at", "pre", "s"], "basis"], 0]),
-            ("isolate", ["slice", "upper", ["*", "s", 8], 8], ["slice", "lower", ["*", "s", 8], 8]),
+            ("isolate", guard_bounds("upper"), guard_bounds("lower")),
             ("isolate", ["at", "slot", "basis"], ["at", "slot", "common"]),
             ("isolate", [["common"], "var", "basis", "common"], [["next"], "var", "basis", "next"]),
             ("isolate", ["call", "cancellation", ["call", "byte", "k", 0], "nz"],

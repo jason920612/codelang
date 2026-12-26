@@ -105,10 +105,10 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
             }
         }
         [lhs,i] if (lhs[i]) {
-            [showExpr,lhs,i,json] showExpr(lhs[i],json!=0);
+            [showExpr,lhs,i,json] showExpr(lhs[i],json==1);
             [put,json,grouped] put(json ? "," : grouped ? ") = " : " = ");
         }
-        [showExpr,rhs,i,json] showExpr(rhs[i],json!=0);
+        [showExpr,rhs,i,json] showExpr(rhs[i],json==1);
         [branch] if (branch) {
             [put,json] put(json ? "," : ") ");
             [json,invExpr,i] if (json!=2 && invExpr[i]) {

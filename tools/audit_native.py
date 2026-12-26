@@ -255,7 +255,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
 TRACE_RECORDS = ("bodyStop", "traceRoot", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
 POLICY_RULES = ("strictViolation", "baselinePath")
-TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "reportLimit",
+TRACE_REFERENCES = (*POLICY_RULES, "traceInputMode", "traceRef", "mergeUse", "takeAccess", "accessPrefix", "reportLimit",
                     "reportSize", "reportMember", "reportLabel", "startTrace", *TRACE_RECORDS)
 TRACE_PROCEDURES = ("localGraph", "traceEmit",
                     "traceBindings", "traceExpr", "traceBlock", "traceNodes", "bindUpdate",
@@ -353,8 +353,8 @@ EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
-def trace_operand(node="e", position="j"):
-    return call("traceOperand", ["slice", "child", ["*", node, 8], 8], node, position, at("count", node))
+def trace_operand(node="e", position="j", total=None):
+    return call("traceOperand", ["slice", "child", ["*", node, 8], 8], node, position, total or at("count", node))
 
 
 def guard_child(position):
@@ -560,7 +560,7 @@ def check_expression_storage(procedures, buffers):
     # arrays and slices as well as assignment targets and nested calls.
     roots = {}
     internal = {"make", "primary", "parseExpr", "readOperands"}
-    views = {"traceExpr": [trace_operand()], "isolate": [trace_operand("basis", 0)],
+    views = {"traceExpr": [trace_operand(total="operands")], "isolate": [trace_operand("basis", 0)],
              "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", "argIndex")],
              "guardedFactor": [trace_operand("subject", 0), trace_operand("multiplier", 0),
                                trace_operand("multiplier", 1), *(guard_child(i) for i in range(3))]}
@@ -2061,14 +2061,19 @@ def check_format_contracts(functions):
 
     index = count_text("position")
     simple = ["||", ["==", "mode", 2], ["&&", ["==", "mode", 3], ["==", "asText", 0]]]
-    alias = join(["text", ";\n    const char *v"], index, ["text", " = s"])
+    local = ["==", "mode", 5]
+    alias = join(["?:", local, ["text", ";\nconst char *v"], ["text", ";\n    const char *v"]], index,
+                 ["?:", local, ["text", "=s"], ["text", " = s"]])
     prefix = ["?:", ["<", "mode", 2], choice("asText", "    struct cl_string s", "    long long v"),
               ["?:", ["==", "mode", 4], choice("asText", "    return s", "    return v"), alias]]
-    ending = ["?:", ["==", "mode", 4], ["text", ";\n}\n"], ["?:", ["==", "mode", 3], ["text", ".data;\n"],
+    ending = ["?:", ["==", "mode", 4], ["text", ";\n}\n"], ["?:", [">=", "mode", 3], ["text", ".data;\n"],
               ["?:", ["==", "mode", 0], ["text", " = "], ["text", ""]]]]
     binding = ["?:", simple, ["text", ";\n"], join(prefix, index, ending)]
-    rule("bindingText", [digits, ["position", [0, 39]], ["asText", bit], ["mode", [0, 4]]],
-         ["string"], ["==", "result", binding], alphabet, uses=["WidthText"])
+    local_slot = ["/", "mode", 5]
+    last = ["+", 8+32-1, ["*", 64-(8+32), local_slot]]
+    valid = ["&&", ["&&", alphabet, ["<=", "position", last]], [">=", "asText", local_slot]]
+    rule("bindingText", [digits, ["position", [0, 63]], ["asText", bit], ["mode", [0, 5]]],
+         ["string"], ["==", "result", binding], valid, uses=["WidthText"])
 
     def storage(key, prefix):
         array = join(["text", prefix], count_text(key), ["text", "];"])
@@ -2460,7 +2465,7 @@ def check_streams(procedures, bodies):
     nodes = [["var", "j", 0], ["while", ["<", "j", at("nodeCount", "f")], [
         ["var", "n", at("order", ["+", base, "j"])], ["do", call("put", ["text", "|"])],
         ["do", call("num", ["-", "n", base])], ["do", call("quote", at("nodeName", "n"))],
-        ["do", call("showExpr", at("nodeExpr", "n"), 1)], next_param]]]
+        ["do", call("showExpr", at("nodeExpr", "n"), 0)], next_param]]]
     require(key[3] == ["var", "i", at("body", "f")] and key[4][:2] == ["if", "i"]
             and key[4][2][:1] == [["do", call("showBlock", "i", 2, 0)]]
             and key[4][3] == nodes and key[5] == ["return", 0], "bodyKey: incorrect block or node projection")
@@ -2853,7 +2858,7 @@ def check_format_output(procedures):
 
     items = block[3][2]
     name = at("val", ["?:", kind("do"), right, left])
-    as_graph = ["!=", "json", 0]
+    as_graph = ["==", "json", 1]
     comma = ["text", ","]
     normal = [["do", call("showRange", "i", "json")], guard(["!", "json"], put(["text", " = "]))]
     require(items[1:8] == [
@@ -6182,6 +6187,18 @@ def check_identity(bodies):
         isolate[10][:2] == ["if", mentions("common")] and
         isolate[10][2][0] == stop(["!", call("identical", "next", "common")]),
         "isolate: wrong result subtree")
+    # Only the result itself may borrow the declared result bounds.
+    # A nonzero literal on the right is not its own square root.
+    plain = ["&&", ["&&", ["==", "k", ["text", "*"]], leaf("next", "id")], ["==", at("slot", "next"), "r"]]
+    zero = ["&&", ["&&", "b", leaf("b", "num")], ["!", at("val", "b")]]
+    square = ["&&", ["&&", "b", leaf("b", "*")], call("identical", operand("b"), operand("b", 1))]
+    side = call("squareSide", at("outLo", "s"), at("outHi", "s"),
+                ["?:", "term", at("op", "term"), ["text", ""]], at("val", "term"), at("slot", "term"),
+                at("inputs", "s"), ["slice", "lower", ["*", "s", 8], 8], ["slice", "upper", ["*", "s", 8], 8])
+    require(isolate[10][2][1] == ["if", plain, [
+        ["set", "term", ["?:", zero, "b", ["?:", square, operand("b"), 0]]],
+        ["var", "side", side], ["return", ["?:", ["==", "side", 1], "term", "side"]]], []],
+        "isolate: incorrect square root evidence")
     post = at("post", "s")
     pre = at("pre", "s")
     require(["if", ["&&", pre, ["!", call("bindName", pre, "f", 0, 0)]],
@@ -6202,7 +6219,7 @@ FACTOR_FUNCTIONS = ("demandLeft", "demandEnd", "containsRow", "opposingBound", "
                     "guardKind", "guardChild", "guardBranch", "guardInput", "traceOperand",
                     "guardTruth", "zeroPredicate", "guardExcludesZero", "excludesZero",
                     "comparisonCode", "relation", "orderSign", "decideRelation", "orderAnswer",
-                    "cancellation", "exchangeable")
+                    "cancellation", "exchangeable", "squareSide")
 
 
 def check_factor_rules(functions):
@@ -6309,6 +6326,21 @@ def check_factor_rules(functions):
          choose(both(["==", "direct", 1], ["<", "position", "total"],
                      either([">", at("lowInput", "position"), 0], ["<", at("highInput", "position"), 0]))),
          uses=["ExcludesZero"], width="i64")
+
+    # Same-sign values with equal squares are equal. The two closed
+    # half-axes intersect at zero, whose square has no second root.
+    def aligned(low, high):
+        return either(both([">=", "loR", 0], [">=", low, 0]), both(["<=", "hiR", 0], ["<=", high, 0]))
+
+    literal = ["==", "kind", ["text", "num"]]
+    direct = either(["==", "kind", ["text", "id"]], ["==", "kind", ["text", "at"]])
+    match = both(direct, ["<", "position", "total"], aligned(at("lowInput", "position"), at("highInput", "position")))
+    rule("squareSide", [["loR", full], ["hiR", full], ["kind", ["string"]], ["value", full],
+                        ["position", [0, 63]], ["total", [0, 8]], ["lowInput", full, [8]], ["highInput", full, [8]]],
+         truth, choose(both(literal, ["==", "value", 0]), 1,
+                       choose(both(["<", "loR", 0], [">", "hiR", 0]), 0,
+                              choose(literal, choose(aligned("value", "value"), 1, -1), choose(match, 1, -1)))),
+         width="i64")
 
     # Comparison codes are bit masks, in order <, =, >. A zero
     # difference satisfies exactly the predicates with bit 1 set.
@@ -7138,7 +7170,7 @@ RANGE_PROCEDURES = ("refine", "inRange")
 def check_range_flow(procedures):
     """Only project affine rows, with the source, orientation and budget of each projection fixed."""
     from prove_runtime import require
-    projection = {"projectFact", "residualRow", "residualTerms", "rowExcess", "pivotScale", "projectionPair"}
+    projection = {"projectFact", "lowerEnvelope", "premiseSign", "residualRow", "residualTerms", "rowExcess", "pivotScale", "projectionPair"}
     # Equation scans borrow scratch only, between complete range scans.
     clients = {p["proc"] for p in procedures if projection.intersection(p["uses"])}
     require(all(projection.intersection(p["uses"]) == {"residualRow"} for p in procedures
@@ -7171,25 +7203,32 @@ def check_range_flow(procedures):
     def project(ka, kb):
         # The same rows and multipliers must supply the whole residual
         # vector, the origin and both signed premises. No intervening use.
-        a, b = ("a", "b") if kb else ("j", "j")
-        rows = ("v", a, b)
-        base = call("residualTerm", *(at("origin", r) for r in rows), ka, kb)
+        a = "a" if kb else "j"
+        peer = terms("b") if kb else ["slice", "delta", 0, 16]
+        base = call("residualTerm", at("origin", "v"), at("origin", a), at("origin", "b") if kb else 0, ka, kb)
+        # A single affine premise uses the same signed product as
+        # PremiseSign. The unused second row and coefficient are zero.
+        da = call("premiseSign", ka, at("direction", a)) if kb else ["*", ka, at("direction", a)]
+        db = call("premiseSign", kb, at("direction", "b")) if kb else 0
         return [
-            ["do", call("residualTerms", "residualRow", *(terms(r) for r in rows), ka, kb)],
-            ["do", call("projectFact", *endpoints, "residualRow", base, ka, kb,
-                        at("direction", a), at("direction", b))]]
+            ["do", call("residualTerms", "residualRow", terms("v"), terms(a), peer, ka, kb)],
+            ["do", call("projectFact", *endpoints, "residualRow", base,
+                        call("lowerEnvelope", "residualRow"), da, db)]]
 
     message = call("issue", "at", ["text", "proof-required"], ["text", "coefficient limit"])
     finish = ["return", call("refineOrder", "v")]
-    body("refine", "v at", [
-        ["if", at("opaque", "v"), [finish], []],
+    # The affine indicator is 0 or 1. In the loop weight is exactly
+    # 1 or -1, so both possible divisions below have zero remainder.
+    projection_body = [
         ["if", call("rowExcess", at("origin", "v"), terms("v")), [["do", message]], []],
-        ["do", call("projectFact", *endpoints, terms("v"), at("origin", "v"), 0, 0, 0, 0)],
+        ["do", call("projectFact", *endpoints, terms("v"), at("origin", "v"),
+                    call("lowerEnvelope", terms("v")), 0, 0)],
         ["var", "j", 1],
         ["while", ["<=", "j", at("facts")], [
             ["var", "weight", call("affineFact", at("choiceKind", "j"))],
             ["while", "weight", [*project("weight", 0),
-                ["set", "weight", ["?:", ["==", "weight", 1], -1, 0]]]], advance("j")]], finish])
+                ["set", "weight", ["/", ["+", "weight", 1], -2]]]], advance("j")]]]
+    body("refine", "v at", [["if", ["!", at("opaque", "v")], projection_body, []], finish])
 
     state = call("rangeState", at("lo", "v"), at("hi", "v"), "left", "right")
     refresh = ["set", "verdict", state]
@@ -7197,12 +7236,12 @@ def check_range_flow(procedures):
     # The pivot only proposes a ratio. Its orientation must also be used for
     # the two full vectors and for the subsequent translation of constants.
     inverse, large, small = (at("residualRow", i) for i in range(3))
-    multiple = call("zeroMultiple", "scale", terms(large), terms(small))
+    multiple = call("zeroMultiple", "scale", ["slice", "delta", large, 16], ["slice", "delta", small, 16])
+    endpoint = ["?:", inverse, call("dividedBound", *args), call("scaledBound", *args)]
     single = [
         ["var", "scale", call("pivotScale", "residualRow", "a", "v", slope("a"), slope("v"))],
         ["if", ["&&", "scale", multiple], [
-            ["var", "endpoint", ["?:", inverse, call("dividedBound", *args), call("scaledBound", *args)]],
-            ["do", call("applyBound", *endpoints, "endpoint", "scale", at("direction", "a"))],
+            ["do", call("applyBound", *endpoints, endpoint, "scale", at("direction", "a"))],
             refresh], []]]
 
     def pair(prior):
@@ -7274,7 +7313,8 @@ def check_range_rules(functions):
     # dividend has at least the magnitude of the nonzero divisor.
     q = ["/", "wanted", "fact"]
     forward = ["!=", q, 0]
-    plan = [choose(forward, 0, 1), choose(forward, "value", "premise"), choose(forward, "premise", "value")]
+    value_start, premise_start = ["*", "value", 16], ["*", "premise", 16]
+    plan = [choose(forward, 0, 1), choose(forward, value_start, premise_start), choose(forward, premise_start, value_start)]
     exact = choose(["==", ["%", "wanted", "fact"], 0], q, 0)
     inverse = ["&&", ["!=", "wanted", 0], ["==", ["%", "fact", "wanted"], 0]]
     rule("pivotScale", [["plan", full, [16]], ["premise", [1, 32]], ["value", [1, 32767]],
@@ -7378,16 +7418,15 @@ def check_range_rules(functions):
         return ["*", x, ["/", ["-", str(r), x], str(r+1)]]
 
     rule("negativePart", [["x", component]], [str(-r), 0], negative("x"))
-    values = [["terms", component, [16]], ["base", component]]
-    low, total = "base", ["+", "base", "base"]
-    for j in range(16):
-        x = at("terms", j)
-        low = ["+", low, negative(x)]
-        total = ["+", total, x]
-    rule("lowerEnvelope", values, [str(-17*r), str(r)], low, uses=["NegativePart"])
-    # Each coordinate contributes x = min(0,x) + max(0,x).
-    limits = {"left": low, "right": ["-", total, low]}
-    da, db = ["*", "ka", "sideA"], ["*", "kb", "sideB"]
+    terms = ["terms", component, [16]]
+    low = reduce(lambda a, b: ["+", a, b], (negative(at("terms", i)) for i in range(16)))
+    total = reduce(lambda a, b: ["+", a, b], (at("terms", i) for i in range(16)), "base")
+    subtotal = [str(-16*r), 0]
+    rule("lowerEnvelope", [terms], subtotal, low, uses=["NegativePart"])
+    # The postcondition of LowerEnvelope must establish the exact
+    # precondition used to derive both endpoints of this same row.
+    limits = {"left": ["+", "base", "negative"], "right": ["-", total, "negative"]}
+    da, db = "da", "db"
     # A signed premise in {-1,0,1} excludes a direction exactly when
     # the corresponding factor is zero. For equality both factors are 1.
     writes = []
@@ -7395,8 +7434,8 @@ def check_range_rules(functions):
         offset = "+" if op == ">" else "-"
         enabled = [">", ["*", [offset, 1, da], [offset, 1, db]], 0]
         writes.append(update(name, op, enabled, ["+", ["+", limits[name], da], db]))
-    rule("projectFact", cells + values + factors + [["sideA", sign], ["sideB", sign]], [0, 0], 0,
-         writes=writes, uses=["LowerEnvelope", "PremiseSign"])
+    rule("projectFact", cells + [terms, ["base", component], ["negative", subtotal], [da, sign], [db, sign]],
+         [0, 0], 0, pre=["==", "negative", low], writes=writes)
 
 
 def check_trace_membership(functions):
@@ -7642,6 +7681,10 @@ def check_trace_references(functions):
     limit = max(64 + 512, 64 + 1, 8 + 32)
     count, mode, access = [0, limit], [1, 3], at("access")
     identifier, value = [1, LAST_BINDING], [0, LAST_BINDING]
+    writable = ["&&", ["!=", "contractId", 0], ["!=", at("writes", "position"), 0]]
+    rule("traceInputMode", [["contractId", [0, 1024]], ["writes", [0, 16], [8]],
+                            ["position", [0, 7]], ["total", [1, 8]]],
+         mode, ["?:", writable, 3, 1], ["<", "position", "total"])
     first = ["==", access, 0]
     merged = ["?:", ["||", first, ["==", access, "mode"]], "mode", 3]
     rule("traceRef", [["total", count, [1]], ["entry", value, [1]], ["access", [0, 3], [1]],
@@ -7964,8 +8007,8 @@ def check_trace_storage(procedures, functions):
             "traceEmit: wrong access projection or order")
     check_command_routes(block("main"))
     expr = block("traceExpr")
-    limit = ["<", "j", at("count", "e")]
-    access = call("traceInputMode", "calleeSpec", at("updateCount", ["+", ["*", "calleeSpec", 8], "j"]))
+    limit = ["<", "j", "operands"]
+    access = call("traceInputMode", "calleeSpec", ["slice", "updateCount", ["*", "calleeSpec", 8], 8], "j", "operands")
     reference = ["!", "e"]
     for form in ("id", "at", "slice", "span"):
         reference = ["||", reference, tag(form)]
@@ -7976,29 +8019,31 @@ def check_trace_storage(procedures, functions):
                 ["var", "calleeSpec", 0], when(tag("call"), ["set", "calleeSpec", at("spec", "g")],
                                               when(["!", "pass"], *record))],
             "traceExpr: wrong binding or callee")
-    require(expr[6:9] == [["var", "j", 0], ["while", limit, [
-                do("traceExpr", trace_operand(), "raw", access, "pass"),
+    require(expr[6:10] == [["var", "operands", at("count", "e")], ["var", "j", 0], ["while", limit, [
+                do("traceExpr", trace_operand(total="operands"), "raw", ["?:", "calleeSpec", access, 1], "pass"),
                 ["if", "pass", [["set", "pass", 2]], []], advance]],
                 ["if", ["!", "pass"], [["return", 0]], []]]
-            and expr[17:19] == [["set", "j", 0], ["while", limit, [
+            and expr[18:20] == [["set", "j", 0], ["while", limit, [
                 ["if", "j", [["do", call("put", ["text", ","])]], []],
-                ["do", call("num", trace_operand())], advance]]],
+                ["do", call("num", trace_operand(total="operands"))], advance]]],
             "traceExpr: wrong operand order or mode")
-    require(expr[21] == when(tag("num"), do("put", ["text", ',"value":']), do("showExpr", "e", 1))
+    require(expr[22] == when(tag("num"), do("put", ["text", ',"value":']), do("showExpr", "e", 1))
             and calls("traceExpr", "showExpr") == [["e", 1]], "traceExpr: incorrect numeric graph value")
-    params = expr[23][2]
+    params = expr[24][2]
     read, write, both = (["text", mode] for mode in ("read", "write", "readwrite"))
-    require(expr[20][1] == "binding" and expr[20][2][1] == ["do", call("num", "binding")]
-            and expr[20][2][3] == ["do", call("quote", ["?:", ["==", "mode", 1], read,
+    require(expr[21][1] == "binding" and expr[21][2][1] == ["do", call("num", "binding")]
+            and expr[21][2][3] == ["do", call("quote", ["?:", ["==", "mode", 1], read,
                                                        ["?:", ["==", "mode", 2], write, both]])]
-            and expr[23][1] == tag("call") and params[1] == ["do", call("quote", at("val", "e"))]
-            and params[5] == ["set", "j", 0] and params[6][:2] == ["while", ["&&", "g", limit]]
-            and params[6][2][2] == ["do", call("num", call("traceParameter", "j", at("arity", "g")))]
-            and params[6][2][4:6] == [
+            and expr[24][1] == tag("call") and params[1] == ["do", call("quote", at("val", "e"))]
+            and params[2] == do("put", ["?:", "g", ["text", ',"builtin":false,"parameters":['],
+                                                 ["text", ',"builtin":true,"parameters":[']])
+            and params[3] == ["set", "j", 0] and params[4][:2] == ["while", ["&&", "g", limit]]
+            and params[4][2][2] == ["do", call("num", call("traceParameter", "j", at("arity", "g")))]
+            and params[4][2][4:6] == [
                 ["do", call("quote", at("local", call("traceParameterCell", "g", "j", at("arity", "g"))))],
                 ["var", "inputMode", access]]
-            and params[6][2][7] == ["do", call("quote", ["?:", ["==", "inputMode", 3], both, read])]
-            and params[6][2][-1] == advance,
+            and params[4][2][7] == ["do", call("quote", ["?:", ["==", "inputMode", 3], both, read])]
+            and params[4][2][-1] == advance,
             "traceExpr: incorrect argument mapping")
 
     links = emit[14][2][1]
@@ -9666,6 +9711,10 @@ def check_flow_links(bodies):
                 ["do", call("emitFlow", yes, "asText")], ["if", live(no), [
                     ["do", call("put", ["text", "else "])], ["do", call("emitFlow", no, "asText")]], []]],
             "emitFlow: wrong executable statement")
+    alias = call("bindingText", DECIMAL_DIGITS, at("varSlot", "i"), 1, 5)
+    require(emit[2][2][1][3][-1] == ["if", ["&&", ["==", "k", ["text", "var"]], "text"],
+                [["stream", call("put", alias)]], [["do", call("put", ["text", ";\n"])]]],
+            "emitFlow: wrong local string alias")
     graph = bodies["showBlock"][1:]
     native = ["==", "json", 2]
     following = ["?:", native, live(after), after]

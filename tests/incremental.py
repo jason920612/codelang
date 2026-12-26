@@ -773,7 +773,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_contract_import, "wrong comparison choice"),
         ("inRange", "projectionPair(residualRow, remaining,", "projectionPair(residualRow, 0 * remaining,",
          check_range_flow, "incorrect range projection"),
-        ("refine", "origin[v], 0, 0, 0, 0);", "origin[v], 1, 0, 1, 0);",
+        ("refine", "lowerEnvelope(residualRow), (weight * direction[j]), 0);",
+         "lowerEnvelope(residualRow), (weight * direction[j]), 1);",
          check_range_flow, "incorrect range projection"),
         ("symbolic", "var ordered = (slot[e] == 2);", "var ordered = (slot[e] == 1);",
          check_write_history, "incorrect initial guard comparison"),
@@ -1177,6 +1178,26 @@ proc branches implements Branches {
     check_entry_edits(work, "branches", program, [
         (program.replace(" || (x == 3 && y == 4)", ""), "assertion"),
         (program.replace("== 43", "== 44"), "assertion")])
+
+
+def verify_key_expressions(work):
+    src, cache = work / "key.cl", work / "key.clcache"
+    src.write_text("""intent V() -> -3..3 { uses []; ensures result == -1; }
+fn choose implements V { return [] = -1; }
+unverified proc main() uses [choose] { [choose] var x = choose(); [x] return x; }""")
+    args = [CLC, "emit-c", src, "main"]
+    program = json.loads(execute(CLC, "graph", src)[0])
+    # Change only one key each time. A unary minus is a node of its own.
+    # Identifiers, text and quoted graph integers may share a spelling.
+    previous, _ = execute(*args, "--incremental", cache)
+    program["functions"][0]["nodes"][0]["expr"] = ["-", 1]
+    wide = "9007199254740992"
+    for expr in ("x", ["text", "x"], ["text", wide], wide):
+        program["procedures"][0]["body"][-1] = [["x"] if expr == "x" else [], "return", expr]
+        src.write_text(json.dumps(program))
+        code, log = execute(*args, "--incremental", cache)
+        assert "emitted=1 code_hits=1" in log and previous != code == execute(*args)[0], log
+        previous = code
 
 
 def verify_raw_boundary(work):
@@ -2375,6 +2396,23 @@ def verify_uniqueness(work):
             assert not code and reason in log and (cache.read_bytes(), cache.stat().st_mtime_ns) == stable, log
     assert "cache=unchanged" in emit(updated, [])
 
+    # Changing the public square must invalidate the unchanged caller.
+    square = """intent Root(x:0..9) -> 0..9 { uses []; ensures result*result == 4*4; }
+fn root implements Root { return [] = 4; }
+intent Caller(x:0..9) -> 0..9 { uses [Root]; ensures result == 4; }
+fn caller implements Caller { return [x,root] = root(x); }
+"""
+    args[3] = "caller"
+    warm = [*args, "--incremental", cache]
+    emit(square, ["root", "caller"])
+    assert "cache=unchanged" in emit(square, [])
+    stable = cache.read_bytes()
+    source.write_text(square.replace("4*4", "5*5").replace("[] = 4", "[] = 5"), encoding="utf-8")
+    for command in (warm, args):
+        code, log = execute(*command, ok=False)
+        assert not code and "postcondition Caller" in log and cache.read_bytes() == stable, log
+    assert "cache=unchanged" in emit(square, [])
+
 
 def verify_product_bounds(work):
     source, cache = work / "pairs.cl", work / "pairs.clcache"
@@ -2736,7 +2774,7 @@ for check in (verify_store_protocol, verify_cache, verify_choice_order, verify_m
               verify_affine_orders,
               verify_direct_return, verify_call_peaks, verify_elapsed,
               verify_product_bounds, verify_capacity_bounds, verify_withdrawal,
-              verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_stream, verify_cc_identity, verify_project,
+              verify_key_expressions, verify_raw_boundary, verify_strings, verify_i64, verify_native, verify_stream, verify_cc_identity, verify_project,
               verify_uniqueness, verify_member_order, verify_local_context, verify_policy, verify_manifest_policy,
               verify_effects, verify_step_budget, verify_capacity, verify_statement_shift, verify_large_output):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
