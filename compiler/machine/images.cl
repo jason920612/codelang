@@ -1,5 +1,5 @@
-// The IAT and ILT each end both DLL lists with a zero entry. A self
-// build has one more kernel32 import and a 16-byte hint/name record.
+// The IAT and ILT each end both DLL lists with a zero entry. Reading
+// lines needs one more kernel32 import and a 16-byte hint/name record.
 // The three import descriptors occupy 60 bytes. The last 12 bytes
 // of the section contain the base-relocation block.
 intent MachineImports(fields[5]: 0..1024, extra: 0..1) -> 0..0 {
@@ -50,7 +50,7 @@ unverified proc mCString(s) uses [byte,len,mByte] {
 
 // For .idata only, RVA = file offset + 4096 - 512.
 unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mApiNames,mPos,mPutWord,mCString,mDword,mError] {
-    [mFlags,bufIndex] var extra = mFlags[3] && bufIndex["mNextOutput"];
+    [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
     [mImportLayout,mImportSizes,extra] mImportLayout(mImportSizes,extra);
     [mImportSizes] var tableBytes = mImportSizes[0];
     [mImportSizes] var descriptors = mImportSizes[1];

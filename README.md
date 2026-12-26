@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.246/codelang-1.246-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.246/codelang-1.246-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.247/codelang-1.247-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.247/codelang-1.247-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
 
 Windows PowerShell
 
@@ -118,6 +118,29 @@ Linux
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
 - `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`exemptions` 和兩種基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
 - 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
+
+### 持續處理事件
+
+在 Windows 或 Linux AMD64 使用 `--events`，讓一個執行檔持續讀取標準輸入。每筆輸入都呼叫同一個受檢入口。最後一個參數接收這筆整數或字串，其他參數從命令列讀取一次。由 `updates` 明列的陣列變更保留到下一筆，程序退出後釋放。
+
+[delivery.cl](examples/delivery.cl) 用兩個陣列元素保存已完成的工作數和是否有工作待確認。初始值都是 0。開始工作後可以重試，只有第一次確認才會增加總數。取消後的確認不會增加總數。
+
+```powershell
+.\clself.exe build examples/delivery.cl delivery --events -o delivery.exe
+@('start','retry','ack','ack','start','cancel','ack') | .\delivery.exe 0 0
+```
+
+```sh
+./clself build examples/delivery.cl delivery --events -o delivery
+printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
+```
+
+兩段指令都會依序輸出 `0 0 1 1 1 1 1`，每個數字占一行。也可以直接執行程式，手動輸入事件。每次回傳值後附加 LF，陣列內容不會自動輸出。字串依原始位元組輸出，內含的換行也會保留。
+
+- `--events` 隱含 `--strict`。入口至少要有一個參數，最後一個不能是陣列。可以和建置時的 `--incremental` 一起使用，兩者在不同的程序中讀取輸入。
+- 每筆最多 4,096 位元組，以 LF 或 CRLF 結束。空行代表空字串。整數沿用命令列的十進位解析規則。最後一筆完整結束後收到 EOF，程序正常退出。
+- 遇到未結束的行、內嵌零位元組、單獨的 CR、過長的行、無效整數或前置條件失敗時，程式以狀態 2 結束。先前的輸出會保留。需要自行處理格式錯誤並繼續時，可以讓最後一個參數接收字串，在受檢函數內分支。
+- 契約驗證每次呼叫的行為。範例另用斷言確保更新後仍有足夠容量接收待確認的工作。執行期負責等待輸入及寫出結果，這些操作仍在[形式化證明範圍](AUDIT.md)之外。
 
 ### 選用的 C11 建置工具
 

@@ -1,5 +1,6 @@
 unverified proc mUsage() uses [warn] {
-    [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict|--allow-procedures [--self]]\n");
+    [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n");
+    [warn] warn("--events implies --strict and supplies the last scalar argument from each stdin line\n");
     [warn] warn("clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n");
     [warn] warn("--incremental for check or build: one further request per input line\n");
     [] return 2;
@@ -18,7 +19,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [building] var i = 3+building;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
-        [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
+        [mOption,len,flag] var choice = flag=="--events" ? 9 : mOption(len(flag)>4096 ? "" : flag);
         [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
             [mUsage] return mUsage();
         }
@@ -33,7 +34,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
             [mFlags,choice] mFlags[choice] = 1;
         }
     }
-    [mFlags] var strict = mFlags[1];
+    [mFlags] var strict = mFlags[1] || mFlags[9];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
     [mFlags] var platform = mFlags[4];

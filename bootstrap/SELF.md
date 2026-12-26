@@ -69,3 +69,21 @@ sha256sum clself next third
 `build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
 
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。從舊種子升級須連續自舉兩代才能啟用。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對兩種輸出。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+
+## 在 AMD64 持續處理事件
+
+Windows 使用以下指令。
+
+```powershell
+.\clself.exe build examples/delivery.cl delivery --events -o delivery.exe
+@('start','retry','ack','ack') | .\delivery.exe 0 0
+```
+
+Linux 使用以下指令。
+
+```sh
+./clself build examples/delivery.cl delivery --events -o delivery
+printf 'start\nretry\nack\nack\n' | ./delivery 0 0
+```
+
+應依序輸出 0、0、1、1，每個數字一行。`--events` 強制嚴格驗證，最後一個參數接收每行資料，其他參數只在啟動時讀取。每行最多 4,096 位元組，須以 LF 或 CRLF 結束。Linux 可用 `sh tests/amd64_events.sh ./clself` 核對事件處理。
