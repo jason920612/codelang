@@ -50,7 +50,6 @@ project [
     "machine/project.cl",
     "machine/proof_pass.cl",
     "cli.cl",
-    "amd64.cl",
     "image_layout.cl",
     "pe64.cl",
     "elf64.cl",
