@@ -101,7 +101,7 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -149,7 +149,12 @@ unverified proc bindName(e,f,ctx,expected) uses [eachInput,parameter,lengthSlot,
         }
         [g] if (g) {
             [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
-            [count,e,arity,g] if (count[e]!=arity[g]) { [issue,at,name] issue(at,"arity",name); }
+            [count,e,arity,g] if (count[e]!=arity[g]) {
+                [writeRoot] var site=writeRoot[0];
+                [heapCells,site,rhs,e,count,arity,g] if (!heapCells[site] || rhs[site]!=e || count[e]+1!=arity[g]) {
+                    [issue,at,name] issue(at,"arity",name);
+                }
+            }
             [target,e,g] target[e] = g;
         } else {
             [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
@@ -212,6 +217,8 @@ buffer readHead[1024];
 // start before exposing it to the caller or shifting a borrowed read.
 unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,val,child,symbolic,inRange,refine,copyVal,fullWindow,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
     [target,e] var d = target[e];
+    // A builder always receives the fresh view starting at zero.
+    [op,e] if (op[e]=="heap-output") { [interval] return interval(0,0,2); }
     [op,e] if (op[e]=="id") {
         [lengthName,d] if (lengthName[d]) {
             [refine,copyVal,env,frame,lengthSlot,d,loc,e] var actual = refine(copyVal(env[frame+lengthSlot[d]],0),loc[e]);

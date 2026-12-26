@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.280/codelang-1.280-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.280/codelang-1.280-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.281/codelang-1.281-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.281/codelang-1.281-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1322,6 +1322,8 @@ proc countTo implements Count {
 - [heap_capacity.cl](examples/heap_capacity.cl) 示範分批加入資料。`reserve(n,capacity)` 配置 `capacity` 格，成功後的 `[n] var data[heap n]` 只能讀寫前 `n` 格。之後用 `reserve(data,m,capacity)` 搭配 `[data,m] var next[move m]` 將有效長度增加到 `m`。兩個條件的依賴都要列出 `capacity`。容量與長度適用相同的整數和索引單位規則。
 - 省略最後的容量參數時，要求的容量等於新長度。有效長度與容量都不能縮小，長度也不能超出容量。例如原長度 1、容量 10，想用到第 5 格時，應傳入新長度 5 和原容量 10。若只傳新長度 5，等同要求容量縮小到 5，條件會回傳假。容量值相同且長度合法時會直接沿用原配置，無須再次向作業系統申請空間。
 - 編譯器分別驗證配置成功和失敗時的結果。`keep` 示範兩條路徑都滿足同一個 `ensures`。`append` 用 `allows` 描述回傳值隨配置結果改變的情形，這種多解契約不能加 `--strict`。
+- [建構函數範例](examples/heap_builder.cl)中的 `[n,item,seed] var data[heap n]:0..100=seed(n,item);` 由呼叫端配置並持有陣列。編譯器會把清零的整個陣列當作最後一個引數傳給 `seed`，依它的 `updates` 驗證哪些格子改變、哪些仍為零。放在 `reserve` 成功分支的第一行時，配置失敗會跳過建構。
+- 建構函數必須經過驗證、回傳無單位的整數 `0..0`，且只有最後一個動態陣列參數可以寫入。長度須傳入同一個唯讀參數，索引單位、元素型別、單位及範圍須相符，且範圍須包含零。呼叫端須宣告建構函數和引數的依賴。用 `context examples/heap_builder.cl make --links` 可從 `output.destination` 找到接收寫入的本地陣列。這個寫法不會把函數內部的配置傳回給呼叫端。
 - 區塊內每個敘述、`invariant` 及 `decreases` 的方括號均列出該表達式的直接依賴。陣列寫入也要列出陣列及目的索引讀取的名稱。
 - 若讀取位置和先前寫入位置可證明相同，驗證器會沿用該值。若當下無法確定，驗證器會保留讀取時的寫入紀錄，等比較條件足夠時再判斷。每條路徑最多保存 1,024 筆讀取快照，不同迴圈的入口狀態分開記錄。若寫入版本大於這條路徑上所有已記錄的版本，便能直接略過舊快照。其餘情況若最初一段讀取的索引都已確定，驗證器可以用記憶體中的提示找到先前的快照。必須核對陣列、版本及索引，否則從頭查找。資訊不足時只採用元素範圍。只變更不變量或遞減量會重驗該程序，產生的 C 本體可重用。
 

@@ -103,6 +103,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 若要預留空間，可用 `./clself build examples/heap_capacity.cl batch -o batch` 建置，再執行 `./batch 1 1024 1048576 29`。首次配置成功時回傳 `31`，失敗時回傳 `-1`。Linux 可用 `sh tests/amd64_heap_capacity.sh ./clself` 驗收可見範圍、原地增加長度與釋放完整容量。
 
+用 `./clself build examples/heap_builder.cl make --strict -o make` 建置堆積陣列的建構函數範例。執行 `./make 1000000 71` 會回傳 `71`。Linux 可用 `sh tests/amd64_heap_builder.sh ./clself` 驗收建構、移交及釋放。
+
 動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
 
 `./clself build examples/scene.clproj scene --separate -o scene` 建置可跨事件保存資料的範例。執行 `./scene 3 0 0` 後逐行輸入 `42`、`16`、`-1`，會依序收到 `1`、`2`、`42`。Linux 可用 `sh tests/amd64_event_views.sh ./clself` 驗收。

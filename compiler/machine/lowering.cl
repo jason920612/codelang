@@ -243,7 +243,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -274,6 +274,12 @@ unverified proc mExpr(f,e) uses [mLinkId,mLinkSlot,realOperator,mEmit,mResource,
             [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
             [mEmit,mPush] mEmit(mPush(0));
             [j] j = j+1;
+        }
+        // The builder writes directly into the final owner's mapping.
+        [s,g,n,arity] if (s && g && n<arity[g]) {
+            [mEmit,mLocal,slot,child,e,n] mEmit(mLocal(slot[child[e*8+n]],0));
+            [mEmit,mPush] mEmit(mPush(0));
+            [n] n=n+1;
         }
         [g] if (!g) {
             // Builtins consume RAX, RCX, RDX, R8 in that order.
@@ -637,6 +643,7 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
                                 [mEmit,mLocal,n] mEmit(mLocal(n,1));
                             }
                         }
+                        [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
                         [mHeapLive,n,i] mHeapLive[n] = i;
                         [mHeapUse] mHeapUse[0] = 1;
                     } else {

@@ -43,7 +43,7 @@ project [
     "machine/graph.cl",
     "waves.cl",
     "trace.cl",
-    "calls.cl",
+    "machine/trace_expr.cl",
     "trace_sites.cl",
     "members.cl",
     "machine/modules.cl",

@@ -19,6 +19,33 @@ proc moveOwner implements MoveOwner {
     [reason] return reason;
 }
 
+// A constructor is a checked procedure with one writable view, last
+// in its signature. Its only scalar result is the unit value zero.
+// The destination is a fresh local, never an older name from the scope.
+intent HeapBuilder(site:0..16383, locals:0..64, supplied:0..8, expected:0..8,
+        outputs:0..8, writes:0..16, checkedUnit:0..1, zeroFits:0..1) -> 0..16383 {
+    uses [];
+    ensures result==(locals<64 && supplied>0 && supplied+1==expected &&
+        outputs==1 && writes>0 && checkedUnit==1 && zeroFits==1 ? site : 0)
+        && (result==0 || supplied<8 && locals<64);
+}
+proc heapBuilder implements HeapBuilder {
+    [locals,supplied,expected] if (locals==64 || supplied==0 || supplied+1!=expected) { [] return 0; }
+    [outputs,writes,checkedUnit,zeroFits,site] return
+        outputs==1 && writes>0 && checkedUnit==1 && zeroFits==1 ? site : 0;
+}
+
+intent BuilderView(named:0..1, actual:0..65535, required:0..65535,
+        sourceUnit:0..65535, destUnit:0..65535) -> string {
+    uses [];
+    ensures result==(named==0 || actual!=required || required==0 ? "slice-length" :
+        sourceUnit!=destUnit ? "index-unit" : "");
+}
+proc builderView implements BuilderView {
+    [named,actual,required] if (named==0 || actual!=required || required==0) { [] return "slice-length"; }
+    [sourceUnit,destUnit] return sourceUnit==destUnit ? "" : "index-unit";
+}
+
 // The first declaration of the success arm fixes the interpretation
 // of a two-argument reserve: (length,capacity) or (owner,length).
 // Return the number of required operands, excluding optional capacity.
@@ -367,7 +394,7 @@ unverified proc showRange(i,s,json) uses [op,rhs,viewTail,realVar,realLow,realHi
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -430,6 +457,33 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [realVar,heapStorage,heapTr
             }
         }
         [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id",0);
+        [heapCells,i,moving,op,value] var constructing=heapCells[i] && !moving && op[value]=="call";
+        [constructing] if (constructing) {
+            [fnIndex,val,value] var maker=fnIndex[val[value]];
+            [maker] if (!maker) {
+                [issue,at,mCatalogName,val,value] issue(at,mCatalogName[val[value]] ? "missing-dependency" : "unknown-function",val[value]);
+            }
+            [spec,maker] var sig=spec[maker];
+            [count,value] var supplied=count[value];
+            [sig,supplied] var final=sig*8+supplied%8;
+            [heapBuilder,i,n,supplied,arity,maker,writeCount,sig,updateCount,final,exempt,outLo,outHi,outUnit,realOutLow,typed,varLo,varHi,writeRoot] writeRoot[0]=
+                heapBuilder(i,n,supplied,arity[maker],writeCount[sig],updateCount[final],
+                    sig && !exempt[maker] && !outLo[sig] && !outHi[sig] && !outUnit[sig] && !realOutLow[sig],
+                    typed[i] && varLo[i]<=0 && varHi[i]>=0);
+            [writeRoot] if (!writeRoot[0]) { [issue,at,val,value] issue(at,"heap-builder",val[value]); }
+            [parameterRow,final] var formal=parameterRow(final);
+            [child,value,lengthSlot,formal] var sizeExpr=child[value*8+lengthSlot[formal]];
+            [builderView,lengthName,formal,op,sizeExpr,val,key,indexUnit,i] var problem=builderView(
+                lengthName[formal]!=0,op[sizeExpr]=="id" ? val[sizeExpr] : 0,key,indexUnit[formal],indexUnit[i]);
+            [problem] if (problem!="") { [issue,at,problem,val,value] issue(at,problem,val[value]); }
+            // A private ABI operand follows the explicit source arguments.
+            // It is never counted as a child in the source dependency graph.
+            [make,variable,i,at] var destArg=make("heap-output",variable[i],at,0,0);
+            [child,value,supplied,destArg] child[value*8+supplied]=destArg;
+            [target,destArg,i] target[destArg]=i;
+            [slot,destArg,n] slot[destArg]=n;
+            [accessState,n] accessState[n]=1;
+        }
         [k,op,value,val,fnIndex,mCatalogName] var reserving = k=="if" && op[value]=="call" &&
             val[value]=="reserve" && !fnIndex[val[value]] && !mCatalogName[val[value]];
         [reserving] if (reserving) {
@@ -476,7 +530,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [realVar,heapStorage,heapTr
                 [issue,invalid,at,varLine,i,name] issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name);
             }
             [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
-            [n,width,moving,op,value,val] if (!n || width && !moving && (op[value]!="num" || val[value])) {
+            [n,width,moving,constructing,op,value,val] if (!n || width && !moving && !constructing && (op[value]!="num" || val[value])) {
                 [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
             }
             // Heap storage reserves no static cells, yet it is a resource
@@ -815,7 +869,8 @@ unverified proc storedCell(d,x,i,at,fallback) uses [orderAnswer,formRow,offsetEv
 unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
-        [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
+        // A builder writes only the newly declared array in this block.
+        [op,e,spec,target,heapCells,i] var s = op[e]=="call" && !heapCells[i] ? spec[target[e]] : 0;
         // -1 is the direct assignment. Nonnegative entries are the
         // callee's declared writes, in their own parameter coordinates.
         [] var k = -1;
@@ -946,7 +1001,14 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
                         regionCount[1,1],memOffset[i]%2 ? env[lengthSlot[from]] : 0);
                 [moved] if (!moved) { [issue,stLine,i] issue(stLine[i],"proof-budget","growth history"); }
             }
-            [moving,k] if (!moving && k!="seal" && k!="release") {
+            [heapCells,i,op,rhs] var constructing=heapCells[i] && op[rhs[i]]=="call";
+            [constructing] if (constructing) {
+                // The mapping is zero before the call. Apply the callee's
+                // updates to that version without clearing it afterwards.
+                [lastStore,i] lastStore[i]=0;
+                [symbolic,rhs,i] symbolic(rhs[i],0,0);
+            }
+            [moving,constructing,k] if (!moving && !constructing && k!="seal" && k!="release") {
                 [yes,i] var dest = yes[i];
                 [] var v = 0;
                 [k,heapCells,dest,memOffset] if (k=="if" && heapCells[dest] && memOffset[dest]%2) {

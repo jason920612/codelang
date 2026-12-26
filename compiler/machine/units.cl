@@ -45,6 +45,7 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
             [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
+        [j,arity,d] if (j<arity[d]) { [paramUnit,s,j] return paramUnit[s*8+j]; }
         [outUnit,s] var resultType = outUnit[s];
         [resultType] if (resultType=="$string") { [ownedText,f] ownedText[f] = 1; }
         [resultType] return resultType;
@@ -132,6 +133,7 @@ unverified proc classifyNode(e,f) uses [op,loc,val,realText,spec,target,count,ch
             }
             [j] j = j+1;
         }
+        [j,arity,target,e] if (j<arity[target[e]]) { [realVar,parameterRow,s,j] return realVar[parameterRow(s*8+j)]; }
         [realOutLow,s] return realOutLow[s]!=0;
     }
     [k,classify,child,e,f] var a = k=="id" ? 0 : classify(child[e*8],f);
