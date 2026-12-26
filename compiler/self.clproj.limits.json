@@ -25,7 +25,7 @@
 "readDeclaration":{"statements":11,"expressions":54,"dependencySlots":58},
 "laneWidth":{"statements":14,"expressions":62,"dependencySlots":47},
 "laneCopy":{"statements":27,"expressions":137,"dependencySlots":126},
-"laneExpand":{"statements":165,"expressions":682,"dependencySlots":634},
+"laneExpand":{"statements":191,"expressions":842,"dependencySlots":749},
 "procBlock":{"statements":58,"expressions":236,"dependencySlots":204},
 "readProcs":{"statements":25,"expressions":82,"dependencySlots":89},
 "planGuards":{"statements":27,"expressions":152,"dependencySlots":128},
@@ -79,7 +79,7 @@
 "entryWitness":{"statements":167,"expressions":889,"dependencySlots":684},
 "readRange":{"statements":65,"expressions":291,"dependencySlots":246},
 "showRange":{"statements":40,"expressions":186,"dependencySlots":182},
-"bindFlow":{"statements":168,"expressions":1108,"dependencySlots":851},
+"bindFlow":{"statements":168,"expressions":1117,"dependencySlots":853},
 "readCell":{"statements":123,"expressions":760,"dependencySlots":599},
 "resolveRead":{"statements":9,"expressions":88,"dependencySlots":69},
 "storedCell":{"statements":48,"expressions":242,"dependencySlots":214},
@@ -132,9 +132,9 @@
 "traceNodes":{"statements":13,"expressions":108,"dependencySlots":80},
 "localGraph":{"statements":9,"expressions":50,"dependencySlots":55},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
-"manifest":{"statements":271,"expressions":1031,"dependencySlots":877},
+"manifest":{"statements":274,"expressions":1048,"dependencySlots":896},
 "resolve":{"statements":259,"expressions":1285,"dependencySlots":1054},
-"loadProgram":{"statements":559,"expressions":2980,"dependencySlots":2224},
+"loadProgram":{"statements":588,"expressions":3127,"dependencySlots":2333},
 "verify":{"statements":45,"expressions":192,"dependencySlots":212},
 "reuseProof":{"statements":28,"expressions":111,"dependencySlots":122},
 "proveUpdate":{"statements":36,"expressions":200,"dependencySlots":178},
@@ -198,5 +198,5 @@
 "mSession":{"statements":106,"expressions":315,"dependencySlots":276},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":331,"expressions":1227,"dependencySlots":983}
+"machine":{"statements":361,"expressions":1347,"dependencySlots":1078}
 }}

@@ -44,6 +44,39 @@ fn mRecordCopyForm implements RecordCopyForm {
         (indexKind=="id" || indexKind=="num" && decimal==0) ? 1 : 0;
 }
 
+// The scalar kernel sees just the selected leaf. Every other value
+// comes from the same qualified source without calling the kernel.
+intent RecordMapSelect<i64>(mapping:0..4294967295, schema:1..65535,
+        countIn:0..8, plain:0..1) -> 0..65535 {
+    uses [];
+    ensures result==(mapping/65536==schema && countIn>0 && plain==1 ? mapping%65536 : 0);
+}
+fn mRecordMapSelect implements RecordMapSelect {
+    return [mapping,schema,countIn,plain] = plain==1 && countIn!=0 && mapping/65536==schema ? mapping%65536 : 0;
+}
+intent RecordMapLeaf(member:1..65535, selected:0..65535, whole:1..131071,
+        partId:1..131071) -> 1..131071 {
+    uses [];
+    ensures result==(member==selected ? whole : partId);
+}
+fn mRecordMapLeaf implements RecordMapLeaf {
+    return [member,selected,whole,partId] = member==selected ? whole : partId;
+}
+
+// Validate the complete source list before projection. A second
+// argument can explicitly read the selected field as well. One local
+// graph edge then accounts for both reads of the same binding.
+intent RecordMapEdge(member:1..65535, selected:0..65535, declared:1..65535,
+        root:1..65535, source:1..65535) -> 0..1 {
+    uses [];
+    requires root!=source;
+    ensures result==(selected==0 || declared==root || member==selected && declared!=source ? 1 : 0);
+}
+fn mRecordMapEdge implements RecordMapEdge {
+    return [member,selected,declared,root,source] =
+        selected==0 || declared==root || member==selected && declared!=source ? 1 : 0;
+}
+
 intent RecordCopyEdge(name:1..65535, source:1..65535, dest:0..65535,
         readPath:1..65535, writePath:1..65535) -> 1..65535 {
     uses [];
@@ -674,14 +707,39 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [mRecordMapEdge,mRecordMapSelect,mRecordMapName,mRecordMapLeaf,count,mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
     [mRecords,i] var copying=mRecords[73736+i];
+    [] var selected=0;
     [action,i] if (action[i]=="record") {
         [variable,i] var root=variable[i];
         [varUnit,i] var schema=varUnit[i];
         [varUnit,i] varUnit[i]=0;
         [stLine,i] var at=stLine[i];
         [rhs,i] var initial=rhs[i];
+        [copying,op,initial] if (!copying && op[initial]=="call") {
+            [mRecords,mRecordMapName,mEnumIndex,val,initial] var mapping=mEnumIndex[val[initial]]<0 ?
+                0 : mRecords[mRecordMapName(val[initial])];
+            [mRecordMapSelect,mapping,schema,count,initial,op,child] selected=mRecordMapSelect(
+                mapping,schema,count[initial],op[child[initial*8]]=="id");
+            [selected] if (!selected) { [issue,at,val,initial] issue(at,"record-map",val[initial]); }
+            // Keep extra arguments independent of the result being built.
+            [has,deps,i,val,initial,at] has(deps[i],val[initial],at,1,0);
+            [] var n=0;
+            [n,count,initial] while (n<count[initial]) {
+                [child,initial,n] var argId=child[initial*8+n];
+                [op,argId] if (op[argId]!="id" && op[argId]!="num") { [issue,at] issue(at,"record-map","expected scalar"); }
+                [op,argId] if (op[argId]=="id") {
+                    [val,argId] var key=val[argId];
+                    [has,deps,i,key,at] has(deps[i],key,at,1,0);
+                    [len,key,root,byte,part] if (len(key)>len(root) && byte(key,len(root))==46 && part(key,0,len(root))==root) {
+                        [issue,at,key] issue(at,"record-map-result",key);
+                    }
+                }
+                [n] n=n+1;
+            }
+            [has,deps,i,at] has(deps[i],0,at,0,0);
+            [schema] copying=schema;
+        }
         [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex,copying,schema,extent] var fault=mLocalRecordCheck(
             root,lengthName[i]!=0,!initial ? 2 : op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial] ? 1 : 0,
             mEnumIndex[root]!=0,schema,copying,extent[i]!=0);
@@ -771,7 +829,8 @@ unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graph
     }
     [copying,action,i,wire,safe] if (!copying && (action[i]!="set" || wire[0] || !safe)) { [i] return i; }
     [lhs,i] var sink = lhs[i];
-    [rhs,i] var value = rhs[i];
+    [rhs,i] var whole=rhs[i];
+    [whole,selected,child] var value=selected ? child[whole*8] : whole;
     [copying] var schema=copying;
     [deps,i] var declared=deps[i];
     [] var pos=0;
@@ -825,7 +884,7 @@ unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graph
             [next] r = next;
         }
         [sink] if (sink) { [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0); }
-        [rhs,r,laneCopy,value,j] rhs[r] = laneCopy(value,j,0,0);
+        [schema] if (!schema) { [rhs,r,laneCopy,value,j] rhs[r]=laneCopy(value,j,0,0); }
         [schema] if (schema) {
             // Walk the flattened declaration exactly once, in field order.
             [pos,stop] if (pos>=stop) { [issue,stLine,i,schema] issue(stLine[i],"record-layout",schema); }
@@ -839,7 +898,10 @@ unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graph
                 [val,lhs,r,dest] val[lhs[r]]=dest;
                 [mRecords,r,schema] mRecords[73736+r]=schema*65536;
             }
-            [val,rhs,r,source] val[rhs[r]]=source;
+            [member,selected,mRecordMapLeaf,whole,value] var nodeId=mRecordMapLeaf(member,selected,whole,value);
+            [rhs,r,laneCopy,nodeId] rhs[r]=laneCopy(nodeId,0,0,0);
+            [member,selected,rhs,r,child] var sourceId=member==selected ? child[rhs[r]*8] : rhs[r];
+            [val,sourceId,source] val[sourceId]=source;
 
             // Project only the declared roots. The normal binder still
             // checks the index dependencies and rejects every extra edge.
@@ -849,11 +911,14 @@ unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graph
             [base] var out=base;
             [declared] var linkId=declared;
             [edge,linkId] while (edge[linkId]) {
-                [mRecordCopyEdge,edge,linkId,val,value,op,sink,source,dest] var name=mRecordCopyEdge(
-                    edge[linkId],val[value],op[sink]=="at" ? val[sink] : 0,source,dest);
-                [declareEdge,edgeIndex,name,edge,out,base] out=declareEdge(edgeIndex[name,1],edge[out,1],base,out,name);
-                [out] if (out<0) { [issue,stLine,i,name] issue(stLine[i],"duplicate",name); }
-                [out] if (!out) { [error] error("limit"); }
+                [mRecordMapEdge,selected,member,edge,linkId,val,value,source] if (
+                        mRecordMapEdge(member,selected,edge[linkId],val[value],source)) {
+                    [mRecordCopyEdge,edge,linkId,val,value,op,sink,source,dest] var name=mRecordCopyEdge(
+                        edge[linkId],val[value],op[sink]=="at" ? val[sink] : 0,source,dest);
+                    [declareEdge,edgeIndex,name,edge,out,base] out=declareEdge(edgeIndex[name,1],edge[out,1],base,out,name);
+                    [out] if (out<0) { [issue,stLine,i,name] issue(stLine[i],"duplicate",name); }
+                    [out] if (!out) { [error] error("limit"); }
+                }
                 [linkId] linkId=linkId+1;
             }
             [finishEdges,edgeTop,base,out,edge,seen] var head=finishEdges(edgeTop,base,out,edge[out],seen[out]);

@@ -95,6 +95,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 ## AMD64 本地記錄
 
+用 `./clself build examples/vertex_map.clproj edit --strict --separate --require-records examples/vertex_map.records.json -o translate` 建置單欄轉換範例。執行 `./translate 2 -10 -8 -0.5 0.75 168` 應輸出 `-18`。Linux 可用 `sh tests/amd64_record_map.sh ./clself` 驗收。
+
 用 `./clself build examples/vertex_copy.clproj edit --strict --separate -o snapshot` 建置逐欄初始化與整筆複製範例。執行 `./snapshot 2 -18 -0.5 0.75 168` 應輸出 `-18`。範例會覆寫原本的陣列元素，並證明保存的值仍保有更新後的座標。Linux 可用 `sh tests/amd64_record_copy.sh ./clself` 驗收。
 
 用 `./clself build examples/vertex.clproj edit --strict --separate -o edit` 建置 12 欄頂點範例。執行 `./edit 2 -18 -0.5 0.75 168` 應輸出 `-18`。可用 `./clself context examples/vertex.clproj edit mesh.normal.z --links` 查看欄位和索引，Linux 可用 `sh tests/amd64_local_records.sh ./clself` 驗收。

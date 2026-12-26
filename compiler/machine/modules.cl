@@ -339,12 +339,12 @@ proc mMatchOpening implements MatchOpening {
 // procedure bodies wait as well to retain declaration order in traces.
 intent ModuleForm(kind:string, separate:0..1, deferred:0..1) -> -1..2 {
     uses [];
-    ensures result==(kind=="match" ? 2 : kind=="proc" && (separate==1 || deferred==1) ? 1 :
+    ensures result==(kind=="match" ? 2 : kind=="map" || kind=="proc" && (separate==1 || deferred==1) ? 1 :
         separate==1 && kind!="intent" ? 0 : -1);
 }
 proc mModuleForm implements ModuleForm {
     [kind] if (kind=="match") { [] return 2; }
-    [kind,separate,deferred] if (kind=="proc" && (separate==1 || deferred==1)) { [] return 1; }
+    [kind,separate,deferred] if (kind=="map" || kind=="proc" && (separate==1 || deferred==1)) { [] return 1; }
     [separate,kind] return separate==1 && kind!="intent" ? 0 : -1;
 }
 
@@ -869,6 +869,47 @@ proc mRecordMembers implements RecordMembers {
     [prior] return prior+1;
 }
 
+// A map has an ordinary scalar contract plus one named field.
+// The untouched fields retain their own types, values and dependency edges.
+intent RecordMapName(name:string) -> string {
+    uses [];
+    requires #name>0 && #name<=63;
+    ensures result=="@map/"+name;
+}
+fn mRecordMapName implements RecordMapName {
+    return [name] = "@map/"+name;
+}
+intent RecordMapField(schema:string, member:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #member>0 && #member<=63;
+    ensures result=="@field/"+schema+"/"+member;
+}
+fn mRecordMapField implements RecordMapField {
+    return [schema,member] = "@field/"+schema+"/"+member;
+}
+intent RecordMapKey<i64>(schema:1..65535, member:1..65535) -> 65537..4294967295 {
+    uses [];
+    ensures result==65536*schema+member && result/65536==schema && result%65536==member;
+}
+fn mRecordMapKey implements RecordMapKey {
+    return [schema,member] = schema*65536+member;
+}
+intent RecordMapKind(unit:0..65535, real:0..1, indirect:0..1) -> 0..131072 {
+    uses [];
+    ensures result==(indirect==1 ? 0 : 1+unit*2+real);
+}
+fn mRecordMapKind implements RecordMapKind {
+    return [unit,real,indirect] = indirect==1 ? 0 : 1+unit*2+real;
+}
+intent RecordMapSignature(fieldKind:0..131072, input:0..131072, output:0..131072,
+        sizeHint:0..8) -> 0..1 {
+    uses [];
+    ensures result==(fieldKind>0 && sizeHint>0 && fieldKind==input && fieldKind==output ? 1 : 0);
+}
+fn mRecordMapSignature implements RecordMapSignature {
+    return [fieldKind,input,output,sizeHint] = sizeHint>0 && input==fieldKind && output==fieldKind && fieldKind>0 ? 1 : 0;
+}
+
 intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..15) -> 1..17592186044415 {
     uses [];
     requires stop>=first+4*fields-1;
@@ -1068,12 +1109,12 @@ proc mRecordArgument implements RecordArgument {
 intent RecordReference(before:string, afterName:string, inInputs:0..1) -> 0..1 {
     uses [];
     ensures result==(inInputs==1 || before=="var" || before=="let" || before=="intent" ||
-        before=="fn" || before=="proc" || before=="match" || before=="implements" ||
+        before=="fn" || before=="proc" || before=="map" || before=="match" || before=="implements" ||
         before=="buffer" || before=="@" || afterName=="(" ? 0 : 1);
 }
 fn mRecordReference implements RecordReference {
     return [before,afterName,inInputs] = inInputs==1 || before=="var" || before=="let" || before=="intent" ||
-        before=="fn" || before=="proc" || before=="match" || before=="implements" ||
+        before=="fn" || before=="proc" || before=="map" || before=="match" || before=="implements" ||
         before=="buffer" || before=="@" || afterName=="(" ? 0 : 1;
 }
 
@@ -1162,11 +1203,11 @@ proc mRecordChild implements RecordChild {
 }
 
 // A qualified name fits in 63 bytes. With at least one byte per
-// component and one dot between names, at most 30 intermediate types
-// can contribute 66 bytes each to the ordered list.
+// component and one dot between names, a map can retain 31 ancestors.
+// Each contributes up to 66 bytes including the separator and quotes.
 intent RecordTrail(prior:string, childName:string) -> string {
     uses [];
-    requires #prior<=1914 && #childName>0 && #childName<=63;
+    requires #prior<=1980 && #childName>0 && #childName<=63;
     ensures result==prior+(prior=="" ? "\"" : ",\"")+childName+"\"";
 }
 fn mRecordTrail implements RecordTrail {
@@ -1379,7 +1420,7 @@ buffer mEnumIndex[65536];
 // its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1623,6 +1664,8 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
                     [bounds,p] bounds(1,p);
                     [paramUnit,p,extent,d] if (paramUnit[p]=="$string" && extent[d]) { [error] error("string-array"); }
                     [paramUnit,p,extent,d] if (paramUnit[p]=="$string" || extent[d]) { [] indirect=1; }
+                    [mRecords,mRecordMapField,schema,parameter,p,mRecordMapKind,paramUnit,realVar,d,indirect] mRecords[mRecordMapField(schema,parameter[p])]=
+                        mRecordMapKind(paramUnit[p],realVar[d],indirect);
                     [fieldCount,mRecordMembers,indirect] fieldCount=mRecordMembers(fieldCount,indirect);
                     [fieldCount] if (!fieldCount) { [error] error("arity"); }
                     [readWord] moreFields=readWord(",");
@@ -1635,6 +1678,7 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
                         parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1],realVar[d,1]);
                 }
                 [need] need(")");
+                [indirect] if (indirect) { [mRecords,mRecordMapField,schema] mRecords[mRecordMapField(schema,"@")]=1; }
                 [mRecordPublish,mRecords,schema,mRecordLayout,begin,cursor,fieldCount] opening = mRecordPublish(
                     mRecords[schema,1],mRecordLayout(begin+1,cursor[0]-1,fieldCount));
                 [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
@@ -2020,7 +2064,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate,preview) uses [boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
+unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -2078,7 +2122,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                     [] inInputs = 1;
                 }
                 [i,prev,word,tokenKind,tokens,from,tokenText] if (i && prev=="implements" && tokenKind(word)==1 &&
-                        tokenText(tokens[from+1])=="{") { [tokenText,word] scope = tokenText(word); }
+                        (tokenText(tokens[from+1])=="{" || tokenText(tokens[from+1])=="on")) { [tokenText,word] scope = tokenText(word); }
                 [word,tokenText] if (tokenText(word)==")") { [] inInputs = 0; }
                 [inInputs,prev,tokenKind,word,form] if (inInputs && (prev=="(" || prev==",") && tokenKind(word)==1 && form==0) {
                     [] form = 4;
@@ -2229,7 +2273,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                 [cursor,end,separate,sourceSection,currentToken,tokens,nextToken] while (cursor[0]<end &&
                     (separate || sourceSection(currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc"))) {
                     [peek,currentToken] var kind = peek(currentToken,"$string");
-                    [mModuleForm,len,kind,separate,deferred] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred);
+                    [mModuleForm,len,kind,separate,deferred,mRecords] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred || mRecords[0]);
                     [block,separate] if (block<0 && separate) {
                         [cursor] var startAt = cursor[0];
                         [need] need("intent");
@@ -2260,7 +2304,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                             [graphFn] graphFn(0);
                         } else {
                             [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                            [need,block] need(block==2 ? "match" : block ? "proc" : "fn");
+                            [need,block,kind] need(kind=="map" ? "map" : block==2 ? "match" : block ? "proc" : "fn");
                             [] deferred = 1;
                             [] var id = 0;
                             [cursor] var nameAt = cursor[0];
@@ -2277,6 +2321,19 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                                 [need] need("implements");
                                 [contract,id,readWord] contract[id] = readWord(-2);
                                 [nodeCount,id] nodeCount[id] = 1;
+                            }
+                            [kind] if (kind=="map") {
+                                [separate] if (!separate) { [fnName,id] key=fnName[id]; }
+                                [need] need("on");
+                                [readWord] var schema=readWord(-2);
+                                [need] need("(");
+                                [readWord] var member=readWord(-2);
+                                [need] need(")");
+                                [mRecords,mRecordMapField,schema,member] if (!mRecords[mRecordMapField(schema,member)] || mRecords[mRecordMapField(schema,"@")]) {
+                                    [issue,tokenPosition,tokens,nameAt,member] issue(tokenPosition(tokens[nameAt]),"record-map-field",member);
+                                }
+                                [mRecords,mRecordMapName,key,mRecordMapKey,schema,member] mRecords[mRecordMapName(key)]=mRecordMapKey(schema,member);
+                                [mRecords] mRecords["@map"]=1;
                             }
                             [need] need("{");
                             [mModuleHeader,mBodyForm,id,mBodyStart,mBodyEnd,block,cursor] var depth = mModuleHeader(
@@ -2493,6 +2550,29 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
             }
         }
         [link] link();
+        [mRecords] if (mRecords["@map"]) {
+            [] var f=1;
+            [f,nf] while (f<=nf[0]) {
+                [mRecords,mRecordMapName,fnName,f] var mapKey=mRecords[mRecordMapName(fnName[f])];
+                [mapKey] if (mapKey) {
+                    [spec,f] var s=spec[f];
+                    [s] var p=s*8;
+                    [mRecords,mRecordMapField,mapKey] var fieldType=mRecords[mRecordMapField(mapKey/65536,mapKey%65536)];
+                    [mRecordMapKind,paramUnit,p,realVar,parameterRow] var first=mRecordMapKind(paramUnit[p],realVar[parameterRow(p)],0);
+                    [mRecordMapKind,outUnit,s,realOutLow] var output=mRecordMapKind(outUnit[s],realOutLow[s]!=0,0);
+                    [mRecordMapSignature,fieldType,first,output,arity,f] if (!mRecordMapSignature(fieldType,first,output,arity[f])) {
+                        [issue,fnLine,f,fnName] issue(fnLine[f],"record-map-type",fnName[f]);
+                    }
+                    [p,s,arity,f] while (p<s*8+arity[f]) {
+                        [extent,parameterRow,p,paramUnit,mRecords] if (extent[parameterRow(p)] || paramUnit[p]=="$string" || mRecords[65536+p]) {
+                            [issue,fnLine,f,fnName] issue(fnLine[f],"record-map-parameter",fnName[f]);
+                        }
+                        [p] p=p+1;
+                    }
+                }
+                [f] f=f+1;
+            }
+        }
         [mEnums] if (mEnums[0]) {
             [] var s = 1;
             [s,ns] while (s<=ns[0]) {

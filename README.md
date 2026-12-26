@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.286/codelang-1.286-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.286/codelang-1.286-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.287/codelang-1.287-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.287/codelang-1.287-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -330,8 +330,8 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 - `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
 - `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
-- 記錄用作輸入參數時，欄位可以是其他具名記錄、具範圍與單位的整數、浮點數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
-- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。尚未支援整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+- 一般函數以記錄作為輸入參數時，欄位可以是其他具名記錄、具範圍與單位的整數、浮點數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
+- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。單欄轉換可用下方的 `map` 回傳整筆數值記錄。尚未支援透過 `source`、`graph` 匯出平面檔案。
 
 #### 建立本地記錄和記錄陣列
 
@@ -348,7 +348,7 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 ./clself context examples/vertex.clproj edit mesh.normal.z --links
 ```
 
-程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準只涵蓋參數。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。跨函數傳參仍限共八個位置。
+程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準涵蓋記錄參數和 `map` 宣告。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。一般函數傳參仍限共八個位置。
 
 #### 逐欄建構記錄
 
@@ -378,6 +378,36 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 來源、明列的型別與目的地必須是同一個具名數值記錄。可從本地記錄、記錄陣列元素或數值記錄參數複製，也能用 `[source] saved=Vertex{source};` 覆寫現有本地值。整筆複製的索引可用整數常值或獨立純量名稱。先將計算結果或記錄欄位存入獨立純量，再拿來當索引。記錄陣列本身仍以零初始化。
 
 相依清單列出來源、索引和被寫入的陣列。整筆複製會展開為每個末端欄位各自的讀寫。用 `./clself context examples/vertex_copy.clproj edit mesh.normal.z --links` 可追到 `source.normal.z`、`index` 和 `saved.normal.z`。
+
+#### 以整筆記錄呼叫單欄轉換
+
+[頂點平移範例](examples/vertex_map.clproj)把 12 欄的 `Vertex` 交給 [`translate`](examples/translate.cl)，取得同型別的新頂點。宣告以 `on Vertex(position.x)` 指定唯一可以改變的欄位。第一個純量參數對應舊的 X 座標，純量回傳值決定新的 X 座標。
+
+```cl
+intent Translate(x:-100..100 @Metre, delta:-50..50 @Metre) -> -100..100 @Metre {
+    uses [];
+    requires x+delta>= -100 && x+delta<=100;
+    ensures result==x+delta;
+}
+map translate implements Translate on Vertex(position.x) {
+    [x,delta] return x+delta;
+}
+```
+
+呼叫端在契約的 `uses` 列出 `Translate`，用 `[translate,source,delta] var moved:Vertex=translate(source,delta);` 建立結果。其他 11 欄直接複製，原頂點維持不變。[呼叫端](examples/vertex_map.cl)再將結果寫入陣列並讀回，證明新的 X 座標等於原值加上位移量，三個法線分量和兩個 UV 分量都不變。
+
+```sh
+./clself build examples/vertex_map.clproj edit --strict --separate --require-records examples/vertex_map.records.json -o edit
+./edit 2 -10 -8 -0.5 0.75 168
+./clself context examples/vertex_map.clproj edit moved.position.x --links
+./clself context examples/vertex_map.clproj edit moved.normal.z --links
+```
+
+輸出 `-18`。第一個查詢列出 `translate`、`source.position.x` 和 `delta`。第二個只讀取 `source.normal.z`。如果額外參數也讀取同一個來源欄位，呼叫端仍須分別列出記錄和該欄位。編譯器核對後才合併同一欄位的讀取。
+
+- `map` 同時提供原有的純量呼叫和上面的整筆轉換。整筆形式只用於初始化單筆本地記錄，第一個實參須為同型的具名記錄，其他實參限數值常值或純量名稱。要傳入陣列中的頂點，先將該元素取出到本地記錄。
+- 轉換只支援數值記錄。每次指定一個末端欄位，該欄位與第一個參數、輸出必須有相同的數值種類及單位。呼叫處還要證明範圍和前置條件。可把結果交給另一個轉換。
+- `contracts` 記錄純量行為。`records` 和全專案 `context --links` 的 `recordFields` 列出記錄輸入、輸出、所選欄位，以及依宣告順序排列的欄位、巢狀型別與保留狀態。用 [`--require-records`](examples/vertex_map.records.json) 固定這些對應。一般 `fn` 和 `proc` 仍不接受 `-> Vertex`。
 
 #### 將巢狀記錄交給現有函數
 

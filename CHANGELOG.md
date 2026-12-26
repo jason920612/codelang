@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.287
+
+Windows 和 Linux AMD64 支援 `map` 單欄轉換。[平移範例](examples/vertex_map.clproj)將含 12 個數值欄位的具名記錄傳給另一個模組，回傳同型別的新值。欄位順序、巢狀型別和保留狀態可透過 `--require-records` 檢查。一般 `fn` 及 `proc` 仍使用純量或既有堆積陣列的回傳方式。詳見[審查紀錄](AUDIT.md#1287-amd64-記錄單欄轉換)。
+
 ## 1.286
 
 Windows 和 Linux AMD64 可依欄位順序直接建立[具名記錄](examples/vertex_copy.cl)，每個初值都有自己的依賴清單。漏填、重複、填錯順序或提前讀取都會被拒絕。整筆複製也會一致拒絕直接拿記錄欄位當索引。詳見[審查紀錄](AUDIT.md#1286-amd64-逐欄建構記錄)。

@@ -92,6 +92,30 @@ fn mRecordReport implements RecordReport {
         (trail=="" ? "" : ",\"nested\":["+trail+"]")+"}";
 }
 
+// A record function uses binding 1 for exactly one field. Its
+// ordered result layout includes the nested nominal types of every leaf.
+intent RecordMapReport(owner:string, schema:string, member:string) -> string {
+    uses [];
+    requires #owner>0 && #owner<=63 && #schema>0 && #schema<=63 && #member>0 && #member<=63;
+    ensures result=="{\"function\":\""+owner+"\",\"map\":\""+schema+"\",\"returns\":\""+schema+
+        "\",\"binding\":1,\"field\":\""+member+"\",\"fields\":[";
+}
+fn mRecordMapReport implements RecordMapReport {
+    return [owner,schema,member] = "{\"function\":\""+owner+"\",\"map\":\""+schema+"\",\"returns\":\""+schema+
+        "\",\"binding\":1,\"field\":\""+member+"\",\"fields\":[";
+}
+
+intent RecordMapEntry(name:string, member:string, trail:string) -> string {
+    uses [];
+    requires #name>0 && #name<=63 && #member>0 && #member<=63 && #trail<=2046;
+    ensures result=="{\"name\":\""+name+"\",\"preserved\":"+(name==member ? "false" : "true")+
+        (trail=="" ? "" : ",\"nested\":["+trail+"]")+"}";
+}
+fn mRecordMapEntry implements RecordMapEntry {
+    return [name,member,trail] = "{\"name\":\""+name+"\",\"preserved\":"+(name==member ? "false" : "true")+
+        (trail=="" ? "" : ",\"nested\":["+trail+"]")+"}";
+}
+
 // Cursor zero starts the query. A single-function request is rejected
 // before output if no binding exists. A batch visits each ID exactly
 // once in declaration order without walking any callee recursively.
@@ -119,7 +143,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -317,6 +341,39 @@ unverified proc machine() uses [mSavedField,mCatalog,mCatalogName,mSavedEffect,m
         [] var owner = 1;
         [] var emittedField = 0;
         [owner,pureCount] while (owner<=pureCount[0]) {
+            [mRecords] if (mRecords["@map"]) {
+                [rolling,mCatalog,fnName,owner] var name=rolling ? mCatalog[owner] : fnName[owner];
+                [mRecords,mRecordMapName,name] var mapping=mRecords[mRecordMapName(name)];
+                [mapping] if (mapping) {
+                    [emittedField] if (emittedField) { [put] put(","); }
+                    [mRecords,mapping] var layout=mRecords[mapping/65536];
+                    [layout] var pos=layout/16/1048576;
+                    [layout] var stop=layout/16%1048576;
+                    [put,mRecordMapReport,name,mapping] stream put(mRecordMapReport(name,mapping/65536,mapping%65536));
+                    [pos,stop] while (pos<stop) {
+                        [pos,layout] if (pos!=layout/16/1048576) { [put] put(","); }
+                        [tokenText,tokens,pos] var leaf=tokenText(tokens[pos]);
+                        [mapping] var parent=mapping/65536;
+                        [] var start=0;
+                        [] var k=0;
+                        [] var trail=0;
+                        [byte,leaf,k] while (byte(leaf,k)) {
+                            [byte,leaf,k] if (byte(leaf,k)==46) {
+                                [mRecords,mRecordSymbol,parent,part,leaf,start,k] parent=
+                                    mRecords[mRecordSymbol(parent,part(leaf,start,k-start),2)]-1;
+                                [mRecordTrail,trail,parent] trail=mRecordTrail(trail,parent);
+                                [k] start=k+1;
+                            }
+                            [k] k=k+1;
+                        }
+                        [put,mRecordMapEntry,leaf,mapping,trail] stream put(mRecordMapEntry(leaf,mapping%65536,trail));
+                        [pos,stop,tokenText,tokens] while (pos<stop && tokenText(tokens[pos])!=",") { [pos] pos=pos+1; }
+                        [pos] pos=pos+1;
+                    }
+                    [put] put("]}");
+                    [] emittedField=1;
+                }
+            }
             [] var n = 0;
             [n,arity,owner,rolling] while (n<(rolling ? 8 : arity[owner])) {
                 [rolling,mSavedField,owner,n] var saved = rolling ? mSavedField[owner*8+n] : 0;

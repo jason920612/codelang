@@ -577,11 +577,11 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalReco
             [writeRoot] writeRoot[0] = 0;
         }
         [copying,k,mRecords,i] if (copying || k=="set" && mRecords[73736+i]) {
-            [l,value] var operand=l ? l : value;
+            [l,value,op,child] var operand=l ? l : op[value]=="call" ? child[value*8] : value;
             [operand] while (operand) {
                 [target,operand] var home=target[operand];
-                [home,operand,value,slot,arity,f,mRecords,spec] var formal=
-                    !home && operand==value && slot[operand]<arity[f] ? mRecords[65536+spec[f]*8+slot[operand]] : 0;
+                [home,operand,l,slot,arity,f,mRecords,spec] var formal=
+                    !home && operand!=l && slot[operand]<arity[f] ? mRecords[65536+spec[f]*8+slot[operand]] : 0;
                 [home,mRecordCopyType,mRecords,i,formal] if (home>=16384 ||
                         !mRecordCopyType(mRecords[73736+i],mRecords[73736+home],formal)) {
                     [issue,at,val,operand] issue(at,"record-binding",val[operand]);
