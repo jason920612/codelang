@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.300/codelang-1.300-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.300/codelang-1.300-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.301/codelang-1.301-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.301/codelang-1.301-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -994,6 +994,19 @@ proc _fetch implements _Fetch {
 ```
 
 範例輸出 `8123`。只載入 `Vertices` 時，編譯器僅核對頂點實例。
+
+### 依名稱查材質與去除重複邊
+
+[映射與集合函式庫](stdlib/COLLECTIONS.md)用整數鍵直接定位資料。材質名稱透過前綴索引查找，無向邊的兩個方向共用同一個鍵。重複插入相同值會保留游標。新增、改寫或刪除成功後，舊游標回報失效。
+
+```sh
+./clself build stdlib/collections.clproj material --strict --separate -o material
+./material 2
+./material 3
+./material 4
+```
+
+[材質範例](stdlib/materials.cl)依序顯示改寫 oak 後的編號 `37`、刪除後查無資料的 `-1` 和仍保留的 ore 編號 `29`。整數鍵上限是 1,048,575。值支援完整的 `u32` 範圍。每格占 8 位元組，依鍵遞增走訪時會跳過空格。
 
 ### 以物件池檢查跨物件參照
 

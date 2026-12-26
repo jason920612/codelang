@@ -153,6 +153,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build stdlib/text.clproj readNames --strict --separate -o names` 建置 UTF-8 名稱清單。執行 `./names 1` 應輸出 `20013`。Linux 可用 `sh tests/amd64_text.sh ./clself` 核對字元邊界、錯誤位置、跨區塊續讀、長文字擴容和增量重用。
 
+用 `./clself build stdlib/collections.clproj material --strict --separate -o material` 建置材質映射。執行 `./material 4` 應輸出 `29`。Linux 可用 `sh tests/amd64_collections.sh ./clself` 核對插入、覆寫、刪除、重複鍵、游標失效、成長及配置失敗。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

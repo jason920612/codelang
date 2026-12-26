@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.301
+
+Windows 和 Linux AMD64 新增[映射、集合與前綴索引](stdlib/COLLECTIONS.md)，可依位元組名稱查找材質、去除重複的無向邊，並辨識內容變更前的舊游標。沿用 1.298 編譯器和重建摘要。[審查紀錄](AUDIT.md#1301-amd64-映射與集合)
+
 ## 1.300
 
 Windows 和 Linux AMD64 新增[UTF-8 長文字與名稱清單](stdlib/TEXT.md)。支援 Unicode 純量解碼、端點檢查、分段輸入、追加及跨頁編輯。原有位元組字串語意不變。沿用 1.298 編譯器和重建摘要。[審查紀錄](AUDIT.md#1300-amd64-utf-8-長文字)
