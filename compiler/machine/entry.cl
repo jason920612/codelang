@@ -106,6 +106,25 @@ proc mOutputSize implements MachineOutputSize {
     [text,cells] return (text==1 ? 4096 : 20)+21*cells;
 }
 
+// A signed shortest binary64 spelling needs at most 24 bytes. Reserve
+// four more bytes than the integer budget for exactly those numbers.
+// The single trailing LF is outside this payload allowance.
+intent MachineOutputRoom(text:0..1, realResult:0..1, cells:0..8192, realCells:0..8192) -> 20..208896 {
+    uses [MachineOutputSize];
+    requires (text==0 || realResult==0) && realCells<=cells;
+    ensures result==(text==1 ? 4096 : realResult==1 ? 24 : 20)+21*cells+4*realCells &&
+        result+1<=208897;
+}
+proc mOutputRoom implements MachineOutputRoom {
+    [mOutputSize,text,cells] var base = mOutputSize(text,cells);
+    [text] if (text==1) {
+        [realResult] assert realResult==0;
+        [base,realCells] return base+4*realCells;
+    }
+    [realResult] if (realResult==1) { [base,realCells] return base+4+4*realCells; }
+    [base,realCells] return base+4*realCells;
+}
+
 // Load RAX (0), store RAX (1), or store the input status in RDX (2).
 // ModR/M bits 3..5 select the register, independent of displacement.
 intent MachineLocal<i64>(position:0..63, writing:0..2) -> 4294967296..144115188075855871 {
@@ -167,19 +186,20 @@ unverified proc mGuard(p,fault) uses [mImm,lower,mRip,upper] {
     [mRip,fault] return mRip("cmp rax rcx jg",fault);
 }
 
-unverified proc mElements(j,p,w,reading) uses [mEmit,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mAppend,mRip,mNext] {
+unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mEmit,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mAppend,mRip,mNext] {
     [mEmit,mLocal,j] mEmit(mLocal(j,0));
     [mEmit,mRR] mEmit(mRR(137,13,0));
     [mImm,w] mImm(14,w);
     [mFresh,mNext] var again = mFresh(mNext);
     [mMark,again] mMark(again);
+    [realVar,parameterRow,p] var isReal = realVar[parameterRow(p)];
     [reading] if (reading) {
-        [mArgument] mArgument(0);
+        [mArgument,isReal] mArgument(0,isReal,0);
         [mGuard,p] mGuard(p,"bad");
         [mRaw] mRaw("49894500");
     } else {
         [mRaw] mRaw("498b4500");
-        [mAppend] mAppend(0,1);
+        [mAppend,isReal] mAppend(0,1,isReal);
     }
     [mRaw] mRaw("4983c508 49ffce");
     [mRip,again] return mRip("jne",again);
@@ -207,7 +227,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,s
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -217,12 +237,13 @@ unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,sp
         mStartup(n,n ? extent[parameterRow(last)] : 0,events,reported,
             mRecords[65536+last-reported],mRecords[65536+last]);
     [startup] if (startup<0) {
-        [mError] return mError("--events requires a final string or integer parameter at a record boundary");
+        [mError] return mError("--events requires a final string or numeric parameter at a record boundary");
     }
     [mConsoleStart,entryOffset,startup,extent,parameterRow,s] mConsoleStart(entryOffset(1,startup,extent[parameterRow(s*8),8]));
     [mRaw] mRaw("55 4889e5 4881ec00020000");
     [] var j = 0;
     [] var changed = 0;
+    [] var wider = 0;
     [j,startup] while (j<startup) {
         [s,j] var p = s*8+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
@@ -230,12 +251,14 @@ unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,sp
             [mRip,mBss,w] mRip("lea rax",mBss(8*w));
             [mEmit,mLocal,j] mEmit(mLocal(j,1));
             [mElements,j,p,w] mElements(j,p,w,1);
+            // A written binary64 element needs four more bytes than an integer.
             [updateCount,p] if (updateCount[p]) {
                 [changed,w] changed = changed+w;
+                [realVar,parameterRow,p] if (realVar[parameterRow(p)]) { [wider,w] wider = wider+w; }
             }
         } else {
             [paramUnit,p] var asText = paramUnit[p]=="$string";
-            [mArgument,asText] mArgument(asText);
+            [mArgument,asText,realVar,parameterRow,p] mArgument(asText,realVar[parameterRow(p)],0);
             [asText] if (!asText) {
                 [mGuard,p] mGuard(p,"bad");
             }
@@ -250,8 +273,7 @@ unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,sp
         [mSession] mSession();
         [s,startup] var input = s*8+startup;
         [paramUnit,input] if (paramUnit[input]!="$string") {
-            [mRaw] mRaw("4889c6");
-            [mRip] mRip("call","io_integer");
+            [mArgument,realVar,parameterRow,input] mArgument(0,realVar[parameterRow(input)],1);
             [mGuard,input] mGuard(input,"bad");
         }
         [mEmit,mLocal,startup] mEmit(mLocal(startup,1));
@@ -259,11 +281,13 @@ unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,sp
             [mEmit,mLocal,startup] mEmit(mLocal(startup+1,2));
         }
         [] changed = 0;
+        [] wider = 0;
     }
     [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [outUnit,s] var isText = outUnit[s]=="$string";
-    [mBegin,mOutputSize,isText,changed] mBegin(mOutputSize(isText,changed));
-    [mAppend,isText] mAppend(isText,0);
+    [realOutLow,s] var isReal = realOutLow[s]!=0;
+    [mBegin,mOutputRoom,isText,isReal,changed,wider] mBegin(mOutputRoom(isText,isReal,changed,wider));
+    [mAppend,isText,isReal] mAppend(isText,0,isReal);
     [events] if (events) { [mFinish,reported,startup] return mFinish(reported ? startup+1 : 0); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {

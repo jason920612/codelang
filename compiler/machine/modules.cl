@@ -426,7 +426,8 @@ proc mModuleRetire implements ModuleRetire {
 intent ModuleClear<i64>(children[8]:0..131071,
         slotCell[1]:-9223372036854775808..9223372036854775807,
         targetCell[1]:-9223372036854775808..9223372036854775807,
-        valueCell[1]:-9223372036854775808..9223372036854775807) -> 0..0 {
+        valueCell[1]:-9223372036854775808..9223372036854775807,
+        spelling[1]:0..65535, realKind[1]:0..1) -> 0..0 {
     uses [];
     updates children[0] = 0;
     updates children[1] = 0;
@@ -439,6 +440,8 @@ intent ModuleClear<i64>(children[8]:0..131071,
     updates slotCell[0] = 0;
     updates targetCell[0] = 0;
     updates valueCell[0] = 0;
+    updates spelling[0] = 0;
+    updates realKind[0] = 0;
     ensures result==0;
 }
 proc mModuleClear implements ModuleClear {
@@ -453,6 +456,8 @@ proc mModuleClear implements ModuleClear {
     [slotCell] slotCell[0] = 0;
     [targetCell] targetCell[0] = 0;
     [valueCell] valueCell[0] = 0;
+    [spelling] spelling[0] = 0;
+    [realKind] realKind[0] = 0;
     [] return 0;
 }
 
@@ -627,7 +632,8 @@ proc mRecordLayout implements RecordLayout {
 // The scratch signature exists only while the manifest is open.
 intent RecordRetire<i64>(name[1]:0..65535, unit[1]:0..65535, indexTag[1]:0..65535,
         width[1]:0..1024, loCell[1]:-9223372036854775808..9223372036854775807,
-        hiCell[1]:-9223372036854775808..9223372036854775807, position[1]:0..129048577) -> 0..0 {
+        hiCell[1]:-9223372036854775808..9223372036854775807, position[1]:0..129048577,
+        realKind[1]:0..1) -> 0..0 {
     uses [];
     updates name[0] = 0;
     updates unit[0] = 0;
@@ -636,6 +642,7 @@ intent RecordRetire<i64>(name[1]:0..65535, unit[1]:0..65535, indexTag[1]:0..6553
     updates loCell[0] = 0;
     updates hiCell[0] = 0;
     updates position[0] = 0;
+    updates realKind[0] = 0;
     ensures result==0;
 }
 proc mRecordRetire implements RecordRetire {
@@ -646,6 +653,7 @@ proc mRecordRetire implements RecordRetire {
     [loCell] loCell[0] = 0;
     [hiCell] hiCell[0] = 0;
     [position] position[0] = 0;
+    [realKind] realKind[0] = 0;
     [] return 0;
 }
 
@@ -1056,7 +1064,7 @@ buffer mEnumIndex[65536];
 // Slots 65536+p hold the formal shapes.
 buffer mRecords[73736];
 
-unverified proc manifest(root,limitId) uses [nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1126,7 +1134,7 @@ unverified proc manifest(root,limitId) uses [nextIndex,mRecordVisit,mRecordRegis
         [fieldIndex] if (fieldIndex==7) {
             [row,currentToken] var schemaLine = row(currentToken);
             [readWord] var schema = readWord(-2);
-            [schema,mRecords,mEnumIndex] if (schema=="string" || mRecords[schema] || mEnumIndex[schema]) {
+            [schema,mRecords,mEnumIndex] if (schema=="string" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
                 [issue,schemaLine,schema] issue(schemaLine,"record-name",schema);
             }
             // Index complete top-level names first, including unused
@@ -1146,7 +1154,7 @@ unverified proc manifest(root,limitId) uses [nextIndex,mRecordVisit,mRecordRegis
                 [readWord] var fieldKey = readWord(-2);
                 [] var childType = 0;
                 [readWord,tokenKind,currentToken,tokenText] if (readWord(":") && tokenKind(currentToken[0])==1 &&
-                        tokenText(currentToken[0])!="string") {
+                        tokenText(currentToken[0])!="string" && tokenText(currentToken[0])!="f64") {
                     [readWord] childType = readWord(-2);
                     [] nested = 1;
                 } else {
@@ -1285,8 +1293,8 @@ unverified proc manifest(root,limitId) uses [nextIndex,mRecordVisit,mRecordRegis
                     [mEnumRange,mEnumIndex,paramUnit,p,lower,upper] if (!mEnumRange(mEnumIndex[paramUnit[p]]/65536,lower[p],upper[p])) {
                         [issue,argLine,p,paramUnit] issue(argLine[p],"enum-range",paramUnit[p]);
                     }
-                    [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine] mRecordRetire(
-                        parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1]);
+                    [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine,realVar] mRecordRetire(
+                        parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1],realVar[d,1]);
                 }
                 [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
             }
@@ -1611,7 +1619,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1973,7 +1981,8 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordProjec
             }
             [eTop] var e = eTop[0];
             [fileId,fileCount,e,floorId] while (fileId<fileCount[0] && e>floorId) {
-                [mModuleClear,child,e,slot,target,evalValue] mModuleClear(child[e*8,8],slot[e,1],target[e,1],evalValue[e,1]);
+                [mModuleClear,child,e,slot,target,evalValue,realText,realExpr] mModuleClear(
+                    child[e*8,8],slot[e,1],target[e,1],evalValue[e,1],realText[e,1],realExpr[e,1]);
                 [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
                     eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
             }

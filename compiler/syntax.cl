@@ -317,3 +317,77 @@ buffer argLine[8200];
 // Per-name slot hints are shared across functions. A hit must still match
 // the name and the active prefix of the current function's local row.
 buffer nameSlots[32768];
+
+// Sequential procedures. Each statement has a declared edge set, plus its
+// predecessor in the block. Buffer writes declare the target as well.
+buffer nb[1];
+buffer bufName[513];
+buffer bufLine[513];
+buffer size[513];
+buffer body[1025];
+buffer stTop[1];
+buffer action[16384];
+buffer stLine[16384];
+buffer deps[16384];
+buffer lhs[16384];
+buffer rhs[16384];
+buffer yes[16384];
+buffer no[16384];
+buffer after[16384];
+buffer variable[16384];
+buffer varLine[16384];
+
+// Both input formats register through the same two-way map.
+buffer bufIndex[65536];
+// Decode one row. A source expression statement begins with a name,
+// so its first expression is an assignment target or the complete call.
+unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
+    [json] if (json) { [need] need("["); }
+    [storeRow,stTop] var i = storeRow(stTop,16383);
+    [i] if (!i) { [error] error("limit"); }
+    [stLine,i,row,currentToken] stLine[i] = row(currentToken);
+    [deps,i,edges] deps[i] = edges();
+    [] var k = 0;
+    [] var first = 0;
+    [json] if (json) {
+        [need] need(",");
+        [readWord] k = readWord(-1);
+        [need] need(",");
+    } else {
+        [tokens,nextToken,cursor,currentToken] var ahead = tokens[nextToken(cursor,currentToken)];
+        // Only identifiers are keywords. A malformed numeric spelling
+        // can exceed the string limit and must still reach integer().
+        [sourceAction,currentToken,safe,tokenKind,ahead,tokenText] if (tokenKind(currentToken[0])==1 && sourceAction(
+            tokenText(currentToken[0]),safe,tokenKind(ahead),tokenText(ahead)=="=" || tokenText(ahead)=="[")) {
+            [readWord] k = readWord(0);
+        } else {
+            [graphExpr,json] first = graphExpr(json);
+            [readWord] k = readWord("=") ? "set" : "do";
+        }
+    }
+    [action,i,k] action[i] = k;
+    [k] if (k=="var") {
+        [varLine,i,row,currentToken] varLine[i] = row(currentToken);
+        [variable,i,readWord] variable[i] = readWord(-2);
+        [json] if (json) { [need] need(","); }
+        [safe] if (safe) { [readRange,i] readRange(i); }
+        [json] if (!json) { [need] need("="); }
+    }
+    [k] if (k=="set") {
+        [json] if (json) { [graphExpr,json] first = graphExpr(json); }
+        [op,first] if (op[first]!="id" && op[first]!="at") { [error] error("assignment"); }
+        [lhs,i,first] lhs[i] = first;
+        [json] if (json) { [need] need(","); }
+    }
+    [k] var branch = k=="if" || k=="while";
+    [branch,json] if (branch && !json) { [need] need("("); }
+    [rhs,i,k,json,first,graphExpr] rhs[i] = !json && k=="do" ? first : graphExpr(json);
+    [branch] if (branch) {
+        [need,json] need(json ? "," : ")");
+    } else {
+        [actionError,k,safe,json,op,rhs,i] var fault = actionError(k,safe,json,op[rhs[i]]=="call");
+        [fault] if (fault!="") { [error,fault] error(fault); }
+        [json] if (!json) { [need] need(";"); }
+    }
+    [i] return i;
+}

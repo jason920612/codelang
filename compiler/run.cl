@@ -54,3 +54,8 @@ unverified proc applyValue(e,frame) uses [mathOp,tryArithmetic,failAt,arithmetic
     }
     [relation,comparisonCode,byte,k,orderSign,x,y] return relation(comparisonCode(byte(k,0),byte(k,1)),orderSign(x,y));
 }
+
+// Frame starts are multiples of 64 scalar slots. Each of 1024 activations
+// owns 1024 array cells. A final 1024-cell region holds entry arguments.
+buffer flowMemory[1048576];
+buffer entryMemory[1024];

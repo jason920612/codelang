@@ -13,7 +13,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mOutputRoom mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -82,6 +82,12 @@ for pair in '0d:\r' '0a:\n' '09:\t' '22:\"' '5c:\\'; do
 done
 test "$(native "$work/mOutputSize" 1 8192)" = 176128
 test "$(native "$work/mOutputSize" 0 0)" = 20
+test "$(native "$work/mOutputRoom" 1 0 8192 8192)" = 208896
+test "$(native "$work/mOutputRoom" 0 1 0 0)" = 24
+test "$(native "$work/mOutputRoom" 0 0 4 2)" = 112
+test "$(native "$work/mCharacterWidth" 0 1)" = 2
+test "$(native "$work/mCharacterWidth" 1 1)" = 1
+test "$(native "$work/mCharacterWidth" 0 0)" = 1
 check 1c0c749 mMoveHead 8 -2147483648
 check 1c7c749 mMoveHead 15 2147483647
 check 1b849 mMoveHead 8 2147483648
