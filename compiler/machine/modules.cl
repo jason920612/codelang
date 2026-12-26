@@ -140,11 +140,164 @@ proc mModuleBrace implements ModuleBrace {
     [tag,opening,closing,level] return tag==opening ? level+1 : tag==closing ? level-1 : level;
 }
 
+// Form 0 is fn, 1 is proc and 2+n is match with n arm openings.
+// Only an outer brace after an integer counts, excluding proof blocks.
+intent MatchOpening<i64>(form[1]:2..1048576, level:1..1048575, word:524288..67658620665855,
+        opening:1..65535, previous:524288..67658620665855) -> 0..0 {
+    uses [TokenKind,TokenText];
+    requires form[0]<1048576;
+    updates form[0] = level==1 && (word/65536)%8==4 && word%65536==opening &&
+        (previous/65536)%8==2 ? form[0]+1 : form[0];
+    ensures result==0;
+}
+proc mMatchOpening implements MatchOpening {
+    [form,level,tokenKind,word,tokenText,opening,previous] form[0] = level==1 &&
+        tokenKind(word)==4 && tokenText(word)==opening && tokenKind(previous)==2 ? form[0]+1 : form[0];
+    [] return 0;
+}
+
+// A match is a checked procedure whose selector is an explicit scalar
+// parameter. Defer it until link() has resolved its intent. Later
+// procedure bodies wait as well to retain declaration order in traces.
+intent ModuleForm(kind:string, separate:0..1, deferred:0..1) -> -1..2 {
+    uses [];
+    ensures result==(kind=="match" ? 2 : kind=="proc" && (separate==1 || deferred==1) ? 1 :
+        separate==1 && kind!="intent" ? 0 : -1);
+}
+proc mModuleForm implements ModuleForm {
+    [kind] if (kind=="match") { [] return 2; }
+    [kind,separate,deferred] if (kind=="proc" && (separate==1 || deferred==1)) { [] return 1; }
+    [separate,kind] return separate==1 && kind!="intent" ? 0 : -1;
+}
+
+// An accepted arm consumes precisely the next nonempty closed interval.
+// Positive means there must be a next arm, zero means full coverage.
+intent MatchInterval<i64>(expected:-9223372036854775808..9223372036854775807,
+    start:-9223372036854775808..9223372036854775807, stop:-9223372036854775808..9223372036854775807,
+    minimum:-9223372036854775808..9223372036854775807, ceiling:-9223372036854775808..9223372036854775807) -> -3..1 {
+    uses [];
+    ensures result==(start<minimum || start>stop || stop>ceiling ? -3 : start<expected ? -2 :
+        start>expected ? -1 : stop==ceiling ? 0 : 1)
+        && (result<0 || start==expected && start<=stop && stop<=ceiling)
+        && (result!=1 || stop<ceiling);
+}
+proc mMatchInterval implements MatchInterval {
+    [start,stop,ceiling,minimum] if (start<minimum || start>stop || stop>ceiling) { [] return -3; }
+    [start,expected] if (start<expected) { [] return -2; }
+    [start,expected] if (start>expected) { [] return -1; }
+    [stop,ceiling] return stop==ceiling ? 0 : 1;
+}
+
+// Never form INT64_MAX+1, even for a single full-width arm.
+intent MatchNext<i64>(stop:-9223372036854775808..9223372036854775807,
+    ceiling:-9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    requires stop<ceiling;
+    ensures result==stop+1 && result<=ceiling;
+}
+fn mMatchNext implements MatchNext {
+    return [stop] = stop+1;
+}
+
+// A binary decision tree for n intervals has n assertion leaves and
+// n-1 comparisons. Reserve its entire preorder span before the arms.
+// Zero and failed reservations leave both cursors untouched.
+intent MatchSpace(total[1]:0..16383, root[1]:0..16383, arms:0..1048575) -> -1..8192 {
+    uses [];
+    requires root[0]==0;
+    updates total[0] = arms==0 || arms>8192 || total[0]>16382 || total[0]+2*arms>16384 ? total[0] : total[0]+2*arms-1;
+    updates root[0] = arms==0 || arms>8192 || total[0]>16382 || total[0]+2*arms>16384 ? 0 : total[0]+1;
+    ensures result==(arms==0 ? 0 : arms>8192 || total[0]>16382 || total[0]+2*arms>16384 ? -1 : arms);
+}
+proc mMatchSpace implements MatchSpace {
+    [arms,total] if (arms==0 || arms>8192 || total[0]>16382 || total[0]+2*arms>16384) {
+        [total] total[0] = total[0];
+        [root] root[0] = 0;
+        [arms] return arms==0 ? 0 : -1;
+    }
+    [root,total] root[0] = total[0]+1;
+    [total,arms] total[0] = total[0]+2*arms-1;
+    [arms] return arms;
+}
+
+// The shared cursor holds the statement, the ordinal within its
+// subtree, and the number of arms in that subtree. A fresh traversal
+// visits exactly one root-to-leaf path, without a temporary stack.
+intent MatchBegin(path[3]:0..16383, root:1..16383, ordinal:0..8191, arms:1..8192) -> 1..16383 {
+    uses [];
+    requires root+2*arms<=16385 && ordinal<arms;
+    updates path[0] = root;
+    updates path[1] = ordinal;
+    updates path[2] = arms;
+    ensures result==root;
+}
+proc mMatchBegin implements MatchBegin {
+    [path,root] path[0] = root;
+    [path,ordinal] path[1] = ordinal;
+    [path,arms] path[2] = arms;
+    [root] return root;
+}
+
+// A subtree occupies 2*width-1 rows. The right child follows the full
+// left subtree. The last arm on the left supplies the inclusive pivot.
+// Each descent retains a valid ordinal and strictly reduces the width.
+intent MatchBranch(path[3]:0..16383, left[1]:0..16383, right[1]:0..16383, half:1..4096) -> 0..1 {
+    uses [];
+    requires path[0]>=1 && path[0]+2*path[2]<=16385 && path[0]+2*half<=16383 &&
+        path[1]<path[2] && 2*half<=path[2] && path[2]<=2*half+1;
+    updates left[0] = path[0]+1;
+    updates right[0] = path[0]+2*half;
+    updates path[0] = path[1]<half ? path[0]+1 : path[0]+2*half;
+    updates path[1] = path[1]<half ? path[1] : path[1]-half;
+    updates path[2] = path[1]<half ? half : path[2]-half;
+    ensures result==(path[1]+1==half ? 1 : 0);
+}
+proc mMatchBranch implements MatchBranch {
+    [path] var here = path[0];
+    [path] var rank = path[1];
+    [path] var width = path[2];
+    [left,here] left[0] = here+1;
+    [right,here,half] right[0] = here+2*half;
+    [rank,half] if (rank<half) {
+        [path,here] path[0] = here+1;
+        [path,rank] path[1] = rank;
+        [path,half] path[2] = half;
+    } else {
+        [path,here,half] path[0] = here+2*half;
+        [path,rank,half] path[1] = rank-half;
+        [path,width,half] path[2] = width-half;
+    }
+    [path,width] assert path[1]<path[2] && path[2]<width;
+    [path,here] assert path[0]>here;
+    [path,here,width] assert (path[0]-here)<=2*(width-path[2]);
+    [rank,half] return rank+1==half ? 1 : 0;
+}
+
+// Every leaf has a proof obligation preserved by source and graph
+// export. An assertion adds no runtime test.
+intent MatchStatement(where[1]:0..129048577, edgesCell[1]:0..65535, kind[1]:0..65535,
+    value[1]:0..131071, at:1..129048577, list:1..65535, tag:1..65535, predicate:1..131071) -> 0..0 {
+    uses [];
+    requires where[0]==0 && edgesCell[0]==0 && kind[0]==0 && value[0]==0;
+    updates where[0] = at;
+    updates edgesCell[0] = list;
+    updates kind[0] = tag;
+    updates value[0] = predicate;
+    ensures result==0;
+}
+proc mMatchStatement implements MatchStatement {
+    [where,at] where[0] = at;
+    [edgesCell,list] edgesCell[0] = list;
+    [kind,tag] kind[0] = tag;
+    [value,predicate] value[0] = predicate;
+    [] return 0;
+}
+
 // Reserve a body span only after seeing its opening brace. The same
 // position initializes the eventual end scan and locates the parser.
 // link() needs one result slot until a dataflow body is materialized.
-intent ModuleHeader(form[1]:0..1, startCell[1]:0..1048575, endCell[1]:0..1048575,
-    sizeCell[1]:0..32, procedure:0..1, position:1..1048575) -> 1..1 {
+intent ModuleHeader(form[1]:0..2, startCell[1]:0..1048575, endCell[1]:0..1048575,
+    sizeCell[1]:0..32, procedure:0..2, position:1..1048575) -> 1..1 {
     uses [];
     requires form[0]==0 && startCell[0]==0 && endCell[0]==0 && sizeCell[0]==0;
     updates form[0] = procedure;
@@ -163,19 +316,19 @@ proc mModuleHeader implements ModuleHeader {
 
 // Enter the exact saved token range. Procedures have a single result
 // slot. The dataflow parser counts its own nodes, including the result.
-intent ModuleResume<i64>(startAt:0..1048575, endAt:0..1048575, form:0..1,
+intent ModuleResume<i64>(startAt:0..1048575, endAt:0..1048575, form:0..1048576,
         sizeCell[1]:0..32, position[1]:0..1048575, active[1]:0..67658620665855,
-        word:524288..67658620665855) -> 0..1 {
+        word:524288..67658620665855) -> 0..1048576 {
     uses [SetToken];
     requires startAt<endAt && sizeCell[0]==1;
-    updates sizeCell[0] = form;
+    updates sizeCell[0] = form==0 ? 0 : 1;
     updates position[0] = startAt;
     updates active[0] = word;
     ensures result == form;
 }
 proc mModuleResume implements ModuleResume {
     [setToken,position,active,startAt,word] var oldText = setToken(position,active,startAt,word);
-    [sizeCell,form] sizeCell[0] = form;
+    [sizeCell,form] sizeCell[0] = form==0 ? 0 : 1;
     [form] return form;
 }
 
@@ -304,8 +457,23 @@ fn mProjectField implements ProjectField {
 }
 
 // Entry points for inductive streams are selected by the manifest.
-// The name must resolve to the selected public implementation. Only a
-// scalar final argument can be replaced by each new input line.
+// A declared status channel consumes two scalar positions. The producer
+// can deliver any of the six outcomes, so the tagged interval is exact.
+// Return 0 for a bad payload, -1 for a bad status and 1 for a valid pair.
+intent EventInputs<i64>(named:0..1, reported:0..1, text:0..1, statusNamed:0..1,
+                        tagged:0..1, minCode:-9223372036854775808..9223372036854775807,
+                        maxCode:-9223372036854775808..9223372036854775807, width:0..1024) -> -1..1 {
+    uses [];
+    ensures result==(named==0 ? 0 : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
+        width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1);
+}
+proc mEventInputs implements EventInputs {
+    [named] if (named==0) { [] return 0; }
+    [reported] if (reported==0) { [width] return width==0 ? 1 : 0; }
+    [text] if (text==0) { [] return 0; }
+    [width,statusNamed,tagged,minCode,maxCode] return width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1;
+}
+
 intent EventBinding(candidate:0..1024, sameEntry:0..1, visible:0..1,
                     startup:-1..8, sameInput:0..1) -> -3..1024 {
     uses [];
@@ -323,15 +491,15 @@ proc mEventBinding implements EventBinding {
 // Binding has already rejected calls and slices in a precondition.
 // Only persistent parameters can supply direct invariant dependencies.
 // A positive mark is one plus the actual argument slot.
-intent EventReference(kind:string, position:0..63, params:1..8) -> -1..7 {
+intent EventReference(kind:string, position:0..63, persistent:0..7) -> -1..7 {
     uses [];
     ensures result==(kind=="id" || kind=="at" || kind=="span" ?
-        (position+1<params ? position+1 : -1) : 0)
-        && (result<=0 || result<params);
+        (position<persistent ? position+1 : -1) : 0)
+        && (result<=0 || result<=persistent);
 }
 proc mEventReference implements EventReference {
     [kind] if (kind!="id" && kind!="at" && kind!="span") { [] return 0; }
-    [position,params] return position+1>=params ? -1 : position+1;
+    [position,persistent] return position>=persistent ? -1 : position+1;
 }
 
 // Phase 0 emits the single startup check. Phase 1 emits the ordinary
@@ -351,7 +519,9 @@ proc mEventGuard implements EventGuard {
 
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
-buffer mEventPolicy[4];
+// Source row, handler, line parameter, invariant list, optional status
+// parameter and the exclusive end of the persistent argument prefix.
+buffer mEventPolicy[6];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -444,6 +614,9 @@ unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPol
             [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
             [need] need("(");
             [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
+            [readWord] if (readWord(",")) {
+                [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
+            }
             [need] need(")");
             [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
             [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
@@ -508,34 +681,104 @@ unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPol
 
 buffer mBodyStart[1025];
 buffer mBodyEnd[1025];
-buffer mIsProc[1025];
+buffer mBodyForm[1025];
+buffer mMatchPath[3];
 
 // Bind exactly the interval (prior,last]. The first pass has registered
-// all names. Only a separate build still needs to parse the bodies.
+// all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mIsProc,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate) uses [capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
-    [separate,f,last] while (separate && f<=last) {
-        [mBodyStart,f] var pos = mBodyStart[f];
-        [mModuleResume,pos,mBodyEnd,f,mIsProc,nodeCount,cursor,currentToken,tokens] var block =
-            mModuleResume(pos,mBodyEnd[f],mIsProc[f],nodeCount[f,1],cursor,currentToken,tokens[pos]);
-        [block] if (block) {
-            [body,f,graphBlock] body[f] = graphBlock(0,1);
-            [body,f] if (!body[f]) { [error] error("missing-return"); }
-        } else {
-            [readFn,f] readFn(f,0);
+    [f,last] while (f<=last) {
+        [separate,mBodyForm,f] if (separate || mBodyForm[f]) {
+            [mBodyStart,f] var pos = mBodyStart[f];
+            [mModuleResume,pos,mBodyEnd,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
+                mModuleResume(pos,mBodyEnd[f],mBodyForm[f],nodeCount[f,1],cursor,currentToken,tokens[pos]);
+            [block] if (block>=2) {
+                [need] need("{");
+                [edges] var selection = edges();
+                [edge,selection] var selector = edge[selection];
+                [selector,edge,selection] if (!selector || edge[selection+1]) { [error] error("match-selector"); }
+                [spec,f] var argId = spec[f]*8;
+                [argId,arity,f] var limitId = argId+arity[f];
+                [argId,limitId,parameter,selector] while (argId<limitId && parameter[argId]!=selector) { [argId] argId = argId+1; }
+                [argId,limitId,paramUnit,extent,parameterRow] if (argId==limitId || paramUnit[argId]=="$string" || extent[parameterRow(argId)]) {
+                    [issue,row,currentToken,selector] issue(row(currentToken),"match-selector",selector);
+                }
+                [lower,argId] var expected = lower[argId];
+                [upper,argId] var ceiling = upper[argId];
+                [mMatchSpace,stTop,body,f,block] var arms = mMatchSpace(stTop,body[f,1],block-2);
+                [arms] if (arms<0) { [error] error("limit"); }
+                [] var ordinal = 0;
+                [] var more = 1;
+                [more] while (more) {
+                    [row,currentToken] var at = row(currentToken);
+                    [peek,currentToken] var absent = peek(currentToken,"$string")=="}" || peek(currentToken,"$string")=="proof";
+                    [absent,integer] var start = absent ? 0 : integer(2);
+                    [absent,readWord,integer,start] var stop = !absent && readWord("..") ? integer(2) : start;
+                    [absent,mMatchInterval,expected,start,stop,lower,argId,ceiling] more = absent ? -1 :
+                        mMatchInterval(expected,start,stop,lower[argId],ceiling);
+                    [more] if (more<0) {
+                        [capture] capture();
+                        [put,selector] put(selector); [put] put(" expected "); [num,expected] num(expected);
+                        [issue,at,more,finish] issue(at,more== -1 ? "match-gap" : more== -2 ? "match-overlap" : "match-range",finish());
+                    }
+                    [ordinal,arms] if (ordinal>=arms) { [error] error("match-extra"); }
+                    // Descend by source ordinal. Exactly one interval ends
+                    // the left half at each fork. Its inclusive upper
+                    // bound is the only runtime comparison at that fork.
+                    [mMatchBegin,mMatchPath,body,f,ordinal,arms] var statement = mMatchBegin(mMatchPath,body[f],ordinal,arms);
+                    [] var nesting = 0;
+                    [mMatchPath] while (mMatchPath[2]>1) {
+                        [mMatchBranch,yes,statement,no,mMatchPath] var pivot = mMatchBranch(
+                            mMatchPath,yes[statement,1],no[statement,1],mMatchPath[2]/2);
+                        [pivot] if (pivot) {
+                            [make,selector,at] var keyExpr = make("id",selector,at);
+                            [readOperands,keyExpr,at,make,stop] var fork = readOperands("<=",-keyExpr,at,make("num",stop,at),0,0);
+                            [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,fork] mMatchStatement(
+                                stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"if",fork);
+                        }
+                        [mMatchPath] statement = mMatchPath[0];
+                        [nesting] nesting = nesting+1;
+                    }
+                    [make,selector,at] var ref = make("id",selector,at);
+                    [readOperands,start,stop,ref,at,make] var predicate =
+                        readOperands(start==stop ? "==" : ">=",-ref,at,make("num",start,at),0,0);
+                    [start,stop] if (start!=stop) {
+                        [make,selector,at] ref = make("id",selector,at);
+                        [readOperands,ref,at,make,stop] var boundTest = readOperands("<=",-ref,at,make("num",stop,at),0,0);
+                        [readOperands,predicate,at,boundTest] predicate = readOperands("&&",-predicate,at,boundTest,0,0);
+                    }
+                    [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,predicate] mMatchStatement(
+                        stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"assert",predicate);
+                    [graphBlock,nesting] var arm = graphBlock(nesting,1);
+                    [arm] if (!arm) { [issue,at,selector] issue(at,"match-empty",selector); }
+                    [nesting] if (!nesting) { [need] need("}"); }
+                    [after,statement,arm] after[statement] = arm;
+                    [ordinal] ordinal = ordinal+1;
+                    [more] if (more) { [mMatchNext,stop,ceiling] expected = mMatchNext(stop,ceiling); }
+                }
+                [ordinal,arms,peek,currentToken] if (ordinal!=arms || peek(currentToken,"$string")!="}" && peek(currentToken,"$string")!="proof") { [error] error("match-extra"); }
+            } else {
+                [block] if (block) {
+                    [body,f,graphBlock] body[f] = graphBlock(0,1);
+                    [body,f] if (!body[f]) { [error] error("missing-return"); }
+                } else {
+                    [readFn,f] readFn(f,0);
+                }
+            }
+            [readWord] if (readWord("proof")) {
+                [need] need("{"); [need] need("split");
+                [splitLine,f,row,currentToken] splitLine[f] = row(currentToken);
+                [split,f,readWord] split[f] = readWord(-2);
+                [need] need("at");
+                [cut,f,integer] cut[f] = integer(2);
+                [need] need(";"); [need] need("}");
+            }
+            [need] need("}");
+            [cursor,mBodyEnd,f] if (cursor[0]!=mBodyEnd[f]) { [error] error("module-body"); }
         }
-        [readWord] if (readWord("proof")) {
-            [need] need("{"); [need] need("split");
-            [splitLine,f,row,currentToken] splitLine[f] = row(currentToken);
-            [split,f,readWord] split[f] = readWord(-2);
-            [need] need("at");
-            [cut,f,integer] cut[f] = integer(2);
-            [need] need(";"); [need] need("}");
-        }
-        [need] need("}");
-        [cursor,mBodyEnd,f] if (cursor[0]!=mBodyEnd[f]) { [error] error("module-body"); }
         [f] f = f+1;
     }
     // Later statements already know the first live sibling in their block.
@@ -581,7 +824,7 @@ unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventR
             [pre,s] var first = pre[s];
             [first,count] while (first && count[first]) { [first,child] first = child[first*8]; }
             [first,pre,s] while (first && first<=pre[s]) {
-                [mEventReference,op,first,slot,arity,f] var mark = mEventReference(op[first],slot[first],arity[f]);
+                [mEventReference,op,first,slot,mEventPolicy] var mark = mEventReference(op[first],slot[first],mEventPolicy[5]);
                 [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
                 [mark] if (mark) {
                     [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
@@ -643,9 +886,10 @@ unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
+    [] var deferred = 0;
     [] var next = 0;
     [] var total = 0;
     [] var i = 0;
@@ -682,32 +926,39 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvanc
         }
         // tails holds either the first raw token or the last declaration.
         [i,fileCount] if (i || !fileCount[0]) {
-            [separate] if (separate) {
-                [cursor,end] while (cursor[0]<end) {
+            [wire] if (wire[0]) { [readPure] readPure(); }
+            else {
+                [cursor,end,separate,sourceSection,currentToken,tokens,nextToken] while (cursor[0]<end &&
+                    (separate || sourceSection(currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc"))) {
                     [peek,currentToken] var kind = peek(currentToken,"$string");
-                    [kind] if (kind=="intent") {
+                    [mModuleForm,len,kind,separate,deferred] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred);
+                    [block] if (block<0) {
                         [graphFn] graphFn(0);
                     } else {
                         [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                        [readWord] var block = readWord("proc");
-                        [block] if (!block) { [need] need("fn"); }
+                        [need,block] need(block==2 ? "match" : block ? "proc" : "fn");
+                        [] deferred = 1;
                         [readDeclaration] var id = readDeclaration(0);
                         [need] need("implements");
                         [contract,id,readWord] contract[id] = readWord(-2);
                         [need] need("{");
-                        [mModuleHeader,mIsProc,id,mBodyStart,mBodyEnd,nodeCount,block,cursor] var depth = mModuleHeader(
-                            mIsProc[id,1],mBodyStart[id,1],mBodyEnd[id,1],nodeCount[id,1],block,cursor[0]);
+                        [mModuleHeader,mBodyForm,id,mBodyStart,mBodyEnd,nodeCount,block,cursor] var depth = mModuleHeader(
+                            mBodyForm[id,1],mBodyStart[id,1],mBodyEnd[id,1],nodeCount[id,1],block,cursor[0]);
                         [depth] while (depth) {
                             [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
+                            [block] if (block==2) {
+                                [mMatchOpening,mBodyForm,id,depth,tokens,mBodyEnd] mMatchOpening(
+                                    mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{",tokens[mBodyEnd[id]-1]);
+                            }
                             [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
                                 mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
                         }
                         [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
                     }
                 }
-                [tails,i,nf] tails[i] = nf[0];
-            } else {
-                [readPure] readPure();
+            }
+            [separate] if (separate) { [tails,i,nf] tails[i] = nf[0]; }
+            else {
                 [tails,i,cursor] tails[i] = cursor[0];
                 [seq,wire,peek,currentToken] seq = seq || wire[0]==2 || peek(currentToken,"$string");
             }
@@ -722,17 +973,24 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvanc
         [fnIndex,handler] var candidate = fnIndex[handler];
         [arity,candidate] var params = arity[candidate];
         [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
-        [mStartup,params,extent,parameterRow,input] var startup = mStartup(params,input ? extent[parameterRow(input)] : 0,1);
+        [mEventPolicy] var reported = mEventPolicy[4]!=0;
+        [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
+        [mStartup,params,lastWidth,reported] var startup = mStartup(params,lastWidth,1,reported);
+        [params,input,reported] var payload = params<=reported ? 0 : input-reported;
+        [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,lower,upper,lastWidth] var validInput =
+            mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
+                parameter[input]==mEventPolicy[4],paramUnit[input]=="InputStatus",lower[input],upper[input],lastWidth);
         [candidate,mFileModule,sourceFile,fnLine] var owner = candidate ? mFileModule[sourceFile(fnLine[candidate])] : 0;
         [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
             !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
-        [mEventBinding,candidate,entryName,handler,visible,startup,input,parameter,mEventPolicy] var bound = mEventBinding(
-            candidate,!entryName || entryName==handler,visible,startup,input && parameter[input]==mEventPolicy[2]);
+        [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
+            candidate,!entryName || entryName==handler,visible,startup,validInput==1);
         [bound] if (bound<0) {
-            [issue,mEventPolicy,bound,handler] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
-                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[2] : handler);
+            [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
+                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
         }
         [mEventId,bound] mEventId[0] = bound;
+        [mEventPolicy,startup] mEventPolicy[5] = startup;
     }
     // A declared edge can plan inclusion but cannot discharge a use.
     // Binding below must still find every reference in the actual body.

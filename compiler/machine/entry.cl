@@ -12,34 +12,96 @@ proc mDisplacement implements MachineDisplacement {
     [position] return -8*(position+1);
 }
 
-// An event handler has one line input after its persistent arguments.
-// A negative result rejects a missing or array-valued last parameter.
-intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1) -> -1..8 {
+// Reserve a trailing line and, when declared, a tagged input status.
+// Ordinary entries use all their parameters as startup arguments.
+intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1, reported:0..1) -> -1..8 {
     uses [];
-    ensures result == (events==0 ? params : params==0 || lastWidth!=0 ? -1 : params-1);
+    ensures result == (events==0 ? params : params<=reported || lastWidth!=0 ? -1 : params-1-reported)
+        && (events==0 || result<0 || result+reported+1==params && result<=7);
 }
 proc mStartup implements MachineStartup {
     [events] if (events==0) { [params] return params; }
-    [lastWidth] if (lastWidth!=0) { [] return -1; }
-    [params] return params-1;
+    [lastWidth,params,reported] if (lastWidth!=0 || params<=reported) { [] return -1; }
+    [params,reported] return params-1-reported;
 }
 
-// MOV RAX,[RBP+disp] or MOV [RBP+disp],RAX. Negative displacements
-// use their low 8 or 32 bits. The mode bits select the same width.
-intent MachineLocal<i64>(position:0..63, writing:0..1) -> 4294967296..144115188075855871 {
+// Numeric order is the @InputStatus wire order. The emitter uses this
+// same map for each input branch and for the status loaded at its target.
+intent MachineInputLabel(code:0..5, reported:0..1) -> string {
+    uses [];
+    ensures result==(code==0 ? "proof_line" : code==1 ? "event_eof" :
+        code==5 ? "proof_input_error" : reported==0 || code==3 ? "proof_input" :
+        code==2 ? "event_partial" : "event_limit");
+}
+proc mInputLabel implements MachineInputLabel {
+    [code] if (code==0) { [] return "proof_line"; }
+    [code] if (code==1) { [] return "event_eof"; }
+    [code] if (code==5) { [] return "proof_input_error"; }
+    [reported,code] if (reported==0 || code==3) { [] return "proof_input"; }
+    [code] return code==2 ? "event_partial" : "event_limit";
+}
+
+// The first five tests consume a byte. LF must win over pending CR,
+// and a terminator must win over a full payload. After EOF, check for
+// buffered data or a pending CR. Each packet holds the three-byte test
+// and its two-byte Jcc, leaving only the target displacement to link.
+intent MachineInputProbe<i64>(step:0..6) -> 1099511627776..2199023255551 {
+    uses [MachineBranch];
+    ensures result==(step==0 ? 1666699640448 : step==1 ? 1671010092357 :
+        step==2 ? 1666699837056 : step==3 ? 1666698985088 :
+        step==4 ? 1662419614028 : step==5 ? 1671009024332 : 1671010092357);
+}
+proc mInputProbe implements MachineInputProbe {
+    // CMP byte [RSI], LF / CR / NUL followed by JE.
+    [step] if (step==0 || step==2 || step==3) {
+        [step] var ch = step==0 ? 10 : step==2 ? 13 : 0;
+        [mBranch,ch] return ((mBranch(4)*256+ch)*256+62)*256+128;
+    }
+    // CMP RSI,R13 then JAE (capacity), CMP RSI,R12 then JNE (prefix).
+    [step] if (step==4) { [mBranch] return ((mBranch(3)*256+238)*256+57)*256+76; }
+    [step] if (step==5) { [mBranch] return ((mBranch(5)*256+230)*256+57)*256+76; }
+    // TEST R14D,R14D followed by JNE (unpaired CR).
+    [mBranch] return ((mBranch(5)*256+246)*256+133)*256+69;
+}
+
+intent MachineInputTarget(step:0..6, reported:0..1) -> string {
+    uses [MachineInputLabel];
+    ensures result==(step==0 ? "proof_line" : step==2 ? "proof_cr" :
+        reported==0 || step<4 ? "proof_input" : step==4 ? "event_limit" : "event_partial");
+}
+proc mInputTarget implements MachineInputTarget {
+    [step] if (step==2) { [] return "proof_cr"; }
+    [step] var code = step==0 ? 0 : step<4 ? 3 : step==4 ? 4 : 2;
+    [mInputLabel,code,reported] return mInputLabel(code,reported);
+}
+
+// One result plus at most eight 1024-cell arrays. Each signed decimal
+// uses at most 20 bytes, plus one separator per cell. mBegin adds LF.
+intent MachineOutputSize(text:0..1, cells:0..8192) -> 20..176128 {
+    uses [];
+    ensures result==(text==1 ? 4096 : 20)+21*cells && result+1<=176129;
+}
+proc mOutputSize implements MachineOutputSize {
+    [text,cells] return (text==1 ? 4096 : 20)+21*cells;
+}
+
+// Load RAX (0), store RAX (1), or store the input status in RDX (2).
+// ModR/M bits 3..5 select the register, independent of displacement.
+intent MachineLocal<i64>(position:0..63, writing:0..2) -> 4294967296..144115188075855871 {
     uses [MachineDisplacement];
     ensures result==(position<16 ?
-        (((256+(248-8*position))*256+69)*256+(writing==1 ? 137 : 139))*256+72 :
-        (((8589934592+(-8*(position+1)))*256+133)*256+(writing==1 ? 137 : 139))*256+72)
+        (((256+(248-8*position))*256+(writing==2 ? 85 : 69))*256+(writing==0 ? 139 : 137))*256+72 :
+        (((8589934592+(-8*(position+1)))*256+(writing==2 ? 149 : 133))*256+(writing==0 ? 139 : 137))*256+72)
         && (position<16 ? result<8589934592 : result>=72057594037927936);
 }
 proc mLocal implements MachineLocal {
     [mDisplacement,position] var offset = mDisplacement(position);
-    [writing] var opcode = writing==1 ? 137 : 139;
+    [writing] var opcode = writing==0 ? 139 : 137;
+    [writing] var regBits = writing==2 ? 16 : 0;
     [position] if (position<16) {
-        [offset,opcode] return (((256+offset)*256+69)*256+opcode)*256+72;
+        [offset,opcode,regBits] return (((256+offset)*256+69+regBits)*256+opcode)*256+72;
     }
-    [offset,opcode] return (((8589934592+offset)*256+133)*256+opcode)*256+72;
+    [offset,opcode,regBits] return (((8589934592+offset)*256+133+regBits)*256+opcode)*256+72;
 }
 
 // Arguments are pushed in source order. Negative displacements keep the
@@ -87,7 +149,7 @@ unverified proc mGuard(p,fault) uses [mEmit,mImm,lower,mRR,mIf,upper] {
     [mIf,fault] return mIf(15,fault);
 }
 
-unverified proc mElements(j,p,w,reading) uses [mEmit,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf,mNext] {
+unverified proc mElements(j,p,w,reading) uses [mEmit,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mAppend,mIf,mNext] {
     [mEmit,mLocal,j] mEmit(mLocal(j,0));
     [mEmit,mRR] mEmit(mRR(137,13,0));
     [mImm,w] mImm(14,w);
@@ -98,9 +160,8 @@ unverified proc mElements(j,p,w,reading) uses [mEmit,mLocal,mRR,mImm,mFresh,mMar
         [mGuard,p] mGuard(p,"bad");
         [mRaw] mRaw("49894500");
     } else {
-        [mSpace] mSpace();
         [mRaw] mRaw("498b4500");
-        [mAppend] mAppend(0);
+        [mAppend] mAppend(0,1);
     }
     [mRaw] mRaw("4983c508 49ffce");
     [mIf,again] return mIf(5,again);
@@ -129,11 +190,13 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,s
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mEmit,mEventId,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
+unverified proc mApplication(f) uses [mEmit,mEventId,mEventPolicy,mOutputSize,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
-    [mStartup,n,extent,parameterRow,s,events] var startup = mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events);
+    [mEventPolicy] var reported = mEventPolicy[4]!=0;
+    [mStartup,n,extent,parameterRow,s,events,reported] var startup =
+        mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events,reported);
     [startup] if (startup<0) {
         [mError] return mError("--events requires a final string or integer parameter");
     }
@@ -173,13 +236,16 @@ unverified proc mApplication(f) uses [mEmit,mEventId,spec,mConsoleStart,entryOff
             [mGuard,input] mGuard(input,"bad");
         }
         [mEmit,mLocal,startup] mEmit(mLocal(startup,1));
+        [reported] if (reported) {
+            [mEmit,mLocal,startup] mEmit(mLocal(startup+1,2));
+        }
         [] changed = 0;
     }
     [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [outUnit,s] var isText = outUnit[s]=="$string";
-    [mBegin,isText,changed] mBegin((isText ? 4096 : 20)+21*changed);
-    [mAppend,isText] mAppend(isText);
-    [events] if (events) { [mFinish] return mFinish(); }
+    [mBegin,mOutputSize,isText,changed] mBegin(mOutputSize(isText,changed));
+    [mAppend,isText] mAppend(isText,0);
+    [events] if (events) { [mFinish,reported,startup] return mFinish(reported ? startup+1 : 0); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
@@ -188,7 +254,7 @@ unverified proc mApplication(f) uses [mEmit,mEventId,spec,mConsoleStart,entryOff
         }
         [j] j = j+1;
     }
-    [mFinish] return mFinish();
+    [mFinish] return mFinish(0);
 }
 
 // A raw caller checks the physical extent of every view. Reject overlaps
@@ -519,9 +585,10 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
 // The application and compiler share the same bounded LF/CRLF reader.
 // For an event, return the byte string in RAX without interning it.
 // Only the compiler protocol rotates proof banks or clears state.
-unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
+unverified proc mSession() uses [mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
     [mBss] var line = mBss(4097);
     [mFlags] var events = mFlags[9];
+    [mEventPolicy] var reported = mEventPolicy[4]!=0;
     // An event stream can contain several complete lines per read.
     // Keep the unread suffix across handler calls. A fresh BSS starts
     // with both pointers equal. The compiler protocol still reads just
@@ -576,7 +643,7 @@ unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mR
         [mIf] mIf(4,"proof_eof");
         [mRaw] mRaw("83f826");
         [mIf] mIf(4,"proof_eof");
-        [mJump] mJump("proof_input_error");
+        [mJump,mInputLabel,reported] mJump(mInputLabel(5,reported));
         [mMark] mMark("proof_bytes");
         [mRaw] mRaw("8b442428");
     } else {
@@ -585,7 +652,7 @@ unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mR
             "31c0 31ff ba01000000 0f05 4883f8fc");
         [mIf] mIf(4,"proof_read");
         [mRaw] mRaw("4885c0");
-        [mIf] mIf(8,"proof_input_error");
+        [mIf,mInputLabel,reported] mIf(8,mInputLabel(5,reported));
     }
     [mRaw] mRaw("85c0");
     [mIf] mIf(4,"proof_eof");
@@ -598,31 +665,39 @@ unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mR
         [mRaw] mRaw("8a10 8816 48ffc0");
         [mRip,head] mRip(137,0,head);
     }
-    [mRaw] mRaw("803e0a");
-    [mIf] mIf(4,"proof_line");
-    [mRaw] mRaw("4585f6");
-    [mIf] mIf(5,"proof_input");
-    [mRaw] mRaw("803e0d");
-    [mIf] mIf(4,"proof_cr");
-    [mRaw] mRaw("803e00");
-    [mIf] mIf(4,"proof_input");
-    [mRaw] mRaw("4c39ee");
-    [mIf] mIf(3,"proof_input");
-    [mRaw] mRaw("48ffc6");
-    [mJump] mJump("proof_read");
-    [mMark] mMark("proof_cr");
-    [mImm] mImm(14,1);
-    [mJump] mJump("proof_read");
-    [mMark] mMark("proof_eof");
-    [mRaw] mRaw("4c39e6");
-    [mIf] mIf(5,"proof_input");
-    [mRaw] mRaw("4585f6");
-    [mIf] mIf(5,"proof_input");
+    [] var probe = 0;
+    [probe] while (probe<7) {
+        [probe] if (probe==5) {
+            // All byte tests fell through. Count the accepted byte.
+            [mRaw] mRaw("48ffc6");
+            [mJump] mJump("proof_read");
+            [mMark] mMark("proof_cr");
+            [mImm] mImm(14,1);
+            [mJump] mJump("proof_read");
+            [mMark] mMark("proof_eof");
+        }
+        [mEmit,mInputProbe,probe] mEmit(mInputProbe(probe));
+        [mRel,mPos,mRefCount,mRefs,mInputTarget,probe,reported] mRel(
+            mPos,mRefCount,mRefs[mRefCount[0],1],mInputTarget(probe,reported));
+        [probe] probe = probe+1;
+    }
     [events] if (events) {
-        [mJump] mJump("event_end");
-        [mMark] mMark("proof_input_error");
-        [mMark] mMark("proof_input");
-        [mJump] mJump("bad");
+        [reported] if (reported) {
+            // Clean EOF falls through to 1. All terminal cases keep
+            // RSI at the first byte outside the accepted prefix.
+            [] var code = 1;
+            [code] while (code<=5) {
+                [mMark,mInputLabel,code] mMark(mInputLabel(code,1));
+                [mImm,code] mImm(2,code);
+                [mJump] mJump("event_dispatch");
+                [code] code = code+1;
+            }
+        } else {
+            [mJump] mJump("event_end");
+            [mMark] mMark("proof_input_error");
+            [mMark] mMark("proof_input");
+            [mJump] mJump("bad");
+        }
     } else {
         [mRaw] mRaw("31c0");
         [mJump] mJump("sys_exit");
@@ -633,7 +708,11 @@ unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mR
     // Keep argv, input and both cache banks. Clear the whole mutable
     // compiler, including lazily initialized literal handles, before
     // interning the next path. Never re-run the process entry point.
-    [mMark] mMark("proof_line");
+    [mMark,mInputLabel,reported] mMark(mInputLabel(0,reported));
+    [reported] if (reported) {
+        [mImm] mImm(2,0);
+        [mMark] mMark("event_dispatch");
+    }
     [mRaw] mRaw("c60600");
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("c9");

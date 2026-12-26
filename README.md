@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。1.257 的堆積陣列尚未包含在 1.256 套件內，請以該套件重建一代，重建結果應符合[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。1.260 的堆積陣列尚未包含在 1.259 套件內，請以該套件重建一代，重建結果應符合[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -157,6 +157,64 @@ printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ./clself check examples/delivery.clproj --require-events delivery.json
 ```
 
+#### 讓事件函數處理輸入結束與錯誤
+
+[逐行統計](examples/line_summary.cl)只計入非空的完整行，正常結束時回傳總數，讀取失敗或資料不完整時回傳負值。要讓函數收到這些結果，在[專案](examples/line_summary.clproj)明列最後兩個參數。
+
+```text
+events summarize(line, status) reads [stdin] writes [stdout] invariant [];
+```
+
+`line` 必須是 `string`，`status` 必須是 `0..5 @InputStatus`。兩者由標準輸入提供，都不能出現在 `requires` 或 `invariant`，其餘參數仍由命令列提供。參數名稱可自訂，須與宣告順序相符。`events` 報告的 `input.outcomes` 按下表順序列出，會納入 `--require-events` 核對。
+
+| 狀態 | 意義 | 傳給函數的字串 |
+| --- | --- | --- |
+| 0 `line` | 完整一行，包含空行 | 去除 LF 或 CRLF 的內容 |
+| 1 `end` | 正常結束，含完全沒有資料的情況 | 空字串 |
+| 2 `partial` | 資料或單獨的 CR 後直接結束 | 已接收內容，排除末尾 CR |
+| 3 `invalid` | 零位元組或 CR 後接非 LF 的位元組 | 非法位置之前的內容 |
+| 4 `too-long` | 內容超過 4,096 位元組 | 前 4,096 位元組 |
+| 5 `read-error` | 系統讀取失敗 | 當行已接收的內容 |
+
+狀態 0 會繼續讀取。其他狀態只會觸發一次最後呼叫，寫出結果後結束。正常結束的退出碼為 0，輸入錯誤為 2。若初始狀態不合法，程式在第一次讀取前就退出。輸出失敗也可能令程式提早結束。
+
+```sh
+./clself build examples/line_summary.clproj summarize -o summary
+printf 'a\n\nb\n' | ./summary 0
+```
+
+上例逐行輸出 `1`、`1`、`2`、`2`。最後一個 `2` 是正常結束時的總數。如果最後一個 `b` 後沒有換行，輸出會改為 `1`、`1`、`-2`，退出碼為 2。
+
+### 用 match 檢查分支是否完整
+
+Windows 和 Linux AMD64 的 `clself` 可以用 `match` 實作一個意圖。[輸入結果範例](examples/input_result.cl)把六個狀態逐一寫出。移除狀態 2 後，編譯器會在下一段回報 `match-gap status expected 2`。
+
+```text
+intent Group(value:-10..10) -> -1..1 {
+    uses [];
+    ensures result==(value<0 ? -1 : value>0 ? 1 : 0);
+}
+match group implements Group {
+    [value]
+    -10..-1 { [] return -1; }
+    0       { [] return 0; }
+    1..10   { [] return 1; }
+}
+```
+
+- 方括號明列一個整數形參。可以使用帶單位的整數或 `i64`，不可選擇字串、陣列或區域變數。
+- 按數值遞增列出單值或含兩端的區間。每個合法值必須剛好落入一個分支。即使 `requires` 有其他限制，也須完整覆蓋形參的宣告範圍。沒有預設分支。
+- 每個區塊都要回傳，並照一般受檢程序的規則明列各敘述的依賴、證明寫回和回傳契約。各分支的區域名稱各自獨立。
+- 編譯器將分支組成平衡的比較樹。每個分支都會驗證對應的值域斷言。一般的驗證步數、運算式和敘述容量仍適用。`source` 與 `graph` 輸出等價的 `proc`、`if` 和 `assert`。可用 `context --links` 依原始行號追查判斷和讀取。
+
+```sh
+./clself build examples/input_result.clproj inputResult -o inputs
+printf 'apple\n\n' | ./inputs
+./clself context examples/input_result.clproj inputResult status --links
+```
+
+前兩行指令會建立程式並逐行印出 `apple`、`empty` 和 `end`。最後一行會列出狀態參數的依賴圖。需要以既有工具讀取程式時，可對單一來源執行 `./clself source examples/input_result.cl` 取得展開後的程式。
+
 ### 選用的 C11 建置工具
 
 [clbuild](native/) 為保留物件快取的獨立工具，有自己的[離線說明](native/START.md)。以下的 C11 建置方式僅適用於它。使用 `clself` 可直接跳過此節和後面的 Python 核對工具。
@@ -218,6 +276,8 @@ python -B tests/amd64_images.py build/clc-native.exe
 ### 重建 AMD64 指令欄位
 
 使用 `clself` 時，編碼規則隨自舉來源一同驗證。Linux 可執行 `sh tests/amd64_encoding.sh ./clself`。這會將[指令編碼](compiler/machine/assembler.cl)和[區域變數存取](compiler/machine/entry.cl)的契約編成獨立入口，檢查位元組與整數邊界，並確認對調讀寫指令時編譯失敗。驗收只會在暫存目錄寫入檔案，結束時清除。
+
+Linux 上也可執行 `sh tests/amd64_imports.sh ./clself`，直接核對編譯器產生的 Windows 執行檔。這項驗收會分別讀取一般程式與事件程式的系統函數匯入表，並核對呼叫位移的邊界。
 
 `clbuild` 實作相同的欄位算式。Python 比對工具使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
 
