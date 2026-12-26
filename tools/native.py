@@ -7,6 +7,7 @@ volatile, RAX returns a scalar or a pointer and the stack holds operands.
 """
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+from typing import Union
 
 from amd64 import Assembler, RAX, RCX, RDX, RSI, RDI, R8, R9, R13, R14
 from amd64_io import Console
@@ -19,7 +20,7 @@ TEXT_SIZE = 4097
 
 @dataclass(frozen=True)
 class Slot:
-    cell: tuple
+    cell: Union[str, tuple]
     text: bool = False
     width: int = 0
     length: tuple = ()  # actual count for an array sized by a parameter
@@ -57,14 +58,14 @@ class Program:
         self.functions = functions
         self.a = Assembler(pe64 if windows else elf64)
         self.io = Console(self.a, windows)
-        self.labels = {name: self.a.fresh() for name in functions}
+        self.labels = {name: "fn:" + name for name in functions}
         self.frames = {}
-        self.text_helpers = set()
         for name, row in functions.items():
-            self.frames[name] = {
-                p[0]: Slot(self.a.bss(), p[1] == ["string"], p[2][0] if len(p) == 3 else 0)
-                for p in row["inputs"]
-            }
+            self.frames[name] = {}
+            for index, p in enumerate(row["inputs"]):
+                key = f"arg:{name}:{index}"
+                self.a.labels[key] = self.a.bss()
+                self.frames[name][p[0]] = Slot(key, p[1] == ["string"], p[2][0] if len(p) == 3 else 0)
 
     def argument(self, bounds):
         a = self.a
@@ -129,19 +130,17 @@ class Program:
             self.elements(slot)
         io.finish()
 
-    def string_op(self, helper):
-        self.text_helpers.add(helper)
-        self.a.call(helper)
-
     def snapshot(self):
         # Copy at the point of assignment or return from a call. A later
         # assignment or a second invocation may reuse the original storage.
         self.a.addr(RDI, self.a.bss(TEXT_SIZE))
-        self.string_op("copy")
+        self.a.call("copy")
 
     def strings(self):
         a = self.a
-        if self.text_helpers & {"length", "span", "copy", "join"}:
+        # Include references from reused functions as well as fresh ones.
+        helpers = {name for _, name in a.fixups if isinstance(name, str)}
+        if helpers & {"length", "span", "copy", "join"}:
             a.mark("length")  # RAX -> length, clobbers RDI, RCX only
             a.mov(RDI, RAX)
             a.imm(RCX, TEXT_SIZE)
@@ -150,8 +149,8 @@ class Program:
             a.imm(RAX, TEXT_SIZE - 1)
             a.sub(RAX, RCX)
             a.ret()
-        if self.text_helpers & {"copy", "join"}:
-            if "copy" in self.text_helpers:
+        if helpers & {"copy", "join"}:
+            if "copy" in helpers:
                 a.mark("copy")  # append an empty right operand
                 a.addr(RCX, a.literal(""))
             a.mark("join")  # RDI = output, RAX = left, RCX = right
@@ -173,7 +172,7 @@ class Program:
             a.raw("48 ff c1 f3 a4")  # inc rcx / rep movsb including NUL
             a.mov(RAX, R8)
             a.ret()
-        if "span" in self.text_helpers:
+        if "span" in helpers:
             a.mark("span")  # [RAX, RCX) in RSI, output RDI
             a.mov(R8, RDI)
             a.mov(R9, RCX)
@@ -190,7 +189,7 @@ class Program:
             a.raw("f3 a4 c6 07 00")  # rep movsb / mov byte [rdi], 0
             a.mov(RAX, R8)
             a.ret()
-        if "compare" in self.text_helpers:
+        if "compare" in helpers:
             a.mark("compare")  # subtract the first differing unsigned bytes
             a.mov(RSI, RAX)
             again, done = a.fresh(), a.fresh()
@@ -303,7 +302,7 @@ class Program:
             self.pair(args[1], args[2], env)
             a.load(RSI, env[args[0]].cell)
             a.addr(RDI, a.bss(TEXT_SIZE))
-            self.string_op("span")
+            self.a.call("span")
             return True
         if op in ("at", "slice"):
             slot = env[args[0]]
@@ -312,7 +311,7 @@ class Program:
                 a.mov(RDX, RAX)
                 a.load(RAX, slot.cell)
                 a.mov(RSI, RAX)
-                self.string_op("length")
+                self.a.call("length")
                 a.cmp(RDX, RAX)
                 a.jcc("ae", "bad")
                 a.raw("0f b6 04 16")  # movzx eax, byte [rsi+rdx]
@@ -342,7 +341,7 @@ class Program:
         elif len(args) == 1:
             self.expr(args[0], env)
             if op == "#":
-                self.string_op("length")
+                self.a.call("length")
             elif op == "!":
                 a.test(RAX)
                 a.boolean("e")
@@ -354,13 +353,13 @@ class Program:
             text = self.pair(*args, env)
             if op in COMPARE:
                 if text:
-                    self.string_op("compare")
+                    self.a.call("compare")
                 else:
                     a.cmp(RAX, RCX)
                 a.boolean(COMPARE[op])
             elif text and op == "+":
                 a.addr(RDI, a.bss(TEXT_SIZE))
-                self.string_op("join")
+                self.a.call("join")
                 return True
             else:
                 self.arithmetic(op)
@@ -433,7 +432,6 @@ class Program:
 
     def function(self, name, f):
         a = self.a
-        a.mark(self.labels[name])
         env = self.frames[name].copy()
         if "body" in f:
             self.upper = {p[0]: int(p[1][1]) for p in f["inputs"] if len(p[1]) > 1}
@@ -450,25 +448,47 @@ class Program:
                 env[node["id"]] = slot
             raise ValueError(f"missing result in {name}")
 
-    def build(self, entry):
+    def build(self, entry, fragments):
         self.minimum = minimum(self.functions[entry])
         self.start(entry)
+        linker = self.a
         for name, f in self.functions.items():
-            self.minimum = minimum(f)
-            self.function(name, f)
+            if name not in fragments:
+                self.a = Assembler(linker.image)
+                self.minimum = minimum(f)
+                self.function(name, f)
+                fragments[name] = self.a.fragment()
+            linker.mark(self.labels[name])
+            linker.append(fragments[name])
+        self.a = linker
         self.strings()
-        return self.a.finish()
+        return linker.finish()
 
 
 def minimum(f):
     return -(1 << (63 if f.get("arithmetic") == "i64" else 31))
 
 
-def compile_graph(graph, entry, target):
+def compile_graph(graph, entry, target, cache=None):
     if target not in ("windows-amd64", "linux-amd64"):
         raise ValueError(f"unsupported AMD64 target {target}")
     try:
-        program = Program(reachable(graph, entry), target == "windows-amd64")
-        return program.build(entry)
+        functions = reachable(graph, entry)
+        if cache is not None:
+            cache.select(functions, entry)
+            if cache.unchanged:
+                return None
+        windows = target == "windows-amd64"
+        fragments = {} if cache is None else cache.fragments
+        if fragments:
+            try:
+                return Program(functions, windows).build(entry, fragments)
+            except (ValueError, KeyError, IndexError, TypeError):
+                # Never let an unusable relocation prevent a clean build.
+                # Discard the partially laid out image before retrying.
+                fragments.clear()
+                cache.reused = 0
+                cache.previous = None
+        return Program(functions, windows).build(entry, fragments)
     except (IndexError, KeyError, TypeError, RecursionError) as error:
         raise ValueError(f"unsupported compiler graph: {error}") from error

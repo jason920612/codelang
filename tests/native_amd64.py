@@ -46,14 +46,23 @@ def check(work, clc, target):
     driver = [Path(sys.executable).absolute(), "-B", ROOT / "tools/build.py"]
     options = ["--clc", clc, "--target", target, "-o", exe]
     local = target == HOST and platform.machine().lower() in ("x86_64", "amd64")
+    cache, pack = (Path(str(exe) + suffix) for suffix in (".clcache", ".clpack"))
 
     def run(*args, status=0):
         p = subprocess.run(args, cwd=work, env=dict(os.environ, PATH=""), capture_output=True, timeout=20)
         assert (p.returncode == status if status is not None else p.returncode in (1, 2)), (args, p)
         return p
 
-    def program(source, entry, valid, invalid=(), flags=("--strict",)):
-        run(*driver, source, entry, *options, *flags)
+    def counts(result, compiled, reused, linked):
+        stats = f"compiled={compiled} reused={reused} linked={linked}".encode()
+        assert stats in result.stderr and (linked or b"unchanged" in result.stderr), result
+        assert 0 < pack.stat().st_size <= 8 * 1024 * 1024
+        assert not list(work.glob(".clbuild-*"))
+
+    def program(source, entry, valid, invalid=(), flags=("--strict",), stats=None):
+        result = run(*driver, source, entry, *options, *flags)
+        if stats:
+            counts(result, *stats)
         check_image(exe.read_bytes(), target)
         if not local:
             return
@@ -75,21 +84,25 @@ def check(work, clc, target):
         lock = work / (kind + ".json")
         lock.write_bytes(run(clc, kind, source).stdout)
         flags += ["--require-" + kind, lock]
+    inputs = set(work.iterdir())
     program(source, "checkout", [(("+009", "001"), 8), ((2, 5), 0)],
-            [(101, 0), ("", 0), ("3x", 0), (1,), (1, 2, 3)], flags)
+            [(101, 0), ("", 0), ("3x", 0), (1,), (1, 2, 3)], flags, stats=(2, 0, 1))
     saved = exe.read_bytes()
-    cache = Path(str(exe) + ".clcache")
-    proof = cache.read_bytes() if cache.exists() else None
     stamp = exe.stat().st_mtime_ns
+    pack_stamp = pack.stat().st_mtime_ns
     again = ["--clc", clc, "-o", exe] if local else options
     result = run(*driver, source, "checkout", *again, *flags)
-    assert b"unchanged" in result.stderr and exe.stat().st_mtime_ns == stamp, result
-    assert not Path(str(exe) + ".clpack").exists()
-    assert not list(work.glob(".clbuild-*"))
+    counts(result, 0, 2, 0)
+    assert exe.stat().st_mtime_ns == stamp and exe.read_bytes() == saved
+    assert pack.stat().st_mtime_ns == pack_stamp
+    assert set(work.iterdir()) - inputs <= {exe, pack, cache} and (os.name == "nt" or not cache.exists())
+    proof = cache.read_bytes() if cache.exists() else None
+    objects = pack.read_bytes()
 
     def reject(src, entry, *extra, reason=b""):
         p = run(*driver, src, entry, *options, *extra, status=None)
         assert reason in p.stderr and b"Traceback" not in p.stderr and exe.read_bytes() == saved, p
+        assert pack.read_bytes() == objects
         assert (cache.read_bytes() if cache.exists() else None) == proof
 
     for kind in ("contracts", "effects"):
@@ -149,8 +162,9 @@ fn nested implements Nested { return [eight] = eight(1,2,3,4,5,6,7,eight(0,0,0,0
 
     # String length, slicing, ordering and indexing all operate on bytes.
     limit = "名" * 1365 + "x"
+    # The other two implementations are unreachable from this entry.
     program(EXAMPLES / "strings.cl", "welcome", [(("",), "訪客"), (("a b",), "a b"), ((limit,), limit)],
-            [(limit + "x",)])
+            [(limit + "x",)], stats=(1, 0, 1))
     program(EXAMPLES / "message_segment.cl", "segment", [(("訪", "a🙂b", 1, 5), "🙂"), (("", "", 0, 0), "")],
             [("!", limit, 0, 1), ("", "x", 0, 2)])
     program(EXAMPLES / "text_order.cl", "compareText", [(("é", "~"), 1), (("a", "ab"), -1), (("x", "x"), 0)])
@@ -174,7 +188,43 @@ fn wrap implements Wrap {
    return [name] = "[" + name + "]";
 }
 """)
-    program(sample, "twice", [(("first", "代"), "[first][代]"), (("a\nb", ""), "[a\nb][]")])
+    cases = [(("first", "代"), "[first][代]"), (("a\nb", ""), "[a\nb][]")]
+    program(sample, "twice", cases, stats=(2, 0, 1))
+    original, first = sample.read_text(), exe.read_bytes()
+    # Only wrap changes. Its longer body, extra literal, slice helper and
+    # storage shift references in both calls made by the reused parent.
+    sample.write_text(original.replace('return [name] = "[" + name + "]";',
+                                       'let edges [] = "prefix["; return [edges,name] = edges[6:7] + name + "]";'))
+    program(sample, "twice", cases[:1], stats=(1, 1, 1))
+    changed = exe.read_bytes()
+    assert changed != first
+
+    def rebuild(expected, compiled, reused, *extra):
+        result = run(*driver, sample, "twice", *options, "--strict", *extra)
+        counts(result, compiled, reused, 1)
+        assert exe.read_bytes() == expected, result
+
+    # Keep the damaged file the same size so metadata cannot mask corruption.
+    exe.write_bytes(bytes([changed[0] ^ 1]) + changed[1:])
+    rebuild(changed, 0, 2)
+    rebuild(changed, 2, 0, "--clean")
+    # With a truncated pack, restoring the old source needs both bodies.
+    pack.write_bytes(pack.read_bytes()[:4])
+    sample.write_text(original)
+    rebuild(first, 2, 0)
+    opposite = "linux-amd64" if target == "windows-amd64" else "windows-amd64"
+    result = run(*driver, sample, "twice", "--clc", clc, "--target", opposite, "-o", exe, "--strict")
+    counts(result, 2, 0, 1)
+    check_image(exe.read_bytes(), opposite)
+    rebuild(first, 2, 0)
+
+    # Changing only the entry condition must replace its checks even
+    # though the same function body, literal and copy helper are reused.
+    display = (EXAMPLES / "strings.cl").read_text(encoding="utf-8")
+    sample.write_text(display, encoding="utf-8")
+    program(sample, "display", [(("", "x"), "x")], stats=(1, 0, 1))
+    sample.write_text(display.replace('fallback != ""', '#fallback > 1'), encoding="utf-8")
+    program(sample, "display", [(("", "xy"), "xy")], [("", "x")], stats=(0, 1, 1))
     print(target, "native execution and format verified" if local else "cross-target format verified")
 
 

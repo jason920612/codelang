@@ -1,8 +1,16 @@
-"""Small AMD64 encoder. Code, literals and fixups remain in memory."""
+"""Small AMD64 encoder and linker for position-independent functions."""
+from typing import NamedTuple
 from struct import pack, pack_into
 
 RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 = range(16)
 CC = dict(o=0, b=2, ae=3, e=4, ne=5, be=6, a=7, s=8, ns=9, l=12, ge=13, le=14, g=15)
+
+
+class Fragment(NamedTuple):
+    code: bytes
+    space: int
+    literals: list
+    refs: list
 
 
 class Assembler:
@@ -47,21 +55,65 @@ class Assembler:
         self.fixups.append((len(self.code), target))
         self.code.extend(bytes(4))
 
+    def _patch(self, pos, address):
+        displacement = address - (self.image.TEXT_RVA + pos + 4)
+        if not -(1 << 31) <= displacement < 1 << 31:
+            raise ValueError("native image exceeds RIP-relative range")
+        pack_into("<i", self.code, pos, displacement)
+
+    def fragment(self):
+        # Only jumps within this function keep their displacements when
+        # the function moves. Everything else needs a symbolic reference.
+        refs = []
+        for pos, target in self.fixups:
+            if target in self.labels:
+                self._patch(pos, self.labels[target])
+            else:
+                refs.append((pos, target))
+        return Fragment(bytes(self.code), self.zero, list(self.literals), refs)
+
+    def append(self, fragment):
+        start = len(self.code)
+        self.code.extend(fragment.code)
+        if type(fragment.space) is not int or fragment.space < 0 or fragment.space % 8:
+            raise ValueError("invalid native frame size")
+        base = self.zero
+        if fragment.space:
+            self.bss(fragment.space)
+        # Intern into this image in original first-use order. Even a
+        # shared literal must be recoverable after another unit disappears.
+        literals = {}
+        offset = 0
+        for value in fragment.literals:
+            literals[offset] = self.literal(value)
+            offset += len(value.encode("utf-8", "surrogateescape")) + 1
+        end = 0
+        for pos, target in fragment.refs:
+            if (type(pos) is not int or pos < end or
+                    fragment.code[pos:pos+4] != bytes(4)):
+                raise ValueError("invalid native relocation")
+            end = pos + 4
+            if not isinstance(target, str):
+                kind, offset = target
+                if kind == "data":
+                    target = literals[offset]
+                elif kind == "bss" and 0 <= offset < fragment.space and offset % 8 == 0:
+                    target = ("bss", base + offset)
+                else:
+                    raise ValueError("invalid native storage reference")
+            self.fixups.append((start + pos, target))
+
     def finish(self):
         self.data.extend(bytes(-len(self.data) % 8))
         data = self.image.data_rva(len(self.code))
         bases = {"data": data, "bss": data + len(self.data), "iat": 0}
         for pos, target in self.fixups:
-            if isinstance(target, tuple):
-                address = bases[target[0]] + target[1]
-            elif target in self.labels:
-                address = self.labels[target]
-            else:
+            address = self.labels.get(target, target)
+            if isinstance(address, tuple):
+                address = bases[address[0]] + address[1]
+            if not isinstance(address, int):
                 raise ValueError(f"unresolved code reference {target}")
-            displacement = address - (self.image.TEXT_RVA + pos + 4)
-            if not -(1 << 31) <= displacement < 1 << 31:
-                raise ValueError("native image exceeds RIP-relative range")
-            pack_into("<i", self.code, pos, displacement)
+            self._patch(pos, address)
         return self.image.make_executable(bytes(self.code), bytes(self.data), bss_size=self.zero)
 
     def call(self, label):

@@ -11,11 +11,12 @@ import subprocess
 import sys
 import zipfile
 sys.dont_write_bytecode = True
-import audit_native
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bootstrap"
 TOOLS = ROOT / "tools"
+AMD64_SOURCES = tuple(TOOLS / name for name in ("build.py", "native.py", "amd64.py",
+                                               "amd64_cache.py", "amd64_io.py", "pe64.py", "elf64.py"))
 LIMIT = 8 * 1024 * 1024
 SOURCE_LIMIT = 1024 * 1024
 FLAGS = ["-std=c11", "-pipe", "-O1", "-Werror=implicit-function-declaration"]
@@ -72,6 +73,7 @@ def partition(code, dispatch=None):
     if main is None:
         raise ValueError("missing generated entry")
     if dispatch is not None:
+        import audit_native
         dispatch["header"] = digest(header)
         # The locked graph already lists every compiler definition. Only
         # checked callees used from raw code need additional z_/w_ wrappers.
@@ -229,7 +231,8 @@ def with_snapshot(translate, cache, clean, rollback):
     return translate(cache)
 
 
-def direct(args, command, out, cache):
+def direct(args, command, out, cache, pack):
+    from amd64_cache import NativeCache
     from native import compile_graph
 
     target = args.target
@@ -240,28 +243,36 @@ def direct(args, command, out, cache):
         if not target:
             raise ValueError("choose --target windows-amd64 or linux-amd64")
 
+    objects = NativeCache(pack, out, target, (*AMD64_SOURCES, command[0]), LIMIT, args.clean)
+
     def generate(path):
         # clc owns validation, scheduling and (on Windows) the proof cache.
         # Never accept user JSON directly as checked input to the encoder.
         options = ["--incremental", path] if os.name == "nt" else []
         checked = subprocess.check_output([*command, *options])
         graph = json.loads(checked.decode("utf-8", "surrogateescape"))
-        return compile_graph(graph, args.entry, target)
+        return compile_graph(graph, args.entry, target, objects)
 
     image = with_snapshot(generate, cache, args.clean, True) if os.name == "nt" else generate(None)
-    # Compare actual bytes, never infer validity from an existing file or
-    # its timestamp. No object cache or temporary files on an unchanged hit.
-    if (not args.clean and out.is_file() and out.stat().st_size == len(image)
-            and out.read_bytes() == image and (os.name == "nt" or os.access(out, os.X_OK))):
-        print(f"native target={target} bytes={len(image)} unchanged", file=sys.stderr)
-        return
-    with staging_directory(out.parent) as folder:
-        program = Path(folder) / "program"
-        program.write_bytes(image)
-        if os.name != "nt":
-            program.chmod(0o755)
-        os.replace(program, out)
-    print(f"native target={target} bytes={len(image)} written", file=sys.stderr)
+    linked = image is not None
+    replace = linked and (args.clean or not out.is_file() or out.stat().st_size != len(image)
+                          or out.read_bytes() != image or (os.name != "nt" and not os.access(out, os.X_OK)))
+    payload = objects.serialize(image) if linked else None
+    if replace or payload:
+        with staging_directory(out.parent) as folder:
+            program, snapshot = Path(folder) / "program", Path(folder) / "objects"
+            if payload:
+                snapshot.write_bytes(payload)
+            if replace:
+                program.write_bytes(image)
+                if os.name != "nt":
+                    program.chmod(0o755)
+                os.replace(program, out)
+            if payload:
+                os.replace(snapshot, pack)
+    compiled = len(objects.keys) - objects.reused
+    print(f"native target={target} compiled={compiled} reused={objects.reused} linked={int(linked)} "
+          f"bytes={out.stat().st_size} {'written' if replace else 'unchanged'}", file=sys.stderr)
 
 
 def run(args):
@@ -285,16 +296,16 @@ def run(args):
         raise ValueError("use the compiler's reviewed effects.json")
     # Resolve verification tools from the project even when this driver
     # was started through a launcher symlink in another directory.
-    inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable),
-              Path(__file__), Path(audit_native.__file__), audit_native.RECORD, audit_native.EXEMPTIONS,
-              TOOLS / "prove_runtime.py", TOOLS / "prove_products.py", TOOLS / "prove_intern.py", TOOLS / "translation.py",
-              TOOLS / "prove_stream.py", TOOLS / "prove_capture.py", TOOLS / "prove_strings.py",
-              TOOLS / "prove_capture_cache.py", TOOLS / "prove_cache_file.py",
-              TOOLS / "prove_cache_rows.py", TOOLS / "prove_cache_commit.py", TOOLS / "prove_reference.py"}
-    inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
-    inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest"))
-    inputs.update(TOOLS / name for name in ("native.py", "amd64.py", "amd64_io.py", "pe64.py", "elf64.py"))
+    # Protect the other backend's inputs too, without importing the C
+    # audit implementation on a direct AMD64 build.
+    inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable), ROOT / "src/cl.h"}
+    inputs.update(TOOLS.glob("*.py"))
+    inputs.update((ROOT / "src").glob("*.c"))
+    inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest", "native.json",
+                                              "exemptions.json", "cl_runtime.h", "local_cache.h"))
     if args.cc:
+        import audit_native
+        inputs.update(ROOT / name for name in audit_native.RUNTIME + audit_native.REFERENCE)
         cc = shutil.which(args.cc)
         if not cc:
             raise ValueError("GCC not found, set --cc")
@@ -318,7 +329,7 @@ def run(args):
     if args.strict:
         command.append("--strict")
     if not args.cc:
-        return direct(args, command, out, cache)
+        return direct(args, command, out, cache, pack)
     audit_native.check_sources(audit_native.RUNTIME, cc)
     # Include the toolchain, runtime and build recipe. Rebuild with --clean
     # after replacing system headers/libraries in place.

@@ -85,7 +85,7 @@ python -B tools/build.py examples/checkout.cl checkout --strict --target linux-a
 
 - 支援有契約的 `fn`、`proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。整份程式不得含豁免或原始緩衝區。`--strict` 另要求答案唯一。含豁免的程式和完整自舉仍須明列 `--cc gcc` 選擇 C 後端。兩個選項 `--target` 和 `--cc` 互斥。
 - 命令列參數按形參順序傳入，陣列每個元素占一個參數。數量、範圍或前置條件不符時，程式以狀態 2 結束，沒有標準輸出。成功時先輸出結果，再按形參順序輸出每個受更新陣列的完整終值。字串保留原始位元組，兩平台均在整筆結果後附加 LF。
-- Windows 可重用同一份 `.clcache` 證明快取，Linux 會重新驗證。每次都在記憶體產生機器碼，內容相同就保留舊執行檔，改變時才以暫存的新檔替換。直接產碼不建立 `.clpack`、C 原始檔、組合語言檔或物件檔。
+- Windows 可重用 `.clcache` 證明快取，Linux 會重新驗證。兩者都能按函數重用 `.clpack` 中的機器碼。直接產碼不建立中間 C 原始檔、組合語言檔或逐函數物件檔。
 - 契約證明涵蓋程式圖。Python 後端、指令編碼與兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
 
 ## 在本機試用
@@ -497,6 +497,14 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 .\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
 .\build\clc.exe check examples/checkout.cl --incremental build/checkout.exe.clcache
 ```
+
+### 原生增量編譯
+
+兩個 AMD64 平台都可重複使用[直接產碼指令](#直接產生-amd64-執行檔)。以 `checkout` 為例，第一次建置會顯示 `compiled=2 reused=0 linked=1`，未改程式再建置會顯示 `compiled=0 reused=2 linked=0`。這裡只計算入口可達的函數與程序。入口包裝與共用常式在連結時處理。每次仍會核對依賴、專案政策及指定的基準。
+
+只改子函數本體且介面不變時，呼叫端可沿用舊機器碼，連結時會依新配置重填位址。遺失或損壞執行檔時，可從有效物件包重新連結。改變目標、編譯器或後端實作會重新編譯。`--clean` 略過舊快取。
+
+每個輸出只保留一份 `.clpack`，原生格式壓縮前後均以 8 MiB 為限，超過會略過儲存。切換到 C 後端時會換用該後端的格式。請只在可信任的本機建置目錄重用物件包，檔案摘要無法驗明提供者。
 
 ### 選用 C 後端
 
@@ -1350,7 +1358,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
 | `tools/build.py` | 直接產生 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
-| `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py` | 從已驗證的程式圖產生指令，處理引數、輸出與程式退出 |
+| `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
 | `tools/pe64.py`、`tools/elf64.py` | Windows PE32+ 和 Linux ELF64 執行檔格式 |
 | `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
 | `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |
