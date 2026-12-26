@@ -93,6 +93,10 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+## AMD64 堆積陣列
+
+`[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
+
 ## 在 AMD64 按模組建置
 
 ```sh

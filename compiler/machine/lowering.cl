@@ -11,24 +11,28 @@ fn mCacheRow implements MachineCacheRow {
 // Intern handles cannot cross requests. A checked body calls only these
 // runtime symbols. Encode names even if a separate build has not emitted
 // the runtime yet. An unknown name prevents reuse of this fragment.
-intent MachineRuntimeCode(name:string) -> -6..0 {
+intent MachineRuntimeCode(name:string) -> -8..0 {
     uses [];
     ensures result==(name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
-        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 : 0);
+        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 :
+        name=="alloc" ? -7 : name=="free" ? -8 : 0);
 }
 fn mRuntimeCode implements MachineRuntimeCode {
     return [name] = name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
-        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 : 0;
+        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 :
+        name=="alloc" ? -7 : name=="free" ? -8 : 0;
 }
 
-intent MachineRuntimeName(code:-6..-1) -> string {
+intent MachineRuntimeName(code:-8..-1) -> string {
     uses [MachineRuntimeCode];
     ensures result==(code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
-        code== -4 ? "compare" : code== -5 ? "join" : "span");
+        code== -4 ? "compare" : code== -5 ? "join" : code== -6 ? "span" :
+        code== -7 ? "alloc" : "free");
 }
 proc mRuntimeName implements MachineRuntimeName {
     [code] var name:string = code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
-        code== -4 ? "compare" : code== -5 ? "join" : "span";
+        code== -4 ? "compare" : code== -5 ? "join" : code== -6 ? "span" :
+        code== -7 ? "alloc" : "free";
     [mRuntimeCode,name,code] assert mRuntimeCode(name)==code;
     [name] return name;
 }
@@ -305,9 +309,33 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
     [] return 0;
 }
 
+// Slot of every heap array in scope, as its declaring statement. An
+// image links the allocator only after some body has requested it.
+buffer mHeapLive[64];
+buffer mHeapUse[1];
+
+// Each heap mapping keeps its immutable length in the parameter slot.
+// On explicit release the range is one slot. At exit it is the block's
+// live range, and the runtime skips any pointers cleared by release.
+unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,lengthSlot,mRR,mRip] {
+    [first,n] while (first<n) {
+        [mHeapLive,first] var d = mHeapLive[first];
+        [d] if (d) {
+            [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mEmit,mLocal,first] mEmit(mLocal(first,0));
+            [mRip] mRip("call","free");
+        }
+        [first] first = first+1;
+    }
+    [] return 0;
+}
+
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+    // Heap arrays declared from this slot on belong to this block.
+    [n] var first = n;
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
@@ -336,13 +364,24 @@ unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot
                 [mRaw] mRaw("48 89 01");
             } else {
                 [l,extent,i] if (!l && extent[i]) {
-                    // Checked calls are acyclic. Each local array owns
-                    // one backing region, cleared on every declaration.
-                    [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
-                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                    [mEmit,mRR] mEmit(mRR(137,7,0));
-                    [mImm,extent,i] mImm(1,extent[i]);
-                    [mRaw] mRaw("31 c0 f3 48 ab");
+                    [heapCells,i] if (heapCells[i]) {
+                        // A fresh mapping of exactly the actual length.
+                        // The operating system supplies zeroed cells.
+                        [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
+                        [mEmit,mRR] mEmit(mRR(137,1,0));
+                        [mRip] mRip("call","alloc");
+                        [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                        [mHeapLive,n,i] mHeapLive[n] = i;
+                        [mHeapUse] mHeapUse[0] = 1;
+                    } else {
+                        // Checked calls are acyclic. Each local array owns
+                        // one backing region, cleared on every declaration.
+                        [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
+                        [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                        [mEmit,mRR] mEmit(mRR(137,7,0));
+                        [mImm,extent,i] mImm(1,extent[i]);
+                        [mRaw] mRaw("31 c0 f3 48 ab");
+                    }
                 } else {
                     [mExpr,f,e] mExpr(f,e);
                     [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
@@ -356,26 +395,56 @@ unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot
         }
         [k] if (k=="return") {
             [mExpr,f,e] mExpr(f,e);
+            // Every exit frees all heap arrays still in scope. The
+            // result is already in RAX and owns none of that storage.
+            [] var owned = 0;
+            [arity,f] var j = arity[f];
+            [j,n,owned] while (j<n && !owned) {
+                [mHeapLive,j] owned = mHeapLive[j];
+                [j] j = j+1;
+            }
+            [owned] if (owned) {
+                [mEmit,mPush] mEmit(mPush(0));
+                [mHeapLeave,arity,f,n] mHeapLeave(arity[f],n);
+                [mEmit,mPop] mEmit(mPop(0));
+            }
+            [first,n] while (first<n) {
+                [mHeapLive,first] mHeapLive[first] = 0;
+                [first] first = first+1;
+            }
             [mReturn,f] return mReturn(f);
+        }
+        // An early release returns the mapping at once and clears the
+        // slot, so the exits above and below skip it.
+        [k,heapCells,target,e] if (k=="release" && heapCells[target[e]]) {
+            [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
+            [mImm] mImm(0,0);
+            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
         }
         [k] if (k=="do" || k=="stream") {
             [mExpr,f,k,child,e] mExpr(f,k=="stream" ? child[e*8] : e);
         }
         [after,i] i = after[i];
     }
+    // Falling out of the block ends the lifetime of its own arrays.
+    [mHeapLeave,first,n] mHeapLeave(first,n);
+    [first,n] while (first<n) {
+        [mHeapLive,first] mHeapLive[first] = 0;
+        [first] first = first+1;
+    }
     [] return 0;
 }
 
 // Code is local to a single build session with one fixed target. Each
 // 1024-cell row holds a length, label count and bytes or relocation markers.
-// A negative cell replaces four bytes. -1..-6 encode runtime names,
+// A negative cell replaces four bytes. -1..-8 encode runtime names,
 // -65537..-66560 checked calls, -100001..-108192 fresh allocations,
 // -368930..-631070 literal references, and delta-2000000 local jumps.
 // Unreachable functions never publish a key. A key and its bytes are
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -425,7 +494,9 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
                     [word] if (word< -1000000) {
                         [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
-                        [word,mRuntimeName] var symbol = word>= -6 ? mRuntimeName(word) : -word;
+                        [word,mRuntimeName] var symbol = word>= -8 ? mRuntimeName(word) : -word;
+                        // A replayed allocation still needs its runtime.
+                        [word] if (word== -7) { [mHeapUse] mHeapUse[0] = 1; }
                         [word] if (word<= -100001) {
                             [mResourceAt,word,anchor] var source = mResourceAt(word,anchor);
                             [source,op] if (!source || source>0 && op[source]!="text") {
