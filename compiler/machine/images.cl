@@ -346,7 +346,7 @@ unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNumber,mSourcePages,mSourceOwner,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
@@ -373,6 +373,32 @@ unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,co
         [warn] warn(" code_hits=");
         [warnNum,codeHits] warnNum(codeHits[0]);
         [warn] warn("\n");
+    }
+    // Append a non-loaded map only after completing the original image.
+    // Keep the exact executable prefix. No source map can be detached
+    // from the image that determined these RVAs by an incremental hit.
+    [mFlags] if (mFlags[20]) {
+        [mFlags] if (mFlags[20]>=1048575) { [mError] return mError("symbol table too large"); }
+        [mPos,total] mPos[0]=total;
+        [] i=0;
+        [i,mFlags] while (i<mFlags[20]-1) {
+            [mHistory,i] var point=mHistory[i];
+            [mHistory,i] var tag=mHistory[i+1];
+            [point] var at=point%134217728;
+            [mEmit,mWordPacket,point] mEmit(mWordPacket(point/134217728));
+            [mEmit,mWordPacket,mSourceMarker,mSourceNumber,at,mSourcePages,tag] mEmit(mWordPacket(
+                mSourceMarker(mSourceNumber(at,mSourcePages[at/32768]),tag)));
+            [tag] if (tag && tag!=65536) {
+                [mCString,tag] mCString(tag);
+                [mSourceOwner,at,mSourcePages] var owner=mSourceOwner(at,mSourcePages[at/32768]);
+                [mCString,files,owner] mCString(files[owner]);
+                [mCString,mFileModule,mModuleName,owner] mCString(mFileModule[owner] ? mModuleName[mFileModule[owner]] : "");
+            }
+            [i] i=i+2;
+        }
+        [mEmit,mWordPacket,total] mEmit(mWordPacket(total));
+        [mRaw] mRaw("434c4d4150303031");
+        [mPos] return mPos[0];
     }
     [total] return total;
 }

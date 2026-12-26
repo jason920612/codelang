@@ -165,7 +165,7 @@ proc mLocal implements MachineLocal {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[20];
+buffer mFlags[21];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 

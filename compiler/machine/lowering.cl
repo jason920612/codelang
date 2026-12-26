@@ -226,6 +226,35 @@ proc mStep implements MachineLaneStep {
     [x,y,broadcast] return y==x+1 || broadcast==1 && y==x ? 1 : 0;
 }
 
+// --symbols reuses the session's code cache instead of reserving a
+// second arena. Its cursor starts at one, leaving zero for "disabled".
+// The last pair is a saturation sentinel. A saturated map cannot link.
+// tag is a function name, 0 for a line or 65536 for the exclusive end.
+intent SourcePoint<i64>(nextPair[1]:1..1048575,pair[2]:0..9223372036854775807,
+        offset:0..8388608,bias:0..7168,site:0..129048577,tag:0..65536) -> 0..0 {
+    uses [];
+    updates nextPair[0]=nextPair[0]<1048574 ? nextPair[0]+2 : 1048575;
+    updates pair[0]=(offset+bias)*134217728+site;
+    updates pair[1]=tag;
+    ensures result==0;
+}
+proc mSourcePoint implements SourcePoint {
+    [pair,offset,bias,site] pair[0]=(offset+bias)*134217728+site;
+    [pair,offset,bias,site] assert pair[0]/134217728==offset+bias && pair[0]%134217728==site;
+    [pair,tag] pair[1]=tag;
+    [nextPair] nextPair[0]=nextPair[0]<1048574 ? nextPair[0]+2 : 1048575;
+    [] return 0;
+}
+
+intent SourceMarker(line:0..2097152,tag:0..65536) -> 0..8388610 {
+    uses [];
+    ensures result==line*4+(tag==0 ? 0 : tag==65536 ? 2 : 1) &&
+        result/4==line && result%4==(tag==0 ? 0 : tag==65536 ? 2 : 1);
+}
+fn mSourceMarker implements SourceMarker {
+    return [line,tag] = line*4+(tag==0 ? 0 : tag==65536 ? 2 : 1);
+}
+
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
@@ -573,10 +602,14 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
+        [mFlags] if (mFlags[20]) {
+            [mSourcePoint,mFlags,mHistory,mPos,mBias,stLine,i] mSourcePoint(
+                mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],stLine[i],0);
+        }
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
         [k] if (k=="if" || k=="while") {
@@ -801,7 +834,7 @@ unverified proc mBlock(f,i,n) uses [heapResult,memOffset,spec,updateSize,updateI
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mLinkId,mLinkSlot,f] var objectId = mLinkId(f,mLinkSlot[f]);
     [mMark,objectId] mMark(65536+objectId);
     [mPos] var start = mPos[0];
@@ -813,7 +846,7 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
     // Relative expression positions are fixed by the complete body key
     // and the original dataflow order. Bind before retiring this batch.
     [body,f,rhs,nodeExpr] var anchor = body[f] ? rhs[body[f]] : nodeExpr[f*32];
-    [incremental,s,cacheOpen] var saving = incremental[0] && s && cacheOpen(0)==2;
+    [incremental,s,cacheOpen,mFlags] var saving = !mFlags[20] && incremental[0] && s && cacheOpen(0)==2;
     [] var i = 0;
     [saving] if (saving) {
         [capture] capture();
@@ -900,6 +933,10 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
         }
     }
     [emitted] emitted[0] = emitted[0]+1;
+    [mFlags] if (mFlags[20]) {
+        [mSourcePoint,mFlags,mHistory,mPos,mBias,fnLine,f,fnName] mSourcePoint(
+            mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],fnLine[f],fnName[f]);
+    }
     [mPrologue,f] mPrologue(f);
     [body,f] if (body[f]) {
         [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
@@ -908,6 +945,10 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
         [] var j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {
             [order,f,j] var rowId = order[f*32+j];
+            [mFlags] if (mFlags[20]) {
+                [mSourcePoint,mFlags,mHistory,mPos,mBias,nodeLine,rowId] mSourcePoint(
+                    mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],nodeLine[rowId],0);
+            }
             [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
             [j] j = j+1;
             [j,nodeCount,f] if (j<nodeCount[f]) {
@@ -915,6 +956,10 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
             }
         }
         [mReturn,f] mReturn(f);
+    }
+    [mFlags] if (mFlags[20]) {
+        [mSourcePoint,mFlags,mHistory,mPos,mBias] mSourcePoint(
+            mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],0,65536);
     }
     [saving] if (saving) {
         [mHistory,base] mHistory[base] = 0;

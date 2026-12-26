@@ -155,6 +155,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build stdlib/collections.clproj material --strict --separate -o material` 建置材質映射。執行 `./material 4` 應輸出 `29`。Linux 可用 `sh tests/amd64_collections.sh ./clself` 核對插入、覆寫、刪除、重複鍵、游標失效、成長及配置失敗。
 
+在建置命令加入 `--symbols` 可附加原生來源位置。Linux 使用 `sh tools/claddr.sh 執行檔`，Windows 使用 `.\tools\Resolve-Codelang.ps1 執行檔`。Linux 可用 `sh tests/amd64_symbols.sh ./clself` 檢查兩種目標的行號、增量更新和錯版拒絕。自舉比對重建摘要時請省略符號選項。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop
