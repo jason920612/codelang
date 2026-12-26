@@ -1679,7 +1679,7 @@ buffer mEnumIndex[65536];
 // its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [wordLimit,mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1760,7 +1760,7 @@ unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGeneric
         [fieldIndex] if (fieldIndex==7 || fieldIndex==8) {
             [row,currentToken] var schemaLine = row(currentToken);
             [readWord] var schema = readWord(-2);
-            [schema,mRecords,mEnumIndex] if (schema=="string" || schema=="f32" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
+            [schema,mRecords,mEnumIndex,wordLimit] if (wordLimit(schema) || schema=="string" || schema=="f32" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
                 [issue,schemaLine,schema] issue(schemaLine,"record-name",schema);
             }
             // Index complete top-level names first, including unused
@@ -1779,7 +1779,8 @@ unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGeneric
                 [members] if (!members) { [error] error("arity"); }
                 [readWord] var fieldKey = readWord(-2);
                 [] var childType = 0;
-                [readWord,tokenKind,currentToken,tokenText] if (readWord(":") && tokenKind(currentToken[0])==1 &&
+                [readWord,tokenKind,currentToken,tokenText,wordLimit] if (readWord(":") && tokenKind(currentToken[0])==1 &&
+                        !wordLimit(tokenText(currentToken[0])) &&
                         tokenText(currentToken[0])!="string" && tokenText(currentToken[0])!="f32" && tokenText(currentToken[0])!="f64") {
                     [readWord] childType = readWord(-2);
                     [] nested = 1;

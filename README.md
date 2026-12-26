@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.297/codelang-1.297-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.297/codelang-1.297-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.298/codelang-1.298-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.298/codelang-1.298-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1465,6 +1465,28 @@ fn mix implements Mix {
 - `toF32(i)` 直接從整數捨入，絕對值至多 2²⁴ 的整數可以精確轉回。`toF32(x)` 也能將 `f64` 縮成單精度，須證明結果有限。`toF64(x)` 可精確擴大 `f32`，`truncI64(x)` 對兩種浮點數都朝零截斷。三者保留單位。
 - 小數字面值預設為 `f64`，單精度常數可寫 `toF32(0.5)`，零初始化可寫 `0.0`。十進位的宣告端點、命令列和事件文字先轉成 binary64，再縮成 binary32。這可能讓剛好靠近中點的十進位數和直接轉單精度有一格差異。例如輸入 `1.0000000596046448` 會得到 `1.0`。非有限或溢位的外部輸入會被拒絕。
 - 記憶體中每個數值位置仍占 8 位元組，保存無損擴大的單精度值。輸出使用這個值的 binary64 十進位表示。需要交換緊密排列的四位元組頂點資料時，仍須另行處理二進位布局。
+
+### 無號整數與單精度位元
+
+Windows 和 Linux AMD64 可在參數、回傳值、區域變數、陣列與記錄欄位使用無號範圍。`u8`、`u16`、`u32` 分別表示 `0..255`、`0..65535`、`0..4294967295`。使用 `u32` 必須指定 `<i64>`。運算寬度仍依意圖宣告，窄化須能證明數值在目的範圍內，不自動截斷。程式圖和契約以等價範圍表示。內部每格仍占 8 位元組，外部檔案需按指定順序拆裝位元組。這三個名稱不能再用作記錄名稱。
+
+[單精度編碼範例](examples/word.cl)可用 `f32Bits(x)` 取得 binary32 的無號位元值，並以 `fromBitsF32(word)` 讀回，兩者都保留單位。這兩個函數名為保留名稱。解碼前必須證明位元值落在下列兩個有限區間之一。
+
+| 數值 | 可接受的位元值 |
+| --- | --- |
+| 非負 | 0 至 2,139,095,039 |
+| 負號位為 1 | 2,147,483,648 至 4,286,578,687 |
+
+指數為 255 的無限值和 NaN 一律拒絕。位元值 2,147,483,648 會解碼為零，再編碼時得到 0。需要逐位元相同時，請像範例的 `roundWord` 一樣另外排除負零。
+
+```sh
+./clself build examples/word.cl encode --strict -o encode
+./encode -1
+./clself build examples/word.cl decode --strict -o decode
+./decode 3212836864
+```
+
+兩次輸出依序是 `3212836864` 和 `-1.0`。
 
 ### 用平方根正規化向量
 

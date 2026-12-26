@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.298
+
+Windows 和 Linux AMD64 新增無號範圍 `u8`、`u16`、`u32` 及 binary32 位元轉換。這三個型別名不可再作為記錄名，函數名 `f32Bits` 和 `fromBitsF32` 成為保留名稱。讀取位元值前須證明編碼有限。[範例](examples/word.cl) · [審查紀錄](AUDIT.md#1298-amd64-無號範圍與浮點位元)
+
 ## 1.297
 
 Windows 和 Linux AMD64 新增[幾何標準函式庫](stdlib/GEOMETRY.md)，包含矩陣、仿射組合與求逆、四元數旋轉和透視除法。新增兩個小型專案的程式碼快取級距，既有記憶體容量與豁免內容不變。[審查紀錄](AUDIT.md#1297-amd64-矩陣與四元數)

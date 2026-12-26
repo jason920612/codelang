@@ -177,6 +177,8 @@ unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,sin
     }
     [realCast,k] var cast=realCast(k);
     [cast] if (cast) {
+        [cast,a] if (cast==19 && a==2) { [] return 0; }
+        [cast,a] if (cast==20 && !a) { [] return 2; }
         [cast,a] if ((cast==17 || cast==18) && a==2) { [op,e] op[e]="s:sqrt"; [] return 2; }
         [cast,a] if (cast==17 && a==1) { [] return 1; }
         [cast,a] if (cast==7 && a!=0) { [] return 0; }

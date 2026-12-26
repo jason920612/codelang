@@ -282,15 +282,66 @@ fn singleOperator implements SingleOperator {
         kind=="s/" ? 14 : kind=="sneg" ? 15 : 0;
 }
 
+// Source-level unsigned widths share the canonical integer interval,
+// including its proof, graph, cache key and unit. No implicit wrap.
+intent WordLimit<i64>(name:string) -> 0..4294967295 {
+    uses [];
+    ensures result==(name=="u8" ? 255 : name=="u16" ? 65535 : name=="u32" ? 4294967295 : 0);
+}
+fn wordLimit implements WordLimit {
+    return [name] = name=="u8" ? 255 : name=="u16" ? 65535 : name=="u32" ? 4294967295 : 0;
+}
+
+// Reject any interval crossing either exponent-255 band. On each
+// accepted interval the sign is fixed, including the two zero words.
+intent SingleFinite<i64>(first:-9223372036854775808..9223372036854775807,
+        last:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(first<=last && (first>=0 && last<=2139095039 ||
+        first>=2147483648 && last<=4286578687) ? 1 : 0);
+}
+fn singleFinite implements SingleFinite {
+    return [first,last] = first<=last && (first>=0 && last<=2139095039 ||
+        first>=2147483648 && last<=4286578687) ? 1 : 0;
+}
+
+// Widening a normal adds 896 to the biased exponent and 29 zero
+// fraction bits. A subnormal has fixed unit 2^-149 instead.
+intent SinglePattern<i64>(mag:0..5183643170566569984, divisor:1073741824..4503599627370496,
+        negative:0..1) -> 0..4286578687 {
+    uses [];
+    ensures result==(mag==0 ? 0 : negative*2147483648+
+        (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
+        (4503599627370496+mag%4503599627370496)/divisor));
+}
+proc singlePattern implements SinglePattern {
+    [mag] if (mag==0) { [] return 0; }
+    [negative] var signPart=negative*2147483648;
+    [mag] if (mag>=4039728865751334912) {
+        [signPart,mag] return signPart+(mag-4035225266123964416)/536870912;
+    }
+    [signPart,mag,divisor] return signPart+(4503599627370496+mag%4503599627370496)/divisor;
+}
+
+intent SingleImage<i64>(pattern:8388608..2139095039) -> 4039728865751334912..5183643170566569984 {
+    uses [];
+    ensures result==pattern*536870912+4035225266123964416;
+}
+fn singleImage implements SingleImage {
+    return [pattern] = pattern*536870912+4035225266123964416;
+}
+
 // Unary real builtins never participate in paired arithmetic.
-intent RealCast(kind:string) -> 0..18 {
+intent RealCast(kind:string) -> 0..20 {
     uses [];
     ensures result==(kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
-        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 : 0);
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 :
+        kind=="f32Bits" ? 19 : kind=="fromBitsF32" ? 20 : 0);
 }
 fn realCast implements RealCast {
     return [kind] = kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
-        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 : 0;
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 :
+        kind=="f32Bits" ? 19 : kind=="fromBitsF32" ? 20 : 0;
 }
 
 // The integer interval is exact through 2^24 in binary32 and 2^53 in binary64.
@@ -526,7 +577,22 @@ unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignifican
 }
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realRootDigit,realRootRound,singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
+unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite,realRootDigit,realRootRound,singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
+    [code] if (code==19) {
+        // Symbolic endpoints can be between adjacent binary32 values.
+        [realApply,a] var point=realApply(8,a,0);
+        [abs,point] var magnitude32=abs(point);
+        [realExponent,magnitude32] var power32=realExponent(magnitude32);
+        [power32,realHalf] var divisor32=power32>=874 && power32<=896 ?
+            realHalf(925-power32) : 1073741824;
+        [singlePattern,magnitude32,divisor32,point] return singlePattern(magnitude32,divisor32,point<0);
+    }
+    [code] if (code==20) {
+        [singleFinite,a] if (!singleFinite(a,a)) { [realNone] return realNone(); }
+        [a] var pattern=a%2147483648;
+        [realSigned,pattern,realPack,singleImage,a] return realSigned(
+            pattern<8388608 ? realPack(pattern,-149,0) : singleImage(pattern),a>=2147483648);
+    }
     // sqrt on the binary32 grid has at most 24 input bits. Even the
     // closest nonzero distance to a squared midpoint is >= 2^-48 on
     // [1,4), so rounding the root first to 53 bits cannot cross a tie.
@@ -763,11 +829,25 @@ buffer realUse[1025];
 // monotone in each operand, so the corners of the operand intervals bound
 // each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
+unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code] var operation=code;
     [code] if (code>=11 && code<=15) { [code] code=code-10; }
-    [code,lo,x] if (code>=17 && lo[x]<0) { [issue,at] issue(at,"sqrt-domain","negative input"); }
+    [code] if (code>=19) {
+        [formRow,x] var origin32=formRow[x];
+        [formA,origin32] var arg32=formA[origin32];
+        [formKind,origin32] var kind32=formKind[origin32];
+        // Read-after-write is exact on the f32 grid. Write-after-read
+        // is exact only if the negative-zero bit pattern was excluded.
+        [arg32,code,kind32,hi,lo] if (arg32 && (code==20 && kind32=="f32Bits" ||
+                code==19 && kind32=="fromBitsF32" && (hi[arg32]<2147483648 || lo[arg32]>2147483648))) {
+            [copyVal,arg32] return copyVal(arg32,0);
+        }
+        [code,singleFinite,lo,hi,x] if (code==20 && !singleFinite(lo[x],hi[x])) {
+            [issue,at] issue(at,"f32-encoding","invalid word or exponent 255");
+        }
+    }
+    [code,lo,x] if ((code==17 || code==18) && lo[x]<0) { [issue,at] issue(at,"sqrt-domain","negative input"); }
     [code] if (code==7 || code==8) {
         [formRow,x] var rowId=formRow[x];
         [formA,rowId] var original=formA[rowId];
@@ -786,9 +866,20 @@ unverified proc realValue(e,frame,code,at) uses [realNormStep,realExact,copyVal,
     [code,sameTermOperand,x,y] if (code==2 && sameTermOperand(x,y,-1)) { [interval] return interval(0,0,2); }
     [code,lo,x] var a = code==5 ? 0 : lo[x];
     [code,hi,x] var b = code==5 ? 0 : hi[x];
+    // Negative words run opposite to numeric order. A numeric range
+    // spanning zero has a zero lower word and its largest word at a.
+    [code,a,b] if (code==19 && b<0 || code==20 && a>=2147483648) {
+        [a] var oldLow=a;
+        [b] a=b;
+        [oldLow] b=oldLow;
+    }
     // Subtraction and negation reverse the second operand.
     [realApply,operation,code,a,lo,hi,y] var least = realApply(operation,a,code==2 || code==5 ? hi[y] : lo[y]);
     [realApply,operation,code,b,lo,hi,y] var most = realApply(operation,b,code==2 || code==5 ? lo[y] : hi[y]);
+    [code,a,b] if (code==19 && a<0 && b>=0) {
+        [max,least,most] most=max(least,most);
+        [] least=0;
+    }
     [code] if (code==3 || code==4) {
         // The two diagonal corners were evaluated above.
         [realApply,operation,a,hi,y] var p = realApply(operation,a,hi[y]);

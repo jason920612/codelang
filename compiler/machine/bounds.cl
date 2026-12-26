@@ -51,7 +51,7 @@ unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLite
     [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
     [readWord] var k = readWord(-1);
     [realCast,k] var cast=realCast(k);
-    [cast,realUnchecked] if (cast>8 && cast!=17 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
+    [cast,realUnchecked] if (cast>8 && cast<17 || cast==18 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
     [cast,graphTag,k] var form = cast ? 7 : graphTag(k);
     [form] if (form>=8) { [need] need(","); }
     [form] if (form==11) {
@@ -76,7 +76,7 @@ unverified proc rangeEdge() uses [wire,realEdge,readWord,tokenKind,currentToken,
 // Both endpoints of a declared range, or the keyword f64 for every finite
 // value. The low bound is returned and the high bound left in realEdge[1].
 // Row zero records the output of signature s. A local row has no signature.
-unverified proc rangeBounds(d,s) uses [tokenKind,peek,realApply,realNone,wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
+unverified proc rangeBounds(d,s) uses [wordLimit,tokenText,tokenKind,peek,realApply,realNone,wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
     [wire] var json = wire[0]!=0;
     [] var lowBound = -9218868437227405311;
     [] var highBound = 9218868437227405311;
@@ -84,19 +84,30 @@ unverified proc rangeBounds(d,s) uses [tokenKind,peek,realApply,realNone,wide,wi
     [] var highText = "1.7976931348623157e308";
     [typeToken,currentToken,json] var single=typeToken(currentToken,json,"f32");
     [] var full=0;
-    [single] if (single) {
+    [json,typeToken,currentToken,wordLimit,tokenText] var maximumWord=!json && typeToken(currentToken,0,0) ?
+        wordLimit(tokenText(currentToken[0])) : 0;
+    [maximumWord] if (maximumWord) {
         [readWord] readWord(0);
-        [json] if (json) { [need] need(","); }
-        [json,tokenKind,currentToken,peek] full=!json && tokenKind(currentToken[0])!=2 && peek(currentToken,"$string")!="-";
-        [full] if (full) {
-            [] lowBound= -5183643170566569984;
-            [] highBound=5183643170566569984;
-            [] lowText="-3.4028234663852886e38";
-            [] highText="3.4028234663852886e38";
-        }
+        [] lowBound=0;
+        [maximumWord] highBound=maximumWord;
+        [] lowText=0;
+        [] highText=0;
+        [] full=1;
     } else {
-        [json,typeToken,currentToken] full=!json && typeToken(currentToken,0,"f64");
-        [full] if (full) { [readWord] readWord(0); }
+        [single] if (single) {
+            [readWord] readWord(0);
+            [json] if (json) { [need] need(","); }
+            [json,tokenKind,currentToken,peek] full=!json && tokenKind(currentToken[0])!=2 && peek(currentToken,"$string")!="-";
+            [full] if (full) {
+                [] lowBound= -5183643170566569984;
+                [] highBound=5183643170566569984;
+                [] lowText="-3.4028234663852886e38";
+                [] highText="3.4028234663852886e38";
+            }
+        } else {
+            [json,typeToken,currentToken] full=!json && typeToken(currentToken,0,"f64");
+            [full] if (full) { [readWord] readWord(0); }
+        }
     }
     [full] if (!full) {
         [rangeEdge] lowBound = rangeEdge();
