@@ -1,10 +1,10 @@
 intent Welcome(name: string) -> string {
     uses [];
-    ensures result == (name == "" ? "訪客" : name);
+    ensures result == (name == "" ? "Guest" : name);
 }
 
 fn welcome implements Welcome {
-    return [name] = name == "" ? "訪客" : name;
+    return [name] = name == "" ? "Guest" : name;
 }
 
 intent Display(name: string, fallback: string) -> string {

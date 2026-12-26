@@ -1526,8 +1526,8 @@ def verify_stream(work):
     cache, pack = Path(str(exe) + ".clcache"), Path(str(exe) + ".clpack")
     cmd = [sys.executable, ROOT / "tools/build.py", "--clc", CLC, "--cc", GCC, source, "main", "-o", exe]
     execute(*cmd)
-    expected = "name=小林🙂\n".encode()
-    assert execute(exe, "小林🙂")[0].replace(b"\r\n", b"\n") == expected
+    expected = "name=\u5c0f\u6797🙂\n".encode()
+    assert execute(exe, "\u5c0f\u6797🙂")[0].replace(b"\r\n", b"\n") == expected
     stable = tuple(p.stat().st_mtime_ns for p in (exe, cache, pack))
     log = execute(*cmd)[1]
     assert "native compiled=0" in log and "linked=0" in log, log
@@ -1536,7 +1536,7 @@ def verify_stream(work):
     log = execute(*cmd)[1]
     assert "compile z_main" in log and "compile z_fieldLine" in log and "linked=1" in log, log
     assert "compile f_fieldLine" not in log and "compile w_fieldLine" not in log, log
-    assert execute(exe, "小林🙂")[0].replace(b"\r\n", b"\n") == expected
+    assert execute(exe, "\u5c0f\u6797🙂")[0].replace(b"\r\n", b"\n") == expected
     assert set(work.iterdir()) == {source, exe, cache, pack}
 
 
@@ -1628,7 +1628,7 @@ def verify_checker_update(work, translator):
     original = checker.read_bytes()
     audited = b"Checked compiler dispatch"
     assert audited in execute(*command)[0]
-    assert execute(exe, "run", ROOT / "examples/strings.cl", "welcome", "中文🙂", "--strict")[0].strip() == "中文🙂".encode()
+    assert execute(exe, "run", ROOT / "examples/strings.cl", "welcome", "\u4e2d\u6587🙂", "--strict")[0].strip() == "\u4e2d\u6587🙂".encode()
 
     def snapshot():
         return [(f.read_bytes(), f.stat().st_mtime_ns) for f in (exe, cache, pack)]
@@ -2658,7 +2658,7 @@ fn same implements Same {
 }
 """
     args = (CLC, "emit-c", src, "same", "--strict")
-    for kind, literal in (("0..1", "1"), ("string", '"字"'), ("string", '"值"'), ("0..1", "0")):
+    for kind, literal in (("0..1", "1"), ("string", '"\u5b57"'), ("string", '"\u503c"'), ("0..1", "0")):
         src.write_text(pattern.replace("TYPE", kind).replace("LITERAL", literal), encoding="utf-8")
         cold = execute(*args)[0]
         assert (b"cl_text_different(" in cold) == (kind == "string")
@@ -2745,8 +2745,8 @@ fn same implements Same {
     execute(*build)
     before = set(work.iterdir())
     assert "linked=0" in execute(*build)[1] and set(work.iterdir()) == before
-    for arg in ("", "中文🙂", "42"):
-        assert execute(exe, arg)[0].strip() == (arg or "訪客").encode()
+    for arg in ("", "\u4e2d\u6587🙂", "42"):
+        assert execute(exe, arg)[0].strip() == (arg or "Guest").encode()
 
 
 def verify_effects(work):

@@ -77,8 +77,8 @@ def check(work, clc):
     assert b"counterexample: absolute(x=-2)" in p.stderr and b"postcondition Absolute" in p.stderr
     p = run(second, "check", examples / "sequence.cl", "--strict", status=1)
     assert b"unverified-forbidden" in p.stderr
-    p = run(second, "run", examples / "strings.cl", "welcome", "小林", "--strict")
-    assert p.stdout == "小林\n".encode()
+    p = run(second, "run", examples / "strings.cl", "welcome", "\u5c0f\u6797", "--strict")
+    assert p.stdout == "\u5c0f\u6797\n".encode()
     if sys.platform == "linux" and Path("/dev/full").exists():
         with open("/dev/full", "wb") as sink:
             run(second, "run", examples / "checkout.cl", "checkout", "80", "30",

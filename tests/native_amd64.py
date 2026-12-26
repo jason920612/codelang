@@ -161,11 +161,11 @@ fn nested implements Nested { return [eight] = eight(1,2,3,4,5,6,7,eight(0,0,0,0
     program(EXAMPLES / "windows.cl", "pick", [((0, 0, 9), 0), ((6, 2, 9), 9)])
 
     # String length, slicing, ordering and indexing all operate on bytes.
-    limit = "名" * 1365 + "x"
+    limit = "\u540d" * 1365 + "x"
     # The other two implementations are unreachable from this entry.
-    program(EXAMPLES / "strings.cl", "welcome", [(("",), "訪客"), (("a b",), "a b"), ((limit,), limit)],
+    program(EXAMPLES / "strings.cl", "welcome", [(("",), "Guest"), (("a b",), "a b"), ((limit,), limit)],
             [(limit + "x",)], stats=(1, 0, 1))
-    program(EXAMPLES / "message_segment.cl", "segment", [(("訪", "a🙂b", 1, 5), "🙂"), (("", "", 0, 0), "")],
+    program(EXAMPLES / "message_segment.cl", "segment", [(("\u8a2a", "a🙂b", 1, 5), "🙂"), (("", "", 0, 0), "")],
             [("!", limit, 0, 1), ("", "x", 0, 2)])
     program(EXAMPLES / "text_order.cl", "compareText", [(("é", "~"), 1), (("a", "ab"), -1), (("x", "x"), 0)])
     program(EXAMPLES / "scan.cl", "scanLast", [(("",), 0), (("é",), 169)])
@@ -188,7 +188,7 @@ fn wrap implements Wrap {
    return [name] = "[" + name + "]";
 }
 """)
-    cases = [(("first", "代"), "[first][代]"), (("a\nb", ""), "[a\nb][]")]
+    cases = [(("first", "\u4ee3"), "[first][\u4ee3]"), (("a\nb", ""), "[a\nb][]")]
     program(sample, "twice", cases, stats=(2, 0, 1))
     original, first = sample.read_text(), exe.read_bytes()
     # Only wrap changes. Its longer body, extra literal, slice helper and

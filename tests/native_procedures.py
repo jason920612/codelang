@@ -40,7 +40,7 @@ def check(work, clc):
     stream = EXAMPLES / "stream.cl"
     build(stream)
     expect([], b"name=\n")
-    expect(["小林 🙂"], "name=小林 🙂\n".encode())
+    expect(["\u5c0f\u6797 🙂"], "name=\u5c0f\u6797 🙂\n".encode())
     expect(["x" * 4090], b"name=" + b"x" * 4090 + b"\n")
     expect(["x" * 4091], b"", "precondition")
     expect(["x" * 4097], b"", "string-length")
