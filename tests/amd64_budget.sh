@@ -42,6 +42,50 @@ grep -Fq '"code":"postcondition"' "$work/out"
 grep -Fq '"counterexample":{"x":0}' "$work/out"
 grep -Fq 'error=postcondition' "$work/err"
 
+# A three-literal dispatch needs one path per match plus the default.
+# The contract repeats the tests with flipped operands and polarity.
+cat > "$work/dispatch.cl" <<'EOF'
+intent Dispatch(name:string) -> 0..3 {
+    uses [];
+    ensures result==(name=="mm" ? 1 : name=="aa" ? 2 : name=="zz" ? 3 : 0);
+}
+proc dispatch implements Dispatch {
+    [name] if ("mm"==name) { [] return 1; }
+    [name] if (name=="aa") { [] return 2; }
+    [name] if ("zz"!=name) { [] return 0; }
+    [] return 3;
+}
+EOF
+native "$seed" check "$work/dispatch.cl" --strict --proof-costs --proof-steps 100 > "$work/out" 2> "$work/err"
+grep -Eq 'function=dispatch kind=fresh steps=[0-9]+ paths=4 ' "$work/err"
+sed 's/return 2;/return 1;/' "$work/dispatch.cl" > "$work/bad.cl"
+fail_with 1 diagnose "$work/bad.cl" --strict
+grep -Fq '"code":"proof-required"' "$work/out"
+! grep -q counterexample "$work/out"
+sed 's/return 0;/return 1;/' "$work/dispatch.cl" > "$work/bad.cl"
+fail_with 1 diagnose "$work/bad.cl" --strict
+grep -Fq '"counterexample":{"name":""}' "$work/out"
+
+# A failed equality test implies neither lexicographic direction.
+# Both mutations must be rejected, even after a replay of the same test.
+cat > "$work/order.cl" <<'EOF'
+intent Order(name:string) -> 0..2 {
+    uses [];
+    ensures result==(name=="mm" ? 0 : name<"mm" ? 1 : 2);
+}
+proc order implements Order {
+    [name] if (name=="mm") { [] return 0; }
+    [name] if (name<"mm") { [] return 1; }
+    [] return 2;
+}
+EOF
+native "$seed" check "$work/order.cl" --strict > "$work/out"
+for change in 's/return 1;/return 2;/' 's/return 2;/return 1;/'; do
+    sed "$change" "$work/order.cl" > "$work/bad.cl"
+    fail_with 1 diagnose "$work/bad.cl" --strict
+    grep -Fq '"code":"proof-required"' "$work/out"
+done
+
 # Two independently checked modules. Repeat a real, nontrivial contract
 # under distinct names. The public call crosses the module boundary.
 project="$work/p.clproj"

@@ -991,7 +991,7 @@ unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realE
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
 // Only proveLoop requests the entry probe (2), whose result is a bit.
-unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads,collecting,pre,spec,currentFn,facts,arity,mergeSigns,disjointCount,recordChoice,choiceInfo,choiceKind,direction,choiceSite,activeCall,recordDistinct,disjointLeft,disjointRight,corner,opaque,origin] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -1238,6 +1238,36 @@ unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,
         // A length or byte term alone cannot provide ordering evidence.
         [ordered,orderCount,termCount] var prior = !ordered && orderCount[0] ? termCount[0] : 0;
         [prior,termOp] while (prior && termOp[prior-1]!="lex") { [prior] prior = prior-1; }
+        // An unconstrained text parameter can match the literal or miss
+        // it on either side. Rank order is private to the verifier. Keep
+        // only equality or a symmetric exclusion, never a directed sign.
+        [ordered,prior,frame,demand,collecting,pre,spec,currentFn,facts] if (!ordered && !prior &&
+                !frame && !demand && !collecting[0] && !pre[spec[currentFn[0]]] && facts[0]<32) {
+            [op,child,e] var reverseText = op[child[e*8]]=="text";
+            [child,e,reverseText] var subjectText = child[e*8+reverseText];
+            [op,subjectText,child,e,reverseText,slot,arity,currentFn,mergeSigns,predicate,ordered,collecting,orderSign,lo,x,hi,y,disjointCount] if (
+                    op[subjectText]=="id" && op[child[e*8+1-reverseText]]=="text" && slot[subjectText]<arity[currentFn[0]] &&
+                    mergeSigns(predicate,ordered,collecting[0],orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]),
+                        lo[x]<hi[x] || lo[y]<hi[y],disjointCount[0])) {
+                [sameTermOperand,x,y] if (sameTermOperand(x,y,-2)) { [interval,relation,predicate] return interval(relation(predicate,1),0,2); }
+                [knownOrder,x,y] if (knownOrder(x,y,0)==3) {
+                    [facts] var nextText = facts[0]+1;
+                    [recordChoice,facts,choiceInfo,nextText,choiceKind,direction,choiceSite,activeCall,e] recordChoice(
+                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],choiceSite(activeCall[0],e),0,1,3);
+                    [direction,nextText] if (direction[nextText]) {
+                        [recordDistinct,disjointCount,disjointLeft,disjointRight,x,y] recordDistinct(
+                            disjointCount,disjointLeft,disjointRight,x,y);
+                    } else {
+                        [addOrder,orderCount,orderLeft,orderRight,orderDir,x,y] addOrder(
+                            orderCount,orderLeft,orderRight,orderDir,x,y,0,0);
+                    }
+                    // Keep a witness only when this choice contains the lower corner.
+                    [corner,opaque,x,y,origin,direction,nextText] corner[0] = corner[0] && !opaque[x] && !opaque[y] &&
+                        (origin[x]!=origin[y])==direction[nextText];
+                    [interval,relation,predicate,direction,nextText] return interval(relation(predicate,direction[nextText]),0,2);
+                }
+            }
+        }
         [ordered,prior] if (ordered || prior) {
             [ordered] if (ordered) {
                 [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
