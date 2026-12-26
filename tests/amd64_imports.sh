@@ -95,12 +95,65 @@ if native "$seed" build "$work/wrong.cl" mApiCall --strict -o "$work/wrong" 2>"$
 fi
 test ! -e "$work/wrong"
 grep -Fq 'assertion proof required' "$work/log"
-# A mistake in just one of the mirrored high bytes violates updates.
-sed 's|tables\[second+1\] = rva/256|tables[second+1] = rva/512|' "$work/imports.cl" > "$work/mismatch.cl"
+# Feed a nonzero destination so that omission of any store is visible.
+# Both tables must change only the selected 8-byte entries.
+native "$seed" build "$work/imports.cl" mImportEntry --strict -o "$work/entry"
+entry() {
+    index=$1
+    extra=$2
+    offset=$3
+    at=$((764+16*extra+offset))
+    rva=$((at+3584))
+    result=$((at+2))
+    if [ "$index" = "$((9+extra))" ]; then
+        rva=0
+        result=$at
+    fi
+    set --
+    i=0
+    while [ "$i" -lt 208 ]; do
+        set -- "$@" 255
+        i=$((i+1))
+    done
+    actual=$(native "$work/entry" "$@" "$index" "$extra" "$offset")
+    set -- $actual
+    test "$#" = 209
+    test "$1" = "$result"
+    shift
+    i=0
+    for byte in "$@"; do
+        expected=255
+        if [ "$((i/8))" = "$index" ] || [ "$((i/8))" = "$((12+extra+index))" ]; then
+            case $((i%8)) in
+              0) expected=$((rva%256)) ;;
+              1) expected=$((rva/256)) ;;
+              *) expected=0 ;;
+            esac
+        fi
+        test "$byte" = "$expected"
+        i=$((i+1))
+    done
+}
+for extra in 0 1; do
+    entry 0 "$extra" 14
+    entry "$((9+extra))" "$extra" 148
+    entry "$((10+extra))" "$extra" 186
+done
+
+# A mistake in any high byte of a thunk must violate its own updates.
+sed 's|\[rowBytes\] rowBytes\[7\] = 0|[rowBytes] rowBytes[7] = 1|' "$work/imports.cl" > "$work/mismatch.cl"
 if native "$seed" build "$work/mismatch.cl" mImportEntry --strict -o "$work/mismatch" 2>"$work/log"; then
-    echo 'accepted a mismatched lookup table entry' >&2
+    echo 'accepted a nonzero high byte' >&2
     exit 1
 fi
 test ! -e "$work/mismatch"
-grep -Fq 'update-value tables' "$work/log"
+grep -Fq 'update-value rowBytes' "$work/log"
+# A legal slice in the wrong place must still fail the table contract.
+sed 's|tables\[second,8\],mirror|tables[second+1,8],mirror|' "$work/imports.cl" > "$work/shifted.cl"
+if native "$seed" build "$work/shifted.cl" mImportEntry --strict -o "$work/shifted" 2>"$work/log"; then
+    echo 'accepted a shifted lookup table entry' >&2
+    exit 1
+fi
+test ! -e "$work/shifted"
+grep -Fq 'update-index tables' "$work/log" || { cat "$work/log" >&2; exit 1; }
 echo 'AMD64 PE import checks passed'

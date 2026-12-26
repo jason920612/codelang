@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.262/codelang-1.262-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.262/codelang-1.262-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.265/codelang-1.265-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.265/codelang-1.265-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -271,6 +271,65 @@ match advance implements Advance {
 - `enums` 按宣告順序列出全部名稱。換序會改變數值含義，即使某些區間仍完整也可能影響外部資料。用專案的 `enums "phase.enums.json";` 或 `--require-enums` 固定已審查的對應。兩者同時使用時都要符合。[範例基準](examples/phase.enums.json)也適用於增量和分模組建置。
 - `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。
 - 使用雙參數輸入的事件專案若要替狀態命名，必須按既有順序宣告 `enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];`。
+
+### 具名記錄與欄位依賴
+
+Windows 和 Linux AMD64 的[收貨範例](examples/parcel.clproj)把包裹和貨架分成兩種記錄。包裹有文字標籤和數量，貨架有一個包含前後兩排數值的庫存陣列。專案清單中的宣告如下。
+
+```text
+enum Bin [Front, Back];
+record Parcel(label:string, units:0..50 @Pieces);
+record Shelf(stock[2 @Bin]:0..100 @Pieces);
+```
+
+[入庫程序](examples/parcel.cl)的形參為 `item:Parcel, shelf:Shelf`。呼叫[驗收規則](examples/parcel_rules.cl)時，用 `Parcel{item}` 傳遞整筆記錄。來源、投影及接收參數都必須是同一種記錄。即使兩種記錄的欄位名稱及數值範圍相同，也不能互換。
+
+```text
+[available,item.label,item.units] var accepted:0..50 @Pieces = available(Parcel{item});
+[shelf.stock,accepted] shelf.stock[Bin.Front] = shelf.stock[Bin.Front]+accepted;
+[accepted] return accepted;
+```
+
+每個欄位有獨立的依賴。漏掉 `item.units` 或只列 `item` 都會拒絕。標量和字串按值傳遞。陣列欄位沿用借用規則，只有契約的 `updates` 指定的位置可以改寫。
+
+```sh
+./clself records examples/parcel.clproj
+./clself context examples/parcel.clproj receive item.label --links
+./clself build examples/parcel.clproj receive --separate --require-records examples/parcel.records.json -o receive
+./receive carton 7 20 9
+./receive "" 7 20 9
+```
+
+第一筆輸出 `7 27 9`，表示接受 7 件，前排庫存從 20 增為 27，後排維持 9。第二筆沒有標籤，輸出 `0 20 9`。
+
+- `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
+- `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
+- 記錄目前用作輸入參數，欄位可為具範圍與單位的整數、字串或固定長度的整數陣列。每個欄位占一個參數位置，整個函數合計最多八個位置。`實例名.欄位名` 含點號最多 63 個字元。命令列依宣告順序傳值。編譯器不在執行期配置記錄物件。
+- 含記錄宣告的專案啟用嚴格驗證。尚未支援巢狀記錄、整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+
+#### 在事件處理函數中使用記錄
+
+[入場計數器](examples/admission.cl)將持續保存的人數與容量放在 `state`，將每次讀到的文字與結果放在 `input`。[專案宣告](examples/admission.clproj)逐一列出欄位。
+
+```text
+events admit(input.line, input.status) reads [stdin] writes [stdout]
+    invariant [state.count, state.capacity];
+record GateState(count[1]:0..1000000, capacity:0..1000000);
+record Request(line:string, status:0..5 @InputStatus);
+```
+
+```sh
+./clself events examples/admission.clproj
+./clself context examples/admission.clproj admit state.count --links
+./clself build examples/admission.clproj admit --separate -o admit
+printf 'enter\nskip\nenter\nenter\n' | ./admit 1 3
+```
+
+初始人數為 1，容量為 3。輸出依序為 `2`、`2`、`3`、`3`、`3`。最後一行是正常結束時的人數。若以 `4 3` 啟動，程式在讀取輸入前以狀態碼 2 退出。
+
+- `invariant` 只列出前置條件實際讀取的持久欄位。即使多個欄位屬於同一筆記錄，仍須分開列名。
+- 事件輸入占用簽章末端的一或兩個位置，必須從完整參數的開頭開始。可以用一筆雙欄記錄，也可以用兩個各占一格的參數。編譯器會拒絕把同一筆記錄拆成啟動引數和逐行輸入，單用 `--events` 也遵守這條規則。
+- `--require-events` 核對事件介面、依賴和處理契約。若還要固定記錄的型別名與欄位次序，可同時使用 `--require-records`。
 
 ### 選用的 C11 建置工具
 

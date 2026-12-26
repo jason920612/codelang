@@ -55,7 +55,11 @@ sha256sum clself next third
 
 `checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
 
-**從舊種子升級時請重建兩代。** 使用固定的 1.248 種子前，先比對 `bootstrap/amd64-stage0.sha256`。上方指令產生的 `next` 仍使用舊的 1 MiB 讀檔上限。`third` 才能讀取 2 MiB，並與本版摘要一致。若只有 1.244.1，請先用 1.248 的來源自舉兩代，再換成本版來源。
+**AMD64 自舉來源合計已超過 1 MiB。** 可直接使用本版種子或先比對 `bootstrap/amd64-stage1.sha256` 後使用固定的 1.262 種子。較舊的種子需要分階段升級。
+
+1. 若只有 1.244.1，先用 1.248 的來源自舉兩代，核對 `bootstrap/amd64-stage0.sha256`。
+2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
+3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
 
 AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 MiB 為限。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
 
@@ -87,7 +91,7 @@ Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫�
 
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
-Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入及 64 位元立即數。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
+Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
 ## 在 AMD64 按模組建置
 
@@ -123,6 +127,13 @@ printf 'start\nretry\nack\nack\n' | ./delivery 0 0
 應依序輸出 0、0、1、1，每個數字一行。最後一個參數接收每行資料，其他參數只在啟動時讀取。每行最多 4,096 位元組，須以 LF 或 CRLF 結束。
 
 專案的 `events` 宣告強制嚴格驗證並要求證明每次回傳都保有可繼續的狀態。初始狀態在第一次讀取前檢查。`--require-events` 核對已審查的事件基準。單獨建置 `.cl` 並指定 `--events` 則逐次檢查前置條件。Linux 可用 `sh tests/amd64_event_invariants.sh ./clself` 和 `sh tests/amd64_events.sh ./clself` 分別核對這兩種方式。
+
+若要用記錄分開保存場地狀態和單筆輸入，可試用 `examples/admission.clproj`。以下指令會輸出 2、3、3、3。最後一行為正常結束時的總人數。Linux 可用 `sh tests/amd64_records.sh ./clself` 核對欄位、事件邊界與增量重建。
+
+```sh
+./clself build examples/admission.clproj admit --separate -o admit
+printf 'enter\nenter\nenter\n' | ./admit 1 3
+```
 
 要檢查處理函數是否涵蓋每種狀態，請參閱 `examples/input_result.cl` 的 `match` 實作。下例逐行印出 `apple`、`empty`、`end`。Linux 可用 `sh tests/amd64_match.sh ./clself` 核對分支覆蓋、程式圖和增量驗證。
 
