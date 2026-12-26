@@ -101,6 +101,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 要在配置失敗時保留舊資料，可用 `./clself build examples/heap_reserve.cl append -o append` 建置範例。配置成功時 `./append 2 3 52` 回傳 `54`，要求過大的 `./append 2 1048577 52` 則在原陣列修改舊值並回傳 `53`。Linux 可用 `sh tests/amd64_reserve.sh ./clself` 驗收初次配置與擴容失敗。
 
+若要預留空間，可用 `./clself build examples/heap_capacity.cl batch -o batch` 建置，再執行 `./batch 1 1024 1048576 29`。首次配置成功時回傳 `31`，失敗時回傳 `-1`。Linux 可用 `sh tests/amd64_heap_capacity.sh ./clself` 驗收可見範圍、原地增加長度與釋放完整容量。
+
 動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
 
 Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物的動態切片 SSE2 指令、增量重定位、奇數尾端與依序求值。

@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.279
+
+Windows 和 Linux AMD64 的 `reserve` 可分開指定有效長度和容量。預留區在啟用前不能讀寫，容量相同時沿用原有配置。新增兩個嚴格實作，豁免程序維持 200 個。詳見[範例](examples/heap_capacity.cl)和[審查紀錄](AUDIT.md#1279-amd64-堆積陣列的有效長度與容量)。
+
 ## 1.278
 
 Windows 和 Linux AMD64 支援 `if (reserve(n))` 與 `if (reserve(data,m))`。配置或擴容失敗時，程式可繼續使用原有資料。成功時舊值保留，新格子初始化為零。新增兩個嚴格實作，豁免程序維持 200 個。詳見[範例](examples/heap_reserve.cl)和[審查紀錄](AUDIT.md#1278-amd64-可復原的配置與擴容)。

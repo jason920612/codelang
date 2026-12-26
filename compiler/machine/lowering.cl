@@ -406,14 +406,14 @@ unverified proc mExpr(f,e) uses [mLinkId,mLinkSlot,realOperator,mEmit,mResource,
 buffer mHeapLive[64];
 buffer mHeapUse[1];
 
-// Each heap mapping keeps its immutable length in the parameter slot.
+// Release the full mapping using its capacity, even if only a prefix is visible.
 // On explicit release the range is one slot. At exit it is the block's
 // live range, and the runtime skips any pointers cleared by release.
-unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,lengthSlot,mRR,mRip] {
+unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,memOffset,mRR,mRip] {
     [first,n] while (first<n) {
         [mHeapLive,first] var d = mHeapLive[first];
         [d] if (d) {
-            [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
+            [mEmit,mLocal,memOffset,d] mEmit(mLocal(memOffset[d]/2,0));
             [mEmit,mRR] mEmit(mRR(137,1,0));
             [mEmit,mLocal,first] mEmit(mLocal(first,0));
             [mRip] mRip("call","free");
@@ -535,19 +535,38 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
                 [mMark,branch] mMark(branch);
             }
             [yes,i] var destDecl = yes[i];
-            [k,heapCells,destDecl,memOffset] if (k=="if" && heapCells[destDecl] && memOffset[destDecl]) {
+            [k,heapCells,destDecl,memOffset] if (k=="if" && heapCells[destDecl] && memOffset[destDecl]%2) {
                 // Reject overflow and shrinkage before any allocation.
                 // The success arm starts with this exact declaration.
-                [mEmit,mLocal,lengthSlot,destDecl] mEmit(mLocal(lengthSlot[destDecl],0));
+                [rhs,destDecl] var init = rhs[destDecl];
+                [op,init,target] var source = op[init]=="id" ? target[init] : 0;
+                [memOffset,destDecl] var capacity = memOffset[destDecl]/2;
+                [source] if (source) {
+                    [mEmit,mLocal,lengthSlot,destDecl] mEmit(mLocal(lengthSlot[destDecl],0));
+                    [mEmit,mRR] mEmit(mRR(137,1,0));
+                    [mEmit,mLocal,lengthSlot,source] mEmit(mLocal(lengthSlot[source],0));
+                    [mRip,branch] mRip("cmp rax rcx ja",branch);
+                }
+                [mEmit,mLocal,capacity] mEmit(mLocal(capacity,0));
                 [mImm] mImm(1,1048576);
                 [mRip,branch] mRip("cmp rax rcx ja",branch);
                 [mEmit,mRR] mEmit(mRR(137,1,0));
-                [rhs,destDecl] var init = rhs[destDecl];
-                [op,init] if (op[init]=="id") {
-                    [mEmit,mLocal,lengthSlot,target,init] mEmit(mLocal(lengthSlot[target[init]],0));
+                [lengthSlot,destDecl,capacity] if (lengthSlot[destDecl]!=capacity) {
+                    [mEmit,mLocal,lengthSlot,destDecl] mEmit(mLocal(lengthSlot[destDecl],0));
                     [mRip,branch] mRip("cmp rax rcx ja",branch);
                 }
-                [mRip] mRip("call","try_heap");
+                [source] if (source) {
+                    [mFresh,mNext] var reuse = mFresh(mNext);
+                    [mFresh,mNext] var ready = mFresh(mNext);
+                    [mEmit,mLocal,memOffset,source] mEmit(mLocal(memOffset[source]/2,0));
+                    [mRip,branch] mRip("cmp rax rcx ja",branch);
+                    [mRip,reuse] mRip("je",reuse);
+                    [mRip] mRip("call","try_heap");
+                    [mRip,ready] mRip("jmp",ready);
+                    [mMark,reuse] mMark(reuse);
+                    [mEmit,mLocal,slot,init] mEmit(mLocal(slot[init],0));
+                    [mMark,ready] mMark(ready);
+                } else { [mRip] mRip("call","try_heap"); }
                 [mEmit,mLocal,n] mEmit(mLocal(n,1));
             } else { [mExpr,f,e] mExpr(f,e); }
             [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
@@ -588,17 +607,22 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
                             // Other paths may still own the source. Clear
                             // only the pointer on this path, so every exit
                             // can run the same zero-aware cleanup.
-                            [memOffset,i] if (memOffset[i]) {
+                            [memOffset,i] if (memOffset[i]%2) {
                                 // Copy the old prefix. Both operating systems
                                 // supply zero-filled pages for the extension.
                                 [mEmit,mLocal,n] mEmit(mLocal(n,0));
                                 [mEmit,mRR] mEmit(mRR(137,7,0));
                                 [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
                                 [mEmit,mRR] mEmit(mRR(137,6,0));
+                                // The same mapping needs neither a copy nor a free.
+                                [mFresh,mNext] var retained = mFresh(mNext);
+                                [mEmit,mRR] mEmit(mRR(57,7,6));
+                                [mRip,retained] mRip("je",retained);
                                 [mEmit,mLocal,lengthSlot,target,e] mEmit(mLocal(lengthSlot[target[e]],0));
                                 [mEmit,mRR] mEmit(mRR(137,1,0));
                                 [mRaw] mRaw("f3 48 a5");
                                 [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
+                                [mMark,retained] mMark(retained);
                             } else {
                                 [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
                                 [mEmit,mLocal,n] mEmit(mLocal(n,1));
@@ -606,7 +630,7 @@ unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairM
                             [mImm] mImm(0,0);
                             [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
                         } else {
-                            [memOffset,i] if (!memOffset[i]) {
+                            [memOffset,i] if (!(memOffset[i]%2)) {
                                 [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
                                 [mEmit,mRR] mEmit(mRR(137,1,0));
                                 [mRip] mRip("call","alloc");
