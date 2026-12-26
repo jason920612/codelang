@@ -485,6 +485,67 @@ proc realExponentDigit implements RealExponentDigit {
     [scale] if (scale>=10000000) { [scale] return scale; }
     [scale,c] return scale*10+c-48;
 }
+
+// For normalized significands write a=A*B+x, b=C*B+y, B=2^25.
+// Then a*b = A*C*B^2 + (A*y+x*C)*B + x*y. Return twice the
+// quotient by B^2 plus one iff the remainder is nonzero. The high
+// product fits 56 bits, the cross term 54 and the low sum 51.
+intent RealMul<i64>(a:4503599627370496..9007199254740991,
+                    b:4503599627370496..9007199254740991) -> 36028797018963968..144115188075855871 {
+    uses [];
+    ensures result==2*((a/33554432)*(b/33554432)+
+        ((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))/33554432+
+        ((a%33554432)*(b%33554432)+
+            (((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))%33554432)*33554432)/1125899906842624)+
+        (((a%33554432)*(b%33554432)+
+            (((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))%33554432)*33554432)%1125899906842624==0 ? 0 : 1);
+}
+proc realMul implements RealMul {
+    [a] var ah = a/33554432;
+    [a] var al = a%33554432;
+    [b] var bh = b/33554432;
+    [b] var bl = b%33554432;
+    [ah,bl,al,bh] var mid = ah*bl+al*bh;
+    [al,bl,mid] var tail = al*bl+(mid%33554432)*33554432;
+    [ah,bh,mid,tail] var q = ah*bh+mid/33554432+tail/1125899906842624;
+    [q,tail] return q*2+(tail%1125899906842624==0 ? 0 : 1);
+}
+
+// Seven radix-256 digits give floor(a*2^56/b) and a sticky bit.
+// After i digits a*256^i=q*b+r with 0<=r<b. Scaling r by 256
+// fits 61 bits. The loose result interval allows 511 for every digit,
+// but the equality below uses the exact remainders. Only the first
+// digit can exceed 255. Bit zero records whether the cut was inexact.
+intent RealDiv<i64>(a:4503599627370496..9007199254740991,
+                    b:4503599627370496..9007199254740991) -> 72057594037927936..576460752303423487 {
+    uses [];
+    ensures result==2*(((((((a*256/b)*256+
+        a*256%b*256/b)*256+
+        a*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256%b*256%b*256/b)+
+        (a*256%b*256%b*256%b*256%b*256%b*256%b*256%b==0 ? 0 : 1);
+}
+proc realDiv implements RealDiv {
+    [a] var t = a*256;
+    [t,b] var q = t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [q,t,b] return 2*q+(t%b==0 ? 0 : 1);
+}
+
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
@@ -545,64 +606,6 @@ unverified proc realAdd(a,b,mode) uses [realPack,realExponent,realSignificand,re
     [realSigned,mag,minus] return realSigned(mag,minus);
 }
 
-unverified proc realMul(a,b) uses [realPack,realExponent,realSignificand,realSigned] {
-    [a,b] var minus = (a<0)!=(b<0);
-    [a] var ma = a<0 ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [ma,mb] if (ma==0 || mb==0) { [] return 0; }
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ma] var a1 = ma/134217728;
-    [ma] var a0 = ma%134217728;
-    [mb] var b1 = mb/134217728;
-    [mb] var b0 = mb%134217728;
-    [a1,b0,a0,b1] var mid = a1*b0+a0*b1;
-    [a0,b0,mid] var tail = a0*b0+(mid%134217728)*134217728;
-    [a1,b1,mid,tail] var head = a1*b1+mid/134217728+tail/18014398509481984;
-    [tail] tail = tail%18014398509481984;
-    // The product is head * 2^54 + tail. Move tail bits up until
-    // head carries 55 bits or the tail is exhausted.
-    [ea,eb] var e2 = ea+eb-2096;
-    [] var p = 9007199254740992;
-    [head,p] while (head<18014398509481984 && p>0) {
-        [head,tail,p] head = head*2+tail/p;
-        [tail,p] tail = tail%p;
-        [p] p = p/2;
-        [e2] e2 = e2-1;
-    }
-    [realPack,head,e2,tail] var mag = realPack(head,e2,tail!=0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
-// The divisor is nonzero. 57 quotient bits leave a sticky remainder.
-unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignificand,realSigned] {
-    [a,b] var minus = (a<0)!=(b<0);
-    [a] var ma = a<0 ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [mb] if (mb==0) { [realNone] return realNone(); }
-    [ma] if (ma==0) { [] return 0; }
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ma] while (ma<4503599627370496) { [ma] ma = ma*2; [ea] ea = ea-1; }
-    [mb] while (mb<4503599627370496) { [mb] mb = mb*2; [eb] eb = eb-1; }
-    [] var q = 0;
-    [] var n = 57;
-    [n] while (n>0) {
-        [ma,mb] if (ma>=mb) {
-            [q] q = q*2+1;
-            [ma,mb] ma = ma-mb;
-        } else { [q] q = q*2; }
-        [ma] ma = ma*2;
-        [n] n = n-1;
-    }
-    [realPack,q,ea,eb,ma] var mag = realPack(q,ea-eb-56,ma!=0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
 // Code 5 negates its second operand. Conversions use only the first.
 unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite,realRootDigit,realRootRound,singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
     [code] if (code==19) {
@@ -624,14 +627,30 @@ unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite
     // closest nonzero distance to a squared midpoint is >= 2^-48 on
     // [1,4), so rounding the root first to 53 bits cannot cross a tie.
     [code] if (code==18) { [realApply,a] return realApply(8,realApply(17,a,0),0); }
-    [code] if (code==17) {
-        [a] if (a<0) { [realNone] return realNone(); }
-        [a] if (!a) { [] return 0; }
-        [realSignificand,a] var mant=realSignificand(a);
-        [realExponent,a] var power=realExponent(a);
+    // Normalize once for sqrt and for both scaled operations. Even the
+    // least subnormal reaches bit 52 in at most 52 exact doublings.
+    [code] if (code==17 || code==3 || code==4) {
+        [code,a,b] if (code==17 && a<0 || code==4 && !b) { [realNone] return realNone(); }
+        [a,code,b] if (!a || code==3 && !b) { [] return 0; }
+        [realSignificand,abs,a] var mant=realSignificand(abs(a));
+        [realExponent,abs,a] var power=realExponent(abs(a));
         [mant] while (mant<4503599627370496) {
             [mant] mant=mant*2;
             [power] power=power-1;
+        }
+        [code] if (code!=17) {
+            [realSignificand,abs,b] var mb=realSignificand(abs(b));
+            [realExponent,abs,b] var eb=realExponent(abs(b));
+            [mb] while (mb<4503599627370496) {
+                [mb] mb=mb*2;
+                [eb] eb=eb-1;
+            }
+            // Each normalized value is mant * 2^(power-1075).
+            // The product discards 50 bits, the ratio appends 56.
+            [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
+            [code,power,eb] var scale=code==3 ? power+eb-2100 : power-eb-56;
+            [realPack,packed,scale] var key=realPack(packed/2,scale,packed%2);
+            [realSigned,key,a,b] return realSigned(key,(a<0)!=(b<0));
         }
         // Normalize the radicand into [1,4), then extract 53 bits of
         // sqrt(mant * 2^52) without materializing the 106-bit product.
@@ -685,8 +704,6 @@ unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite
     }
     [code] if (code==1) { [realAdd,a,b] return realAdd(a,b,1); }
     [code] if (code==2) { [realAdd,a,b] return realAdd(a,b,-1); }
-    [code] if (code==3) { [realMul,a,b] return realMul(a,b); }
-    [code] if (code==4) { [realDiv,a,b] return realDiv(a,b); }
     [code] if (code==6) {
         [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
         [realSigned,realPack,abs,a] return realSigned(realPack(abs(a),0,0),a<0);

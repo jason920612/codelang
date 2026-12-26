@@ -214,8 +214,35 @@ intent Normal<i64>() -> 2.2250738585072014e-308..2.2250738585072014e-308 {
     uses []; ensures result==2.2250738585072014e-308;
 }
 fn normal implements Normal { return [] = 2.225073858507201e-308+5.0e-324; }
+// Ties of opposite parity, then just above the second midpoint.
+intent ProductUp<i64>() -> 1.5000000000000004..1.5000000000000004 {
+    uses []; ensures result==1.5000000000000004;
+}
+fn productUp implements ProductUp { return [] = 1.0000000000000002*1.5; }
+intent ProductDown<i64>() -> 1.5000000000000009..1.5000000000000009 {
+    uses []; ensures result==1.5000000000000009;
+}
+fn productDown implements ProductDown { return [] = 1.0000000000000007*1.5; }
+intent ProductTail<i64>() -> 1.5000000000000013..1.5000000000000013 {
+    uses []; ensures result==1.5000000000000013;
+}
+fn productTail implements ProductTail { return [] = 1.0000000000000007*1.5000000000000002; }
+// The least subnormal needs all 52 normalizing shifts. The last
+// quotient is just above the midpoint between zero and that value.
+intent MixedProduct<i64>() -> f64 { uses []; ensures result== -8.881784197001251e-16; }
+fn mixedProduct implements MixedProduct { return [] = -5.0e-324*1.7976931348623157e308; }
+intent TinyRatio<i64>() -> f64 { uses []; ensures result==0.3333333333333333; }
+fn tinyRatio implements TinyRatio { return [] = 5.0e-324/1.5e-323; }
+intent WideRatio<i64>() -> f64 { uses []; ensures result== -5.562684646268003e-309; }
+fn wideRatio implements WideRatio { return [] = -1.0000000000000002/1.7976931348623157e308; }
+intent QuotientTail<i64>() -> f64 { uses []; ensures result==5.0e-324; }
+fn quotientTail implements QuotientTail { return [] = 5.0e-324/1.9999999999999998; }
 SOURCE
-for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e-323 normal:2.2250738585072014e-308; do
+# Both ...08 and ...09 denote the even result. The CLI prints the lower spelling.
+for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e-323 normal:2.2250738585072014e-308 \
+    productUp:1.5000000000000004 productDown:1.5000000000000008 productTail:1.5000000000000013 \
+    mixedProduct:-8.881784197001251e-16 tinyRatio:0.3333333333333333 \
+    wideRatio:-5.562684646268003e-309 quotientTail:5.0e-324; do
     build "$work/boundary.cl" "${pair%:*}"
     expect "${pair#*:}"
 done

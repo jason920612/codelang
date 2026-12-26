@@ -1,9 +1,7 @@
 {"procedures":{
 "realPack":{"statements":16,"expressions":62,"dependencySlots":40},
 "realAdd":{"statements":38,"expressions":133,"dependencySlots":97},
-"realMul":{"statements":26,"expressions":124,"dependencySlots":79},
-"realDiv":{"statements":28,"expressions":104,"dependencySlots":72},
-"realApply":{"statements":89,"expressions":323,"dependencySlots":259},
+"realApply":{"statements":95,"expressions":400,"dependencySlots":288},
 "realParse":{"statements":109,"expressions":404,"dependencySlots":276},
 "realValue":{"statements":84,"expressions":518,"dependencySlots":358},
 "symbolic":{"statements":203,"expressions":1262,"dependencySlots":951},
