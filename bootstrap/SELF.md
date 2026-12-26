@@ -123,3 +123,10 @@ printf 'start\nretry\nack\nack\n' | ./delivery 0 0
 應依序輸出 0、0、1、1，每個數字一行。最後一個參數接收每行資料，其他參數只在啟動時讀取。每行最多 4,096 位元組，須以 LF 或 CRLF 結束。
 
 專案的 `events` 宣告強制嚴格驗證並要求證明每次回傳都保有可繼續的狀態。初始狀態在第一次讀取前檢查。`--require-events` 核對已審查的事件基準。單獨建置 `.cl` 並指定 `--events` 則逐次檢查前置條件。Linux 可用 `sh tests/amd64_event_invariants.sh ./clself` 和 `sh tests/amd64_events.sh ./clself` 分別核對這兩種方式。
+
+若要明確接收正常結束、不完整行或讀取錯誤，可以試用 `examples/line_summary.clproj`。最後兩個參數接收當行字串和 `0..5 @InputStatus`，只需從命令列指定初值。下例應輸出 1、1、2、2，最後一行是結束時的總數。Linux 可執行 `sh tests/amd64_outcomes.sh ./clself` 核對讀取邊界與事件基準。
+
+```sh
+./clself build examples/line_summary.clproj summarize -o summary
+printf 'a\n\nb\n' | ./summary 0
+```

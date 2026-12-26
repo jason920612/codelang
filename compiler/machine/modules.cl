@@ -304,8 +304,23 @@ fn mProjectField implements ProjectField {
 }
 
 // Entry points for inductive streams are selected by the manifest.
-// The name must resolve to the selected public implementation. Only a
-// scalar final argument can be replaced by each new input line.
+// A declared status channel consumes two scalar positions. The producer
+// can deliver any of the six outcomes, so the tagged interval is exact.
+// Return 0 for a bad payload, -1 for a bad status and 1 for a valid pair.
+intent EventInputs<i64>(named:0..1, reported:0..1, text:0..1, statusNamed:0..1,
+                        tagged:0..1, minCode:-9223372036854775808..9223372036854775807,
+                        maxCode:-9223372036854775808..9223372036854775807, width:0..1024) -> -1..1 {
+    uses [];
+    ensures result==(named==0 ? 0 : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
+        width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1);
+}
+proc mEventInputs implements EventInputs {
+    [named] if (named==0) { [] return 0; }
+    [reported] if (reported==0) { [width] return width==0 ? 1 : 0; }
+    [text] if (text==0) { [] return 0; }
+    [width,statusNamed,tagged,minCode,maxCode] return width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1;
+}
+
 intent EventBinding(candidate:0..1024, sameEntry:0..1, visible:0..1,
                     startup:-1..8, sameInput:0..1) -> -3..1024 {
     uses [];
@@ -323,15 +338,15 @@ proc mEventBinding implements EventBinding {
 // Binding has already rejected calls and slices in a precondition.
 // Only persistent parameters can supply direct invariant dependencies.
 // A positive mark is one plus the actual argument slot.
-intent EventReference(kind:string, position:0..63, params:1..8) -> -1..7 {
+intent EventReference(kind:string, position:0..63, persistent:0..7) -> -1..7 {
     uses [];
     ensures result==(kind=="id" || kind=="at" || kind=="span" ?
-        (position+1<params ? position+1 : -1) : 0)
-        && (result<=0 || result<params);
+        (position<persistent ? position+1 : -1) : 0)
+        && (result<=0 || result<=persistent);
 }
 proc mEventReference implements EventReference {
     [kind] if (kind!="id" && kind!="at" && kind!="span") { [] return 0; }
-    [position,params] return position+1>=params ? -1 : position+1;
+    [position,persistent] return position>=persistent ? -1 : position+1;
 }
 
 // Phase 0 emits the single startup check. Phase 1 emits the ordinary
@@ -351,7 +366,9 @@ proc mEventGuard implements EventGuard {
 
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
-buffer mEventPolicy[4];
+// Source row, handler, line parameter, invariant list, optional status
+// parameter and the exclusive end of the persistent argument prefix.
+buffer mEventPolicy[6];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -444,6 +461,9 @@ unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPol
             [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
             [need] need("(");
             [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
+            [readWord] if (readWord(",")) {
+                [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
+            }
             [need] need(")");
             [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
             [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
@@ -581,7 +601,7 @@ unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventR
             [pre,s] var first = pre[s];
             [first,count] while (first && count[first]) { [first,child] first = child[first*8]; }
             [first,pre,s] while (first && first<=pre[s]) {
-                [mEventReference,op,first,slot,arity,f] var mark = mEventReference(op[first],slot[first],arity[f]);
+                [mEventReference,op,first,slot,mEventPolicy] var mark = mEventReference(op[first],slot[first],mEventPolicy[5]);
                 [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
                 [mark] if (mark) {
                     [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
@@ -643,7 +663,7 @@ unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var next = 0;
@@ -722,17 +742,24 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvanc
         [fnIndex,handler] var candidate = fnIndex[handler];
         [arity,candidate] var params = arity[candidate];
         [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
-        [mStartup,params,extent,parameterRow,input] var startup = mStartup(params,input ? extent[parameterRow(input)] : 0,1);
+        [mEventPolicy] var reported = mEventPolicy[4]!=0;
+        [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
+        [mStartup,params,lastWidth,reported] var startup = mStartup(params,lastWidth,1,reported);
+        [params,input,reported] var payload = params<=reported ? 0 : input-reported;
+        [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,lower,upper,lastWidth] var validInput =
+            mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
+                parameter[input]==mEventPolicy[4],paramUnit[input]=="InputStatus",lower[input],upper[input],lastWidth);
         [candidate,mFileModule,sourceFile,fnLine] var owner = candidate ? mFileModule[sourceFile(fnLine[candidate])] : 0;
         [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
             !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
-        [mEventBinding,candidate,entryName,handler,visible,startup,input,parameter,mEventPolicy] var bound = mEventBinding(
-            candidate,!entryName || entryName==handler,visible,startup,input && parameter[input]==mEventPolicy[2]);
+        [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
+            candidate,!entryName || entryName==handler,visible,startup,validInput==1);
         [bound] if (bound<0) {
-            [issue,mEventPolicy,bound,handler] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
-                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[2] : handler);
+            [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
+                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
         }
         [mEventId,bound] mEventId[0] = bound;
+        [mEventPolicy,startup] mEventPolicy[5] = startup;
     }
     // A declared edge can plan inclusion but cannot discharge a use.
     // Binding below must still find every reference in the actual body.

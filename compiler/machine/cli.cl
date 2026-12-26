@@ -231,6 +231,10 @@ unverified proc machine() uses [byte,mQueryMode,mQueryNext,context,nf,localGraph
         [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
         [put] put(",\"input\":{\"source\":\"stdin\",\"parameter\":");
         [quote,mEventPolicy] quote(mEventPolicy[2]);
+        [mEventPolicy] if (mEventPolicy[4]) {
+            [put] put(",\"status\":"); [quote,mEventPolicy] quote(mEventPolicy[4]);
+            [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
+        }
         [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
         [put] put(",\"effects\":"); [effectRecord,mEventId] effectRecord(mEventId[0],2);

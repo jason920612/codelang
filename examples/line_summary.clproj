@@ -1,0 +1,2 @@
+project ["line_summary.cl"];
+events summarize(line, status) reads [stdin] writes [stdout] invariant [];

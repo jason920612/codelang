@@ -118,7 +118,7 @@ buffer emitted[1];
 
 // Contract and proof records always move together. A caller depends only
 // on the contracts it actually imports, never on their internal proofs.
-unverified proc reuseProof(f,s) uses [mEventId,put,fnName,capture,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
+unverified proc reuseProof(f,s) uses [mEventId,mEventPolicy,put,fnName,capture,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
     [fnName,f] var name = fnName[f];
     [capture] capture();
     [showSource,f] showSource(f,3);
@@ -131,7 +131,7 @@ unverified proc reuseProof(f,s) uses [mEventId,put,fnName,capture,finish,interfa
     [capture] capture();
     // The identical body has a stronger obligation as an event handler.
     // Its ordinary call interface is unchanged, so callers can still hit.
-    [mEventId,f] if (mEventId[0]==f) { [put] put("events "); }
+    [mEventId,f] if (mEventId[0]==f) { [put,mEventPolicy] put(mEventPolicy[4] ? "events status " : "events "); }
     [showSource,f] showSource(f,4);
     [cacheGet,name] var proof = cacheGet(2,name,0);
     // Walk direct imports only for a candidate hit. A negative cursor

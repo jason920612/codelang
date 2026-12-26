@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.256/codelang-1.256-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.257/codelang-1.257-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.257/codelang-1.257-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -156,6 +156,34 @@ printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ./clself events examples/delivery.clproj > delivery.json
 ./clself check examples/delivery.clproj --require-events delivery.json
 ```
+
+#### 讓事件函數處理輸入結束與錯誤
+
+[逐行統計](examples/line_summary.cl)只計入非空的完整行，正常結束時回傳總數，讀取失敗或資料不完整時回傳負值。要讓函數收到這些結果，在[專案](examples/line_summary.clproj)明列最後兩個參數。
+
+```text
+events summarize(line, status) reads [stdin] writes [stdout] invariant [];
+```
+
+`line` 必須是 `string`，`status` 必須是 `0..5 @InputStatus`。兩者由標準輸入提供，都不能出現在 `requires` 或 `invariant`，其餘參數仍由命令列提供。參數名稱可自訂，須與宣告順序相符。`events` 報告的 `input.outcomes` 按下表順序列出，會納入 `--require-events` 核對。
+
+| 狀態 | 意義 | 傳給函數的字串 |
+| --- | --- | --- |
+| 0 `line` | 完整一行，包含空行 | 去除 LF 或 CRLF 的內容 |
+| 1 `end` | 正常結束，含完全沒有資料的情況 | 空字串 |
+| 2 `partial` | 資料或單獨的 CR 後直接結束 | 已接收內容，排除末尾 CR |
+| 3 `invalid` | 零位元組或 CR 後接非 LF 的位元組 | 非法位置之前的內容 |
+| 4 `too-long` | 內容超過 4,096 位元組 | 前 4,096 位元組 |
+| 5 `read-error` | 系統讀取失敗 | 當行已接收的內容 |
+
+狀態 0 會繼續讀取。其他狀態只會觸發一次最後呼叫，寫出結果後結束。正常結束的退出碼為 0，輸入錯誤為 2。若初始狀態不合法，程式在第一次讀取前就退出。輸出失敗也可能令程式提早結束。
+
+```sh
+./clself build examples/line_summary.clproj summarize -o summary
+printf 'a\n\nb\n' | ./summary 0
+```
+
+上例逐行輸出 `1`、`1`、`2`、`2`。最後一個 `2` 是正常結束時的總數。如果最後一個 `b` 後沒有換行，輸出會改為 `1`、`1`、`-2`，退出碼為 2。
 
 ### 選用的 C11 建置工具
 
