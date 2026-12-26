@@ -232,7 +232,7 @@ unverified proc classifyFn(f,s) uses [mLive,mEnumIndex,nodeUnit,exempt,wide,fnLi
     [exempt,f,realUse] if (exempt[f] && realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"type","f64 in unverified definition"); }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [mLive,realVar,parameterRow,classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
+unverified proc checkUnits(f,s) uses [count,eachLoop,eachControl,loopKind,op,slot,target,action,after,yes,rhs,lhs,child,val,updateSize,updateIndex,updateValue,invExpr,rankExpr,stLine,identical,variable,mLive,realVar,parameterRow,classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
     [split,f,splitSlot] if (split[f] && splitSlot[f]>=0) {
         [s,splitSlot,f] var p = s*8+splitSlot[f];
         [paramUnit,p] if (paramUnit[p]=="$string") { [issue,fnLine,f] issue(fnLine[f],"type","split string"); }
@@ -241,7 +241,64 @@ unverified proc checkUnits(f,s) uses [mLive,realVar,parameterRow,classifyFn,owne
     [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
     [pre,s] if (pre[s]) { [measure,pre,s,f] measure(pre[s],f); }
     [measure,post,s,f] measure(post[s],f);
-    [body,f] if (body[f]) { [measureBlock,body,f] measureBlock(body[f],f); [classifyFn,f,s] return classifyFn(f,s); }
+    [body,f] if (body[f]) {
+        [measureBlock,body,f] measureBlock(body[f],f);
+        [classifyFn,f,s] classifyFn(f,s);
+        [updateIndex,s] var idx = updateIndex[s*16];
+        [updateSize,s,op,idx,target] if (!updateSize[s] || op[idx]!="id" || !target[idx]) { [] return 0; }
+        // The only paths are initialization, one induction step and
+        // exit. The untouched suffix still has its entry values.
+        [body,f] var init = body[f];
+        [after,init] var loop = after[init];
+        [yes,loop] var store = yes[loop];
+        [after,store] var step = after[store];
+        [after,loop] var end = after[loop];
+        [stLine,loop,init] var at = stLine[loop ? loop : init];
+        [eachLoop,action,init,loop,store,step,end,variable,op,rhs,val,after] if (!eachLoop(
+            action[init],action[loop],action[store],action[step],action[end],
+            variable[init]=="each" && op[rhs[init]]=="num" && val[rhs[init]]==0,
+            !after[step] && !after[end],op[rhs[end]]=="id" || op[rhs[end]]=="num")) {
+            [issue,at] issue(at,"update-coverage","expected each from zero and one store per iteration");
+        }
+        [rhs,loop] var guard = rhs[loop];
+        [child,guard] var cursorId = child[guard*8];
+        [child,guard] var limit = child[guard*8+1];
+        [invExpr,loop] var inv = invExpr[loop];
+        [rankExpr,loop] var rank = rankExpr[loop];
+        [rhs,step] var inc = rhs[step];
+        [count,guard,inv,rank,inc] if (count[guard]!=2 || count[inv]!=2 || count[rank]!=2 || count[inc]!=2) {
+            [issue,at] issue(at,"update-coverage","expected each < length, each <= length and length - each");
+        }
+        [child,inc] var one = child[inc*8+1];
+        [eachControl,op,guard,inv,rank,inc,cursorId,val,limit,slot,idx,identical,child,lhs,step,one] if (!eachControl(
+            op[guard],op[inv],op[rank],op[inc],
+            op[cursorId]=="id" && val[cursorId]=="each" && op[limit]=="id" && slot[limit]==slot[idx] &&
+                identical(cursorId,child[inv*8]) && identical(limit,child[inv*8+1]),
+            identical(limit,child[rank*8]) && identical(cursorId,child[rank*8+1]),
+            identical(cursorId,lhs[step]) && identical(cursorId,child[inc*8]),
+            op[one]=="num" && val[one]==1)) {
+            [issue,at] issue(at,"update-coverage","expected each < length and each = each + 1");
+        }
+        [lhs,store] var dest = lhs[store];
+        [op,dest,target,idx,identical,cursorId,child] if (op[dest]!="at" || target[dest]!=target[idx] || !identical(cursorId,child[dest*8])) {
+            [issue,stLine,store] issue(stLine[store],"update-index","expected target[each]");
+        }
+        [identical,updateValue,s,rhs,store] if (!identical(updateValue[s*16],rhs[store])) {
+            [issue,stLine,store] issue(stLine[store],"update-value","expected declared element expression");
+        }
+        // The formula is a contiguous postorder tree. Its only id
+        // leaves are each. Link them to the length for contract queries,
+        // where the first local slot denotes the not-yet-produced result.
+        [idx] var leaf = idx;
+        [leaf,updateValue,s] while (leaf<updateValue[s*16]) {
+            [leaf] leaf = leaf+1;
+            [op,leaf] if (op[leaf]=="id") { [slot,leaf,idx] slot[leaf] = slot[idx]; }
+        }
+        // The ordinary invariant, rank, arithmetic and write checks
+        // still run on an arbitrary iteration, including its store.
+        [loopKind,loop] loopKind[loop] = 0;
+        [] return 0;
+    }
     [] var j = 0;
     [j,nodeCount,f,mLive] while (f>mLive[0] && j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];

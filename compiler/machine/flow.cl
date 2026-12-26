@@ -1,3 +1,28 @@
+intent ViewLength<i64>(p:8..8199, q:0..8199, width:0..1024, real:0..1,
+        minimum:-9223372036854775808..9223372036854775807,
+        maximum:-9223372036854775808..9223372036854775807,
+        unit:0..65535, index:0..65535) -> string {
+    uses [];
+    ensures result==(q==0 || q>=p || q/8!=p/8 ? "unknown-value" :
+        width!=0 || real!=0 ? "array-length" :
+        minimum<0 || maximum>1048576 ? "array-size" :
+        unit!=0 && unit!=index ? "index-unit" : "");
+}
+proc viewLength implements ViewLength {
+    [p,q] if (q==0 || q>=p || q/8!=p/8) { [] return "unknown-value"; }
+    [width,real] if (width!=0 || real!=0) { [] return "array-length"; }
+    [minimum,maximum] if (minimum<0 || maximum>1048576) { [] return "array-size"; }
+    [unit,index] return unit!=0 && unit!=index ? "index-unit" : "";
+}
+intent ViewTail(named:string, unit:string) -> string {
+    uses [ShowUnit];
+    requires #unit<=1025 && #named<=63;
+    ensures result=="],[\"" + named + "\"" + (#unit==0 ? "" : ",\"" + unit + "\"") + "]]";
+}
+proc viewTail implements ViewTail {
+    [named,showUnit,unit] return "],[\"" + named + "\"" + showUnit(unit,1) + "]]";
+}
+
 // A loop region stores the 20-bit first index and 21-bit limit.
 // The exclusive end can equal 1048576. A forwarded assignment
 // first selects a cell inside the fixed view, then shifts the region by
@@ -124,8 +149,9 @@ buffer flowScope[1];
 
 // A graph local carries its width and type in one bracketed record.
 // Formal views carry a separate width, after the type in a graph and
-// before it in source. Only a local can name a length parameter.
-unverified proc readRange(i) uses [rangeBounds,realEdge,heapCells,tokens,nextToken,cursor,tokenKind,cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
+// before it in source. Named views refer only to an earlier scalar.
+// One slot identifies the pointer. All element bounds use its length.
+unverified proc readRange(i) uses [viewLength,writeTarget,parameter,lower,upper,paramUnit,realVar,lengthSlot,rangeBounds,realEdge,heapCells,tokens,nextToken,cursor,tokenKind,cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0]!=0;
     [cellOwner,i] var owner = cellOwner(i);
     [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
@@ -146,7 +172,7 @@ unverified proc readRange(i) uses [rangeBounds,realEdge,heapCells,tokens,nextTok
                 [] marked = 1;
             }
         }
-        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) {
+        [typeToken,currentToken,json] if (typeToken(currentToken,json,0)) {
             [lengthName,i,readWord] lengthName[i] = readWord(-2);
             [marked] if (marked) {
                 [heapCells,i] heapCells[i] = 1;
@@ -161,6 +187,15 @@ unverified proc readRange(i) uses [rangeBounds,realEdge,heapCells,tokens,nextTok
         }
         [json,owner] if (json && !owner) { [need] need(","); }
         else { [indexUnit,i,dimension] indexUnit[i] = dimension(1); [need] need("]"); }
+        [owner,lengthName,i] if (owner && lengthName[i]) {
+            [writeTarget,parameter,owner,lengthName,i] var q = writeTarget(parameter[owner*8,8],owner,lengthName[i]);
+            [viewLength,i,q,extent,realVar,lower,upper,paramUnit,indexUnit] var problem =
+                viewLength(i-16384,q,extent[16384+q],realVar[16384+q],lower[q],upper[q],paramUnit[q],indexUnit[i]);
+            [problem] if (problem!="") { [error,problem] error(problem); }
+            [declareWidth,extent,i,viewCells,owner,json] var fits = declareWidth(extent[i,1],viewCells[owner,1],1,owner,json);
+            [fits] if (!fits) { [error] error("array-size"); }
+            [lengthSlot,i,q] lengthSlot[i] = q%8;
+        }
     }
     [owner,json,readWord] if (!owner && (json || readWord(":"))) {
         [typed,i] typed[i] = 1;
@@ -189,7 +224,7 @@ buffer invLine[16384];
 buffer rankLine[16384];
 // Row i describes a parameter or local. A nonzero signature s instead
 // selects its output. Keep numeric spelling identical across all three.
-unverified proc showRange(i,s,json) uses [realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+unverified proc showRange(i,s,json) uses [viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
     [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
     [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
@@ -220,6 +255,7 @@ unverified proc showRange(i,s,json) uses [realVar,realLow,realHigh,realOutLow,re
     }
     [put,showUnit,u,json] stream put(showUnit(u,json));
     [json,s] if (json && !s) {
+        [p,lengthName,i] if (p && lengthName[i]) { [put,viewTail,lengthName,i,indexUnit] return put(viewTail(lengthName[i],indexUnit[i])); }
         [put,rangeTail,extent,i,indexUnit,u,p] stream put(rangeTail("0123456789",extent[i],indexUnit[i],u==0,p!=0));
     }
     [] return 0;
@@ -502,6 +538,9 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
         [env,frame,slot,e] var binding = env[frame+slot[e]];
         [viewOwner,binding] d = viewOwner(binding);
         [add,viewOffset,binding,x,loc,e] x = add(viewOffset(binding),x,0,loc[e]);
+        // The two proved windows establish this physical bound even
+        // when their correlated maxima cannot be attained together.
+        [narrow,lo,x,hi] narrow(lo[x,1],hi[x,1],0,1048575);
     }
     [axes] var axis = axes[0];
     [readCount] var prior = readCount[0];
@@ -542,10 +581,12 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
-    [fallback] var revisit = fallback!=0;
+    // Negative fallback values count pending element transforms.
+    // A positive value is an unresolved read from exactly this version.
+    [fallback] var revisit = fallback>0;
     [liveHistory,i] while (liveHistory(i)) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
@@ -558,12 +599,33 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
             }
             [outsideWindow,lo,x,hi,entry] if (outsideWindow(lo[x],hi[x],entry)) { [] match = 0; }
         } else {
-            [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
-            [match] if (match==1) {
-                [checked,refine,copyVal,historySecond,entry,at] return checked(refine(copyVal(historySecond(entry),0),at),at);
+            [historySecond,entry] var item = historySecond(entry);
+            [formKind,item] if (formKind[item]=="each") {
+                [formA,item] var sizeRow = formA[item];
+                [add,x,historyFirst,entry,at] var offset = add(x,historyFirst(entry),-1,at);
+                [add,offset,sizeRow,at] var past = add(offset,sizeRow,-1,at);
+                [eachRegion,hi,sizeRow,lo,offset,past] match = eachRegion(hi[sizeRow],lo[offset],hi[offset],lo[past],hi[past]);
+                [match] if (match==1) {
+                    [fallback] if (fallback<= -32) { [issue,at] issue(at,"proof-budget","nested element transforms"); }
+                    // Always replay the older version before the mapping,
+                    // never the current chain or the caller's reused frame.
+                    [storedCell,d,x,historyPrevious,entry,at,fallback] var old =
+                        storedCell(d,x,historyPrevious(entry),at,fallback<0 ? fallback-1 : -1);
+                    [formB,item] var u = formB[item];
+                    [activeWidth] var priorWidth = activeWidth[0];
+                    [activeWidth,wide,u] activeWidth[0] = wide[u/16];
+                    [symbolic,updateValue,u,old] var changed = symbolic(updateValue[u],-old,0);
+                    [activeWidth,priorWidth] activeWidth[0] = priorWidth;
+                    [changed] return changed;
+                }
+            } else {
+                [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
+                [match] if (match==1) {
+                    [checked,refine,copyVal,item,at] return checked(refine(copyVal(item,0),at),at);
+                }
             }
         }
-        [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
+        [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback>0 ? fallback : snapshotCell(d,x,i,at); }
         [i,regionParent,historyPrevious,entry] i = i<0 ? regionParent(entry) : historyPrevious(entry);
     }
     [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
@@ -573,7 +635,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -613,6 +675,7 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
                             offset ? 1 : width,span/2097152,span%2097152,!offset && heapCells[d] ? 1048576 : 1024);
                         [offset] offset = offset-1;
                     }
+                    [u,lengthName,parameterRow,p] if (u && lengthName[parameterRow(p)]) { [] span = 0; }
                     [maskRegion,lastStore,d,regionHistory,regionCount,site,span] maskRegion(
                         lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {

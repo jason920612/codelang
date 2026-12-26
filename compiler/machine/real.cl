@@ -573,6 +573,9 @@ unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue
     [k] if (k=="num" || k=="text") {
         [interval,k,textRank,len,val,e] return interval(k=="text" ? textRank(len(val[e]),val[e]) : val[e],0,2);
     }
+    // A restricted element expression has no free names or calls.
+    // Its sole permitted read denotes the previous version of this cell.
+    [frame,k] if (frame<0 && k=="at") { [checked,refine,copyVal,frame,at] return checked(refine(copyVal(-frame,0),at),at); }
     [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     else {
@@ -582,7 +585,7 @@ unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue
     }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
-    [k] if (k=="||") {
+    [k,frame] if (k=="||" && frame>=0) {
         [collectChoices,child,e,frame] var amount = collectChoices(child[e*8],child[e*8+1],frame,-1);
         [amount,choiceTarget] if (amount && choiceTarget[0]>=33) {
             [choiceTarget] var targetRow = choiceTarget[0];

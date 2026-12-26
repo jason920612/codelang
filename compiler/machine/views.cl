@@ -1,3 +1,67 @@
+// A whole-slice update has one induction variable and one source cell.
+// No other reads or calls can refer to an already updated prefix.
+intent EachInput(kind:string, owner:string, required:string, indexKind:string,
+                 indexName:string) -> -1..1 {
+    uses [];
+    ensures result==(kind=="at" ? (owner==required && indexKind=="id" && indexName=="each" ? 1 : -1) :
+        kind=="id" || kind=="call" || kind=="text" || kind=="span" || kind=="slice" ? -1 : 0);
+}
+proc eachInput implements EachInput {
+    [kind] if (kind=="at") {
+        [owner,required,indexKind,indexName] return owner==required && indexKind=="id" && indexName=="each" ? 1 : -1;
+    }
+    [kind] return kind=="id" || kind=="call" || kind=="text" || kind=="span" || kind=="slice" ? -1 : 0;
+}
+
+intent EachLoop(init:string, loop:string, store:string, step:string, exit:string,
+                initialZero:0..1, exactBody:0..1, scalarReturn:0..1) -> 0..1 {
+    uses [];
+    ensures result==(init=="var" && loop=="while" && store=="set" && step=="set" &&
+        exit=="return" && initialZero==1 && exactBody==1 && scalarReturn==1 ? 1 : 0);
+}
+proc eachLoop implements EachLoop {
+    [init,loop,store,step,exit,initialZero,exactBody,scalarReturn] return
+        init=="var" && loop=="while" && store=="set" && step=="set" &&
+        exit=="return" && initialZero==1 && exactBody==1 && scalarReturn==1 ? 1 : 0;
+}
+
+intent EachControl(condition:string, invariantOp:string, rank:string, increment:string,
+        sameBounds:0..1, reversedRank:0..1, sameCursor:0..1, unitStride:0..1) -> 0..1 {
+    uses [];
+    ensures result==(condition=="<" && invariantOp=="<=" && rank=="-" && increment=="+" &&
+        sameBounds==1 && reversedRank==1 && sameCursor==1 && unitStride==1 ? 1 : 0);
+}
+proc eachControl implements EachControl {
+    [condition,invariantOp,rank,increment,sameBounds,reversedRank,sameCursor,unitStride] return
+        condition=="<" && invariantOp=="<=" && rank=="-" && increment=="+" &&
+        sameBounds==1 && reversedRank==1 && sameCursor==1 && unitStride==1 ? 1 : 0;
+}
+
+intent EachRegion<i64>(width:0..1048576, least:-1048576..1048576, most:-1048576..1048576,
+                       first:-2097152..1048576, last:-2097152..1048576) -> -1..1 {
+    uses [];
+    ensures result==(width==0 || most<0 || first>=0 ? 0 : least>=0 && last<0 ? 1 : -1);
+}
+proc eachRegion implements EachRegion {
+    [width,most,first] if (width==0 || most<0 || first>=0) { [] return 0; }
+    [least,last] return least>=0 && last<0 ? 1 : -1;
+}
+
+intent EachRecord(kind[1]:0..65535, lengthRow[1]:-1024..32767, clause[1]:0..32767,
+                  tag:1..65535, sizeRow:33..32767, updateId:16..16399) -> 0..0 {
+    uses [];
+    updates kind[0]=tag;
+    updates lengthRow[0]=sizeRow;
+    updates clause[0]=updateId;
+    ensures result==0;
+}
+proc eachRecord implements EachRecord {
+    [kind,tag] kind[0]=tag;
+    [lengthRow,sizeRow] lengthRow[0]=sizeRow;
+    [clause,updateId] clause[0]=updateId;
+    [] return 0;
+}
+
 // Two legal starts may be at opposite ends of the largest heap.
 // Compare the full signed difference before requesting more path facts.
 intent LoanGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
@@ -37,12 +101,30 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
     // A borrowed view is checked before entering its index. All other
     // operands are classified once, including operators and literals.
+    [k,op,child,e] var named = k=="slice" && op[child[e*8+1]]=="id";
+    // Negative expected values are restricted to the entry element
+    // expression of a whole-slice update. The binder has the first
+    // local slot, just as in the matching implementation.
+    [expected] var mapping = expected<0 ? -expected : 0;
+    [mapping] if (mapping) {
+        [child,e] var idx = child[e*8];
+        [eachInput,k,name,parameter,mapping,op,idx,val] var leaf = eachInput(k,k=="at" ? name : 0,
+            parameter[mapping-16384],op[idx],op[idx]=="id" ? val[idx] : 0);
+        [leaf] if (leaf<0) { [issue,at] issue(at,"update-element","expected entry value at each"); }
+        [leaf] if (leaf) {
+            [slot,e,mapping] slot[e] = mapping%8;
+            [slot,idx,arity,f] slot[idx] = arity[f];
+            [target,e,mapping] target[e] = mapping;
+            [] return 0;
+        }
+        [] expected = 0;
+    }
     [] var form = 1;
     [expected] if (expected) {
         [k] if (k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
@@ -73,21 +155,32 @@ unverified proc bindName(e,f,ctx,expected) uses [mCatalogName,op,val,loc,issue,b
             [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
             [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
             [target,e,d] target[e] = d;
-            [viewFault,k,d,accessState,slot,e,extent,expected,val,child] var fault =
-                viewFault(k,d,accessState[slot[e]],extent[d],extent[expected],
-                          k=="slice" ? val[child[e*8+1]] : extent[d]);
+            [named,lengthName,expected,k,d] if (named!=(lengthName[expected]!=0) || k=="id" && d>=16384 && lengthName[d]) {
+                [issue,at,name] issue(at,"slice-length",name);
+            }
+            [d,lengthName,extent] var capacity = d>=16384 && lengthName[d] ? 1024 : extent[d];
+            [viewFault,k,d,accessState,slot,e,capacity,extent,expected,val,child,named] var fault =
+                viewFault(k,d,accessState[slot[e]],capacity,extent[expected],
+                          named ? 1 : k=="slice" ? val[child[e*8+1]] : extent[d]);
             [fault] if (fault!="") { [issue,at,fault,name] issue(at,fault,name); }
             [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
         }
     }
-    // All operand lists bind left to right. A slice's width was checked
-    // by the parser and is not an executable operand. A call may publish
+    // Bind a named width just like the scalar argument it refers to.
+    // Literal widths carry no dependency. A call may publish
     // writes only after all of its arguments have been checked.
     [] var j = 0;
     [] var bits = 0;
-    [j,count,e,k] while (j<count[e]-(k=="slice")) {
-        [g,viewSlot,spec,j,extent,parameterRow] var param = g ? viewSlot(spec[g],j,extent[parameterRow(spec[g]*8+j)]) : 0;
+    [j,count,e,k,named] while (j<count[e]-(k=="slice" && !named)) {
+        [g,viewSlot,spec,j,extent,parameterRow,mapping] var param = g ? viewSlot(spec[g],j,extent[parameterRow(spec[g]*8+j)]) : -mapping;
         [bits,bindName,child,e,j,f,ctx,param] bits = bits*2+bindName(child[e*8+j],f,ctx,param);
+        [param,lengthName] if (param>0 && lengthName[param]) {
+            [child,e,lengthSlot,param] var sizeExpr = child[e*8+lengthSlot[param]];
+            [child,e,j] var width = child[child[e*8+j]*8+1];
+            [op,sizeExpr,slot,width] if (op[sizeExpr]!="id" || slot[sizeExpr]!=slot[width]) {
+                [issue,loc,width,val] issue(loc[width],"slice-length",val[width]);
+            }
+        }
         [bits,form] if (bits && form==1) { [issue,at,name] issue(at,"type",name); }
         [j] j = j+1;
     }
@@ -130,11 +223,22 @@ unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,
     }
     [op,e] var slice = op[e]=="slice";
     [slice] var code = slice ? "slice-range" : "index-range";
-    [slice,val,child,e] var width = slice ? val[child[e*8+1]] : 1;
+    [slice,child,e] var widthExpr = slice ? child[e*8+1] : 0;
     [symbolic,child,e,frame] var start = symbolic(child[e*8],frame,0);
     // Only the actual length bounds a heap array below its capacity.
-    [d,heapCells] var dynamic = d<16384 && heapCells[d];
-    [dynamic,heapCells,d,extent] var cells = dynamic ? heapCells[d] : extent[d];
+    [d,heapCells,lengthName] var dynamic = d<16384 ? heapCells[d]!=0 : lengthName[d]!=0;
+    [dynamic,heapCells,d,extent] var cells = dynamic ? (d<16384 ? heapCells[d] : 1048576) : extent[d];
+    [widthExpr,op] if (widthExpr && op[widthExpr]=="id") {
+        [symbolic,widthExpr,frame] var sizeRow = symbolic(widthExpr,frame,0);
+        [lengthName,d,env,frame,lengthSlot,interval,cells] var bound = lengthName[d] ?
+            env[frame+lengthSlot[d]] : interval(cells,0,2);
+        [inRange,start,cells,sizeRow,compareValues,add,loc,e,bound] if (inRange(start,0,cells) &&
+            inRange(sizeRow,0,1048576) && compareValues(add(start,sizeRow,1,loc[e]),bound,3,loc[e],e,0)) {
+            [start] return start;
+        }
+        [issue,loc,e,code,val] return issue(loc[e],code,val[e]);
+    }
+    [widthExpr,val] var width = widthExpr ? val[widthExpr] : 1;
     [sliceLimit,cells,width] var limit = sliceLimit(cells,width);
     [inRange,start,limit] var physical = inRange(start,0,limit);
     [lengthName,d] if (!lengthName[d]) {
@@ -144,7 +248,8 @@ unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,
     [env,frame,lengthSlot,d] var n = env[frame+lengthSlot[d]];
     [physical] if (physical) {
         [width,start,add,interval,loc,e] var last = width==1 ? start : add(start,interval(width-1,0,2),1,loc[e]);
-        [compareValues,last,n,loc,e] if (compareValues(last,n,1,loc[e],0,0)) { [start] return start; }
+        [compareValues,last,n,loc,e,inRange,add] if (compareValues(last,n,1,loc[e],0,0) ||
+            inRange(add(last,n,-1,loc[e]),-1048576,-1)) { [start] return start; }
     }
     // For non-affine starts the path may instead bound n-base. Try the
     // original row, then each side of one saved sum. Never split a path.
@@ -310,7 +415,7 @@ buffer updateIndex[16400];
 buffer updateValue[16400];
 buffer updateLine[16400];
 
-unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarget,updateSize,issue,intentName,readWord,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
+unverified proc readClause(s) uses [lengthName,op,val,target,wire,row,currentToken,parameterRow,writeTarget,updateSize,issue,intentName,readWord,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
     [row,currentToken] var at = row(currentToken);
     [wire] var json = wire[0]!=0;
     [json,readWord] if (!json && !readWord("updates")) { [] return 0; }
@@ -323,25 +428,47 @@ unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarg
     [updateParam,u,p] updateParam[u] = p;
     [need,json] need(json ? "," : "[");
     [updateIndex,u,json,graphExpr] updateIndex[u] = graphExpr(json);
+    // Publish the range marker before binding any caller, including
+    // definitions that precede this procedure in source order.
+    [updateIndex,u] var idx = updateIndex[u];
+    [parameterRow,p] var d = parameterRow(p);
+    [lengthName,d,op,idx,val] if (lengthName[d] && op[idx]=="id" && val[idx]=="each") {
+        [target,idx,d] target[idx] = d;
+    }
     [json] if (!json) { [need] need("]"); }
     [need,json] need(json ? "," : "=");
     [updateValue,u,json,graphExpr] updateValue[u] = graphExpr(json);
     [need,json] need(json ? "]" : ";");
     [] return 1;
 }
-unverified proc bindUpdate(f,s) uses [mLive,parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+unverified proc bindUpdate(f,s) uses [nodeUnit,op,slot,target,lengthSlot,exempt,mEventId,parameter,writeTarget,mLive,parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f,mLive] if (updateSize[s] && !body[f] && f>mLive[0]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
         [updateLine,u] var at = updateLine[u];
-        [bindName,updateIndex,u,f,updateValue,mentionsResult,height] if (bindName(updateIndex[u],f,-1,0) || bindName(updateValue[u],f,-1,0) ||
+        [parameterRow,p] var d = parameterRow(p);
+        [updateIndex,u] var idx = updateIndex[u];
+        [op,idx,target] var whole = op[idx]=="id" && target[idx];
+        [whole] if (whole) {
+            [updateSize,s,exempt,f,mEventId,writeTarget,parameter] if (updateSize[s]!=1 || exempt[f] || mEventId[0]==f ||
+                writeTarget(parameter[s*8,8],s,"each")) { [issue,at] issue(at,"update-context","each"); }
+            // A scalar index has no target descriptor. Preserve the
+            // named length slot for unit and numeric classification.
+            [slot,idx,lengthSlot,d] slot[idx] = lengthSlot[d];
+            // A procedure has no graph nodes. Its first virtual local
+            // gives each the declared index unit while measuring the RHS.
+            [nodeUnit,f,indexUnit,d] nodeUnit[f*32] = indexUnit[d];
+        }
+        [whole,bindName,idx,f,updateValue,u,d,mentionsResult,height,updateIndex] if ((!whole && bindName(idx,f,-1,0)) ||
+            bindName(updateValue[u],f,-1,whole ? -d : 0) ||
             mentionsResult(height[updateIndex[u]],height[updateValue[u]])) {
             [issue,at] issue(at,"contract","updates requires input expressions");
         }
         [parameterRow,unitPair,indexUnit,p,measure,updateIndex,u,f,at] unitPair(indexUnit[parameterRow(p)],measure(updateIndex[u],f),0,at);
         [unitPair,paramUnit,p,measure,updateValue,u,f,at] unitPair(paramUnit[p],measure(updateValue[u],f),0,at);
+        [whole] if (whole) { [nodeUnit,f] nodeUnit[f*32] = 0; }
         [k] k = k+1;
     }
     [] return 0;
@@ -354,7 +481,7 @@ buffer loanCount[1];
 buffer writeSite[131072];
 // The bound child already identifies each written array. Only the
 // statement of the fully checked root call needs a separate link.
-unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
+unverified proc bindWriteCall(e,s) uses [updateIndex,parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
     [writeContext,writeCount,s,writeRoot,rhs,e] var i = writeContext(writeCount[s],writeRoot[0],rhs[writeRoot[0]],e);
     [i] if (!i) { [] return 0; }
     [i] if (i<0) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
@@ -364,6 +491,9 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContex
         [updateCount,p] if (updateCount[p]) {
             [child,e,j] var argNode = child[e*8+j];
             [target,argNode] var d = target[argNode];
+            [d,op,updateIndex,s,target] if (d>=16384 && op[updateIndex[s*16]]=="id" && target[updateIndex[s*16]]) {
+                [issue,loc,e] issue(loc[e],"update-context","each requires local storage");
+            }
             [requireWrite,loanCount,d,updateCount,formalPosition,accessState,slot,argNode] var allowed = requireWrite(
                 loanCount,d,updateCount[formalPosition(d)],accessState[slot[argNode]]);
             [allowed,parameterRow,varLo,d,p,varHi] if (!allowed || varLo[d]!=varLo[parameterRow(p)] || varHi[d]!=varHi[parameterRow(p)]) {
@@ -389,7 +519,7 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContex
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,loanGap,lo,hi,inRange,compareReads,interval] {
+unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,loanGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -405,26 +535,37 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
                 [viewOffset,env,base,i] var x = viewOffset(env[base+i]);
                 [viewOffset,env,base,j] var y = viewOffset(env[base+j]);
                 [x,y] if (!x || !y) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
-                [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
-                [loanGap,lo,gap,hi,n,w] var apart = loanGap(lo[gap],hi[gap],n,w);
-                // Two directed premises may supply a separating bound
-                // through an intermediate value absent from either slice.
-                [apart] if (apart<0) {
-                    [inRange,gap,n,w] if (inRange(gap,n,1048575) || inRange(gap,-1048575,-w)) {
-                        [] apart = 1;
-                    } else {
-                        // Preserve either orientation, including disjunctions.
-                        // A pair of single cells can use a known disequality.
-                        [n,w] if (n==1 && w==1) {
-                            [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
+                [parameterRow,q] var a = parameterRow(q);
+                [parameterRow,p] var b = parameterRow(p);
+                [lengthName,a,b] if (lengthName[a] || lengthName[b]) {
+                    [lengthName,a,env,base,lengthSlot,interval,n] var left = lengthName[a] ? env[base+lengthSlot[a]] : interval(n,0,2);
+                    [lengthName,b,env,base,lengthSlot,interval,w] var right = lengthName[b] ? env[base+lengthSlot[b]] : interval(w,0,2);
+                    [hi,left,right,compareReads,add,x,at,y,e] if (hi[left] && hi[right] &&
+                        !compareReads(add(x,left,0,at),y,"<=",at,e,0) && !compareReads(add(y,right,0,at),x,"<=",at,e,0)) {
+                        [issue,at,parameter,p] issue(at,"update-alias",parameter[p]);
+                    }
+                } else {
+                    [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
+                    [loanGap,lo,gap,hi,n,w] var apart = loanGap(lo[gap],hi[gap],n,w);
+                    // Two directed premises may supply a separating bound
+                    // through an intermediate value absent from either slice.
+                    [apart] if (apart<0) {
+                        [inRange,gap,n,w] if (inRange(gap,n,1048575) || inRange(gap,-1048575,-w)) {
+                            [] apart = 1;
                         } else {
-                            [compareReads,add,x,interval,n,at,y,e,w] apart =
-                                compareReads(add(x,interval(n,0,2),0,at),y,"<=",at,e,0) ||
-                                compareReads(add(y,interval(w,0,2),0,at),x,"<=",at,e,0);
+                            // Preserve either orientation, including disjunctions.
+                            // A pair of single cells can use a known disequality.
+                            [n,w] if (n==1 && w==1) {
+                                [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
+                            } else {
+                                [compareReads,add,x,interval,n,at,y,e,w] apart =
+                                    compareReads(add(x,interval(n,0,2),0,at),y,"<=",at,e,0) ||
+                                    compareReads(add(y,interval(w,0,2),0,at),x,"<=",at,e,0);
+                            }
                         }
                     }
+                    [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
                 }
-                [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
             }
             [i] i = i+1;
         }
@@ -437,14 +578,31 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
 buffer plannedValue[16];
-unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,parameterRow,add,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
+unverified proc applyUpdate(e,s,base) uses [viewOwner,op,eachRecord,formKind,formA,formB,interval,lengthSlot,lengthName,compareValues,checkStore,writeSite,target,child,parameterRow,add,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
     // readClause stores s*8+j with 0 <= j < 8. Both passes use j.
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
         [updateParam,u] var p = updateParam[u];
+        [updateIndex,u] var idx = updateIndex[u];
+        [op,idx,target] if (op[idx]=="id" && target[idx]) {
+            [interval] var marker = interval(0,0,2);
+            [env,base,p] var binding = env[base+p%8];
+            [viewOwner,binding] if (viewOwner(binding)>=16384) {
+                [issue,updateLine,u] issue(updateLine[u],"update-context","each requires local storage");
+            }
+            [eachRecord,formKind,marker,formA,formB,env,base,lengthSlot,target,idx,u] eachRecord(
+                formKind[marker,1],formA[marker,1],formB[marker,1],"each",env[base+lengthSlot[target[idx]]],u);
+            [checkStore,writeSite,e,marker,target,child,p,viewOffset,binding] return checkStore(
+                writeSite[e],marker,e,target[child[e*8+p%8]],viewOffset(binding),binding);
+        }
         [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base,0);
-        [parameterRow,inRange,x,extent,p] if (!inRange(x,0,extent[parameterRow(p)]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
+        [parameterRow,p] var d = parameterRow(p);
+        [lengthName,d,inRange,x,compareValues,env,base,lengthSlot,updateLine,u,extent] if (lengthName[d] ?
+            !inRange(x,0,1048575) || !compareValues(x,env[base+lengthSlot[d]],1,updateLine[u],0,0) :
+            !inRange(x,0,extent[d]-1)) {
+            [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]);
+        }
         [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
         [parameterRow,inRange,v,varLo,p,varHi] if (!inRange(v,varLo[parameterRow(p)],varHi[parameterRow(p)])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
         [plannedKey,k,base,add,viewOffset,env,p,x,updateLine,u] plannedKey[k] =

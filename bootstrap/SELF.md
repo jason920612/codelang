@@ -97,6 +97,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 `[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
 
+動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
+
 ## 在 AMD64 按模組建置
 
 ```sh

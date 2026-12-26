@@ -169,7 +169,9 @@ proc mStep implements MachineLaneStep {
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
 unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,extent,slot,mRaw,mPush,mPop] {
     [target,e] var d = target[e];
-    [op,e,val,child] var w = op[e]=="slice" ? val[child[e*8+1]] : 1;
+    [op,e,child] var width = op[e]=="slice" ? child[e*8+1] : 0;
+    [width,op] var named = width && op[width]=="id";
+    [width,named,val] var w = width && !named ? val[width] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [spec,f] if (!spec[f]) {
         [mImm,size,d,w] mImm(1,size[d]-w);
@@ -177,10 +179,15 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
         [mRip,d] mRip("lea rcx",71000+d);
         [mRaw] return mRaw("48 8d 04 c1");
     }
-    [lengthName,d] if (lengthName[d]) {
+    [lengthName,d,named] if (lengthName[d] || named) {
         [mEmit,mPush] mEmit(mPush(0));
-        [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
-        [mImm,w] mImm(1,w);
+        [named] if (named) {
+            [mEmit,mLocal,slot,width] mEmit(mLocal(slot[width],0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+        } else { [mImm,w] mImm(1,w); }
+        [lengthName,d] if (lengthName[d]) {
+            [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
+        } else { [mImm,extent,d] mImm(0,extent[d]); }
         [mEmit,mRR] mEmit(mRR(41,0,1));
         [mRip] mRip("jb","bad");
         [mEmit,mRR] mEmit(mRR(137,1,0));

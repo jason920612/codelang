@@ -112,6 +112,29 @@ fn mProofCostLabel implements ProofCostLabel {
         (status==0 ? " kind=fresh" : status==1 ? " kind=cache" : status==2 ? " kind=failed" : " kind=cache-denied")+" steps=";
 }
 
+// A trial maps at most 16 distinct indices per dynamic view. Only the
+// counter is reset between trials. Clear the next slot before exposing it.
+intent TrialAddress<i64>(param:0..7, index:-9223372036854775808..9223372036854775807,
+        length:0..1048576) -> -1..1136 {
+    uses [];
+    ensures result==(index<0 || index>=length ? -1 : 1024+param*16);
+}
+proc trialAddress implements TrialAddress {
+    [index,length,param] return index<0 || index>=length ? -1 : 1024+param*16;
+}
+intent TrialAppend(used[1]:0..16, dest[1]:0..131071) -> 0..0 {
+    uses [];
+    requires used[0]<16;
+    updates used[0]=used[0]+1;
+    updates dest[0]=0;
+    ensures result==0;
+}
+proc trialAppend implements TrialAppend {
+    [used] used[0]=used[0]+1;
+    [dest] dest[0]=0;
+    [] return 0;
+}
+
 buffer mProofRank[1025];
 buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
@@ -229,8 +252,11 @@ unverified proc reuseProof(f,s) uses [mProofSite,mEventId,mEventPolicy,put,fnNam
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc proveUpdate(s) uses [mEventGuard,mEventId,currentFn,pre,lo,symbolic,intentName,parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyFirst,stores,plannedValue] {
+unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pre,lo,symbolic,intentName,parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyFirst,stores,plannedValue] {
     [updateSize,s] if (!updateSize[s]) { [] return 0; }
+    // A whole-slice loop is certified by checkUnits and the ordinary
+    // induction step. Its exit has no single-cell write obligation.
+    [op,updateIndex,s,target] if (op[updateIndex[s*16]]=="id" && target[updateIndex[s*16]]) { [] return 0; }
     // Return expressions, including calls with writes, have completed.
     // Re-evaluate the invariant on this path's live stores, before
     // restoring the entry snapshot for updates and ensures.
@@ -317,7 +343,7 @@ buffer axisKey[16];
 buffer axisBase[16];
 buffer axisCeil[16];
 buffer axisSample[16];
-buffer chosenCell[1024];
+buffer chosenCell[1152];
 
 // Evaluate just the guard with concrete arguments, using the interpreter's
 // operand order and integer semantics. No path facts or symbolic reads are
@@ -326,7 +352,7 @@ buffer chosenCell[1024];
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
+unverified proc evaluateGuard(e) uses [trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
     [mProofSite,loc,e] mProofSite[0] = loc[e];
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
@@ -347,7 +373,19 @@ unverified proc evaluateGuard(e) uses [mProofSite,loc,realOperator,realApply,rea
         [target,e] var d = target[e];
         [evalValue,child,e] var index = evalValue[child[e*8]];
         [env,argumentSlot,slot,e] var base = env[argumentSlot(64,slot[e])];
-        [sampleAddress,base,extent,d,index] var address = sampleAddress(base,extent[d],index);
+        [] var address = 0;
+        [lengthName,d] if (lengthName[d]) {
+            [trialAddress,slot,e,index,env,argumentSlot,lengthSlot,d] var first =
+                trialAddress(slot[e],index,env[argumentSlot(64,lengthSlot[d])]);
+            [first] if (first<0) { [] return 0; }
+            [chosenCell,base] var used = chosenCell[base];
+            [] var pos = 0;
+            [pos,used,evalValue,child,chosenCell,first,index] while (pos<used &&
+                evalValue[child[chosenCell[first+pos]*8]]!=index) { [pos] pos = pos+1; }
+            [pos] if (pos==16) { [] return 0; }
+            [first,pos] address = first+pos;
+            [pos,used] if (pos==used) { [trialAppend,chosenCell,base,address] trialAppend(chosenCell[base,1],chosenCell[address,1]); }
+        } else { [sampleAddress,base,extent,d,index] address = sampleAddress(base,extent[d],index); }
         [address] if (address== -2) {
             [evalValue,e,byte,base,index] evalValue[e] = byte(base,index);
             [evalValue,e] return evalValue[e]!=0;

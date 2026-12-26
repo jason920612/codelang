@@ -227,7 +227,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -246,6 +246,9 @@ unverified proc mApplication(f) uses [realVar,realOutLow,mEmit,mEventId,mEventPo
     [] var wider = 0;
     [j,startup] while (j<startup) {
         [s,j] var p = s*8+j;
+        [lengthName,parameterRow,p] if (lengthName[parameterRow(p)]) {
+            [mError] return mError("dynamic view requires a checked caller");
+        }
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
         [w] if (w) {
             [mRip,mBss,w] mRip("lea rax",mBss(8*w));

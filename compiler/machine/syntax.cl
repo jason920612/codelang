@@ -353,6 +353,7 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
         [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
         [readyTag,k,form,n,mIntegerLiteral,op,width,realText,val] var tag = readyTag(
             k,form,n,mIntegerLiteral(op[width],realText[width]),val[width],"neg","slice");
+        [tag,op,width] if (tag<0 && op[width]=="id") { [] tag = "slice"; }
         [tag,issue,at,nameOrFirst,k] k = tag>0 ? tag : issue(at,tag ? "slice-length" : "arity",tag ? nameOrFirst : k);
     }
     [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
@@ -496,7 +497,7 @@ unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth,mLaneCoun
     [op,e] var k = op[e];
     [k] if (k=="slice") {
         [laneWidth,child,e] if (laneWidth(child[e*8],0)) { [] return -1; }
-        [inCall,val,child,e] return inCall ? 0 : val[child[e*8+1]];
+        [inCall,op,val,child,e] return inCall ? 0 : op[child[e*8+1]]=="num" ? val[child[e*8+1]] : -1;
     }
     [] var w = 0;
     [] var j = 0;
