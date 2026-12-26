@@ -21,7 +21,7 @@ project [
     "call_mask.cl",
     "symbols.cl",
     "unit_rules.cl",
-    "format.cl",
+    "trace_format.cl",
     "format_source.cl",
     "syntax.cl",
     "procedures.cl",

@@ -1,13 +1,3 @@
-// MOVN inverts every bit. Taking the one's complement of a negative
-// immediate avoids negating INT64_MIN.
-intent A64Bits<i64>(value:-9223372036854775808..9223372036854775807) -> 0..9223372036854775807 {
-    uses [];
-    ensures result == (value<0 ? -1-value : value);
-}
-fn a64Bits implements A64Bits {
-    return [value] = value<0 ? -1-value : value;
-}
-
 // For a new MOV lane use 2^(16*phase). A partially emitted instruction
 // needs no shift, so the divisor stays at one.
 intent A64Scale<i64>(phase:0..83886079) -> 1..281474976710656 {
@@ -18,31 +8,32 @@ fn a64Scale implements A64Scale {
     return [phase] = phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1;
 }
 
+// MOVN uses the one's complement to avoid negating INT64_MIN.
 // A pending word precedes a marker for the next halfword lane. Marker
 // four finishes the sequence. Values below four skip an unchanged lane.
-intent A64Packet<i64>(reg:-1..30, value:-9223372036854775808..9223372036854775807,
+intent A64Packet<i64>(mode:127..159, value:-9223372036854775808..9223372036854775807,
                       phase:0..83886079, bits:0..9223372036854775807,
                       scale:1..281474976710656) -> 1..21474836479 {
     uses [];
-    requires (phase<4 || phase>=256) && (reg>=0 || value>=0 && value<=4294967551) &&
+    requires (phase<4 || phase>=256) && ((mode!=127 && mode!=159) || value>=0 && value<=4294967551) &&
         bits==(value<0 ? -1-value : value) &&
         scale==(phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1);
-    ensures result == (phase>=256 ? phase : reg<0 ?
+    ensures result == (phase>=256 ? phase : mode==127 || mode==159 ?
         (value<4294967296 ? 17179869184+value : 1024+value-4294967296) :
         bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :
         (bits/scale<65536 ? 4 : phase+1)*4294967296+
-        2097152*phase+reg+
+        2097152*phase+(mode-128)+
         (bits%scale==0 ? (value<0 ? 2457862144 : 3531603968)+32*(bits/scale%65536) :
           4068474880+32*(value<0 ? 65535-bits/scale%65536 : bits/scale%65536)));
 }
 proc a64Packet implements A64Packet {
     [phase] if (phase>=256) { [phase] return phase; }
-    [reg] if (reg<0) {
+    [mode] if (mode==127 || mode==159) {
         [value] return value<4294967296 ? 17179869184+value : 1024+value-4294967296;
     }
-    [bits,scale,phase,reg,value] return bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :
+    [bits,scale,phase,mode,value] return bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :
         (bits/scale<65536 ? 4 : phase+1)*4294967296+
-        2097152*phase+reg+
+        2097152*phase+(mode-128)+
         (bits%scale==0 ? (value<0 ? 2457862144 : 3531603968)+32*(bits/scale%65536) :
           4068474880+32*(value<0 ? 65535-bits/scale%65536 : bits/scale%65536));
 }
@@ -82,18 +73,3 @@ buffer mValues[65536];
 // Literal byte cursor and number of distinct values.
 buffer mDataBytes[2];
 buffer mPage[1];
-
-// Nonnegative operations load an immediate into that register. -1 emits
-// a word or a byte tagged with 2^32. Skip unchanged lanes without
-// advancing the cursor. Zero and -1 still need an initializing word.
-unverified proc mImm(reg,value) uses [a64Packet,a64Bits,a64Scale,mPos,mImage,mImage2,macPut] {
-    [] var packet = 0;
-    [packet] while (packet!=4) {
-        [a64Packet,reg,value,packet,a64Bits,a64Scale] packet = a64Packet(reg,value,packet,a64Bits(value),a64Scale(packet));
-        [packet] if (packet>=256) {
-            [packet,macPut,mImage,mImage2,mPos] packet = macPut(
-                mImage[mPos[0]%1048576,1],mImage2[mPos[0]%1048576,1],mPos,packet);
-        }
-    }
-    [] return 0;
-}

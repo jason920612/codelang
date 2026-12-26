@@ -26,6 +26,19 @@ fn armStore implements ArmStore {
     return [j] = 4177527712 + 1024*j;
 }
 
+// Load arguments i and j into X1 and X0 for the overlap test. The
+// second byte of LDR X0,[FP,#8*slot] is 3+4*slot.
+intent ArmPair(i:0..7,j:0..7,offsets:string) -> string {
+    uses [];
+    requires i<j && offsets=="03070b0f13171b1f";
+    ensures result == "hex a0"+offsets[2*i:2*i+2]+"40f9 e10300aa a0"+offsets[2*j:2*j+2]+"40f9;";
+}
+fn armPair implements ArmPair {
+    let left [i] = 2*i;
+    let right [j] = 2*j;
+    return [offsets,left,right] = "hex a0"+offsets[left:left+2]+"40f9 e10300aa a0"+offsets[right:right+2]+"40f9;";
+}
+
 // For two views, test end(X1)<=X0 first, then end(X0)>X1.
 // Equality at either endpoint permits adjacent disjoint views.
 intent ArmOverlap(first:0..1) -> string {
@@ -38,20 +51,26 @@ fn armOverlap implements ArmOverlap {
 
 // ADD SP,SP,#(16*n) encodes the immediate in bits 21:10. One
 // 16-byte argument slot is released per input, preserving alignment.
-intent ArmDrop<i64>(n:1..8) -> 2432713727..2432828415 {
+// Each 13-byte record restores the stack for that arity. Only checked
+// string expressions copy the result to their own storage.
+intent ArmCallExit(n:0..8,copy:0..1,table:string) -> string {
     uses [];
-    ensures result == 2432697343 + 1024*(16*n);
+    requires table=="hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;";
+    ensures result == (n==0 ? "" : table[n*13-13:n*13])+(copy==1 ? "bss3 4097;bl copy;" : "");
 }
-fn armDrop implements ArmDrop {
-    return [n] = 2432697343 + 16384*n;
+fn armCallExit implements ArmCallExit {
+    let end [n] = 13*n;
+    return [n,table,end,copy] = (n==0 ? "" : table[end-13:end])+(copy==0 ? "" : "bss3 4097;bl copy;");
 }
 
 // Save FP/LR and reserve 64 slots. Copy incoming arguments, in source
 // order, to consecutive STR X0,[FP,#8*j] slots before running the body.
 // Only raw procedures (signature zero) consume the depth budget.
-intent ArmFrame(signature:0..1024,n:0..8) -> string {
+// A text boundary (-1) saves the output mode after copying the arguments.
+// Its streaming entry skips the MOVZ that selects the ordinary mode.
+intent ArmFrame(signature:-1..1024,n:0..8) -> string {
     uses [];
-    ensures result == (signature==0 ?
+    ensures result == (signature<0 ? "hex 0a0080d2;" : signature==0 ?
         "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" : "") +
         "hex fd7bbfa9 ff0308d1 fd030091;" + (n==0 ? "" :
         n==1 ? "hex a00b41f9 a00300f9;" :
@@ -61,10 +80,11 @@ intent ArmFrame(signature:0..1024,n:0..8) -> string {
         n==5 ? "hex a02b41f9 a00300f9;hex a02341f9 a00700f9;hex a01b41f9 a00b00f9;hex a01341f9 a00f00f9;hex a00b41f9 a01300f9;" :
         n==6 ? "hex a03341f9 a00300f9;hex a02b41f9 a00700f9;hex a02341f9 a00b00f9;hex a01b41f9 a00f00f9;hex a01341f9 a01300f9;hex a00b41f9 a01700f9;" :
         n==7 ? "hex a03b41f9 a00300f9;hex a03341f9 a00700f9;hex a02b41f9 a00b00f9;hex a02341f9 a00f00f9;hex a01b41f9 a01300f9;hex a01341f9 a01700f9;hex a00b41f9 a01b00f9;" :
-        "hex a04341f9 a00300f9;hex a03b41f9 a00700f9;hex a03341f9 a00b00f9;hex a02b41f9 a00f00f9;hex a02341f9 a01300f9;hex a01b41f9 a01700f9;hex a01341f9 a01b00f9;hex a00b41f9 a01f00f9;");
+        "hex a04341f9 a00300f9;hex a03b41f9 a00700f9;hex a03341f9 a00b00f9;hex a02b41f9 a00f00f9;hex a02341f9 a01300f9;hex a01b41f9 a01700f9;hex a01341f9 a01b00f9;hex a00b41f9 a01f00f9;") +
+        (signature<0 ? "hex ea0f1ff8;" : "");
 }
 fn armFrame implements ArmFrame {
-    let guard [signature] = signature==0 ?
+    let guard [signature] = signature<0 ? "hex 0a0080d2;" : signature==0 ?
         "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" : "";
     // The last argument is at FP+528. LDR moves down by 16 bytes per
     // pair while STR advances from FP in eight-byte steps.
@@ -78,7 +98,7 @@ fn armFrame implements ArmFrame {
         n==2 ? "hex a01341f9 a00300f9;hex a00b41f9 a00700f9;" :
         n==1 ? "hex a00b41f9 a00300f9;" :
         "";
-    return [guard,copies] = guard+"hex fd7bbfa9 ff0308d1 fd030091;"+copies;
+    return [signature,guard,copies] = guard+"hex fd7bbfa9 ff0308d1 fd030091;"+copies+(signature<0 ? "hex ea0f1ff8;" : "");
 }
 
 // Restore SP, FP and LR and return with X0 unchanged.
@@ -133,24 +153,23 @@ fn armCapacity implements ArmCapacity {
         (writes[7]+15)/16*widths[7]);
 }
 
-// argc includes argv[0] and at most 8 * 1024 cells. Set X19 to
-// argv+8 and materialize the expected argc in X1 via a single MOVZ.
-// Its four varying hex digits encode the immediate at bits 20:5.
-intent ArmHeader(n:1..8193,digits:string) -> string {
+// DeclareWidth caps all views of an owner at 1024 cells. With
+// seven remaining scalars and argv[0], argc cannot exceed 1032.
+// Advance argv into X19 and load the expected count with MOVZ X1.
+intent ArmHeader(n:1..1032,digits:string) -> string {
     uses [];
     requires digits=="0123456789abcdef";
     ensures result == "hex e003002a 33200091 " + digits[n%8*2:n%8*2+1] + "1" +
-        digits[n/128%16:n/128%16+1] + digits[n/8%16:n/8%16+1] +
-        "8" + digits[n/2048:n/2048+1] + "d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
+        digits[n/128:n/128+1] + digits[n/8%16:n/8%16+1] +
+        "80d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
 }
 fn armHeader implements ArmHeader {
     let lowDigit [n] = 2*(n%8);
     let middleDigit [n] = n/8%16;
-    let highDigit [n] = n/128%16;
-    let topDigit [n] = n/2048;
-    return [lowDigit,middleDigit,highDigit,topDigit,digits] = "hex e003002a 33200091 " + digits[lowDigit:lowDigit+1] + "1" +
+    let highDigit [n] = n/128;
+    return [lowDigit,middleDigit,highDigit,digits] = "hex e003002a 33200091 " + digits[lowDigit:lowDigit+1] + "1" +
         digits[highDigit:highDigit+1] + digits[middleDigit:middleDigit+1] +
-        "8" + digits[topDigit:topDigit+1] + "d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
+        "80d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
 }
 
 // X22 is the write cursor. Add the capacity to its base to set the
@@ -177,50 +196,73 @@ fn armPack implements ArmPack {
     return [setup] = setup+"438540f8 63150038 8c0500f1 a1ffff54";
 }
 
+// Before allocating the output buffer, use a nonnegative count for
+// numeric input (zero denotes a scalar). Negate an updated array's
+// width for output. The two remaining codes mean text input and skip.
+intent ArmTransferMode(capacity:0..176128,writes:0..16,unitName:string,w:0..1024) -> -1026..1024 {
+    uses [];
+    requires writes==0 || w>0;
+    ensures result == (capacity==0 ? (unitName=="$string" ? -1025 : w) :
+        writes==0 ? -1026 : -w);
+}
+fn armTransferMode implements ArmTransferMode {
+    return [capacity,writes,unitName,w] = capacity==0 ? (unitName=="$string" ? -1025 : w) :
+        writes==0 ? -1026 : -w;
+}
+
 // Each frame slot has one input pass and at most one output pass. Use
 // the argument index as a unique local label in each direction. The
 // second half of table gives the second byte of LDR/STR X0,[FP,#8*j].
 // Only input saves the allocated pointer before loading it into X20.
 // MOVZ X21,#w encodes the count in bits 20:5.
-intent ArmTransfer(j:0..7,w:0..1024,unitName:string,reading:0..1,table:string) -> string {
+intent ArmTransfer(j:0..7,mode:-1026..1024,table:string) -> string {
     uses [];
-    requires table=="0123456789abcdef03070b0f13171b1f" && (reading==1 || w>0);
-    ensures result == (w==0 ? (unitName=="$string" ? "hex 608640f8;bss3 4097;bl copy;" :
-        "hex 608640f8;bl io_integer;") :
-        "hex a0"+table[16+2*j:16+2*j+2]+(reading==1 ? "00f9 a0"+table[16+2*j:16+2*j+2] : "")+
-        "40f9 f40300aa "+table[w%8*2+1:w%8*2+1+1]+"5"+table[w/128:w/128+1]+table[w/8%16:w/8%16+1]+"80d2;"+
-        (reading==1 ? "label read_"+table[j:j+1]+";hex 608640f8;bl io_integer;" :
+    requires table=="0123456789abcdef03070b0f13171b1f";
+    ensures result == (mode== -1026 ? "" : mode== -1025 ? "hex 608640f8;bss3 4097;bl copy;" :
+        mode==0 ? "hex 608640f8;bl io_integer;" :
+        "hex a0"+table[16+2*j:18+2*j]+(mode>0 ? "00f9 a0"+table[16+2*j:18+2*j] : "")+
+        "40f9 f40300aa "+
+            table[(mode>0 ? mode : -mode)%8*2+1:(mode>0 ? mode : -mode)%8*2+1+1]+"5"+
+            table[(mode>0 ? mode : -mode)/128:(mode>0 ? mode : -mode)/128+1]+
+            table[(mode>0 ? mode : -mode)/8%16:(mode>0 ? mode : -mode)/8%16+1]+"80d2;"+
+        (mode>0 ? "label read_"+table[j:j+1]+";hex 608640f8;bl io_integer;" :
             "label write_"+table[j:j+1]+";hex df0217eb;b.hs bad;hex 01048052 c1160038 800240f9;bl io_decimal;"+
             "hex 94220091 b50600f1;b.ne write_"+table[j:j+1]+";"));
 }
 fn armTransfer implements ArmTransfer {
+    let w [mode] = mode>0 ? mode : -mode;
     let id [table,j] = table[j:j+1];
-    let offset [table,j] = table[16+2*j:16+2*j+2];
+    let offset [table,j] = table[16+2*j:18+2*j];
     let lowDigit [w] = w%8*2+1;
     let highDigit [w] = w/128;
     let middleDigit [w] = w/8%16;
-    let loopSetup [reading,offset,lowDigit,highDigit,middleDigit,table] =
-        "hex a0"+offset+(reading==1 ? "00f9 a0"+offset : "")+"40f9 f40300aa "+
+    let loopSetup [mode,offset,lowDigit,highDigit,middleDigit,table] =
+        "hex a0"+offset+(mode>0 ? "00f9 a0"+offset : "")+"40f9 f40300aa "+
         table[lowDigit:lowDigit+1]+"5"+table[highDigit:highDigit+1]+table[middleDigit:middleDigit+1]+"80d2;";
-    return [w,unitName,loopSetup,reading,id] = w==0 ?
-        (unitName=="$string" ? "hex 608640f8;bss3 4097;bl copy;" : "hex 608640f8;bl io_integer;") :
-        loopSetup+(reading==1 ? "label read_"+id+";hex 608640f8;bl io_integer;" :
+    return [mode,loopSetup,id] = mode== -1026 ? "" :
+        mode== -1025 ? "hex 608640f8;bss3 4097;bl copy;" :
+        mode==0 ? "hex 608640f8;bl io_integer;" :
+        loopSetup+(mode>0 ? "label read_"+id+";hex 608640f8;bl io_integer;" :
             "label write_"+id+";hex df0217eb;b.hs bad;hex 01048052 c1160038 800240f9;bl io_decimal;"+
             "hex 94220091 b50600f1;b.ne write_"+id+";");
 }
 
 // Store a scalar in its local slot or a validated number in the array
 // cell. Only the array path advances X20 and decrements X21.
-intent ArmStoreInput(j:0..7,w:0..1024,table:string) -> string {
+intent ArmStoreInput(j:0..7,mode:-1026..1024,table:string) -> string {
     uses [];
     requires table=="0123456789abcdef03070b0f13171b1f";
-    ensures result == (w==0 ? "hex a0"+table[16+2*j:16+2*j+2]+"00f9;" :
-        "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";");
+    ensures result == (mode!= -1025 && mode<0 ? "" :
+        (mode>=0 ? "hex 1f0001eb;b.gt bad;" : "") +
+        (mode<=0 ? "hex a0"+table[16+2*j:18+2*j]+"00f9;" :
+            "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";"));
 }
 fn armStoreInput implements ArmStoreInput {
     let index [j] = 16+2*j;
-    return [j,w,table,index] = w==0 ? "hex a0"+table[index:index+2]+"00f9;" :
-        "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";";
+    let check [mode] = mode>=0 ? "hex 1f0001eb;b.gt bad;" : "";
+    return [j,mode,table,index,check] = mode!= -1025 && mode<0 ? "" : check+
+        (mode<=0 ? "hex a0"+table[index:index+2]+"00f9;" :
+            "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";");
 }
 
 // Only --self can publish an image. X0 holds a status in 0..2 or the
@@ -231,13 +273,9 @@ intent ArmPublish(interactive:0..1) -> string {
     ensures result ==
         "hex 1f0800f1;b.ls publish_done;hex 1f0048f1;b.hi bad;" +
         (interactive==1 ? "bss published_bytes;store0 published_bytes;" : "") +
-        "hex f40300aa;addr10@ mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;" +
-        "hex 0c02a0d2 438540f8 63150038 8c0500f1 a1ffff54;addr10@ mImage2;hex 8c0244d1;label publish_tail;hex 438540f8 63150038 8c0500f1 a1ffff54;" +
-        "load0@ mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;hex 214081d2 a23d80d2 b00080d2 011000d4;" +
-        "b.hs publish_failed;hex f50300aa;addr1@ mImage;hex e20314aa;bl sys_write;hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" +
+        "hex f40300aa;addr10@ mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;hex 0c02a0d2 438540f8 63150038 8c0500f1 a1ffff54;addr10@ mImage2;hex 8c0244d1;label publish_tail;hex 438540f8 63150038 8c0500f1 a1ffff54;load0@ mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;hex 214081d2 a23d80d2 b00080d2 011000d4;b.hs publish_failed;hex f50300aa;addr1@ mImage;hex e20314aa;bl sys_write;hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" +
         (interactive==1 ? "b publish_done;" : "b sys_exit;") +
-        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;" +
-        "label publish_stdout;addr1@ mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;label publish_done;" +
+        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;label publish_stdout;addr1@ mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;label publish_done;" +
         (interactive==1 ? "hex 1f0000ea;b.ne proof_exit;load1@ incremental;hex 3f0001ea;b.ne proof_wait;label proof_exit;" : "");
 }
 fn armPublish implements ArmPublish {
@@ -248,14 +286,12 @@ fn armPublish implements ArmPublish {
     return [setup,armPack,resume,retry] =
         "hex 1f0800f1;b.ls publish_done;hex 1f0048f1;b.hi bad;" + setup +
         // Keep X10 as the read cursor and X11 as the packed output cursor.
-        "hex f40300aa;addr10@ mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;" +
-        "hex " + armPack(1) + ";addr10@ mImage2;hex 8c0244d1;label publish_tail;hex " + armPack(0) + ";" +
+        "hex f40300aa;addr10@ mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;hex " + armPack(1) + ";addr10@ mImage2;hex 8c0244d1;label publish_tail;hex " + armPack(0) + ";" +
         // Darwin open(path, O_WRONLY | O_CREAT | O_EXCL, 0755).
         "load0@ mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;hex 214081d2 a23d80d2 b00080d2 011000d4;b.hs publish_failed;hex f50300aa;addr1@ mImage;hex e20314aa;bl sys_write;" +
         // Close the descriptor before accepting another request.
         "hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" + resume +
-        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;label publish_stdout;addr1@ mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;" +
-        "label publish_done;" + retry;
+        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;label publish_stdout;addr1@ mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;label publish_done;" + retry;
 }
 
 // The longest registered runtime name is cacheCommit (eleven bytes).
@@ -273,30 +309,20 @@ fn macBuiltin implements MacBuiltin {
     return [restoreArgs,name] = restoreArgs+"bl rt_"+name+";";
 }
 
-// Each argument loads a fixed local cell into X0 and pushes one
-// 16-byte stack slot. Select exactly the prefix for the call arity.
-intent ArmArguments(n:0..8) -> string {
+// If a precondition is present, test X0 before pushing arguments.
+// A failure terminates a command (131072) or reports a precondition
+// fault to a raw caller (131073). Each 22-byte record then loads
+// a frame cell into X0 and pushes one 16-byte stack slot.
+intent ArmArguments(n:0..8,test:0..131071,mode:131072..131073,table:string) -> string {
     uses [];
-    ensures result == (n==0 ? "" :
-        n==1 ? "hex a00340f9 e00f1ff8;" :
-        n==2 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;" :
-        n==3 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;" :
-        n==4 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;" :
-        n==5 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;" :
-        n==6 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;" :
-        n==7 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;" :
-        "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;");
+    requires table=="hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;";
+    ensures result == (test==0 ? "" : mode==131072 ? "hex 1f0000ea;b.eq bad;" : "hex 1f0000ea;b.eq fault:precondition;")+
+        table[0:n*22];
 }
 fn armArguments implements ArmArguments {
-    return [n] =
-        (n>=1 ? "hex a00340f9 e00f1ff8;" : "") +
-        (n>=2 ? "hex a00740f9 e00f1ff8;" : "") +
-        (n>=3 ? "hex a00b40f9 e00f1ff8;" : "") +
-        (n>=4 ? "hex a00f40f9 e00f1ff8;" : "") +
-        (n>=5 ? "hex a01340f9 e00f1ff8;" : "") +
-        (n>=6 ? "hex a01740f9 e00f1ff8;" : "") +
-        (n>=7 ? "hex a01b40f9 e00f1ff8;" : "") +
-        (n>=8 ? "hex a01f40f9 e00f1ff8;" : "");
+    let fault [mode] = mode==131072 ? "bad" : "fault:precondition";
+    let guard [test,fault] = test==0 ? "" : "hex 1f0000ea;b.eq "+fault+";";
+    return [guard,n,table] = guard+table[0:22*n];
 }
 
 // Branch on signed comparisons. Preserve the caller's diagnostic.
@@ -311,150 +337,117 @@ fn armLimit implements ArmLimit {
     return [minimum,fault] = "hex 1f0001eb;" + (minimum==1 ? "b.lt " : "b.gt ")+fault+";";
 }
 
-// TST X0,X0 tests the precondition. A failed check terminates the
-// command or reports the raw caller's precondition fault.
-intent ArmPrecondition(fault:string) -> string {
-    uses [];
-    requires fault=="bad" || fault=="fault:precondition";
-    ensures result == (fault=="bad" ? "hex 1f0000ea;b.eq bad;" : "hex 1f0000ea;b.eq fault:precondition;");
-}
-fn armPrecondition implements ArmPrecondition {
-    return [fault] = "hex 1f0000ea;b.eq "+fault+";";
-}
-
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[9];
 buffer mNextOutput[1];
 
-// Register 0 holds the candidate. Use signed comparisons up to the i64 endpoints.
-unverified proc mGuard(p,fault) uses [mImm,lower,mStream,armLimit,upper] {
-    [mImm,lower,p] mImm(1,lower[p]);
-    [mStream,armLimit,fault] mStream(armLimit(fault,1));
-    [mImm,upper,p] mImm(1,upper[p]);
-    [mStream,armLimit,fault] return mStream(armLimit(fault,0));
-}
-
-unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mStream,armPrecondition,arity,armArguments,mRel,mImm,armDrop] {
-    [pre,spec,f] var test = pre[spec[f]];
-    [test] if (test) {
-        [mExpr,f,test] mExpr(f,test);
-        [mStream,armPrecondition,fault] mStream(armPrecondition(fault));
-    }
-    [arity,f] var n = arity[f];
-    [mStream,armArguments,n] mStream(armArguments(n));
-    [mRel,f] mRel(65536+f,15);
-    // No pushed arguments means no cleanup instruction.
-    [n,mImm,armDrop] return n && mImm(-1,armDrop(n));
-}
-
-unverified proc mApplication(f,n,start,resultUnit) uses [mStream,mImm,armHeader,entryOffset,extent,parameterRow,mRel,mNext,armTransfer,armStoreInput,updateCount,paramUnit,mGuard,mCheckedCall,armCapacity,armAppend,armCommandRuntime] {
+unverified proc mApplication(f,n,start,resultUnit) uses [mStream,mPatch,armHeader,entryOffset,extent,parameterRow,mNext,armTransfer,armStoreInput,updateCount,paramUnit,armTransferMode,lower,upper,armLimit,mExpr,armCapacity,armAppend,armCommandRuntime] {
     [mStream,armHeader,entryOffset,n,extent,parameterRow,start]
         mStream(armHeader(entryOffset(1,n,extent[parameterRow(start),8]),"0123456789abcdef"));
     [] var j = 0;
-    [j,n] while (j<n) {
-        [start,j] var p = start+j;
-        [extent,parameterRow,p] var w = extent[parameterRow(p)];
-        [w] if (w) {
-            [mRel,mNext,w] mRel(mRel(mNext[0],-8*w),32);
+    // Zero marks the input pass. After the call, armCapacity returns at
+    // least 20 and the second pass visits the same arguments for output.
+    [] var capacity = 0;
+    [capacity,j,n] while (!capacity || j<n) {
+        [j,n] if (j==n) {
+            [mExpr,f] mExpr(f,131072);
+            [armCapacity,resultUnit,extent,parameterRow,start,updateCount] capacity =
+                armCapacity(resultUnit,extent[parameterRow(start),8],updateCount[start,8]);
+            [mPatch,capacity] mPatch(mPatch("io_buffer",-1-capacity),54); // adrp/add x22
+            [mPatch,capacity] mPatch(capacity,151);
+            [mStream,armAppend,resultUnit] mStream(armAppend(resultUnit));
+            [] j = 0;
+        } else {
+            [start,j] var p = start+j;
+            [armTransferMode,capacity,updateCount,p,paramUnit,extent,parameterRow] var mode =
+                armTransferMode(capacity,updateCount[p],paramUnit[p],extent[parameterRow(p)]);
+            [mode] if (mode>0) {
+                [mPatch,mNext,mode] mPatch(mPatch(mNext[0],-8*mode),32);
+            }
+            [mStream,armTransfer,j,mode]
+                mStream(armTransfer(j,mode,"0123456789abcdef03070b0f13171b1f"));
+            [mode] if (mode>=0) {
+                [mPatch,lower,p] mPatch(lower[p],129);
+                [mStream,armLimit] mStream(armLimit("bad",1));
+                [mPatch,upper,p] mPatch(upper[p],129);
+            }
+            [mStream,armStoreInput,j,mode]
+                mStream(armStoreInput(j,mode,"0123456789abcdef03070b0f13171b1f"));
+            [j] j = j+1;
         }
-        [mStream,armTransfer,j,w,paramUnit,p]
-            mStream(armTransfer(j,w,paramUnit[p],1,"0123456789abcdef03070b0f13171b1f"));
-        [paramUnit,p] if (paramUnit[p]!="$string") {
-            [mGuard,p] mGuard(p,"bad");
-        }
-        [mStream,armStoreInput,j,w] mStream(armStoreInput(j,w,"0123456789abcdef03070b0f13171b1f"));
-        [j] j = j+1;
-    }
-    [mCheckedCall,f] mCheckedCall(f,"bad");
-    [armCapacity,resultUnit,extent,parameterRow,start,updateCount] var capacity =
-        armCapacity(resultUnit,extent[parameterRow(start),8],updateCount[start,8]);
-    [mRel,capacity] mRel(mRel("io_buffer",-1-capacity),54); // adrp/add x22
-    [mImm,capacity] mImm(23,capacity);
-    [mStream,armAppend,resultUnit] mStream(armAppend(resultUnit));
-    [] j = 0;
-    [j,n] while (j<n) {
-        [start,j] var key = start+j;
-        [updateCount,key] if (updateCount[key]) {
-            [mStream,armTransfer,j,extent,parameterRow,key]
-                mStream(armTransfer(j,extent[parameterRow(key)],"",0,"0123456789abcdef03070b0f13171b1f"));
-        }
-        [j] j = j+1;
     }
     [mStream,armCommandRuntime] return mStream(armCommandRuntime());
 }
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mImm,spec,outUnit,mFresh,mNext,mRel,armFrame,arity,extent,parameterRow,updateCount,armLoad,armStore,mGuard,paramUnit,mCheckedCall] {
-    [spec,f] var s = spec[f];
+unverified proc mBoundary(f,s) uses [armPair,armOverlap,mStream,armReturn,mPatch,armLimit,outUnit,mFresh,mNext,armFrame,arity,extent,parameterRow,updateCount,armLoad,armStore,lower,upper,paramUnit,mExpr] {
+    [s] var start = 8*s;
+    [arity,f] var n = arity[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
     [isText] if (isText) {
-        [mRel,f] mRel(69000+f,-1);
+        [mPatch,f] mPatch(69000+f,-1);
         // MOV X10,#1 then B +8 skips the ordinary mode's single MOVZ.
         [mStream] mStream("hex 2a0080d2 02000014;");
     }
-    [mRel,f] mRel(67000+f,-1);
-    [isText] if (isText) {
-        [mStream] mStream("hex 0a0080d2;"); // mov x10,#0
-    }
-    [mStream,armFrame,s,arity,f] mStream(armFrame(s,arity[f]));
-    [isText] if (isText) {
-        [mStream] mStream("hex ea0f1ff8;"); // str x10,[sp,#-16]!
-    }
+    [mPatch,f] mPatch(67000+f,-1);
+    [mStream,armFrame,isText,n] mStream(armFrame(isText ? -1 : 1,n));
     [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [s,j] var p = s*8+j;
+    [j,n] while (j<n) {
+        [start,j] var p = start+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
         [] var i = 0;
         [w,i,j] while (w && i<j) {
-            [s,i] var q = s*8+i;
+            [start,i] var q = start+i;
             [extent,parameterRow,q] var other = extent[parameterRow(q)];
             [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
                 [mFresh,mNext] var apart = mFresh(mNext);
-                [mImm,armLoad,i] mImm(-1,armLoad(i));
-                [mStream] mStream("hex e10300aa;"); // mov x1,x0
-                [mImm,armLoad,j] mImm(-1,armLoad(j));
-                [mImm,other] mImm(2,8*other);
+                [mStream,armPair,i,j] mStream(armPair(i,j,"03070b0f13171b1f"));
+                [mPatch,other] mPatch(8*other,130);
                 [mStream,armOverlap] mStream(armOverlap(1)); // adds x2,x2,x1; cmp x2,x0
-                [mRel,apart] mRel(apart,9);
-                [mImm,w] mImm(2,8*w);
+                [mPatch,apart] mPatch(apart,9);
+                [mPatch,w] mPatch(8*w,130);
                 [mStream,armOverlap] mStream(armOverlap(0)); // adds x2,x2,x0; cmp x2,x1
-                [mRel,apart] mRel(apart,-1);
+                [mPatch,apart] mPatch(apart,-1);
             }
             [i] i = i+1;
         }
         [j] j = j+1;
     }
     [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [s,j] var key = s*8+j;
+    [j,n] while (j<n) {
+        [start,j] var key = start+j;
         [extent,parameterRow,key] var width = extent[parameterRow(key)];
-        [mImm,armLoad,j] mImm(-1,armLoad(j));
-        [width] if (width) {
-            [mStream] mStream("hex e60300aa;"); // mov x6,x0
-            [mImm,width] mImm(7,width);
-            [mFresh,mNext] var again = mFresh(mNext);
-            [mRel,again] mRel(again,-1);
-            [mStream] mStream("hex c08440f8;"); // ldr x0,[x6],#8
-            [mGuard,key] mGuard(key,"fault:argument-range");
-            [mStream] mStream("hex e70400f1;"); // subs x7,x7,#1
-            [mRel,again] mRel(again,1);
+        [mPatch,armLoad,j] mPatch(armLoad(j),127);
+        [paramUnit,key] if (paramUnit[key]=="$string") {
+            [mStream] mStream("bl ptr;hex 3f0440f1;b.hi fault:string-length;");
+            [mPatch,armStore,j] mPatch(armStore(j),127);
         } else {
-            [paramUnit,key] if (paramUnit[key]=="$string") {
-                [mStream] mStream("bl ptr;hex 3f0440f1;b.hi fault:string-length;");
-                [mImm,armStore,j] mImm(-1,armStore(j));
-            } else {
-                [mGuard,key] mGuard(key,"fault:argument-range");
+            [] var again = 0;
+            [width] if (width) {
+                [mStream] mStream("hex e60300aa;"); // mov x6,x0
+                [mPatch,width] mPatch(width,135);
+                [mFresh,mNext] again = mFresh(mNext);
+                [mPatch,again] mPatch(again,-1);
+                [mStream] mStream("hex c08440f8;"); // ldr x0,[x6],#8
+            }
+            [mPatch,lower,key] mPatch(lower[key],129);
+            [mStream,armLimit] mStream(armLimit("fault:argument-range",1));
+            [mPatch,upper,key] mPatch(upper[key],129);
+            [mStream,armLimit] mStream(armLimit("fault:argument-range",0));
+            [width] if (width) {
+                [mStream] mStream("hex e70400f1;"); // subs x7,x7,#1
+                [mPatch,again] mPatch(again,1);
             }
         }
         [j] j = j+1;
     }
-    [mCheckedCall,f] mCheckedCall(f,"fault:precondition");
-    [mStream,armReturn,isText] return mStream(armReturn(isText ? 2 : 0));
+    [mExpr,f] mExpr(f,131073);
+    [mStream,armReturn,isText] return mStream(armReturn(2*isText));
 }
 
-unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessionMode,mStream,armSession,nb,listedMode,mRel,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessionMode,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,pureCount,reached,boundaryUse,mBoundary,spec] {
     [] var interactive = 0;
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
@@ -465,16 +458,17 @@ unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessio
             [failAt] return failAt(0,"macos-arm64","invalid self session interface");
         }
     }
-    [mStream,armSession,interactive] mStream(armSession(interactive));
+    // Buffer reservations below emit no text. The host store can
+    // therefore use a forward reference to the same zero-fill region.
+    [mStream,armSession,interactive,self] mStream(armSession(interactive,self));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
         [listedMode,b] if (listedMode[b]) {
-            [b,mRel,size] mRel(71000+b,size[b]*-8);
+            [b,mPatch,size] mPatch(71000+b,size[b]*-8);
         }
         [b] b = b+1;
     }
-    [self] if (self) { [mStream] mStream("hex 400080d2;store0@ mHost;"); }
-    [mRel,f] mRel(65536+f,15);
+    [mPatch,f] mPatch(65536+f,15);
     [self] if (self) { [mStream,armPublish,interactive] mStream(armPublish(interactive)); }
     [mStream,armSystemRuntime,interactive] mStream(armSystemRuntime(interactive));
     [mStream,armInputRuntime] mStream(armInputRuntime());
@@ -482,31 +476,9 @@ unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessio
     [] var i = 1;
     [i,pureCount] while (i<=pureCount[0]) {
         [reached,i,boundaryUse] if (reached[i] && boundaryUse[i]) {
-            [mBoundary,i] mBoundary(i);
+            [mBoundary,i,spec] mBoundary(i,spec[i]);
         }
         [i] i = i+1;
     }
     [] return 0;
-}
-
-unverified proc mCompile(f,platform,self) uses [arity,outUnit,summarize,mInit,mNext,mPos,spec,mApplication,mProgram,nf,reached,mFunction,mRel,macHeader] {
-    [summarize,f] summarize(f);
-    [mInit,mNext,mPos,platform] mInit(mNext,mPos,platform);
-    [spec,f] var s = spec[f];
-    [s] if (s) {
-        [mApplication,f,arity,s,outUnit] mApplication(f,arity[f],s*8,outUnit[s]);
-    } else {
-        [mProgram,f,self] mProgram(f,self);
-    }
-    [] var i = 1;
-    [i,nf] while (i<=nf[0]) {
-        [reached,i] if (reached[i]) {
-            [mFunction,i,arity,spec] mFunction(i,arity[i],spec[i]);
-        }
-        [i] i = i+1;
-    }
-    [self] if (self) {
-        [mRel] mRel("wipe_end",-8);
-    }
-    [macHeader] return macHeader();
 }

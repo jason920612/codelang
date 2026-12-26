@@ -80,7 +80,6 @@ break_body() {
 }
 
 check_section machine/storage
-break_body a64Bits '-1-value' '0' 'proof-required A64Bits'
 break_body a64Scale 281474976710656 281474976710655 'proof-required A64Scale'
 break_body a64Packet '2097152\*phase' '2097151*phase' 'proof-required A64Packet'
 break_body a64Packet '65535-bits' '65534-bits' 'proof-required A64Packet'
@@ -102,51 +101,76 @@ break_body macDefine '4\*offset+2' '4*offset+1' 'update-value cell'
 
 check_section macos/assembler
 break_body mInit 80000 80001 'update-value nextLabel'
-break_body a64Displacement 'binding/4-p' 'binding/4-p+4' 'proof-required A64Displacement'
-break_body a64Branch condition+1 condition+2 'proof-required A64Branch'
-break_body a64Relocation '128+kind' '127+kind' 'proof-required A64Relocation'
-break_body a64Commit 'position\[1\]+1' 'position[1]+2' 'update-value position'
-break_body a64Commit '17\*far' '16*far' 'precondition A64Relocation'
-break_body a64Page 536870912 536870911 'proof-required A64Page'
+break_body a64Address 'binding/4' 'binding/8' 'proof-required A64Address'
+break_body a64Word 'address-p' 'address-p+4' 'proof-required A64Word'
+break_body a64Word condition+1 condition+2 'proof-required A64Word'
+break_body a64Address 33554432 33554431 'update-value position'
+break_body a64Commit '128+encoded' '127+encoded' 'update-value slotCell'
+break_body a64Commit 70368744177664 70368744177663 'update-value slotCell'
+break_body a64Commit 'position\[1\]+(encoded' 'position[1]+1+(encoded' 'update-value position'
+break_body a64Commit '17\*far' '16*far' 'update-value slotCell'
+break_body a64Word 536870912 536870911 'proof-required A64Word'
 break_body armHexNext '==6' '==7' 'proof-required ArmHexNext'
-break_body a64Base 17 16 'proof-required A64Base'
-break_body a64PageUse 1024 1023 'proof-required A64PageUse'
+break_body a64Word '112 ? 17' '112 ? 16' 'proof-required A64Word'
+break_body a64Word 1024 1023 'proof-required A64Word'
 break_body armOctet '16+' '15+' 'proof-required ArmOctet'
 
-check_section macos/lowering
+check_section macos/entry macos/lowering
 break_body armDivisionGuard 3f0001ea 1f0000ea 'proof-required ArmDivisionGuard'
 break_body armDivisionGuard 1f0002eb 1f0001eb 'proof-required ArmDivisionGuard'
+break_body armDivisionGuard 0200b0f2 0200a0f2 'proof-required ArmDivisionGuard'
+break_body armDivisionGuard 0200f0f2 0200e0f2 'proof-required ArmDivisionGuard'
 break_body armArithmetic 000001ab 000001eb 'proof-required ArmArithmetic'
 break_body armArithmetic 'b.vs' 'b.vc' 'proof-required ArmArithmetic'
 break_body armArithmetic '1fc020eb' '1fc020ea' 'proof-required ArmArithmetic'
-break_body a64Comparison '=="==" ? 1' '=="==" ? 0' 'proof-required A64Comparison'
+break_body armArithmetic e0179f9a e0079f9a 'proof-required ArmArithmetic'
+break_body armArithmetic e0079f9a e0179f9a 'proof-required ArmArithmetic'
+break_body armArithmetic 4080019b 4080019a 'proof-required ArmArithmetic'
+break_body armArithmetic length compare 'proof-required ArmArithmetic'
+break_body armArithmetic e0a79f9a e0b79f9a 'proof-required ArmArithmetic'
+break_body armArithmetic join span 'proof-required ArmArithmetic'
+break_body armArithmetic compare span 'proof-required ArmArithmetic'
 break_body armSliceGuard 'b.lo bad' 'b.hs bad' 'postcondition ArmSliceGuard'
-break_body armTruth 'e0179f9a' 'e0079f9a' 'proof-required ArmTruth'
-break_body armByteAt 'b.hs bad' 'b.hi bad' 'postcondition ArmByteAt'
-break_body armIndexGuard 'b.hi bad' 'b.hs bad' 'postcondition ArmIndexGuard'
+break_body armReady 1048572 1048576 'proof-required ArmReady'
+break_body armReady c1000054 a1000054 'proof-required ArmReady'
+break_body armRef 'b.hs bad' 'b.hi bad' 'proof-required ArmRef'
+break_body armRef 'b.hi bad' 'b.hs bad' 'proof-required ArmRef'
+break_body armRef 40f9 00f9 'proof-required ArmRef'
+break_body armRef 000c018b 000c008b 'proof-required ArmRef'
+break_body armAction '"while"' '"do"' 'proof-required ArmAction'
+break_body armFinish 00f9 40f9 'proof-required ArmFinish'
+break_body armFinish e10741f8 e00741f8 'proof-required ArmFinish'
+break_body armFinish 'bl copy' 'bl span' 'proof-required ArmFinish'
 break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
 
 check_section macos/entry
 break_body armLoad 1024 1023 'proof-required ArmLoad'
 break_body armStore 1024 1023 'proof-required ArmStore'
-break_body armArguments a01f40f9 a01b40f9 'proof-required ArmArguments'
+break_body armArguments 22 21 'proof-required ArmArguments'
+break_body armArguments 131072 131073 'proof-required ArmArguments'
+break_body armArguments b.eq b.ne 'proof-required ArmArguments'
 break_body armLimit b.lt b.gt 'proof-required ArmLimit'
+break_body armPair e10300aa e20300aa 'proof-required ArmPair'
+break_body armFrame 0a0080d2 0a0080d3 'postcondition ArmFrame'
 break_body armFrame a00b41f9 a00341f9 'proof-required ArmFrame'
 break_body armOverlap 420001ab 420000ab 'proof-required ArmOverlap'
-break_body armDrop 16384 16383 'output-range armDrop'
+break_body armCallExit 13 12 'proof-required ArmCallExit'
+break_body armCallExit 4097 4096 'proof-required ArmCallExit'
 break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
 break_body armFrame a01f00f9 a01b00f9 'proof-required ArmFrame'
 break_body armEpilogue fd7bc1a8 fd7bc1a9 'postcondition ArmEpilogue'
-break_body armPrecondition 'b.eq' 'b.ne' 'proof-required ArmPrecondition'
 break_body armReturn store1 store0 'proof-required ArmReturn'
 break_body armCapacity 4096 4095 'proof-required ArmCapacity'
 break_body armHeader e003002a f003002a 'proof-required ArmHeader'
 break_body armAppend f702168b f702168a 'postcondition ArmAppend'
 break_body armAppend io_string io_decimal 'proof-required ArmAppend'
 break_body armPack a1ffff54 81ffff54 'postcondition ArmPack'
+break_body armTransferMode -1025 -1026 'proof-required ArmTransferMode'
+break_body armTransferMode '-w' w 'proof-required ArmTransferMode'
 break_body armTransfer io_integer io_string 'proof-required ArmTransfer'
 break_body armTransfer b.hs b.hi 'proof-required ArmTransfer'
 break_body armTransfer 80d2 00d2 'proof-required ArmTransfer'
+break_body armStoreInput b.gt b.ge 'proof-required ArmStoreInput'
 break_body armStoreInput 800200f9 800300f9 'proof-required ArmStoreInput'
 break_body armPublish 214081d2 204081d2 'postcondition ArmPublish'
 break_body macBuiltin e30741f8 e20741f8 'proof-required MacBuiltin'
@@ -172,6 +196,7 @@ break_body armInputRuntime 'label intern' 'label insert' 'postcondition ArmInput
 break_body armOutputRuntime 'label stream_write' 'label stream_raw' 'postcondition ArmOutputRuntime'
 
 check_section macos/session
+break_body armSession 'store0@ mHost' 'store0@ mOutput' 'proof-required ArmSession'
 break_body armSession proof_copy proof_get 'proof-required ArmSession'
 break_body armSession rt_cacheGet rt_cachePut 'proof-required ArmSession'
 break_body armSession proof_wipe proof_line 'proof-required ArmSession'
@@ -183,7 +208,9 @@ break_body macHeaderFields 'text+vmSize' 'text+vmSize+1' 'update-value fields'
 break_body macHeaderFields 'sigSize+16383' 'sigSize+8191' 'update-value fields'
 break_body macHeaderPrefix 47455a45 47455a46 'postcondition MacHeaderPrefix'
 break_body macHeaderPrefix '00000001 00000000' '00004000 00000000' 'proof-required MacHeaderPrefix'
-break_body macDirectory '88+20' '88+19' 'update-value fields'
+break_body macDirectory 'sigSize-20' 'sigSize-19' 'update-value fields'
+break_body macDirectoryPrefix 0000006c 0000006b 'proof-required MacDirectoryPrefix'
+break_body macDirectoryPrefix 2002000c 2002000d 'proof-required MacDirectoryPrefix'
 break_body macRotate 4294967296 2147483648 'proof-required MacRotate'
 break_body macReadBig 16777216 16777215 'proof-required MacReadBig'
 break_body macBig 16777216 16777215 'proof-required MacBig'
@@ -198,6 +225,11 @@ break_body macStep 't+sumA' 't+sumA+1' 'update-value work'
 break_body macPadding 32768 32769 'proof-required MacPadding'
 
 check_section macos/cli
+break_body armReportMode 'exemptions' 'contracts' 'proof-required ArmReportMode'
+break_body armTakeOption 'position+width' 'position+1' 'proof-required ArmTakeOption'
+break_body armTakeOption 'width==2 ? value' 'width==1 ? value' 'update-value cell'
+break_body armRequest 'nextPath==dash' 'nextPath!=dash' 'update-value outputCell'
+break_body armRequest 'platform!=2' 'platform!=1' 'proof-required ArmRequest'
 break_body armOptionWidth 'option==5' 'option==4' 'proof-required ArmOptionWidth'
 break_body armUsage 'clself build' 'clself compile' 'postcondition ArmUsage'
 
@@ -222,6 +254,62 @@ build() {
     verify_image "$destination"
 }
 
+# The self ABI requires an unverified zero-argument procedure named machine.
+reject 1 'zero-argument procedure' "$third" build "$project" armUsage --allow-procedures --self -o "$work/invalid"
+reject 1 'zero-argument procedure' "$third" build "$project" mBlock --allow-procedures --self -o "$work/invalid"
+reject 1 'invalid self interface' "$third" build "$project" mExemptions --allow-procedures --self -o "$work/invalid"
+test ! -e "$work/invalid"
+
+# An invalid option does not advance into the next option or open a file.
+reject 2 'clself build' "$third" check examples/checkout.cl --strict --strict
+reject 2 'clself build' "$third" build examples/checkout.cl checkout --target
+reject 2 'clself build' "$third" build examples/checkout.cl checkout -o ''
+reject 2 'clself build' "$third" build examples/checkout.cl checkout --strict --allow-procedures -o "$work/invalid"
+reject 2 'clself build' "$third" build examples/checkout.cl checkout --self -o "$work/invalid"
+reject 2 'clself build' "$third" build examples/checkout.cl checkout --target linux-amd64 -o "$work/invalid"
+test ! -e "$work/invalid"
+check_section macos/cli
+build take "$work/strict.cl" armTakeOption --strict
+expect_line '5 7' "$work/take" 0 2 7 3 5
+expect_line '5 1' "$work/take" 0 1 0 4 5
+expect_line '6 0' "$work/take" 0 2 0 4 5
+expect_line '6 1' "$work/take" 1 1 0 4 5
+build request "$work/strict.cl" armRequest --strict
+expect_line '1 0' "$work/request" 0 0 1 1 0 0 0 17 1 0 12 12 1 2
+expect_line '1 19' "$work/request" 0 0 1 1 0 0 0 17 1 0 19 12 1 2
+expect_line '-1 0' "$work/request" 0 0 0 0 0 0 0 0 1 0 19 12 0 2
+
+# Check the first and last frame slots, and both passes over arguments.
+check_section macos/entry
+build header "$work/strict.cl" armHeader --strict
+expect_line 'hex e003002a 33200091 018180d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;' "$work/header" 1032 0123456789abcdef
+reject 2 '' "$work/header" 1033 0123456789abcdef
+build pair "$work/strict.cl" armPair --strict
+expect_line 'hex a00340f9 e10300aa a01f40f9;' "$work/pair" 0 7 03070b0f13171b1f
+reject 2 '' "$work/pair" 7 7 03070b0f13171b1f
+build transfer_mode "$work/strict.cl" armTransferMode --strict
+expect_line 0 "$work/transfer_mode" 0 0 '' 0
+expect_line -1025 "$work/transfer_mode" 0 0 '$string' 0
+expect_line 1024 "$work/transfer_mode" 0 16 '' 1024
+expect_line -1024 "$work/transfer_mode" 20 16 '' 1024
+expect_line -1026 "$work/transfer_mode" 20 0 '' 1024
+reject 2 '' "$work/transfer_mode" 20 1 '' 0
+
+# Argument records are 22 bytes and cleanup records 13 bytes.
+pushes='hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;'
+drops='hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;'
+build push_args "$work/strict.cl" armArguments --strict
+expect_line '' "$work/push_args" 0 0 131072 "$pushes"
+expect_line "hex 1f0000ea;b.eq bad;$pushes" "$work/push_args" 8 1 131072 "$pushes"
+expect_line 'hex 1f0000ea;b.eq fault:precondition;hex a00340f9 e00f1ff8;' "$work/push_args" 1 131071 131073 "$pushes"
+reject 2 '' "$work/push_args" 8 0 131073 "00$pushes"
+reject 2 '' "$work/push_args" 0 0 131071 "$pushes"
+build drop_args "$work/strict.cl" armCallExit --strict
+expect_line '' "$work/drop_args" 0 0 "$drops"
+expect_line 'hex ff430091;' "$work/drop_args" 1 0 "$drops"
+expect_line 'hex ff030291;bss3 4097;bl copy;' "$work/drop_args" 8 1 "$drops"
+reject 2 '' "$work/drop_args" 8 1 "00$drops"
+
 # A code label leaves the BSS and fresh label cursors untouched.
 # Named and anonymous storage share the same eight-byte alignment.
 check_section machine/bindings machine/symbols
@@ -243,26 +331,26 @@ reject 2 '' "$work/define" 1 4096 0 0 80000 71012 -1
 # Check the last complete word and the last byte independently. Both
 # forms must preserve zero payloads and stop at the high marker.
 check_section machine/storage
-# A negative register denotes an encoded word or tagged byte. The
+# Mode 127 denotes an encoded word or tagged byte. The
 # marker after the last byte is four, including for trailing zeroes.
 build packet "$work/strict.cl" a64Packet --strict
-expect_line 17179869184 "$work/packet" -1 0 0 0 1
-expect_line 21474836479 "$work/packet" -1 4294967295 0 4294967295 1
-expect_line 1024 "$work/packet" -1 4294967296 0 4294967296 1
-expect_line 1279 "$work/packet" -1 4294967551 0 4294967551 1
-reject 2 '' "$work/packet" -1 4294967552 0 4294967552 1
-reject 2 '' "$work/packet" -1 -1 0 0 1
+expect_line 17179869184 "$work/packet" 127 0 0 0 1
+expect_line 21474836479 "$work/packet" 127 4294967295 0 4294967295 1
+expect_line 1024 "$work/packet" 127 4294967296 0 4294967296 1
+expect_line 1279 "$work/packet" 127 4294967551 0 4294967551 1
+reject 2 '' "$work/packet" 127 4294967552 0 4294967552 1
+reject 2 '' "$work/packet" 127 -1 0 0 1
 
 # MOVN for -1, skip an unchanged lane, then replace the top lane of
 # a negative immediate with MOVK. Reject mismatched shifts and bits.
-build bits "$work/strict.cl" a64Bits --strict
-expect_line 9223372036854775807 "$work/bits" -9223372036854775808
-expect_line 19637731328 "$work/packet" 0 -1 0 0 1
-expect_line 2 "$work/packet" 0 4294967296 1 4294967296 65536
-expect_line 21256732638 "$work/packet" 30 -281474976710658 3 281474976710657 281474976710656
-reject 2 '' "$work/packet" 0 0 4 0 1
-reject 2 '' "$work/packet" 0 1 1 1 1
-reject 2 '' "$work/packet" 0 -1 0 1 1
+expect_line 6754926560 "$work/packet" 128 -9223372036854775808 0 9223372036854775807 1
+reject 2 '' "$work/packet" 128 -9223372036854775808 0 9223372036854775806 1
+expect_line 19637731328 "$work/packet" 128 -1 0 0 1
+expect_line 2 "$work/packet" 128 4294967296 1 4294967296 65536
+expect_line 21256732638 "$work/packet" 158 -281474976710658 3 281474976710657 281474976710656
+reject 2 '' "$work/packet" 128 0 4 0 1
+reject 2 '' "$work/packet" 128 1 1 1 1
+reject 2 '' "$work/packet" 128 -1 0 1 1
 
 build octet_write "$work/strict.cl" macPut --strict
 expect_line '4 255 0 2097152 17' "$work/octet_write" 255 66 2097151 17 1024
@@ -272,12 +360,16 @@ reject 2 '' "$work/octet_write" 0 0 2097149 0 17179869184
 
 # Exercise the same two-bank writer used by the compiler. The low
 # two bytes of 0x01020304 precede the boundary, the high two follow it.
-cat compiler/machine/storage.cl - > "$work/writer.cl" <<'EOF'
-unverified proc main() uses [mPos,mImm,mImage,mImage2,num,put] {
+check_section machine/storage machine/bindings machine/symbols macos/assembler
+cat "$work/strict.cl" > "$work/writer.cl"
+sed -n '/^buffer /,$p' compiler/machine/storage.cl >> "$work/writer.cl"
+sed -n '/^unverified proc mPatch/,$p' compiler/macos/assembler.cl >> "$work/writer.cl"
+cat >> "$work/writer.cl" <<'EOF'
+unverified proc main() uses [mPos,mPatch,mImage,mImage2,num,put] {
     [mPos] mPos[0] = 1048574;
-    [mImm] mImm(-1,16909060);
-    [mImm] mImm(-1,4294967296);
-    [mImm] mImm(-1,4294967551);
+    [mPatch] mPatch(16909060,127);
+    [mPatch] mPatch(4294967296,127);
+    [mPatch] mPatch(4294967551,127);
     [num,mImage] num(mImage[1048574]);
     [num,mImage] num(mImage[1048575]);
     [num,mImage2] num(mImage2[0]);
@@ -295,36 +387,64 @@ expect_line '43210255 1048580' "$work/writer"
 # A branch may use the last word. An ADRP pair needs two, and both
 # the record index and the image position must fit their fields.
 check_section macos/assembler
-build relocation "$work/strict.cl" a64Relocation --strict
-expect_line 70368643514255 "$work/relocation" 2097148 262143 15
-expect_line 70368509296638 "$work/relocation" 2097144 262143 126
-reject 2 '' "$work/relocation" 2097148 262143 126
-reject 2 '' "$work/relocation" 4097 1 15
-reject 2 '' "$work/relocation" 4096 262144 15
-reject 2 '' "$work/relocation" 4096 1 16
+build commit "$work/strict.cl" a64Commit --strict
+expect_line '0 2097152 523264 70368643514255 0' "$work/commit" 2097148 523263 0 0 262143 15 0
+expect_line '0 2097152 523264 70368509296638 140737253474302' "$work/commit" 2097144 523262 0 0 262143 126 0
+reject 2 '' "$work/commit" 2097148 0 0 0 262143 126 0
+reject 2 '' "$work/commit" 4097 0 0 0 1 15 0
+reject 2 '' "$work/commit" 4096 0 0 0 262144 15 0
+reject 2 '' "$work/commit" 4096 0 0 0 1 16 0
+reject 2 '' "$work/commit" 4096 1 0 0 1 15 0
+reject 2 '' "$work/commit" 4096 0 0 1 1 15 0
 
 # An unresolved destination can span the rest of the two MiB image.
 # A known code label at 4096 (binding 16385) allows exactly -1 MiB.
-build commit "$work/strict.cl" a64Commit --strict
-expect_line '0 1048580 1 35184237871249' "$work/commit" 1048572 0 0 1 0 0
-expect_line '0 1048580 1 35184372088960' "$work/commit" 1048576 0 0 1 0 0
-expect_line '0 1052676 1 35321811042445' "$work/commit" 1052672 0 0 1 13 16385
-expect_line '0 1052684 1 35321945260190' "$work/commit" 1052676 0 0 1 13 16385
-reject 2 '' "$work/commit" 2097148 0 0 1 0 16385
-reject 2 '' "$work/commit" 4096 0 0 1 0 16386
-reject 2 '' "$work/commit" 4096 524288 0 1 15 0
-reject 2 '' "$work/commit" 4096 0 1 1 15 0
+expect_line '0 1048580 2 35184237871249 105552982048913' "$work/commit" 1048572 0 0 0 1 0 0
+expect_line '0 1048580 1 35184372088960 0' "$work/commit" 1048576 0 0 0 1 0 0
+expect_line '0 1052676 1 35321811042445 0' "$work/commit" 1052672 0 0 0 1 13 16385
+expect_line '0 1052684 2 35321945260190 105690689437854' "$work/commit" 1052676 0 0 0 1 13 16385
+reject 2 '' "$work/commit" 2097148 0 0 0 1 0 16385
+reject 2 '' "$work/commit" 4096 0 0 0 1 0 16386
+reject 2 '' "$work/commit" 4096 524288 0 0 1 15 0
+reject 2 '' "$work/commit" 4096 0 1 0 1 15 0
+
+# Records at 4096 with label 1 use BL (15), ADRP+ADD (32) or STR (96).
+# Code starts at 4096, literals at 16384 and BSS after eight data bytes.
+build address "$work/strict.cl" a64Address --strict
+expect_line '4096 4096 19' "$work/address" 0 19 16385 137438953615 16384 8
+expect_line '16387 4096 19' "$work/address" 0 19 15 137438953632 16384 8
+expect_line '16400 4096 19' "$work/address" 0 19 34 137438953696 16384 8
+reject 2 '' "$work/address" 0 19 0 137438953615 16384 8
+reject 2 '' "$work/address" 0 19 16389 137438953615 16384 8
+reject 2 '' "$work/address" 0 19 15 137438953615 16384 8
+reject 2 '' "$work/address" 0 19 35 137438953632 16384 8
+reject 2 '' "$work/address" 0 19 6 137438953696 16384 8
+# Bit 46 selects the next word without admitting a header address
+# or a second word on a single-instruction relocation.
+expect_line '16387 4100 19' "$work/address" 0 19 15 70506183131296 16384 8
+reject 2 '' "$work/address" 0 19 15 70368744177824 16384 8
+reject 2 '' "$work/address" 0 19 16385 70506183131279 16384 8
+# A single word fits at 16380. A pair would overrun __TEXT.
+expect_line '4096 16380 19' "$work/address" 0 19 16385 549621596303 16384 8
+reject 2 '' "$work/address" 0 19 16385 549621596320 16384 8
 
 # A long branch begins with B.!cond +8, then B relative to the second word.
-build branch "$work/strict.cl" a64Branch --strict
-expect_line 1409286209 "$work/branch" 2 17
-expect_line 1409286220 "$work/branch" 2 30
-reject 2 '' "$work/branch" 1 17
-reject 2 '' "$work/branch" 262144 0
-reject 2 '' "$work/branch" -262145 0
-build displacement "$work/strict.cl" a64Displacement --strict
-expect_line -262145 "$work/displacement" 16385 1052676
-reject 2 '' "$work/displacement" 16389 4096
+build word "$work/strict.cl" a64Word --strict
+expect_line 1409286209 "$work/word" 4096 1052672 17 0
+expect_line 1409286220 "$work/word" 4096 1052672 30 0
+expect_line 402391039 "$work/word" 4096 1052676 17 1
+expect_line 1417674752 "$work/word" 4096 1052672 0 0
+expect_line 1417674720 "$work/word" 1052668 4096 0 0
+reject 2 '' "$work/word" 1052672 4096 0 0
+reject 2 '' "$work/word" 4096 1052676 0 0
+reject 2 '' "$work/word" 4096 4100 15 1
+
+# STR X16 uses X17 as the ADRP base. Only ADD accepts a byte offset.
+expect_line 4026531857 "$work/word" 16392 4096 112 0
+expect_line 4177528368 "$work/word" 16392 4100 112 1
+expect_line 2432699425 "$work/word" 16387 4100 33 1
+reject 2 '' "$work/word" 16387 4100 65 1
+reject 2 '' "$work/word" 16387 4100 97 1
 
 build octet "$work/strict.cl" armOctet --strict
 expect_line 4294967471 "$work/octet" 97 102
@@ -336,16 +456,37 @@ expect_line 18 "$work/hex_next" '01234567 89abcdef' 15
 reject 2 '' "$work/hex_next" '01234567-89abcdef' 6
 reject 2 '' "$work/hex_next" '0123456' 0
 reject 2 '' "$work/hex_next" '01234567 89abcdef' 8
+
+# The lazy literal branch follows TST. Its width changes exactly
+# when that branch reaches one MiB.
+check_section macos/entry macos/lowering
+build ready "$work/strict.cl" armReady --strict
+expect_line 'hex 1f0000ea 40000054 06000014;' "$work/ready" 1048568
+expect_line 'hex 1f0000ea c1000054;' "$work/ready" 1048572
+
+# The last valid frame slot is 63. A full frame may still return.
+offsets=03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff
+build store "$work/strict.cl" armFinish --strict
+expect_line 'hex a0ff00f9;' "$work/store" 2 0 63 0 0 "$offsets"
+expect_line 'hex bf030891 fd7bc1a8 c0035fd6;' "$work/store" 4 0 64 0 0 "$offsets"
+reject 2 '' "$work/store" 2 0 64 0 0 "$offsets"
+reject 2 '' "$work/store" 2 0 0 0 0 "00$offsets"
+
 check_section macos/images
+# Two VM pages cover eight hash slots. Reserve a page after __TEXT.
+build directory "$work/strict.cl" macDirectory --strict
+expect_line '0 384 364 8 32768 16384 6 7 8 9 10 11 12 13 14 15' "$work/directory" 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 32768 384 16384
+reject 2 '' "$work/directory" 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 32768 383 16384
+reject 2 '' "$work/directory" 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 32768 384 32768
 # The raw rotation and XOR inputs must not underflow either subtraction.
 build step "$work/strict.cl" macStep --strict
 expect_line '0 1 0 0 0 1 0 0 0' "$work/step" 0 0 0 0 0 0 0 0 1 0 0 0 0 0
 reject 2 '' "$work/step" 0 0 0 0 0 0 0 0 0 0 0 1 0 0
 reject 2 '' "$work/step" 0 0 0 0 0 0 0 0 0 0 0 0 0 1
 build link_start "$work/strict.cl" macStartLink --strict
-expect_line '4 -1' "$work/link_start" 80000 4100
-expect_line '0 -1' "$work/link_start" -1 4100
-expect_line '0 80000' "$work/link_start" 80000 4096
+expect_line '4 -1 16384' "$work/link_start" 80000 4100 0
+expect_line '0 -1 16384' "$work/link_start" -1 4100 0
+expect_line '0 80000 16384' "$work/link_start" 80000 4096 0
 
 # Keep whitespace in literal operands, including the empty string.
 check_section macos/runtime
@@ -441,6 +582,28 @@ unverified proc main() uses [num,weighted,put] {
 EOF
 build caller "$work/arguments.cl" main --allow-procedures
 expect_line 204 "$work/caller"
+
+# A checked command rejects the same precondition as a raw caller.
+cat > "$work/precondition.cl" <<'EOF'
+intent Nonzero(n:0..2) -> 0..2 {
+    uses [];
+    requires n>0;
+    ensures result==n;
+}
+fn positive implements Nonzero {
+    return [n] = n;
+}
+EOF
+build positive "$work/precondition.cl" positive --strict
+expect_line 1 "$work/positive" 1
+reject 2 '' "$work/positive" 0
+cat >> "$work/precondition.cl" <<'EOF'
+unverified proc main() uses [positive] {
+    [positive] return positive(0);
+}
+EOF
+build precondition "$work/precondition.cl" main --allow-procedures
+reject 1 'runtime: precondition' "$work/precondition"
 
 build shares examples/partial.cl shares --strict
 expect_line -9223372036854775808 "$work/shares" -9223372036854775808 1 1

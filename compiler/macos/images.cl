@@ -29,16 +29,18 @@ proc macDataFile implements MacDataFile {
     [n] return n==0 ? 16384 : (n+16383)/16384*16384;
 }
 
-// Consume a live label cursor once and report the number of code bytes.
+// Round the text extent and consume a live label cursor exactly once.
 // Zero rejects an empty or already linked image without changing the cursor.
-intent MacStartLink(nextLabel[1]:-1..262144,position:0..2097152) -> 0..2093056 {
+intent MacStartLink(nextLabel[1]:-1..262144,position:0..2097152,pageCell[1]:0..2097152) -> 0..2093056 {
     uses [];
+    updates pageCell[0] = (position+16383)/16384*16384;
     updates nextLabel[0] = nextLabel[0]>=80000 && position>4096 ? -1 : nextLabel[0];
     ensures result == (nextLabel[0]>=80000 && position>4096 ? position-4096 : 0);
 }
 proc macStartLink implements MacStartLink {
     [nextLabel,position] var valid = nextLabel[0]>=80000 && position>4096 ? 1 : 0;
     [nextLabel,valid] nextLabel[0] = valid==1 ? -1 : nextLabel[0];
+    [pageCell,position] pageCell[0] = (position+16383)/16384*16384;
     [position,valid] return valid==1 ? position-4096 : 0;
 }
 
@@ -48,11 +50,12 @@ proc macStartLink implements MacStartLink {
 // their low address words vary. The section starts at 2^32 + 4096.
 intent MacHeaderFields<i64>(fields[15]:0..4294967295, codeSize:1..2093056,
     text:16384..2097152, dataFile:16384..2097152, vmSize:16384..2149580800,
-    signature:32768..2097152, sigSize:128..16512) -> 0..0 {
+    signature:32768..2097152, sigSize:128..16512, position[2]:0..2097152) -> 0..0 {
     uses [];
     requires text==(4096+codeSize+16383)/16384*16384 && dataFile%16384==0 &&
         vmSize%16384==0 && vmSize>=dataFile && signature==text+dataFile &&
         sigSize==128+32*(signature/4096);
+    updates position[0] = 0;
     updates fields[0] = text;
     updates fields[1] = text;
     updates fields[2] = codeSize;
@@ -71,6 +74,7 @@ intent MacHeaderFields<i64>(fields[15]:0..4294967295, codeSize:1..2093056,
     ensures result == 0;
 }
 proc macHeaderFields implements MacHeaderFields {
+    [position] position[0] = 0;
     // __TEXT memory and file sizes, then the size of __text.
     [fields,text] fields[0] = text;
     [fields,text] fields[1] = text;
@@ -98,56 +102,34 @@ proc macHeaderFields implements MacHeaderFields {
 // Word groups use little-endian file order and single-space separators.
 intent MacHeaderPrefix(index:0..14) -> string {
     uses [];
-    ensures result == (index==0 ? "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 " +
-        "19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
-        "19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;" :
+    ensures result == (index==0 ? "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;" :
         index==1 ? "hex 00000000 00000000 00000000;" :
-        index==2 ? "hex 00000000 05000000 05000000 01000000 00000000 " +
-        "5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;" :
-        index==3 ? "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 " +
-        "19000000 48000000 5f5f4441 54410000 00000000 00000000;" :
+        index==2 ? "hex 00000000 05000000 05000000 01000000 00000000 5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;" :
+        index==3 ? "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 19000000 48000000 5f5f4441 54410000 00000000 00000000;" :
         index==4 || index==8 ? "hex 01000000;" :
-        index==7 ? "hex 00000000 03000000 03000000 00000000 00000000 " +
-        "19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;" :
-        index==11 ? "hex 00000000 01000000 01000000 00000000 00000000 " +
-        "0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 " +
-        "32000000 18000000 01000000 00000b00 00000b00 00000000 " +
-        "28000080 18000000 00100000 00000000 00000001 00000000 " +
-        "0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 " +
-        "22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
-        "02000000 18000000;" :
+        index==7 ? "hex 00000000 03000000 03000000 00000000 00000000 19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;" :
+        index==11 ? "hex 00000000 01000000 01000000 00000000 00000000 0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 32000000 18000000 01000000 00000b00 00000b00 00000000 28000080 18000000 00100000 00000000 00000001 00000000 0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 02000000 18000000;" :
         index==13 ? "hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;" :
         index==14 ? "" :
         "hex 00000000;");
 }
 proc macHeaderPrefix implements MacHeaderPrefix {
     // ARM64 MH_EXECUTE, 12 commands in 672 bytes. __PAGEZERO spans 4 GiB, then __TEXT.
-    [index] if (index==0) { [] return "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 " +
-        "19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
-        "19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;"; }
+    [index] if (index==0) { [] return "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;"; }
     // Upper size and file offset of __TEXT.
     [index] if (index==1) { [] return "hex 00000000 00000000 00000000;"; }
     // RX permissions, one __text section at 2^32 + 4096.
-    [index] if (index==2) { [] return "hex 00000000 05000000 05000000 01000000 00000000 " +
-        "5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;"; }
+    [index] if (index==2) { [] return "hex 00000000 05000000 05000000 01000000 00000000 5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;"; }
     // __text size high word, offset, 4-byte alignment, flags, then __DATA.
-    [index] if (index==3) { [] return "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 " +
-        "19000000 48000000 5f5f4441 54410000 00000000 00000000;"; }
+    [index] if (index==3) { [] return "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 19000000 48000000 5f5f4441 54410000 00000000 00000000;"; }
     // High address word for __DATA and __LINKEDIT.
     [index] if (index==4 || index==8) { [] return "hex 01000000;"; }
     // RW permissions for __DATA, then __LINKEDIT.
-    [index] if (index==7) { [] return "hex 00000000 03000000 03000000 00000000 00000000 " +
-        "19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;"; }
+    [index] if (index==7) { [] return "hex 00000000 03000000 03000000 00000000 00000000 19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;"; }
     // Read-only __LINKEDIT, dyld path, macOS 11 build version, LC_MAIN
     // (entry offset 4096, stack size 16 MiB), libSystem, empty dyld info
     // and the start of the empty symbol table.
-    [index] if (index==11) { [] return "hex 00000000 01000000 01000000 00000000 00000000 " +
-        "0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 " +
-        "32000000 18000000 01000000 00000b00 00000b00 00000000 " +
-        "28000080 18000000 00100000 00000000 00000001 00000000 " +
-        "0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 " +
-        "22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
-        "02000000 18000000;"; }
+    [index] if (index==11) { [] return "hex 00000000 01000000 01000000 00000000 00000000 0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 32000000 18000000 01000000 00000b00 00000b00 00000000 28000080 18000000 00100000 00000000 00000001 00000000 0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 02000000 18000000;"; }
     // Empty string and dynamic symbol tables, then LC_CODE_SIGNATURE.
     [index] if (index==13) { [] return "hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;"; }
     // No gap between signature offset and length.
@@ -157,48 +139,48 @@ proc macHeaderPrefix implements MacHeaderPrefix {
 }
 
 // The embedded signature contains one CodeDirectory at byte 20.
-// In that directory the identifier starts at 88 and the hashes at 108.
-// Version 0x20400, flags 0x20002, no special slots. Word 14 encodes
-// SHA-256, 32 bytes per hash and a 12-bit page shift. Word 15 is reserved.
-intent MacDirectory<i64>(fields[16]:0..4294967295, offset:0..2097152, sigSize:128..16512) -> 0..0 {
+// Its length excludes the outer header. Each signed slot spans 4 KiB.
+// The final variable word is the executable segment's byte limit.
+intent MacDirectory<i64>(fields[15]:0..4294967295, offset:32768..2097152,
+                         sigSize:128..16512, text:16384..2097152) -> 0..0 {
     uses [];
-    requires offset%4096==0 && sigSize==128+32*(offset/4096);
-    updates fields[0] = 4208856256;
-    updates fields[1] = sigSize;
-    updates fields[2] = 1;
-    updates fields[3] = 0;
-    updates fields[4] = 20;
-    updates fields[5] = 4208856066;
-    updates fields[6] = sigSize-20;
-    updates fields[7] = 132096;
-    updates fields[8] = 131074;
-    updates fields[9] = 108;
-    updates fields[10] = 88;
-    updates fields[11] = 0;
-    updates fields[12] = offset/4096;
-    updates fields[13] = offset;
-    updates fields[14] = 537001996;
-    updates fields[15] = 0;
+    requires offset%16384==0 && text%16384==0 && text+16384<=offset &&
+        sigSize==128+32*(offset/4096);
+    updates fields[0] = sigSize;
+    updates fields[1] = sigSize-20;
+    updates fields[2] = offset/4096;
+    updates fields[3] = offset;
+    updates fields[4] = text;
     ensures result == 0;
 }
 proc macDirectory implements MacDirectory {
-    [fields] fields[0] = 4208856256;
-    [fields,sigSize] fields[1] = sigSize;
-    [fields] fields[2] = 1;
-    [fields] fields[3] = 0;
-    [fields] fields[4] = 20;
-    [fields] fields[5] = 4208856066;
-    [fields,sigSize] fields[6] = sigSize-20;
-    [fields] fields[7] = 2*65536+4*256;
-    [fields] fields[8] = 2*65536+2;
-    [fields] fields[9] = 88+20;
-    [fields] fields[10] = 88;
-    [fields] fields[11] = 0;
-    [fields,offset] fields[12] = offset/4096;
-    [fields,offset] fields[13] = offset;
-    [fields] fields[14] = 32*16777216+2*65536+12;
-    [fields] fields[15] = 0;
+    [fields,sigSize] fields[0] = sigSize;
+    [fields,sigSize] fields[1] = sigSize-20;
+    [fields,offset] fields[2] = offset/4096;
+    [fields,offset] fields[3] = offset;
+    [fields,text] fields[4] = text;
     [] return 0;
+}
+
+// Prefixes contain big-endian words up to each variable field. Version
+// 0x20400, flags 0x20002. The identifier and hashes start at 88 and 108
+// within the directory. No special slots precede the page hashes.
+intent MacDirectoryPrefix(index:0..4) -> string {
+    uses [];
+    ensures result == (index==0 ? "hex fade0cc0;" :
+        index==1 ? "hex 00000001 00000000 00000014 fade0c02;" :
+        index==2 ? "hex 00020400 00020002 0000006c 00000058 00000000;" :
+        index==3 ? "" :
+        "hex 2002000c 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000;");
+}
+proc macDirectoryPrefix implements MacDirectoryPrefix {
+    [index] if (index==0) { [] return "hex fade0cc0;"; }
+    [index] if (index==1) { [] return "hex 00000001 00000000 00000014 fade0c02;"; }
+    [index] if (index==2) { [] return "hex 00020400 00020002 0000006c 00000058 00000000;"; }
+    [index] if (index==3) { [] return ""; }
+    // SHA-256, 32 bytes per hash, page shift 12. All optional offsets
+    // and the executable segment base are zero.
+    [] return "hex 2002000c 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000;";
 }
 
 // Rotate right by log2(d) bits. Only the ten SHA-256 rotation
@@ -337,14 +319,14 @@ intent MacFeed<i64>(out[8]:0..4294967295,source[8]:0..4294967295,keep:0..1) -> 0
     ensures result == 0;
 }
 proc macFeed implements MacFeed {
-    [out,source,keep] out[0] = (keep*out[0]+source[0])%4294967296;
-    [out,source,keep] out[1] = (keep*out[1]+source[1])%4294967296;
-    [out,source,keep] out[2] = (keep*out[2]+source[2])%4294967296;
-    [out,source,keep] out[3] = (keep*out[3]+source[3])%4294967296;
-    [out,source,keep] out[4] = (keep*out[4]+source[4])%4294967296;
-    [out,source,keep] out[5] = (keep*out[5]+source[5])%4294967296;
-    [out,source,keep] out[6] = (keep*out[6]+source[6])%4294967296;
-    [out,source,keep] out[7] = (keep*out[7]+source[7])%4294967296;
+    [] var i:0..8 = 0;
+    [i] while (i<8)
+        invariant [i] i<=8;
+        decreases [i] 8-i;
+    {
+        [out,source,keep,i] out[i] = (keep*out[i]+source[i])%4294967296;
+        [i] i = i+1;
+    }
     [] return 0;
 }
 
@@ -392,7 +374,6 @@ fn macPadding implements MacPadding {
 }
 
 buffer macFields[15];
-buffer macDirectoryWords[16];
 
 buffer macPairs[64];
 buffer macK[64];
@@ -402,7 +383,7 @@ buffer macWork[8];
 
 // Each page has 64 data blocks and one extra 64-byte padding block.
 // Within a block each schedule word is ready just before its own round.
-unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPairs,macRound,macInitialState,macFeed,macWork,macStep,mImage,mImage2,macReadBig,macPadding,mImm,macBig] {
+unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPairs,macRound,macInitialState,macFeed,macWork,macStep,mImage,mImage2,macReadBig,macPadding,mPatch,macBig] {
     [] var i = 0;
     [i] while (i<64) {
         [macRound,macPairs,i,macK] macRound(macPairs[i,1],macK[i,1],
@@ -443,7 +424,7 @@ unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPai
         }
         [] i = 0;
         [i] while (i<8) {
-            [mImm,macBig,macState,i] mImm(-1,macBig(macState[i]));
+            [mPatch,macBig,macState,i] mPatch(macBig(macState[i]),127);
             [i] i = i+1;
         }
         [start] start = start+4096;
@@ -453,41 +434,29 @@ unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPai
 
 // Finalize the layout, then emit the header and signature metadata.
 // Write the page digests only after all data and relocations are final.
-unverified proc macHeader() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,macPage,macSignatureBytes,failAt,mValues,mImm,byte,len,macDataFile,macBlock,macHeaderFields,macFields,macHeaderPrefix,mStream,max,mZero,macDirectory,macDirectoryWords,macBig] {
-    [macStartLink,mNext,mPos] var codeSize = macStartLink(mNext,mPos[0]);
-    [codeSize] if (!codeSize) {
-        [failAt] return failAt(0,"macos-arm64","empty or already linked image");
-    }
-    [mPage,macPage,mPos] mPage[0] = macPage(mPos[0]);
+unverified proc macHeader(self) uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,mRefs,macPage,macSignatureBytes,failAt,mValues,byte,len,macDataFile,macBlock,macHeaderFields,macFields,macHeaderPrefix,mStream,max,mZero,macDirectory,macDirectoryPrefix,macBig] {
+    [self] if (self) { [mPatch] mPatch("wipe_end",-8); }
+    [macStartLink,mNext,mPos,mPage] var codeSize = macStartLink(mNext,mPos[0],mPage);
     [macDataFile,mDataBytes] var dataFile = macDataFile(mDataBytes);
     [mPage,dataFile] var signature = mPage[0]+dataFile;
     [macSignatureBytes,signature] var sigSize = macSignatureBytes(signature);
-    [sigSize] if (!sigSize) { [failAt] return failAt(0,"macos-arm64","image too large"); }
-    [mPatch] mPatch();
+    [sigSize,codeSize] if (!codeSize || !sigSize) {
+        [failAt,codeSize] return failAt(0,"macos-arm64",codeSize ? "image too large" : "empty or already linked image");
+    }
+    [] var relIndex = 0;
+    [relIndex,mPos] while (relIndex<mPos[1]) {
+        [mPatch,mRefs,relIndex] mPatch(mRefs[relIndex],159);
+        [relIndex] relIndex = relIndex+1;
+    }
 
-    [mPos] mPos[0] = 0;
     [max,macPage,mDataBytes,mZero,dataFile] var vmSize = max(macPage(mDataBytes[0]+mZero[0]),dataFile);
-    [macHeaderFields,macFields,codeSize,mPage,dataFile,vmSize,signature,sigSize]
-        macHeaderFields(macFields,codeSize,mPage[0],dataFile,vmSize,signature,sigSize);
-    [] var i = 0;
+    [macHeaderFields,macFields,codeSize,mPage,dataFile,vmSize,signature,sigSize,mPos]
+        var i = macHeaderFields(macFields,codeSize,mPage[0],dataFile,vmSize,signature,sigSize,mPos);
     [i] while (i<15) {
         [mStream,macHeaderPrefix,i] mStream(macHeaderPrefix(i));
-        [mImm,macFields,i] mImm(-1,macFields[i]);
+        [mPatch,macFields,i] mPatch(macFields[i],127);
         [i] i = i+1;
     }
-
-    // Signature metadata sits beyond the last signed page.
-    [mPos,signature] mPos[0] = signature;
-    [macDirectory,macDirectoryWords,signature,sigSize] macDirectory(macDirectoryWords,signature,sigSize);
-    [] i = 0;
-    [i] while (i<16) {
-        [mImm,macBig,macDirectoryWords,i] mImm(-1,macBig(macDirectoryWords[i]));
-        [i] i = i+1;
-    }
-    [mPos,signature] mPos[0] = signature+96;
-    [mImm,macBig,mPage] mImm(-1,macBig(mPage[0]));
-    // Executable segment flag, then the NUL-terminated org.codelang.macosx identifier.
-    [mStream] mStream("hex 00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800;");
 
     [mPos,mPage] mPos[0] = mPage[0];
     [] i = 0;
@@ -496,13 +465,24 @@ unverified proc macHeader() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatc
         [] var j = 0;
         // byte at the length is zero. Include that terminator in the literal.
         [len,text,j] while (j<=len(text)) {
-            [byte,mImm,text,j] mImm(-1,4294967296+byte(text,j));
+            [byte,mPatch,text,j] mPatch(4294967296+byte(text,j),127);
             [j] j = j+1;
         }
         [i] i = i+1;
     }
-    [mPos,signature] mPos[0] = signature+128;
+
+    // Signature metadata sits beyond the last signed page.
+    [mPos,signature] mPos[0] = signature;
+    // The header has been emitted. Reuse its first five field slots.
+    [macDirectory,macFields,signature,sigSize,mPage] macDirectory(macFields,signature,sigSize,mPage[0]);
+    [] i = 0;
+    [i] while (i<5) {
+        [mStream,macDirectoryPrefix,i] mStream(macDirectoryPrefix(i));
+        [mPatch,macBig,macFields,i] mPatch(macBig(macFields[i]),127);
+        [i] i = i+1;
+    }
+    // Executable segment flag, then the NUL-terminated org.codelang.macosx identifier.
+    [mStream] mStream("hex 00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800;");
     [macBlock,signature] macBlock(signature);
-    [mPos,signature,sigSize] if (mPos[0]!=signature+sigSize) { [failAt] return failAt(0,"macos-arm64","invalid signature size"); }
-    [mPos] return mPos[0];
+    [mPos,signature,sigSize,failAt] return mPos[0]==signature+sigSize ? mPos[0] : failAt(0,"macos-arm64","invalid signature size");
 }
