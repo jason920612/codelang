@@ -1,80 +1,80 @@
-// Test fact = scale * wanted on the 16 coefficients without multiplying.
-// For M = 2^54, the quotient difference has magnitude <= 2M and the
-// remainder has magnitude < M. With B = 2^56, each (x+B)%B is in [0,B)
-// and vanishes exactly when x=0. Normalize separately to prevent
-// cancellation. Even 32 terms sum to less than 2^61. Test the first
-// four coordinates before reading the remaining twelve.
+// With |scale| <= 2^54 each signed remainder has magnitude below
+// B = 2^56. (r+B)%B is nonnegative and vanishes only for r=0.
+// A sum of 16 such terms fits i64, and opposite signs cannot cancel.
+// Compare all 16 quotients without multiplying. Test the first four
+// coordinates before the remaining twelve. Even 16 residues fit i64.
 intent ZeroMultiple<i64>(scale: -18014398509481984..18014398509481984,
                          fact[16]: -18014398509481984..18014398509481984,
                          wanted[16]: -18014398509481984..18014398509481984) -> 0..1 {
     uses [];
     requires scale != 0;
-    ensures result == (((fact[0] / scale - wanted[0] + 72057594037927936) % 72057594037927936 +
-         (fact[0] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[1] / scale - wanted[1] + 72057594037927936) % 72057594037927936 +
+    ensures result == (
+        fact[0] / scale == wanted[0] &&
+        fact[1] / scale == wanted[1] &&
+        fact[2] / scale == wanted[2] &&
+        fact[3] / scale == wanted[3] &&
+        ((fact[0] % scale + 72057594037927936) % 72057594037927936 +
          (fact[1] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[2] / scale - wanted[2] + 72057594037927936) % 72057594037927936 +
          (fact[2] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[3] / scale - wanted[3] + 72057594037927936) % 72057594037927936 +
          (fact[3] % scale + 72057594037927936) % 72057594037927936 == 0) &&
-        ((fact[4] / scale - wanted[4] + 72057594037927936) % 72057594037927936 +
-         (fact[4] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[5] / scale - wanted[5] + 72057594037927936) % 72057594037927936 +
+        fact[4] / scale == wanted[4] &&
+        fact[5] / scale == wanted[5] &&
+        fact[6] / scale == wanted[6] &&
+        fact[7] / scale == wanted[7] &&
+        fact[8] / scale == wanted[8] &&
+        fact[9] / scale == wanted[9] &&
+        fact[10] / scale == wanted[10] &&
+        fact[11] / scale == wanted[11] &&
+        fact[12] / scale == wanted[12] &&
+        fact[13] / scale == wanted[13] &&
+        fact[14] / scale == wanted[14] &&
+        fact[15] / scale == wanted[15] &&
+        ((fact[4] % scale + 72057594037927936) % 72057594037927936 +
          (fact[5] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[6] / scale - wanted[6] + 72057594037927936) % 72057594037927936 +
          (fact[6] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[7] / scale - wanted[7] + 72057594037927936) % 72057594037927936 +
          (fact[7] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[8] / scale - wanted[8] + 72057594037927936) % 72057594037927936 +
          (fact[8] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[9] / scale - wanted[9] + 72057594037927936) % 72057594037927936 +
          (fact[9] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[10] / scale - wanted[10] + 72057594037927936) % 72057594037927936 +
          (fact[10] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[11] / scale - wanted[11] + 72057594037927936) % 72057594037927936 +
          (fact[11] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[12] / scale - wanted[12] + 72057594037927936) % 72057594037927936 +
          (fact[12] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[13] / scale - wanted[13] + 72057594037927936) % 72057594037927936 +
          (fact[13] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[14] / scale - wanted[14] + 72057594037927936) % 72057594037927936 +
          (fact[14] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[15] / scale - wanted[15] + 72057594037927936) % 72057594037927936 +
          (fact[15] % scale + 72057594037927936) % 72057594037927936 == 0) ? 1 : 0);
 }
 fn zeroMultiple implements ZeroMultiple {
-    return [scale,fact,wanted] =
-        ((fact[0] / scale - wanted[0] + 72057594037927936) % 72057594037927936 +
-         (fact[0] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[1] / scale - wanted[1] + 72057594037927936) % 72057594037927936 +
+    return [fact,scale,wanted] =
+        fact[0] / scale == wanted[0] &&
+        fact[1] / scale == wanted[1] &&
+        fact[2] / scale == wanted[2] &&
+        fact[3] / scale == wanted[3] &&
+        ((fact[0] % scale + 72057594037927936) % 72057594037927936 +
          (fact[1] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[2] / scale - wanted[2] + 72057594037927936) % 72057594037927936 +
          (fact[2] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[3] / scale - wanted[3] + 72057594037927936) % 72057594037927936 +
          (fact[3] % scale + 72057594037927936) % 72057594037927936 == 0) &&
-        ((fact[4] / scale - wanted[4] + 72057594037927936) % 72057594037927936 +
-         (fact[4] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[5] / scale - wanted[5] + 72057594037927936) % 72057594037927936 +
+        fact[4] / scale == wanted[4] &&
+        fact[5] / scale == wanted[5] &&
+        fact[6] / scale == wanted[6] &&
+        fact[7] / scale == wanted[7] &&
+        fact[8] / scale == wanted[8] &&
+        fact[9] / scale == wanted[9] &&
+        fact[10] / scale == wanted[10] &&
+        fact[11] / scale == wanted[11] &&
+        fact[12] / scale == wanted[12] &&
+        fact[13] / scale == wanted[13] &&
+        fact[14] / scale == wanted[14] &&
+        fact[15] / scale == wanted[15] &&
+        ((fact[4] % scale + 72057594037927936) % 72057594037927936 +
          (fact[5] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[6] / scale - wanted[6] + 72057594037927936) % 72057594037927936 +
          (fact[6] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[7] / scale - wanted[7] + 72057594037927936) % 72057594037927936 +
          (fact[7] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[8] / scale - wanted[8] + 72057594037927936) % 72057594037927936 +
          (fact[8] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[9] / scale - wanted[9] + 72057594037927936) % 72057594037927936 +
          (fact[9] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[10] / scale - wanted[10] + 72057594037927936) % 72057594037927936 +
          (fact[10] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[11] / scale - wanted[11] + 72057594037927936) % 72057594037927936 +
          (fact[11] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[12] / scale - wanted[12] + 72057594037927936) % 72057594037927936 +
          (fact[12] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[13] / scale - wanted[13] + 72057594037927936) % 72057594037927936 +
          (fact[13] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[14] / scale - wanted[14] + 72057594037927936) % 72057594037927936 +
          (fact[14] % scale + 72057594037927936) % 72057594037927936 +
-         (fact[15] / scale - wanted[15] + 72057594037927936) % 72057594037927936 +
          (fact[15] % scale + 72057594037927936) % 72057594037927936 == 0) ? 1 : 0;
 }
 

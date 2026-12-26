@@ -1488,6 +1488,11 @@ def check_multiples():
         unit = zeros.copy()
         unit[j] = 1
         compare(2, unit, unit)
+    # Check the last two coordinates even when all quotients are correct.
+    for j in (14, 15):
+        residue = zeros.copy()
+        residue[j] = -limit + 1
+        compare(-limit, residue, zeros)
     # Two opposite errors, first in one block, then across the split.
     compare(1, [1, -1] + [0] * 14, zeros)
     compare(1, [0] * 3 + [1, -1] + [0] * 11, zeros)

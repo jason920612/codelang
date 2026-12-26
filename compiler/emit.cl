@@ -1,14 +1,3 @@
-// Only the actual writes need the output stream. The checked rule
-// chooses the spelling for the complete signed range in each mode.
-unverified proc showNumber(x,mode) uses [put,num,integerStyle] {
-    [integerStyle,x,mode] var style = integerStyle(x,mode);
-    [style] if (style==3) { [put] return put("(-9223372036854775807LL - 1LL)"); }
-    [style] if (style==1) { [put] put("\""); }
-    [num,x] num(x);
-    [style] if (style) { [put,style] put(style==1 ? "\"" : "LL"); }
-    [] return 0;
-}
-
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
 unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [op,e] var k = op[e];
@@ -16,20 +5,20 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
     [val,e] var v = val[e];
     // An owned return or local can consume a fresh value directly.
     // All other string expressions are borrowed for this expression only.
-    [mode] var own = mode==3;
-    [own] if (own) {
+    [mode] var native = mode>=2;
+    [mode] if (mode==3) {
         [k,idx] if (k!="call" && k!="span" && !(k=="+" && idx==3)) {
             [put] put("cl_text_join("); [showExpr,e] showExpr(e,2);
             [put] return put(",\"\")");
         }
-        [] mode = 2;
     }
     [k] if (k=="num") {
-        [mode] if (mode==2) { [put] put("("); [showNumber,v] showNumber(v,2); [put] return put(")"); }
-        [showNumber,v,mode] return showNumber(v,mode);
+        [native] if (native) { [put] put("("); }
+        [put,showNumber,v,mode] stream put(showNumber(v,mode,"9876543210123456789"));
+        [native,put] return native ? put(")") : 0;
     }
     [k] if (k=="id") {
-        [mode] if (mode==2) { [put] put("v"); [num,idx] return num(idx); }
+        [native] if (native) { [put] put("v"); [num,idx] return num(idx); }
         [mode,quote,v,put] return mode ? quote(v) : put(v);
     }
     // A graph always prefixes each child with a comma. Other calls
@@ -39,16 +28,16 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
             [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);
             [graphTag,k] if (graphTag(k)>=8) { [put] put(","); [quote,v] quote(v); }
         } else {
-            [put,callHead,v,mode] stream put(callHead(v,mode==2));
+            [put,callHead,v,native] stream put(callHead(v,native));
         }
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [put,mode,j] put(mode==1 ? "," : j ? ", " : "");
-            [showExpr,child,e,j,mode] showExpr(child[e*8+j],mode);
+            [showExpr,child,e,j,mode] showExpr(child[e*8+j],mode==3 ? 2 : mode);
             [j] j = j+1;
         }
-        [put,mode,own,outUnit,spec,target,e] return put(mode==1 ? "]" :
-            mode==2 && !own && outUnit[spec[target[e]]]=="$string" ? ").data" : ")");
+        [put,mode,outUnit,spec,target,e] return put(mode==1 ? "]" :
+            mode==2 && outUnit[spec[target[e]]]=="$string" ? ").data" : ")");
     }
     [k] if (k=="text") {
         [mode] if (!mode) { [quote,v] return quote(v); }
@@ -69,13 +58,13 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
     [k] if (k=="#") {
-        [put,mode] put(mode==2 ? "((long long)cl_text_length(" : "#(");
+        [put,native] put(native ? "((long long)cl_text_length(" : "#(");
         [showExpr,x,mode] showExpr(x,mode);
-        [put,mode] return put(mode==2 ? "))" : ")");
+        [put,native] return put(native ? "))" : ")");
     }
     // These three C helpers have the same pair of expression arguments.
     // A span also needs its source. Only comparisons yield a scalar.
-    [mode] if (mode==2) {
+    [native] if (native) {
         [idx,operatorClass,byte,k] var comparing = idx && operatorClass(byte(k,0),byte(k,1))==3;
         [comparing,k,idx] if (comparing || k=="span" || k=="+" && idx==3) {
             [k] if (k=="span") {
@@ -89,7 +78,7 @@ unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorCl
                 [put,operatorText,k] stream put(operatorText(k,1));
                 [] return 0;
             }
-            [put,own] return put(own ? ")" : ").data");
+            [put,mode] return put(mode==3 ? ")" : ").data");
         }
         [k] if (k=="at" || k=="slice") {
             [k,extent,target,e] var byteAt = k=="at" && !extent[target[e]];
@@ -136,13 +125,13 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
     }
     [s] if (!s) {
         [put,json] put(json ? "],\"uses\":" : ") uses "); [effectRecord,uses,f,json] effectRecord(uses[f],json);
-        [put,json] return put(json ? ",\"body\":" : " ");
+        [] return 0;
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
     [outUnit,s] if (outUnit[s]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
     else {
-        [showNumber,outLo,s,json] showNumber(outLo[s],json); [put,json] put(json ? "," : "..");
-        [showNumber,outHi,s,json] showNumber(outHi[s],json);
+        [put,showNumber,outLo,s,json] stream put(showNumber(outLo[s],json,"9876543210123456789")); [put,json] put(json ? "," : "..");
+        [put,showNumber,outHi,s,json] stream put(showNumber(outHi[s],json,"9876543210123456789"));
         [put,showUnit,outUnit,s,json] stream put(showUnit(outUnit[s],json));
     }
     [] return 0;
@@ -152,12 +141,11 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
 unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
-    [s,mode] if (!s || mode!=4) { [showContract,f,s,json,mode] showContract(f,s,json,mode!=3); }
-    [s] if (s) {
-        // Proof lookup checks the interface separately. Preserve the
-        // dependency order in its second key without repeating the contract.
-        [mode] if (mode==4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
-        else {
+    // A proof lookup keys direct imports separately from the interface.
+    [s,mode] if (s && mode==4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
+    else {
+        [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
+        [s] if (s) {
             [json] if (!json) { [put] put(" {\n    uses "); [effectRecord,uses,s] effectRecord(uses[s],0); }
             [put,requiresHead,json,pre,s] stream put(requiresHead(json,pre[s]!=0));
             [pre,s] if (pre[s]) { [showExpr,pre,s,json] showExpr(pre[s],json); }
@@ -175,9 +163,9 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses
             [showExpr,post,s,json] showExpr(post[s],json);
             [mode] if (mode>=2) { [put] return put("}"); }
         }
-        [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
-            stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json));
     }
+    [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
+        stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json,s));
     [body,f] if (body[f]) {
         [showBlock,body,f,json] showBlock(body[f],json,0);
     } else {
@@ -196,7 +184,7 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses
     }
     [split,f] if (split[f]) {
         [put,splitHead,split,f,json] stream put(splitHead(split[f],json));
-        [showNumber,cut,f,json] showNumber(cut[f],json);
+        [put,showNumber,cut,f,json] stream put(showNumber(cut[f],json,"9876543210123456789"));
         [put,json] put(json ? "]" : "; }\n");
     }
     [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");

@@ -63,15 +63,16 @@ unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,type
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,paramUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,lower,upper,varLo,varHi,showUnit] {
+unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [formalPosition,i] var p = formalPosition(i);
     [p,typed,i] if (!p && !typed[i]) { [] return 0; }
-    [p,paramUnit,varUnit,i] var u = p ? paramUnit[p] : varUnit[i];
+    [varUnit,i] var u = varUnit[i];
     [u] if (u=="$string") { [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string"); }
     [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
         stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
-    [showNumber,p,lower,varLo,i,json] showNumber(p ? lower[p] : varLo[i],json); [put,json] put(json ? "," : "..");
-    [showNumber,p,upper,varHi,i,json] showNumber(p ? upper[p] : varHi[i],json);
+    [put,showNumber,varLo,i,json] stream put(showNumber(varLo[i],json,"9876543210123456789"));
+    [put,json] put(json ? "," : "..");
+    [put,showNumber,varHi,i,json] stream put(showNumber(varHi[i],json,"9876543210123456789"));
     [put,showUnit,u,json] stream put(showUnit(u,json));
     [json] if (json) {
         [put,rangeTail,extent,i,indexUnit,u,p] stream put(rangeTail("0123456789",extent[i],indexUnit[i],u==0,p!=0));

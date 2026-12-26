@@ -549,14 +549,19 @@ proc updateOutput implements UpdateOutput {
 }
 
 // Source, graph and proof records share one scheduled implementation.
-intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1, json: 0..1) -> string {
+// Raw procedures have no intent name. Their uses list is followed
+// directly by the body, with no implementation declaration.
+intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1,
+                          json: 0..1, signature: 0..1024) -> string {
     uses [];
-    requires #name > 0 && #name <= 63 && #rule > 0 && #rule <= 63;
-    ensures result == (json == 1 ? (block == 1 ? ",\"body\":" : ",\"nodes\":[") :
+    requires #name > 0 && #name <= 63 && #rule <= 63 &&
+        (signature == 0 ? #rule == 0 && block == 1 : #rule > 0);
+    ensures result == (signature == 0 ? (json == 1 ? ",\"body\":" : " ") : json == 1 ? (block == 1 ? ",\"body\":" : ",\"nodes\":[") :
         (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") + (block == 1 ? "proc " : "fn ") +
         name + " implements " + rule + (block == 1 ? " " : " {\n"));
 }
 proc implementationHead implements ImplementationHead {
+    [signature] if (signature == 0) { [json] return json == 1 ? ",\"body\":" : " "; }
     [json] if (json == 1) { [block] return block == 1 ? ",\"body\":" : ",\"nodes\":["; }
     [skipped,block,name,rule] return (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") +
         (block == 1 ? "proc " : "fn ") + name + " implements " + rule + (block == 1 ? " " : " {\n");
@@ -793,6 +798,18 @@ proc numberInput implements NumberInput {
     [id,width,n] return "    long long v" + id +
         (width == 0 ? ";\n" : "[" + n + "];\n    for(int j=0; j<" + n + "; ++j) {\n") +
         "    errno=0;\n    v" + id + (width == 0 ? "" : "[j]") + "=strtoll(argv[";
+}
+
+// Both limits must compare the same parameter or array element.
+intent BoundOperator(digits: string, position: 0..7, width: 0..1024, mode: 0..3, upperSide: 0..1) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == digits[position:position+1] + (width == 0 ? "" : "[j]") +
+        (mode == 0 ? (upperSide == 1 ? " > " : " < ") : (upperSide == 1 ? ">" : "<"));
+}
+proc boundOperator implements BoundOperator {
+    [digits,position,width,mode,upperSide] return digits[position:position+1] + (width == 0 ? "" : "[j]") +
+        (mode == 0 ? (upperSide == 1 ? " > " : " < ") : (upperSide == 1 ? ">" : "<"));
 }
 
 // The comma spacing is part of the existing C interface's spelling.

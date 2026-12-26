@@ -105,7 +105,7 @@ buffer tracePrinted[1];
 // Both passes use the same binding, operand order and borrowing mode.
 // Expression zero is only used on pass zero for a binding with no AST
 // node (a definition, dynamic length or split). Then raw is its ID.
-unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showNumber,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
@@ -153,7 +153,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
         [put] put(",\"binding\":"); [num,binding] num(binding);
         [put] put(",\"access\":"); [quote,mode] quote(mode==1 ? "read" : mode==2 ? "write" : "readwrite");
     }
-    [k] if (k=="num") { [put] put(",\"value\":"); [showNumber,val,e] showNumber(val[e],1); }
+    [k] if (k=="num") { [put] put(",\"value\":"); [showExpr,e] showExpr(e,1); }
     [k] if (k=="text") { [put] put(",\"value\":"); [quote,val,e] quote(val[e]); }
     [k] if (k=="call") {
         [put] put(",\"callee\":"); [quote,val,e] quote(val[e]);

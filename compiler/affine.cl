@@ -138,52 +138,6 @@ proc sameTerms implements SameTerms {
         a[12] == b[12] && a[13] == b[13] && a[14] == b[14] && a[15] == b[15] ? 1 : 0;
 }
 
-// A - k*B is a residual with a zero second weight. Every coordinate
-// fits in [-2M,2M]. Overwrite the destination before checking its budget.
-// The caller has already checked the origin. Both input views of b are read-only.
-intent DifferenceTerms<i64>(dst[16]: -9223372036854775808..9223372036854775807,
-                            a[16]: -18014398509481984..18014398509481984,
-                            b[16]: -18014398509481984..18014398509481984, k: -1..1) -> 0..1 {
-    uses [ResidualTerms,RowExcess];
-    updates dst[0] = a[0] - k*b[0];
-    updates dst[1] = a[1] - k*b[1];
-    updates dst[2] = a[2] - k*b[2];
-    updates dst[3] = a[3] - k*b[3];
-    updates dst[4] = a[4] - k*b[4];
-    updates dst[5] = a[5] - k*b[5];
-    updates dst[6] = a[6] - k*b[6];
-    updates dst[7] = a[7] - k*b[7];
-    updates dst[8] = a[8] - k*b[8];
-    updates dst[9] = a[9] - k*b[9];
-    updates dst[10] = a[10] - k*b[10];
-    updates dst[11] = a[11] - k*b[11];
-    updates dst[12] = a[12] - k*b[12];
-    updates dst[13] = a[13] - k*b[13];
-    updates dst[14] = a[14] - k*b[14];
-    updates dst[15] = a[15] - k*b[15];
-    ensures result == (
-        ((a[0] - k*b[0]) / 18014398509481985) * ((a[0] - k*b[0]) / 18014398509481985) +
-        ((a[1] - k*b[1]) / 18014398509481985) * ((a[1] - k*b[1]) / 18014398509481985) +
-        ((a[2] - k*b[2]) / 18014398509481985) * ((a[2] - k*b[2]) / 18014398509481985) +
-        ((a[3] - k*b[3]) / 18014398509481985) * ((a[3] - k*b[3]) / 18014398509481985) +
-        ((a[4] - k*b[4]) / 18014398509481985) * ((a[4] - k*b[4]) / 18014398509481985) +
-        ((a[5] - k*b[5]) / 18014398509481985) * ((a[5] - k*b[5]) / 18014398509481985) +
-        ((a[6] - k*b[6]) / 18014398509481985) * ((a[6] - k*b[6]) / 18014398509481985) +
-        ((a[7] - k*b[7]) / 18014398509481985) * ((a[7] - k*b[7]) / 18014398509481985) +
-        ((a[8] - k*b[8]) / 18014398509481985) * ((a[8] - k*b[8]) / 18014398509481985) +
-        ((a[9] - k*b[9]) / 18014398509481985) * ((a[9] - k*b[9]) / 18014398509481985) +
-        ((a[10] - k*b[10]) / 18014398509481985) * ((a[10] - k*b[10]) / 18014398509481985) +
-        ((a[11] - k*b[11]) / 18014398509481985) * ((a[11] - k*b[11]) / 18014398509481985) +
-        ((a[12] - k*b[12]) / 18014398509481985) * ((a[12] - k*b[12]) / 18014398509481985) +
-        ((a[13] - k*b[13]) / 18014398509481985) * ((a[13] - k*b[13]) / 18014398509481985) +
-        ((a[14] - k*b[14]) / 18014398509481985) * ((a[14] - k*b[14]) / 18014398509481985) +
-        ((a[15] - k*b[15]) / 18014398509481985) * ((a[15] - k*b[15]) / 18014398509481985) == 0 ? 0 : 1);
-}
-proc differenceTerms implements DifferenceTerms {
-    [residualTerms,dst,a,b,k] var status = residualTerms(dst,a,b,b,k,0);
-    [status] assert status == 0;
-    [rowExcess,dst] return rowExcess(0,dst) == 0 ? 0 : 1;
-}
 
 // Both endpoints of the accepted interval must already be safe for
 // this multiplier. The caller can reuse one pair for a complete row.
@@ -221,4 +175,3 @@ proc scaleLimit implements ScaleLimit {
     [abs,scale] var cap: 0..18014398509481984 = 18014398509481984 / abs(scale);
     [abs,base,cap] return abs(base) > cap ? -1 : cap;
 }
-

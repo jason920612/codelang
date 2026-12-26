@@ -276,7 +276,7 @@ buffer visitParent[1025];
 buffer schedule[1025];
 buffer scheduled[1];
 
-unverified proc link() uses [parameterRow,nameSlots,extent,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
+unverified proc link() uses [parameterRow,nameSlots,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {
         [intentIndex,contract,f] var s = intentIndex[contract[f]];
@@ -292,9 +292,8 @@ unverified proc link() uses [parameterRow,nameSlots,extent,varLo,varHi,lower,upp
             [n,arity,f] if (n<arity[f]) {
                 [s,n] var p = s*8+n;
                 [parameterRow,p] var d = parameterRow(p);
-                [extent,d] if (extent[d]) {
-                    [linkView,varLo,d,varHi,varUnit,lower,p,upper,paramUnit] linkView(varLo[d,1],varHi[d,1],varUnit[d,1],lower[p],upper[p],paramUnit[p]);
-                }
+                // Give scalar and array parameters the same declaration rows as locals.
+                [linkView,varLo,d,varHi,varUnit,lower,p,upper,paramUnit] linkView(varLo[d,1],varHi[d,1],varUnit[d,1],lower[p],upper[p],paramUnit[p]);
             }
             [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
             [n] if (!n) { [issue,at,name] issue(at,"duplicate",name); }

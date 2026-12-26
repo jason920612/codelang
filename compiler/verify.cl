@@ -135,9 +135,9 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacent
 }
 // Mode -1 subtracts, 1 adds, and 0 adds a view or string offset
 // and records its operands. A missing view offset leaves b unchanged.
-unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,differenceTerms,fitsCoefficient,equalValue,identity,lo,hi,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
+unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,residualTerms,rowExcess,sameTermOperand,lo,hi,sumEnd,interval,opaque,origin,delta,refine,offsetEvidence,sumLimits,issue,narrow] {
     [mode] var k = mode ? mode : 1;
-    [k,equalValue,identity,lo,hi,a,b] if (k<0 && equalValue(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b])) { [interval] return interval(0,0,2); }
+    [k,sameTermOperand,a,b] if (k<0 && sameTermOperand(a,b,-1)) { [interval] return interval(0,0,2); }
     [sumShape,mode,a,opaque,b,lo,hi] var shape =
         sumShape(mode,a,opaque[a],opaque[b],lo[a],hi[a],lo[b],hi[b]);
     [shape] if (shape>1) { [shape,a,b] return shape==2 ? a : b; }
@@ -150,12 +150,9 @@ unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,diff
     // Coefficients may grow too large even when the interval fits.
     [shape] if (shape) {
         [origin,v,residualTerm,a,k,b] origin[v] = residualTerm(origin[a],origin[b],0,-k,0);
-        [fitsCoefficient,origin,v] if (fitsCoefficient(origin[v])) {
-            [differenceTerms,delta,v,a,b,k] var dropped =
-                differenceTerms(delta[v*16,16],delta[a*16,16],delta[b*16,16],-k);
-            [opaque,v,dropped] opaque[v] = dropped;
-            [dropped] if (!dropped) { [refine,v,at] v = refine(v,at); }
-        } else { [opaque,v] opaque[v] = 1; }
+        [residualTerms,delta,v,a,b,k] residualTerms(delta[v*16,16],delta[a*16,16],delta[b*16,16],delta[b*16,16],-k,0);
+        [rowExcess,origin,v,delta] if (rowExcess(origin[v],delta[v*16,16])) { [opaque,v] opaque[v] = 1; }
+        else { [opaque,v] opaque[v] = 0; [refine,v,at] v = refine(v,at); }
     }
     [mode,v,arithmeticTerm,a,b] return mode ? v : arithmeticTerm(v,"+",a,b);
 }

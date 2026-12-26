@@ -78,15 +78,15 @@ buffer builtinNames[21];
 // human diagnostic on stderr. Only attach a concrete, established witness.
 buffer diagnostics[1];
 buffer currentFn[1];
-unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation,quote,currentFn,fnName,pureCount,spec,intentName,arity,parameter,showNumber,low] {
+unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation,quote,currentFn,fnName,spec,intentName,arity,parameter,showNumber,low] {
     [put] put("{\"ok\":false,\"location\":"); [showLocation,at] showLocation(at);
     [put] put(",\"code\":"); [quote,code] quote(code);
     [put] put(",\"detail\":"); [quote,detail] quote(detail);
     [currentFn] var f = currentFn[0];
     [f] if (f) {
         [put] put(",\"function\":"); [quote,fnName,f] quote(fnName[f]);
-        [f,pureCount] if (f<=pureCount[0]) {
-            [spec,f] var s = spec[f];
+        [spec,f] var s = spec[f];
+        [s] if (s) {
             [put] put(",\"intent\":"); [quote,intentName,s] quote(intentName[s]);
             [code] if (code=="postcondition") {
                 [put] put(",\"counterexample\":{");
@@ -95,7 +95,7 @@ unverified proc diagnosticError(at,code,detail) uses [paramUnit,put,showLocation
                     [j] if (j) { [put] put(","); }
                     [quote,parameter,s,j] quote(parameter[s*8+j]); [put] put(":");
                     [paramUnit,s,j] if (paramUnit[s*8+j]=="$string") { [quote] quote(""); }
-                    else { [showNumber,low,j] showNumber(low[j],1); }
+                    else { [put,showNumber,low,j] stream put(showNumber(low[j],1,"9876543210123456789")); }
                     [j] j = j+1;
                 }
                 [put] put("}");

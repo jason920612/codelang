@@ -337,12 +337,10 @@ INTEGER_INPUTS = {
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
 INTEGER_OUTPUTS = {
-    "showRange": [(["?:", "p", at(formal, "p"), at(local, "i")], "json")
-                  for formal, local in (("lower", "varLo"), ("upper", "varHi"))],
-    "showExpr": [("v", 2), ("v", "mode")],
+    "showRange": [(at(k, "i"), "json") for k in ("varLo", "varHi")],
+    "showExpr": [("v", "mode")],
     "showContract": [(at(k, "s"), "json") for k in ("outLo", "outHi")],
     "showSource": [(at("cut", "f"), "json")],
-    "traceExpr": [(at("val", "e"), 1)],
     "diagnosticError": [(at("low", "j"), 1)],
     "boundary": [(at(k, "p"), 2) for k in ("lower", "upper")],
 }
@@ -352,7 +350,7 @@ GRAPH_ROOTS = {"graphFn": (1, "json"), "graphBlock": (2, "json"),
                "readIntent": (1, "json"), "readFn": (1, "json"), "procBlock": (3, "json"),
                "readClause": (2, "json")}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
-                         "integer", "showNumber", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+                         "integer", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
 
 def trace_operand(node="e", position="j"):
@@ -600,7 +598,7 @@ def check_expression_storage(procedures, buffers):
 def call_close():
     # A graph edge never consults target. A C call borrows .data only
     # when its result is a string and the enclosing expression borrows.
-    borrowed = ["&&", ["&&", ["==", "mode", 2], ["!", "own"]],
+    borrowed = ["&&", ["==", "mode", 2],
                 ["==", at("outUnit", at("spec", at("target", "e"))), ["text", "$string"]]]
     return ["return", call("put", ["?:", ["==", "mode", 1], ["text", "]"],
                                   ["?:", borrowed, ["text", ").data"], ["text", ")"]]])]
@@ -610,7 +608,7 @@ def check_graph_expression(procedures):
     """Bind serialized proof and C keys to the complete ordered expression tree."""
     from prove_runtime import require
     owners = {p["proc"]: p for p in procedures}
-    require({"showExpr", "showNumber"} <= owners.keys(), "missing graph expression serializer")
+    require("showExpr" in owners, "missing graph expression serializer")
 
     def put(s):
         return ["do", call("put", ["text", s])]
@@ -620,17 +618,6 @@ def check_graph_expression(procedures):
 
     def tag(name):
         return ["==", "k", ["text", name]]
-
-    number = owners["showNumber"]
-    quoted = ["==", "style", 1]
-    minimum = ["text", "(-9223372036854775807LL - 1LL)"]
-    suffix = ["?:", quoted, ["text", '"'], ["text", "LL"]]
-    require(number["args"] == ["x", "mode"] and operations(number["body"]) == [
-        ["var", "style", call("integerStyle", "x", "mode")],
-        guard(["==", "style", 3], ["return", call("put", minimum)]),
-        guard(quoted, put('"')), ["do", call("num", "x")],
-        guard("style", ["do", call("put", suffix)]), ["return", 0]],
-        "showNumber: incorrect graph integer serialization")
 
     # Keep the cursor on the same spelling through the final range check.
     # Mode 3 is required because wire[0] is still zero when reading it.
@@ -680,7 +667,7 @@ def check_graph_expression(procedures):
     require({n for n, p in owners.items() if "showNumber" in p["uses"]} == INTEGER_OUTPUTS.keys(),
             "unexpected integer output procedure")
     for name, sites in INTEGER_OUTPUTS.items():
-        require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args) for args in sites],
+        require(list(calls(owners[name]["body"], "showNumber")) == [call("showNumber", *args, ["text", "9876543210123456789"]) for args in sites],
                 name + ": incorrect integer output mode or value")
 
     raw = operations(owners["procExpr"]["body"])
@@ -689,7 +676,9 @@ def check_graph_expression(procedures):
 
     # Each mode-1 path returns within this prefix. Unary minus and binary
     # subtraction share a tag but have distinct operand counts.
-    graph, native = ["==", "mode", 1], ["==", "mode", 2]
+    graph, native = ["==", "mode", 1], "native"
+    owns = ["==", "mode", 3]
+    nested = ["?:", owns, 2, "mode"]
     named = [">=", call("graphTag", "k"), 8]
     child = at("child", ["+", ["*", "e", 8], "j"])
     expr = owners["showExpr"]
@@ -700,19 +689,18 @@ def check_graph_expression(procedures):
     comma = ["?:", graph, ["text", ","], ["?:", "j", ["text", ", "], ["text", ""]]]
     require(expr["args"] == ["e", "mode"] and operations(expr["body"][:8]) == [
         ["var", "k", at("op", "e")], ["var", "idx", at("slot", "e")], ["var", "v", at("val", "e")],
-        ["var", "own", ["==", "mode", 3]],
-        guard("own",
+        ["var", "native", [">=", "mode", 2]],
+        guard(owns,
               guard(["&&", ["&&", ["!=", "k", ["text", "call"]], ["!=", "k", ["text", "span"]]], ["!", ["&&", tag("+"), ["==", "idx", 3]]]],
-                    put("cl_text_join("), ["do", call("showExpr", "e", 2)], ["return", call("put", ["text", ',"")'])]),
-              ["set", "mode", 2]),
-        guard(tag("num"),
-              guard(native, put("("), ["do", call("showNumber", "v", 2)], ["return", call("put", ["text", ")"])]),
-              ["return", call("showNumber", "v", "mode")]),
+                    put("cl_text_join("), ["do", call("showExpr", "e", 2)], ["return", call("put", ["text", ',"")'])])),
+        guard(tag("num"), guard(native, put("(")),
+              stream_number("v", "mode"),
+              ["return", ["?:", native, call("put", ["text", ")"]), 0]]),
         guard(tag("id"), guard(native, put("v"), ["return", call("num", "idx")]),
               ["return", ["?:", "mode", call("quote", "v"), call("put", "v")]]),
         guard(["||", graph, tag("call")], head,
               ["var", "j", 0], ["while", ["<", "j", at("count", "e")], [
-                  ["do", call("put", comma)], ["do", call("showExpr", child, "mode")], ["set", "j", ["+", "j", 1]]]],
+                  ["do", call("put", comma)], ["do", call("showExpr", child, nested)], ["set", "j", ["+", "j", 1]]]],
               call_close())],
         "showExpr: incorrect graph expression serialization")
 
@@ -863,7 +851,7 @@ def contract_rule(functions, names, area, arithmetic="i32"):
     return rule
 
 
-INTEGER_FUNCTIONS = ("quoteInteger", "integerStyle", "integerToken", "integerHead", "decimalStep", "decimalValue")
+INTEGER_FUNCTIONS = ("quoteInteger", "showNumber", "integerToken", "integerHead", "decimalStep", "decimalValue")
 
 
 def check_integer_rules(functions):
@@ -874,9 +862,33 @@ def check_integer_rules(functions):
     safe = ["&&", ["<=", -limit, "x"], ["<=", "x", limit]]
     rule("quoteInteger", [["x", full]], [0, 1], ["?:", safe, 0, 1])
     quoted = ["&&", ["==", "mode", 1], ["||", ["<", "x", -limit], [">", "x", limit]]]
-    native = ["?:", ["==", "x", full[0]], 3, 2]
-    rule("integerStyle", [["x", full], ["mode", [0, 2]]], [0, 3],
-         ["?:", ["==", "mode", 2], native, ["?:", quoted, 1, 0]], uses=["JsonStringRequired"])
+    # Signed division truncates toward zero. For q = trunc(x / place),
+    # |q| <= 2**63 // 10 on every non-unit step. Hence 1/(1+|q|)
+    # is 1 only for an absent leading digit. Never negate x itself.
+    quote = ["?:", quoted, ["text", chr(34)], ["text", ""]]
+    negative = ["<", "x", 0]
+    sign = ["?:", negative, ["text", "-"], ["text", ""]]
+    prefix = None
+    for power in reversed(range(19)):
+        divisor = 10**power
+        q = ["/", "x", str(divisor) if divisor > limit else divisor] if power else "x"
+        index = ["+", 9, q if power == 18 else ["%", q, 10]]
+        magnitude = ["*", q, ["?:", negative, -1, 1]]
+        width = 1 if power in (0, 1, 3) else ["-", 1, ["/", 1, ["+", 1, magnitude]]]
+        digit = ["span", "d", index, ["+", index, width]]
+        if power == 0:
+            text = ["+", ["+", ["+", quote, sign], prefix], digit]
+            break
+        prefix = digit if prefix is None else ["+", prefix, digit]
+        # All higher digits vanish exactly when this quotient is zero.
+        if power in (1, 3):
+            prefix = ["?:", ["==", q, 0], ["text", ""], prefix]
+    native = ["==", "mode", 2]
+    minimum = ["&&", native, ["==", "x", full[0]]]
+    rendered = ["+", text, ["?:", native, ["text", "LL"], quote]]
+    rule("showNumber", [["x", full], ["mode", [0, 2]], ["d", ["string"]]], ["string"],
+         ["?:", minimum, ["text", "(-9223372036854775807LL - 1LL)"], rendered],
+         pre=["==", "d", ["text", "9876543210123456789"]])
     bit, octet = [0, 1], [0, 255]
     minus = ["||", ["==", "mode", 1], ["&&", ["==", "mode", 2], ["==", "minus", 1]]]
     string = ["&&", ["&&", ["&&", ["==", "kind", 3], ["==", "json", 1]], ["==", "mode", 2]],
@@ -1772,7 +1784,7 @@ def check_value_arguments(procedures):
                            "compareReads": [pair], "matchCell": [pair]}, "incorrect excluded pair arguments")
     require(callers.keys() == VALUE_PAIRS.keys(), "incorrect symbolic comparison callers")
     for name, pairs in VALUE_PAIRS.items():
-        if name in ("compareValues", "sameTermOperand", "symbolic", "arithmeticTerm"):
+        if name in ("add", "compareValues", "sameTermOperand", "symbolic", "arithmeticTerm"):
             request = "direct" if name == "arithmeticTerm" else -1
             expected = [call("sameTermOperand", a, b, request) for a, b in pairs]
         else:
@@ -1829,7 +1841,7 @@ DECIMAL_DIGITS = ["text", "0123456789"]
 RESULT_FILL = ["text", ", {{0}}" * 8]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "effectHead", "reportPaths", "bufferLabel", "rawSummary",
                     "reportOpening", "reportIndex", "reportSeparator",
-                    "traceHeader", "traceFields", "signatureHead", "moduleArgument", "textInput", "numberInput", "entryCall",
+                    "traceHeader", "traceFields", "signatureHead", "moduleArgument", "textInput", "numberInput", "boundOperator", "entryCall",
                     "functionHead", "resultDeclaration", "runtimeEntry", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
@@ -1838,7 +1850,11 @@ FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "e
                     "streamTarget", "cname", "showUnit", "tmp", "widthText", "showView", "layoutKey", "updateOutput", "emitBefore", "sliceBoundText")
 FORMAT_PROCEDURES = ("main", "reportProcs", "moduleSignature", "moduleHeader", "showExpr", "showBlock", "procBlock", "graphBlock",
                      "emitBlock", "emitProcs", "showC", "emitUnit", "checkBlock", "bodyKey", "showRange", "showSource", "showContract",
-                     "effectRecord")
+                     "effectRecord", "diagnosticError")
+
+
+def stream_number(value, mode):
+    return ["stream", call("put", call("showNumber", value, mode, ["text", "9876543210123456789"]))]
 
 
 def entry_fields(command):
@@ -1972,6 +1988,10 @@ def check_format_contracts(functions):
     rule("numberInput", [digits, pos, ["width", [0, 1024]], ["writes", [0, 16]], mode], ["string"],
          ["==", "result", ["?:", [">=", "mode", 2], checked, ["?:", command, parse, borrow]]],
          alphabet, uses=["WidthText"], width="i64")
+    suffix = ["?:", zero, ["text", ""], ["text", "[j]"]]
+    operator = ["?:", ["==", "mode", 0], choice("upperSide", " > ", " < "), choice("upperSide", ">", "<")]
+    rule("boundOperator", [digits, pos, ["width", [0, 1024]], mode, ["upperSide", bit]], ["string"],
+         ["==", "result", join(index, suffix, operator)], alphabet)
 
     # Derive both endpoint formulas from the variable and separator lengths.
     def prefix_length(separator):
@@ -2082,9 +2102,12 @@ def check_format_contracts(functions):
     source = join(choice("skipped", ";\n}\nunverified ", ";\n}\n"), choice("block", "proc ", "fn "),
                   "name", ["text", " implements "], "rule", choice("block", " ", " {\n"))
     record = choice("block", ',"body":', ',"nodes":[')
+    raw = ["==", "signature", 0]
+    valid_rule = ["?:", raw, ["&&", ["==", ["#", "rule"], 0], ["==", "block", 1]], [">", ["#", "rule"], 0]]
     rule("implementationHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit],
-                                ["block", bit], ["json", bit]], ["string"],
-         ["==", "result", ["?:", graph, record, source]], names)
+                                ["block", bit], ["json", bit], ["signature", [0, 1024]]], ["string"],
+         ["==", "result", ["?:", raw, choice("json", ',"body":', " "), ["?:", graph, record, source]]],
+         ["&&", ["&&", name_limit, ["<=", ["#", "rule"], 63]], valid_rule])
     unit = ["?:", empty, ["text", '","depends":'],
             join(["text", '","unit":"'], "unit", ["text", '","depends":'])]
     record = join(["?:", first, ["text", '{"id":"'], ["text", ',{"id":"']], "name", unit)
@@ -2624,14 +2647,11 @@ def check_reports(procedures, bodies):
         return ["?:", "json", ["text", graph], ["text", source]]
 
     def bounds(low, high, unit):
-        return [["do", call("showNumber", low, "json")], output(spelling(",", "..")),
-                ["do", call("showNumber", high, "json")], stream("showUnit", unit, "json")]
+        return [stream_number(low, "json"), output(spelling(",", "..")),
+                stream_number(high, "json"), stream("showUnit", unit, "json")]
 
-    # Select the local or formal row before the first read of typed[].
+    # link publishes all three fields of each formal in its declaration row.
     # Only locals have a typed[] entry or a named length.
-    def select(formal, local):
-        return ["?:", "p", at(formal, "p"), at(local, "i")]
-
     text = ["text", "$string"]
     as_text = ["?:", "json", ["?:", "p", ["text", '"string"]]'], ["text", '[0,"string"],']], ["text", ": string"]]
     view = (DECIMAL_DIGITS, at("extent", "i"), at("indexUnit", "i"))
@@ -2640,10 +2660,10 @@ def check_reports(procedures, bodies):
             and bodies["showRange"] == [
                 ["var", "p", call("formalPosition", "i")],
                 when(["&&", ["!", "p"], ["!", at("typed", "i")]], ["return", 0]),
-                ["var", "u", select("paramUnit", "varUnit")],
+                ["var", "u", at("varUnit", "i")],
                 when(["==", "u", text], ["return", call("put", as_text)]),
                 stream("rangeHead", *view, at("lengthName", "i"), "json", formal),
-                *bounds(select("lower", "varLo"), select("upper", "varHi"), "u"),
+                *bounds(at("varLo", "i"), at("varHi", "i"), "u"),
                 when("json", stream("rangeTail", *view, ["==", "u", 0], formal)),
                 ["return", 0]], "showRange: inconsistent declaration row or range")
 
@@ -2653,6 +2673,20 @@ def check_reports(procedures, bodies):
     parameters = at("local", ["+", ["*", "f", 64], "j"])
     position = ["+", ["*", "s", 8], "j"]
     result_unit = at("outUnit", "s")
+    def quoted(value):
+        return ["do", call("quote", value)]
+
+    arguments = ["while", inputs, [
+        when("j", output(",")), quoted(at("parameter", position)), output(":"),
+        ["if", ["==", at("paramUnit", position), text], [quoted(["text", ""])], [stream_number(at("low", "j"), 1)]],
+        step("j")]]
+    witness = when(["==", "code", ["text", "postcondition"]], output(',"counterexample":{'),
+                   ["var", "j", 0], arguments, output("}"))
+    require(bodies["diagnosticError"][6:] == [
+        ["var", "f", at("currentFn")],
+        when("f", output(',"function":'), quoted(name), ["var", "s", at("spec", "f")],
+             when("s", output(',"intent":'), quoted(rule), witness)),
+        ["return", call("put", ["text", "}\n"])]], "diagnosticError: inconsistent contract or counterexample")
     require([p["args"] for p in procedures if p["proc"] == "showContract"] == [["f", "s", "json", "includeUses"]]
             and bodies["showContract"] == [
                 ["if", "s", [stream("contractHead", name, rule, at("wide", "s"), skip, "json"),
@@ -2663,7 +2697,7 @@ def check_reports(procedures, bodies):
                     when("s", ["do", call("showRange", parameter_row(position), "json")]),
                     step("j")]],
                 when(["!", "s"], output(spelling('],"uses":', ") uses ")), ["do", call("effectRecord", at("uses", "f"), "json")],
-                     ["return", call("put", spelling(',"body":', " "))]),
+                     ["return", 0]),
                 output(spelling('],"output":[', ") -> ")),
                 ["if", ["==", result_unit, text], [output(spelling('"string"', "string"))],
                  bounds(at("outLo", "s"), at("outHi", "s"), result_unit)],
@@ -2689,15 +2723,14 @@ def check_reports(procedures, bodies):
                  ["do", call("showExpr", at("updateValue", "u"), "json")], step("j")]],
              stream("outcomeHead", "json", "n", multiple), ["do", call("showExpr", at("post", "s"), "json")],
              when([">=", "mode", 2], ["return", call("put", ["text", "}"])])]
-    typed = [["if", ["==", "mode", 4], [["do", call("effectRecord", at("uses", "s"), 1)]], interface],
-             stream("implementationHead", name, rule, skip, ["!=", body, 0], "json")]
+    header = ["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])]
     end = ["?:", "json", ["text", "}"], ["?:", "s", ["text", "}\n\n"], ["text", "}\n"]]]
     require([p["args"] for p in procedures if p["proc"] == "showSource"] == [["f", "mode"]]
             and walk == [["var", "json", ["!=", "mode", 0]], ["var", "s", spec],
-                when(["||", ["!", "s"], ["!=", "mode", 4]], ["do", call("showContract", "f", "s", "json", ["!=", "mode", 3])]),
-                when("s", *typed),
+                ["if", ["&&", "s", ["==", "mode", 4]], [contract_uses], [header, when("s", *interface)]],
+                stream("implementationHead", name, rule, skip, ["!=", body, 0], "json", "s"),
                 ["if", body, [["do", call("showBlock", body, "json", 0)]], nodes],
-                when(split, stream("splitHead", split, "json"), ["do", call("showNumber", at("cut", "f"), "json")],
+                when(split, stream("splitHead", split, "json"), stream_number(at("cut", "f"), "json"),
                      output(spelling("]", "; }\n"))),
                 ["return", call("put", end)]], "showSource: inconsistent graph or source traversal")
 
@@ -2711,7 +2744,7 @@ def check_format_output(procedures):
     check_reports(procedures, bodies)
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
-                         ("textInput", {"boundary"}), ("numberInput", {"boundary"}),
+                         ("textInput", {"boundary"}), ("numberInput", {"boundary"}), ("boundOperator", {"boundary"}),
                          ("runtimeEntry", {"emitProcs"}), ("resultDeclaration", {"emitModule"}), ("entryCall", {"emitModule"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
@@ -3412,15 +3445,15 @@ def check_unit_storage(procedures, buffers):
          [do("put", ["?:", "comparing", text("(cl_text_different("), text("cl_text_join(")])]],
         operand(0, 2), do("put", text(",")), operand(1, 2),
         guard("comparing", ["stream", call("put", call("operatorText", "k", 1))], ["return", 0]),
-        finish(["?:", "own", text(")"), text(").data")]))
+        finish(["?:", ["==", "mode", 3], text(")"), text(").data")]))
     emit_access = guard(index_or_slice,
         ["var", "byteAt", ["&&", kind("at"), ["!", at("extent", slot)]]],
         do("put", ["?:", "byteAt", text("((long long)(unsigned char)v"), ["?:", kind("slice"), text("(v"), text("v")]]),
         do("num", "idx"), do("put", ["?:", kind("slice"), text("+("), text("[")]),
         operand(0, 2), finish(["?:", "byteAt", text("])"), ["?:", kind("slice"), text("))"), text("]")]]))
     expr = bodies["showExpr"]
-    native = ["==", "mode", 2]
-    require(expr[1:2] == [["var", "idx", at("slot", "e")]] and expr[9:12] == [
+    native = "native"
+    require(expr[3:4] == [["var", "native", [">=", "mode", 2]]] and expr[1:2] == [["var", "idx", at("slot", "e")]] and expr[9:12] == [
         ["var", "x", at("child", args)], ["var", "y", at("child", ["+", args, 1])],
         guard(kind("#"), do("put", ["?:", native, text("((long long)cl_text_length("), text("#(")]),
               do("showExpr", "x", "mode"), finish(["?:", native, text("))"), text(")")]))],
@@ -5291,12 +5324,11 @@ def check_argument_layout(procedures, functions):
              num("offset"), action("put", select("width", "+j] || *end || v", "] || *end || v"))]
     failure = ["?:", "raw", ["text", ') cl_stop("argument-range");\n'], ["?:", ["!", "offset"], ["text", ") return r;\n"],
                select("width", ") return 2;\n    }\n", ") return 2;\n")]]
-    element = [num("j"), branch("width", [put("[j]")])]
     left, right = at("lower", "p"), at("upper", "p")
     bounds = [view, stream("numberInput", "width", writes, "mode"), branch("offset", parse),
-              *element, action("put", select("mode", "<", " < ")), action("showNumber", left, 2),
-              action("put", select("raw", "||v", " || v")), *element, action("put", select("mode", ">", " > ")),
-              action("showNumber", right, 2), action("put", failure)]
+              stream("boundOperator", "width", "mode", 0), stream_number(left, 2),
+              action("put", select("raw", "||v", " || v")),
+              stream("boundOperator", "width", "mode", 1), stream_number(right, 2), action("put", failure)]
     require(bodies["boundary"] == [
         declaration, ["var", "raw", [">=", "mode", 2]], ["var", "args", arity], signature,
         ["var", "j", 0], loop("j", "args", slot,
@@ -7067,7 +7099,10 @@ def check_range_flow(procedures):
     require(all(projection.intersection(p["uses"]) == {"residualRow"} for p in procedures
                 if p["proc"] == "projectEquations"), "unexpected nested range projection")
     raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
-    require(clients == {"inRange", "refine", "projectEquations"} and raw.keys() == set(RANGE_PROCEDURES),
+    # Addition uses only the row primitives, with no projection scratch.
+    require(all(projection.intersection(p["uses"]) == {"residualTerms", "rowExcess"}
+                for p in procedures if p["proc"] == "add"), "unexpected addition projection")
+    require(clients == {"inRange", "refine", "projectEquations", "add"} and raw.keys() == set(RANGE_PROCEDURES),
             "unexpected range projection clients")
 
     def body(name, args, code):
@@ -7150,7 +7185,7 @@ def check_range_flow(procedures):
 RANGE_FUNCTIONS = ("basisWidth", "equationColumn", "rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
                    "abs", "fitsCoefficient", "pivotScale", "zeroMultiple", "affineFact", "equationFact", "premiseSign",
                    "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
-                   "projectionPair", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
+                   "projectionPair", "projectFact", "coefficientExcess", "rowExcess")
 
 
 def check_range_rules(functions):
@@ -7189,10 +7224,6 @@ def check_range_rules(functions):
          uses=["FitsCoefficient"], full_post=True)
     rule("rowExcess", [["base", full], ["terms", full, [16]]], [0, 17 * peak],
          score(["base"] + [at("terms", j) for j in range(16)]), uses=["CoefficientExcess"])
-    diffs = [["-", at("a", j), ["*", "k", at("b", j)]] for j in range(16)]
-    rule("differenceTerms", [["dst", full, [16]], ["a", coef, [16]], ["b", coef, [16]], ["k", sign]], bit,
-         choose(["==", score(diffs), 0], 0, 1), writes=[["dst", j, d] for j, d in enumerate(diffs)],
-         uses=["ResidualTerms", "RowExcess"])
 
     # A quotient truncated toward zero is nonzero exactly when the
     # dividend has at least the magnitude of the nonzero divisor.
@@ -7206,22 +7237,21 @@ def check_range_rules(functions):
          choose(forward, exact, choose(inverse, ["/", "fact", "wanted"], 0)),
          ["!=", "fact", 0], [["plan", j, value] for j, value in enumerate(plan)])
 
-    # |fact/scale - wanted| <= 2m and |fact%scale| < m. With B = 4m
-    # both residues are nonnegative and vanish only at zero. Even all
-    # 32 residues together fit i64. Keep the two tests independent.
-    modulus = str(4 * m)
+    # The quotient is compared directly. Each remainder r satisfies
+    # |r| < m, so (r+B)%B lies in [0,B) and is zero iff r=0. Even 16
+    # terms fit i64. Keep the first four axes as an independent check.
+    modulus = 4 * m
 
-    def exact_block(begin, end):
-        residues = []
-        for j in range(begin, end):
-            fact = at("fact", j)
-            difference = ["-", ["/", fact, "scale"], at("wanted", j)]
-            for value in (difference, ["%", fact, "scale"]):
-                residues.append(["%", ["+", value, modulus], modulus])
-        return ["==", reduce(lambda a, b: ["+", a, b], residues), 0]
+    def residue(j):
+        return ["%", ["+", ["%", at("fact", j), "scale"], str(modulus)], str(modulus)]
 
+    checks = []
+    for start, end in ((0, 4), (4, 16)):
+        checks.extend(["==", ["/", at("fact", j), "scale"], at("wanted", j)] for j in range(start, end))
+        total = reduce(lambda a, b: ["+", a, b], map(residue, range(start, end)))
+        checks.append(["==", total, 0])
     rule("zeroMultiple", [["scale", coef], ["fact", coef, [16]], ["wanted", coef, [16]]], bit,
-         choose(["&&", exact_block(0, 4), exact_block(4, 16)]), ["!=", "scale", 0])
+         choose(reduce(lambda a, b: ["&&", a, b], checks)), ["!=", "scale", 0])
 
     marker, k = str(3*m + 1), "multiplier"
     domain = [str(-3*m), marker]
@@ -7908,6 +7938,8 @@ def check_trace_storage(procedures, functions):
                 ["if", "j", [["do", call("put", ["text", ","])]], []],
                 ["do", call("num", trace_operand())], advance]]],
             "traceExpr: wrong operand order or mode")
+    require(expr[21] == when(tag("num"), do("put", ["text", ',"value":']), do("showExpr", "e", 1))
+            and calls("traceExpr", "showExpr") == [["e", 1]], "traceExpr: incorrect numeric graph value")
     params = expr[23][2]
     read, write, both = (["text", mode] for mode in ("read", "write", "readwrite"))
     require(expr[20][1] == "binding" and expr[20][2][1] == ["do", call("num", "binding")]
@@ -8330,16 +8362,14 @@ def check_product_evidence(procedures, functions):
         ["while", "i", scan], ["return", "best"]], "offsetEvidence: incorrect offset evidence")
     shape = call("sumShape", "mode", "a", at("opaque", "a"), at("opaque", "b"),
                  at("lo", "a"), at("hi", "a"), at("lo", "b"), at("hi", "b"))
-    coefficients = [
-        ["var", "dropped", call("differenceTerms", vector("v"), vector("a"), vector("b"), ["-", "k"])],
-        ["set", at("opaque", "v"), "dropped"],
-        ["if", ["!", "dropped"], [["set", "v", call("refine", "v", "at")]], []]]
     linear = [
         ["set", at("origin", "v"), call("residualTerm", at("origin", "a"), at("origin", "b"), 0, ["-", "k"], 0)],
-        ["if", call("fitsCoefficient", at("origin", "v")), coefficients, [["set", at("opaque", "v"), 1]]]]
+        ["do", call("residualTerms", vector("v"), vector("a"), vector("b"), vector("b"), ["-", "k"], 0)],
+        ["if", call("rowExcess", at("origin", "v"), vector("v")), [["set", at("opaque", "v"), 1]],
+         [["set", at("opaque", "v"), 0], ["set", "v", call("refine", "v", "at")]]]]
     require(bodies["add"] == [
         ["var", "k", ["?:", "mode", "mode", 1]],
-        stop(["&&", sub, value_comparison("a", "b")], constant_row(0)),
+        stop(["&&", sub, call("sameTermOperand", "a", "b", -1)], constant_row(0)),
         ["var", "shape", shape], stop([">", "shape", 1], ["?:", ["==", "shape", 2], "a", "b"]),
         ["do", call("offsetEvidence", "a", "b", "k", 0)], sum_corner("left", -1, "lo", "hi"), sum_corner("right", 1, "hi", "lo"),
         ["if", ["!", at("sumLimits", 2)], [
@@ -8953,7 +8983,7 @@ def check_term_evidence(procedures):
     from prove_runtime import require
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in TERM_PROCEDURES}
     require(set(TERM_PROCEDURES) == bodies.keys(), "missing term procedure")
-    for rule, callers in (("sameTermOperand", {"compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
+    for rule, callers in (("sameTermOperand", {"add", "compareValues", "arithmeticTerm", "unpackDigit", "rejoinParts",
                                                "symbolic", "readCell", "compareReads", "sameTermOperand", "matchCell", "knownOrder"}),
                           ("operandProbe", {"sameTermOperand"}), ("sharedOperand", {"sameTermOperand", "compareValues"}),
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
@@ -9786,8 +9816,8 @@ def check_scope_index(bodies):
         ["var", "at", ["?:", is_arg, at("argLine", param), at("nodeIdLine", node)]],
         guard(["||", ["==", "name", ["text", "result"]], at("fnIndex", "name")], issue("at", "reserved", "name")),
         ["if", is_arg, [["var", "p", param], ["var", "d", parameter_row("p")],
-            guard(at("extent", "d"), ["do", call("linkView", cell("varLo", "d"), cell("varHi", "d"),
-                cell("varUnit", "d"), at("lower", "p"), at("upper", "p"), at("paramUnit", "p"))])], []],
+            ["do", call("linkView", cell("varLo", "d"), cell("varHi", "d"),
+                cell("varUnit", "d"), at("lower", "p"), at("upper", "p"), at("paramUnit", "p"))]], []],
         ["set", "n", declare("name")], guard(["!", "n"], issue("at", "duplicate", "name"))]],
         ["set", at("local", ["+", ["*", "f", 64], "n"]), ["text", "result"]]),
         "link: incorrect scope row or view")

@@ -497,7 +497,7 @@ unverified proc emitProcs(entry) uses [boundaryUse,ownedText,emitJoin,emitSpan,s
 // All native entries decode and validate their arguments before the
 // precondition and call. Modes 0/1 select a module or command, 2/3
 // select the ordinary runtime wrapper or its direct output variant.
-unverified proc boundary(f,mode) uses [parameterRow,paramUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,showNumber,moduleSignature,numberInput,textInput,entryOffset] {
+unverified proc boundary(f,mode) uses [parameterRow,paramUnit,rangeGuard,extent,updateCount,spec,cname,fnName,put,arity,num,lower,upper,showNumber,moduleSignature,numberInput,boundOperator,textInput,entryOffset] {
     [spec,f] var s = spec[f];
     [mode] var raw = mode>=2;
     [arity,f] var args = arity[f];
@@ -526,10 +526,11 @@ unverified proc boundary(f,mode) uses [parameterRow,paramUnit,rangeGuard,extent,
                 [put] put("],&end,10);\n    if (errno || end==argv["); [num,offset] num(offset);
                 [put,width] put(width ? "+j] || *end || v" : "] || *end || v");
             }
-            [num,j] num(j); [width] if (width) { [put] put("[j]"); }
-            [put,mode] put(mode ? "<" : " < "); [showNumber,lower,p] showNumber(lower[p],2);
-            [put,raw] put(raw ? "||v" : " || v"); [num,j] num(j); [width] if (width) { [put] put("[j]"); }
-            [put,mode] put(mode ? ">" : " > "); [showNumber,upper,p] showNumber(upper[p],2);
+            [put,boundOperator,j,width,mode] stream put(boundOperator("0123456789",j,width,mode,0));
+            [put,showNumber,lower,p] stream put(showNumber(lower[p],2,"9876543210123456789"));
+            [put,raw] put(raw ? "||v" : " || v");
+            [put,boundOperator,j,width,mode] stream put(boundOperator("0123456789",j,width,mode,1));
+            [put,showNumber,upper,p] stream put(showNumber(upper[p],2,"9876543210123456789"));
             [put,raw,offset,width] put(raw ? ") cl_stop(\"argument-range\");\n" : !offset ? ") return r;\n" :
                 width ? ") return 2;\n    }\n" : ") return 2;\n");
         } }
