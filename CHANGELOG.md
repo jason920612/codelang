@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.310
+
+[視窗事件](tools/WINDOW.md)範例讓 Windows 視窗和 AMD64 無視窗重播共用相機狀態轉移。支援尺寸、焦點、拖曳、按鍵、計時、重繪和關閉。完成 [#19](https://github.com/jason920612/codelang/issues/19)。[審查範圍](AUDIT.md#1310-amd64-視窗事件與相機)
+
 ## 1.309
 
 [雙向 C 介面](tools/ABI.md#匯入一個具名的-c-回呼)支援由宿主綁定一個具名讀取回呼。版本 2 在呼叫前核對前置條件和提供者狀態，返回後核對回覆長度和數值。保留版本 1 的匯出呼叫方式。完成 [#17](https://github.com/jason920612/codelang/issues/17) 的具名匯入與匯出。[審查紀錄](AUDIT.md#1309-amd64-外部讀取回呼)

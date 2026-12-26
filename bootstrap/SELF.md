@@ -171,6 +171,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/foreign.clproj weightedPoint --library --separate -o weighted.so` 建置需要宿主提供 `readWeights` 的入口。使用 `events examples/foreign.clproj` 核對[外部來源及借用約定](tools/ABI.md#匯入一個具名的-c-回呼)。
 
+用 `./clself build examples/window_replay.clproj windowStep --strict --separate -o replay` 重播相機輸入。Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe` 開啟[互動視窗](tools/WINDOW.md)。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop
