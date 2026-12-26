@@ -71,16 +71,18 @@ proc mQueryMode implements MachineQueryMode {
 // A direct link from the project graph to the same binding ID emitted
 // by localGraph. The ordinal is zero-based, the binding is one-based.
 intent RecordReport(owner:string, instance:string, schema:string, binding:1..8,
-        ordinal:1..8, qualified:string, digits:string) -> string {
+        ordinal:1..8, qualified:string, digits:string, trail:string) -> string {
     uses [];
     requires #owner>0 && #owner<=63 && #instance>0 && #instance<=63 && #schema>0 && #schema<=63 &&
-        #qualified>0 && #qualified<=63 && digits=="0123456789";
+        #qualified>0 && #qualified<=63 && digits=="0123456789" && #trail<=1980;
     ensures result=="{\"function\":\""+owner+"\",\"binding\":"+digits[binding:binding+1]+
-        ",\"record\":\""+instance+"\",\"type\":\""+schema+"\",\"name\":\""+qualified+"\",\"position\":"+digits[ordinal-1:ordinal]+"}";
+        ",\"record\":\""+instance+"\",\"type\":\""+schema+"\",\"name\":\""+qualified+"\",\"position\":"+digits[ordinal-1:ordinal]+
+        (trail=="" ? "" : ",\"nested\":["+trail+"]")+"}";
 }
 fn mRecordReport implements RecordReport {
-    return [owner,digits,binding,instance,schema,ordinal,qualified] = "{\"function\":\""+owner+"\",\"binding\":"+digits[binding:binding+1]+
-        ",\"record\":\""+instance+"\",\"type\":\""+schema+"\",\"name\":\""+qualified+"\",\"position\":"+digits[ordinal-1:ordinal]+"}";
+    return [owner,digits,binding,instance,schema,ordinal,qualified,trail] = "{\"function\":\""+owner+"\",\"binding\":"+digits[binding:binding+1]+
+        ",\"record\":\""+instance+"\",\"type\":\""+schema+"\",\"name\":\""+qualified+"\",\"position\":"+digits[ordinal-1:ordinal]+
+        (trail=="" ? "" : ",\"nested\":["+trail+"]")+"}";
 }
 
 // Cursor zero starts the query. A single-function request is rejected
@@ -110,7 +112,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -283,8 +285,9 @@ unverified proc machine() uses [mRecords,spec,parameter,mRecordReport,eTop,op,ta
                 [mRecords,p] var shape = mRecords[65536+p];
                 [shape] if (shape) {
                     [emittedField] if (emittedField) { [put] put(","); }
-                    [put,mRecordReport,fnName,owner,mRecords,parameter,p,shape,n] stream put(
-                        mRecordReport(fnName[owner],mRecords[parameter[p]],shape/16,n+1,shape%16,parameter[p],"0123456789"));
+                    [put,mRecordReport,fnName,owner,mRecords,parameter,p,shape,n,mRecordSymbol] stream put(
+                        mRecordReport(fnName[owner],mRecords[parameter[p]],shape/16,n+1,shape%16,parameter[p],"0123456789",
+                            mRecords[mRecordSymbol(shape/16,parameter[p],3)]));
                     [] emittedField = 1;
                 }
                 [n] n = n+1;

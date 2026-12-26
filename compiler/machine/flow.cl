@@ -1,3 +1,64 @@
+// A loop region stores the 20-bit first index and 21-bit limit.
+// The exclusive end can equal 1048576. A forwarded assignment
+// first selects a cell inside the fixed view, then shifts the region by
+// the possible slice starts. Zero masks the whole owner.
+intent ProjectRegion<i64>(startLow:-1..1048575, startHigh:-1..1048575, width:1..1024,
+        firstIndex:0..1048575, pastIndex:0..1048576, capacity:1024..1048576) -> 0..2199022206976 {
+    uses [];
+    ensures result==(startLow<0 || startHigh<startLow || startHigh+width>capacity || startLow+width>capacity ? 0 :
+        firstIndex<pastIndex && pastIndex<=width ?
+            (startLow+firstIndex)*2097152+startHigh+pastIndex :
+            startLow*2097152+startHigh+width)
+        && (result==0 || result/2097152<result%2097152 && result%2097152<=1048576);
+}
+proc projectRegion implements ProjectRegion {
+    [startLow,startHigh,width,capacity] if (startLow<0 || startLow>=startHigh+1 || startHigh>=capacity+1-width || startLow>=capacity+1-width) { [] return 0; }
+    [firstIndex,pastIndex,width] if (firstIndex>=pastIndex || firstIndex>=width || pastIndex>width) {
+        [startLow,startHigh,width] return startLow*2097152+(startHigh+width);
+    }
+    [startLow,firstIndex] var first:0..1048575 = startLow+firstIndex;
+    [first,startHigh,startLow,pastIndex,firstIndex] var limit:1..1048576 =
+        first+((startHigh-startLow)+(pastIndex-firstIndex));
+    [first,limit] return first*2097152+limit;
+}
+
+// Loop records have their own bank. Keep the previous version above
+// the two endpoints, without changing the ordinary store representation.
+intent MaskRegion<i64>(head[1]:-16383..131056, record[1]:0..324226187821842431,
+        used[1]:0..8191, site:1..8191, span:0..2199022206976) -> 0..0 {
+    uses [];
+    requires (head[0]<= -8193 || head[0]>= -used[0]) &&
+        (span==0 || span/2097152<span%2097152 && span%2097152<=1048576);
+    updates head[0] = span==0 || used[0]==8191 ? -8192-site : -1-used[0];
+    updates record[0] = span==0 || used[0]==8191 ? record[0] : (head[0]+16384)*2199023255552+span;
+    updates used[0] = span==0 || used[0]==8191 ? used[0] : used[0]+1;
+    ensures result==0;
+}
+proc maskRegion implements MaskRegion {
+    [span,used] var whole = span==0 || used[0]==8191 ? 1 : 0;
+    [record,whole,head,span] record[0] = whole==1 ? record[0] : (head[0]+16384)*2199023255552+span;
+    [head,whole,site,used] head[0] = whole==1 ? -8192-site : -1-used[0];
+    [used,whole] used[0] = whole==1 ? used[0] : used[0]+1;
+    [] return 0;
+}
+
+intent RegionParent<i64>(entry:2199023255552..324226187821842431) -> -16383..131056 {
+    uses [];
+    ensures result==entry/2199023255552-16384;
+}
+fn regionParent implements RegionParent {
+    return [entry] = entry/2199023255552-16384;
+}
+
+intent OutsideWindow<i64>(left:0..1048575, right:0..1048575, entry:2199023255552..324226187821842431) -> 0..1 {
+    uses [];
+    requires left<=right && entry/2097152%1048576<entry%2097152 && entry%2097152<=1048576;
+    ensures result==(left<entry%2097152 && right>=entry/2097152%1048576 ? 0 : 1);
+}
+fn outsideWindow implements OutsideWindow {
+    return [left,right,entry] = right<entry/2097152%1048576 || left>=entry%2097152 ? 1 : 0;
+}
+
 // A heap array takes its length from an immutable parameter, like a
 // named static extent, but may hold up to 1048576 cells. A failed
 // declaration preserves the marker left by the parser.
@@ -465,7 +526,7 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
@@ -473,23 +534,21 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
         [i,regionHistory,stores] var entry = i<0 ? regionHistory[-1-i] : stores[i];
-        [historyFirst,entry] var first = historyFirst(entry);
-        [historySecond,entry] var second = historySecond(entry);
         [] var match = -1;
         [i] if (i<0) {
             [revisit] if (revisit) {
                 [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
                 [] revisit = 0;
             }
-            // Regions end at cell 1024. A heap read can lie beyond it.
-            [lo,x] if (lo[x]>1023) { [] match = 0; }
-            else {
-                [outsideRegion,lo,x,hi,first,second] if (outsideRegion(lo[x],hi[x]>1023 ? 1023 : hi[x],first,second)) { [] match = 0; }
+            [outsideWindow,lo,x,hi,entry] if (outsideWindow(lo[x],hi[x],entry)) { [] match = 0; }
+        } else {
+            [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
+            [match] if (match==1) {
+                [checked,refine,copyVal,historySecond,entry,at] return checked(refine(copyVal(historySecond(entry),0),at),at);
             }
-        } else { [matchCell,x,first,at] match = matchCell(x,first,at); }
-        [match] if (match==1) { [checked,refine,copyVal,second,at] return checked(refine(copyVal(second,0),at),at); }
+        }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
-        [historyPrevious,entry] i = historyPrevious(entry);
+        [i,regionParent,historyPrevious,entry] i = i<0 ? regionParent(entry) : historyPrevious(entry);
     }
     [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
@@ -498,7 +557,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskWrite,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -532,13 +591,13 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
                         [op,key,target] var src = op[key]=="id" ? target[key] : -1;
                         [src,key,op] var known = src>=0 || !key || op[key]=="num";
                         [key,val] var value = !key ? 0 : val[key];
-                        [projectWrite,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectWrite(
+                        [heapCells,d,projectRegion,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectRegion(
                             writeBound(src<0 ? value : src ? varLo[src] : low[slot[key]],lower[formal],known,formal!=0,0),
                             writeBound(src<0 ? value : src ? varHi[src] : high[slot[key]],upper[formal],known,formal!=0,1),
-                            offset ? 1 : width,span/32768,span%32768);
+                            offset ? 1 : width,span/2097152,span%2097152,!offset && heapCells[d] ? 1048576 : 1024);
                         [offset] offset = offset-1;
                     }
-                    [maskWrite,lastStore,d,regionHistory,regionCount,site,span] maskWrite(
+                    [maskRegion,lastStore,d,regionHistory,regionCount,site,span] maskRegion(
                         lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {
                     [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {

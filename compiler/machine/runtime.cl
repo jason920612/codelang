@@ -791,9 +791,9 @@ unverified proc mFinish(terminalSlot) uses [mEmit,mLocal,mRaw,mRip,mWindows,mImm
 // Every array is one mapping of 8*cells+8 bytes, so even an empty array
 // has an address and the system returns each mapping when it is freed.
 // Both entries preserve all registers other than RAX, RCX and RDX.
-unverified proc mHeap() uses [mWindows,mHeapImports,mMark,mRaw,mApi,mRip,mLit] {
+unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
     [mWindows] if (mWindows[0]) {
-        [mHeapImports] mHeapImports();
+        [mImports] mImports(1);
         [mMark] mMark("alloc");
         [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
         // VirtualAlloc(NULL, bytes, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)

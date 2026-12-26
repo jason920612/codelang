@@ -104,7 +104,7 @@ proc mMoveHead implements MachineMoveHead {
 }
 
 // Splitting a negative value via -1-value keeps INT64_MIN in range.
-// The upper word is signed. mDword writes its low 32 bits.
+// The upper word is signed. mWordPacket encodes its low 32 bits.
 intent MachineUpperWord<i64>(value:-9223372036854775808..9223372036854775807) -> -2147483648..2147483647 {
     uses [];
     ensures result==(value<0 ? -1-((-1-value)/4294967296) : value/4294967296) &&
@@ -338,6 +338,62 @@ proc mRipPacket implements MachineRipPacket {
     [probe,room] return 4<=room ? probe : 0;
 }
 
+// The same writer handles instruction fragments, header fields,
+// relocation displacements and data. A packet always includes its
+// marker, even if all payload bytes are zero.
+intent MachineOctetPacket(value:0..255) -> 256..511 {
+    uses [];
+    ensures result==256+value && result/256==1;
+}
+proc mOctetPacket implements MachineOctetPacket {
+    [value] return 256+value;
+}
+
+// Normalize the low word without negating INT64_MIN. Four divisions
+// by 256 must leave just the marker.
+intent MachineWordPacket<i64>(value:-9223372036854775808..9223372036854775807) -> 4294967296..8589934591 {
+    uses [];
+    ensures result==4294967296+(value%4294967296+4294967296)%4294967296 &&
+        result/4294967296==1;
+}
+proc mWordPacket implements MachineWordPacket {
+    [value] var bits = (value%4294967296+4294967296)%4294967296;
+    [bits] return 4294967296+bits;
+}
+
+// Whitespace preserves the pending high nibble. -1 is empty, -2 is
+// invalid. A value above 255 is a complete one-byte packet.
+intent MachineHexStep(half:-1..15, c:0..255) -> -2..511 {
+    uses [MachineOctetPacket];
+    ensures result==(c==32 || c>=9 && c<=13 ? half :
+        c>=48 && c<=57 ? (half<0 ? c-48 : 256+16*half+c-48) :
+        c>=97 && c<=102 ? (half<0 ? c-87 : 256+16*half+c-87) : -2) &&
+        (result<=15 || result>=256);
+}
+proc mHexStep implements MachineHexStep {
+    [c] if (c==32 || c>=9 && c<=13) { [half] return half; }
+    [c] var nibble = c>=48 && c<=57 ? c-48 : c>=97 && c<=102 ? c-87 : -1;
+    [nibble] if (nibble<0) { [] return -2; }
+    [half] if (half<0) { [nibble] return nibble; }
+    [mOctetPacket,half,nibble] return mOctetPacket(16*half+nibble);
+}
+
+// One image per invocation. The two banks hold one byte per cell.
+buffer mImage[1048576];
+buffer mImage2[1048576];
+buffer mPos[1];
+buffer mBias[1];
+buffer mNext[1];
+buffer mSymbols[262144];
+buffer mRefs[524288];
+buffer mRefCount[1];
+buffer mZero[1];
+buffer mLiteral[65536];
+buffer mValues[65536];
+buffer mValueCount[1];
+buffer mDataBytes[1];
+buffer mPage[1];
+
 // The checked constructors limit output to seven bytes. Only the
 // selection of the backing bank and the replay loop remain here.
 unverified proc mEmit(packet) uses [mWriteOctet,mPos,mImage,mImage2,mError] {
@@ -355,11 +411,25 @@ unverified proc mEmit(packet) uses [mWriteOctet,mPos,mImage,mImage2,mError] {
     [] return 0;
 }
 
-unverified proc mImm(reg,value) uses [mMoveHead,mEmit,mUpperWord,mDword] {
+unverified proc mRaw(hex) uses [byte,len,mHexStep,mEmit,mError] {
+    [] var i = 0;
+    [] var half = -1;
+    [len,hex] var n = len(hex);
+    [i,n] while (i<n) {
+        [mHexStep,half,byte,hex,i] half = mHexStep(half,byte(hex,i));
+        [half] if (half== -2) { [mError] return mError("invalid hex"); }
+        [half] if (half>=256) { [mEmit,half] mEmit(half); [] half = -1; }
+        [i] i = i+1;
+    }
+    [half] if (half>=0) { [mError] return mError("incomplete hex"); }
+    [] return 0;
+}
+
+unverified proc mImm(reg,value) uses [mMoveHead,mEmit,mUpperWord,mWordPacket] {
     [mMoveHead,reg,value] var head = mMoveHead(reg,value);
     [mEmit,head] mEmit(head);
-    [mDword,value] mDword(value);
-    [head,mDword,value,mUpperWord] return head>=16777216 ? 0 : mDword(mUpperWord(value));
+    [mEmit,mWordPacket,value] mEmit(mWordPacket(value));
+    [mEmit,head,mWordPacket,value,mUpperWord] return head>=16777216 ? 0 : mEmit(mWordPacket(mUpperWord(value)));
 }
 
 // The caller supplies the same name to all three independent tables.

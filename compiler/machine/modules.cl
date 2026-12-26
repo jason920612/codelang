@@ -690,7 +690,7 @@ intent RecordForm<i64>(words[4]:524288..67658620665855, phase:0..3, place:0..2,
     ensures result==((words[0]/65536)%8!=1 || (words[1]/65536)%8!=4 || (words[2]/65536)%8!=1 ? 0 :
         words[1]%65536==dot ? (phase==3 || phase==2 && place>0 ? 1 : 0) :
         phase!=3 || place!=1 ? 0 : words[1]%65536==colon ? 2 :
-        words[1]%65536==left && (words[3]/65536)%8==4 && words[3]%65536==right ? 3 : 0);
+        words[1]%65536==left && (words[3]/65536)%8==4 && (words[3]%65536==right || words[3]%65536==dot) ? 3 : 0);
 }
 proc mRecordForm implements RecordForm {
     [tokenKind,words] if (tokenKind(words[0])!=1 || tokenKind(words[1])!=4 || tokenKind(words[2])!=1) { [] return 0; }
@@ -698,7 +698,8 @@ proc mRecordForm implements RecordForm {
     [middle,dot] if (middle==dot) { [phase,place] return phase==3 || phase==2 && place>0 ? 1 : 0; }
     [phase,place] if (phase!=3 || place!=1) { [] return 0; }
     [middle,colon] if (middle==colon) { [] return 2; }
-    [middle,left,tokenKind,words,tokenText,right] return middle==left && tokenKind(words[3])==4 && tokenText(words[3])==right ? 3 : 0;
+    [middle,left,tokenKind,words,tokenText,right,dot] return middle==left && tokenKind(words[3])==4 &&
+        (tokenText(words[3])==right || tokenText(words[3])==dot) ? 3 : 0;
 }
 
 // Prefix and member were separately checked as source identifiers.
@@ -747,16 +748,17 @@ proc mRecordEnd implements RecordEnd {
     [stop,width] return stop+width;
 }
 
-// The two keys live outside the source identifier space. A colon
+// These keys live outside the source identifier space. A colon
 // separates a type from its qualified name. A slash associates the
 // root with its intent, even if the implementation is parsed first.
-intent RecordSymbol(owner:string, name:string, isField:0..1) -> string {
+// @ selects a direct member and > selects the leaf's type trail.
+intent RecordSymbol(owner:string, name:string, space:0..3) -> string {
     uses [];
     requires #owner>0 && #owner<=63 && #name>0 && #name<=63;
-    ensures result==(isField==1 ? owner+":"+name : owner+"/"+name);
+    ensures result==owner+(space==0 ? "/" : space==1 ? ":" : space==2 ? "@" : ">")+name;
 }
 fn mRecordSymbol implements RecordSymbol {
-    return [owner,isField,name] = owner+(isField==1 ? ":" : "/")+name;
+    return [owner,space,name] = owner+(space==0 ? "/" : space==1 ? ":" : space==2 ? "@" : ">")+name;
 }
 
 // Positive entries have a declaration, negative ones require a later
@@ -817,32 +819,100 @@ fn mRecordReference implements RecordReference {
         before=="buffer" || before=="@" || afterName=="(" ? 0 : 1;
 }
 
-// Record fields can refer to an enum declared later. Gather the only
-// possible width for each unit, or -1 if no complete enum could fit.
-// Non-enum units are never constrained by this scratch entry.
-intent RecordDomainKey(name:string) -> string {
+// Keep the next definition in the consumed record keyword. The low
+// bit distinguishes templates that need a flattened copy. An unfinished
+// type starts with the negative position of its opening parenthesis.
+intent RecordRegister<i64>(head[1]:0..1048575, entry[1]:-1048575..0, linkCell[1]:0..67658620665855,
+        opening:2..1048575, nested:0..1) -> 0..0 {
     uses [];
-    requires #name>0 && #name<=1025;
-    ensures result=="#"+name;
-}
-fn mRecordDomainKey implements RecordDomainKey {
-    return [name] = "#"+name;
-}
-
-intent RecordDomain<i64>(width[1]:-1..65534, minimum:-9223372036854775808..9223372036854775807,
-                         maximum:-9223372036854775808..9223372036854775807) -> 0..0 {
-    uses [];
-    updates width[0] = minimum!=0 || maximum<0 || maximum>=65534 ? -1 :
-        (width[0]==0 || width[0]==maximum+1 ? maximum+1 : -1);
+    requires head[0]<opening && entry[0]==0;
+    updates entry[0] = -opening;
+    updates linkCell[0] = head[0]*2+nested;
+    updates head[0] = opening;
     ensures result==0;
 }
-proc mRecordDomain implements RecordDomain {
-    [minimum,maximum] if (minimum!=0 || maximum<0 || maximum>=65534) {
-        [width] width[0] = -1;
-        [] return 0;
-    }
-    [width,maximum] width[0] = width[0]==0 || width[0]==maximum+1 ? maximum+1 : -1;
+proc mRecordRegister implements RecordRegister {
+    [head] var prior = head[0];
+    [linkCell,prior,nested] linkCell[0] = prior*2+nested;
+    [entry,opening] entry[0] = -opening;
+    [head,opening] head[0] = opening;
+    [linkCell,prior,nested,opening] assert linkCell[0]/2==prior && linkCell[0]%2==nested && prior<opening;
     [] return 0;
+}
+
+// A positive return starts a visit. The active entry holds the
+// parent's position plus one until publication. Re-entering an active
+// type is a cycle. A completed layout is never visited twice.
+intent RecordVisit<i64>(entry[1]:-1048575..17592186044415, parent:0..1048575) -> -2..1048575 {
+    uses [];
+    updates entry[0] = entry[0]<0 ? parent+1 : entry[0];
+    ensures result==(entry[0]<0 ? -entry[0] : entry[0]==0 ? -2 : entry[0]<=1048576 ? -1 : 0);
+}
+proc mRecordVisit implements RecordVisit {
+    [entry] var old = entry[0];
+    [entry,old,parent] entry[0] = old<0 ? parent+1 : old;
+    [old] if (old<0) { [old] return -old; }
+    [old] return old==0 ? -2 : old<=1048576 ? -1 : 0;
+}
+
+intent RecordPublish<i64>(entry[1]:1..17592186044415, layout:16777216..17592186044415) -> 0..1048575 {
+    uses [];
+    requires entry[0]<=1048576;
+    updates entry[0] = layout;
+    ensures result==entry[0]-1;
+}
+proc mRecordPublish implements RecordPublish {
+    [entry] var parent = entry[0]-1;
+    [entry,layout] entry[0] = layout;
+    [parent] return parent;
+}
+
+// Materialize a single word beyond the retained input. The exclusive
+// limit protects the next free cell for the trailing end marker.
+intent RecordAppend<i64>(cell[1]:0..67658620665855, originalEnd:0..1048575,
+        dest:0..1048575, stop:1..1048575, word:524288..67658620665855) -> 1..1048575 {
+    uses [];
+    requires originalEnd<dest && dest<stop;
+    updates cell[0] = word;
+    ensures result==dest+1 && result<=stop && result>originalEnd;
+}
+proc mRecordAppend implements RecordAppend {
+    [cell,word] cell[0] = word;
+    [dest] return dest+1;
+}
+
+// Neither a qualified leaf nor a formal descriptor identifies the
+// boundary of a projection. Distinguish T{x}.p.q from T{x.p}.q.
+intent RecordProjection(schema:string, instance:string, member:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #instance>0 && #instance<=63 && #member>0 && #member<=63;
+    ensures result==schema+":"+instance+"/"+member;
+}
+fn mRecordProjection implements RecordProjection {
+    return [schema,instance,member] = schema+":"+instance+"/"+member;
+}
+
+// Check every intermediate instance against its parent's declared
+// field. A preceding projection leaves a negative type claim.
+intent RecordChild(declared:0..65536, claim:-65536..65536) -> 0..65535 {
+    uses [];
+    ensures result==(declared>1 && (claim==0 || claim== -declared) ? declared-1 : 0);
+}
+proc mRecordChild implements RecordChild {
+    [declared] if (declared<=1) { [] return 0; }
+    [claim,declared] return claim==0 || claim== -declared ? declared-1 : 0;
+}
+
+// A qualified name fits in 63 bytes. With at least one byte per
+// component and one dot between names, at most 30 intermediate types
+// can contribute 66 bytes each to the ordered list.
+intent RecordTrail(prior:string, childName:string) -> string {
+    uses [];
+    requires #prior<=1914 && #childName>0 && #childName<=63;
+    ensures result==prior+(prior=="" ? "\"" : ",\"")+childName+"\"";
+}
+fn mRecordTrail implements RecordTrail {
+    return [prior,childName] = prior+(prior=="" ? "\"" : ",\"")+childName+"\"";
 }
 
 // Publishing the signature needs both the right schema and the exact
@@ -980,12 +1050,13 @@ buffer mEnumIndex[65536];
 // Record templates refer to the retained manifest tokens. Slot zero
 // enables expansion only for projects that actually declare records.
 // Plain identifiers select layouts. Qualified spellings denote roots,
-// type:root.member stores a negative field descriptor, intent/root a
-// declaration or pending claim, and #unit a width. No punctuation is
-// allowed in source identifiers. Slots 65536+p hold the formal shapes.
+// type:root.member stores a negative formal descriptor, type:path/member
+// a projection, and intent/path a declaration or pending claim. Direct
+// members use type@member and type>key retains intermediate type names.
+// Slots 65536+p hold the formal shapes.
 buffer mRecords[73736];
 
-unverified proc manifest(root) uses [mRecordDomain,mRecordDomainKey,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1058,35 +1129,44 @@ unverified proc manifest(root) uses [mRecordDomain,mRecordDomainKey,mRecords,cur
             [schema,mRecords,mEnumIndex] if (schema=="string" || mRecords[schema] || mEnumIndex[schema]) {
                 [issue,schemaLine,schema] issue(schemaLine,"record-name",schema);
             }
-            // Read the real signature once, even for an unused type.
-            // Every use is read again under its enclosing arithmetic width.
-            [cursor] var begin = cursor[0]+1;
-            [wide] wide[1] = 1;
-            [readParams] readParams(1);
-            [inputs] var fieldCount = inputs[1];
-            [fieldCount] if (!fieldCount) { [issue,schemaLine,schema] issue(schemaLine,"empty-record",schema); }
-            [mRecords,schema,mRecordLayout,begin,cursor,fieldCount] mRecords[schema] =
-                mRecordLayout(begin,cursor[0]-1,fieldCount);
-            [mRecords] mRecords[0] = 1;
-            [fieldCount] while (fieldCount) {
-                [fieldCount] fieldCount = fieldCount-1;
-                [fieldCount] var p = 8+fieldCount;
-                [parameterRow,p] var d = parameterRow(p);
-                [] var earlier = 8;
-                [earlier,p] while (earlier<p) {
-                    [parameter,earlier,p] if (parameter[earlier]==parameter[p]) {
-                        [issue,argLine,p,parameter] issue(argLine[p],"duplicate-field",parameter[p]);
+            // Index complete top-level names first, including unused
+            // declarations. The ordinary parameter reader checks all
+            // leaf syntax and ranges after the type graph is available.
+            [cursor] var opening = cursor[0];
+            [need] need("(");
+            [] var nested = 0;
+            [] var another = 1;
+            [peek,currentToken] if (peek(currentToken,"$string")==")") { [issue,schemaLine,schema] issue(schemaLine,"empty-record",schema); }
+            // Every direct member needs at least one parameter slot.
+            // Bound the number of child visits before expansion starts.
+            [] var members = 0;
+            [another] while (another) {
+                [members,nextIndex] members = nextIndex(members,9);
+                [members] if (!members) { [error] error("arity"); }
+                [readWord] var fieldKey = readWord(-2);
+                [] var childType = 0;
+                [readWord,tokenKind,currentToken,tokenText] if (readWord(":") && tokenKind(currentToken[0])==1 &&
+                        tokenText(currentToken[0])!="string") {
+                    [readWord] childType = readWord(-2);
+                    [] nested = 1;
+                } else {
+                    [peek,currentToken] var partWord = peek(currentToken,"$string");
+                    [partWord] while (partWord && partWord!="," && partWord!=")" && partWord!=";") {
+                        [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [error] error("record-syntax"); }
+                        [readWord] readWord(0);
+                        [peek,currentToken] partWord = peek(currentToken,"$string");
                     }
-                    [earlier] earlier = earlier+1;
                 }
-                [paramUnit,p] if (paramUnit[p]) {
-                    [mRecordDomain,mRecords,mRecordDomainKey,paramUnit,p,lower,upper] mRecordDomain(
-                        mRecords[mRecordDomainKey(paramUnit[p]),1],lower[p],upper[p]);
+                [mRecordClaim,mRecords,mRecordSymbol,schema,fieldKey,childType] var accepted = mRecordClaim(
+                        mRecords[mRecordSymbol(schema,fieldKey,2),1],childType,0);
+                [accepted] if (!accepted) {
+                    [issue,schemaLine,fieldKey] issue(schemaLine,"duplicate-field",fieldKey);
                 }
-                [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine] mRecordRetire(
-                    parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1]);
+                [readWord] another = readWord(",");
             }
-            [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
+            [need] need(")");
+            [mRecordRegister,mRecords,schema,tokens,opening,nested] mRecordRegister(
+                mRecords[0,1],mRecords[schema,1],tokens[opening-2,1],opening,nested);
         } else {
             [fieldIndex] if (fieldIndex==5) {
                 [row,currentToken] var enumLine = row(currentToken);
@@ -1130,15 +1210,90 @@ unverified proc manifest(root) uses [mRecordDomain,mRecordDomainKey,mRecords,cur
         [need] need(";");
     }
 
-    [mRecords] if (mRecords[0]) {
-        [mEnums] var check = mEnums[0];
-        [check] while (check) {
-            [mEnums,check] var tag = mEnums[check];
-            [mRecords,mRecordDomainKey,tag] var required = mRecords[mRecordDomainKey(tag)];
-            [required,mEnumIndex,tag] if (required && required!=mEnumIndex[tag]/65536) { [issue,tag] issue(1,"enum-range",tag); }
-            [check] check = check-1;
+    // Resolve child layouts before publishing the enclosing layout.
+    // The active entries themselves carry the return addresses. Retry
+    // only this definition when a child finishes. Incomplete copies
+    // at the tail are disposable and never visible to any signature.
+    [limitId] var tail = limitId+1;
+    [mRecords] var head = mRecords[0];
+    [head] while (head) {
+        [mRecordVisit,mRecords,tokenText,tokens,head] var opening = mRecordVisit(mRecords[tokenText(tokens[head-1]),1],0);
+        [opening] while (opening>0) {
+            [tokenText,tokens,opening] var schema = tokenText(tokens[opening-1]);
+            [opening] var begin = opening;
+            [] var wait = 0;
+            [tokens,opening] if (tokens[opening-2]%2) {
+                [tail] if (tail>1048575) { [issue,schema] issue(1,"limit",schema); }
+                [tail] begin = tail;
+                [tail] var dest = tail;
+                [opening] var pos = opening;
+                [] var copying = 1;
+                [copying,wait] while (copying && !wait) {
+                    [tokens,pos] var word = tokens[pos];
+                    [tokenText,word] var name = tokenText(word);
+                    [tokenKind,word,name] copying = tokenKind(word)!=4 || name!=")";
+                    [pos] var first = pos;
+                    [pos] var stop = pos+1;
+                    [] var childType = 0;
+                    [pos,opening,peek,tokens] if (pos==opening+1 || peek(tokens[pos-1,1],"$string")==",") {
+                        [mRecords,mRecordSymbol,schema,name] childType = mRecords[mRecordSymbol(schema,name,2)]-1;
+                    }
+                    [childType] if (childType) {
+                        [mRecordVisit,mRecords,childType,opening] wait = mRecordVisit(mRecords[childType,1],opening);
+                        [wait] if (wait<0) {
+                            [issue,tokenPosition,word,wait,childType] issue(tokenPosition(word),wait== -1 ? "record-cycle" : "record-type",childType);
+                        }
+                        [wait] if (!wait) {
+                            [mRecords,childType] first = mRecords[childType]/16/1048576;
+                            [mRecords,childType] stop = mRecords[childType]/16%1048576;
+                        }
+                    }
+                    [wait] if (!wait) {
+                        [mRecordEnd,dest,stop,first] var bound = mRecordEnd(dest,stop-first);
+                        [bound] if (bound<0) { [issue,tokenPosition,word,schema] issue(tokenPosition(word),"limit",schema); }
+                        [first] var src = first;
+                        [src,stop] while (src<stop) {
+                            [tokens,src] var copied = tokens[src];
+                            [childType,src,first,peek,tokens] if (childType && (src==first || peek(tokens[src-1,1],"$string")==",")) {
+                                [mRecordKey,name,tokenText,copied] var path = mRecordKey(name,tokenText(copied));
+                                [path] if (!path) { [issue,tokenPosition,word,name] issue(tokenPosition(word),"record-field-limit",name); }
+                                [encodeToken,tokenPosition,word,path] copied = encodeToken(tokenPosition(word),1,path);
+                            }
+                            [mRecordAppend,tokens,dest,limitId,bound,copied] dest = mRecordAppend(tokens[dest,1],limitId,dest,bound,copied);
+                            [src] src = src+1;
+                        }
+                        [pos,childType] pos = pos+(childType ? 3 : 1);
+                    }
+                }
+                [wait] if (!wait) {
+                    [tokens,dest,limitId] tokens[dest] = tokens[limitId];
+                    [dest] tail = dest;
+                }
+            }
+            [wait] if (wait) { [wait] opening = wait; }
+            else {
+                [setToken,cursor,currentToken,begin,tokens] setToken(cursor,currentToken,begin,tokens[begin]);
+                [wide] wide[1] = 1;
+                [readParams] readParams(1);
+                [inputs] var fieldCount = inputs[1];
+                [mRecordPublish,mRecords,schema,mRecordLayout,begin,cursor,fieldCount] opening = mRecordPublish(
+                    mRecords[schema,1],mRecordLayout(begin+1,cursor[0]-1,fieldCount));
+                [fieldCount] while (fieldCount) {
+                    [fieldCount] fieldCount = fieldCount-1;
+                    [fieldCount] var p = 8+fieldCount;
+                    [parameterRow,p] var d = parameterRow(p);
+                    [mEnumRange,mEnumIndex,paramUnit,p,lower,upper] if (!mEnumRange(mEnumIndex[paramUnit[p]]/65536,lower[p],upper[p])) {
+                        [issue,argLine,p,paramUnit] issue(argLine[p],"enum-range",paramUnit[p]);
+                    }
+                    [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine] mRecordRetire(
+                        parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1]);
+                }
+                [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
+            }
         }
+        [tokens,head] head = tokens[head-2]/2;
     }
+    [setToken,cursor,currentToken,limitId,tokens] setToken(cursor,currentToken,limitId,tokens[limitId]);
     [modular,mEventPolicy,mEnums,mRecords] if (modular || mEventPolicy[1] || mEnums[0] || mRecords[0]) { [projectPolicy] projectPolicy[0] = 1; }
     [mFlags] var focus = mFlags[10];
     [focus] if (focus) {
@@ -1181,7 +1336,7 @@ unverified proc manifest(root) uses [mRecordDomain,mRecordDomainKey,mRecords,cur
     [fileCount,i,projectPolicy,mProjectLocks] if (fileCount[0]!=i && (projectPolicy[1] || projectPolicy[2] || mProjectLocks[0])) {
         [issue,focus] issue(1,"module-requires-full-project",focus);
     }
-    [] return 0;
+    [tail] return tail;
 }
 
 buffer mBodyStart[1025];
@@ -1456,7 +1611,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1512,6 +1667,19 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSectio
                     [tokenText,word] var leftName = tokenText(word);
                     [tokenText,tokens,from,end] var rightName = from+2<=end ? tokenText(tokens[from+2]) : 0;
                     [tokenPosition,word] var where = tokenPosition(word);
+                    // Fold the complete source path before inspecting
+                    // its closing delimiter or claiming a projection.
+                    [form,mEnumIndex,leftName,mRecords] if (form==1 && !mEnumIndex[leftName] || form==3 && mRecords[leftName]) {
+                        [from,end,mRecordForm,tokens] while (from+5<=end &&
+                                mRecordForm(tokens[from+2,4],3,0,".",":","{","}")==1) {
+                            [mRecordKey,rightName,tokenText,tokens,from] rightName = mRecordKey(rightName,tokenText(tokens[from+4]));
+                            [rightName] if (!rightName) { [issue,where,leftName] issue(where,"record-field-limit",leftName); }
+                            [from] from = from+2;
+                        }
+                        [form,tokenKind,tokens,from,tokenText] if (form==3 && (tokenKind(tokens[from+3])!=4 || tokenText(tokens[from+3])!="}")) {
+                            [issue,where,leftName] issue(where,"record-projection",leftName);
+                        }
+                    }
                     [form,mEnumIndex,leftName] if (form==1 && !mEnumIndex[leftName]) {
                         [mRecordReference,prev,tokenText,tokens,from,inInputs] if (!mRecordReference(prev,tokenText(tokens[from+3]),inInputs)) {
                             [issue,where,leftName] issue(where,"record-reference",leftName);
@@ -1573,7 +1741,8 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSectio
                         [isField] if (isField) {
                             [mRecordKey,instance,name] name = mRecordKey(instance,name);
                             [name] if (!name) { [issue,where,instance] issue(where,"record-field-limit",instance); }
-                            [mRecordSymbol,code,name] var typedName = mRecordSymbol(code/2%65536,name,1);
+                            [mRecordProjection,code,instance,tokenText,tokens,pos,mRecordSymbol,name] var typedName = code%2 ?
+                                mRecordProjection(code/2%65536,instance,tokenText(tokens[pos])) : mRecordSymbol(code/2%65536,name,1);
                             [mRecords,typedName,mRecordField,code,ordinal,name] mRecords[typedName] =
                                 -mRecordField(code/2%65536,ordinal,name);
                             [ordinal] ordinal = ordinal-1;
@@ -1618,8 +1787,8 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSectio
             [peek,currentToken] if (peek(currentToken,"$string")=="project" || peek(currentToken,"$string")=="{") { [error] error("expected-source"); }
         } else {
             [readWord] if (readWord("project")) {
-                [manifest,root] manifest(root);
-                [mRecords] if (mRecords[0]) { [end] next = end+1; }
+                [manifest,root,end] var retained = manifest(root,end);
+                [mRecords] if (mRecords[0]) { [retained] next = retained; }
             }
             else {
                 [readWord] if (readWord("{")) {
@@ -1689,6 +1858,25 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mRecordSectio
                         mRecords[mRecordSymbol(intentName[owner],prefix,0)]-1;
                     [mRecordShape,mRecords,p,schema,key,mRecordSymbol] mRecordShape(
                         mRecords[65536+p,1],schema,key,-mRecords[mRecordSymbol(schema,key,1)]);
+                    // A nested projection may precede the formal. Walk
+                    // only this leaf's actual parents before any reuse.
+                    [schema] var parent = schema;
+                    [len,prefix] var start = len(prefix)+1;
+                    [start] var k = start;
+                    [] var trail = 0;
+                    [byte,key,k] while (byte(key,k)) {
+                        [byte,key,k] if (byte(key,k)==46) {
+                            [part,key,k] var branch = part(key,0,k);
+                            [mRecordChild,mRecords,mRecordSymbol,parent,part,key,start,k,intentName,owner,branch] parent = mRecordChild(
+                                mRecords[mRecordSymbol(parent,part(key,start,k-start),2)],
+                                mRecords[mRecordSymbol(intentName[owner],branch,0)]);
+                            [parent] if (!parent) { [issue,intentLine,owner,branch] issue(intentLine[owner],"record-binding",branch); }
+                            [mRecordTrail,trail,parent] trail = mRecordTrail(trail,parent);
+                            [k] start = k+1;
+                        }
+                        [k] k = k+1;
+                    }
+                    [trail] if (trail) { [mRecords,mRecordSymbol,schema,key,trail] mRecords[mRecordSymbol(schema,key,3)] = trail; }
                 }
                 [n] n = n+1;
             }

@@ -177,7 +177,8 @@ unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsert
         mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
 }
 
-unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mDelta,mDestination,mPutWord,mError] {
+unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mDelta,mDestination,mEmit,mWordPacket,mPos,mError] {
+    [mPos] var saved = mPos[0];
     [] var i = 0;
     [i,mRefCount] while (i<mRefCount[0]) {
         [mRefs,i] var ref = mRefs[i];
@@ -187,8 +188,10 @@ unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataByt
         [mDelta,mDestination,sym,mPage,mDataBytes,p,mBias] var deltaBytes =
             mDelta(mDestination(sym,mPage[0],mDataBytes[0]),p,mBias[0]);
         [deltaBytes] if (deltaBytes==2147483648) { [mError] return mError("displacement out of range"); }
-        [mPutWord,p,deltaBytes] mPutWord(p,deltaBytes);
+        [mPos,p] mPos[0] = p;
+        [mEmit,mWordPacket,deltaBytes] mEmit(mWordPacket(deltaBytes));
         [i] i = i+1;
     }
+    [mPos,saved] mPos[0] = saved;
     [] return 0;
 }

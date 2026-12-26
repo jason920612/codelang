@@ -1,3 +1,18 @@
+// Two legal starts may be at opposite ends of the largest heap.
+// Compare the full signed difference before requesting more path facts.
+intent LoanGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
+               leftWidth: 1..1024, rightWidth: 1..1024) -> -1..1 {
+    uses [];
+    requires lowGap<=highGap;
+    ensures result==(lowGap>=leftWidth || highGap<= -rightWidth ? 1 :
+        lowGap> -rightWidth && highGap<leftWidth ? 0 : -1);
+}
+proc loanGap implements LoanGap {
+    [lowGap,leftWidth] if (lowGap>=leftWidth) { [] return 1; }
+    [highGap,rightWidth] if (highGap<= -rightWidth) { [] return 1; }
+    [lowGap,rightWidth,highGap,leftWidth] return lowGap<= -rightWidth || highGap>=leftWidth ? -1 : 0;
+}
+
 // The same premises as a static window, for a capacity that only the
 // actual length can bound. The start must still fit below the capacity.
 intent HeapWindowSource<i64>(first: -9223372036854775808..9223372036854775807,
@@ -374,7 +389,7 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContex
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
+unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,loanGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -391,11 +406,11 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
                 [viewOffset,env,base,j] var y = viewOffset(env[base+j]);
                 [x,y] if (!x || !y) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
                 [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
-                [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
+                [loanGap,lo,gap,hi,n,w] var apart = loanGap(lo[gap],hi[gap],n,w);
                 // Two directed premises may supply a separating bound
                 // through an intermediate value absent from either slice.
                 [apart] if (apart<0) {
-                    [inRange,gap,n,w] if (inRange(gap,n,1023) || inRange(gap,-1023,-w)) {
+                    [inRange,gap,n,w] if (inRange(gap,n,1048575) || inRange(gap,-1048575,-w)) {
                         [] apart = 1;
                     } else {
                         // Preserve either orientation, including disjunctions.

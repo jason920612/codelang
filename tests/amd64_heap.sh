@@ -84,6 +84,48 @@ probe 'n: 3000..500000, i: 1024..2999' 'result == 7' \
     '[n] var a[heap n]: 0..9 = 0; [a,i] a[i] = 7; [a,i] return a[i];'
 native "$seed" check "$work/probe.cl" > /dev/null
 
+# Exercise both signs of the largest possible gap, then forward a loop
+# write to the last cell. Its half-open region ends at 1048576 and must
+# preserve the preceding cell, even after earlier individual stores.
+cat > "$work/windows.cl" <<'END'
+intent Copy(dst[1]: 0..9, src[1]: 0..9) -> 0..0 {
+    uses [];
+    updates dst[0] = src[0];
+    ensures result == 0;
+}
+proc copy implements Copy {
+    [dst,src] dst[0] = src[0];
+    [] return 0;
+}
+intent Across(n: 1048576..1048576, rounds: 0..1) -> 0..9 {
+    uses [Copy];
+    ensures result == 7;
+}
+proc across implements Across {
+    [n] var a[heap n]: 0..9 = 0;
+    [a] a[0] = 7;
+    [copy,a] var out: 0..0 = copy(a[1048575,1], a[0,1]);
+    [a] a[0] = 0;
+    [copy,a] var back: 0..0 = copy(a[0,1], a[1048575,1]);
+    [a] a[1048574] = a[0];
+    [] var i: 0..1 = 0;
+    [i,rounds] while (i < rounds)
+        invariant [i,rounds] i <= rounds;
+        decreases [rounds,i] rounds - i;
+    {
+        [copy,a] var step: 0..0 = copy(a[1048575,1], a[1,1]);
+        [i] i = i + 1;
+    }
+    [a] return a[1048574];
+}
+END
+native "$seed" build "$work/windows.cl" across -o "$work/across"
+expect 7 "$work/across" 1048576 1
+sed '/var step/s/1048575/1048574/' "$work/windows.cl" > "$work/inside.cl"
+reject 'proof-required Across' check "$work/inside.cl"
+sed '/var step/s/a\[1,1\]/a[1048575,1]/' "$work/windows.cl" > "$work/shared.cl"
+reject 'update-alias' check "$work/shared.cl"
+
 # An event loop allocates and frees once per line. Its Windows image
 # uses the wider import table, and the plain one the default width.
 cat > "$work/events.cl" <<'END'

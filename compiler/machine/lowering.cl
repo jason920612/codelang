@@ -170,7 +170,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -215,7 +215,7 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
         [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
-            [mByte,n] mByte(n*8);
+            [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
@@ -314,32 +314,26 @@ unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,c
 buffer mHeapLive[64];
 buffer mHeapUse[1];
 
-// The length parameter is immutable, so its slot still holds the size
-// of the mapping. A null slot makes the call a no-op.
-unverified proc mHeapFree(j,d) uses [mEmit,mLocal,lengthSlot,mRR,mRip] {
-    [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
-    [mEmit,mRR] mEmit(mRR(137,1,0));
-    [mEmit,mLocal,j] mEmit(mLocal(j,0));
-    [mRip] return mRip("call","free");
-}
-
-// Free every heap array declared in slots first..n-1. RAX survives when
-// the caller has pushed it. Returns the number of arrays visited.
-unverified proc mHeapLeave(first,n) uses [mHeapLive,mHeapFree] {
-    [] var found = 0;
+// Each heap mapping keeps its immutable length in the parameter slot.
+// On explicit release the range is one slot. At exit it is the block's
+// live range, and the runtime skips any pointers cleared by release.
+unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,lengthSlot,mRR,mRip] {
     [first,n] while (first<n) {
-        [mHeapLive,first] if (mHeapLive[first]) {
-            [mHeapFree,first,mHeapLive] mHeapFree(first,mHeapLive[first]);
-            [found] found = found+1;
+        [mHeapLive,first] var d = mHeapLive[first];
+        [d] if (d) {
+            [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mEmit,mLocal,first] mEmit(mLocal(first,0));
+            [mRip] mRip("call","free");
         }
         [first] first = first+1;
     }
-    [found] return found;
+    [] return 0;
 }
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapFree,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -423,7 +417,7 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
         // An early release returns the mapping at once and clears the
         // slot, so the exits above and below skip it.
         [k,heapCells,target,e] if (k=="release" && heapCells[target[e]]) {
-            [mHeapFree,slot,e,target] mHeapFree(slot[e],target[e]);
+            [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
             [mImm] mImm(0,0);
             [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
         }
@@ -450,7 +444,7 @@ unverified proc mBlock(f,i,n) uses [heapCells,lengthSlot,mHeapLive,mHeapUse,mHea
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -498,7 +492,7 @@ unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntime
                 [mHistory,base,i] var word = mHistory[base+1+i];
                 [word] if (word<0) {
                     [word] if (word< -1000000) {
-                        [mDword,word] mDword(word+2000000);
+                        [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
                         [word,mRuntimeName] var symbol = word>= -8 ? mRuntimeName(word) : -word;
                         // A replayed allocation still needs its runtime.
@@ -514,7 +508,7 @@ unverified proc mFunction(f) uses [mHeapUse,mBodyForm,mEmit,mResourceAt,mRuntime
                     }
                     [i] i = i+4;
                 } else {
-                    [mByte,word] mByte(word);
+                    [mEmit,mOctetPacket,word] mEmit(mOctetPacket(word));
                     [i] i = i+1;
                 }
             }
