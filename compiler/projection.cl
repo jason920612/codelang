@@ -352,16 +352,55 @@ fn equationFact implements EquationFact {
     return [side,affineFact,factType] = side == 0 ? affineFact(factType) : 0;
 }
 
-// Count the union of the two rows' nonzero columns. A third column or
-// any nonzero column outside the active axes invalidates this projection.
-intent EquationColumn<i64>(prior: 0..2, axis: 0..15, active: 0..16,
-        left: -18014398509481984..18014398509481984,
+// The caller takes pivot from this row. With M = 2^54 every entry is
+// in [-M,M]. Reducing c[i]+2M modulo 2M gives a nonnegative number
+// that vanishes only for zero and leaves a positive pivot unchanged.
+// The sum fits below 2^59. Equality with pivot excludes all other axes.
+intent BasisWidth<i64>(rowId: 0..32767, last: 0..32767, ambiguous: 0..1, owner: 0..32767,
+        base: -9223372036854775808..9223372036854775807,
+        c[16]: -18014398509481984..18014398509481984, pivot: -18014398509481984..18014398509481984) -> 0..18014398509481984 {
+    uses [];
+    ensures result == (owner != rowId || ambiguous != 0 || rowId < 33 || rowId > last ||
+        base / 18014398509481985 != 0 || pivot <= 0 ? 0 :
+        (c[0] + 36028797018963968) % 36028797018963968 + (c[1] + 36028797018963968) % 36028797018963968 +
+        (c[2] + 36028797018963968) % 36028797018963968 + (c[3] + 36028797018963968) % 36028797018963968 +
+        (c[4] + 36028797018963968) % 36028797018963968 + (c[5] + 36028797018963968) % 36028797018963968 +
+        (c[6] + 36028797018963968) % 36028797018963968 + (c[7] + 36028797018963968) % 36028797018963968 +
+        (c[8] + 36028797018963968) % 36028797018963968 + (c[9] + 36028797018963968) % 36028797018963968 +
+        (c[10] + 36028797018963968) % 36028797018963968 + (c[11] + 36028797018963968) % 36028797018963968 +
+        (c[12] + 36028797018963968) % 36028797018963968 + (c[13] + 36028797018963968) % 36028797018963968 +
+        (c[14] + 36028797018963968) % 36028797018963968 + (c[15] + 36028797018963968) % 36028797018963968 == pivot ? pivot : 0);
+}
+proc basisWidth implements BasisWidth {
+    [rowId,last,ambiguous,owner,base,c,pivot] return owner != rowId || ambiguous != 0 || rowId < 33 || rowId > last ||
+        base / 18014398509481985 != 0 || pivot <= 0 ? 0 :
+        (c[0] + 36028797018963968) % 36028797018963968 + (c[1] + 36028797018963968) % 36028797018963968 +
+        (c[2] + 36028797018963968) % 36028797018963968 + (c[3] + 36028797018963968) % 36028797018963968 +
+        (c[4] + 36028797018963968) % 36028797018963968 + (c[5] + 36028797018963968) % 36028797018963968 +
+        (c[6] + 36028797018963968) % 36028797018963968 + (c[7] + 36028797018963968) % 36028797018963968 +
+        (c[8] + 36028797018963968) % 36028797018963968 + (c[9] + 36028797018963968) % 36028797018963968 +
+        (c[10] + 36028797018963968) % 36028797018963968 + (c[11] + 36028797018963968) % 36028797018963968 +
+        (c[12] + 36028797018963968) % 36028797018963968 + (c[13] + 36028797018963968) % 36028797018963968 +
+        (c[14] + 36028797018963968) % 36028797018963968 + (c[15] + 36028797018963968) % 36028797018963968 == pivot ? pivot : 0;
+}
+
+// Save the axis and both exact integer slopes in a scratch record.
+// A third column or an inactive axis rejects the entire result.
+intent EquationColumn<i64>(cells[3]: -9223372036854775808..9223372036854775807,
+        prior: 0..2, axis: 0..15, active: 0..16,
+        left: -36028797018963968..36028797018963968,
         right: -18014398509481984..18014398509481984) -> 0..3 {
     uses [];
+    updates cells[0] = axis;
+    updates cells[1] = left;
+    updates cells[2] = right;
     ensures result == (left == 0 && right == 0 ? prior :
         axis >= active || prior == 2 ? 3 : prior+1);
 }
 proc equationColumn implements EquationColumn {
+    [cells,axis] cells[0] = axis;
+    [cells,left] cells[1] = left;
+    [cells,right] cells[2] = right;
     [left,right] if (left == 0 && right == 0) { [prior] return prior; }
     [axis,active] if (axis >= active) { [] return 3; }
     [prior] return prior+1;

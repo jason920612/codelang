@@ -61,6 +61,7 @@ unverified proc copyVal(a,requested) uses [reserveCopy,top,error,resetForm,formR
 // Nonrecursive scratch. PivotScale publishes the orientation and two
 // row numbers here. ProjectionPair publishes two weights. Consume either
 // plan before ResidualTerms overwrites all 16 entries for ProjectFact.
+// ProjectEquations reuses this scratch between scans, never during one.
 buffer residualRow[16];
 unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaque,rowExcess,origin,delta,issue,facts,residualTerms,residualRow,projectFact,residualTerm,direction] {
     [opaque,v] if (opaque[v]) { [refineOrder,v] return refineOrder(v); }
@@ -1114,71 +1115,77 @@ unverified proc proveUnique(f,s,actual) uses [formKind,formB,choiceCount,choiceR
     }
     [] return 0;
 }
-// At function entry each registered input row is a unit axis scaled by
-// its original width. Prove a fixed value only from complete equality
-// rows on THIS path. No witness or candidate table is in scope here.
-// a == b is the one-equation case. Otherwise require two independent
-// equations whose union has exactly two nonzero columns.
-unverified proc projectEquations(a,b,n) uses [chargeSteps,steps,error,opaque,delta,equationColumn,axisRow,identity,top,origin,fitsCoefficient,exactSlope,witnessProduct,witnessDifference,witnessOffset,forcedInput,lo,hi,narrow] {
-    [opaque,a,b] if (opaque[a] || opaque[b]) { [] return 0; }
-    [chargeSteps,steps] var charged = chargeSteps(steps,33);
+// Mode 2 proves a fixed input on this path. The trial modes +1 and -1
+// combine rows, mode 0 solves both. Only trials may substitute fixed axes.
+unverified proc projectEquations(a,b,k,n) uses [chargeSteps,steps,error,opaque,origin,delta,equationColumn,axisRow,basisWidth,top,identity,axisMin,axisMax,axisOffset,witnessProduct,witnessDifference,witnessOffset,pinCoordinate,forcedInput,lo,hi,narrow,residualRow] {
+    [k] var proof = k==2;
+    [proof,opaque,a,b] if (proof && (opaque[a] || opaque[b])) { [] return 0; }
+    [chargeSteps,steps,proof,n] var charged = chargeSteps(steps,proof ? 33 : n+1);
     [charged] if (!charged) { [error] error("proof-budget"); }
+    [proof,k] var blend = proof ? 0 : k;
+    [origin,b] var v = origin[b];
+    [origin,a,blend,v] var u = origin[a]+blend*v;
     [] var used = 0;
-    [] var x = 0;
-    [] var y = 0;
     [] var j = 0;
-    [j] while (j<16) {
-        [equationColumn,used,j,n,delta,a,b] var next = equationColumn(used,j,n,delta[a*16+j],delta[b*16+j]);
-        [next] if (next==3) { [] return 0; }
-        [next,used] if (next>used) {
-            [used] if (!used) { [j] x = j; } else { [j] y = j; }
-            [next] used = next;
+    [j,proof,n] while (j<(proof ? 16 : n)) {
+        [delta,a,j,blend,b] var left = delta[a*16+j]+blend*delta[b*16+j];
+        [blend,delta,b,j] var right = blend ? 0 : delta[b*16+j];
+        [left,right] if (left || right) {
+            [axisRow,j] var rowId = axisRow[j];
+            [proof,delta,rowId,j,n,basisWidth,top,opaque,identity,origin] var width = !proof ? delta[rowId*16+j] : j>=n ? 0 :
+                basisWidth(rowId,top[0],opaque[rowId],identity[rowId],origin[rowId],delta[rowId*16,16],delta[rowId*16+j]);
+            [width,left,right] if (width<=0 || left%width || right%width) { [] return 0; }
+            [proof,axisMin,j,axisMax] if (!proof && axisMin[j]==axisMax[j]) {
+                [u,left,width,axisMin,j] u = u+left/width*axisMin[j];
+                [v,right,width,axisMin,j] v = v+right/width*axisMin[j];
+            } else {
+                [blend,used] if (blend && used) { [] return -1; }
+                [equationColumn,residualRow,used,j,n,left,width,right] used =
+                    equationColumn(residualRow[used*3,3],used,j,n,left/width,right/width);
+                [used] if (used==3) { [] return 0; }
+            }
         }
         [j] j = j+1;
     }
-    [used,a,b] if (used!=(a==b ? 1 : 2)) { [] return 0; }
-    [a,b] if (a==b) { [x] y = x; }
-    [axisRow,x] var rx = axisRow[x];
-    [axisRow,y] var ry = axisRow[y];
-    [rx,ry,top] if (rx<33 || ry<33 || rx>top[0] || ry>top[0]) { [] return 0; }
-    [opaque,rx,ry,identity] if (opaque[rx] || opaque[ry] || identity[rx]!=rx || identity[ry]!=ry) { [] return 0; }
-    [delta,rx,x] var wx = delta[rx*16+x];
-    [delta,ry,y] var wy = delta[ry*16+y];
-    [wx,wy,fitsCoefficient,origin,rx,ry] if (wx<=0 || wy<=0 || !fitsCoefficient(wx) || !fitsCoefficient(wy) ||
-        !fitsCoefficient(origin[rx]) || !fitsCoefficient(origin[ry])) { [] return 0; }
-    [] j = 0;
-    [j] while (j<16) {
-        [j,x,y,delta,rx,ry] if ((j!=x && delta[rx*16+j]) || (j!=y && delta[ry*16+j])) { [] return 0; }
-        [j] j = j+1;
-    }
-    [exactSlope,delta,a,x,wx] var ax = exactSlope(delta[a*16+x],wx);
-    [fitsCoefficient,ax] if (!fitsCoefficient(ax)) { [] return 0; }
-    [origin,a] var u = origin[a];
-    [ax] var denominator = ax;
+    [used,blend,a,b] if (used!=(blend || a==b ? 1 : 2)) { [] return 0; }
+    // Columns occupy disjoint triples (axis, first slope, second slope).
+    // The single-column divisor is ax. For a pair form both numerators
+    // before replacing ax with the determinant.
+    [residualRow] var divisor = residualRow[1];
     [u] var first = -u;
-    [u] var second = -u;
-    [a,b] if (a!=b) {
-        [exactSlope,delta,a,y,wy] var ay = exactSlope(delta[a*16+y],wy);
-        [exactSlope,delta,b,x,wx] var bx = exactSlope(delta[b*16+x],wx);
-        [exactSlope,delta,b,y,wy] var by = exactSlope(delta[b*16+y],wy);
-        [fitsCoefficient,ay,bx,by] if (!fitsCoefficient(ay) || !fitsCoefficient(bx) || !fitsCoefficient(by)) { [] return 0; }
-        [origin,b] var v = origin[b];
-        // Cross multiplication uses the checked product and difference.
-        // MIN propagates through the quotient as an unavailable offset.
-        [witnessDifference,witnessProduct,ax,by,ay,bx] denominator =
-            witnessDifference(witnessProduct(ax,by),witnessProduct(ay,bx));
+    [] var second = 0;
+    [used] if (used==2) {
+        [residualRow] var bx = residualRow[2];
+        [residualRow] var ay = residualRow[4];
+        [residualRow] var by = residualRow[5];
         [witnessDifference,witnessProduct,ay,v,by,u] first =
             witnessDifference(witnessProduct(ay,v),witnessProduct(by,u));
-        [witnessDifference,witnessProduct,bx,u,ax,v] second =
-            witnessDifference(witnessProduct(bx,u),witnessProduct(ax,v));
+        [witnessDifference,witnessProduct,bx,u,divisor,v] second =
+            witnessDifference(witnessProduct(bx,u),witnessProduct(divisor,v));
+        [witnessDifference,witnessProduct,divisor,by,ay,bx] divisor =
+            witnessDifference(witnessProduct(divisor,by),witnessProduct(ay,bx));
     }
-    [forcedInput,origin,rx,wx,witnessOffset,first,denominator,lo,hi] var vx =
-        forcedInput(origin[rx],wx,witnessOffset(first,denominator),lo[rx],hi[rx]);
-    [forcedInput,origin,ry,wy,witnessOffset,second,denominator,lo,hi] var vy =
-        forcedInput(origin[ry],wy,witnessOffset(second,denominator),lo[ry],hi[ry]);
-    [vx,vy] if (vx== -9223372036854775808 || vy== -9223372036854775808) { [] return 0; }
-    [narrow,lo,hi,rx,vx] narrow(lo[rx,1],hi[rx,1],vx,vx);
-    [a,b] if (a!=b) { [narrow,lo,hi,ry,vy] narrow(lo[ry,1],hi[ry,1],vy,vy); }
+    // Validate both answers before committing either one. The two rows
+    // are distinct since each basis vector has just one nonzero column.
+    [used] var commit = used==1;
+    [commit] while (commit<2) {
+        [] j = 0;
+        [j,used] while (j<used) {
+            [residualRow,j] var axis = residualRow[j*3];
+            [witnessOffset,j,second,first,divisor] var value = witnessOffset(j ? second : first,divisor);
+            [proof] if (proof) {
+                [axisRow,axis] var axisId = axisRow[axis];
+                [forcedInput,origin,axisId,delta,axis,value,lo,hi] value = forcedInput(origin[axisId],delta[axisId*16+axis],value,lo[axisId],hi[axisId]);
+                [value] if (value== -9223372036854775808) { [] return 0; }
+                [commit] if (commit) { [narrow,lo,axisId,hi,value] narrow(lo[axisId,1],hi[axisId,1],value,value); }
+            } else {
+                [value,axisMin,axis,axisMax] if (value<axisMin[axis] || value>axisMax[axis]) { [] return 0; }
+                [commit] if (commit) { [pinCoordinate,axisMin,axis,axisMax,axisOffset,value] pinCoordinate(axisMin[axis,1],axisMax[axis,1],axisOffset[axis,1],value); }
+            }
+            [j] j = j+1;
+        }
+        [commit] commit = commit+1;
+    }
     [] return 1;
 }
 
@@ -1226,7 +1233,7 @@ unverified proc checkPath(f,s,byDefinition) uses [parameterRow,paramUnit,storeRo
             [factId] var otherId = factId;
             [otherId,facts] while (otherId<=facts[0]) {
                 [equationFact,choiceKind,direction,otherId] if (equationFact(choiceKind[otherId],direction[otherId])) {
-                    [projectEquations,factId,otherId,axes] projectEquations(factId,otherId,axes[0]);
+                    [projectEquations,factId,otherId,axes] projectEquations(factId,otherId,2,axes[0]);
                 }
                 [otherId] otherId = otherId+1;
             }
@@ -1249,7 +1256,8 @@ unverified proc checkPath(f,s,byDefinition) uses [parameterRow,paramUnit,storeRo
     [proveUpdate,s] proveUpdate(s);
     [env,retSlot,arity,f,nodeCount] var out = env[retSlot(arity[f],nodeCount[f])];
     [inRange,out,outLo,s,outHi] if (!inRange(out,outLo[s],outHi[s])) { [issue,fnLine,f,fnName] issue(fnLine[f],"output-range",fnName[f]); }
-    [exempt,f,byDefinition,lo,symbolic,post,s] if (!exempt[f] && !byDefinition && !lo[symbolic(post[s],0,0)]) {
+    [exempt,f,byDefinition] var needsProof = !exempt[f] && !byDefinition;
+    [needsProof,lo,symbolic,post,s] if (needsProof && !lo[symbolic(post[s],0,0)]) {
         [corner] if (corner[0]) {
             [warn] warn("counterexample: "); [warn,fnName,f] warn(fnName[f]); [warn] warn("(");
             [] j = 0;
@@ -1262,11 +1270,10 @@ unverified proc checkPath(f,s,byDefinition) uses [parameterRow,paramUnit,storeRo
                 [j] j = j+1;
             }
             [warn] warn(")\n");
-            [issue,loc,post,s,intentName] issue(loc[post[s]],"postcondition",intentName[s]);
         }
-        [issue,loc,post,s,intentName] issue(loc[post[s]],"proof-required",intentName[s]);
+        [issue,loc,post,s,corner,intentName] issue(loc[post[s]],corner[0] ? "postcondition" : "proof-required",intentName[s]);
     }
-    [exempt,f,byDefinition] if (!exempt[f] && !byDefinition) { [proveUnique,f,s,out] proveUnique(f,s,out); }
+    [needsProof] if (needsProof) { [proveUnique,f,s,out] proveUnique(f,s,out); }
     [] return 0;
 }
 unverified proc checkBox(f) uses [returnExpression,action,after,rhs,writeCount,facts,direction,choiceInfo,choiceKind,issue,fnLine,body,solution,post,op,child,slot,directPost,retSlot,arity,identical,nodeExpr,nodeCount,checkPath,spec,advance] {

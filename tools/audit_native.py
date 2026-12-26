@@ -248,7 +248,7 @@ EDGE_PROCEDURES = ("sortFn", "effectRecord", "edges", "has", "context", "visit",
                    "bindBuffers", "summarize",
                    "traceBlock", "verifyOne", "emitWaves", "showC", "bindBranches",
                    "stepFlow", "nextRoot", "showBlock", "emitFlow")
-ENTRY_PROCEDURES = ("pinEquations", "separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
+ENTRY_PROCEDURES = ("separateIndices", "entryWitness", "evaluateGuard", "verifyOne",
                     "confirmEntry", "checkPath")
 EQUATION_PROCEDURES = ("projectEquations", "checkPath", "matchCell")
 
@@ -282,11 +282,10 @@ def call(name, *args):
 # Every cold proof debit must use the same one-cell meter as a restored
 # cost. Keep the two propagation passes separate and in traversal order.
 STEP_COSTS = {
-    "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [33],
+    "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [["?:", "proof", 33, ["+", "n", 1]]],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1], "readCell": [1, 1],
-    "pinEquations": [["+", "n", 1]],
     "separateIndices": [["+", ["*", "n", ["+", ["+", "n", "n"], 1]], 121]],
     "entryWitness": [["*", at("facts"), ["+", ["*", 4, "n"], 1]], ["*", "pos", ["+", "n", 1]],
                      ["*", ["+", "spanRows", 1], ["+", ["+", ["*", 2, "terms"], 3], at("orderCount")]]],
@@ -5890,7 +5889,7 @@ def check_identity(bodies):
 
     gate = ["&&", ["!", at("exempt", "f")], ["!", "byDefinition"]]
     postcheck = ["!", at("lo", call("symbolic", at("post", "s"), 0, 0))]
-    require(path[-9:-3] == [
+    require(path[-10:-4] == [
         ["if", body, [["var", "flowOut", call("proveBlock", body)], stop(["<", "flowOut", 0]),
                       ["if", ["!", "flowOut"], [problem("missing-return")], []],
                       ["set", at("env", arity), "flowOut"]], []],
@@ -5900,11 +5899,11 @@ def check_identity(bodies):
             ["set", "j", ["+", "j", 1]]]],
         ["do", call("proveUpdate", "s")], ["var", "out", at("env", call("retSlot", arity, count))],
         ["if", ["!", call("inRange", "out", at("outLo", "s"), at("outHi", "s"))], [problem("output-range")], []]]
-        and path[-3][:2] == ["if", ["&&", gate, postcheck]]
-        and path[-3][2][-1] == ["do", call("issue", at("loc", at("post", "s")), ["text", "proof-required"],
-                                          at("intentName", "s"))]
-        and path[-2:] == [["if", gate, [["do", call("proveUnique", "f", "s", "out")]], []], ["return", 0]]
-        and all(s[1:3] != ["set", "byDefinition"] for s in graph_statements(bodies["checkPath"])),
+        and path[-4] == ["var", "needsProof", gate] and path[-3][:2] == ["if", ["&&", "needsProof", postcheck]]
+        and path[-3][2][-1] == ["do", call("issue", at("loc", at("post", "s")),
+                  ["?:", at("corner"), ["text", "postcondition"], ["text", "proof-required"]], at("intentName", "s"))]
+        and path[-2:] == [["if", "needsProof", [["do", call("proveUnique", "f", "s", "out")]], []], ["return", 0]]
+        and all(s[1] != "set" or s[2] not in ("byDefinition", "needsProof") for s in graph_statements(bodies["checkPath"])),
         "checkPath: missing result safety check")
     require(operations(bodies["reducedFormula"])[3:] == [
         ["var", "l", mentions("a")],
@@ -6868,9 +6867,12 @@ def check_range_flow(procedures):
     """Only project affine rows, with the source, orientation and budget of each projection fixed."""
     from prove_runtime import require
     projection = {"projectFact", "residualRow", "residualTerms", "rowExcess", "pivotScale", "projectionPair"}
+    # Equation scans borrow scratch only, between complete range scans.
     clients = {p["proc"] for p in procedures if projection.intersection(p["uses"])}
+    require(all(projection.intersection(p["uses"]) == {"residualRow"} for p in procedures
+                if p["proc"] == "projectEquations"), "unexpected nested range projection")
     raw = {p["proc"]: p for p in procedures if p["proc"] in RANGE_PROCEDURES}
-    require(clients == {"inRange", "refine"} and raw.keys() == set(RANGE_PROCEDURES),
+    require(clients == {"inRange", "refine", "projectEquations"} and raw.keys() == set(RANGE_PROCEDURES),
             "unexpected range projection clients")
 
     def body(name, args, code):
@@ -6950,7 +6952,7 @@ def check_range_flow(procedures):
          [affine("a", probe), advance("a")]], ["return", ["==", "verdict", 1]]])
 
 
-RANGE_FUNCTIONS = ("rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
+RANGE_FUNCTIONS = ("basisWidth", "equationColumn", "rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
                    "abs", "fitsCoefficient", "pivotScale", "zeroMultiple", "affineFact", "equationFact", "premiseSign",
                    "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
                    "projectionPair", "projectFact", "coefficientExcess", "rowExcess", "differenceTerms")
@@ -7058,6 +7060,22 @@ def check_range_rules(functions):
     affine = ["||", ["==", "factType", 0], ["==", "factType", 2]]
     rule("equationFact", [["factType", [0, 3]], ["side", [-1, 7]]], bit,
          choose(["&&", affine, ["==", "side", 0]]), uses=["AffineFact"], width="i32")
+    # The selected coefficient is also passed as the pivot. Each residue
+    # lies in [0,2M), so equality rules out a nonzero off-axis term.
+    modulus = str(2*m)
+    norm = reduce(lambda x, y: ["+", x, y],
+                  (["%", ["+", at("c", i), modulus], modulus] for i in range(16)))
+    invalid_basis = reduce(lambda x, y: ["||", x, y], [
+        ["!=", "owner", "rowId"], ["!=", "ambiguous", 0], ["<", "rowId", 33], [">", "rowId", "last"],
+        ["!=", ["/", "base", str(m+1)], 0], ["<=", "pivot", 0]])
+    rule("basisWidth", [["rowId", [0, 32767]], ["last", [0, 32767]], ["ambiguous", bit],
+                        ["owner", [0, 32767]], ["base", full], ["c", coef, [16]], ["pivot", coef]], [0, str(m)],
+         choose(invalid_basis, 0, choose(["==", norm, "pivot"], "pivot", 0)))
+    rule("equationColumn", [["cells", full, [3]], ["prior", [0, 2]], ["axis", [0, 15]], ["active", [0, 16]],
+                            ["left", [str(-2*m), modulus]], ["right", coef]], [0, 3],
+         choose(["&&", ["==", "left", 0], ["==", "right", 0]], "prior",
+                choose(["||", [">=", "axis", "active"], ["==", "prior", 2]], 3, ["+", "prior", 1])),
+         writes=[["cells", i, value] for i, value in enumerate(("axis", "left", "right"))])
     rule("premiseSign", [["coefficient", sign], ["originalSign", sign]], sign,
          ["*", "coefficient", "originalSign"], width="i32")
     r = 3*m
@@ -9994,28 +10012,6 @@ def check_entry_witness(procedures):
     def arg(index):
         return at("env", call("argumentSlot", 64, index))
 
-    # Each product and difference must propagate the unavailable sentinel.
-    # Both bounds checks precede the first update in the two-axis case.
-    def offset(axis, variable, numerator):
-        return [["var", variable, call("witnessOffset", numerator, "divisor")],
-                outside(variable, at("axisMin", axis), at("axisMax", axis))]
-
-    def pin(axis, variable):
-        return ["do", call("pinCoordinate", cell("axisMin", axis), cell("axisMax", axis),
-                           cell("axisOffset", axis), variable)]
-
-    require(bodies["pinEquations"][-10:] == [
-        reject(["<", "x", 0]), ["var", "divisor", "ax"], ["var", "xNumerator", ["-", "u"]],
-        ["var", "yNumerator", 0],
-        ["if", ["!", "k"], [
-            reject(["<", "y", 0]),
-            ["set", "divisor", minor("ax", "by", "ay", "bx")],
-            ["set", "xNumerator", minor("ay", "v", "by", "u")],
-            ["set", "yNumerator", minor("bx", "u", "ax", "v")]], []],
-        *offset("x", "first", "xNumerator"),
-        ["if", [">=", "y", 0], [*offset("y", "second", "yNumerator"), pin("y", "second")], []],
-        pin("x", "first"), ["return", 1]], "pinEquations: incorrect determinant or candidate write")
-
     # Re-evaluate the original expression in a separate concrete frame.
     # Array reads must agree at a shared address, including symbolic aliases.
     index = ["*", "e", 8]
@@ -10194,7 +10190,7 @@ def check_entry_witness(procedures):
         return at("delta", ["+", ["*", row, 16], col])
 
     def pin(sign):
-        return call("pinEquations", "a", "b", sign, "n")
+        return call("projectEquations", "a", "b", sign, "n")
 
     pair = [["var", "plus", pin(1)], ["var", "minus", pin(-1)],
             ["if", ["&&", ["<", "plus", 0], ["<", "minus", 0]], [["do", pin(0)]], []]]
@@ -10415,7 +10411,7 @@ def check_equation_projection(procedures):
     # The adjacent witness block is checked separately. The loop must be
     # outside that branch and visit only the currently reconstructed facts.
     path = bodies["checkPath"]
-    invoke = call("projectEquations", "factId", "otherId", at("axes"))
+    invoke = call("projectEquations", "factId", "otherId", 2, at("axes"))
     require(path[9:11] == [
         ["var", "factId", 1],
         ["while", ["&&", ["<=", "factId", at("facts")], at("axes")], [
@@ -10424,7 +10420,9 @@ def check_equation_projection(procedures):
                 ["while", ["<=", "otherId", at("facts")], [
                     ["if", equation("otherId"), [["do", invoke]], []], advance("otherId")]]], []],
             advance("factId")]]] and occurrences(path) == 1
-        and [p["proc"] for p in procedures if "projectEquations" in p["uses"]] == ["checkPath"],
+        and {p["proc"]: occurrences(p["body"]) for p in procedures if "projectEquations" in p["uses"]} ==
+            {"checkPath": 1, "entryWitness": 3}
+        and next(p["args"] for p in procedures if p["proc"] == "projectEquations") == ["a", "b", "k", "n"],
         "checkPath: invalid equation premise")
 
     def combine(op, *terms):
@@ -10439,63 +10437,76 @@ def check_equation_projection(procedures):
     def coeff(row, column):
         return at("delta", ["+", ["*", row, 16], column])
 
-    def invalid(*values):
-        return [["!", call("fitsCoefficient", value)] for value in values]
-
-    def slope(row, column):
-        return ["var", row + column, call("exactSlope", coeff(row, column), "w" + column)]
-
-    def candidate(axis, numerator):
-        row = "r" + axis
-        return ["var", "v" + axis, call("forcedInput", at("origin", row), "w" + axis,
-                                       call("witnessOffset", numerator, "denominator"), at("lo", row), at("hi", row))]
-
-    def tighten(axis):
-        row, value = "r" + axis, "v" + axis
-        return ["do", call("narrow", cell("lo", row), cell("hi", row), value, value)]
-
-    # Require complete support, a live diagonal basis, exact slopes and
-    # the original constants. No values from witness scratch are inputs.
-    same = ["==", "a", "b"]
-    pair = ["!=", "a", "b"]
-    missing = "-9223372036854775808"
-    columns = ["<", "j", 16]
+    # Each proof checks the complete support, even outside the current
+    # input range. A trial may substitute a fixed coordinate. In proof
+    # mode that guard short-circuits before reading any candidate cells.
+    left, right = coeff("a", "j"), coeff("b", "j")
+    pivot = coeff("rowId", "j")
+    basis = call("basisWidth", "rowId", at("top"), at("opaque", "rowId"), at("identity", "rowId"),
+                 at("origin", "rowId"), ["slice", "delta", ["*", "rowId", 16], 16], pivot)
+    fixed = ["&&", ["!", "proof"], ["==", at("axisMin", "j"), at("axisMax", "j")]]
+    ax, bx = ["/", "left", "width"], ["/", "right", "width"]
+    column = call("equationColumn", ["slice", "residualRow", ["*", "used", 3], 3], "used", "j", "n", ax, bx)
+    scan = [
+        ["var", "left", ["+", left, ["*", "blend", right]]],
+        ["var", "right", ["?:", "blend", 0, right]],
+        ["if", ["||", "left", "right"], [
+            ["var", "rowId", at("axisRow", "j")],
+            ["var", "width", ["?:", ["!", "proof"], pivot, ["?:", [">=", "j", "n"], 0, basis]]],
+            reject(["<=", "width", 0], ["%", "left", "width"], ["%", "right", "width"]),
+            ["if", fixed, [
+                ["set", "u", ["+", "u", ["*", ax, at("axisMin", "j")]]],
+                ["set", "v", ["+", "v", ["*", bx, at("axisMin", "j")]]]], [
+                ["if", ["&&", "blend", "used"], [["return", -1]], []],
+                ["set", "used", column], reject(["==", "used", 3])]]], []], advance("j")]
     project = bodies["projectEquations"]
-    require(project[:19] == [
-        reject(at("opaque", "a"), at("opaque", "b")),
-        *debit(33),
-        ["var", "used", 0], ["var", "x", 0], ["var", "y", 0], ["var", "j", 0],
-        ["while", columns, [
-            ["var", "next", call("equationColumn", "used", "j", "n", coeff("a", "j"), coeff("b", "j"))],
-            reject(["==", "next", 3]),
-            ["if", [">", "next", "used"], [
-                ["if", ["!", "used"], [["set", "x", "j"]], [["set", "y", "j"]]], ["set", "used", "next"]], []],
-            advance("j")]],
-        reject(["!=", "used", ["?:", same, 1, 2]]),
-        ["if", same, [["set", "y", "x"]], []],
-        ["var", "rx", at("axisRow", "x")], ["var", "ry", at("axisRow", "y")],
-        reject(["<", "rx", 33], ["<", "ry", 33], [">", "rx", at("top")], [">", "ry", at("top")]),
-        reject(at("opaque", "rx"), at("opaque", "ry"), ["!=", at("identity", "rx"), "rx"],
-               ["!=", at("identity", "ry"), "ry"]),
-        ["var", "wx", coeff("rx", "x")], ["var", "wy", coeff("ry", "y")],
-        reject(["<=", "wx", 0], ["<=", "wy", 0], *invalid("wx", "wy", at("origin", "rx"), at("origin", "ry"))),
-        ["set", "j", 0],
-        ["while", columns, [
-            reject(["&&", ["!=", "j", "x"], coeff("rx", "j")], ["&&", ["!=", "j", "y"], coeff("ry", "j")]),
-            advance("j")]]], "projectEquations: incomplete affine basis")
-    require(project[19:] == [
-        slope("a", "x"), reject(*invalid("ax")), ["var", "u", at("origin", "a")],
-        ["var", "denominator", "ax"], ["var", "first", ["-", "u"]], ["var", "second", ["-", "u"]],
-        ["if", pair, [
-            slope("a", "y"), slope("b", "x"), slope("b", "y"), reject(*invalid("ay", "bx", "by")),
-            ["var", "v", at("origin", "b")],
-            ["set", "denominator", minor("ax", "by", "ay", "bx")],
+    require(project[:11] == [
+        ["var", "proof", ["==", "k", 2]],
+        reject(["&&", "proof", ["||", at("opaque", "a"), at("opaque", "b")]]),
+        *debit(["?:", "proof", 33, ["+", "n", 1]]),
+        ["var", "blend", ["?:", "proof", 0, "k"]], ["var", "v", at("origin", "b")],
+        ["var", "u", ["+", at("origin", "a"), ["*", "blend", "v"]]],
+        ["var", "used", 0], ["var", "j", 0],
+        ["while", ["<", "j", ["?:", "proof", 16, "n"]], scan],
+        reject(["!=", "used", ["?:", ["||", "blend", ["==", "a", "b"]], 1, 2]])],
+        "projectEquations: incomplete affine basis")
+
+    # A single axis starts at -u/ax. In the two-axis case divisor
+    # still holds ax until both checked numerators have been computed.
+    scratch = lambda index: at("residualRow", index)
+    require(project[11:15] == [
+        ["var", "divisor", scratch(1)], ["var", "first", ["-", "u"]], ["var", "second", 0],
+        ["if", ["==", "used", 2], [
+            ["var", "bx", scratch(2)], ["var", "ay", scratch(4)], ["var", "by", scratch(5)],
             ["set", "first", minor("ay", "v", "by", "u")],
-            ["set", "second", minor("bx", "u", "ax", "v")]], []],
-        candidate("x", "first"), candidate("y", "second"),
-        reject(["==", "vx", missing], ["==", "vy", missing]),
-        tighten("x"), ["if", pair, [tighten("y")], []], ["return", 1]],
-        "projectEquations: unsupported range restriction")
+            ["set", "second", minor("bx", "u", "divisor", "v")],
+            ["set", "divisor", minor("divisor", "by", "ay", "bx")]], []]],
+        "projectEquations: incorrect determinant")
+
+    def commit(name, *args):
+        return ["if", "commit", [["do", call(name, *args)]], []]
+
+    # Both results must pass before any write in the two-axis case.
+    # The two branches have disjoint destinations and no shared bounds.
+    target = "axisId"
+    apply = [
+        ["var", "axis", scratch(["*", "j", 3])],
+        ["var", "value", call("witnessOffset", ["?:", "j", "second", "first"], "divisor")],
+        ["if", "proof", [
+            ["var", target, at("axisRow", "axis")],
+            ["set", "value", call("forcedInput", at("origin", target), coeff(target, "axis"),
+                                  "value", at("lo", target), at("hi", target))],
+            reject(["==", "value", "-9223372036854775808"]),
+            commit("narrow", cell("lo", target), cell("hi", target), "value", "value")], [
+            reject(["<", "value", at("axisMin", "axis")], [">", "value", at("axisMax", "axis")]),
+            commit("pinCoordinate", cell("axisMin", "axis"), cell("axisMax", "axis"),
+                   cell("axisOffset", "axis"), "value")]],
+        advance("j")]
+    require(project[15:] == [
+        ["var", "commit", ["==", "used", 1]],
+        ["while", ["<", "commit", 2], [
+            ["set", "j", 0], ["while", ["<", "j", "used"], apply], advance("commit")]],
+        ["return", 1]], "projectEquations: unsupported range restriction")
 
     live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
                    ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])

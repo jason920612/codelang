@@ -2011,6 +2011,11 @@ reject("${broken}" "postcondition.*EquationFact")
 string(REPLACE "[axis,active] if (axis >= active)"
                "[axis,active] if (axis > active)" broken "${original}")
 reject("${broken}" "proof-required.*EquationColumn")
+string(REPLACE "[cells,right] cells[2] = right;" "[cells,left] cells[2] = left;" broken "${original}")
+reject("${broken}" "update-value cells")
+string(REPLACE "[rowId,last,ambiguous,owner,base,c,pivot] return owner != rowId"
+               "[rowId,last,ambiguous,owner,base,c,pivot] return owner == rowId" broken "${original}")
+reject("${broken}" "(proof-required|postcondition).*BasisWidth")
 string(REPLACE "[span,width] if (span % width != 0)"
                "[span,width] if (span % width == 0)" broken "${original}")
 reject("${broken}" "proof-required.*ExactSlope")
