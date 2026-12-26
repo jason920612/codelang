@@ -179,6 +179,8 @@ Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開
 
 用 `./clself check stdlib/jobs.clproj --strict --separate` 驗證[分區工作與匯合](stdlib/JOBS.md)。Windows AMD64 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe` 執行批次頂點變換。
 
+用 `./clself events stdlib/network.clproj --separate` 查詢 [TCP 串流事件](stdlib/NETWORK.md)。Windows AMD64 可用 `pwsh -File tests/amd64_network.ps1 -Compiler .\clself.exe` 驗收本機回送連線。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

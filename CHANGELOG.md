@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.314
+
+[TCP 串流事件](stdlib/NETWORK.md)支援連線、監聽、接受連線、非阻塞收發、等待期限、取消與關閉。計數只採用實際收發量。完成 [#26](https://github.com/jason920612/codelang/issues/26)。[審查範圍](AUDIT.md#1314-amd64-tcp-串流與取消)
+
 ## 1.313
 
 [分區工作](stdlib/JOBS.md)支援一至四個工作者共用唯讀輸入、寫入獨立區段、取消、匯合與失敗捨棄。可查詢工作範圍及同步點。完成 [#22](https://github.com/jason920612/codelang/issues/22)。[審查範圍](AUDIT.md#1313-amd64-多工作者分區與匯合)

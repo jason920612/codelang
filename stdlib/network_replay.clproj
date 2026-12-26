@@ -1,0 +1,4 @@
+project modules [Tcp "network.cl" uses [] exports [socketEvent]];
+enum SocketState [Fresh, Listening, Connecting, Open, Ended, Cancelled, Failed, Closed];
+enum SocketOp [Idle, Listen, Connect, Accept, Adopt, Receive, Send, Cancel, Close];
+strict;
