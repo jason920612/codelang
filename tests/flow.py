@@ -40,7 +40,7 @@ def check_bytes():
             invoke(cc, "-std=c11", "-O1", "-fsigned-char", "bytes.c", "-o", "bytes.exe")
         return work / "bytes.exe"
 
-    utf8 = "中文🙂"
+    utf8 = "\u4e2d\u6587🙂"
     limit = "a" * 4095 + "z"
     for entry, cases in [
         ("byteCount", [(("",), 0), ((utf8,), len(utf8.encode())), ((limit,), 4096)]),
@@ -107,9 +107,9 @@ fn code implements Code { let t [s] = s; return [t] = t[0]; }
 """
     for guard, claim, error in [
         ('#s == 2 && s[0] == 90 && s[1] == 49', '90', None),
-        ('s == "訪客"', '232', None),
-        ('s == "訪客"', '233', 'proof-required'),
-        ('s == "訪客" && #s != 6', '232', 'empty-domain'),
+        ('s == "\u8a2a\u5ba2"', '232', None),
+        ('s == "\u8a2a\u5ba2"', '233', 'proof-required'),
+        ('s == "\u8a2a\u5ba2" && #s != 6', '232', 'empty-domain'),
         ('#s == 0 && s != ""', '1', 'empty-domain'),
         ('s[0] == 65 && #s > 0', '65', 'index-range'),
         ('#s > 0 && s[0] == 90 && s[0] == 65', '90', 'empty-domain'),
@@ -244,7 +244,7 @@ fn tail implements Tail { return [t] = t[INDEX]; }
         src.write_text(tail.replace("INDEX", index))
         invoke(clc, "check", src, "--strict", error=error)
         if not error:
-            assert int(invoke(clc, "run", src, "tail", "字🙂", "--strict")) == "🙂".encode()[-1]
+            assert int(invoke(clc, "run", src, "tail", "\u5b57🙂", "--strict")) == "🙂".encode()[-1]
 
 
 def check_string_loop_entry():
@@ -287,15 +287,18 @@ proc countSteps implements Count {{
 def check_strings():
     src, graph = work / "strings.cl", work / "strings.json"
     source = (root / "examples/strings.cl").read_text(encoding="utf-8")
+    # Exercise a six-byte UTF-8 literal through the graph and generated C.
+    assert invoke(clc, "run", root / "examples/strings.cl", "welcome", "", "--strict").strip() == b"Guest"
+    source = source.replace('"Guest"', '"\u8a2a\u5ba2"')
     sample = source + """
 intent Greeting(name: string) -> string {
     uses [Welcome];
-    ensures result == (name == "" ? "訪客" : name);
+    ensures result == (name == "" ? "\u8a2a\u5ba2" : name);
 }
 
 fn greeting implements Greeting {
     let label [welcome, name] = welcome(name);
-    let guest [] = "訪客";
+    let guest [] = "\u8a2a\u5ba2";
     return [label, guest] = label == guest ? guest : label;
 }
 """
@@ -303,7 +306,7 @@ fn greeting implements Greeting {
     graph.write_bytes(invoke(clc, "graph", src, "--strict"))
     welcome = next(f for f in json.loads(graph.read_bytes())["functions"] if f["fn"] == "welcome")
     assert welcome["inputs"] == [["name", ["string"]]] and welcome["output"] == ["string"]
-    assert welcome["ensures"][2][2] == ["text", "訪客"]
+    assert welcome["ensures"][2][2] == ["text", "\u8a2a\u5ba2"]
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
 
@@ -326,13 +329,13 @@ fn greeting implements Greeting {
             invoke(cc, "-std=c11", "-O1", "-I", root / "bootstrap", "strings.c", "-o", "strings.exe", *extra)
         return work / "strings.exe"
 
-    limit = "名" * 1365 + "a"
+    limit = "\u540d" * 1365 + "a"
     for name, cases in [
-        ("greeting", [(("",), "訪客"), (("中文🙂",), "中文🙂"), (("42",), "42"),
+        ("greeting", [(("",), "\u8a2a\u5ba2"), (("\u4e2d\u6587🙂",), "\u4e2d\u6587🙂"), (("42",), "42"),
                       (("--strict",), "--strict"), ((limit,), limit)]),
-        ("matches", [(("訪客", "訪客"), "1"), (("42", "042"), "0"), (("", ""), "1"),
+        ("matches", [(("\u8a2a\u5ba2", "\u8a2a\u5ba2"), "1"), (("42", "042"), "0"), (("", ""), "1"),
                      (("é", "e\u0301"), "0")]),
-        ("display", [(("", "備用"), "備用"), (("a b", "z"), "a b")])
+        ("display", [(("", "\u5099\u7528"), "\u5099\u7528"), (("a b", "z"), "a b")])
     ]:
         exe = build(invoke(clc, "emit-c", src, name, "--strict"))
         for args, result in cases:
@@ -375,7 +378,7 @@ int main(void) {
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
     pairs = [("", ""), ("", "x"), ("a", "ab"), ("same", "same"), ("z", "aa"),
-             ("Z", "a"), ("~", "é"), ("訪客", "🙂"), ("é", "e\u0301"),
+             ("Z", "a"), ("~", "é"), ("\u8a2a\u5ba2", "🙂"), ("é", "e\u0301"),
              ("x" * 4095 + "a", "x" * 4095 + "b"), ("x" * 4096, "x" * 4095)]
     for name in ("compareText", "earlier"):
         exe = build(invoke(clc, "emit-c", src, name, "--strict"))
@@ -412,7 +415,7 @@ int main(void) {
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
     for entry in ("join", "atBoundary"):
         exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
-        for a, b in (("", ""), ("", "a"), ("a", ""), ("訪客", "🙂"), ("x"*4095, "z"), (limit, "")):
+        for a, b in (("", ""), ("", "a"), ("a", ""), ("\u8a2a\u5ba2", "🙂"), ("x"*4095, "z"), (limit, "")):
             if not b and entry == "atBoundary":
                 invoke(clc, "run", src, entry, a, b, "--strict", error="precondition")
                 continue
@@ -448,8 +451,8 @@ int main(void) {
         assert nodes[-1]["inputs"] == [nodes[3]["id"], nodes[7]["id"]]
     for entry in ("segment", "plainSegment"):
         exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
-        for tag, message, i, j in [("", "", 0, 0), ("前", "甲🙂乙", 3, 7),
-                                  ("abc", "訪客", 1, 4), ("", limit, 0, 4096),
+        for tag, message, i, j in [("", "", 0, 0), ("\u524d", "\u7532🙂\u4e59", 3, 7),
+                                  ("abc", "\u8a2a\u5ba2", 1, 4), ("", limit, 0, 4096),
                                   (limit, "", 0, 0), ("x"*4095, "a", 0, 1),
                                   ("xyz", "abc", 3, 3)]:
             args = [tag, message] if entry == "segment" else [message, tag]
@@ -520,7 +523,7 @@ fn pieces implements Pieces {
         assert span["inputs"] == [x["id"], y["id"]] and (x["binding"], y["binding"]) == (2, 3)
     for entry in ("excerpt", "firstIn"):
         exe = build(invoke(clc, "emit-c", src, entry, "--strict"))
-        for word, i, j in (("", 0, 0), ("abc", 3, 3), ("abc", 0, 3), ("A訪客B", 1, 7), ("🙂", 1, 3),
+        for word, i, j in (("", 0, 0), ("abc", 3, 3), ("abc", 0, 3), ("A\u8a2a\u5ba2B", 1, 7), ("🙂", 1, 3),
                            (limit, 4095, 4096), (limit, 4096, 4096), (limit, 0, 4096),
                            ("abc", 2, 1), ("abc", 3, 4)):
             args = (word, str(i), str(j))
@@ -584,7 +587,7 @@ int main(void) {
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
     exe = build(invoke(clc, "emit-c", src, "reassemble", "--strict"))
-    for word, i, j in (("", 0, 0), ("abc", 0, 3), ("abc", 3, 3), ("A訪客🙂B", 2, 9),
+    for word, i, j in (("", 0, 0), ("abc", 0, 3), ("abc", 3, 3), ("A\u8a2a\u5ba2🙂B", 2, 9),
                        (limit, 0, 4096), (limit, 4095, 4095), (limit, 4096, 4096)):
         args = (word, str(i), str(j))
         expected = word.encode() + b"\n"
@@ -625,7 +628,7 @@ int main(void) {
     tagged = (root / "examples/tagged.cl").read_text(encoding="utf-8")
     src.write_text(tagged, encoding="utf-8")
     exe = build(invoke(clc, "emit-c", src, "payload", "--strict"))
-    for word in ("", "TXT", "BAD:abcd", "TXT:", "TXT:資料🙂", "TXT:" + "x" * 4092):
+    for word in ("", "TXT", "BAD:abcd", "TXT:", "TXT:\u8cc7\u6599🙂", "TXT:" + "x" * 4092):
         if not word.startswith("TXT:"):
             invoke(clc, "run", src, "payload", word, "--strict", error="precondition")
             bad = subprocess.run([exe, word], cwd=work, capture_output=True, timeout=10)
@@ -639,7 +642,7 @@ int main(void) {
         ('text[0:2]+text[2:4] == "ABCD" && text[2] == 88', "domain-unproved"),
         ('text[1:2] == "x"', None),
         ('text[#text-1:#text] == "x"', None),
-        ('text[1:4] == "字"', None),
+        ('text[1:4] == "\u5b57"', None),
         ('text[0:2] == "AB" && text[1:3] == "BC"', None),
         ('text[0:2] == "AB" && text[1:3] == "XX"', "domain-unproved"),
         ('text[0:2] == "AB" && text[1] == 66', None),
@@ -674,7 +677,7 @@ int main(void) {
                 for node in site["links"]["nodes"] if node["op"] in ("at", "span")] == [
                     ("at", 2, "read", 1), ("at", 2, "read", 1), ("span", 2, "read", 2)]
     exe = build(invoke(clc, "emit-c", graph, "roundTrip", "--strict"))
-    for word in ("", "][", "訪客🙂", "x" * 4094):
+    for word in ("", "][", "\u8a2a\u5ba2🙂", "x" * 4094):
         assert invoke(clc, "run", src, "roundTrip", word, "--strict").rstrip(b"\r\n") == word.encode()
         assert invoke(exe, word).rstrip(b"\r\n") == word.encode()
     invoke(clc, "run", graph, "roundTrip", "x" * 4095, "--strict", error="precondition")
@@ -804,7 +807,7 @@ int main(void) {
     src.write_bytes(invoke(clc, "source", graph, "--strict"))
     assert invoke(clc, "graph", src, "--strict") == graph.read_bytes()
     exe = build(invoke(clc, "emit-c", src, "firstOrZero", "--strict"))
-    for value in ("", "A", " ", "訪客", "🙂", "x" * 4096):
+    for value in ("", "A", " ", "\u8a2a\u5ba2", "🙂", "x" * 4096):
         expected = value.encode()[0] if value else 0
         assert int(invoke(clc, "run", src, "firstOrZero", value, "--strict")) == expected
         assert int(invoke(exe, value)) == expected
@@ -871,7 +874,7 @@ fn initial implements Initial {
         ('a > "" && a[0] == 65', "a[0] == 65", "a", None),
         ('a >= "A" && a != "A"', 'a > "A"', "a", None),
         ('a >= "a" && a >= "z" && a < "zz"', "#a > 0", "a", None),
-        ('a >= "訪客" && a > "訪客"', "#a > 0", "a", None),
+        ('a >= "\u8a2a\u5ba2" && a > "\u8a2a\u5ba2"', "#a > 0", "a", None),
         ('a > "a" && a < "b"', "a[0] > 0", "a", None),
         ('a > "z" && #a == 1', "a[0] > 0", "a", None),
         ('a >= "' + "x" * 4096 + '"', "#a > 0", "a", None),
@@ -912,22 +915,22 @@ fn caller implements Caller { return [a,b,floor] = floor(a,b) <= a ? 1 : 0; }"""
         ('name == ""', 'name == 0', 'type'),
         ('name == ""', 'name < 1', 'type'),
         ('name == ""', 'name', 'type'),
-        ('? "訪客" : name', '? 0 : name', 'type'),
-        ('? "訪客" : name', '? "訪客" : name + "!"', 'string-length'),
-        ('? "訪客" : name', '? "訪客" : name + 1', 'type'),
+        ('? "\u8a2a\u5ba2" : name', '? 0 : name', 'type'),
+        ('? "\u8a2a\u5ba2" : name', '? "\u8a2a\u5ba2" : name + "!"', 'string-length'),
+        ('? "\u8a2a\u5ba2" : name', '? "\u8a2a\u5ba2" : name + 1', 'type'),
         ('fallback != ""', 'fallback == "x" && fallback != "x"', 'empty-domain'),
-        ('ensures result == (name == "" ? "訪客" : name);', 'ensures result == result;', 'intent-uniqueness-unproved'),
+        ('ensures result == (name == "" ? "\u8a2a\u5ba2" : name);', 'ensures result == result;', 'intent-uniqueness-unproved'),
     ]:
         assert old in source
         src.write_text(source.replace(old, new), encoding="utf-8")
         invoke(clc, "emit-c", src, "welcome", "--strict", error=error)
-    src.write_text(source.replace('return [name] = name == "" ? "訪客" : name;', 'return [name] = name;'),
+    src.write_text(source.replace('return [name] = name == "" ? "\u8a2a\u5ba2" : name;', 'return [name] = name;'),
                    encoding="utf-8")
     bad = subprocess.run([clc, "diagnose", src, "--strict"], cwd=work, capture_output=True, timeout=10)
     assert bad.returncode == 1 and json.loads(bad.stdout)["counterexample"] == {"name": ""}
 
     # Escaped literal bytes round-trip even when they resemble C trigraphs.
-    src.write_text(source.replace("訪客", r'??/\"\\\t'), encoding="utf-8")
+    src.write_text(source.replace("\u8a2a\u5ba2", r'??/\"\\\t'), encoding="utf-8")
     exe = build(invoke(clc, "emit-c", src, "welcome", "--strict"))
     assert invoke(exe, "").replace(b"\r\n", b"\n") == b'??/"\\\t\n'
     src.write_text(source + """
@@ -936,7 +939,7 @@ unverified proc main() uses [put,welcome] {
     [] return 0;
 }
 """, encoding="utf-8")
-    assert invoke(build(invoke(clc, "emit-c", src, "main"))) == "訪客".encode()
+    assert invoke(build(invoke(clc, "emit-c", src, "main"))) == "\u8a2a\u5ba2".encode()
 
 
     # A stream is one explicit output effect. Keep both calls in the graph
@@ -956,7 +959,7 @@ unverified proc main() uses [put,welcome] {
     assert code == invoke(clc, "emit-c", graph, "main")
     exe = build(code, utf8_args=True)
     assert invoke(exe).replace(b"\r\n", b"\n") == b"name=\n"
-    for name in ("小林🙂", "a"*4090, "訪"*1362 + "🙂"):
+    for name in ("\u5c0f\u6797🙂", "a"*4090, "\u8a2a"*1362 + "🙂"):
         assert invoke(exe, name).replace(b"\r\n", b"\n") == b"name=" + name.encode() + b"\n"
     for width, error in [(4091, b"precondition"), (4097, b"string-length")]:
         r = subprocess.run([exe, "x"*width], cwd=work, capture_output=True, timeout=10)
@@ -1872,7 +1875,7 @@ def check_lexing():
         assert invoke(clc, "graph", graph, "--strict") == emitted
     src.write_text(src.read_text().replace("Z", "ZA"))
     invoke(clc, "emit-c", src, "a", "--strict", error="limit name")
-    for name in ("", "0x", "a-b", "a/", "a*", "a.", "a字", "x" * 64, "A" * 63 + "!"):
+    for name in ("", "0x", "a-b", "a/", "a*", "a.", "a\u5b57", "x" * 64, "A" * 63 + "!"):
         graph.write_bytes(text.replace(b'"fn":"a",', b'"fn":"' + name.encode() + b'",'))
         invoke(clc, "emit-c", graph, "a", "--strict", error="identifier")
 

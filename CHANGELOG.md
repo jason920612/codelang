@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.245
+
+[Apple Silicon 原生自舉](AUDIT.md#1245-apple-silicon-建置流程)。Mac 上的 `clself` 直接以 Codelang 產生 ARM64 指令、連結 Mach-O 並寫入 SHA-256 ad hoc 簽章。支援 `--incremental` 與 `--self`，建置無須 Apple Clang 或外部簽章工具。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)
+
+Mac 套件內的摘要清單可直接驗證解壓後的 `clself`。統一 `matchFile` 的錯誤優先順序，拒絕不支援的布林條件碼。選用的 CMake 參考測試沿用指定的 macOS SDK，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
+
 ## 1.244
 
 **1.244.2**　[恢復舊版自舉相容性](AUDIT.md#12442-自舉介面相容性)。修正 1.244.1 把增量驗證欄位當成所有編譯器必要條件的問題。舊專案可重建出與原版相同的 Windows 和 Linux 種子，選用增量介面的專案仍須提供完整欄位。

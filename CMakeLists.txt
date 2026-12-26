@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.244.0 LANGUAGES C)
+project(codelang VERSION 1.245.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -26,12 +26,28 @@ foreach(file bootstrap/cl_runtime.h bootstrap/local_cache.h src/cl.h src/main.c 
     message(FATAL_ERROR "${file}: native source differs from reviewed dependency graph. Review tools/audit_native.py --preview.")
   endif()
 endforeach()
+# Scripts invoke the compiler directly, outside CMake's -isysroot handling.
+# Keep the selected toolchain and give it the same macOS headers and libraries.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(mac_sdk "${CMAKE_OSX_SYSROOT}")
+  if(NOT IS_ABSOLUTE "${mac_sdk}")
+    if(NOT mac_sdk)
+      set(mac_sdk macosx)
+    endif()
+    execute_process(COMMAND xcrun --sdk "${mac_sdk}" --show-sdk-path
+      OUTPUT_VARIABLE mac_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
+  endif()
+  if(NOT IS_DIRECTORY "${mac_sdk}")
+    message(FATAL_ERROR "Cannot locate the macOS SDK. Set CMAKE_OSX_SYSROOT to its path.")
+  endif()
+  set(cc_env "${CMAKE_COMMAND}" -E env "SDKROOT=${mac_sdk}")
+endif()
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
   execute_process(COMMAND "${Python3_EXECUTABLE}" -B -c "import pycparser"
     RESULT_VARIABLE no_parser ERROR_QUIET)
   if(no_parser STREQUAL "0")
-    set(AUDIT_NATIVE "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_native.py"
+    set(AUDIT_NATIVE ${cc_env} "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_native.py"
         --cc "${CMAKE_C_COMPILER}")
     execute_process(COMMAND ${AUDIT_NATIVE} RESULT_VARIABLE audit_status)
     if(NOT audit_status STREQUAL "0")
@@ -139,6 +155,13 @@ else()
 endif()
 compiler_generation(clc-second clc-first second)
 compiler_generation(clc clc-second third)
+# The emitter deliberately parenthesizes every comparison, including in if().
+if(CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
+  set(generated_c_flag -Wno-parentheses-equality)
+  foreach(target clc-seed clc-first clc-second clc)
+    target_compile_options(${target} PRIVATE ${generated_c_flag})
+  endforeach()
+endif()
 add_custom_target(bootstrap ALL
   COMMAND "${CMAKE_COMMAND}" -E compare_files second.c third.c
   DEPENDS clc
@@ -152,9 +175,15 @@ endif()
 enable_testing()
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_subdirectory(native)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+  set(MACOS_SELF "" CACHE FILEPATH "Path to a trusted Codelang macOS ARM64 seed")
+  if(MACOS_SELF)
+    add_test(NAME self-macos-arm64 COMMAND /bin/sh tests/macos_arm64.sh "${MACOS_SELF}")
+    set_tests_properties(self-macos-arm64 PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
 endif()
 add_custom_target(check-reference
-  COMMAND "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>" "-DCC=${CMAKE_C_COMPILER}"
+  COMMAND ${cc_env} "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>" "-DCC=${CMAKE_C_COMPILER}"
     "-DCLC=$<TARGET_FILE:clc>" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference.cmake"
   DEPENDS clc-reference clc
@@ -171,7 +200,7 @@ add_custom_target(refresh-seed
 add_test(NAME seed-source COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol
   "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/seed.c" "${CMAKE_CURRENT_BINARY_DIR}/third.c")
 if(AUDIT_NATIVE)
-  add_test(NAME native-rules COMMAND "${Python3_EXECUTABLE}" -B
+  add_test(NAME native-rules COMMAND ${cc_env} "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_rules.py" "${CMAKE_C_COMPILER}")
   add_test(NAME generated-graph COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated_graph.py" "$<TARGET_FILE:clc>")
@@ -180,8 +209,9 @@ add_test(NAME compiler-rules COMMAND "${CMAKE_COMMAND}"
     "-DCLC=$<TARGET_FILE:clc>" "-DFIRST=$<TARGET_FILE:clc-first>" "-DSTART=$<TARGET_FILE:${BOOTSTRAP_CHECKER}>"
     "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler_rules.cmake")
 foreach(suite check bootstrap)
-  add_test(NAME ${suite} COMMAND "${CMAKE_COMMAND}"
+  add_test(NAME ${suite} COMMAND ${cc_env} "${CMAKE_COMMAND}"
     "-DCLC=$<TARGET_FILE:clc>" "-DCC=${CMAKE_C_COMPILER}" "-DMSVC_CC=${MSVC}"
+    "-DGENERATED_C_FLAG=${generated_c_flag}"
     "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/${suite}.cmake")
 endforeach()
 if(Python3_Interpreter_FOUND)
@@ -199,6 +229,8 @@ if(Python3_Interpreter_FOUND)
   foreach(suite bootstrap procedures)
     add_test(NAME native-${suite} COMMAND "${Python3_EXECUTABLE}" -B -S
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_${suite}.py" "$<TARGET_FILE:clc>")
+    set_tests_properties(native-${suite} PROPERTIES
+      SKIP_REGULAR_EXPRESSION "Native ${suite} requires? a Windows or Linux AMD64 host")
   endforeach()
   foreach(target windows-amd64 linux-amd64)
     add_test(NAME native-${target} COMMAND "${Python3_EXECUTABLE}" -B
@@ -213,7 +245,7 @@ if(Python3_Interpreter_FOUND)
       set(TEST_PARALLEL openmp)
     endif()
   endif()
-  add_test(NAME verified-procedures COMMAND "${Python3_EXECUTABLE}" -B
+  add_test(NAME verified-procedures COMMAND ${cc_env} "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/flow.py" "$<TARGET_FILE:clc>" "${CMAKE_C_COMPILER}" "${MSVC}" ${TEST_PARALLEL})
 endif()
 if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND Python3_Interpreter_FOUND)

@@ -1,0 +1,62 @@
+name: macOS ARM64 bootstrap
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the published Linux seed and cross-build with Codelang
+        run: |
+          curl --fail --location --retry 3 -o seed.tar.gz https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-linux-amd64.tar.gz
+          tar -xzf seed.tar.gz --strip-components=1 codelang-1.244.1-linux-amd64/clself
+          grep '  clself$' bootstrap/self.sha256 | sha256sum -c -
+          ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross
+          ./cross build compiler/macos.clproj machine --allow-procedures --self --target macos-arm64 -o clself-macos-arm64
+          sha256sum -c bootstrap/macos-arm64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-seed
+          path: clself-macos-arm64
+          retention-days: 1
+
+  bootstrap:
+    needs: seed
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-seed
+      - name: Verify the signature and reproduce the compiler on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          shasum -a 256 -c bootstrap/macos-arm64.sha256
+          chmod +x clself-macos-arm64
+          sh tests/macos_arm64.sh ./clself-macos-arm64
+      - name: Locate a failed compiler startup
+        if: failure() && hashFiles('clself-macos-arm64') != ''
+        run: |
+          otool -l clself-macos-arm64
+          lldb --batch -o run -k bt -k 'disassemble --pc --count 5' -- ./clself-macos-arm64 build compiler/macos.clproj machine --allow-procedures --self -o diagnostic
+      - name: Package the tested seed with its sources
+        run: |
+          mv clself-macos-arm64 clself
+          mkdir -p package/bootstrap
+          sed 's/  clself-macos-arm64$/  clself/' bootstrap/macos-arm64.sha256 > package/bootstrap/macos-arm64.sha256
+          shasum -a 256 -c package/bootstrap/macos-arm64.sha256
+          tar -czf codelang-macos-arm64.tar.gz clself compiler examples tests/macos_arm64.sh bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codelang-macos-arm64
+          path: codelang-macos-arm64.tar.gz

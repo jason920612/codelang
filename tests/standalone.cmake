@@ -48,7 +48,9 @@ if(NOT after STREQUAL exe OR NOT pack_after STREQUAL pack)
 endif()
 configure_file("${ROOT}/compiler/image_layout.cl" "${work}/compiler/image_layout.cl" COPYONLY)
 run(0 "linked=1" "${DRIVER}" strings.cl welcome --strict -o "${app}")
-run(0 "^小林\n$" "${app}" "小林")
+# Two three-byte UTF-8 code points.
+string(ASCII 229 176 143 230 158 151 name)
+run(0 "^${name}\n$" "${app}" "${name}")
 
 set(rebuild "${DRIVER}" compiler/compiler.cl main --allow-procedures)
 run(0 "reused=0 linked=1" ${rebuild} --clc "${first}" -o "${second}")
