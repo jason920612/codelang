@@ -86,7 +86,7 @@ python -B tools/build.py examples/checkout.cl checkout --strict --target linux-a
 - 支援有契約的 `fn`、`proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。預設要求整份程式不含豁免或原始緩衝區。`--strict` 另要求答案唯一。選用 C 後端請明列 `--cc gcc`，不能同時指定 `--target`。
 - 命令列參數按形參順序傳入，陣列每個元素占一個參數。數量、範圍或前置條件不符時，程式以狀態 2 結束，沒有標準輸出。成功時先輸出結果，再按形參順序輸出每個受更新陣列的完整終值。字串保留原始位元組，兩平台均在整筆結果後附加 LF。
 - 以啟用本機快取的 Windows C 版 `clc` 建置時，可重用 `.clcache` 證明快取。兩個平台都能按函數重用 `.clpack` 中的機器碼。直接產碼不建立中間 C 原始檔、組合語言檔或逐函數物件檔。
-- 契約證明涵蓋程式圖及部分 AMD64 指令欄位的計算。其餘 Python 後端與兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
+- 契約證明涵蓋程式圖、部分 AMD64 指令欄位、兩個平台的標頭欄位與對齊計算。Python 後端和兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
 
 ### 不用 GCC 重建編譯器
 
@@ -103,6 +103,17 @@ python -B tools/build.py examples/checkout.cl checkout --strict --clc build/clc-
 原生 `clc` 可獨立驗證、查詢依賴及執行程式。產生執行檔時仍由 Python 標準函式庫和專案中的後端負責指令編碼及連結。原生 `clc` 每次重做證明，在 Windows 收到 `--incremental` 時會提示 `cache unavailable, full compilation`。機器碼仍可從單一 `.clpack` 重用。
 
 編譯器原始碼仍有明列豁免的程序，所以用 `tools/build.py` 自舉時須加 `--allow-procedures`。這個選項要求零參數的 `unverified proc` 入口，允許原始緩衝區及程序呼叫，依然拒絕 `unverified fn`。它不能和 `--strict` 或 `--cc` 並用。建置編譯器時會自動核對契約、副作用及豁免清單。一般有契約的程式不需要這個選項。
+
+### 核對執行檔格式
+
+[格式專案](compiler/images.clproj)用嚴格契約定義 [PE32+](compiler/pe64.cl)、[ELF64](compiler/elf64.cl) 的標頭與[對齊規則](compiler/image_layout.cl)。建置工具從[固定的契約](compiler/image_contracts.json)讀取欄位算式，直接在記憶體中建立標頭。下列命令核對契約、反解實際檔案格式，並比對欄位算式、直譯和原生執行結果。在 Linux 上將 `build/clc-native.exe` 改成 `build/clc-native`。
+
+```sh
+build/clc-native.exe check compiler/images.clproj --strict
+python -B tests/amd64_images.py build/clc-native.exe
+```
+
+修改格式時先核對來源與契約差異，再更新 [欄位計算工具](tools/amd64_images.py)的 `DIGEST`。這個摘要涵蓋專案清單、三份原始碼與契約基準。格式來源未通過核對時，建置工具也會拒絕重用已存在的執行檔。
 
 ### 重建 AMD64 指令欄位
 
@@ -1390,7 +1401,8 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
 | `tools/amd64_procedures.py`、`tools/amd64_pool.py`、`tools/amd64_stream.py`、`tools/amd64_system.py` | 程序入口、契約呼叫檢查、文字表、輸出及系統介面 |
 | `compiler/amd64.cl`、`tools/amd64_fields.py`、`tools/bootstrap_amd64.py` | 指令欄位契約、表格載入與原生重建 |
-| `tools/pe64.py`、`tools/elf64.py` | Windows PE32+ 和 Linux ELF64 執行檔格式 |
+| `compiler/images.clproj`、`tools/amd64_images.py` | PE32+、ELF64 標頭契約與欄位計算 |
+| `tools/pe64.py`、`tools/elf64.py` | Windows 匯入表與兩種執行檔的區段組裝 |
 | `bootstrap/seed.json`、`tools/bootstrap_native.py` | 原生編譯器的文字種子、來源重驗與啟動 |
 | `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
 | `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |

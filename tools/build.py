@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bootstrap"
 TOOLS = ROOT / "tools"
 AMD64_SOURCES = tuple(TOOLS / name for name in ("build.py", "native.py", "amd64.py", "amd64_fields.py",
-                                               "amd64_cache.py", "amd64_io.py", "pe64.py", "elf64.py"))
+                                               "amd64_cache.py", "amd64_io.py", "amd64_images.py",
+                                               "pe64.py", "elf64.py"))
 LIMIT = 8 * 1024 * 1024
 SOURCE_LIMIT = 1024 * 1024
 FLAGS = ["-std=c11", "-pipe", "-O1", "-Werror=implicit-function-declaration"]
@@ -232,6 +233,7 @@ def with_snapshot(translate, cache, clean, rollback):
 
 
 def direct(args, command, out, cache, pack, compiler_source, proof_cache):
+    import amd64_images
     from amd64_cache import NativeCache
     from amd64_fields import SEED, SOURCES, load_fields
     from native import compile_graph
@@ -246,7 +248,8 @@ def direct(args, command, out, cache, pack, compiler_source, proof_cache):
 
     # Check the same generated fields before either a cold build or a hit.
     fields = load_fields()
-    sources = (*AMD64_SOURCES, *SOURCES, SEED, command[0])
+    amd64_images.check_sources()
+    sources = (*AMD64_SOURCES, *SOURCES, SEED, *amd64_images.SOURCES, command[0])
     if args.allow_procedures:
         sources += tuple(TOOLS / name for name in ("amd64_procedures.py", "amd64_system.py",
                                                    "amd64_stream.py", "amd64_pool.py"))
@@ -318,6 +321,9 @@ def run(args):
     inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable), ROOT / "src/cl.h"}
     inputs.update(TOOLS.glob("*.py"))
     inputs.update(ROOT / "compiler" / name for name in ("amd64.cl", "amd64.clproj", "amd64_contracts.json"))
+    if not args.cc:
+        import amd64_images
+        inputs.update(amd64_images.SOURCES)
     inputs.update((RUNTIME / "amd64.json", RUNTIME / "seed.json"))
     inputs.update((ROOT / "src").glob("*.c"))
     inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest", "native.json",

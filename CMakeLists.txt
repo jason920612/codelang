@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.241.0 LANGUAGES C)
+project(codelang VERSION 1.242.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -191,6 +191,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME amd64-bootstrap COMMAND ${AMD64_BOOTSTRAP})
   add_test(NAME amd64-fields COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_fields.py")
+  add_test(NAME amd64-images COMMAND "${Python3_EXECUTABLE}" -B -S
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_images.py" "$<TARGET_FILE:clc>")
   foreach(suite bootstrap procedures)
     add_test(NAME native-${suite} COMMAND "${Python3_EXECUTABLE}" -B -S
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_${suite}.py" "$<TARGET_FILE:clc>")

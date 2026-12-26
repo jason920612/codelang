@@ -1,0 +1,3 @@
+project ["image_layout.cl", "pe64.cl", "elf64.cl"];
+strict;
+contracts "image_contracts.json";

@@ -5,18 +5,11 @@ through IAT[name]. All public RVAs are offsets from the loaded image base.
 """
 from struct import pack, pack_into
 
+from amd64_images import data_address, record, words
 
-IMAGE_BASE = 0x140000000
-FILE_ALIGNMENT = 0x200
-SECTION_ALIGNMENT = 0x1000
-IDATA_RVA = SECTION_ALIGNMENT
-TEXT_RVA = IDATA_RVA + SECTION_ALIGNMENT
-STACK_RESERVE = 16 * 1024 * 1024
-STACK_COMMIT = 64 * 1024
-HIGH_ENTROPY_VA = 0x20
-DYNAMIC_BASE = 0x40
-NX_COMPAT = 0x100
-DLL_CHARACTERISTICS = HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
+
+IDATA_RVA = 0x1000
+TEXT_RVA = 0x2000
 
 IMPORTS = (
     ("kernel32.dll", ("WriteFile", "GetStdHandle", "ExitProcess", "GetCommandLineW", "WideCharToMultiByte")),
@@ -24,15 +17,11 @@ IMPORTS = (
 )
 
 
-def _align(size, alignment):
-    return (size + alignment - 1) & -alignment
-
-
 def data_rva(code_size: int) -> int:
     """Start of initialized data, followed immediately by zero-filled space."""
     if not isinstance(code_size, int) or code_size <= 0:
         raise ValueError("expected nonempty x64 code")
-    return TEXT_RVA + _align(code_size, SECTION_ALIGNMENT)
+    return data_address(code_size, True)
 
 
 def _imports(imports):
@@ -93,45 +82,38 @@ PROCEDURES = _ProcedureImage()
 
 
 def _image(code, data, bss_size, idata, directories):
-    if not isinstance(bss_size, int) or bss_size < 0:
+    if type(bss_size) is not int or bss_size < 0:
         raise ValueError("expected nonnegative BSS size")
     data_start = data_rva(len(code))
-    data_size = len(data) + bss_size
-    image_size = data_start + _align(data_size, SECTION_ALIGNMENT)
+    if max(len(code), len(data), bss_size) >= 1 << 31:
+        raise ValueError("PE32+ image must be smaller than 2 GiB")
+    sizes = words("peLayout", len(idata), len(code), len(data), bss_size, data_start)
+    imports, instructions, initialized, total, memory, image_size, header_size = sizes
     if image_size >= 1 << 31:
         raise ValueError("PE32+ image must be smaller than 2 GiB")
-
-    # No section is both writable and executable. A pure BSS section has
-    # neither a file offset nor a payload.
-    sections = [(b".idata", IDATA_RVA, idata, len(idata), 0x40000040),
-                (b".text", TEXT_RVA, code, len(code), 0x60000020)]
-    if data_size:
-        sections.append((b".data", data_start, data, data_size, 0xC0000040 if data else 0xC0000080))
-    pe_offset = 64
-    optional_size = 112 + 16 * 8
-    section_table = pe_offset + 24 + optional_size
-    header_size = _align(section_table + 40 * len(sections), FILE_ALIGNMENT)
     if header_size > IDATA_RVA or len(idata) > TEXT_RVA - IDATA_RVA:
         raise ValueError("PE header or imports exceed their reserved page")
-    image = bytearray(header_size)
-    image[:2] = b"MZ"
-    pack_into("<I", image, 60, pe_offset)
-    # AMD64, executable, large-address-aware. No timestamp or COFF symbols.
-    pack_into("<4sHHIIIHH", image, pe_offset, b"PE\0\0", 0x8664, len(sections),
-              0, 0, 0, optional_size, 0x22)
-    opt = pe_offset + 24
-    code_bytes = _align(len(code), FILE_ALIGNMENT)
-    init_bytes = _align(len(idata), FILE_ALIGNMENT) + _align(len(data), FILE_ALIGNMENT)
-    pack_into("<HBB5I", image, opt, 0x20B, 1, 0, code_bytes, init_bytes, bss_size, TEXT_RVA, TEXT_RVA)
-    pack_into("<QII6H", image, opt + 24, IMAGE_BASE, SECTION_ALIGNMENT, FILE_ALIGNMENT, 6, 0, 0, 0, 6, 0)
-    pack_into("<4IHH", image, opt + 52, 0, image_size, header_size, 0, 3, DLL_CHARACTERISTICS)
-    pack_into("<4QII", image, opt + 72, STACK_RESERVE, STACK_COMMIT, 1 << 20, 4096, 0, 16)
-    for index, (rva, size) in directories.items():
-        pack_into("<II", image, opt + 112 + index * 8, rva, size)
-    for i, (name, rva, payload, virtual_size, flags) in enumerate(sections):
-        raw_size = _align(len(payload), FILE_ALIGNMENT)
-        pack_into("<8s6I2HI", image, section_table + i * 40, name, virtual_size, rva,
-                  raw_size, len(image) if raw_size else 0, 0, 0, 0, 0, flags)
+
+    header = bytearray(record("peDos"))
+    header.extend(record("peCoff", memory))
+    header.extend(record("peOptional", instructions, total, bss_size, image_size, header_size))
+    header.extend(record("peWindows"))
+    header.extend(record("peDirectories", *directories[1], *directories[5]))
+    header.extend(record("peAddresses", *directories[12]))
+
+    # The order of sections is also their file order and the kind used
+    # by PeSection. A virtual data tail alone consumes no file space.
+    sections = [(idata, IDATA_RVA, len(idata), imports), (code, TEXT_RVA, len(code), instructions)]
+    if memory:
+        sections.append((data, data_start, memory, initialized))
+    position = header_size
+    for kind, (_, rva, extent, size) in enumerate(sections):
+        header.extend(record("peSection", kind, extent, rva, size, position))
+        position += size
+    if len(header) > header_size:
+        raise ValueError("PE section table exceeds the reserved header")
+    image = header.ljust(header_size, b"\0")
+    for payload, _, _, size in sections:
         image.extend(payload)
-        image.extend(bytes(raw_size - len(payload)))
+        image.extend(bytes(size - len(payload)))
     return bytes(image)

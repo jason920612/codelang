@@ -10,7 +10,8 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-from amd64_fields import ROOT, load_fields
+import amd64_images
+from amd64_fields import PROJECT as FIELDS, ROOT, load_fields
 from amd64_procedures import audit_compiler
 from native import compile_graph
 
@@ -76,6 +77,11 @@ def bootstrap(output=OUTPUT):
         source = checked_graph(child, PROJECT / "compiler.cl")
         if snapshot(source) != data or checked_graph(child, SEED) != source:
             raise ValueError("compiler source did not reproduce the reviewed graph")
+        # The two strict backend projects are independent of the compiler
+        # graph. Require the new verifier to check both before publication.
+        for project in (FIELDS, amd64_images.PROJECT):
+            subprocess.run([child, "check", project, "--strict"], check=True, cwd=ROOT,
+                           stdout=subprocess.DEVNULL, timeout=60)
         if (not output.is_file() or output.stat().st_size != len(image)
                 or not os.access(output, os.X_OK) or output.read_bytes() != image):
             os.replace(child, output)
