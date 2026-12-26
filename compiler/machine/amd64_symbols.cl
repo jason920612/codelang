@@ -67,10 +67,10 @@ proc mReserve implements MachineReserve {
 // Keep the text lookup, output order, data cursor and label binding
 // consistent. Length includes the terminating NUL even for empty text.
 intent MachineInsertText<i64>(lookup[1]:0..262143, valueCell[1]:0..65535,
-    items[1]:0..65536, dataBytes[1]:0..2097152, cursorCell[1]:80000..262144,
+    items[1]:0..65536, dataBytes[1]:0..8388608, cursorCell[1]:80000..262144,
     symbolCell[1]:0..8589934591, key:0..65535, bytes:1..4097) -> 80000..262143 {
     uses [MachineFresh,MachineDefine];
-    requires lookup[0]==0 && items[0]<65536 && dataBytes[0]+bytes<=2097152 &&
+    requires lookup[0]==0 && items[0]<65536 && dataBytes[0]+bytes<=8388608 &&
         cursorCell[0]<262144 && symbolCell[0]==0;
     updates lookup[0] = cursorCell[0];
     updates valueCell[0] = key;
@@ -90,15 +90,15 @@ proc mInsertText implements MachineInsertText {
     [id] return id;
 }
 
-// The low 18 bits identify this build's symbol. The next 21 hold the
+// The low 18 bits identify this build's symbol. The next 23 hold the
 // displacement site in the two image banks. The high 17 are used only
 // when converting a completed fragment into a reusable cache entry.
-intent MachineReferencePlace<i64>(record:0..72057594037927935) -> 0..2097151 {
+intent MachineReferencePlace<i64>(record:0..288230376151711743) -> 0..8388607 {
     uses [];
-    ensures result==record/262144%2097152;
+    ensures result==record/262144%8388608;
 }
 fn mRefPlace implements MachineReferencePlace {
-    return [record] = record/262144%2097152;
+    return [record] = record/262144%8388608;
 }
 
 // Only anonymous data symbols carry a hint. Its meaning follows the
@@ -111,12 +111,12 @@ proc mResource implements MachineResource {
     [symbol,hint] return hint*262144+symbol;
 }
 
-intent MachineRelative<i64>(position[1]:0..2097152, total[1]:0..524288,
-                             record[1]:0..72057594037927935, reference:0..34359738367) -> 0..0 {
+intent MachineRelative<i64>(position[1]:0..8388608, total[1]:0..524288,
+                             record[1]:0..288230376151711743, reference:0..34359738367) -> 0..0 {
     uses [MachineReferencePlace];
-    requires position[0]<=2097148 && total[0]<524288 && record[0]==0 &&
+    requires position[0]<=8388604 && total[0]<524288 && record[0]==0 &&
         (reference<262144 || reference%262144>=80000);
-    updates record[0] = (reference/262144*2097152+position[0])*262144+reference%262144;
+    updates record[0] = (reference/262144*8388608+position[0])*262144+reference%262144;
     updates total[0] = total[0]+1;
     updates position[0] = position[0]+4;
     ensures result == 0;
@@ -124,19 +124,19 @@ intent MachineRelative<i64>(position[1]:0..2097152, total[1]:0..524288,
 proc mRel implements MachineRelative {
     [reference] var hint = reference/262144;
     [reference] var label = reference%262144;
-    [record,position,hint,label] record[0] = (hint*2097152+position[0])*262144+label;
+    [record,position,hint,label] record[0] = (hint*8388608+position[0])*262144+label;
     [record,label] assert record[0]%262144==label;
     [mRefPlace,record,position] assert mRefPlace(record[0])==position[0];
-    [record,hint] assert record[0]/262144/2097152==hint;
+    [record,hint] assert record[0]/262144/8388608==hint;
     [total] total[0] = total[0]+1;
     [position] position[0] = position[0]+4;
     [] return 0;
 }
 
 // A RIP-relative address uses the byte after the displacement as its
-// origin. The most negative possible delta is -(2097152+7168). Reserve
+// origin. The most negative possible delta is -(8388608+7168). Reserve
 // INT32_MAX+1 for the only remaining failure, a distant positive target.
-intent MachineDestination<i64>(binding:1..8589934591, page:0..2105344, data:0..2097152) -> 0..2151686143 {
+intent MachineDestination<i64>(binding:1..8589934591, page:0..8396800, data:0..8388608) -> 0..2164269055 {
     uses [];
     requires binding%4!=0;
     ensures result == binding/4 + (binding%4==1 ? 0 : binding%4==2 ? page+data : page);
@@ -146,7 +146,7 @@ fn mDestination implements MachineDestination {
     return [binding,base] = binding/4+base;
 }
 
-intent MachineDelta<i64>(address:0..2151686143, place:0..2097148, bias:0..7168) -> -2104320..2147483648 {
+intent MachineDelta<i64>(address:0..2164269055, place:0..8388604, bias:0..7168) -> -8395776..2147483648 {
     uses [];
     ensures result == (address>2147483647+place+bias+4 ? 2147483648 : address-(place+bias+4));
 }
@@ -172,7 +172,7 @@ unverified proc mBss(nbytes) uses [mReserve,mZero,mNext,mSymbols,mError] {
 unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsertText,len,mError,mNext,mSymbols] {
     [mLiteral,text] if (mLiteral[text]) { [mLiteral,text] return mLiteral[text]; }
     [len,text] var n = len(text)+1;
-    [n,mDataBytes] if (n>2097152-mDataBytes[0]) { [mError] return mError("literal data too large"); }
+    [n,mDataBytes] if (n>8388608-mDataBytes[0]) { [mError] return mError("literal data too large"); }
     [mInsertText,mLiteral,text,mValues,mValueCount,mDataBytes,mNext,mSymbols,n] return mInsertText(
         mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
 }

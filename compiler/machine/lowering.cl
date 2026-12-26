@@ -86,13 +86,13 @@ proc mCountCode implements MachineCountCode {
 
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
-intent MachineMarker<i64>(record:0..72057594037927935, first:80000..262144,
-    binding:0..8589934591, imageBase:0..2104320, place:0..1018, bytes:4..1022, anchor:1..131071) -> -2001022..0 {
+intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
+    binding:0..8589934591, imageBase:0..8395776, place:0..1018, bytes:4..1022, anchor:1..131071) -> -2001022..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+4<=bytes;
-    ensures result == (record/262144/2097152!=0 ?
-        (binding%4==3 ? anchor-record/262144/2097152-500000 :
-        binding%4==2 && record/262144/2097152<=8192 ? -100000-record/262144/2097152 : 0) :
+    ensures result == (record/262144/8388608!=0 ?
+        (binding%4==3 ? anchor-record/262144/8388608-500000 :
+        binding%4==2 && record/262144/8388608<=8192 ? -100000-record/262144/8388608 : 0) :
         record%262144>65536 && record%262144<=66560 ? -(record%262144) :
         record%262144>=first && binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
         binding/4-imageBase-place-4-2000000 : 0)
@@ -101,7 +101,7 @@ intent MachineMarker<i64>(record:0..72057594037927935, first:80000..262144,
             (result>= -2001022 && result<= -1998978));
 }
 proc mMarker implements MachineMarker {
-    [record] var hint = record/262144/2097152;
+    [record] var hint = record/262144/8388608;
     [hint] if (hint!=0) {
         [mDataMarker,binding,hint,anchor] return mDataMarker(binding%4,hint,anchor);
     }
@@ -543,7 +543,7 @@ unverified proc mBlock(f,i,n) uses [mLane,mVector,heapCells,lengthSlot,mHeapLive
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -663,8 +663,8 @@ unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mRes
             }
             [] i = 0;
             [i,n] while (i<n) {
-                [mHistory,base,i,mImage,mImage2,start] mHistory[base+2+i] =
-                    start+i<1048576 ? mImage[start+i] : mImage2[start+i-1048576];
+                [mHistory,base,i,mImage,mImage2,mReadPlane,start] mHistory[base+2+i] =
+                    start+i<1048576 ? mImage[start+i] : mReadPlane(mImage2[(start+i)%1048576],(start+i)/1048576);
                 [i] i = i+1;
             }
             [refs,mRefCount] while (refs<mRefCount[0]) {

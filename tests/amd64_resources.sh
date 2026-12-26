@@ -185,14 +185,15 @@ test "$(native "$work/reserve" 2147483640 262143 0 8)" = '-1 2147483640 262143 0
 native "$seed" build "$work/slots.cl" mInsertText --strict -o "$work/text"
 test "$(native "$work/text" 0 0 0 0 80000 0 0 1)" = '80000 80000 0 1 1 80001 3'
 test "$(native "$work/text" 0 0 65535 2093055 262143 0 65535 4097)" = '262143 262143 65535 65536 2097152 262144 8372223'
+test "$(native "$work/text" 0 0 65535 8384511 262143 0 65535 4097)" = '262143 262143 65535 65536 8388608 262144 33538047'
 # The final four-byte site, maximum label and maximum expression hint
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
-test "$(native "$work/relative" 2097148 524287 0 34359738367)" = '0 2097152 524288 72057594037141503'
+test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
 sed '/^intent MachineCondition/,$d' compiler/machine/lowering.cl > "$work/markers.cl"
 native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
-test "$(native "$work/mark" 72057594037141503 80000 3 0 0 4 1)" = -631070
-test "$(native "$work/mark" 549755893888 80000 3 0 0 4 131071)" = -368930
+test "$(native "$work/mark" 288230376150925311 80000 3 0 0 4 1)" = -631070
+test "$(native "$work/mark" 2199023335552 80000 3 0 0 4 131071)" = -368930
 test "$(native "$work/mark" 80000 80000 1 0 1018 1022 1)" = -2001022
 test "$(native "$work/mark" 80000 80000 3 0 0 4 1)" = 0
 echo 'AMD64 incremental text and local storage passed'

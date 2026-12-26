@@ -145,12 +145,12 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
 // buffers first. Source and graph list them before the raw procedures.
 // Checks visit the scheduled prefix only and summarize the raw suffix.
 // Modes 4..7 report a fresh, cached, failed or denied proof as it happens.
-unverified proc reportProcs(mode) uses [currentFn,mFileModule,sourceFile,fnLine,mProofSite,warn,mProofCostLabel,mModuleName,warnNum,mProofCost,steps,proofStart,mFlags,files,sourceLine,put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+unverified proc reportProcs(mode) uses [currentFn,mFileModule,mSourcePages,mSourceOwner,fnLine,mProofSite,warn,mProofCostLabel,mModuleName,warnNum,mProofCost,steps,proofStart,mFlags,files,mSourceNumber,put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
     // Cost reports stream on stderr so stdout still carries a correct
     // program, diagnostic JSON or verification report. No per-function log.
     [mode] if (mode>=4) {
         [currentFn] var ownerId = currentFn[0];
-        [mFileModule,sourceFile,fnLine,ownerId] var memberId = mFileModule[sourceFile(fnLine[ownerId])];
+        [mFileModule,mSourcePages,mSourceOwner,fnLine,ownerId] var memberId = mFileModule[mSourceOwner(fnLine[ownerId],mSourcePages[fnLine[ownerId]/32768])];
         [mode,mProofSite,fnLine,ownerId] var at = mode>=6 ? mProofSite[0] : fnLine[ownerId];
         [warn,mProofCostLabel,mModuleName,memberId,fnName,ownerId,mode] warn(mProofCostLabel(
             mModuleName[memberId],fnName[ownerId],mode-4));
@@ -161,8 +161,8 @@ unverified proc reportProcs(mode) uses [currentFn,mFileModule,sourceFile,fnLine,
         [warn,mFlags] warn(mFlags[12] && mFlags[19] ? " scope=module" : " scope=project");
         [mode] if (mode>=6) { [warn] warn(" error="); [warn,mProofSite] warn(mProofSite[2]); }
         [mode] if (mode==7) { [warn] warn(" required="); [warnNum,mProofSite] warnNum(mProofSite[1]); }
-        [warn] warn(" at="); [warn,files,sourceFile,at] warn(files[sourceFile(at)]);
-        [warn] warn(":"); [warnNum,sourceLine,at] warnNum(sourceLine(at)); [warn] return warn("\n");
+        [warn] warn(" at="); [warn,files,mSourcePages,mSourceOwner,at] warn(files[mSourceOwner(at,mSourcePages[at/32768])]);
+        [warn] warn(":"); [warnNum,mSourcePages,mSourceNumber,at] warnNum(mSourceNumber(at,mSourcePages[at/32768])); [warn] return warn("\n");
     }
     [pureCount] var n = pureCount[0];
     [nf,n] var raw = nf[0]-n;
@@ -196,8 +196,8 @@ unverified proc reportProcs(mode) uses [currentFn,mFileModule,sourceFile,fnLine,
 }
 
 // A one-hop view for an editor. Never expand the bodies of other functions.
-unverified proc showLocation(at) uses [put,files,quote,num,sourceFile,sourceLine] {
-    [put] put("{\"file\":"); [quote,files,sourceFile,at] quote(files[sourceFile(at)]);
-    [put] put(",\"line\":"); [num,sourceLine,at] num(sourceLine(at));
+unverified proc showLocation(at) uses [put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
+    [put] put("{\"file\":"); [quote,files,mSourcePages,mSourceOwner,at] quote(files[mSourceOwner(at,mSourcePages[at/32768])]);
+    [put] put(",\"line\":"); [num,mSourcePages,mSourceNumber,at] num(mSourceNumber(at,mSourcePages[at/32768]));
     [put] return put("}");
 }

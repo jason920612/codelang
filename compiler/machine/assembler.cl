@@ -22,6 +22,55 @@ proc mWriteOctet implements MachineWriteOctet {
     [packet] return packet/256;
 }
 
+// The first MiB contains the headers and uses a byte per cell. Each
+// following MiB selects one of seven bytes in a positive 56-bit word.
+// Preserve all higher and lower planes, including on relocation writes.
+intent MachineWritePlane<i64>(cell[1]:0..72057594037927935, cursorCell[1]:1048576..8388608,
+        packet:256..144115188075855871, plane:1..7) -> 1..562949953421311 {
+    uses [];
+    requires cursorCell[0]<8388608 && cursorCell[0]/1048576==plane;
+    updates cell[0] = plane==1 ? cell[0]/256*256 + packet%256 :
+        plane==2 ? cell[0]/65536*65536 + cell[0]%256 + packet%256*256 :
+        plane==3 ? cell[0]/16777216*16777216 + cell[0]%65536 + packet%256*65536 :
+        plane==4 ? cell[0]/4294967296*4294967296 + cell[0]%16777216 + packet%256*16777216 :
+        plane==5 ? cell[0]/1099511627776*1099511627776 + cell[0]%4294967296 + packet%256*4294967296 :
+        plane==6 ? cell[0]/281474976710656*281474976710656 + cell[0]%1099511627776 + packet%256*1099511627776 :
+        cell[0]%281474976710656 + packet%256*281474976710656;
+    updates cursorCell[0] = cursorCell[0]+1;
+    ensures result==packet/256 && result*256+packet%256==packet;
+}
+proc mWritePlane implements MachineWritePlane {
+    [cell,packet,plane] cell[0] = plane==1 ? cell[0]/256*256 + packet%256 :
+        plane==2 ? cell[0]/65536*65536 + cell[0]%256 + packet%256*256 :
+        plane==3 ? cell[0]/16777216*16777216 + cell[0]%65536 + packet%256*65536 :
+        plane==4 ? cell[0]/4294967296*4294967296 + cell[0]%16777216 + packet%256*16777216 :
+        plane==5 ? cell[0]/1099511627776*1099511627776 + cell[0]%4294967296 + packet%256*4294967296 :
+        plane==6 ? cell[0]/281474976710656*281474976710656 + cell[0]%1099511627776 + packet%256*1099511627776 :
+        cell[0]%281474976710656 + packet%256*281474976710656;
+    [cursorCell] cursorCell[0] = cursorCell[0]+1;
+    [packet] return packet/256;
+}
+
+intent MachineReadPlane<i64>(word:0..72057594037927935, plane:1..7) -> 0..255 {
+    uses [];
+    ensures result==(plane==1 ? word%256 :
+        plane==2 ? word/256%256 :
+        plane==3 ? word/65536%256 :
+        plane==4 ? word/16777216%256 :
+        plane==5 ? word/4294967296%256 :
+        plane==6 ? word/1099511627776%256 :
+        word/281474976710656%256);
+}
+fn mReadPlane implements MachineReadPlane {
+    return [word,plane] = plane==1 ? word%256 :
+        plane==2 ? word/256%256 :
+        plane==3 ? word/65536%256 :
+        plane==4 ? word/16777216%256 :
+        plane==5 ? word/4294967296%256 :
+        plane==6 ? word/1099511627776%256 :
+        word/281474976710656%256;
+}
+
 // REX.W, opcode, register-direct ModR/M.
 intent MachineRegisters<i64>(opcode:0..255, dst:0..15, src:0..15) -> 16777216..33554431 {
     uses [PairBytes];
@@ -287,16 +336,16 @@ proc mProbeOp implements MachineProbeOp {
 // A fresh reference takes four bytes after the packet. Return the
 // available prefix width, capped at the longest form below. A full
 // table or a hint on a named symbol leaves no room for a new record.
-intent MachineRipRoom<i64>(position:0..2097152, total:0..524288, reference:0..34359738367) -> 0..5 {
+intent MachineRipRoom<i64>(position:0..8388608, total:0..524288, reference:0..34359738367) -> 0..5 {
     uses [];
     ensures result==(total>=524288 || reference>=262144 && reference%262144<80000 ? 0 :
-        position>=2097148 ? 0 : position<=2097143 ? 5 : 2097148-position)
-        && (result==0 || position+result+4<=2097152);
+        position>=8388604 ? 0 : position<=8388599 ? 5 : 8388604-position)
+        && (result==0 || position+result+4<=8388608);
 }
 proc mRipRoom implements MachineRipRoom {
     [total,reference] if (total>=524288 || reference>=262144 && reference%262144<80000) { [] return 0; }
-    [position] if (position+4>=2097152) { [] return 0; }
-    [position] var available = 2097152-position-4;
+    [position] if (position+4>=8388608) { [] return 0; }
+    [position] var available = 8388608-position-4;
     [available] return available>=5 ? 5 : available;
 }
 
@@ -378,7 +427,7 @@ proc mHexStep implements MachineHexStep {
     [mOctetPacket,half,nibble] return mOctetPacket(16*half+nibble);
 }
 
-// One image per invocation. The two banks hold one byte per cell.
+// The first bank also serves as the packed output buffer on publication.
 buffer mImage[1048576];
 buffer mImage2[1048576];
 buffer mPos[1];
@@ -396,16 +445,16 @@ buffer mPage[1];
 
 // The checked constructors limit output to seven bytes. Only the
 // selection of the backing bank and the replay loop remain here.
-unverified proc mEmit(packet) uses [mWriteOctet,mPos,mImage,mImage2,mError] {
+unverified proc mEmit(packet) uses [mWriteOctet,mWritePlane,mPos,mImage,mImage2,mError] {
     [packet] while (packet!=1) {
         [mPos] var p = mPos[0];
-        [packet,p] if (packet<256 || packet>144115188075855871 || p<0 || p>=2097152) {
+        [packet,p] if (packet<256 || packet>144115188075855871 || p<0 || p>=8388608) {
             [mError] return mError("invalid instruction or image too large");
         }
         [p] if (p<1048576) {
             [p,mWriteOctet,mImage,mPos,packet] packet = mWriteOctet(mImage[p,1],mPos,packet);
         } else {
-            [p,mWriteOctet,mImage2,mPos,packet] packet = mWriteOctet(mImage2[p-1048576,1],mPos,packet);
+            [p,mWritePlane,mImage2,mPos,packet] packet = mWritePlane(mImage2[p%1048576,1],mPos,packet,p/1048576);
         }
     }
     [] return 0;

@@ -126,7 +126,7 @@ proc mImportEntry implements MachineImportEntry {
 
 // FF 15 disp32 calls through the selected IAT entry. Its signed RIP
 // displacement is measured from the end of the six-byte instruction.
-intent MachineApiCall<i64>(index:0..14, position:1024..2097146) -> 281474976710656..562949953421311 {
+intent MachineApiCall<i64>(index:0..14, position:1024..8388602) -> 281474976710656..562949953421311 {
     uses [];
     ensures result==(8589934592+(4096+8*index-(position+7168+6)))*65536+21*256+255;
 }
@@ -360,7 +360,7 @@ unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,co
     [dataPage,mPage,codeSize,mWindows] dataPage(mPage,codeSize,mWindows[0]);
     [mPatch] mPatch();
     [mWindows,mPE,mELF,codeSize] var total = mWindows[0] ? mPE(codeSize) : mELF(codeSize);
-    [total] if (total>2097152) { [mError] return mError("image too large"); }
+    [total] if (total>8388608) { [mError] return mError("image too large"); }
     [] var i = 0;
     [i,mValueCount] while (i<mValueCount[0]) {
         [mCString,mValues,i] mCString(mValues[i]);

@@ -384,13 +384,15 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
 
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
-// Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mEmit,mFresh,mRaw,mRip,mInteractive,mAlias,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
+// Pack in place. The first bank has 8 MiB of physical space. Only
+// compilers with the plane writer populate the high bytes of bank two.
+unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAlias,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
     [mFresh,mNext] var done = mFresh(mNext);
     [mFresh,mNext] var small = mFresh(mNext);
     [mRaw] mRaw("4883f802");
     [mRip,done] mRip("jbe",done);
-    [mRaw] mRaw("483d00002000");
+    [fnIndex] var planes = fnIndex["mWritePlane"]!=0;
+    [mRaw,planes] mRaw(planes ? "483d00008000" : "483d00002000");
     [mRip] mRip("ja","bad");
     [mInteractive] if (mInteractive[0]) {
         [mAlias,mBss] mAlias("published_bytes",mBss(8));
@@ -407,8 +409,26 @@ unverified proc mPublish() uses [mEmit,mFresh,mRaw,mRip,mInteractive,mAlias,mBss
     [mRip,bufIndex] mRip("lea rsi",71000+bufIndex["mImage2"]);
     [mEmit,mRR] mEmit(mRR(137,1,2));
     [mRaw] mRaw("4881e900001000");
-    [mMark,small] mMark(small);
-    [mRaw] mRaw("48ad aa e2fb");
+    [planes] if (planes) {
+        [mFresh,mNext] var nextPlane = mFresh(mNext);
+        [mFresh,mNext] var packed = mFresh(mNext);
+        // R8 points at the first selected byte. R9 counts bytes left.
+        // Each pass copies min(R9, 1 MiB) one-byte loads, stride eight.
+        // Even the last partial plane never reads a word across banks.
+        [mRaw] mRaw("4989c9 4989f0");
+        [mMark,nextPlane] mMark(nextPlane);
+        [mImm] mImm(1,1048576);
+        [mRaw] mRaw("4c39c9 490f47c9 4929c9 4c89c6 49ffc0");
+        [mRaw] mRaw("ac aa 4883c607 e2f8 4d85c9");
+        [mRip,nextPlane] mRip("jne",nextPlane);
+        [mRip,packed] mRip("jmp",packed);
+        [mMark,small] mMark(small);
+        [mRaw] mRaw("48ad aa e2fb");
+        [mMark,packed] mMark(packed);
+    } else {
+        [mMark,small] mMark(small);
+        [mRaw] mRaw("48ad aa e2fb");
+    }
     // A zero output handle selects stdout. Otherwise create a new path
     // exclusively. The first filesystem write follows successful linking.
     [mFresh,mNext] var toStdout = mFresh(mNext);

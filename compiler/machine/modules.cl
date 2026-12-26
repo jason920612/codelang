@@ -23,14 +23,18 @@ proc mEnumMember implements EnumMember {
     [position] return position;
 }
 
-// Visibility is indexed by selected file numbers, not manifest ordinals.
-intent ModuleCell(consumer:1..64, provider:1..64) -> 0..4095 {
+// A declared edge and its usage mark share one slot. Every row has
+// a zero terminator. A failed search therefore sees an absent mark
+// inside its own row, never a mark belonging to a different consumer.
+intent ModuleCell(owner:1..1024, ordinal:0..63, declared:0..1024, provider:1..1024) -> -1..65535 {
     uses [ModuleRow];
-    ensures result == (consumer-1)*64+provider-1 &&
-        result/64+1 == consumer && result%64+1 == provider;
+    requires ordinal<63 || declared==0;
+    ensures result==(declared==0 || declared==provider ? (owner-1)*64+ordinal : -1)
+        && (result!= -1 || ordinal<63);
 }
 fn mModuleCell implements ModuleCell {
-    return [mModuleRow,consumer,provider] = mModuleRow(consumer,provider-1);
+    return [declared,provider,mModuleRow,owner,ordinal] =
+        declared!=0 && declared!=provider ? -1 : mModuleRow(owner,ordinal);
 }
 
 // A name or path belongs to exactly one member. A second occurrence,
@@ -80,15 +84,15 @@ proc mModuleSelect implements ModuleSelect {
 
 // Compact into the ordinary file table. An unselected member consumes
 // no parser space. Overflow cannot advance the count or alias a file.
-intent ModuleSlot(total[1]:0..64, slotCell[1]:0..64, allMembers:0..1) -> -1..64 {
+intent ModuleSlot(total[1]:0..1024, slotCell[1]:0..1024, allMembers:0..1, capacity:64..1024) -> -1..1024 {
     uses [];
-    requires slotCell[0]<=1;
-    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<64 ? total[0]+1 : total[0];
-    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==64 ? slotCell[0] : total[0]+1;
-    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==64 ? -1 : total[0]+1);
+    requires slotCell[0]<=1 && total[0]<=capacity;
+    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<capacity ? total[0]+1 : total[0];
+    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? slotCell[0] : total[0]+1;
+    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? -1 : total[0]+1);
 }
 proc mModuleSlot implements ModuleSlot {
-    [allMembers,slotCell,total] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==64 ? -1 : total[0]+1;
+    [allMembers,slotCell,total,capacity] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? -1 : total[0]+1;
     [slotCell,next] slotCell[0] = next>0 ? next : slotCell[0];
     [total,next] total[0] = next>0 ? next : total[0];
     [next] return next;
@@ -346,14 +350,14 @@ proc mModuleResume implements ModuleResume {
     [form] return form;
 }
 
-// Every new member consumes the bytes of one immutable snapshot.
-// The limit applies to the entire selection, including separate builds.
-intent ModuleBytes(total:0..2097152, bytes:0..2097152) -> -1..2097152 {
+// Separate builds recycle the read window after lexing each member.
+// Retain a per-request byte budget as well as the per-file limit.
+intent ModuleBytes(total:0..67108864, bytes:0..2097152, separate:0..1) -> -1..67108864 {
     uses [];
-    ensures result==(total+bytes>2097152 ? -1 : total+bytes);
+    ensures result==(total+bytes>(separate==1 ? 67108864 : 2097152) ? -1 : total+bytes);
 }
 fn mModuleBytes implements ModuleBytes {
-    return [total,bytes] = bytes>2097152-total ? -1 : total+bytes;
+    return [total,bytes,separate] = bytes>(separate==1 ? 67108864 : 2097152)-total ? -1 : total+bytes;
 }
 
 // A single file may now contain more bytes than the position codec
@@ -459,6 +463,85 @@ proc mModuleClear implements ModuleClear {
     [spelling] spelling[0] = 0;
     [realKind] realKind[0] = 0;
     [] return 0;
+}
+
+// Only the contract prefix survives. Statement rows include pointers,
+// signed bounds, unit and array descriptors, loop facts and floating tags.
+// Clear each group before returning the row to the parser.
+intent ModuleClearFields<i64>(a[1]:-9223372036854775808..9223372036854775807,
+        b[1]:-9223372036854775808..9223372036854775807,
+        c[1]:-9223372036854775808..9223372036854775807,
+        d[1]:-9223372036854775808..9223372036854775807,
+        e[1]:-9223372036854775808..9223372036854775807,
+        f[1]:-9223372036854775808..9223372036854775807,
+        g[1]:-9223372036854775808..9223372036854775807,
+        h[1]:-9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    updates a[0] = 0;
+    updates b[0] = 0;
+    updates c[0] = 0;
+    updates d[0] = 0;
+    updates e[0] = 0;
+    updates f[0] = 0;
+    updates g[0] = 0;
+    updates h[0] = 0;
+    ensures result==0;
+}
+proc mClearFields implements ModuleClearFields {
+    [a] a[0] = 0;
+    [b] b[0] = 0;
+    [c] c[0] = 0;
+    [d] d[0] = 0;
+    [e] e[0] = 0;
+    [f] f[0] = 0;
+    [g] g[0] = 0;
+    [h] h[0] = 0;
+    [] return 0;
+}
+
+intent ModuleStatement(topCell[1]:0..16383, lowText[1]:0..65535, highText[1]:0..65535,
+        unitCell[1]:0..65535, indexCell[1]:0..65535) -> 0..16382 {
+    uses [];
+    requires topCell[0]>0;
+    updates lowText[0] = 0;
+    updates highText[0] = 0;
+    updates unitCell[0] = 0;
+    updates indexCell[0] = 0;
+    updates topCell[0] = topCell[0]-1;
+    ensures result==topCell[0]-1;
+}
+proc mPopStatement implements ModuleStatement {
+    [lowText] lowText[0] = 0;
+    [highText] highText[0] = 0;
+    [unitCell] unitCell[0] = 0;
+    [indexCell] indexCell[0] = 0;
+    [topCell] topCell[0] = topCell[0]-1;
+    [topCell] return topCell[0];
+}
+
+// The low word indexes statement references. The high word indexes the
+// permanent uses lists and enum members and must not be invalidated.
+intent ModuleBodyEdge<i64>(topCell[1]:0..65535, floorId:0..65535,
+        name[1]:0..65535, binding[1]:0..1024, positions[1]:0..4294967295,
+        active[4]:0..65535) -> 0..65534 {
+    uses [];
+    requires topCell[0]>floorId;
+    updates positions[0] = positions[0]/65536*65536;
+    updates active[0] = 0;
+    updates active[2] = 0;
+    updates name[0] = 0;
+    updates binding[0] = 0;
+    updates topCell[0] = topCell[0]-1;
+    ensures result==topCell[0]-1 && result>=floorId;
+}
+proc mPopEdge implements ModuleBodyEdge {
+    [positions] positions[0] = positions[0]/65536*65536;
+    [active] active[0] = 0;
+    [active] active[2] = 0;
+    [name] name[0] = 0;
+    [binding] binding[0] = 0;
+    [topCell] topCell[0] = topCell[0]-1;
+    [topCell] return topCell[0];
 }
 
 // A project enum gives stable names to a nominal interval. Its ordered
@@ -1050,8 +1133,8 @@ buffer mModuleLast[1025];
 buffer mModulePublic[65536];
 buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
-buffer mFileModule[65];
-buffer mModuleUse[4096];
+buffer mFileModule[1025];
+buffer mModuleUse[65536];
 // Count and up to 1024 tags in manifest order.
 buffer mEnums[1025];
 buffer mEnumIndex[65536];
@@ -1064,7 +1147,7 @@ buffer mEnumIndex[65536];
 // Slots 65536+p hold the formal shapes.
 buffer mRecords[73736];
 
-unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1324,7 +1407,7 @@ unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRec
     }
     [] var member = 1;
     [member,i] while (member<=i) {
-        [mModuleSlot,fileCount,mModuleSlots,member,focus] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus);
+        [mModuleSlot,fileCount,mModuleSlots,member,focus,mFlags] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus,mFlags[12] ? 1024 : 64);
         [fileId] if (fileId<0) { [issue,mModuleLine,member] issue(mModuleLine[member],"limit","selected modules"); }
         [fileId] if (fileId) {
             [files,fileId,mModulePath,member] files[fileId] = mModulePath[member];
@@ -1332,8 +1415,7 @@ unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRec
                 [mFileModule,fileId,member] mFileModule[fileId] = member;
                 [mModuleRow,member] var pos = mModuleRow(member,0);
                 [mModuleImports,pos] while (mModuleImports[pos]) {
-                    [mModuleSlots,mModuleImports,pos] var fromSlot = mModuleSlots[mModuleImports[pos]];
-                    [mModuleUse,mModuleCell,fileId,fromSlot] mModuleUse[mModuleCell(fileId,fromSlot)] = 1;
+                    [mModuleUse,pos] mModuleUse[pos] = 1;
                     [pos] pos = pos+1;
                 }
             }
@@ -1356,7 +1438,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -1582,10 +1664,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
         }
         [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
         // Validate the current manifest before visiting a provider.
-        [sourceFile,fnLine,f] var home = sourceFile(fnLine[f]);
+        [mSourcePages,mSourceOwner,fnLine,f] var home = mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768]);
         [mFileModule,home] var owner = mFileModule[home];
         [owner] if (owner) {
-            [sourceFile,intentLine,s] var declaredIn = sourceFile(intentLine[s]);
+            [mSourcePages,mSourceOwner,intentLine,s] var declaredIn = mSourceOwner(intentLine[s],mSourcePages[intentLine[s]/32768]);
             [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,f] var valid =
                 mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[f]]);
             [valid] if (valid<0) {
@@ -1596,9 +1678,17 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
         [uses,s] var d = uses[s];
         [owner,edge,d] while (owner && edge[d]) {
             [impl,seen,d] var g = impl[seen[d]];
-            [sourceFile,fnLine,g] var otherFile = sourceFile(fnLine[g]);
-            [mModuleAccess,mModuleUse,mModuleCell,home,otherFile,owner,mFileModule,mModulePublic,fnName,g] var access =
-                mModuleAccess(mModuleUse[mModuleCell(home,otherFile),1],owner,mFileModule[otherFile],mModulePublic[fnName[g]]);
+            [mSourcePages,mSourceOwner,fnLine,g] var otherFile = mSourceOwner(fnLine[g],mSourcePages[fnLine[g]/32768]);
+            [mFileModule,otherFile] var provider = mFileModule[otherFile];
+            [] var ordinal = 0;
+            [] var mark = -1;
+            [mark] while (mark<0) {
+                [mModuleCell,owner,ordinal,mModuleImports,mModuleRow,provider] mark =
+                    mModuleCell(owner,ordinal,mModuleImports[mModuleRow(owner,ordinal)],provider);
+                [ordinal] ordinal = ordinal+1;
+            }
+            [mModuleAccess,mModuleUse,mark,owner,provider,mModulePublic,fnName,g] var access =
+                mModuleAccess(mModuleUse[mark,1],owner,provider,mModulePublic[fnName[g]]);
             [access] if (access<0) {
                 [issue,fnLine,f,access,fnName,g] return issue(fnLine[f],
                     access== -2 ? "private-function" : "missing-import",fnName[g]);
@@ -1621,7 +1711,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1634,16 +1724,28 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realO
     [i,fileCount] while (i<=fileCount[0]) {
         [read,files,i] var src = read(files[i]);
         [len,src] var bytes = len(src);
+        [] var page = 0;
         [i] if (i) {
-            [mModuleBytes,total,bytes] total = mModuleBytes(total,bytes);
-            [total] if (total<0) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","project bytes"); }
+            [separate] if (separate) {
+                [mSourcePage,i,total] page = mSourcePage(i,total);
+                [] var offset = 0;
+                [offset,bytes] while (offset<=32 && offset<=bytes/32768) {
+                    [mSourceTag,mSourcePages,page,offset,i] var tag = mSourceTag(mSourcePages[page+offset,1],i,offset);
+                    [tag] if (!tag) {
+                        [issue,root] issue(1,"source-overlap",root);
+                    }
+                    [offset] offset = offset+1;
+                }
+            }
+            [mModuleBytes,total,bytes,separate] total = mModuleBytes(total,bytes,separate);
+            [total] if (total<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","project bytes"); }
         }
         [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
         [scan] while (scan>0) {
             [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
         }
-        [scan] if (scan<0) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","source lines"); }
-        [lex,src,next,i] var end = lex(src,next,i);
+        [scan] if (scan<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","source lines"); }
+        [lex,src,next,i,page] var end = lex(src,next,i,page);
         // Compact references and parameter groups in place. Each marker
         // yields at least one token, so backward expansion never overwrites
         // a marker or an ordinary source word which is still needed.
@@ -1927,7 +2029,7 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realO
             mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
                 parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
                 lower[input],upper[input],lastWidth);
-        [candidate,mFileModule,sourceFile,fnLine] var owner = candidate ? mFileModule[sourceFile(fnLine[candidate])] : 0;
+        [candidate,mFileModule,mSourcePages,mSourceOwner,fnLine] var owner = candidate ? mFileModule[mSourceOwner(fnLine[candidate],mSourcePages[fnLine[candidate]/32768])] : 0;
         [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
             !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
         [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
@@ -1973,6 +2075,7 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realO
     }
     [separate] if (separate) {
         [eTop] var floorId = eTop[0];
+        [edgeTop] var edgeFloor = edgeTop[0];
         [] var fileId = 1;
         [] var prior = 0;
         [fileId,fileCount] while (fileId<=fileCount[0]) {
@@ -1989,6 +2092,27 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realO
                     child[e*8,8],slot[e,1],target[e,1],evalValue[e,1],realText[e,1],realExpr[e,1]);
                 [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
                     eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
+            }
+            // All reachable bodies have been emitted and every body has
+            // been verified. The next batch starts with empty local rows.
+            [stTop] var line = stTop[0];
+            [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
+                [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
+                    action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
+                [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
+                    variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
+                [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(
+                    typed[line,1],varSlot[line,1],memOffset[line,1],invDeps[line,1],invExpr[line,1],rankDeps[line,1],rankExpr[line,1],scopeAt[line,1]);
+                [mClearFields,line,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realVar,realTyped] mClearFields(
+                    invLine[line,1],rankLine[line,1],statementAfter[line,1],lastStore[line,1],havocTag[line,1],loopKind[line,1],realVar[line,1],realTyped[line,1]);
+                [mPopStatement,stTop,line,realLow,realHigh,varUnit,indexUnit] line = mPopStatement(
+                    stTop,realLow[line,1],realHigh[line,1],varUnit[line,1],indexUnit[line,1]);
+            }
+            [edgeTop] var linkId = edgeTop[0];
+            [fileId,fileCount,linkId,edgeFloor] while (fileId<fileCount[0] && linkId>edgeFloor) {
+                [edge,linkId] var key = edge[linkId];
+                [mPopEdge,edgeTop,edgeFloor,edge,linkId,seen,edgeIndex,key,edgeWindow] linkId = mPopEdge(
+                    edgeTop,edgeFloor,edge[linkId,1],seen[linkId,1],edgeIndex[key,1],edgeWindow);
             }
             [last] prior = last;
             [fileId] fileId = fileId+1;
