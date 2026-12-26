@@ -19,12 +19,16 @@ intent RealExponent<i64>(mag:0..9218868437227405311) -> 1..2046 {
 fn realExponent implements RealExponent {
     return [mag] = mag<4503599627370496 ? 1 : mag/4503599627370496;
 }
-intent RealSignificand<i64>(mag:0..9218868437227405311) -> 0..9007199254740991 {
+// The key carries the sign. Truncating remainder keeps it on the
+// fraction as well, so normal keys add the signed hidden bit directly.
+intent RealSignificand<i64>(key:-9218868437227405311..9218868437227405311) -> -9007199254740991..9007199254740991 {
     uses [];
-    ensures result==(mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496);
+    ensures result==(key<= -4503599627370496 ? key%4503599627370496-4503599627370496 :
+        key<4503599627370496 ? key : key%4503599627370496+4503599627370496);
 }
-fn realSignificand implements RealSignificand {
-    return [mag] = mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496;
+proc realSignificand implements RealSignificand {
+    [key] if (key> -4503599627370496 && key<4503599627370496) { [key] return key; }
+    [key] return key%4503599627370496+(key<0 ? -4503599627370496 : 4503599627370496);
 }
 
 // A carry outside the finite range signals failure regardless of sign.
@@ -116,17 +120,20 @@ fn realRename implements RealRename {
 
 // At depth d below the first normal bin the quantum grows by 2^d.
 // Half the quantum in retained significand units is 2 * 256^(d/8) * 2^(d%8).
-intent RealHalf<i64>(d:0..53) -> 2..72057594037927936 {
+// Alignment also uses d=gap-1. Equal exponents need no scaling.
+// A gap of 56 or more shifts every extended significand bit out.
+intent RealHalf<i64>(d:-1..2044) -> 1..72057594037927936 {
     uses [];
-    ensures result==2*(d/8==0 ? 1 : d/8==1 ? 256 : d/8==2 ? 65536 :
-        d/8==3 ? 16777216 : d/8==4 ? 4294967296 : d/8==5 ? 1099511627776 : 281474976710656)*
-        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+    ensures result==(d<0 ? 1 : d>=55 ? 72057594037927936 :
+        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
+        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
+        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2)));
 }
-proc realHalf implements RealHalf {
-    [d] var group = d/8;
-    [group] var scale = group==0 ? 1 : group==1 ? 256 : group==2 ? 65536 :
-        group==3 ? 16777216 : group==4 ? 4294967296 : group==5 ? 1099511627776 : 281474976710656;
-    [scale,d] return 2*scale*(1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+fn realHalf implements RealHalf {
+    return [d] = d<0 ? 1 : d>=55 ? 72057594037927936 :
+        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
+        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
+        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
 }
 
 // Error radius for a rounded sum or difference, as a nonnegative key.
@@ -486,6 +493,22 @@ proc realExponentDigit implements RealExponentDigit {
     [scale,c] return scale*10+c-48;
 }
 
+// The leading operand is exact at this scale. Retain three extra
+// bits of the other signed significand. If alignment loses any bit,
+// make the truncated quotient odd, moving away from zero even when
+// a negative fraction truncated to zero. No shift or sign loop.
+intent RealAdd<i64>(major:-9007199254740991..9007199254740991,
+        minor:-9007199254740991..9007199254740991, divisor:1..72057594037927936)
+        -> -144115188075855857..144115188075855857 {
+    uses [];
+    ensures result==major*8+minor*8/divisor+
+        (minor*8%divisor!=0 && minor*8/divisor%2==0 ? (minor<0 ? -1 : 1) : 0);
+}
+fn realAdd implements RealAdd {
+    return [major,minor,divisor] = major*8+minor*8/divisor+
+        (minor*8%divisor!=0 && minor*8/divisor%2==0 ? (minor<0 ? -1 : 1) : 0);
+}
+
 // For normalized significands write a=A*B+x, b=C*B+y, B=2^25.
 // Then a*b = A*C*B^2 + (A*y+x*C)*B + x*y. Return twice the
 // quotient by B^2 plus one iff the remainder is nonzero. The high
@@ -570,44 +593,8 @@ unverified proc realPack(mant,exp2,sticky) uses [realHalf,realEven,realJoin] {
     [realJoin,offset,realEven,mant,half,sticky] return realJoin(offset<0 ? 0 : offset,realEven(mant,half,sticky));
 }
 
-// Mode 1 adds and mode -1 subtracts. Both keys are finite.
-unverified proc realAdd(a,b,mode) uses [realPack,realExponent,realSignificand,realSigned] {
-    [a] var sa = a<0;
-    [b,mode] var sb = (b<0)!=(mode<0);
-    [a,sa] var ma = sa ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ea,eb] if (ea<eb) {
-        [ma] var m = ma; [mb] ma = mb; [m] mb = m;
-        [ea] var x = ea; [eb] ea = eb; [x] eb = x;
-        [sa] var s = sa; [sb] sa = sb; [s] sb = s;
-    }
-    [ea,eb] var d = ea-eb;
-    [ma] ma = ma*8;
-    [mb] mb = mb*8;
-    [d] if (d>60) { [mb] mb = mb!=0; }
-    else {
-        [] var lost = 0;
-        [d] while (d>0) {
-            [lost,mb] lost = lost || mb%2;
-            [mb] mb = mb/2;
-            [d] d = d-1;
-        }
-        [lost,mb] if (lost && mb%2==0) { [mb] mb = mb+1; }
-    }
-    [sa,sb,ma,mb] var total = sa==sb ? ma+mb : ma-mb;
-    [total] if (total==0) { [] return 0; }
-    [total,sa] var minus = total<0 ? !sa : sa;
-    [total] if (total<0) { [total] total = -total; }
-    [realPack,total,ea] var mag = realPack(total,ea-1078,0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite,realRootDigit,realRootRound,singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,singleFinite,realNone,realSigned,realPack,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleStep,singleBridge,singleShift,realEven,realAdd,max,realLimit,realIntegral] {
     [code] if (code==19) {
         // Symbolic endpoints can be between adjacent binary32 values.
         [realApply,a] var point=realApply(8,a,0);
@@ -677,8 +664,8 @@ unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite
     [code] if (code==16) {
         [realApply,a] var nearest=realApply(8,a,0);
         [a,nearest] if (a==nearest) { [a] return a; }
-        [realAdd,nearest,singleStep,realExponent,abs,a] return
-            realAdd(nearest,singleStep(realExponent(abs(a))),a>nearest ? 1 : -1);
+        [realApply,nearest,singleStep,realExponent,abs,a] return
+            realApply(a>nearest ? 1 : 2,nearest,singleStep(realExponent(abs(a))));
     }
     [code] if (code>=11) {
         [realApply,code,a,b] a=realApply(code-10,a,b);
@@ -702,8 +689,17 @@ unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite
         [rounded] if (rounded>5183643170566569984) { [realNone] return realNone(); }
         [realSigned,rounded,a] return realSigned(rounded,a<0);
     }
-    [code] if (code==1) { [realAdd,a,b] return realAdd(a,b,1); }
-    [code] if (code==2) { [realAdd,a,b] return realAdd(a,b,-1); }
+    [code] if (code==1 || code==2) {
+        [realExponent,abs,a] var leftPower=realExponent(abs(a));
+        [realExponent,abs,b] var rightPower=realExponent(abs(b));
+        [realSignificand,a] var leftMant=realSignificand(a);
+        [realSignificand,code,b] var rightMant=realSignificand(code==1 ? b : -b);
+        [realHalf,abs,leftPower,rightPower] var unit=realHalf(abs(leftPower-rightPower)-1);
+        [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
+            realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
+        [realSigned,realPack,abs,sum,max,leftPower,rightPower] return
+            realSigned(realPack(abs(sum),max(leftPower,rightPower)-1078,0),sum<0);
+    }
     [code] if (code==6) {
         [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
         [realSigned,realPack,abs,a] return realSigned(realPack(abs(a),0,0),a<0);
@@ -868,7 +864,7 @@ buffer realUse[1025];
 // monotone in each operand, so the corners of the operand intervals bound
 // each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
+unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code] var operation=code;
     [code] if (code>=11 && code<=15) { [code] code=code-10; }
@@ -986,10 +982,10 @@ unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realE
     [rounded] if (rounded) {
         [realRadius,realExponent,max,abs,lo,rounded,hi] var radius =
             realRadius(realExponent(max(abs(lo[rounded]),abs(hi[rounded]))));
-        [realEnvelope,least,a,realAdd,lo,centre,radius,code] least =
-            realEnvelope(least,a,realAdd(lo[centre],radius,-1),code==1,0);
-        [realEnvelope,most,b,realAdd,hi,centre,radius,code] most =
-            realEnvelope(most,b,realAdd(hi[centre],radius,1),code==1,1);
+        [realEnvelope,least,a,realApply,lo,centre,radius,code] least =
+            realEnvelope(least,a,realApply(2,lo[centre],radius),code==1,0);
+        [realEnvelope,most,b,realApply,hi,centre,radius,code] most =
+            realEnvelope(most,b,realApply(1,hi[centre],radius),code==1,1);
     }
     [interval,least,most] var v = interval(least,most,0);
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
