@@ -141,6 +141,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/root.cl normalX --strict -o normalX` 建置向量範例。執行 `./normalX 3 4` 應輸出 `0.6`。Linux 可用 `sh tests/amd64_sqrt.sh ./clself` 核對平方根的捨入、單位和負數分支。
 
+用 `./clself build stdlib/trig.clproj atan2 --strict --separate -o heading` 建置方向角範例。執行 `./heading 1 1` 應輸出約 `0.7853981633974484`。Linux 可用 `sh tests/amd64_trig.sh ./clself` 核對三角函數、象限和跨模組增量重用。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.295
+
+Windows 和 Linux AMD64 的[標準函式庫](stdlib/trig.clproj)新增弧度制 `sin`、`cos` 和 `atan2(y,x)`。三者都使用雙精度，具明確的定義域、結果範圍和[誤差界推導](stdlib/TRIG.md)。沿用 1.294 的編譯器和重建摘要。[審查紀錄](AUDIT.md#1295-amd64-三角函式庫)
+
 ## 1.294
 
 Windows 和 Linux AMD64 新增 `sqrt`，可對非負的 `f32`、`f64` 開平方根並推導單位。函數名 `sqrt` 成為保留名稱。[向量範例](examples/root.cl) · [審查紀錄](AUDIT.md#1294-amd64-平方根)

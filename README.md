@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.294/codelang-1.294-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.294/codelang-1.294-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.295/codelang-1.295-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.295/codelang-1.295-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1479,6 +1479,17 @@ Windows 和 Linux AMD64 的 `sqrt(x)` 接受非負、有限的 `f64` 或 `f32`�
 ```
 
 兩次輸出依序為 `0.0` 和 `0.6`。若要在程式內處理負數，可參考同檔的 `root64` 與 `root32`，兩者都用 `-1` 表示失敗。
+
+### 從方向求角度
+
+Windows 和 Linux AMD64 可直接使用[三角函式庫](stdlib/trig.clproj)。角度以弧度表示，從正 X 軸朝正 Y 軸為正。`atan2(y,x)` 回傳 [−π,π]，可直接交給 `sin` 和 `cos`。這兩個函數接受 [−π,π] 並回傳 [−1,1]。
+
+```sh
+./clself build stdlib/trig.clproj atan2 --strict --separate -o heading
+./heading 1 1
+```
+
+輸出約為 `0.7853981633974484`，也就是 45 度。方向分量各限於 ±10⁷⁰，計算長度小於 10⁻⁷⁰ 的向量視為無方向，回傳 0。函式庫使用雙精度，對有效輸入的絕對誤差上限為 10⁻¹²。編譯器驗證公式和範圍，誤差界另有[數學推導和數值比對](stdlib/TRIG.md)。[相機方向範例](stdlib/direction.cl)示範呼叫端如何使用這些範圍。
 
 ### 浮點誤差契約
 
