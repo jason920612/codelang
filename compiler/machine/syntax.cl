@@ -1,3 +1,34 @@
+// Both integer and binary64 constants use the "num" tag. A nonempty
+// decimal spelling identifies binary64 even when its key is 1..1024.
+intent MachineIntegerLiteral(kind:string, spelling:0..65535) -> 0..1 {
+    uses [];
+    ensures result==(kind=="num" && spelling==0 ? 1 : 0);
+}
+fn mIntegerLiteral implements MachineIntegerLiteral {
+    return [kind,spelling] = spelling==0 && kind=="num" ? 1 : 0;
+}
+
+// Zero broadcasts a scalar. A malformed subtree cannot be repaired by
+// combining it with a scalar or with a slice of any width.
+intent MachineLaneCount(left:-1..1024, right:-1..1024) -> -1..1024 {
+    uses [];
+    ensures result==(left<0 || right<0 || left>0 && right>0 && left!=right ? -1 :
+        left==0 ? right : left);
+}
+fn mLaneCount implements MachineLaneCount {
+    return [left,right] = left==0 ? right : right==0 || left==right ? left : -1;
+}
+
+// A negative start already fails in lane zero. Check the addition before
+// evaluating it, so an invalid index never overflows the compiler itself.
+intent MachineLaneIndex<i64>(base:-9223372036854775808..9223372036854775807, lane:0..1023) -> -1..9223372036854775807 {
+    uses [];
+    ensures result==(base<0 || base>9223372036854775807-lane ? -1 : base+lane);
+}
+fn mLaneIndex implements MachineLaneIndex {
+    return [base,lane] = base<0 || base>9223372036854775807-lane ? -1 : base+lane;
+}
+
 // Codelang compiler. Zero is the sentinel for empty lists and empty strings.
 // Token kinds: identifier, integer, quoted string, punctuation.
 buffer tokens[1048576];
@@ -196,21 +227,32 @@ buffer child[1048576];
 buffer height[131072];
 buffer slot[131072];
 buffer target[131072];
-unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,markResult,op,val,loc,height] {
-    [nextIndex,eTop] var e = nextIndex(eTop[0],131072);
-    [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
-    [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] return newExpression(
-        eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","at","span","result"),v,at);
-}
-
 // Children are finished before the parent is allocated. The current
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
+unverified proc make(k,v,at,n,level) uses [issue,nextIndex,eTop,newExpression,markResult,op,val,loc,height,takeOperand,pendingArgs,pendingSlot,childEdge,attachOperand,count,child] {
+    [nextIndex,eTop] var e = nextIndex(eTop[0],131072);
+    [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
+    [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] newExpression(
+        eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","at","span","result"),v,at);
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [takeOperand,pendingArgs,pendingSlot,level,j,e] var a = takeOperand(pendingArgs[pendingSlot(level,j),1],e);
+        [childEdge,e,j] var edgeId = childEdge(e,j);
+        [attachOperand,count,e,height,child,edgeId,eTop,a] var attached = attachOperand(
+            count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,height[a],edgeId);
+        [attached] if (!attached) {
+            [issue,at] issue(at,"limit","expression height");
+        }
+        [j] j = j+1;
+    }
+    [e] return e;
+}
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
-unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,takeOperand,currentToken,readyTag,saveDirect,childEdge,attachOperand,count,height,child] {
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
     [] var n = 0;
     [nameOrFirst] if (nameOrFirst<0) {
         [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
@@ -232,26 +274,15 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
         }
         [need,close] need(close);
         [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
-        [readyTag,k,form,n,op,width,val] var tag = readyTag(k,form,n,op[width]=="num",val[width],"neg","slice");
+        [readyTag,k,form,n,mIntegerLiteral,op,width,realText,val] var tag = readyTag(
+            k,form,n,mIntegerLiteral(op[width],realText[width]),val[width],"neg","slice");
         [tag,issue,at,nameOrFirst,k] k = tag>0 ? tag : issue(at,tag ? "slice-length" : "arity",tag ? nameOrFirst : k);
     }
-    [make,k,nameOrFirst,at] var e = make(k,nameOrFirst,at);
-    [] var j = 0;
-    [j,n] while (j<n) {
-        [takeOperand,pendingArgs,pendingSlot,level,j,e] var a = takeOperand(pendingArgs[pendingSlot(level,j),1],e);
-        [childEdge,e,j] var edgeId = childEdge(e,j);
-        [attachOperand,count,e,height,child,edgeId,eTop,a] var attached = attachOperand(
-            count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,height[a],edgeId);
-        [attached] if (!attached) {
-            [issue,at] issue(at,"limit","expression height");
-        }
-        [j] j = j+1;
-    }
-    [e] return e;
+    [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
 }
 // The cursor is at a binary64 spelling. A source minus was consumed by the
 // caller and becomes part of the literal. The spelling is left in realEdge.
-unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,realParse,realNone,issue,row,readWord,realEdge] {
+unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,realParse,realNone,issue,row,readWord] {
     [tokenText,currentToken] var spelling = tokenText(currentToken[0]);
     [minus] if (minus) {
         [capture] capture(); [put] put("-"); [put,spelling] put(spelling);
@@ -260,7 +291,6 @@ unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,
     [realParse,spelling] var key = realParse(spelling);
     [key,realNone] if (key==realNone()) { [issue,row,currentToken,spelling] issue(row(currentToken),"f64-literal",spelling); }
     [readWord] readWord(0);
-    [realEdge,spelling] realEdge[0] = spelling;
     [key] return key;
 }
 // A negative literal is one node. Its value is the ordered key.
@@ -269,7 +299,7 @@ unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,
 buffer realUnchecked[1];
 unverified proc realLiteral(minus,at) uses [realUnchecked,issue,realWord,make,realText,realEdge] {
     [realUnchecked] if (realUnchecked[0]) { [issue,at] issue(at,"type","f64 in unverified definition"); }
-    [make,realWord,minus,at] var e = make("num",realWord(minus),at);
+    [make,realWord,minus,at] var e = make("num",realWord(minus),at,0,0);
     [realText,e,realEdge] realText[e] = realEdge[0];
     [e] return e;
 }
@@ -286,19 +316,19 @@ unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readO
         [readWord] readWord(0);
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
             [realToken,tokenText,currentToken] if (realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(1,at); }
-            [make,integer,at] return make("num",integer(1),at);
+            [make,integer,at] return make("num",integer(1),at,0,0);
         }
         [readOperands,family,prefix,at,parseExpr,depth,level] return readOperands(
             family==6 ? "neg" : prefix,-parseExpr(8,depth+1,level+1),at,0,level,0);
     }
     [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
     [category,realToken,tokenText,currentToken] if (category==2 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
-    [category] if (category==2) { [make,integer,at] return make("num",integer(0),at); }
-    [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at); }
+    [category] if (category==2) { [make,integer,at] return make("num",integer(0),at,0,0); }
+    [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at,0,0); }
     [readWord] var name = readWord(-2);
     [readWord] if (readWord("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
     [readWord] if (readWord("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
-    [make,name,at] return make("id",name,at);
+    [make,name,at] return make("id",name,at,0,0);
 }
 unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,prec,byte,peek,row,readWord,parseExpr,readOperands,need,currentToken] {
     [level] if (level>=64) { [issue,row,currentToken] issue(row(currentToken),"limit","expression height"); }
@@ -384,8 +414,8 @@ buffer bufIndex[65536];
 // slice a[s, W] is the element a[s + j], and all other operands are repeated.
 // A scalar target folds the lanes in order. The prover, the reports and the
 // backends see only the expanded statements.
-buffer laneArgs[520];
-unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth] {
+// Parsing is finished before expansion, so copies reuse pendingArgs.
+unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth,mLaneCount] {
     [op,e] var k = op[e];
     [k] if (k=="slice") {
         [laneWidth,child,e] if (laneWidth(child[e*8],0)) { [] return -1; }
@@ -395,65 +425,52 @@ unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth] {
     [] var j = 0;
     [j,count,e] while (j<count[e]) {
         [laneWidth,child,e,j,k] var inner = laneWidth(child[e*8+j],k=="call");
-        [inner,w] if (inner<0 || inner && w && inner!=w) { [] return -1; }
-        [inner] if (inner) { [inner] w = inner; }
+        [mLaneCount,w,inner] w = mLaneCount(w,inner);
+        [w] if (w<0) { [w] return w; }
         [j] j = j+1;
     }
     [w] return w;
 }
-unverified proc laneNode(k,v,at,n,level) uses [make,laneArgs,childEdge,attachOperand,count,height,child,eTop,issue] {
-    [make,k,v,at] var e = make(k,v,at);
-    [] var j = 0;
-    [j,n] while (j<n) {
-        [laneArgs,level,j] var a = laneArgs[level*8+j];
-        [childEdge,e,j] var edgeId = childEdge(e,j);
-        [attachOperand,count,e,height,child,edgeId,eTop,a] var attached = attachOperand(
-            count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,height[a],edgeId);
-        [attached] if (!attached) { [issue,at] issue(at,"limit","expression height"); }
-        [j] j = j+1;
-    }
-    [e] return e;
-}
-unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realText,make,laneArgs,laneNode,laneCopy,issue] {
+unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realText,make,pendingArgs,pendingSlot,mIntegerLiteral,mLaneIndex,laneCopy,issue] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [level] if (level>=60) { [issue,at] issue(at,"limit","expression height"); }
     [k,keep] if (k=="slice" && !keep) {
         [child,e] var start = child[e*8];
-        [op,start,realText] if (op[start]=="num" && !realText[start]) {
-            [laneArgs,level,make,val,start,lane,at] laneArgs[level*8] = make("num",val[start]+lane,at);
+        [mIntegerLiteral,op,start,realText] if (mIntegerLiteral(op[start],realText[start])) {
+            [mLaneIndex,val,start,lane] var index = mLaneIndex(val[start],lane);
+            [index] if (index<0) { [issue,at,val,e] issue(at,"index-range",val[e]); }
+            [pendingArgs,pendingSlot,level,make,index,at] pendingArgs[pendingSlot(level,0)] = make("num",index,at,0,0);
         } else {
             [laneCopy,start,lane,level] var base = laneCopy(start,lane,level+2,0);
             [lane] if (lane) {
-                [laneArgs,level,base] laneArgs[level*8+8] = base;
-                [laneArgs,level,make,lane,at] laneArgs[level*8+9] = make("num",lane,at);
-                [laneNode,at,level] base = laneNode("+",0,at,2,level+1);
+                [pendingArgs,pendingSlot,level,base] pendingArgs[pendingSlot(level+1,0)] = base;
+                [pendingArgs,pendingSlot,level,make,lane,at] pendingArgs[pendingSlot(level+1,1)] = make("num",lane,at,0,0);
+                [make,at,level] base = make("+",0,at,2,level+1);
             }
-            [laneArgs,level,base] laneArgs[level*8] = base;
+            [pendingArgs,pendingSlot,level,base] pendingArgs[pendingSlot(level,0)] = base;
         }
-        [laneNode,val,e,at,level] return laneNode("at",val[e],at,1,level);
+        [make,val,e,at,level] return make("at",val[e],at,1,level);
     }
     [count,e] var n = count[e];
     [] var j = 0;
     [j,n] while (j<n) {
         [laneCopy,child,e,j,lane,level,k] var copy = laneCopy(child[e*8+j],lane,level+1,k=="call");
-        [laneArgs,level,j,copy] laneArgs[level*8+j] = copy;
+        [pendingArgs,pendingSlot,level,j,copy] pendingArgs[pendingSlot(level,j)] = copy;
         [j] j = j+1;
     }
-    [laneNode,k,val,e,at,n,level] var r = laneNode(k,val[e],at,n,level);
+    [make,k,val,e,at,n,level] var r = make(k,val[e],at,n,level);
     [realText,r,e] realText[r] = realText[e];
     [r] return r;
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [wire,lhs,rhs,op,val,child,laneWidth,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
     [action,i,wire,safe] if (action[i]!="set" || wire[0] || !safe) { [i] return i; }
     [lhs,i] var sink = lhs[i];
     [rhs,i] var value = rhs[i];
-    [laneWidth,value] var w = laneWidth(value,0);
-    [op,sink,val,child] var declared = op[sink]=="slice" ? val[child[sink*8+1]] : 0;
-    [w,declared] if (w<0 || w && declared && w!=declared) { [issue,stLine,i] issue(stLine[i],"lane-width","slices differ"); }
-    [declared,w] var lanes = declared ? declared : w;
+    [mLaneCount,laneWidth,sink,value] var lanes = mLaneCount(laneWidth(sink,0),laneWidth(value,0));
+    [lanes] if (lanes<0) { [issue,stLine,i] issue(stLine[i],"lane-width","slices differ"); }
     [lanes] if (!lanes) { [i] return i; }
     [i] var r = i;
     [] var j = 0;

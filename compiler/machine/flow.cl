@@ -187,26 +187,39 @@ unverified proc readRange(i) uses [rangeBounds,realEdge,heapCells,tokens,nextTok
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-unverified proc showRange(i,json) uses [realVar,realLow,realHigh,realRange,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
-    [formalPosition,i] var p = formalPosition(i);
-    [p,typed,i] if (!p && !typed[i]) { [] return 0; }
-    [varUnit,i] var u = varUnit[i];
-    [u] if (u=="$string") { [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string"); }
-    [p,heapCells,i] if (!p && heapCells[i]) {
-        [put,heapHead,lengthName,i,indexUnit,json] stream put(heapHead(lengthName[i],indexUnit[i],json!=0));
-    } else {
-        [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
-            stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
+// Row i describes a parameter or local. A nonzero signature s instead
+// selects its output. Keep numeric spelling identical across all three.
+unverified proc showRange(i,s,json) uses [realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+    [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
+    [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
+    [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
+    [u] if (u=="$string") {
+        [s] if (s) { [put,json] return put(json ? "\"string\"" : "string"); }
+        [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string");
     }
-    // An untyped binary64 local is shown with the full finite range.
-    [realVar,i] if (realVar[i]) { [realRange,realLow,i,realHigh,json] realRange(realLow[i],realHigh[i],json); }
-    else {
-        [put,showNumber,varLo,i,json] stream put(showNumber(varLo[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
+    [s] if (!s) {
+        [p,heapCells,i] if (!p && heapCells[i]) {
+            [put,heapHead,lengthName,i,indexUnit,json] stream put(heapHead(lengthName[i],indexUnit[i],json!=0));
+        } else {
+            [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
+                stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
+        }
+    }
+    [s,realOutLow,realVar,i] if (s ? realOutLow[s] : realVar[i]) {
+        [s,realOutLow,realLow,i] var first = s ? realOutLow[s] : realLow[i];
+        [s,realOutHigh,realHigh,i] var last = s ? realOutHigh[s] : realHigh[i];
+        // An inferred local has no spelling and takes the full finite range.
+        [first] if (!first) { [] first = "-1.7976931348623157e308"; [] last = "1.7976931348623157e308"; }
+        [json] if (json) { [quote,first] quote(first); } else { [put,first] put(first); }
         [put,json] put(json ? "," : "..");
-        [put,showNumber,varHi,i,json] stream put(showNumber(varHi[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
+        [json] if (json) { [quote,last] quote(last); } else { [put,last] put(last); }
+    } else {
+        [put,showNumber,s,outLo,varLo,i,json] stream put(showNumber(s ? outLo[s] : varLo[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
+        [put,json] put(json ? "," : "..");
+        [put,showNumber,s,outHi,varHi,i,json] stream put(showNumber(s ? outHi[s] : varHi[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
     }
     [put,showUnit,u,json] stream put(showUnit(u,json));
-    [json] if (json) {
+    [json,s] if (json && !s) {
         [put,rangeTail,extent,i,indexUnit,u,p] stream put(rangeTail("0123456789",extent[i],indexUnit[i],u==0,p!=0));
     }
     [] return 0;

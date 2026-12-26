@@ -42,16 +42,16 @@ unverified proc graphExpr(depth) uses [realToken,realLiteral,readOperands,parseE
     [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
-    [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(-2),at); }
+    [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(-2),at,0,0); }
     [tokenKind,realToken,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
-    [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at); }
+    [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
     [readWord] var k = readWord(-1);
     [graphTag,k] var form = graphTag(k);
     [form] if (form>=8) { [need] need(","); }
     [form] if (form==11) {
         [readWord] var value = readWord(-1);
         [need] need("]");
-        [make,value,at] return make("text",value,at);
+        [make,value,at] return make("text",value,at,0,0);
     }
     [readOperands,k,form,readWord,at,depth] return readOperands(k,form>=8 ? readWord(-2) : 0,at,depth,depth-1,form);
 }

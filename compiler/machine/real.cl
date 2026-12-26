@@ -10,6 +10,46 @@ fn realNone implements RealNone {
     return [] = 9223372036854775807;
 }
 
+// Decode the magnitude once per field. Subnormals have effective
+// exponent one and no implicit leading bit, including at zero.
+intent RealExponent<i64>(mag:0..9218868437227405311) -> 1..2046 {
+    uses [];
+    ensures result==(mag<4503599627370496 ? 1 : mag/4503599627370496);
+}
+fn realExponent implements RealExponent {
+    return [mag] = mag<4503599627370496 ? 1 : mag/4503599627370496;
+}
+intent RealSignificand<i64>(mag:0..9218868437227405311) -> 0..9007199254740991 {
+    uses [];
+    ensures result==(mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496);
+}
+fn realSignificand implements RealSignificand {
+    return [mag] = mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496;
+}
+
+// A carry outside the finite range signals failure regardless of sign.
+// Zero has one key, including after rounding a negative value to zero.
+intent RealSigned<i64>(mag:-1..9218868437227405311, minus:0..1) -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone];
+    ensures result==(mag<0 ? 9223372036854775807 : minus==1 ? -mag : mag);
+}
+proc realSigned implements RealSigned {
+    [mag] if (mag<0) { [realNone] return realNone(); }
+    [minus,mag] return minus==1 ? -mag : mag;
+}
+
+// A decimal coefficient with 18 significant digits can absorb only
+// trailing zeroes. The caller accounts for each such zero in the scale.
+intent RealDecimalDigit<i64>(coefficient:0..999999999999999999, digitByte:48..57) -> -1..999999999999999999 {
+    uses [];
+    ensures result==(coefficient<100000000000000000 ? coefficient*10+digitByte-48 :
+        digitByte==48 ? coefficient : -1);
+}
+fn realDecimalDigit implements RealDecimalDigit {
+    return [coefficient,digitByte] = coefficient<100000000000000000 ?
+        coefficient*10+digitByte-48 : digitByte==48 ? coefficient : -1;
+}
+
 // The stored pattern keeps the magnitude and moves the sign to bit 63.
 intent RealBits<i64>(key: -9218868437227405311..9218868437227405311) -> -9223372036854775807..9218868437227405311 {
     uses [];
@@ -145,17 +185,15 @@ unverified proc realPack(mant,exp2,sticky) uses [realHalf,realEven,realJoin] {
 }
 
 // Mode 1 adds and mode -1 subtracts. Both keys are finite.
-unverified proc realAdd(a,b,mode) uses [realPack,realNone] {
+unverified proc realAdd(a,b,mode) uses [realPack,realExponent,realSignificand,realSigned] {
     [a] var sa = a<0;
     [b,mode] var sb = (b<0)!=(mode<0);
     [a,sa] var ma = sa ? -a : a;
     [b] var mb = b<0 ? -b : b;
-    [ma] var ea = ma/4503599627370496;
-    [mb] var eb = mb/4503599627370496;
-    [ea,ma] ma = ea ? ma%4503599627370496+4503599627370496 : ma;
-    [eb,mb] mb = eb ? mb%4503599627370496+4503599627370496 : mb;
-    [ea] ea = ea ? ea : 1;
-    [eb] eb = eb ? eb : 1;
+    [realExponent,ma] var ea = realExponent(ma);
+    [realExponent,mb] var eb = realExponent(mb);
+    [realSignificand,ma] ma = realSignificand(ma);
+    [realSignificand,mb] mb = realSignificand(mb);
     [ea,eb] if (ea<eb) {
         [ma] var m = ma; [mb] ma = mb; [m] mb = m;
         [ea] var x = ea; [eb] ea = eb; [x] eb = x;
@@ -179,21 +217,18 @@ unverified proc realAdd(a,b,mode) uses [realPack,realNone] {
     [total,sa] var minus = total<0 ? !sa : sa;
     [total] if (total<0) { [total] total = -total; }
     [realPack,total,ea] var mag = realPack(total,ea-1078,0);
-    [mag] if (mag<0) { [realNone] return realNone(); }
-    [minus,mag] return minus ? -mag : mag;
+    [realSigned,mag,minus] return realSigned(mag,minus);
 }
 
-unverified proc realMul(a,b) uses [realPack,realNone] {
+unverified proc realMul(a,b) uses [realPack,realExponent,realSignificand,realSigned] {
     [a,b] var minus = (a<0)!=(b<0);
     [a] var ma = a<0 ? -a : a;
     [b] var mb = b<0 ? -b : b;
     [ma,mb] if (ma==0 || mb==0) { [] return 0; }
-    [ma] var ea = ma/4503599627370496;
-    [mb] var eb = mb/4503599627370496;
-    [ea,ma] ma = ea ? ma%4503599627370496+4503599627370496 : ma;
-    [eb,mb] mb = eb ? mb%4503599627370496+4503599627370496 : mb;
-    [ea] ea = ea ? ea : 1;
-    [eb] eb = eb ? eb : 1;
+    [realExponent,ma] var ea = realExponent(ma);
+    [realExponent,mb] var eb = realExponent(mb);
+    [realSignificand,ma] ma = realSignificand(ma);
+    [realSignificand,mb] mb = realSignificand(mb);
     [ma] var a1 = ma/134217728;
     [ma] var a0 = ma%134217728;
     [mb] var b1 = mb/134217728;
@@ -213,23 +248,20 @@ unverified proc realMul(a,b) uses [realPack,realNone] {
         [e2] e2 = e2-1;
     }
     [realPack,head,e2,tail] var mag = realPack(head,e2,tail!=0);
-    [mag] if (mag<0) { [realNone] return realNone(); }
-    [minus,mag] return minus ? -mag : mag;
+    [realSigned,mag,minus] return realSigned(mag,minus);
 }
 
 // The divisor is nonzero. 57 quotient bits leave a sticky remainder.
-unverified proc realDiv(a,b) uses [realPack,realNone] {
+unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignificand,realSigned] {
     [a,b] var minus = (a<0)!=(b<0);
     [a] var ma = a<0 ? -a : a;
     [b] var mb = b<0 ? -b : b;
     [mb] if (mb==0) { [realNone] return realNone(); }
     [ma] if (ma==0) { [] return 0; }
-    [ma] var ea = ma/4503599627370496;
-    [mb] var eb = mb/4503599627370496;
-    [ea,ma] ma = ea ? ma%4503599627370496+4503599627370496 : ma;
-    [eb,mb] mb = eb ? mb%4503599627370496+4503599627370496 : mb;
-    [ea] ea = ea ? ea : 1;
-    [eb] eb = eb ? eb : 1;
+    [realExponent,ma] var ea = realExponent(ma);
+    [realExponent,mb] var eb = realExponent(mb);
+    [realSignificand,ma] ma = realSignificand(ma);
+    [realSignificand,mb] mb = realSignificand(mb);
     [ma] while (ma<4503599627370496) { [ma] ma = ma*2; [ea] ea = ea-1; }
     [mb] while (mb<4503599627370496) { [mb] mb = mb*2; [eb] eb = eb-1; }
     [] var q = 0;
@@ -243,8 +275,7 @@ unverified proc realDiv(a,b) uses [realPack,realNone] {
         [n] n = n-1;
     }
     [realPack,q,ea,eb,ma] var mag = realPack(q,ea-eb-56,ma!=0);
-    [mag] if (mag<0) { [realNone] return realNone(); }
-    [minus,mag] return minus ? -mag : mag;
+    [realSigned,mag,minus] return realSigned(mag,minus);
 }
 
 // One checked operation on two keys. Code 5 negates its second operand.
@@ -260,44 +291,32 @@ unverified proc realApply(code,a,b) uses [realAdd,realMul,realDiv] {
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [byte,len,realLimb,realPack,realNone] {
+unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
     [] var i = 0;
     [byte,text] var minus = byte(text,0)==45;
     [minus] if (minus) { [] i = 1; }
     [] var d = 0;
-    [] var kept = 0;
     [] var e10 = 0;
-    [] var whole = 0;
+    [] var fraction = 0;
     [byte,text,i] var c = byte(text,i);
-    [c] while (c>=48 && c<=57) {
-        [kept] if (kept<18) {
-            [d,c] d = d*10+(c-48);
-            [d] if (d) { [kept] kept = kept+1; }
-        } else {
-            [c] if (c!=48) { [realNone] return realNone(); }
-            [e10] e10 = e10+1;
+    [fraction] while (fraction<2) {
+        [c] if (c<48 || c>57) { [realNone] return realNone(); }
+        [c] while (c>=48 && c<=57) {
+            // Every fractional digit lowers the scale. A discarded
+            // trailing zero raises it, cancelling that change.
+            [e10,d,fraction] e10 = e10+(d>=100000000000000000)-fraction;
+            [realDecimalDigit,d,c] d = realDecimalDigit(d,c);
+            [d] if (d<0) { [realNone] return realNone(); }
+            [i] i = i+1;
+            [byte,text,i] c = byte(text,i);
         }
-        [whole] whole = whole+1;
-        [i] i = i+1;
-        [byte,text,i] c = byte(text,i);
-    }
-    [whole,c] if (!whole || c!=46) { [realNone] return realNone(); }
-    [i] i = i+1;
-    [byte,text,i] c = byte(text,i);
-    [] var places = 0;
-    [c] while (c>=48 && c<=57) {
-        [kept] if (kept<18) {
-            [d,c] d = d*10+(c-48);
-            [d] if (d) { [kept] kept = kept+1; }
-            [e10] e10 = e10-1;
-        } else {
-            [c] if (c!=48) { [realNone] return realNone(); }
+        [fraction] if (!fraction) {
+            [c] if (c!=46) { [realNone] return realNone(); }
+            [i] i = i+1;
+            [byte,text,i] c = byte(text,i);
         }
-        [places] places = places+1;
-        [i] i = i+1;
-        [byte,text,i] c = byte(text,i);
+        [fraction] fraction = fraction+1;
     }
-    [places] if (!places) { [realNone] return realNone(); }
     [c] if (c==101 || c==69) {
         [i] i = i+1;
         [byte,text,i] c = byte(text,i);
@@ -320,8 +339,17 @@ unverified proc realParse(text) uses [byte,len,realLimb,realPack,realNone] {
         [e10,down,scale] e10 = down ? e10-scale : e10+scale;
     }
     [i,len,text] if (i!=len(text)) { [realNone] return realNone(); }
+    [d,e10] if (d && (e10>400 || e10< -400)) { [realNone] return realNone(); }
+    // Graph numbers are quoted. If the original exceeds the string
+    // limit, write its exact decimal coefficient and scale before rounding.
+    [i] if (i>4096) {
+        [capture] capture();
+        [num,minus,d] num(minus ? -d : d);
+        [put] put(".0e");
+        [num,d,e10] num(d ? e10 : 0);
+        [realEdge,finish] realEdge[0] = finish();
+    } else { [realEdge,text] realEdge[0] = text; }
     [d] if (d==0) { [] return 0; }
-    [e10] if (e10>400 || e10< -400) { [realNone] return realNone(); }
     [] var j = 0;
     [j] while (j<56) {
         [realLimb,j] realLimb[j] = 0;
@@ -391,7 +419,7 @@ unverified proc realParse(text) uses [byte,len,realLimb,realPack,realNone] {
 }
 
 // A binary64 literal is an integer node holding its key. The spelling
-// marks the node and is printed back unchanged. Declaration rows keep
+// marks the node and is short enough to quote. Declaration rows keep
 // both spelled endpoints for the same reason.
 buffer realText[131072];
 buffer realExpr[131072];
@@ -407,17 +435,6 @@ buffer realEdge[2];
 // A function using binary64 needs an i64 contract and typed expressions.
 // Keep its classification separate from the reusable expression rows.
 buffer realUse[1025];
-
-// Print a declared binary64 range in source or graph spelling. A local
-// whose kind was inferred has no spelling and takes the full finite range.
-unverified proc realRange(lowText,highText,json) uses [quote,put] {
-    [lowText] var first = lowText ? lowText : "-1.7976931348623157e308";
-    [highText] var last = highText ? highText : "1.7976931348623157e308";
-    [json] if (json) { [quote,first] quote(first); } else { [put,first] put(first); }
-    [put,json] put(json ? "," : "..");
-    [json] if (json) { [quote,last] return quote(last); }
-    [put,last] return put(last);
-}
 
 // Binary64 arithmetic on keys. Rounding is monotone and each operation is
 // monotone in each operand, so the corners of the operand intervals bound

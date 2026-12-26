@@ -110,6 +110,23 @@ reject 'f64-literal' <<SOURCE
 intent Huge<i64>() -> f64 { uses []; ensures result==1.0; }
 fn huge implements Huge { return [] = ${tiny}e100000; }
 SOURCE
+# A long, valid source decimal still fits the quoted graph representation.
+cat > "$work/long.cl" <<SOURCE
+intent Long<i64>() -> -${tiny}e10000..${tiny}e10000 { uses []; ensures result==-1.0; }
+fn long implements Long { return [] = -${tiny}e10000; }
+intent Significant<i64>() -> 0.0..2.0 { uses []; ensures result==1.23456789012345678; }
+fn significant implements Significant { return [] = 1.2345678901234567800000; }
+SOURCE
+native "$seed" graph "$work/long.cl" > "$work/long.json"
+native "$seed" source "$work/long.json" > "$work/roundtrip.cl"
+native "$seed" graph "$work/roundtrip.cl" > "$work/roundtrip.json"
+cmp "$work/long.json" "$work/roundtrip.json"
+build "$work/long.json" long
+expect -1.0
+reject 'f64-literal' <<'SOURCE'
+intent TooPrecise<i64>() -> f64 { uses []; ensures result==1.0; }
+fn tooPrecise implements TooPrecise { return [] = 1.23456789012345678001; }
+SOURCE
 # A nonzero decimal stays finite and nonzero, with at most 18 significant digits.
 refuse 1e-400
 refuse 2.4e-324
@@ -271,6 +288,89 @@ intent Check<i64>(n: 5.0e-324..1.0e-323) -> 0..0 {
 proc checkSize implements Check {
     [n] var a[n]: 0..1 = 0;
     [a] return a[0];
+}
+SOURCE
+# Subnormal encodings 1, 2 and 5 must not act as integer metadata.
+reject 'slice-length v' <<'SOURCE'
+intent Store<i64>() -> 0..9 { uses []; ensures result==3; }
+proc store implements Store {
+    [] var v[2]:0..9 = 0;
+    [v] v[0,5.0e-324] = 3;
+    [v] return v[0];
+}
+SOURCE
+reject 'slice-length v' <<'SOURCE'
+intent Sum<i64>() -> 0..9 { uses []; ensures result==0; }
+proc sum implements Sum {
+    [] var v[2]:0..9 = 0;
+    [] var s:0..9 = 0;
+    [s,v] s = s + v[0,1.0e-323];
+    [s] return s;
+}
+SOURCE
+cat > "$work/borrow.cl" <<'SOURCE'
+intent First(v[1]:0..9) -> 0..9 { uses []; ensures result==v[0]; }
+fn first implements First { return [v] = v[0]; }
+intent Pass<i64>(a[2]:0..9) -> 0..9 { uses [First]; ensures result==a[0]; }
+fn pass implements Pass { return [first,a] = first(a[0,1]); }
+SOURCE
+native "$seed" graph "$work/borrow.cl" > "$work/borrow.json"
+sed 's/\["slice","a",0,1\]/["slice","a",0,"5.0e-324"]/' "$work/borrow.json" > "$work/bad.json"
+reject_file 'slice-length a' "$work/bad.json"
+sed 's/a\[0,1\]/a[0,5.0e-324]/' "$work/borrow.cl" > "$work/bad.cl"
+reject_file 'slice-length a' "$work/bad.cl"
+
+printf '%s\n' 'project ["ordinal.cl"]; enum Phase [A, B];' > "$work/ordinal.clproj"
+cat > "$work/ordinal.cl" <<'SOURCE'
+intent Echo<i64>(input:0.0..5.0e-324 @Phase) -> 0.0..5.0e-324 @Phase { uses []; ensures result==input; }
+fn echo implements Echo { return [input] = input; }
+SOURCE
+reject_file 'enum-range Phase' "$work/ordinal.clproj"
+cat > "$work/ordinal.cl" <<'SOURCE'
+intent Code<i64>() -> 0.0..5.0e-324 @Phase { uses []; ensures result==0.0; }
+fn code implements Code { return [] = 0.0; }
+SOURCE
+reject_file 'enum-range Phase' "$work/ordinal.clproj"
+cat > "$work/ordinal.cl" <<'SOURCE'
+intent Code<i64>() -> 0..0 { uses []; ensures result==0; }
+fn code implements Code { let a @Phase [] = 0.0; return [a] = a==0.0 ? 0 : 0; }
+SOURCE
+reject_file 'enum-range Phase' "$work/ordinal.clproj"
+cat > "$work/ordinal.cl" <<'SOURCE'
+intent Code<i64>() -> 0..0 { uses []; ensures result==0; }
+proc code implements Code { [] var a:0.0..5.0e-324 @Phase = 0.0; [] return 0; }
+SOURCE
+reject_file 'enum-range Phase' "$work/ordinal.clproj"
+sed 's/@Phase/@Distance/g' "$work/ordinal.cl" > "$work/units.cl"
+printf '%s\n' 'project ["units.cl"]; enum Phase [A, B];' > "$work/ordinal.clproj"
+native "$seed" check "$work/ordinal.clproj" --strict > "$work/out"
+echo 'record Entry(state:0.0..5.0e-324 @Phase);' >> "$work/ordinal.clproj"
+reject_file 'enum-range Phase' "$work/ordinal.clproj"
+printf '%s\n' 'project ["ordinal.cl"]; events amount(line, status) reads [stdin] writes [stdout] invariant [];' > "$work/ordinal.clproj"
+cat > "$work/ordinal.cl" <<'SOURCE'
+intent Amount<i64>(line:string, status:0.0..2.5e-323 @InputStatus) -> 0..0 { uses []; ensures result==0; }
+fn amount implements Amount { return [] = 0; }
+SOURCE
+reject_file 'event-parameter status' "$work/ordinal.clproj"
+reject 'type split f64' <<'SOURCE'
+intent Echo<i64>(input:-1.0..1.0) -> -1.0..1.0 { uses []; ensures result==input; }
+fn echo implements Echo { return [input] = input; proof { split input at 1; } }
+SOURCE
+reject 'lane-width slices differ' <<'SOURCE'
+intent A<i64>() -> 0..9 { uses []; ensures result==3; }
+proc a implements A {
+    [] var v[2]:0..9 = 0;
+    [] var idx[2]:0..0 = 0;
+    [v,idx] v[idx[0,1],2] = 3;
+    [v] return v[0];
+}
+SOURCE
+reject 'index-range v' <<'SOURCE'
+intent A<i64>() -> 0..9 { uses []; ensures result==3; }
+proc a implements A {
+    [] var v[2]:0..9 = 0;
+    [v] v[9223372036854775807,2] = 3;
+    [v] return v[0];
 }
 SOURCE
 reject 'type f64 argument' <<'SOURCE'

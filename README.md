@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.267/codelang-1.267-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.267/codelang-1.267-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用堆積陣列、浮點數及向量敘述前，請用該套件的種子重建本分支的編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.268/codelang-1.268-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.268/codelang-1.268-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1173,8 +1173,8 @@ fn mix implements Mix {
 - 每次 `+`、`-`、`*`、`/` 和取負都捨入到最接近的值，平手時取偶數。編譯器用相同的捨入計算常數，`0.1 + 0.2` 的結果是 `0.30000000000000004`。
 - 每個值都是有限數，零只有一個。編譯器必須證明每個結果不溢位、除數的範圍不含零，否則分別回報 `overflow` 和 `division-by-zero`。執行時不會出現無限大、NaN 或負零。
 - 整數和 binary64 不能混用，也不提供轉換。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
-- binary64 需要 `<i64>` 意圖，否則回報 `f64-width`。單位、陣列、`updates`、區域變數和事件狀態的規則與整數相同。
-- 字面值寫成 `數字.數字`，可接指數，例如 `6.02e23` 或 `1.0e-9`。最多 18 位有效數字。非零字面值不能捨入成零或超出有限範圍，否則回報 `f64-literal`。命令列和事件輸入另外接受不帶小數點的寫法。輸出使用能讀回同一個值的最短十進位數字。
+- binary64 需要 `<i64>` 意圖，否則回報 `f64-width`。可用於一般單位、陣列、`updates`、區域變數和事件的持久狀態。列舉值、`match` 選擇值、`split` 的參數及事件輸入狀態碼 `0..5 @InputStatus` 須為整數。
+- 字面值寫成 `數字.數字`，可接指數，例如 `6.02e23` 或 `1.0e-9`。最多 18 位有效數字。非零字面值不能捨入成零或超出有限範圍，否則回報 `f64-literal`。命令列和事件輸入另外接受不帶小數點的寫法。輸出使用能讀回同一個值的最短十進位數字。 浮點字面值超過 4,096 位元組時，編譯器以等值的十進位係數和指數輸出，讓程式圖能重新讀入。
 - 證明以區間計算每個運算的四個角。相同變數出現兩次時不會互相抵銷，所以上面的回傳範圍是 `-30.0..30.0`。在迴圈中累加時，需要用比較把值限制在宣告的範圍內。
 - `ensures result == ...` 以相同運算順序描述結果時可證明唯一。浮點加法和乘法不可逆，編譯器不會從 `result + 1.0 == x + 1.0` 推出 `result == x`。
 - 浮點數和向量敘述目前只由 Windows 和 Linux AMD64 的 `clself` 解析與編譯。豁免程序不能使用 binary64 字面值。
@@ -1191,7 +1191,7 @@ proc axpy implements Axpy {
 ```
 
 - 這條敘述等同依序寫出 `out[0] = k * x[0] + y[0]` 到 `out[3] = k * x[3] + y[3]`。每一道都各自檢查範圍、索引和 `updates`。`source` 和 `graph` 輸出展開後的敘述。
-- 所有切片的寬度必須是相同的整數常數，否則回報 `lane-width`。不是切片的運算元在每一道重複使用。作為函數引數的切片保持原意，不會展開。
+- 每個切片的寬度須為 1 到 1,024 的整數字面值，否則回報 `slice-length`。參與展開的切片寬度須相同，且起點內不能再展開切片，否則回報 `lane-width`。其餘運算元在每一道重新求值。直接作為函數引數的切片保留借用語意。
 - 目標是純量時依序折疊。`total = total + x[0, 4] * y[0, 4]` 從左到右累加四個乘積，結果與逐項寫出的順序相同。
 - 整數陣列也能使用。在 AMD64 上，編譯器可以用一條 SSE2 指令處理兩個相鄰的 binary64 常數索引。動態索引依序求值，第一道的寫入可能改變第二道的位置。
 - 後面的道會讀到前面的道已寫入的值。來源與目標重疊時，請依[契約指定的陣列更新](#契約指定的陣列更新)的規則安排順序。
