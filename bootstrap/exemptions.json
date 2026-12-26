@@ -16,7 +16,7 @@
     "bounds": {"statements": 22, "expressions": 75, "dependencySlots": 77},
     "canonicalUnit": {"statements": 27, "expressions": 82, "dependencySlots": 71},
     "checkBlock": {"statements": 50, "expressions": 285, "dependencySlots": 245},
-    "checkBox": {"statements": 19, "expressions": 113, "dependencySlots": 104},
+    "checkBox": {"statements": 17, "expressions": 97, "dependencySlots": 97},
     "checkPath": {"statements": 78, "expressions": 332, "dependencySlots": 341},
     "checkProcExpr": {"statements": 51, "expressions": 233, "dependencySlots": 231},
     "checkProcs": {"statements": 30, "expressions": 195, "dependencySlots": 147},

@@ -1273,16 +1273,15 @@ unverified proc checkBox(f) uses [returnExpression,action,after,rhs,writeCount,f
     [] var byDefinition = 0;
     [solution,f] var eq = solution[f];
     [post,spec,f] var e = post[spec[f]];
-    [eq,op,e] if (eq>0 && op[e]=="==") {
-        [body,f] var head = body[f];
-        [returnExpression,head,action,after,rhs,nodeExpr,f,nodeCount,writeCount,spec] var returned =
-            returnExpression(head,action[head]=="return",after[head],rhs[head],nodeExpr[f*32+nodeCount[f]-1],writeCount[spec[f]]);
+    [body,f] var head = body[f];
+    [returnExpression,head,action,after,rhs,nodeExpr,f,nodeCount,writeCount,spec,op,e,eq] var returned =
+        returnExpression(head,action[head]=="return",after[head],rhs[head],
+            nodeExpr[f*32+nodeCount[f]-1],writeCount[spec[f]],op[e],eq);
+    [returned] if (returned) {
         [child,e] var a = child[e*8];
         [child,e] var b = child[e*8+1];
-        [op,a,slot] var x = op[a]=="id" ? slot[a] : -1;
-        [op,b,slot] var y = op[b]=="id" ? slot[b] : -1;
-        [returned,directPost,a,b,x,y,retSlot,arity,f,nodeCount,eq,identical] byDefinition =
-            returned && directPost(a,b,x,y,retSlot(arity[f],nodeCount[f]),eq) && identical(eq,returned);
+        [directPost,a,b,op,slot,retSlot,arity,f,nodeCount,eq,identical,returned] byDefinition =
+            directPost(a,b,op[a],op[b],slot[a],slot[b],retSlot(arity[f],nodeCount[f]),eq) && identical(eq,returned);
     }
     [] var more = 1;
     [more] while (more) {

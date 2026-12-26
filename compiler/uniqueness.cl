@@ -565,34 +565,35 @@ proc squareSide implements SquareSide {
     [loR,hiR] return loR >= 0 || hiR <= 0 ? -1 : 0;
 }
 
-// A checked procedure may use the same expression proof as a pure
-// function only for a single return on the unchanged entry state.
-// Zero explicitly selects full postcondition verification.
+// The shortcut is for a solved equality on the entry state. Even when
+// the syntax is a lone return, writes require the full postcondition.
+// Zero always sends the caller through the ordinary proof.
 intent ReturnExpression(head: 0..16383, isReturn: 0..1, next: 0..16383,
-    value: 0..65535, nodeValue: 0..65535, writes: 0..16) -> 0..65535 {
+    value: 0..65535, nodeValue: 0..65535, writes: 0..16,
+    kind: string, solved: -1..65535) -> 0..65535 {
     uses [];
-    ensures result == (head == 0 ? nodeValue :
-        isReturn == 1 && next == 0 && writes == 0 ? value : 0);
+    ensures result == (kind == "==" && solved > 0 && writes == 0 ?
+        (head == 0 ? nodeValue : isReturn == 1 && next == 0 ? value : 0) : 0);
 }
 proc returnExpression implements ReturnExpression {
+    [solved,kind,writes] if (solved <= 0 || kind != "==" || writes != 0) { [] return 0; }
     [head] if (head == 0) { [nodeValue] return nodeValue; }
-    [isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0) { [] return 0; }
+    [isReturn,next] if (isReturn == 0 || next != 0) { [] return 0; }
     [value] return value;
 }
 
-// Only a literal equality of result with the entire opposite operand
-// can use the by-definition shortcut. A nested solution still requires
-// the original arithmetic checks. A non-identifier has slot -1.
+// Slots alone cannot identify a result: other operators reuse this
+// field for tags. The opposite operand must be the entire solution.
 intent DirectPost(left: 1..65535, right: 1..65535,
-                  leftSlot: -1..63, rightSlot: -1..63, ret: 0..63,
-                  solved: -1..65535) -> 0..1 {
+                  leftOp: string, rightOp: string, leftSlot: 0..63, rightSlot: 0..63,
+                  ret: 0..63, solved: -1..65535) -> 0..1 {
     uses [];
-    ensures result == (leftSlot == ret && right == solved ||
-                       rightSlot == ret && left == solved ? 1 : 0);
+    ensures result == (leftOp == "id" && leftSlot == ret && right == solved ||
+                       rightOp == "id" && rightSlot == ret && left == solved ? 1 : 0);
 }
 proc directPost implements DirectPost {
-    [leftSlot,ret,right,solved] if (leftSlot == ret && right == solved) { [] return 1; }
-    [rightSlot,ret,left,solved] return rightSlot == ret && left == solved ? 1 : 0;
+    [leftOp,leftSlot,ret,right,solved] if (leftOp == "id" && leftSlot == ret && right == solved) { [] return 1; }
+    [rightOp,rightSlot,ret,left,solved] return rightOp == "id" && rightSlot == ret && left == solved ? 1 : 0;
 }
 
 // An upper or lower product limit can be divided by a strictly

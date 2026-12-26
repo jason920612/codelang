@@ -964,16 +964,19 @@ def check_definition_rules(functions):
     rule("extendMatch", [*pair, ["x", optional], ["y", optional], width,
                          ["position", [0, 2]], ["covered", pending]], pending,
          bounded(["?:", invalid, -1, ["?:", [">=", "position", "width"], "covered", active]]), full_post=True)
-    slot = [-1, 63]
-    matched = ["||", both(["==", "leftSlot", "ret"], ["==", "right", "solved"]),
-               both(["==", "rightSlot", "ret"], ["==", "left", "solved"])]
-    rule("directPost", [["left", row], ["right", row], ["leftSlot", slot], ["rightSlot", slot],
-                        ["ret", [0, 63]], ["solved", [-1, 65535]]], bit, ["?:", matched, 1, 0])
+    slot = [0, 63]
+    matched = ["||", both(["==", "leftOp", ["text", "id"]], ["==", "leftSlot", "ret"], ["==", "right", "solved"]),
+               both(["==", "rightOp", ["text", "id"]], ["==", "rightSlot", "ret"], ["==", "left", "solved"])]
+    solution = ["solved", [-1, 65535]]
+    rule("directPost", [["left", row], ["right", row], ["leftOp", ["string"]], ["rightOp", ["string"]],
+                        ["leftSlot", slot], ["rightSlot", slot], ["ret", slot], solution], bit, ["?:", matched, 1, 0])
     statement = [0, LAST_STATEMENT]
-    direct = both(["==", "isReturn", 1], ["==", "next", 0], ["==", "writes", 0])
+    eligible = both(["==", "kind", ["text", "=="]], [">", "solved", 0], ["==", "writes", 0])
+    direct = both(["==", "isReturn", 1], ["==", "next", 0])
+    selected = ["?:", ["==", "head", 0], "nodeValue", ["?:", direct, "value", 0]]
     rule("returnExpression", [["head", statement], ["isReturn", bit], ["next", statement],
-                              ["value", optional], ["nodeValue", optional], ["writes", [0, 16]]],
-         optional, ["?:", ["==", "head", 0], "nodeValue", ["?:", direct, "value", 0]])
+                              ["value", optional], ["nodeValue", optional], ["writes", [0, 16]],
+                              ["kind", ["string"]], solution], optional, ["?:", eligible, selected, 0])
 
     binary = both(["==", "width", 2], *[["!=", "kind", ["text", op]] for op in ("&&", "||", "slice")])
     eager = ["||", ["==", "kind", ["text", "call"]], binary]
@@ -5796,19 +5799,18 @@ def check_identity(bodies):
         ["return", ["==", "remaining", 0]]], "identical: incorrect structural comparison")
     count = at("nodeCount", "f")
     last = at("nodeExpr", ["-", ["+", ["*", "f", 32], count], 1])
-    direct = call("directPost", "a", "b", "x", "y", call("retSlot", at("arity", "f"), count), "eq")
+    direct = call("directPost", "a", "b", at("op", "a"), at("op", "b"), at("slot", "a"), at("slot", "b"),
+                  call("retSlot", at("arity", "f"), count), "eq")
     action = ["==", at("action", "head"), ["text", "return"]]
     returned = call("returnExpression", "head", action, at("after", "head"), at("rhs", "head"), last,
-                    at("writeCount", at("spec", "f")))
-    require(operations(bodies["checkBox"])[:4] == [
+                    at("writeCount", at("spec", "f")), at("op", "e"), "eq")
+    require(operations(bodies["checkBox"])[:6] == [
         ["var", "byDefinition", 0], ["var", "eq", at("solution", "f")],
         ["var", "e", at("post", at("spec", "f"))],
-        ["if", ["&&", [">", "eq", 0], leaf("e", "==")], [
-            ["var", "head", at("body", "f")], ["var", "returned", returned],
+        ["var", "head", at("body", "f")], ["var", "returned", returned],
+        ["if", "returned", [
             ["var", "a", operand("e")], ["var", "b", operand("e", 1)],
-            ["var", "x", ["?:", leaf("a", "id"), at("slot", "a"), -1]],
-            ["var", "y", ["?:", leaf("b", "id"), at("slot", "b"), -1]],
-            ["set", "byDefinition", ["&&", ["&&", "returned", direct], call("identical", "eq", "returned")]]], []]],
+            ["set", "byDefinition", ["&&", direct, call("identical", "eq", "returned")]]], []]],
         "checkBox: incorrect definition shortcut")
     # A direct result still passes through the original expression,
     # write contract and range checks. Only the repeated proof is omitted.
@@ -6236,7 +6238,7 @@ def check_replay(bodies):
                     "readCount", "regionCount", "disjointCount", "axes")],
         ["set", at("nextFrame"), 64], ["set", at("corner"), 1]], "checkPath: stale proof path state")
     box = operations(bodies["checkBox"])
-    require(len(box) == 7 and box[4:] == [
+    require(len(box) == 9 and box[6:] == [
         ["var", "more", 1], ["while", "more", [
             ["do", call("checkPath", "f", at("spec", "f"), "byDefinition")],
             ["var", "pivot", at("facts", 2)],

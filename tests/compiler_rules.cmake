@@ -1022,12 +1022,30 @@ reject("${broken}" "proof-required MatchOperands")
 string(REPLACE "[remaining] return remaining - 1;"
                "[remaining] return remaining - 2;" broken "${original}")
 reject("${broken}" "proof-required MatchOperands")
-string(REPLACE "[isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0)"
-               "[isReturn,next,writes] if (isReturn == 1 || next != 0 || writes != 0)" broken "${original}")
+string(REPLACE [=[if (isReturn == 0 || next != 0)]=]
+               [=[if (isReturn == 1 || next != 0)]=] broken "${original}")
 reject("${broken}" "proof-required ReturnExpression")
-string(REPLACE "[isReturn,next,writes] if (isReturn == 0 || next != 0 || writes != 0)"
-               "[isReturn,next,writes] if (isReturn == 0 || next != 0 && writes != 0)" broken "${original}")
+string(REPLACE [=[if (isReturn == 0 || next != 0)]=]
+               [=[if (isReturn == 0 && next != 0)]=] broken "${original}")
 reject("${broken}" "proof-required ReturnExpression")
+string(REPLACE [=[solved <= 0 || kind != "=="]=]
+               [=[solved < 0 || kind != "=="]=] broken "${original}")
+reject("${broken}" "proof-required ReturnExpression")
+string(REPLACE [=[solved <= 0 || kind != "=="]=]
+               [=[solved <= 0 || kind != "<="]=] broken "${original}")
+reject("${broken}" "proof-required ReturnExpression")
+string(REPLACE [=[kind != "==" || writes != 0]=]
+               [=[kind != "==" || writes > 1]=] broken "${original}")
+reject("${broken}" "proof-required ReturnExpression")
+string(REPLACE [=[if (leftOp == "id" && leftSlot == ret]=]
+               [=[if (leftOp != "id" && leftSlot == ret]=] broken "${original}")
+reject("${broken}" "proof-required DirectPost")
+string(REPLACE [=[return rightOp == "id" && rightSlot == ret]=]
+               [=[return rightOp == "id" && rightSlot != ret]=] broken "${original}")
+reject("${broken}" "proof-required DirectPost")
+string(REPLACE [=[return rightOp == "id" && rightSlot == ret && left == solved]=]
+               [=[return rightOp == "id" && rightSlot == ret && left != solved]=] broken "${original}")
+reject("${broken}" "proof-required DirectPost")
 string(REPLACE "[flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;"
   "[flowLink,ghost,skip] flowLink[0] = ghost == 1 ? 0 : skip;" broken "${original}")
 reject("${broken}" "update-value flowLink")
