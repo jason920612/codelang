@@ -194,11 +194,16 @@ reject("${broken}" "proof-required SignatureHead")
 string(REPLACE [=[[name,skipped,asText,countArgs] return (skipped == 1]=]
                [=[[name,skipped,asText,countArgs] return (skipped == 0]=] broken "${original}")
 reject("${broken}" "proof-required FunctionHead")
-string(REPLACE [=[[digits,position,kind,width,writes] return (position == 0 ? "" : kind >= 2 ? "," : ", ") +
-        (width > 0 && writes == 0]=]
-               [=[[digits,position,kind,width,writes] return (position == 0 ? "" : kind >= 2 ? "," : ", ") +
-        (width > 0 && writes == 1]=] broken "${original}")
-reject("${broken}" "proof-required FormalHead")
+string(REPLACE [=[[position,width,writes,mode,asText,widthText,digits] return (position == 0 ? "" : mode == 2 ? "," : ", ") +
+        ((width > 0 && writes == 0]=]
+               [=[[position,width,writes,mode,asText,widthText,digits] return (position == 0 ? "" : mode == 2 ? "," : ", ") +
+        ((width > 0 && writes == 1]=] broken "${original}")
+reject("${broken}" "proof-required ModuleArgument")
+string(REPLACE "fill[0:7*writes]" "fill[0:6*writes]" broken "${original}")
+reject("${broken}" "proof-required ResultDeclaration")
+string(REPLACE [=[[name] return "int main(int n,char **a){cl_ac=n;]=]
+               [=[[name] return "int main(int n,char **a){cl_ac=1;]=] broken "${original}")
+reject("${broken}" "proof-required RuntimeEntry")
 string(REPLACE [=[[mode,asText] if (mode == 3 && asText == 1)]=]
                [=[[mode,asText] if (mode == 2 && asText == 1)]=] broken "${original}")
 reject("${broken}" "proof-required BindingText")
@@ -216,8 +221,10 @@ string(REPLACE [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
                [=[[digits,literals] return (literals == 0 ? "" : "static V l[" +
         (literals <= 10000]=] broken "${original}")
 reject("${broken}" "proof-required LiteralDeclaration")
-string(REPLACE [=[[width] if (width > 0) { [argType,name,position]]=]
-               [=[[width] if (width > 1) { [argType,name,position]]=] broken "${original}")
+string(REPLACE [=[[width,asText,argType,name,position,digits] return (position == 0 ? "" : ", ") +
+            (width == 0]=]
+               [=[[width,asText,argType,name,position,digits] return (position == 0 ? "" : ", ") +
+            (width <= 1]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
 string(REPLACE [=[[writes,digits] return writes == 0 ? "v1_" : writes == 1]=]
                [=[[writes,digits] return writes == 0 ? "v1_" : writes == 2]=] broken "${original}")
@@ -259,11 +266,11 @@ string(REPLACE [=[[writes] if (writes == 0) {
                [=[[writes] if (writes <= 1) {
         [invocation,asText]]=] broken "${original}")
 reject("${broken}" "proof-required EntryCall")
-string(REPLACE [=[[argType,name,position] return argType(name,position) + " input";]=]
-               [=[[argType,name,position] return argType(name,7-position) + " input";]=] broken "${original}")
+string(REPLACE [=[argType(name,position,digits) + " input")]=]
+               [=[argType(name,7-position,digits) + " input")]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
-string(REPLACE [=[[asText] return asText == 1 ? "struct cl_string input"]=]
-               [=[[asText] return asText == 0 ? "struct cl_string input"]=] broken "${original}")
+string(REPLACE [=[            (width == 0 ? (asText == 1 ? "struct cl_string input"]=]
+               [=[            (width == 0 ? (asText == 0 ? "struct cl_string input"]=] broken "${original}")
 reject("${broken}" "proof-required ModuleArgument")
 string(REPLACE [=[[block] return block == 1 ? ",\"body\":"]=]
                [=[[block] return block == 0 ? ",\"body\":"]=] broken "${original}")
@@ -496,7 +503,7 @@ string(REPLACE [=[[position] if (position == 0) { [json] return json == 1 ? "[" 
 reject("${broken}" "(proof-required|postcondition) ProofHead")
 string(REPLACE "return depth + 24;" "return depth + 23;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) Indent")
-string(REPLACE "position == 6 ? \"_6\" : \"_7\")))" "position == 6 ? \"_7\" : \"_6\")))" broken "${original}")
+string(REPLACE [=[return "struct cl_arg_" + name + "_" + digits[position:position+1]]=] [=[return "struct cl_arg_" + name + "_" + digits[7-position:8-position]]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ArgType")
 string(REPLACE "c != 34 && c != 63 && c != 92" "c != 34 && c != 64 && c != 92" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) LiteralCode")
@@ -714,6 +721,11 @@ reject("${broken}" "update-value sizeCell")
 string(REPLACE "tokenKind(current[0]) != (json == 1 ? 3 : 1)"
                "tokenKind(current[0]) != (json == 1 ? 1 : 3)" broken "${original}")
 reject("${broken}" "postcondition.*TypeToken|proof-required.*TypeToken")
+string(REPLACE "key == skipKey && tokenText(following) == procKey"
+               "key == skipKey || tokenText(following) == procKey" broken "${original}")
+reject("${broken}" "proof-required SourceSection")
+string(REPLACE "key == 0 || key == bufferKey" "key == bufferKey" broken "${original}")
+reject("${broken}" "proof-required SourceSection")
 string(REPLACE "if (#unit == 0)" "if (#unit == 1)" broken "${original}")
 reject("${broken}" "proof-required ShowUnit")
 string(REPLACE "[json] if (json == 1) { [unit] return" "[json] if (json == 0) { [unit] return" broken "${original}")
@@ -1609,6 +1621,9 @@ string(REPLACE "callee * 64 + (binding - 1);" "callee * 64 + (8 - binding);" bro
 reject("${broken}" "proof-required.*TraceParameterCell")
 string(REPLACE "[slots,position,binding] slots[position] = binding;" "[slots,position,binding] slots[63 - position] = binding;" broken "${original}")
 reject("${broken}" "update-index slots")
+string(REPLACE [=[if (kind == "updates") { [] return 1; }]=]
+               [=[if (kind == "updates") { [] return 2; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) TraceRoot")
 string(REPLACE "contractId == 0 || writes == 0 ? 1 : 3;" "contractId == 0 && writes == 0 ? 1 : 3;" broken "${original}")
 reject("${broken}" "proof-required.*TraceInputMode")
 string(REPLACE "[operands,position] return operands[position];" "[operands,position] return operands[7 - position];" broken "${original}")
@@ -2037,11 +2052,14 @@ reject("${broken}" "proof-required RootMatch")
 string(REPLACE "[hiA,loB,hiB,loA] if (hiA < loB || hiB < loA) { [] return 0; }"
                "[hiA,loB,hiB,loA] if (hiA <= loB || hiB < loA) { [] return 0; }" broken "${original}")
 reject("${broken}" "proof-required RootMatch")
-string(REPLACE "(remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;"
-               "(remaining >= 5 ? rows[3]-rowId : 1) == 0 ? 1 : 0;" broken "${original}")
+string(REPLACE "(amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0;"
+               "(amount >= 9 ? rows[7]-rowId : 1) == 0 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
-string(REPLACE "(remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;"
-               "(remaining >= 4 ? rows[3]-rowId : 0) == 0 ? 1 : 0;" broken "${original}")
+string(REPLACE "(amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0;"
+               "(amount >= 8 ? rows[7]-rowId : 0) == 0 ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required.*ContainsRow")
+string(REPLACE "(amount >= 7 ? rows[6]-rowId : 1) * (amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0;"
+               "(amount >= 6 ? rows[6]-rowId : 1) * (amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0;" broken "${original}")
 reject("${broken}" "proof-required.*ContainsRow")
 string(REPLACE "return prior * against < 0 ? 1 : 0;"
                "return prior * against > 0 ? 1 : 0;" broken "${original}")

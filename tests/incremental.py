@@ -616,6 +616,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
         ("main", "!(status) && incremental[0]", "status && incremental[0]",
          check_format_output, "incorrect cache publication"),
         ("checkBlock", "slot[root] = 1;", "slot[root] = 0;", check_format_output, "incorrect stream binding"),
+        ("moduleSignature", "updateCount[p], mode", "updateCount[j], mode",
+         check_format_output, "incorrect parameter type"),
         ("emitProcs", "emitModule(g, 4);", "emitModule(g, 3);", check_format_output, "incorrect writer selection"),
         ("moduleHeader", "var writes = writeCount[s];", "var writes = writeCount[0 * s];",
          check_format_output, "incorrect parameter layout"),

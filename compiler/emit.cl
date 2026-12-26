@@ -201,9 +201,9 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses
     }
     [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");
 }
-unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scratch,tempDeclaration,literalDeclaration,literalCount,emitBlock,functionHead,formalHead,bindingText,showView,parameterRow,outUnit,paramUnit,nodeUnit,updateCount,extent,spec,emitWaves,body,emitFlow,exempt,put,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
+unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scratch,tempDeclaration,literalDeclaration,literalCount,emitBlock,functionHead,bindingText,outUnit,nodeUnit,spec,emitWaves,body,emitFlow,exempt,put,fnName,arity,nodeCount,order,showExpr,nodeExpr,retSlot] {
     [f,pureCount] if (f>pureCount[0]) {
-        [moduleSignature,f] moduleSignature(f);
+        [moduleSignature,f] moduleSignature(f,0);
         [capacity,scratch,f] capacity[0] = scratch[f];
         [put,tempDeclaration,capacity] stream put(tempDeclaration("0123456789",capacity[0]));
         [put,literalDeclaration,literalCount,f] stream put(literalDeclaration("0123456789",literalCount[f]));
@@ -213,21 +213,13 @@ unverified proc showC(f,concurrent) uses [pureCount,moduleSignature,capacity,scr
     [outUnit,spec,f] var asText = outUnit[spec[f]]=="$string";
     [arity,f] var args = arity[f];
     [put,functionHead,fnName,f,exempt,asText,args] stream put(functionHead(fnName[f],exempt[f],asText,args));
-    [] var j = 0;
-    [j,args] while (j<args) {
-        [spec,f,j] var p = spec[f]*8+j;
-        [parameterRow,extent,p] var width = extent[parameterRow(p)];
-        [put,formalHead,j,paramUnit,p,width,updateCount] stream put(
-            formalHead("0123456789",j,paramUnit[p]=="$string",width,updateCount[p]));
-        [put,showView,width] stream put(showView("0123456789",width,"",0));
-        [j] j = j+1;
-    }
-    [body,f] if (body[f]) { [put] put(") "); [emitFlow,body,f,asText] return emitFlow(body[f],asText); }
-    [put] put(") {\n");
+    [moduleSignature,f] moduleSignature(f,1);
+    [body,f] if (body[f]) { [put] put(" "); [emitFlow,body,f,asText] return emitFlow(body[f],asText); }
+    [put] put(" {\n");
     // Serial definitions follow dependency order. Parallel declarations
     // keep source order so every slot exists before its wave executes.
     [nodeCount,f] var nodes = nodeCount[f];
-    [] j = 0;
+    [] var j = 0;
     [j,nodes] while (j<nodes) {
         [concurrent,f,j,order] var n = concurrent ? f*32+j : order[f*32+j];
         [nodeUnit,n] var text = nodeUnit[n]=="$string";

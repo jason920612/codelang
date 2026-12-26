@@ -173,13 +173,13 @@ unverified proc traceExpr(e,raw,mode,pass) uses [op,target,traceRef,traceRefs,tr
     }
     [put] return put("}");
 }
-unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceExpr,traceSlots,traceVar,lengthName,lengthSlot,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,effectRecord,traceDictionary,traceCalls,traceBits] {
+unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceRoot,traceExpr,traceVar,lengthName,traceSiteId,traceSite,traceFilter,traceMatch,traceRows,traceRefs,tracePrinted,put,num,quote,showLocation,effectRecord,traceDictionary,traceCalls,traceBits] {
     [traceFilter] var raw = traceFilter[1]/2;
-    [k,extra] var dest = k=="set" ? extra : 0;
-    [k,extra] var index = k=="updates" ? extra : 0;
-    [k,traceVar,extra] var defines = k=="var" ? traceVar[extra] : k=="let" || k=="return" ? extra : 0;
-    // Callers have already visited any destination, length or update index.
-    // Read the value before recording a new variable or function result.
+    [traceRoot,k,extra] var mode = traceRoot(k,extra);
+    [mode,traceVar,extra] var defines = mode==-1 ? traceVar[extra] : mode==-2 ? extra : 0;
+    // A dynamic length has no node. Both tree walks otherwise visit
+    // the destination or update index before the value.
+    [mode] if (mode>0) { [traceExpr,extra,raw,mode] traceExpr(extra,raw,mode,0); }
     [value] if (value) { [traceExpr,value,raw] traceExpr(value,raw,1,0); }
     [defines] if (defines) { [traceExpr,defines] traceExpr(0,defines,2,0); }
     [traceSiteId,traceSite,parent] var current = traceSiteId(traceSite,parent);
@@ -218,17 +218,17 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
     [hit] if (hit) {
         [put] put("]");
         [traceFilter] if (traceFilter[1]%2) {
-            [k,lengthName,extra,traceSlots,lengthSlot] var length =
-                k=="var" && lengthName[extra] ? traceSlots[lengthSlot[extra]] : 0;
+            // A dynamic length is the first reference of a declaration,
+            // before its initializer and the write to the new binding.
+            [mode,lengthName,extra,traceRefs] var length = mode==-1 && lengthName[extra] ? traceRefs[1] : 0;
             [put] put(",\"links\":{\"value\":"); [num,value] num(value);
-            [put] put(",\"destination\":"); [num,dest] num(dest);
-            [put] put(",\"index\":"); [num,index] num(index);
+            [put] put(",\"destination\":"); [num,mode,extra] num(mode==2 ? extra : 0);
+            [put] put(",\"index\":"); [num,mode,extra] num(mode==1 ? extra : 0);
             [put] put(",\"length\":"); [num,length] num(length);
             [put] put(",\"defines\":"); [num,defines] num(defines);
             [put] put(",\"nodes\":[");
-            [dest] if (dest) { [traceExpr,dest,raw] traceExpr(dest,raw,2,1); }
-            [index] if (index) { [traceExpr,index] traceExpr(index,0,1,1); }
-            [value] if (value) { [traceExpr,value,raw,dest,index] traceExpr(value,raw,1,dest || index ? 2 : 1); }
+            [mode] if (mode>0) { [traceExpr,extra,raw,mode] traceExpr(extra,raw,mode,1); }
+            [value] if (value) { [traceExpr,value,raw,mode] traceExpr(value,raw,1,mode>0 ? 2 : 1); }
             [put] put("]}");
         }
         [put] put("}");
@@ -243,7 +243,6 @@ unverified proc traceEmit(k,at,list,parent,arm,subject,value,extra) uses [traceE
 unverified proc traceBlock(f,i,n,raw,parent,arm) uses [action,lhs,traceExpr,lengthName,traceRows,traceSlots,lengthSlot,rhs,slot,traceVar,arity,traceSlot,variable,varLine,traceEmit,stLine,deps,invExpr,invLine,rankLine,invDeps,rankExpr,rankDeps,yes,no,traceBlock,after,split,splitSlot,issue,splitLine] {
     [i] while (i) {
         [action,i] var k = action[i];
-        [lhs,i] if (lhs[i]) { [traceExpr,lhs,i,raw] traceExpr(lhs[i],raw,2,0); }
         [lengthName,i] if (lengthName[i]) {
             [traceExpr,traceSlots,lengthSlot,i] traceExpr(0,traceSlots[lengthSlot[i]],1,0);
         }
@@ -272,16 +271,15 @@ unverified proc traceBlock(f,i,n,raw,parent,arm) uses [action,lhs,traceExpr,leng
     }
     [] return 0;
 }
-unverified proc traceNodes(f,s) uses [pre,traceEmit,preLine,updateSize,updateLine,traceSlots,updateParam,updateValue,updateIndex,multiResult,postLine,post,body,nodeCount,order,nodeName,nodeLine,nodeDeps,nodeExpr,arity,traceExpr] {
+unverified proc traceNodes(f,s) uses [pre,traceEmit,preLine,updateSize,updateLine,updateParam,updateValue,updateIndex,multiResult,postLine,post,body,nodeCount,order,nodeName,nodeLine,nodeDeps,nodeExpr,arity,traceParameter,dataSlot] {
     [pre,s] if (pre[s]) {
         [traceEmit,preLine,s,pre] traceEmit("requires",preLine[s],0,0,"contract",0,pre[s],0);
     }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
-        [traceExpr,updateIndex,u] traceExpr(updateIndex[u],0,1,0);
-        [traceEmit,updateLine,u,traceSlots,updateParam,s,updateValue,updateIndex] traceEmit(
-            "updates",updateLine[u],0,0,"contract",traceSlots[updateParam[u]-s*8],updateValue[u],updateIndex[u]);
+        [traceEmit,updateLine,u,traceParameter,updateParam,s,arity,f,updateValue,updateIndex] traceEmit(
+            "updates",updateLine[u],0,0,"contract",traceParameter(updateParam[u]-s*8,arity[f]),updateValue[u],updateIndex[u]);
         [k] k = k+1;
     }
     [traceEmit,multiResult,s,postLine,post] traceEmit(multiResult[s] ? "allows" : "ensures",postLine[s],0,0,"contract",0,post[s],0);
@@ -289,8 +287,8 @@ unverified proc traceNodes(f,s) uses [pre,traceEmit,preLine,updateSize,updateLin
     // node always starts at k == 0. Procedures use traceBlock instead.
     [body,f,k,nodeCount] while (!body[f] && k<nodeCount[f]) {
         [order,f,k] var d = order[f*32+k];
-        [traceEmit,nodeName,d,nodeLine,nodeDeps,nodeExpr,traceSlots,arity,f] traceEmit(
-            nodeName[d]=="result" ? "return" : "let",nodeLine[d],nodeDeps[d],0,"body",0,nodeExpr[d],traceSlots[arity[f]+d-f*32]);
+        [traceEmit,nodeName,d,nodeLine,nodeDeps,nodeExpr,dataSlot,arity,f,nodeCount] traceEmit(
+            nodeName[d]=="result" ? "return" : "let",nodeLine[d],nodeDeps[d],0,"body",0,nodeExpr[d],dataSlot(0,arity[f],f,d,nodeCount[f])+1);
         [k] k = k+1;
     }
     [] return 0;

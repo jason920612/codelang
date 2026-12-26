@@ -253,7 +253,7 @@ CONTRACT_PROCEDURES = ("symbolicCall", "importBounds", "guardedFactor", "compare
                        "collectChoices", "symbolic", "proveUnique", "checkBox", "checkPath", "proveBlock",
                        "compareValues", "reuseProof", "verify", "reducedFormula",
                        "identical", "isolate", "bindUpdate", "resolve", "refineOrder", "bindName", "bindFlow")
-TRACE_RECORDS = ("bodyStop", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
+TRACE_RECORDS = ("bodyStop", "traceRoot", "traceDeclare", "traceKind", "traceMatch", "traceSlot",
                  "encodeToken", "tokenText", "tokenKind", "tokenPosition")
 POLICY_RULES = ("strictViolation", "baselinePath")
 TRACE_REFERENCES = (*POLICY_RULES, "traceRef", "mergeUse", "takeAccess", "accessPrefix", "reportLimit",
@@ -326,7 +326,7 @@ WORD_INPUTS = {
     "procBlock": [(0, -1), (3, -2)], "readProcs": [(1, -2)],
     "field": [(0, -1)], "graphExpr": [(0, -2), (2, -1), (3, -1), (4, -2)],
     "readParams": [(2, -2)], "readFn": [(1, -2)],
-    "graphFn": [(0, -1), (5, -1), (8, -2), (10, -2)], "readRange": [(2, -2)],
+    "graphFn": [(1, -1), (7, -1), (10, -2), (12, -2)], "readRange": [(2, -2)],
     "readClause": [(1, -2)], "dimension": [(1, -1), (3, -2)],
     "graphProcs": [(2, -2)],
     "manifest": [(0, -1), (5, -1)],
@@ -349,8 +349,8 @@ INTEGER_OUTPUTS = {
 }
 # Each root has a fixed reader and depth. Shared clauses normalize
 # graph format versions to 1 so version 2 does not lose a nesting level.
-GRAPH_ROOTS = {"graphFn": (2, 1), "graphBlock": (2, "json"),
-               "readIntent": (2, 0), "readFn": (1, "json"), "procBlock": (3, "json"),
+GRAPH_ROOTS = {"graphFn": (1, "json"), "graphBlock": (2, "json"),
+               "readIntent": (1, "json"), "readFn": (1, "json"), "procBlock": (3, "json"),
                "readClause": (2, "json")}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "showNumber", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
@@ -1763,21 +1763,20 @@ TOKEN_READERS = {
     "error": ["tokenText"], "readWord": ["tokenKind", "tokenText"],
     "integer": ["tokenText", "tokenKind"],
     "primary": ["tokenKind"] * 2, "procBlock": ["tokenKind", "tokenText", "tokenText"],
-    "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 3, "readFn": ["tokenText"],
-    "readPure": ["tokenText"],
+    "graphExpr": ["tokenKind", "tokenText"], "readFn": ["tokenText"],
 }
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
     "error": (1, 0), "need": (1, 0), "edges": (1, 0), "readOperands": (0, 1),
     "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0),
     "procBlock": (2, 0), "readProcs": (1, 0), "field": (1, 0), "graphExpr": (1, 0),
-    "readParams": (1, 0), "readIntent": (2, 0),
-    "readFn": (2, 0), "graphFn": (3, 0), "readPure": (0, 4),
+    "readParams": (1, 0), "readIntent": (1, 0),
+    "readFn": (2, 0), "graphFn": (2, 0), "readPure": (0, 1),
     "readClause": (1, 0), "dimension": (1, 0), "graphBlock": (2, 1), "graphProcs": (1, 1),
     "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
 TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", *TOKEN_READERS, *TOKEN_QUERIES)))
-TOKEN_FUNCTIONS = ("row", "peek", "typeToken", "nextToken", "setToken", "pop")
+TOKEN_FUNCTIONS = ("row", "peek", "typeToken", "sourceSection", "nextToken", "setToken", "pop")
 
 
 # C parses a leading zero as octal. Suppress exactly the places
@@ -1805,10 +1804,11 @@ def count_text(key):
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
+RESULT_FILL = ["text", ", {{0}}" * 8]
 FORMAT_FUNCTIONS = ("optionMode", "commandMode", "contextMode", "reportHead", "effectHead", "reportPaths", "bufferLabel", "rawSummary",
                     "reportOpening", "reportIndex", "reportSeparator",
                     "traceHeader", "traceFields", "signatureHead", "moduleArgument", "textInput", "numberInput", "entryCall",
-                    "functionHead", "formalHead", "bindingText", "tempDeclaration", "literalDeclaration",
+                    "functionHead", "resultDeclaration", "runtimeEntry", "bindingText", "tempDeclaration", "literalDeclaration",
                     "implementationHead", "nodeHead", "splitHead", "contractHead", "rawHead", "argumentLabel",
                     "requiresHead", "updateHeader", "outcomeHead", "rangeHead", "rangeTail",
                     "indent", "groupHead", "statementHead", "proofHead", "argType", "literalCode", "literalEnd",
@@ -1839,15 +1839,14 @@ def check_format_contracts(functions):
     rule("groupHead", [["name", ["string"]]], [0, 1], ["==", "result", ["?:", keyword, 1, 0]])
 
     prefix = "struct cl_arg_"
-    suffix = ["text", "_7"]
-    for i in reversed(range(7)):
-        suffix = ["?:", ["==", "position", i], ["text", "_" + str(i)], suffix]
-    tag = ["+", ["+", ["text", prefix], "name"], suffix]
+    alphabet = ["==", "digits", DECIMAL_DIGITS]
+    digits = ["digits", ["string"]]
+    tag = ["+", ["+", ["+", ["text", prefix], "name"], ["text", "_"]], decimal_digit("position")]
     length, size = ["#", "name"], ["#", "result"]
     spelling = ["==", size, ["+", ["+", len(prefix), length], 2]]
-    rule("argType", [["name", ["string"]], ["position", [0, 7]]], ["string"],
+    rule("argType", [["name", ["string"]], ["position", [0, 7]], digits], ["string"],
          ["&&", ["&&", ["==", "result", tag], spelling], ["<=", size, len(prefix) + 63 + 2]],
-         ["&&", [">", length, 0], ["<=", length, 63]])
+         ["&&", ["&&", alphabet, [">", length, 0]], ["<=", length, 63]])
 
     bit = [0, 1]
     allowed = [">", "callee", 0]
@@ -1880,8 +1879,6 @@ def check_format_contracts(functions):
         high = ["?:", ["==", tens, 0], ["text", ""], decimal_digit(tens)]
         return ["+", ["+", ["+", ["text", "t["], high], decimal_digit(["%", index, 10])], ["text", "]"]]
 
-    alphabet = ["==", "digits", DECIMAL_DIGITS]
-    digits = ["digits", ["string"]]
     capacity = ["allocated", [1, 64]]
     length = ["?:", ["==", ["/", "position", 10], 0], 4, 5]
     rule("tmp", [digits, ["position", [0, 63]], capacity], ["string"],
@@ -1905,8 +1902,14 @@ def check_format_contracts(functions):
          ["string"], ["==", "result", join(heading, opened)], name_limit)
     scalar = ["?:", ["==", "asText", 1], ["text", "struct cl_string input"], ["text", "long long v"]]
     parameter = ["?:", ["==", "width", 0], scalar, join(tag, ["text", " input"])]
-    rule("moduleArgument", [["name", ["string"]], ["position", [0, 7]], ["width", [0, 1024]],
-                            ["asText", bit]], ["string"], ["==", "result", parameter], name_limit, uses=["ArgType"])
+    entry = join(["text", "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_"], "name",
+                 ["text", "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n"])
+    rule("runtimeEntry", [["name", ["string"]]], ["string"], ["==", "result", entry], name_limit)
+    value = ["?:", ["==", "asText", 1], ["text", " r = {1, {{0}}"], ["text", " r = {1, 0"]]
+    initial = join(["text", " {\n    struct cl_result_"], "name", value,
+                   ["span", "fill", 0, ["*", "writes", len(", {{0}}")]], ["text", "};\n"])
+    rule("resultDeclaration", [["name", ["string"]], ["asText", bit], ["writes", [0, 8]], ["fill", ["string"]]],
+         ["string"], ["==", "result", initial], ["&&", name_limit, ["==", "fill", RESULT_FILL]])
 
     def choice(key, yes, no):
         return ["?:", ["==", key, 1], ["text", yes], ["text", no]]
@@ -1980,14 +1983,16 @@ def check_format_contracts(functions):
     rule("functionHead", [["name", ["string"]], ["skipped", bit], ["asText", bit], ["countArgs", [0, 8]]],
          ["string"], ["==", "result", function], name_limit)
     readonly = ["&&", [">", "width", 0], ["==", "writes", 0]]
-    spelling = ["text", "V t"]
-    for k, label in ((2, "V v"), (1, "const char *v"), (0, "long long v")):
-        spelling = ["?:", ["==", "kind", k], ["text", label], spelling]
-    comma = ["?:", [">=", "kind", 2], ["text", ","], ["text", ", "]]
-    formal = join(["?:", ["==", "position", 0], ["text", ""], comma],
-                  ["?:", readonly, ["text", "const "], ["text", ""]], spelling, index)
-    rule("formalHead", [digits, pos, ["kind", [0, 3]], ["width", [0, 1024]], ["writes", [0, 16]]],
-         ["string"], ["==", "result", formal], alphabet)
+    first, wrapper = ["==", "position", 0], ["==", "mode", 2]
+    public = join(["?:", first, ["text", ""], ["text", ", "]], parameter, index)
+    comma = ["?:", first, ["text", ""], ["?:", wrapper, ["text", ","], ["text", ", "]]]
+    spelling = ["?:", wrapper, choice("asText", "V t", "V v"), choice("asText", "const char *v", "long long v")]
+    typed = join(["?:", readonly, ["text", "const "], ["text", ""]], spelling)
+    view = ["?:", ["==", "width", 0], ["text", ""], join(["text", "["], decimal, ["text", "]"])]
+    formal = ["?:", ["==", "mode", 0], public, join(comma, typed, index, view)]
+    rule("moduleArgument", [digits, ["name", ["string"]], pos, ["width", [0, 1024]], ["asText", bit],
+                            ["writes", [0, 16]], ["mode", [0, 2]]], ["string"], ["==", "result", formal],
+         ["&&", ["&&", alphabet, name_limit[1]], name_limit[2]], uses=["ArgType", "WidthText"], width="i64")
 
     def places(key, top):
         place = top
@@ -2304,7 +2309,8 @@ def check_streams(procedures, bodies):
     operands = {
         "procExpr": [("v_", value)] + [("b_", at("val", "b"))] * 2,
         "emitBlock": [("V v_", at("variable", "i"))] + [(x, at("val", "l")) for x in ("=CL_INDEX(b_", "b_", "v_")],
-        "moduleSignature": [("V v_", at("local", ["+", ["*", "f", 64], "j"]))],
+        "moduleSignature": [(["?:", "j", ["text", ",V v_"], ["text", "V v_"]], at("local", ["+", ["*", "f", 64], "j"]))],
+        "moduleHeader": [("_", at("fnName", "f"))],
         "emitProcs": [("static V b_", at("bufName", "i"))],
         "boundary": [(["?:", ["==", "mode", 3], ["text", "static V w_"], ["text", "static V z_"]], at("fnName", "f"))],
     }
@@ -2315,18 +2321,20 @@ def check_streams(procedures, bodies):
             require(writes == [stream_name(*args) for args in operands[p["proc"]]],
                     p["proc"] + ": incorrect C name fragments")
     # Declarations, definitions and incremental keys must name the same owner.
+    def signature(owner, mode=0):
+        return ["do", call("moduleSignature", owner, mode)]
+
     check_sites(procedures, "moduleSignature", {
-        owner: [["do", call("moduleSignature", source)]] for owner, source in (
-            ("emitProcs", "i"), ("showC", "f"), ("bodyKey", "f"),
-            ("moduleHeader", "f"), ("emitModule", "f"))})
+        "emitProcs": [signature("i")], "showC": [signature("f"), signature("f", 1)], "bodyKey": [signature("f")],
+        "moduleHeader": [signature("f")], "emitModule": [signature("f")], "boundary": [signature("f", 2)]})
     limit = at("pureCount")
     key = bodies["bodyKey"][1]
     require(key[:2] == ["if", at("spec", "f")]
-            and key[3][:1] == [["do", call("moduleSignature", "f")]],
+            and key[3][:1] == [signature("f")],
             "bodyKey: incorrect signature selection")
     raw = [">", "f", limit]
     require(bodies["showC"][0] == ["if", raw, [
-        ["do", call("moduleSignature", "f")], ["set", at("capacity"), at("scratch", "f")],
+        signature("f"), ["set", at("capacity"), at("scratch", "f")],
         ["stream", call("put", call("tempDeclaration", DECIMAL_DIGITS, at("capacity")))],
         ["stream", call("put", call("literalDeclaration", DECIMAL_DIGITS, at("literalCount", "f")))],
         ["do", call("emitBlock", at("body", "f"))], ["return", call("put", ["text", "}\n"])]], []],
@@ -2347,13 +2355,11 @@ def check_streams(procedures, bodies):
     pending = ["<", "i", at("nf")]
     advance = ["set", "i", ["+", "i", 1]]
     require(bodies["emitProcs"][9:12] == [
-        ["while", pending, [advance, ["do", call("moduleSignature", "i")], ["do", call("put", ["text", ";\n"])]]],
+        ["while", pending, [advance, signature("i"), ["do", call("put", ["text", ";\n"])]]],
         ["set", "i", limit], ["while", pending, [advance, ["do", call("emitUnit", "i")]]]],
         "emitProcs: inconsistent declaration and definition ranges")
     require(bodies["emitProcs"][12:] == [
-        ["do", call("put", ["text", "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_"])],
-        ["do", call("put", at("fnName", "entry"))],
-        ["return", call("put", ["text", "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n"])]],
+        ["stream", call("put", call("runtimeEntry", at("fnName", "entry")))], ["return", 0]],
         "emitProcs: incorrect entry call")
     width = at("extent", parameter_row("p"))
     as_text = ["==", at("paramUnit", "p"), ["text", "$string"]]
@@ -2362,8 +2368,7 @@ def check_streams(procedures, bodies):
     bound = call("sliceBoundText", at("val", "e"), at("val", "y"), DECIMAL_DIGITS)
     check_sites(procedures, "sliceBoundText", {"procExpr": [["stream", call("put", bound)]]})
     check_sites(procedures, "layoutKey", {"bodyKey": [key_field], "moduleHeader": [module_field]})
-    suffix = ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]
-    check_sites(procedures, "showView", {"showC": [suffix], "boundary": [suffix]})
+    check_sites(procedures, "showView", {})
     check_sites(procedures, "emitWaves", {"showC": [["do", call("emitWaves", "f", 1)]],
                                          "context": [["do", call("emitWaves", "f", 0)]]})
     # Both encodings must follow all formal slots in declaration order.
@@ -2376,18 +2381,20 @@ def check_streams(procedures, bodies):
         "emitModule": [update_output("i", width, ["+", "cmd", 2])]})
     writable = at("updateCount", ["+", ["*", "s", 8], "j"])
     position = ["if", writable, [["do", call("num", "j")], ["do", call("put", ["text", "_"])]], []]
+    remaining = ["<", "j", "args"]
     require(header[:13] == [
-        ["var", "s", at("spec", "f")], ["var", "writes", at("writeCount", "s")], ["var", "j", 0],
-        ["do", call("capture")], update_output(0, 0, 0), ["if", "writes", [["while", params, [position, next_param]]], []],
+        ["var", "s", at("spec", "f")], ["var", "writes", at("writeCount", "s")], ["var", "args", at("arity", "f")],
+        ["var", "j", 0], ["do", call("capture")], update_output(0, 0, 0),
+        ["if", "writes", [["while", remaining, [position, next_param]]], []],
         ["if", ["==", at("outUnit", "s"), ["text", "$string"]], [["do", call("put", ["text", "t_"])]], []],
-        ["do", call("num", at("arity", "f"))], ["set", "j", 0], ["while", params, [
+        ["do", call("num", "args")], ["set", "j", 0], ["while", remaining, [
             ["var", "p", ["+", ["*", "s", 8], "j"]], module_field, next_param]],
-        ["do", call("put", ["text", "_"])], ["do", call("put", at("fnName", "f"))],
-        ["var", "layoutName", call("finish")]], "moduleHeader: incorrect parameter layout")
-    require(key[2][1:4] == [
+        stream_name("_", at("fnName", "f")), ["var", "layoutName", call("finish")]], "moduleHeader: incorrect parameter layout")
+    require(key[2][1:5] == [
         ["do", call("num", at("exempt", "f"))], ["var", "j", 0],
         ["while", params, [["do", call("quote", parameter)],
-                           ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]], key_field, next_param]]],
+                           ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]], key_field, next_param]],
+        ["if", at("body", "f"), [["return", call("showBlock", at("body", "f"), 2, 0)]], []]],
         "bodyKey: incorrect parameter identity or array width")
     kind = ["==", "k", ["text", "stream"]]
     root = at("rhs", "i")
@@ -2682,7 +2689,7 @@ def check_format_output(procedures):
     for name, owners in (("argType", {"moduleHeader"}), ("signatureHead", {"moduleSignature"}),
                          ("moduleArgument", {"moduleSignature"}), ("implementationHead", {"showSource"}),
                          ("textInput", {"boundary"}), ("numberInput", {"boundary"}),
-                         ("formalHead", {"boundary", "showC"}), ("entryCall", {"emitModule"}),
+                         ("runtimeEntry", {"emitProcs"}), ("resultDeclaration", {"emitModule"}), ("entryCall", {"emitModule"}),
                          ("nodeHead", {"showSource"}), ("splitHead", {"showSource"}),
                          ("showContract", {"showSource"}), ("contractHead", {"showContract"}),
                          ("argumentLabel", {"showContract", "effectRecord"}), ("effectHead", {"effectRecord"}),
@@ -2800,26 +2807,24 @@ def check_format_output(procedures):
         guard(["==", width, 3], put(["text", " : "]), ["do", call("showExpr", third, "mode")]),
         ["return", call("put", ["text", ")"])]], "showExpr: incorrect operator output")
 
-    def parameters(*body):
-        return ["while", ["<", "j", at("arity", "f")], [*body, ["set", "j", ["+", "j", 1]]]]
+    def parameters(*body, count="args"):
+        return ["while", ["<", "j", count], [*body, ["set", "j", ["+", "j", 1]]]]
 
     def index(s):
         return ["+", ["*", s, 8], "j"]
 
     def extent(s):
-        return at("extent", parameter_row(["+", ["*", s, 8], "j"]))
+        return at("extent", parameter_row(index(s)))
 
-    tag = ["stream", call("put", call("argType", at("fnName", "f"), "j"))]
-    s = at("spec", "f")
-    heading = call("signatureHead", at("fnName", "f"), at("arity", "f"), "exported")
-    argument = call("moduleArgument", at("fnName", "f"), "j", at("extent", parameter_row("p")),
-                    ["==", at("paramUnit", "p"), ["text", "$string"]])
-    raw_arg = stream_name("V v_", at("local", ["+", ["*", "f", 64], "j"]))
+    tag = ["stream", call("put", call("argType", at("fnName", "f"), "j", DECIMAL_DIGITS))]
+    heading = call("signatureHead", at("fnName", "f"), at("arity", "f"), ["!=", "s", 0])
+    argument = call("moduleArgument", DECIMAL_DIGITS, at("fnName", "f"), "j", at("extent", parameter_row("p")),
+                    ["==", at("paramUnit", "p"), ["text", "$string"]], at("updateCount", "p"), "mode")
+    raw_arg = stream_name(["?:", "j", ["text", ",V v_"], ["text", "V v_"]], at("local", ["+", ["*", "f", 64], "j"]))
     require(bodies["moduleSignature"] == [
-        ["var", "exported", ["<=", "f", at("pureCount")]], ["stream", call("put", heading)],
+        ["var", "s", at("spec", "f")], guard(["!", "mode"], ["stream", call("put", heading)]),
         ["var", "j", 0], parameters(
-            guard("j", put(["?:", "exported", ["text", ", "], ["text", ","]])),
-            ["if", "exported", [["var", "p", index(s)], ["stream", call("put", argument)], num("j")], [raw_arg]]),
+            ["if", "s", [["var", "p", index("s")], ["stream", call("put", argument)]], [raw_arg]], count=at("arity", "f")),
         ["return", call("put", ["text", ")"])]], "moduleSignature: incorrect parameter type")
     header = bodies["moduleHeader"]
     require(header[26:28] == [["set", "j", 0], parameters(
@@ -3681,7 +3686,7 @@ def check_declarations(procedures):
         ["if", [">=", reserved, 0], duplicate, []],
         ["var", "inserted", register("buf", "nb", "b")], reject], "graphProcs: incorrect symbol registration")
 
-    clients = {"readIntent": ["s"], "graphFn": ["f", "s", "f"], "readProcs": ["f"]}
+    clients = {"graphFn": ["f", "s", "f"], "readProcs": ["f"]}
     for proc in procedures:
         name = proc["proc"]
         if "readDeclaration" in proc["uses"] or name in clients:
@@ -4191,6 +4196,14 @@ def check_cursor_contracts(functions):
     contract("peek", [cur, ["marker", [1, 65535]]], [0, 65535], ["TokenKind", "TokenText"],
              ["?:", ["==", kind, 3], "marker", spelling])
 
+    # Quoted text cannot start the buffer or procedure section.
+    key = [1, 65535]
+    ordinary = ["&&", ["!=", spelling, 0], ["!=", spelling, "bufferKey"]]
+    not_raw = ["||", ["!=", spelling, "skipKey"], ["!=", ["%", "following", 65536], "procKey"]]
+    pure = ["||", ["==", kind, 3], ["&&", ordinary, not_raw]]
+    contract("sourceSection", [cur, ["following", word], ["bufferKey", key], ["skipKey", key], ["procKey", key]],
+             [0, 1], ["TokenKind", "TokenText"], ["?:", pure, 1, 0])
+
     # Scan errors take priority over EOF and a failed probe. All three
     # keep the cursor and the offending word together for diagnostics.
     failed = ["<", "scan", -1]
@@ -4449,8 +4462,8 @@ def check_token_storage(procedures, buffers):
     check_sites(procedures, "field", {
         "loadProgram": [field("version")], "readPure": [field("functions")],
         "graphFn": [field("fn", "{"), field("intent", ","), field("arithmetic"), field("unverified"),
-                    field("uses", ","), field("inputs", ","), field("output", ","), field("requires"),
                     field("updates"), field(post), field("split")],
+        "readIntent": [field("uses", ","), field("inputs", ","), field("output", ","), field("requires")],
         "readFn": [field("id", "{"), field("unit"), field("depends"), field("expr", ",")],
         "graphProcs": [field("buffers"), field("procedures", ","), field("unverified", "{"),
                        field("proc", ",")],
@@ -4536,40 +4549,76 @@ def check_token_storage(procedures, buffers):
                                     ["do", call("readProcs", 1)], need("}"), ["set", "more", take(",")]]],
                 need("]")], []], ["return", 0]], "graphProcs: incorrect raw declaration sequence")
 
-    intent = bodies["readIntent"]
-    require(intent[1] == ["if", take("<"), [
-        ["if", take("i64"), [["set", at("wide", "s"), 1]], [need("i32")]], need(">")], []]
-        and intent[-4] == ["if", take("allows"), [["set", at("multiResult", "s"), 1]], [need("ensures")]],
-        "readIntent: incorrect width or postcondition mode")
-    # Source probes each optional clause. The graph contains either a
-    # single triple or a bracketed sequence with at least two triples.
+    def typed(key, mode=1):
+        return call("typeToken", "currentToken", mode, ["text", key])
+
+    # The source reader leaves raw declarations for the second pass.
+    # Graph versions 1 and 2 both start expression depth at one.
+    section = call("sourceSection", "currentToken", at("tokens", ahead),
+                   ["text", "buffer"], ["text", "unverified"], ["text", "proc"])
+    graph_item = ["do", call("graphFn", 1)]
+    require(bodies["readPure"] == [
+        ["if", at("wire"), [field("functions"), need("["),
+            ["if", ["!", take("]")], [graph_item, ["while", take(","), [graph_item]], need("]")], []],
+            ["if", ["==", at("wire"), 1], [need("}"), reject_if(peek, "trailing-data")], [need(",")]]],
+         [["while", section, [["do", call("graphFn", 0)]]]]], ["return", 0]],
+        "readPure: incorrect declaration boundary or format")
+    check_sites(procedures, "graphFn", {"readPure": [graph_item, graph_item, ["do", call("graphFn", 0)]]})
+    signature = ["do", call("readIntent", "s", "json")]
+    check_sites(procedures, "readIntent", {"graphFn": [signature]})
+    uses = ["set", at("uses", "s"), call("edges")]
+    separator = call("need", ["?:", "json", ["text", ","], ["text", ";"]])
+    require(bodies["readIntent"] == [
+        ["if", "json", [field("uses", ","), uses, field("inputs", ",")], []],
+        ["do", call("readParams", "s")], ["if", "json", [field("output", ",")], [need("->")]],
+        ["do", call("bounds", "s", 0)],
+        ["if", "json", [need(",")], [need("{"), need("uses"), uses, need(";")]],
+        ["set", at("preLine", "s"), row], ["if", "json", [field("requires")], []],
+        ["if", ["?:", "json", ["!", take("null")], take("requires")], [
+            ["set", at("pre", "s"), call("graphExpr", "json")], ["return", separator]], []],
+        ["if", "json", [need(",")], []], ["return", 0]],
+        "readIntent: incorrect signature or precondition")
+
     clause = call("readClause", "s")
-    definition = bodies["graphFn"]
-    require(definition[:3] == [["var", "json", ["!=", at("wire"), 0]], ["var", "f", 0], ["var", "dataflow", 1]]
-            and definition[3][:2] == ["if", "json"], "graphFn: incorrect form selector")
-    graph, source = definition[3][2:]
-    require(intent[11] == ["while", clause, []] and graph[20] == [
-        "if", ["==", call("tokenText", current), ["text", "updates"]], [
-            field("updates"), need("["), ["var", "list", take("[")], ["do", clause], ["if", "list", [
-                need(","), ["while", ["||", ["==", at("updateSize", "s"), 1], take(",")],
-                            [need("["), ["do", clause]]], need("]")], []], need(",")], []],
-        "incorrect update list or separator")
-    check_sites(procedures, "readClause", {"readIntent": [["while", clause, []]], "graphFn": [["do", clause]] * 2})
+    updates = ["if", typed("updates"), [
+        field("updates"), need("["), ["var", "list", take("[")], ["do", clause], ["if", "list", [
+            need(","), ["while", ["||", ["==", at("updateSize", "s"), 1], take(",")],
+                        [need("["), ["do", clause]]], need("]")], []], need(",")], []]
+    check_sites(procedures, "readClause", {"graphFn": [["while", clause, []], ["do", clause], ["do", clause]]})
     declare = ["set", "f", call("readDeclaration", 0)]
+    definition = bodies["graphFn"]
+    require(definition[:2] == [["var", "f", 0], ["var", "dataflow", 1]]
+            and definition[2][:2] == ["if", ["||", "json", take("intent")]], "graphFn: incorrect form selector")
+    intent, source = definition[2][2:]
+    require(intent == [
+        ["if", "json", [field("fn", "{"), declare, field("intent", ",")], []],
+        ["var", "s", call("readDeclaration", 1)],
+        ["if", "json", [
+            ["set", at("contract", "f"), at("intentName", "s")], need(","),
+            ["if", typed("arithmetic"), [field("arithmetic"),
+                ["set", at("wide", "s"), ["?:", ["==", call("readWord", -1), ["text", "i64"]], 1,
+                    call("error", ["text", "arithmetic"])]], need(",")], []],
+            field("unverified"), ["set", at("exempt", "f"), ["?:", take("true"), 1, need("false")[1]]]],
+         [["if", take("<"), [["set", at("wide", "s"), ["?:", take("i64"), 1, need("i32")[1]]], need(">")], []]]],
+        signature, ["if", ["!", "json"], [["while", clause, []]], [updates]],
+        ["set", at("postLine", "s"), row], ["set", at("multiResult", "s"), typed("allows", "json")],
+        ["if", "json", [field(post)], [["do", call("need", post)]]],
+        ["set", at("post", "s"), call("graphExpr", "json")], ["do", separator],
+        ["if", ["!", "json"], [["return", need("}")[1]]], []],
+        ["var", "form", call("readWord", -1)], need(":"),
+        ["set", "dataflow", ["?:", ["==", "form", ["text", "nodes"]], 1,
+            ["?:", ["==", "form", ["text", "body"]], 0, call("error", ["text", "expected-field"])]]]],
+        "graphFn: incorrect contract declaration")
     require(source == [
         ["var", "skip", take("unverified")], ["set", "dataflow", ["||", "skip", ["!", take("proc")]]],
         ["if", "dataflow", [need("fn")], []], declare, ["set", at("exempt", "f"), "skip"], need("implements"),
-        ["set", at("contract", "f"), call("readWord", -2)]]
-        and graph[1] == declare and graph[8] == ["set", at("exempt", "f"), ["?:", take("true"), 1, need("false")[1]]]
-        and graph[25:] == [need(","), ["var", "form", call("readWord", -1)], need(":"),
-            ["set", "dataflow", ["!=", "form", ["text", "body"]]],
-            reject_if(["&&", "dataflow", ["!=", "form", ["text", "nodes"]]], "expected-field")],
-        "graphFn: incorrect form selector")
+        ["set", at("contract", "f"), call("readWord", -2)]], "graphFn: incorrect source definition")
     nodes = ["do", call("readFn", "f", "json")]
     check_sites(procedures, "readFn", {"graphFn": [nodes]})
-    require({p["proc"]: p["args"] for p in procedures if p["proc"] in ("readFn", "graphFn", "readClause")} ==
-            {"readFn": ["f", "json"], "graphFn": [], "readClause": ["s"]}, "incorrect declaration reader arguments")
-    require(definition[4] == ["if", "dataflow", [nodes], [
+    require({p["proc"]: p["args"] for p in procedures if p["proc"] in ("readFn", "graphFn", "readClause", "readIntent")} ==
+            {"readFn": ["f", "json"], "graphFn": ["json"], "readClause": ["s"], "readIntent": ["s", "json"]},
+            "incorrect declaration reader arguments")
+    require(definition[3] == ["if", "dataflow", [nodes], [
         reject_if(at("exempt", "f"), "contract"), ["set", at("nodeCount", "f"), 1],
         ["set", at("body", "f"), call("graphBlock", 0, 1)],
         reject_if(["!", at("body", "f")], "missing-return")]], "graphFn: incorrect definition form")
@@ -4674,6 +4723,8 @@ def check_token_storage(procedures, buffers):
         "lex": [at("tokens", "n")] * 2,
         "traceDictionary": [call(field, at("traceRows", "j")) for field in ("tokenText", "tokenKind", "tokenPosition")],
         "readWord": [*[call(field, current) for field in TOKEN_READERS["readWord"]], consume],
+        "readPure": [section],
+        "graphFn": [typed("arithmetic"), typed("updates"), typed("allows", "json")],
         "bounds": [call("typeToken", "currentToken", "json", ["text", "string"])],
         "readRange": [call("typeToken", "currentToken", "json", t) for t in (0, ["text", "string"])],
         "procBlock": [at("tokens", ahead), call("tokenKind", current), call("tokenText", current),
@@ -4690,8 +4741,7 @@ def check_token_storage(procedures, buffers):
         lines, looks = TOKEN_QUERIES.get(name, (0, 0))
         require(refs.count(row) == lines and refs.count(peek) == looks, name + ": incorrect cursor query")
         fields = TOKEN_READERS.get(name, ())
-        word = at("tokens", ahead) if name == "readPure" else current
-        expected = special.get(name, [call(field, word) for field in fields])
+        expected = special.get(name, [call(field, current) for field in fields])
         require([r for r in refs if r != row and r != peek] == expected, name + ": incorrect token access")
 
 
@@ -5151,9 +5201,8 @@ def check_argument_layout(procedures, functions):
     cli = [put("int main(int argc,char **argv) {\n    if (argc!="), num(offset(1, arity)),
            put(") return 2;\n"), branch(arity, [put("    char *end;\n")]),
            branch(at("strings"), [put("    (void)argv;\n"), branch(arity, [put("    (void)sizeof end;\n")])])]
-    module = [action("moduleSignature", "f"), put(" {\n    struct cl_result_"), action("put", at("fnName", "f")),
-              action("put", select("asText", " r = {1, {{0}}", " r = {1, 0")), reset,
-              loop("i", "writes", put(", {{0}}")), put("};\n")]
+    initial = call("resultDeclaration", at("fnName", "f"), "asText", "writes", RESULT_FILL)
+    module = [action("moduleSignature", "f", 0), ["stream", call("put", initial)]]
     check = branch(pre, [
         action("put", ["?:", "raw", ["text", "if(!("], select("cmd", "    if (!(", "    r.status = 2;\n    if (!(")]),
         action("showExpr", pre, 2), action("put", ["?:", "raw", ["text", ')) cl_stop("precondition");\n'],
@@ -5189,9 +5238,7 @@ def check_argument_layout(procedures, functions):
     signature = branch("raw", [
         stream_name(select(["==", "mode", 3], "static V w_", "static V z_"), at("fnName", "f")),
         action("put", select("args", "(", "(void")),
-        loop("j", "args", slot, view, stream("formalHead", ["?:", text_param, 3, 2], "width", writes),
-             ["stream", call("put", call("showView", DECIMAL_DIGITS, "width", ["text", ""], 0))]),
-        put("){\n")])
+        action("moduleSignature", "f", 2), put("{\n")])
 
     # Only command lines consume argv. Windows and ordinary argv paths
     # must consume the same offset and compare the same value or cell.
@@ -5208,8 +5255,8 @@ def check_argument_layout(procedures, functions):
               action("put", select("raw", "||v", " || v")), *element, action("put", select("mode", ">", " > ")),
               action("showNumber", right, 2), action("put", failure)]
     require(bodies["boundary"] == [
-        declaration, ["var", "raw", [">=", "mode", 2]], ["var", "args", arity], ["var", "j", 0],
-        signature, ["set", "j", 0], loop("j", "args", slot,
+        declaration, ["var", "raw", [">=", "mode", 2]], ["var", "args", arity], signature,
+        ["var", "j", 0], loop("j", "args", slot,
             ["var", "offset", ["?:", ["==", "mode", 1], offset(1, "j"), 0]],
             branch(text_param, text, [branch(["||", ["!", "raw"], call("rangeGuard", left, right)], bounds)])),
         ["return", 0]],
@@ -6064,15 +6111,19 @@ def check_factor_rules(functions):
                       choose(["==", "width", 3], choose(pair("?:"), 4), choose(["!=", "width", 2], 0, binary)))
     rule("guardKind", [["head", byte], ["tail", byte], ["width", [0, 8]]], [0, 5], dispatch)
 
-    # No zero divisors: a live row matches iff its pair's product is zero.
-    # Both differences have magnitude <= 32767, an absent factor is one.
-    def hits(i):
-        first, second = (["-", at("rows", j), "rowId"] for j in (i, i + 1))
-        product = ["*", first, choose([">=", "remaining", i + 2], second, 1)]
-        return both([">=", "remaining", i + 1], ["==", product, 0])
+    # Four factors fit in signed i64: the magnitude of each is below
+    # 2^15. The first two rows are live, and the upper block starts at 5.
+    def hits(start):
+        def factor(i):
+            gap = ["-", at("rows", i), "rowId"]
+            return gap if i < 2 or i == start else choose([">=", "amount", i + 1], gap, 1)
 
-    rule("containsRow", [["rows", [0, 32767], [4]], ["remaining", [-2, 8]], ["rowId", [33, 32767]]],
-         bit, choose(either(hits(0), hits(2))))
+        product = reduce(lambda x, y: ["*", x, y], map(factor, range(start, start + 4)))
+        hit = ["==", product, 0]
+        return both([">=", "amount", 5], hit) if start else hit
+
+    rule("containsRow", [["rows", [0, 32767], [8]], ["amount", [2, 8]], ["rowId", [33, 32767]]],
+         bit, choose(either(hits(0), hits(4))), width="i64")
     opposite = both(["!=", "prior", 3], ["!=", "against", 3], ["<", ["*", "prior", "against"], 0])
     rule("opposingBound", [["prior", [-2, 3]], ["against", [-2, 3]]],
          bit, choose(either(["==", "against", 0], opposite)))
@@ -6527,7 +6578,7 @@ def check_replay(bodies):
 
 def check_choice_rules(functions):
     """Both the chosen symbolic row and its peer column must survive the same equalities."""
-    rule = contract_rule(functions, ("expandChoice", "choicePeer", "selectPeers",
+    rule = contract_rule(functions, ("expandChoice", "choiceInput", "choicePeer", "selectPeers",
                                      "resetExtreme", "projectSides"), "choice")
     row = [0, 32767]
     # Every slot starts cleared, even after a proof that stored symbolic
@@ -6543,6 +6594,12 @@ def check_choice_rules(functions):
                           ["left", [1, 65535]], ["right", [1, 65535]]], [2, 8], expanded,
          ["<", "position", "amount"], [["nodes", "position", "left"], ["nodes", "amount", "right"]],
          full_post=True)
+    def source(side, peer):
+        pair = ["&&", ["==", side, "ret"], [">=", peer, 0]]
+        return ["&&", ["&&", pair, ["<", peer, "ret"]], ["<", peer, 8]]
+
+    rule("choiceInput", [["left", [-1, 63]], ["right", [-1, 63]], ["ret", [0, 39]]], [-1, 7],
+         ["?:", source("left", "right"), "right", ["?:", source("right", "left"), "left", -1]])
     invalid = ["||", ["<", "left", 33], ["<", "right", 33]]
     initial = ["==", "position", 0]
     left, right = ["==", "prior", "left"], ["==", "prior", "right"]
@@ -6716,8 +6773,7 @@ def check_contract_import(procedures):
              ["set", "first", call("choicePeer", "a", "b", "first", "pos", ["slice", scratch, "pos", 1])],
              ["set", "second", call("choicePeer", "b", "a", "second", "pos", ["slice", nodes, "pos", 1])],
              stop(["&&", ["!", "first"], ["!", "second"]])]
-    inputs = [stop(["||", [">", left, 39], [">", right, 39]]),
-              ["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
+    inputs = [["var", "parameterId", call("choiceInput", left, right, "resultSlot")],
               stop(["<", "parameterId", 0]), ["var", "inputId", "parameterId"],
               ["if", [">=", "frame", 0], [["set", "inputId", row("parameterId")], stop(["<", "inputId", 33])], []],
               ["set", col_a, "inputId"]]
@@ -6803,8 +6859,7 @@ def check_contract_import(procedures):
                 call("groupRow", group("tag"), current, count, index)]
 
     def contains(candidate):
-        return ["||", call("containsRow", ["slice", scratch, 0, 4], "amount", candidate),
-                call("containsRow", ["slice", scratch, 4, 4], ["-", "amount", 4], candidate)]
+        return call("containsRow", scratch, "amount", candidate)
 
     # The shortcut and uniqueness proof each need ALL candidates.
     def covers(test, result):
@@ -7428,7 +7483,7 @@ def check_reachability(procedures, functions, block, record):
               "localGraph": {"main"}, "traceBlock": {"localGraph", "traceBlock"},
               "traceNodes": {"localGraph"},
               "traceEmit": {"traceBlock", "traceNodes"},
-              "traceExpr": {"traceEmit", "traceExpr", "traceBlock", "traceNodes"}}
+              "traceRoot": {"traceEmit"}, "traceExpr": {"traceEmit", "traceExpr", "traceBlock"}}
     for symbol, users in owners.items():
         require({p["proc"] for p in procedures if symbol in p["uses"]} == users,
                 symbol + ": incompatible graph traversal")
@@ -7548,6 +7603,18 @@ def check_binding_records(functions):
     for i, name in reversed(list(enumerate(("parameter", "result", "let", "buffer")))):
         label = ["?:", ["==", "category", i], ["text", name], label]
     rule("traceKind", [category], ["string"], label, width="i32")
+
+    def kind(name):
+        return ["==", "kind", ["text", name]]
+
+    positive = [">", "operand", 0]
+    node_id = ["<=", "operand", 8 + 32]
+    root = ["?:", kind("set"), 2, ["?:", kind("updates"), 1, ["?:", kind("var"), -1,
+            ["?:", ["||", kind("return"), kind("let")], -2, 0]]]]
+    domain = ["?:", ["||", kind("set"), kind("updates")], positive,
+              ["?:", kind("var"), ["&&", positive, ["<=", "operand", LAST_STATEMENT]],
+               ["?:", kind("let"), ["&&", positive, node_id], ["?:", kind("return"), node_id, ["==", "operand", 0]]]]]
+    rule("traceRoot", [["kind", ["string"]], ["operand", [0, 65535]]], [-2, 2], root, domain, width="i32")
     rule("traceMatch", [["selector", [0, 65535]], ["wildcard", key], record], [0, 1],
          ["?:", ["||", ["==", "selector", "wildcard"], ["==", "selector", ["%", "record", 65536]]], 1, 0], uses=["TokenText"])
     rule("traceSlot", [["slots", total, [64]], ["position", [0, 63]], ["binding", binding],
@@ -7704,12 +7771,17 @@ def check_trace_storage(procedures, functions):
     def do(name, *args):
         return ["do", call(name, *args)]
 
+    has_root = [">", "mode", 0]
+    local = ["==", "mode", -1]
+
+    def visit_root(pass_id):
+        return when(has_root, do("traceExpr", "extra", "raw", "mode", pass_id))
+
     require(len(emit) == 18 and emit[:6] == [
         ["var", "raw", ["/", at("traceFilter", 1), 2]],
-        ["var", "dest", ["?:", tag("set"), "extra", 0]],
-        ["var", "index", ["?:", tag("updates"), "extra", 0]],
-        ["var", "defines", ["?:", tag("var"), at("traceVar", "extra"),
-                            ["?:", ["||", tag("let"), tag("return")], "extra", 0]]],
+        ["var", "mode", call("traceRoot", "k", "extra")],
+        ["var", "defines", ["?:", local, at("traceVar", "extra"), ["?:", ["==", "mode", -2], "extra", 0]]],
+        visit_root(0),
         when("value", do("traceExpr", "value", "raw", 1, 0)),
         when("defines", do("traceExpr", 0, "defines", 2, 0))],
         "traceEmit: incorrect value or definition order")
@@ -7795,12 +7867,19 @@ def check_trace_storage(procedures, functions):
             "traceExpr: incorrect argument mapping")
 
     links = emit[14][2][1]
-    length = ["?:", ["&&", tag("var"), at("lengthName", "extra")], at("traceSlots", at("lengthSlot", "extra")), 0]
-    require(links[:2] == ["if", ["%", at("traceFilter", 1), 2]] and links[2][0] == ["var", "length", length]
-            and links[2][-4:-1] == [
-                when("dest", do("traceExpr", "dest", "raw", 2, 1)),
-                when("index", do("traceExpr", "index", 0, 1, 1)),
-                when("value", do("traceExpr", "value", "raw", 1, ["?:", ["||", "dest", "index"], 2, 1]))]
+    # A dynamic length precedes every other access on a declaration;
+    # traceBlock supplies it, the first traceRef writes row 1, and neither
+    # takeAccess nor filtering may clear that row before this projection.
+    length = ["?:", ["&&", local, at("lengthName", "extra")], at("traceRefs", 1), 0]
+    destination = ["?:", ["==", "mode", 2], "extra", 0]
+    index = ["?:", ["==", "mode", 1], "extra", 0]
+    fields = [do("put", ["text", ',"links":{"value":']), do("num", "value")]
+    for name, item in (("destination", destination), ("index", index), ("length", "length"), ("defines", "defines")):
+        fields.extend([do("put", ["text", ',"' + name + '":']), do("num", item)])
+    require(links == when(["%", at("traceFilter", 1), 2], ["var", "length", length],
+                          *fields, do("put", ["text", ',"nodes":[']), visit_root(1),
+                          when("value", do("traceExpr", "value", "raw", 1, ["?:", has_root, 2, 1])),
+                          do("put", ["text", "]}"]))
             and len(calls("traceEmit", "traceExpr")) == 5, "traceEmit: incorrect expression roots")
 
     # A declaration becomes visible only after its initializer. An operand
@@ -7821,7 +7900,7 @@ def check_trace_storage(procedures, functions):
     split = at("split", "f")
     require(block("traceBlock") == [
         ["while", "i", [
-            ["var", "k", at("action", "i")], when(lhs, do("traceExpr", lhs, "raw", 2, 0)),
+            ["var", "k", at("action", "i")],
             when(at("lengthName", "i"), do("traceExpr", 0, at("traceSlots", at("lengthSlot", "i")), 1, 0)),
             ["var", "subject", scoped], ["var", "extra", extra],
             ["var", "site", call("traceEmit", "k", at("stLine", "i"), at("deps", "i"), "parent", "arm",
@@ -7840,8 +7919,10 @@ def check_trace_storage(procedures, functions):
 
     # Only procedures may update arrays, so k is still zero at the first
     # dataflow node. Check both the prerequisite and the ordered site walk.
-    target = at("traceSlots", ["-", at("updateParam", "u"), ["*", "s", 8]])
-    dest = at("traceSlots", ["-", ["+", at("arity", "f"), "d"], ["*", "f", 32]])
+    # traceDeclare installs parameters followed by nodes, even when the
+    # scheduled order differs. Their IDs are positions plus one.
+    target = call("traceParameter", ["-", at("updateParam", "u"), ["*", "s", 8]], at("arity", "f"))
+    dest = ["+", call("dataSlot", 0, at("arity", "f"), "f", "d", at("nodeCount", "f")), 1]
     contract = ["text", "contract"]
     step = ["set", "k", ["+", "k", 1]]
     result = ["?:", at("multiResult", "s"), ["text", "allows"], ["text", "ensures"]]
@@ -7851,7 +7932,7 @@ def check_trace_storage(procedures, functions):
             and block("traceNodes") == [
         when(at("pre", "s"), do("traceEmit", ["text", "requires"], at("preLine", "s"), 0, 0, contract, 0, at("pre", "s"), 0)),
         ["var", "k", 0], ["while", ["<", "k", at("updateSize", "s")], [
-            ["var", "u", ["+", ["*", "s", 16], "k"]], do("traceExpr", at("updateIndex", "u"), 0, 1, 0),
+            ["var", "u", ["+", ["*", "s", 16], "k"]],
             do("traceEmit", ["text", "updates"], at("updateLine", "u"), 0, 0, contract, target,
                at("updateValue", "u"), at("updateIndex", "u")), step]],
         do("traceEmit", result, at("postLine", "s"), 0, 0, contract, 0, at("post", "s"), 0),
@@ -9798,14 +9879,9 @@ def check_node_order(bodies, sequence, guard, issue):
         ["var", "asText", ["==", at("outUnit", at("spec", "f")), ["text", "$string"]]],
         ["var", "args", at("arity", "f")],
         stream("functionHead", at("fnName", "f"), at("exempt", "f"), "asText", "args"),
-        ["var", "j", 0], ["while", ["<", "j", "args"], [
-            ["var", "p", ["+", ["*", at("spec", "f"), 8], "j"]],
-            ["var", "width", at("extent", parameter_row("p"))],
-            stream("formalHead", DECIMAL_DIGITS, "j", ["==", at("paramUnit", "p"), ["text", "$string"]],
-                   "width", at("updateCount", "p")),
-            stream("showView", DECIMAL_DIGITS, "width", ["text", ""], 0), advance]],
-        ["if", body, [put(") "), ["return", call("emitFlow", body, "asText")]], []],
-        put(") {\n"), ["var", "nodes", count], ["set", "j", 0],
+        ["do", call("moduleSignature", "f", 1)],
+        ["if", body, [put(" "), ["return", call("emitFlow", body, "asText")]], []],
+        put(" {\n"), ["var", "nodes", count], ["var", "j", 0],
         ["while", ["<", "j", "nodes"], [
             ["var", "n", ["?:", "concurrent", row, at("order", row)]],
             ["var", "text", text("n")], ["var", "idx", ["+", "args", ["%", "n", 32]]],

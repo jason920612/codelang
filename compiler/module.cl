@@ -1,47 +1,48 @@
 // A freestanding C11 entry point. No user pointer, I/O, string parser,
 // mutable globals or runtime header crosses the application boundary.
-// The same parameter walk emits the declaration and definition. Raw
-// procedures follow pureCount and use the runtime's V convention.
-unverified proc moduleSignature(f) uses [pureCount,parameterRow,paramUnit,extent,spec,signatureHead,moduleArgument,put,fnName,arity,num,cname,local] {
-    [pureCount,f] var exported = f<=pureCount[0];
-    [put,signatureHead,fnName,f,arity,exported] stream put(signatureHead(fnName[f],arity[f],exported));
+// Mode 0 emits the full module or raw signature, also used in cache keys.
+// Modes 1/2 complete the parameter list after a checked or wrapper prefix.
+unverified proc moduleSignature(f,mode) uses [spec,parameterRow,paramUnit,extent,updateCount,signatureHead,moduleArgument,put,fnName,arity,cname,local] {
+    [spec,f] var s = spec[f];
+    [mode] if (!mode) {
+        [put,signatureHead,fnName,f,arity,s] stream put(signatureHead(fnName[f],arity[f],s!=0));
+    }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [j] if (j) { [put,exported] put(exported ? ", " : ","); }
-        [exported] if (exported) {
-            [spec,f,j] var p = spec[f]*8+j;
-            [put,moduleArgument,fnName,f,j,extent,parameterRow,p,paramUnit] stream put(
-                moduleArgument(fnName[f],j,extent[parameterRow(p)],paramUnit[p]=="$string"));
-            [num,j] num(j);
-        } else { [put,cname,local,f,j] stream put(cname("V v_",local[f*64+j])); }
+        [s] if (s) {
+            [s,j] var p = s*8+j;
+            [put,moduleArgument,fnName,f,j,extent,parameterRow,p,paramUnit,updateCount,mode] stream put(
+                moduleArgument("0123456789",fnName[f],j,extent[parameterRow(p)],paramUnit[p]=="$string",updateCount[p],mode));
+        } else { [put,cname,j,local,f] stream put(cname(j ? ",V v_" : "V v_",local[f*64+j])); }
         [j] j = j+1;
     }
     [put] return put(")");
 }
-unverified proc moduleHeader(f) uses [updateOutput,layoutKey,parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,moduleSignature] {
+unverified proc moduleHeader(f) uses [updateOutput,layoutKey,parameterRow,paramUnit,outUnit,strings,writeCount,updateCount,capture,finish,num,extent,spec,argType,arity,put,fnName,cname,moduleSignature] {
     // Check same-unit includes and separate linking against the same layout.
     [spec,f] var s = spec[f];
     [writeCount,s] var writes = writeCount[s];
+    [arity,f] var args = arity[f];
     [] var j = 0;
     [capture] capture();
     // A single writable parameter keeps the v2 ABI even with multiple cells.
     [put,updateOutput,writes] stream put(updateOutput("0123456789",0,writes,0,0));
     [writes] if (writes) {
-        [j,arity,f] while (j<arity[f]) {
+        [j,args] while (j<args) {
             [updateCount,s,j] if (updateCount[s*8+j]) { [num,j] num(j); [put] put("_"); }
             [j] j = j+1;
         }
     }
     [outUnit,s] if (outUnit[s]=="$string") { [put] put("t_"); }
-    [num,arity,f] num(arity[f]);
+    [num,args] num(args);
     [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [j,args] while (j<args) {
         [s,j] var p = s*8+j;
         [put,layoutKey,extent,parameterRow,p,paramUnit] stream put(
             layoutKey("0123456789",extent[parameterRow(p)],paramUnit[p]=="$string",0,1));
         [j] j = j+1;
     }
-    [put] put("_"); [put,fnName,f] put(fnName[f]);
+    [put,cname,fnName,f] stream put(cname("_",fnName[f]));
     [finish] var layoutName = finish();
     [strings] if (strings[0]) {
         [put] put("#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n");
@@ -52,32 +53,32 @@ unverified proc moduleHeader(f) uses [updateOutput,layoutKey,parameterRow,paramU
     [put] put("\n#define CL_LAYOUT_"); [put,layoutName] put(layoutName);
     [put] put("\n#define cl_api_"); [put,fnName,f] put(fnName[f]); [put] put(" cl_entry_"); [put,layoutName] put(layoutName);
     [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [j,args] while (j<args) {
         [parameterRow,extent,s,j] var width = extent[parameterRow(s*8+j)];
         [width] if (width) {
-            [put] put("\n"); [put,argType,fnName,f,j] stream put(argType(fnName[f],j)); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
+            [put] put("\n"); [put,argType,fnName,f,j] stream put(argType(fnName[f],j,"0123456789")); [put] put(" { long long data["); [num,width] num(width); [put] put("]; };");
         }
         [j] j = j+1;
     }
     [put] put("\nstruct cl_result_"); [put,fnName,f] put(fnName[f]);
     [put,outUnit,s] put(outUnit[s]=="$string" ? " { int status; struct cl_string value;" : " { int status; long long value;");
     [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [j,args] while (j<args) {
         [updateCount,s,j] if (updateCount[s*8+j]) {
-            [put] put(" "); [put,argType,fnName,f,j] stream put(argType(fnName[f],j));
+            [put] put(" "); [put,argType,fnName,f,j] stream put(argType(fnName[f],j,"0123456789"));
             [put,updateOutput,j,writes]
                 stream put(updateOutput("0123456789",j,writes,0,1));
         }
         [j] j = j+1;
     }
     [put] put(" };\n");
-    [moduleSignature,f] moduleSignature(f);
+    [moduleSignature,f] moduleSignature(f,0);
     [put] return put(";\n#endif\n");
 }
 // A command (-1) or module (0..2) owns its preamble and result layout.
 // Runtime wrappers (3 ordinary, 4 direct) follow an existing definition.
 // Each route checks arguments before the precondition and the call.
-unverified proc emitModule(f,mode) uses [updateOutput,parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,put,spec,arity,num,entryOffset,boundary,pre,showExpr,entryCall] {
+unverified proc emitModule(f,mode) uses [updateOutput,parameterRow,ownedText,emitJoin,emitSpan,strings,outUnit,isExempt,writeCount,updateCount,extent,showC,pureCount,issue,fnName,fnLine,summarize,reached,exempt,moduleHeader,schedule,emitUnit,moduleSignature,resultDeclaration,put,spec,arity,num,entryOffset,boundary,pre,showExpr,entryCall] {
     [mode] var cmd = mode<0;
     [] var i = 1;
     [spec,f] var s = spec[f];
@@ -122,12 +123,9 @@ unverified proc emitModule(f,mode) uses [updateOutput,parameterRow,ownedText,emi
             [arity,f] if (arity[f]) { [put] put("    char *end;\n"); }
             [strings] if (strings[0]) { [put] put("    (void)argv;\n"); [arity,f] if (arity[f]) { [put] put("    (void)sizeof end;\n"); } }
         } else {
-            [moduleSignature,f] moduleSignature(f);
-            [put] put(" {\n    struct cl_result_"); [put,fnName,f] put(fnName[f]);
-            [put,asText] put(asText ? " r = {1, {{0}}" : " r = {1, 0");
-            [] i = 0;
-            [i,writes] while (i<writes) { [put] put(", {{0}}"); [i] i = i+1; }
-            [put] put("};\n");
+            [moduleSignature,f] moduleSignature(f,0);
+            [put,resultDeclaration,fnName,f,asText,writes]
+                stream put(resultDeclaration(fnName[f],asText,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
         }
     }
     [raw,mode,cmd] var abi = raw ? mode-1 : cmd;

@@ -36,18 +36,14 @@ proc indent implements Indent {
 
 // A single module can expose up to eight array parameters. The
 // spelling is shared by declarations, signatures and returned arrays.
-intent ArgType(name: string, position: 0..7) -> string {
+intent ArgType(name: string, position: 0..7, digits: string) -> string {
     uses [];
-    requires #name > 0 && #name <= 63;
-    ensures result == "struct cl_arg_" + name +
-        (position == 0 ? "_0" : position == 1 ? "_1" : position == 2 ? "_2" :
-         position == 3 ? "_3" : position == 4 ? "_4" : position == 5 ? "_5" :
-         position == 6 ? "_6" : "_7") && #result == 14 + #name + 2 && #result <= 79;
+    requires digits == "0123456789" && #name > 0 && #name <= 63;
+    ensures result == "struct cl_arg_" + name + "_" + digits[position:position+1] &&
+        #result == 14 + #name + 2 && #result <= 79;
 }
 proc argType implements ArgType {
-    [name,position] return "struct cl_arg_" + name + (position < 4 ?
-        (position < 2 ? (position == 0 ? "_0" : "_1") : (position == 2 ? "_2" : "_3")) :
-        (position < 6 ? (position == 4 ? "_4" : "_5") : (position == 6 ? "_6" : "_7")));
+    [name,position,digits] return "struct cl_arg_" + name + "_" + digits[position:position+1];
 }
 
 // Keep printable ASCII except for C delimiters and possible trigraphs.
@@ -384,6 +380,30 @@ proc traceFields implements TraceFields {
     [name,kind] return ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";
 }
 
+// The result starts with a failure status. Keep one zero initializer per
+// writable parameter in addition to the returned value.
+intent ResultDeclaration(name: string, asText: 0..1, writes: 0..8, fill: string) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && fill == ", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}";
+    ensures result == " {\n    struct cl_result_" + name +
+        (asText == 1 ? " r = {1, {{0}}" : " r = {1, 0") + fill[0:writes*7] + "};\n";
+}
+proc resultDeclaration implements ResultDeclaration {
+    [name,asText,fill,writes] return " {\n    struct cl_result_" + name +
+        (asText == 1 ? " r = {1, {{0}}" : " r = {1, 0") + fill[0:7*writes] + "};\n";
+}
+
+intent RuntimeEntry(name: string) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_" + name +
+        "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n";
+}
+proc runtimeEntry implements RuntimeEntry {
+    [name] return "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_" + name +
+        "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n";
+}
+
 intent SignatureHead(name: string, countArgs: 0..8, exported: 0..1) -> string {
     uses [];
     requires #name > 0 && #name <= 63;
@@ -406,19 +426,6 @@ proc functionHead implements FunctionHead {
     [name,skipped,asText,countArgs] return (skipped == 1 ? "/* unverified */\n" : "") +
         (asText == 1 ? "static struct cl_string f_" : "static long long f_") +
         name + (countArgs == 0 ? "(void" : "(");
-}
-
-// Kind 0/1 denotes a checked number/text and 2/3 a runtime value/text handle.
-intent FormalHead(digits: string, position: 0..7, kind: 0..3, width: 0..1024, writes: 0..16) -> string {
-    uses [];
-    requires digits == "0123456789";
-    ensures result == (position == 0 ? "" : kind >= 2 ? "," : ", ") + (width > 0 && writes == 0 ? "const " : "") +
-        (kind == 0 ? "long long v" : kind == 1 ? "const char *v" : kind == 2 ? "V v" : "V t") + digits[position:position+1];
-}
-proc formalHead implements FormalHead {
-    [digits,position,kind,width,writes] return (position == 0 ? "" : kind >= 2 ? "," : ", ") +
-        (width > 0 && writes == 0 ? "const " : "") +
-        (kind == 0 ? "long long v" : kind == 1 ? "const char *v" : kind == 2 ? "V v" : "V t") + digits[position:position+1];
 }
 
 // Modes 0/1 start serial/parallel bindings. Modes 2/3 end the final/intermediate
@@ -479,18 +486,34 @@ proc literalDeclaration implements LiteralDeclaration {
         digits[literals%10:literals%10+1] + "];") + "cl_enter();\n";
 }
 
-intent ModuleArgument(name: string, position: 0..7, width: 0..1024, asText: 0..1) -> string {
-    uses [ArgType];
-    requires #name > 0 && #name <= 63;
-    ensures result == (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
-        "struct cl_arg_" + name +
-        (position == 0 ? "_0" : position == 1 ? "_1" : position == 2 ? "_2" :
-         position == 3 ? "_3" : position == 4 ? "_4" : position == 5 ? "_5" :
-         position == 6 ? "_6" : "_7") + " input");
+// Mode 0 passes public module inputs by value. Modes 1 and 2 spell
+// the checked definition and the runtime wrapper, including array constness.
+intent ModuleArgument<i64>(digits: string, name: string, position: 0..7, width: 0..1024,
+        asText: 0..1, writes: 0..16, mode: 0..2) -> string {
+    uses [ArgType,WidthText];
+    requires digits == "0123456789" && #name > 0 && #name <= 63;
+    ensures result == (mode == 0 ? (position == 0 ? "" : ", ") +
+        (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
+         "struct cl_arg_" + name +
+         "_" + digits[position:position+1] + " input") + digits[position:position+1] :
+         (position == 0 ? "" : mode == 2 ? "," : ", ") +
+         ((width > 0 && writes == 0 ? "const " : "") +
+         (mode == 2 ? (asText == 1 ? "V t" : "V v") : asText == 1 ? "const char *v" : "long long v")) +
+        digits[position:position+1] +
+        (width == 0 ? "" : "[" +
+         (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+          digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "]"));
 }
 proc moduleArgument implements ModuleArgument {
-    [width] if (width > 0) { [argType,name,position] return argType(name,position) + " input"; }
-    [asText] return asText == 1 ? "struct cl_string input" : "long long v";
+    [mode] if (mode == 0) {
+        [width,asText,argType,name,position,digits] return (position == 0 ? "" : ", ") +
+            (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
+             argType(name,position,digits) + " input") + digits[position:position+1];
+    }
+    [position,width,writes,mode,asText,widthText,digits] return (position == 0 ? "" : mode == 2 ? "," : ", ") +
+        ((width > 0 && writes == 0 ? "const " : "") +
+         (mode == 2 ? (asText == 1 ? "V t" : "V v") : asText == 1 ? "const char *v" : "long long v")) +
+        digits[position:position+1] + (width == 0 ? "" : "[" + widthText(digits,width) + "]");
 }
 
 // A result carries one member per writable parameter. A single member

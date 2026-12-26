@@ -628,3 +628,18 @@ proc secondBox implements SecondBox {
     [rightCell,original] rightCell[0] = original;
     [] return 0;
 }
+
+// Stop the first pass at EOF, a buffer or an unverified procedure.
+// A quoted word cannot introduce a source declaration.
+intent SourceSection<i64>(current[1]: 524288..67658620665855, following: 524288..67658620665855,
+    bufferKey: 1..65535, skipKey: 1..65535, procKey: 1..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result == ((current[0]/65536)%8 == 3 || current[0]%65536 != 0 &&
+        current[0]%65536 != bufferKey && (current[0]%65536 != skipKey || following%65536 != procKey) ? 1 : 0);
+}
+proc sourceSection implements SourceSection {
+    [tokenKind,current] if (tokenKind(current[0]) == 3) { [] return 1; }
+    [tokenText,current] var key = tokenText(current[0]);
+    [key,bufferKey] if (key == 0 || key == bufferKey) { [] return 0; }
+    [key,skipKey,tokenText,following,procKey] return key == skipKey && tokenText(following) == procKey ? 0 : 1;
+}

@@ -499,7 +499,13 @@ def check_filtered_access(invoke):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         source, wire = root / "access.cl", root / "access.json"
-        source.write_text("""unverified proc empty() uses [] { [] return 0; }
+        source.write_text("""intent Sized(seed: 0..1, n: 1..3) -> 0..1 { uses []; ensures result == seed; }
+proc sized implements Sized {
+    [seed] var x: 0..1 = seed;
+    [n] var a[n]: 0..1 = 0;
+    [x] return x;
+}
+unverified proc empty() uses [] { [] return 0; }
 unverified proc tracked(a,b) uses [empty] {
     [a] var x = a;
     [x,empty] x = x+empty();
@@ -515,6 +521,13 @@ unverified proc tracked(a,b) uses [empty] {
                         and empty["bindings"] == empty["matches"] == [], f"{path}: empty dictionary")
                 suffix = ("--links",) if flag == "--links" else ()
                 invoke("context", "empty", "missing", *suffix, source=path, error="unknown-variable missing")
+                # The hidden initializer reads seed, not the length n. The first
+                # recorded access must belong to this site before defining a.
+                sized = invoke("context", "sized", "n", *suffix, source=path)
+                site, = sized["sites"]
+                require(same_json([site["reads"], site["writes"]], [[2], [5]])
+                        and (not suffix or same_json([site["links"]["length"], site["links"]["defines"]], [2, 5])),
+                        f"{path}: stale length binding after a filtered declaration")
                 named = invoke("context", "tracked", "b", *suffix, source=path)
                 actual = [[s["id"], s["reads"], s["writes"], s["calls"]] for s in named["sites"]]
                 require(named["variable"] == "b" and same_json(named["matches"], [2])

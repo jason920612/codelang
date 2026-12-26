@@ -2362,7 +2362,7 @@ def check(source, graph, effects):
             rejects(lambda: check_exemptions(dict(graph, functions=[changed, *rest])), "weakened strict definition")
         for name, field in (("nextToken", "ensures"), ("setToken", "updates"), ("setToken", "ensures"),
                             ("pop", "inputs"), ("pop", "updates"), ("pop", "ensures"), ("pop", "uses"),
-                            ("typeToken", "ensures"), ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures"),
+                            ("typeToken", "ensures"), ("sourceSection", "ensures"), ("peek", "ensures"), ("row", "ensures"), ("node", "updates"), ("node", "ensures"),
                             ("alpha", "ensures"), ("digit", "ensures"), ("wordByte", "uses"),
                             ("nameStep", "ensures"), ("nameStep", "inputs"), ("nameStep", "uses"),
                             ("wordMode", "inputs"), ("wordMode", "ensures"), ("wordError", "ensures"),
@@ -2606,6 +2606,7 @@ def check(source, graph, effects):
         for name, field in [("resetExtreme", "inputs"), ("resetExtreme", "updates"),
                             ("projectSides", "inputs"), ("projectSides", "updates"),
                             ("expandChoice", "requires"), ("expandChoice", "updates"), ("expandChoice", "ensures"),
+                            ("choiceInput", "inputs"), ("choiceInput", "ensures"),
                             ("choicePeer", "inputs"), ("choicePeer", "updates"), ("choicePeer", "ensures"),
                             ("selectPeers", "ensures"), ("selectPeers", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -2695,7 +2696,9 @@ def check(source, graph, effects):
                             ("splitHead", "requires"), ("splitHead", "ensures"),
                             ("signatureHead", "requires"), ("signatureHead", "ensures"),
                             ("functionHead", "requires"), ("functionHead", "ensures"),
-                            ("formalHead", "inputs"), ("formalHead", "ensures"), ("bindingText", "uses"),
+                            ("runtimeEntry", "ensures"), ("runtimeEntry", "requires"), ("bindingText", "uses"),
+                            ("resultDeclaration", "ensures"), ("resultDeclaration", "requires"),
+                            ("moduleArgument", "inputs"),
                             ("bindingText", "ensures"), ("tempDeclaration", "requires"),
                             ("tempDeclaration", "ensures"), ("literalDeclaration", "inputs"),
                             ("literalDeclaration", "ensures"),
@@ -2746,7 +2749,9 @@ def check(source, graph, effects):
             ("emitBlock", ["at", "child", ["*", ["at", "rhs", "i"], 8]], ["at", "rhs", "i"]),
             ("emitBlock", ["text", "=CL_INDEX(b_"], ["text", "=CL_INDEX(v_"]),
             ("moduleSignature", ["text", "V v_"], ["text", "V b_"]),
-            ("bodyKey", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
+            ("bodyKey", [["showBlock", "body", "f"], "return", ["call", "showBlock", ["at", "body", "f"], 2, 0]],
+                       [[], "return", 0]),
+            ("bodyKey", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
             ("bodyKey", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
             ("bodyKey", ["at", "updateCount", "p"], ["at", "updateCount", 0]),
             ("showC", [">", "f", ["at", "pureCount", 0]], [">=", "f", ["at", "pureCount", 0]]),
@@ -2754,10 +2759,10 @@ def check(source, graph, effects):
             ("emitUnit", ["call", "cachePut", "group", "name", 0, 0], ["call", "cachePut", 3, "name", 0, 0]),
             ("emitUnit", ["call", "bodyKey", "f"], ["call", "bodyKey", 1]),
             ("emitProcs", ["call", "emitUnit", "i"], ["call", "emitUnit", "g"]),
-            ("showC", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
-            ("emitProcs", ["call", "moduleSignature", "i"], ["call", "moduleSignature", 1]),
-            ("emitModule", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
-            ("moduleHeader", ["call", "moduleSignature", "f"], ["call", "moduleSignature", 1]),
+            ("showC", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
+            ("emitProcs", ["call", "moduleSignature", "i", 0], ["call", "moduleSignature", 1, 0]),
+            ("emitModule", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
+            ("moduleHeader", ["call", "moduleSignature", "f", 0], ["call", "moduleSignature", 1, 0]),
             ("emitProcs", ["call", "emitModule", "g", 4], ["call", "emitModule", "g", 3]),
             ("emitProcs", ["%", ["at", "boundaryUse", "g"], 2], 1),
             ("emitProcs", ["/", ["at", "boundaryUse", "g"], 2], 0),
@@ -2824,10 +2829,11 @@ def check(source, graph, effects):
                           ["call", "part", "lead", 1, ["call", "indent", "d"]]),
             ("graphBlock", [">", "depth", 48], [">", "depth", 49]),
             ("moduleHeader", ["text", " { long long data["], ["text", " { long long data[1+"]),
-            ("moduleSignature", ["<=", "f", ["at", "pureCount", 0]], ["<", "f", ["at", "pureCount", 0]]),
-            ("moduleSignature", ["?:", "exported", ["text", ", "], ["text", ","]], ["text", ","]),
-            ("moduleSignature", ["call", "signatureHead", ["at", "fnName", "f"], ["at", "arity", "f"], "exported"],
-                                ["call", "signatureHead", ["at", "fnName", "f"], ["at", "arity", 1], "exported"]),
+            ("moduleSignature", ["!=", "s", 0], ["==", "s", 0]),
+            ("moduleSignature", ["?:", "j", ["text", ",V v_"], ["text", "V v_"]], ["text", "V v_"]),
+            ("moduleSignature", ["call", "signatureHead", ["at", "fnName", "f"], ["at", "arity", "f"], ["!=", "s", 0]],
+                                ["call", "signatureHead", ["at", "fnName", "f"], ["at", "arity", 1], ["!=", "s", 0]]),
+            ("moduleSignature", ["at", "updateCount", "p"], 0),
             ("moduleSignature", ["call", "parameterRow", "p"], ["call", "parameterRow", 0]),
             ("moduleSignature", ["at", "paramUnit", "p"], ["at", "paramUnit", 0]),
             ("moduleSignature", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
@@ -3172,8 +3178,16 @@ def check(source, graph, effects):
             ("graphFn", ["call", "field", ["text", "intent"], ["text", ","]], ["call", "field", ["text", "intent"], 0]),
             ("graphProcs", ["call", "field", ["text", "unverified"], ["text", "{"]], ["call", "field", ["text", "unverified"], 0]),
             ("readPure", ["call", "nextToken", "cursor", "currentToken"], ["+", ["at", "cursor", 0], 1]),
-            ("readIntent", ["text", "allows"], ["text", "ensures"]),
-            ("readIntent", ["text", "i32"], ["text", "i64"]),
+            ("readPure", ["call", "graphFn", 0], ["call", "graphFn", 1]),
+            ("readPure", [["readWord"], "while", ["call", "readWord", ["text", ","]], [[["graphFn"], "do", ["call", "graphFn", 1]]]],
+             [["readWord"], "while", ["call", "readWord", ["text", ","]], [[["graphFn"], "do", ["call", "graphFn", 0]]]]),
+            ("readPure", ["text", "unverified"], ["text", "intent"]),
+            ("graphFn", ["call", "typeToken", "currentToken", "json", ["text", "allows"]], 0),
+            ("graphFn", ["text", "i32"], ["text", "i64"]),
+            ("graphFn", ["call", "readIntent", "s", "json"], ["call", "readIntent", "s", 1]),
+            ("readIntent", ["call", "readWord", ["text", "null"]], 1),
+            ("readIntent", ["call", "readWord", ["text", "requires"]], 0),
+            ("readIntent", ["call", "bounds", "s", 0], ["call", "bounds", "s", 1]),
             ("procBlock", ["call", "tokenKind", "ahead"], ["call", "tokenKind", ["at", "currentToken", 0]]),
             ("procBlock", ["==", ["call", "tokenText", "ahead"], ["text", "["]], 0),
             ("procBlock", ["==", ["call", "tokenKind", ["at", "currentToken", 0]], 1], 1),
@@ -3187,7 +3201,8 @@ def check(source, graph, effects):
             ("readFn", ["at", "nodeLine", "i"], ["at", "nodeLine", 0]),
             ("graphFn", ["call", "readFn", "f", "json"], ["call", "readFn", "f", 1]),
             ("graphFn", ["==", ["at", "updateSize", "s"], 1], 0),
-            ("readIntent", ["call", "readClause", "s"], 0),
+            ("graphFn", [["readClause", "s"], "while", ["call", "readClause", "s"], []], [["readClause", "s"], "while", 0, []]),
+            ("graphFn", ["call", "typeToken", "currentToken", 1, ["text", "updates"]], 0),
             ("readWord", ["call", "tokenKind", ["at", "currentToken", 0]],
              ["call", "tokenKind", ["at", "tokens", ["at", "cursor", 0]]]),
             ("readWord", ["call", "nameStep", "used", ["call", "byte", ["call", "tokenText", ["at", "currentToken", 0]], "used"], 1],
@@ -3372,8 +3387,7 @@ def check(source, graph, effects):
             ("context", ["call", "emitWaves", "f", 0], ["call", "emitWaves", "f", 1]),
             ("showC", ["call", "emitWaves", "f", 1], ["call", "emitWaves", "f", 0]),
             ("showC", ["at", "exempt", "f"], 0),
-            ("showC", ["at", "updateCount", "p"], 0),
-            ("showC", ["call", "parameterRow", "p"], "p"),
+            ("showC", ["call", "moduleSignature", "f", 1], ["call", "moduleSignature", "f", 2]),
             ("showC", ["?:", "concurrent", ["+", ["*", "f", 32], "j"],
                        ["at", "order", ["+", ["*", "f", 32], "j"]]], ["+", ["*", "f", 32], "j"]),
             ("showC", ["call", "bindingText", ["text", "0123456789"], "idx", "text", "concurrent"],
@@ -3406,7 +3420,8 @@ def check(source, graph, effects):
                           ["call", "textInput", ["text", "0123456789"], "j", 5]),
             ("boundary", ["call", "numberInput", ["text", "0123456789"], "j", "width", ["at", "updateCount", "p"], "mode"],
                          ["call", "numberInput", ["text", "0123456789"], "j", "width", ["at", "updateCount", "j"], "mode"]),
-            ("boundary", ["?:", ["==", ["at", "paramUnit", "p"], ["text", "$string"]], 3, 2], 2),
+            ("boundary", ["call", "moduleSignature", "f", 2], ["call", "moduleSignature", "f", 1]),
+            ("emitModule", ["text", ", {{0}}" * 8], ["text", ", {{0}}" * 7]),
             ("boundary", ["!", "raw"], 0),
             ("boundary", ["text", "+j"], ["text", ""]),
             ("boundary", ["call", "showNumber", ["at", "lower", "p"], 2], ["call", "showNumber", ["at", "upper", "p"], 2]),
@@ -4014,22 +4029,27 @@ def check(source, graph, effects):
                      [["context", "ownerId"], "return", ["call", "context", "ownerId"]]),
             ("traceEmit", ["at", "traceBits", ["/", ["-", ["at", "traceCalls", "j"], 1], 32]],
              ["at", "traceBits", ["/", ["at", "traceCalls", "j"], 32]]),
-            ("traceEmit", ["call", "traceExpr", "dest", "raw", 2, 1],
-             ["call", "traceExpr", "dest", "raw", 1, 1]),
+            ("traceEmit", ["call", "traceRoot", "k", "extra"], ["call", "traceRoot", "k", "value"]),
+            ("traceEmit", ["call", "traceExpr", "extra", "raw", "mode", 1],
+             ["call", "traceExpr", "extra", "raw", 1, 1]),
+            ("traceEmit", ["at", "traceRefs", 1], ["at", "traceRefs", 2]),
+            ("traceEmit", ["==", "mode", 2], ["==", "mode", 1]),
             ("traceEmit", ["call", "num", "subject"], ["call", "num", "current"]),
             ("traceBlock", ["at", "traceSlots", ["at", "slot", ["at", "rhs", "i"]]], 0),
-            ("traceNodes", ["call", "traceExpr", ["at", "updateIndex", "u"], 0, 1, 0],
-             ["call", "traceExpr", ["at", "updateValue", "u"], 0, 1, 0]),
+            ("traceEmit", ["call", "traceExpr", "extra", "raw", "mode", 0],
+             ["call", "traceExpr", "value", "raw", "mode", 0]),
+            ("traceNodes", ["call", "dataSlot", 0, ["at", "arity", "f"], "f", "d", ["at", "nodeCount", "f"]],
+             ["call", "dataSlot", 0, ["at", "arity", "f"], "f", "k", ["at", "nodeCount", "f"]]),
             ("traceNodes", ["!", ["at", "body", "f"]], 1),
-            ("traceNodes", ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
-             ["at", "traceSlots", ["%", ["at", "updateParam", "u"], 8]]),
+            ("traceNodes", ["call", "traceParameter", ["-", ["at", "updateParam", "u"], ["*", "s", 8]], ["at", "arity", "f"]],
+             ["call", "traceParameter", ["%", ["at", "updateParam", "u"], 8], ["at", "arity", "f"]]),
             ("traceNodes", ["at", "updateParam", "u"], ["at", "updateParam", "k"]),
             ("traceBlock", ["?:", "subject", 0, ["at", "rhs", "i"]], ["at", "rhs", "i"]),
             ("traceNodes", ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
-                               ["text", "contract"], ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
+                               ["text", "contract"], ["call", "traceParameter", ["-", ["at", "updateParam", "u"], ["*", "s", 8]], ["at", "arity", "f"]],
                                ["at", "updateValue", "u"], ["at", "updateIndex", "u"]],
              ["call", "traceEmit", ["text", "updates"], ["at", "updateLine", "u"], 0, 0,
-              ["text", "contract"], ["at", "traceSlots", ["-", ["at", "updateParam", "u"], ["*", "s", 8]]],
+              ["text", "contract"], ["call", "traceParameter", ["-", ["at", "updateParam", "u"], ["*", "s", 8]], ["at", "arity", "f"]],
               ["at", "updateIndex", "u"], ["at", "updateValue", "u"]]),
             ("traceBlock", ["call", "traceEmit", ["text", "split"], ["at", "splitLine", "f"], 0, 0,
                             ["text", "proof"], 0, 0, 0],
@@ -4069,6 +4089,7 @@ def check(source, graph, effects):
                             ("bodyStop", "requires"), ("bodyStop", "ensures"),
                             ("strictViolation", "uses"), ("strictViolation", "ensures"),
                             ("baselinePath", "inputs"), ("baselinePath", "ensures"),
+                            ("traceRoot", "requires"), ("traceRoot", "ensures"), ("traceRoot", "inputs"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
                             ("encodeToken", "ensures"), ("tokenPosition", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -4078,6 +4099,8 @@ def check(source, graph, effects):
         rejects(lambda: check_trace_storage(changed, graph["functions"]), "localGraph: reset first name instead of count")
         # The same two calls in reverse order would list a write before the RHS references.
         summary = next(p["body"] for p in graph["procedures"] if p["proc"] == "traceEmit")
+        changed = mutate_body("traceEmit", summary, [*summary[:3], summary[4], summary[3], *summary[5:]])
+        rejects(lambda: check_trace_storage(changed, graph["functions"]), "traceEmit: value before destination or index")
         changed = mutate_body("traceEmit", summary, [*summary[:4], summary[5], summary[4], *summary[6:]])
         rejects(lambda: check_trace_storage(changed, graph["functions"]), "traceEmit: definition before initializer")
         for name, needle, replacement in [
@@ -4235,6 +4258,10 @@ def check(source, graph, effects):
                         if s[1] == "do" and s[2][:2] == ["call", helper])
             call[field] = "pendingNodes"
             rejects(lambda: check_contract_import(changed), "verify: wrong input to " + helper)
+        for subject in ("targetRow", "candidate"):
+            changed = mutate_body("symbolic", ["call", "containsRow", "pendingArms", "amount", subject],
+                                  ["call", "containsRow", "pendingArms", 8, subject])
+            rejects(lambda: check_contract_import(changed), "symbolic: searched unused alternatives")
         for name in ("proveUnique", "symbolic"):
             changed = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in changed if p["proc"] == name)
@@ -4299,7 +4326,7 @@ def check(source, graph, effects):
         registration = next(f for f in changed if f["fn"] == "registerSymbol")
         registration["updates"][-1][2][-1] = "at"
         rejects(lambda: check_registration(changed), "duplicate may change location")
-        for reader, index in (("readIntent", 0), ("readProcs", 0), ("graphFn", 0), ("graphFn", 1), ("graphFn", 2)):
+        for reader, index in (("readProcs", 0), ("graphFn", 0), ("graphFn", 1), ("graphFn", 2)):
             procedures = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in procedures if p["proc"] == reader)
             assignment = [s for s in graph_statements(body) if "readDeclaration" in s[0]][index]
@@ -4507,7 +4534,10 @@ def compare_api(unit, spec):
 def compare_output(path, spec):
     name = spec["fn"]
     text = subprocess.check_output([sys.argv[1], "emit-c", path, name, "--strict"], text=True)
-    main_text = text[text.index("int main("):]
+    # RuntimeEntry also emits this signature inside a C string literal.
+    marker = "\nint main("
+    require(text.count(marker) == 1, f"{name}: missing or repeated CLI entry")
+    main_text = text[text.index(marker) + 1:]
     # Verify both text argument branches before parsing the portable one.
     # A preceding array consumes its full width on the command line.
     offset = 1
@@ -4525,7 +4555,10 @@ def compare_output(path, spec):
             require(main_text.count(branches) == 1, f"{name}: wrong text argument {i}")
             main_text = main_text.replace(branches, portable + "\n" + check)
         offset += translation.view_extent(param) or 1
-    main = c_parser.CParser().parse(main_text).ext[0].body.block_items
+    entry_nodes = c_parser.CParser().parse(main_text).ext
+    require(len(entry_nodes) == 1 and isinstance(entry_nodes[0], c.FuncDef)
+            and entry_nodes[0].decl.name == "main", f"{name}: wrong CLI entry")
+    main = entry_nodes[0].body.block_items
     args = ",".join(f"v{i}" for i in range(len(spec["inputs"])))
     copies = "".join(
         f'for(int j=0;j<{spec["inputs"][i][2][0]};++j) if(printf(" %lld",v{i}[j])<0) return 2;'

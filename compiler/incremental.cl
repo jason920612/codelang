@@ -76,7 +76,7 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
             [j] j = j+1;
         }
         // Mode 2 omits proof-only clauses and keeps the array layout.
-        [body,f] if (body[f]) { [showBlock,body,f] showBlock(body[f],2,0); [] return 0; }
+        [body,f] if (body[f]) { [showBlock,body,f] return showBlock(body[f],2,0); }
         [] j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {
             [order,f,j] var n = order[f*32+j];
@@ -84,7 +84,7 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
             [j] j = j+1;
         }
     } else {
-        [moduleSignature,f] moduleSignature(f);
+        [moduleSignature,f] moduleSignature(f,0);
         // checkProcs has validated every dependency. Its declaration
         // order has no effect on the emitted expressions or statements.
         [showBlock,body,f] showBlock(body[f],2,0);

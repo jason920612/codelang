@@ -104,27 +104,30 @@ unverified proc readParams(s) uses [parameterRow,paramUnit,extent,argLine,row,re
     }
     [need,end] return need(end);
 }
-unverified proc readIntent() uses [preLine,postLine,row,readClause,wide,readDeclaration,readParams,need,bounds,uses,edges,readWord,pre,graphExpr,post,multiResult,currentToken] {
-    [readDeclaration] var s = readDeclaration(1);
-    [readWord] if (readWord("<")) {
-        [readWord] if (readWord("i64")) { [wide,s] wide[s] = 1; } else { [need] need("i32"); }
-        [need] need(">");
+// Inputs and output precede uses in source, and follow it in a graph.
+// Both readers finish at the first update or postcondition.
+unverified proc readIntent(s,json) uses [field,need,uses,edges,readParams,bounds,preLine,row,currentToken,readWord,pre,graphExpr] {
+    [json] if (json) {
+        [field] field("uses",","); [uses,s,edges] uses[s] = edges();
+        [field] field("inputs",",");
     }
     [readParams,s] readParams(s);
-    [need] need("->");
+    [json] if (json) { [field] field("output",","); } else { [need] need("->"); }
     [bounds,s] bounds(s,0);
-    [need] need("{");
-    [need] need("uses");
-    [uses,s,edges] uses[s] = edges();
-    [need] need(";");
+    [json] if (json) { [need] need(","); }
+    else {
+        [need] need("{"); [need] need("uses");
+        [uses,s,edges] uses[s] = edges();
+        [need] need(";");
+    }
     [preLine,s,row,currentToken] preLine[s] = row(currentToken);
-    [readWord] if (readWord("requires")) { [pre,s,graphExpr] pre[s] = graphExpr(0); [need] need(";"); }
-    [readClause,s] while (readClause(s)) {}
-    [postLine,s,row,currentToken] postLine[s] = row(currentToken);
-    [readWord] if (readWord("allows")) { [multiResult,s] multiResult[s] = 1; } else { [need] need("ensures"); }
-    [post,s,graphExpr] post[s] = graphExpr(0);
-    [need] need(";");
-    [need] return need("}");
+    [json] if (json) { [field] field("requires",0); }
+    [json,readWord] if (json ? !readWord("null") : readWord("requires")) {
+        [pre,s,graphExpr,json] pre[s] = graphExpr(json);
+        [need,json] return need(json ? "," : ";");
+    }
+    [json] if (json) { [need] need(","); }
+    [] return 0;
 }
 // Source return has an implicit name at the keyword. A graph node
 // always carries its own name, even when it is the final result.
@@ -161,51 +164,59 @@ unverified proc readFn(f,json) uses [need,node,nodeCount,nodeLine,row,currentTok
 }
 // Graphs pair an intent with its implementation. A source definition
 // names its intent separately. Both forms share the body and proof.
-unverified proc graphFn() uses [wire,readWord,field,readDeclaration,contract,intentName,need,tokenText,currentToken,error,wide,exempt,uses,edges,readParams,bounds,preLine,row,pre,graphExpr,readClause,updateSize,postLine,multiResult,post,readFn,nodeCount,body,graphBlock,splitLine,split,cut,integer] {
-    [wire] var json = wire[0]!=0;
+unverified proc graphFn(json) uses [readWord,field,readDeclaration,contract,intentName,need,typeToken,currentToken,error,wide,exempt,readIntent,row,graphExpr,readClause,updateSize,postLine,multiResult,post,readFn,nodeCount,body,graphBlock,splitLine,split,cut,integer] {
     [] var f = 0;
     [] var dataflow = 1;
-    [json] if (json) {
-        [field] field("fn","{");
-        [readDeclaration] f = readDeclaration(0);
-        [field] field("intent",",");
-        [readDeclaration] var s = readDeclaration(1);
-        [contract,f,intentName,s] contract[f] = intentName[s];
-        [need] need(",");
-        [tokenText,currentToken] if (tokenText(currentToken[0])=="arithmetic") {
-            [field] field("arithmetic",0);
-            [wide,s,readWord,error] wide[s] = readWord(-1)=="i64" ? 1 : error("arithmetic");
-            [need] need(",");
+    [json,readWord] if (json || readWord("intent")) {
+        [json] if (json) {
+            [field] field("fn","{");
+            [readDeclaration] f = readDeclaration(0);
+            [field] field("intent",",");
         }
-        [field] field("unverified",0);
-        [exempt,f,readWord,need] exempt[f] = readWord("true") ? 1 : need("false");
-        [field] field("uses",","); [uses,s,edges] uses[s] = edges();
-        [field] field("inputs",","); [readParams,s] readParams(s);
-        [field] field("output",","); [bounds,s] bounds(s,0);
-        [need] need(","); [preLine,s,row,currentToken] preLine[s] = row(currentToken); [field] field("requires",0);
-        [readWord] if (!readWord("null")) { [pre,s,graphExpr] pre[s] = graphExpr(1); }
-        [need] need(",");
-        [tokenText,currentToken] if (tokenText(currentToken[0])=="updates") {
-            [field] field("updates",0); [need] need("[");
-            [readWord] var list = readWord("[");
-            [readClause,s] readClause(s);
-            [list] if (list) {
-                [need] need(",");
-                [updateSize,s,readWord] while (updateSize[s]==1 || readWord(",")) {
-                    [need] need("[");
-                    [readClause,s] readClause(s);
-                }
-                [need] need("]");
-            }
+        [readDeclaration] var s = readDeclaration(1);
+        [json] if (json) {
+            [contract,f,intentName,s] contract[f] = intentName[s];
             [need] need(",");
+            [typeToken,currentToken] if (typeToken(currentToken,1,"arithmetic")) {
+                [field] field("arithmetic",0);
+                [wide,s,readWord,error] wide[s] = readWord(-1)=="i64" ? 1 : error("arithmetic");
+                [need] need(",");
+            }
+            [field] field("unverified",0);
+            [exempt,f,readWord,need] exempt[f] = readWord("true") ? 1 : need("false");
+        } else {
+            [readWord] if (readWord("<")) {
+                [wide,s,readWord,need] wide[s] = readWord("i64") ? 1 : need("i32");
+                [need] need(">");
+            }
+        }
+        [readIntent,s,json] readIntent(s,json);
+        [json] if (!json) { [readClause,s] while (readClause(s)) {} }
+        else {
+            [typeToken,currentToken] if (typeToken(currentToken,1,"updates")) {
+                [field] field("updates",0); [need] need("[");
+                [readWord] var list = readWord("[");
+                [readClause,s] readClause(s);
+                [list] if (list) {
+                    [need] need(",");
+                    [updateSize,s,readWord] while (updateSize[s]==1 || readWord(",")) {
+                        [need] need("[");
+                        [readClause,s] readClause(s);
+                    }
+                    [need] need("]");
+                }
+                [need] need(",");
+            }
         }
         [postLine,s,row,currentToken] postLine[s] = row(currentToken);
-        [multiResult,s,tokenText,currentToken] multiResult[s] = tokenText(currentToken[0])=="allows";
-        [field,multiResult,s] field(multiResult[s] ? "allows" : "ensures",0);
-        [post,s,graphExpr] post[s] = graphExpr(1);
-        [need] need(","); [readWord] var form = readWord(-1); [need] need(":");
-        [form] dataflow = form!="body";
-        [dataflow,form] if (dataflow && form!="nodes") { [error] error("expected-field"); }
+        [multiResult,s,typeToken,currentToken,json] multiResult[s] = typeToken(currentToken,json,"allows");
+        [json] if (json) { [field,multiResult,s] field(multiResult[s] ? "allows" : "ensures",0); }
+        else { [need,multiResult,s] need(multiResult[s] ? "allows" : "ensures"); }
+        [post,s,graphExpr,json] post[s] = graphExpr(json);
+        [need,json] need(json ? "," : ";");
+        [json] if (!json) { [need] return need("}"); }
+        [readWord] var form = readWord(-1); [need] need(":");
+        [form,error] dataflow = form=="nodes" ? 1 : form=="body" ? 0 : error("expected-field");
     } else {
         [readWord] var skip = readWord("unverified");
         [skip,readWord] dataflow = skip || !readWord("proc");
@@ -234,12 +245,12 @@ unverified proc graphFn() uses [wire,readWord,field,readDeclaration,contract,int
     }
     [need] return need("}");
 }
-unverified proc readPure() uses [wire,field,need,readWord,graphFn,peek,error,tokenText,tokens,nextToken,cursor,readIntent,currentToken] {
+unverified proc readPure() uses [wire,field,need,readWord,graphFn,peek,error,sourceSection,tokens,nextToken,cursor,currentToken] {
     [wire] if (wire[0]) {
         [field] field("functions",0); [need] need("[");
         [readWord] if (!readWord("]")) {
-            [graphFn] graphFn();
-            [readWord] while (readWord(",")) { [graphFn] graphFn(); }
+            [graphFn] graphFn(1);
+            [readWord] while (readWord(",")) { [graphFn] graphFn(1); }
             [need] need("]");
         }
         [wire] if (wire[0]==1) {
@@ -247,8 +258,9 @@ unverified proc readPure() uses [wire,field,need,readWord,graphFn,peek,error,tok
             [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
         } else { [need] need(","); }
     } else {
-        [peek,tokenText,tokens,nextToken,cursor,currentToken] while (peek(currentToken,"$string") && peek(currentToken,"$string")!="buffer" && !(peek(currentToken,"$string")=="unverified" && tokenText(tokens[nextToken(cursor,currentToken)])=="proc")) {
-            [readWord] if (readWord("intent")) { [readIntent] readIntent(); } else { [graphFn] graphFn(); }
+        [sourceSection,currentToken,tokens,nextToken,cursor] while (sourceSection(
+            currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc")) {
+            [graphFn] graphFn(0);
         }
     }
     [] return 0;

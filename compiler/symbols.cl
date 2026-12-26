@@ -482,6 +482,25 @@ proc traceSlot implements TraceSlot {
     [binding] return binding;
 }
 
+// A destination or contract index precedes the value on both passes.
+// All other statement kinds start with the value, if any.
+// Negative roles define a local by statement (-1) or a binding by ID (-2).
+intent TraceRoot(kind: string, operand: 0..65535) -> -2..2 {
+    uses [];
+    requires kind == "set" || kind == "updates" ? operand > 0 :
+        kind == "var" ? operand > 0 && operand <= 16383 :
+        kind == "let" ? operand > 0 && operand <= 40 :
+        kind == "return" ? operand <= 40 : operand == 0;
+    ensures result == (kind == "set" ? 2 : kind == "updates" ? 1 :
+        kind == "var" ? -1 : kind == "return" || kind == "let" ? -2 : 0);
+}
+proc traceRoot implements TraceRoot {
+    [kind] if (kind == "let" || kind == "return") { [] return -2; }
+    [kind] if (kind == "var") { [] return -1; }
+    [kind] if (kind == "updates") { [] return 1; }
+    [kind] return kind == "set" ? 2 : 0;
+}
+
 // A write through an array argument is also a read of that argument.
 // Index expressions, literal widths and other operands are read only.
 intent TraceInputMode(contractId: 0..1024, writes: 0..16) -> 1..3 {

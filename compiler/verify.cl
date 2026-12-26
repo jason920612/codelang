@@ -352,7 +352,6 @@ unverified proc collectChoices(x,y,frame,resultSlot) uses [pendingNodes,pendingA
                 [choicePeer,b,a,second,pos,pendingNodes] second = choicePeer(b,a,second,pos,pendingNodes[pos,1]);
                 [first,second] if (!first && !second) { [] return 0; }
             } else {
-                [slot,l,r] if (slot[l]>39 || slot[r]>39) { [] return 0; }
                 [choiceInput,slot,l,r,resultSlot] var parameterId = choiceInput(slot[l],slot[r],resultSlot);
                 [parameterId] if (parameterId<0) { [] return 0; }
                 [parameterId] var inputId = parameterId;
@@ -813,8 +812,7 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
         [collectChoices,child,e,frame] var amount = collectChoices(child[e*8],child[e*8+1],frame,-1);
         [amount,choiceTarget] if (amount && choiceTarget[0]>=33) {
             [choiceTarget] var targetRow = choiceTarget[0];
-            [containsRow,pendingArms,amount,targetRow] if (containsRow(pendingArms[0,4],amount,targetRow) ||
-                containsRow(pendingArms[4,4],amount-4,targetRow)) { [interval] return interval(1,0,2); }
+            [containsRow,pendingArms,amount,targetRow] if (containsRow(pendingArms,amount,targetRow)) { [interval] return interval(1,0,2); }
             [formKind,targetRow] if (formKind[targetRow]=="choice") {
                 [formA,targetRow] var tag = formA[targetRow];
                 [formB,targetRow] var payload = formB[targetRow];
@@ -825,8 +823,7 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
                     [options,choiceRow,targetRow,tag,payload,covered,groupRow,choiceRows,groupOffset] var candidate =
                         options==2 ? choiceRow(targetRow,tag,payload,covered) :
                         groupRow(choiceRows[groupOffset(tag),8],targetRow,options,covered);
-                    [containsRow,pendingArms,amount,candidate] matched =
-                        containsRow(pendingArms[0,4],amount,candidate) || containsRow(pendingArms[4,4],amount-4,candidate);
+                    [containsRow,pendingArms,amount,candidate] matched = containsRow(pendingArms,amount,candidate);
                     [covered] covered = covered+1;
                 }
                 [matched] if (matched) { [interval] return interval(1,0,2); }

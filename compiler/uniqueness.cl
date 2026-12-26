@@ -259,7 +259,7 @@ proc callEvidence implements CallEvidence {
 
 // In a direct result equality either operand may name the result.
 // A non-identifier is -1. Only the first eight slots can be inputs.
-intent ChoiceInput(left: -1..39, right: -1..39, ret: 0..39) -> -1..7 {
+intent ChoiceInput(left: -1..63, right: -1..63, ret: 0..39) -> -1..7 {
     uses [];
     ensures result == (left == ret && right >= 0 && right < ret && right < 8 ? right :
         right == ret && left >= 0 && left < ret && left < 8 ? left : -1);
@@ -413,18 +413,21 @@ proc groupRow implements GroupRow {
     [rows,selected] return rows[selected];
 }
 
-// Compare identities in blocks of four. A partial block contributes
-// only its live prefix. A missing second factor contributes 1.
-// A product is zero exactly on a hit. Each difference is in -32767..32767.
-intent ContainsRow(rows[4]: 0..32767, remaining: -2..8, rowId: 33..32767) -> 0..1 {
+// A disjunction has two to eight live rows. Give absent factors
+// the value one. Four differences fit in one product since each
+// magnitude is below 2^15. A zero product means a live row matches.
+intent ContainsRow<i64>(rows[8]: 0..32767, amount: 2..8, rowId: 33..32767) -> 0..1 {
     uses [];
-    ensures result == (remaining >= 1 && (rows[0]-rowId) * (remaining >= 2 ? rows[1]-rowId : 1) == 0 ||
-        remaining >= 3 && (rows[2]-rowId) * (remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0);
+    ensures result == ((rows[0]-rowId) * (rows[1]-rowId) *
+        (amount >= 3 ? rows[2]-rowId : 1) * (amount >= 4 ? rows[3]-rowId : 1) == 0 ||
+        amount >= 5 && (rows[4]-rowId) * (amount >= 6 ? rows[5]-rowId : 1) *
+        (amount >= 7 ? rows[6]-rowId : 1) * (amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0);
 }
 proc containsRow implements ContainsRow {
-    [remaining,rows,rowId] return
-        remaining >= 1 && (rows[0]-rowId) * (remaining >= 2 ? rows[1]-rowId : 1) == 0 ||
-        remaining >= 3 && (rows[2]-rowId) * (remaining >= 4 ? rows[3]-rowId : 1) == 0 ? 1 : 0;
+    [amount,rows,rowId] return (rows[0]-rowId) * (rows[1]-rowId) *
+        (amount >= 3 ? rows[2]-rowId : 1) * (amount >= 4 ? rows[3]-rowId : 1) == 0 ||
+        amount >= 5 && (rows[4]-rowId) * (amount >= 6 ? rows[5]-rowId : 1) *
+        (amount >= 7 ? rows[6]-rowId : 1) * (amount >= 8 ? rows[7]-rowId : 1) == 0 ? 1 : 0;
 }
 
 // A maximum is an input dominating every candidate, a minimum an
