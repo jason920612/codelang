@@ -74,6 +74,8 @@ AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 
 
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
+Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入及 64 位元立即數。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
+
 ## 在 AMD64 按模組建置
 
 ```sh

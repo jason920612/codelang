@@ -2,7 +2,7 @@
 // bank has 2048 or 3072 pointers followed by 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
 // Without mHistory, emit the previous two-group ABI byte for byte.
-unverified proc mProofStore() uses [mError,size,mAlias,mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mIf,bufIndex,mImm,mRR] {
+unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mIf,bufIndex,mImm,mRR] {
     [bufIndex] var history = bufIndex["mHistory"];
     [size,history] if (history && size[history]!=1048576) {
         [mError] return mError("invalid code cache");
@@ -72,7 +72,7 @@ unverified proc mProofStore() uses [mError,size,mAlias,mBss,mBuiltin,mRip,mJump,
     [mRip,newRow] mRip(139,7,newRow);
     [mRaw] mRaw("4885ff");
     [mIf] mIf(4,"stream_zero");
-    [mRR] mRR(137,0,8);
+    [mEmit,mRR] mEmit(mRR(137,0,8));
     [mCall] mCall("ptr");
     [mRaw] mRaw("4883f90f");
     [mIf] mIf(7,"bad");
@@ -95,7 +95,7 @@ unverified proc mProofStore() uses [mError,size,mAlias,mBss,mBuiltin,mRip,mJump,
 // The application and compiler share the same bounded LF/CRLF reader.
 // For an event, return the byte string in RAX without interning it.
 // Only the compiler protocol rotates proof banks or clears state.
-unverified proc mSession() uses [mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
+unverified proc mSession() uses [mEmit,mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
     [mBss] var line = mBss(4097);
     [mFlags] var events = mFlags[9];
     // An event stream can contain several complete lines per read.
@@ -114,7 +114,7 @@ unverified proc mSession() uses [mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,buf
         [mMessage] mMessage("incremental verified=");
         [mRip,bufIndex] mRip(139,0,71000+bufIndex["pureCount"]);
         [mRip,bufIndex] mRip(139,1,71000+bufIndex["proofHits"]);
-        [mRR] mRR(41,0,1);
+        [mEmit,mRR] mEmit(mRR(41,0,1));
         [mCall] mCall("rt_warnNum");
         [mMessage] mMessage(" proof_hits=");
         [mRip,bufIndex] mRip(139,0,71000+bufIndex["proofHits"]);
@@ -130,7 +130,7 @@ unverified proc mSession() uses [mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,buf
     [mWindows] if (mWindows[0]) {
         [mImm] mImm(1,-10);
         [mApi] mApi("GetStdHandle");
-        [mRR] mRR(137,3,0);
+        [mEmit,mRR] mEmit(mRR(137,3,0));
     }
     [mMark] mMark("proof_read");
     [events] if (events) {
@@ -167,9 +167,9 @@ unverified proc mSession() uses [mFlags,mBss,mJump,mMark,mCall,mMessage,mRip,buf
     [mIf] mIf(4,"proof_eof");
     [events] if (events) {
         [mRip,block] mRip(141,2,block);
-        [mRR] mRR(1,0,2);
+        [mEmit,mRR] mEmit(mRR(1,0,2));
         [mRip,stop] mRip(137,0,stop);
-        [mRR] mRR(137,0,2);
+        [mEmit,mRR] mEmit(mRR(137,0,2));
         [mMark] mMark("event_byte");
         [mRaw] mRaw("8a10 8816 48ffc0");
         [mRip,head] mRip(137,0,head);

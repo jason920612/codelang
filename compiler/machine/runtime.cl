@@ -59,7 +59,7 @@ unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mIm
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf,mRip,mBss,mImm,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
+unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf,mRip,mBss,mImm,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
         [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
@@ -134,7 +134,7 @@ unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf
     [mRaw] mRaw("8a16 80fa0d"); [mIf] mIf(4,"sys_next"); [mRaw] mRaw("80fa0a"); [mIf] mIf(5,"sys_mismatch");
     [mMark] mMark("sys_next"); [mRaw] mRaw("48ffc6 48ffc8"); [mJump] mJump("sys_tail");
     [mMark] mMark("sys_mismatch"); [mImm] mImm(14,0); [mJump] mJump("sys_close");
-    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mBool] mBool(4); [mRaw] mRaw("4989c6");
+    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mEmit,mBool] mEmit(mBool(4)); [mRaw] mRaw("4989c6");
     [mMark] mMark("sys_close");
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9"); [mApi] mApi("CloseHandle"); [mRaw] mRaw("85c0");
