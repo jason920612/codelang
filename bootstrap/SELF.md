@@ -97,6 +97,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 `[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
 
+同一個程序裡可寫 `[data,n] var next[move n]: 0..9 = data;` 把原配置移交給新名稱，舊名稱隨即失效。Linux 可用 `sh tests/amd64_move.sh ./clself` 驗收唯讀權限、生命週期與受限記憶體下的移交。
+
 動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
 
 Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物的動態切片 SSE2 指令、增量重定位、奇數尾端與依序求值。

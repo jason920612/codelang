@@ -1,3 +1,38 @@
+// The source is a live local selected by transition. Moving consumes it
+// exactly like release, but the destination inherits its access state.
+intent MoveOwner<i64>(dest[1]:0..3 @Access, prior:0..3 @Access, capacity:0..1048576,
+        sourceLength:0..7, destLength:0..7, sourceUnit:0..65535,
+        destUnit:0..65535, sameRange:0..1) -> string {
+    uses [];
+    updates dest[0]=capacity>0 && prior>0 && prior<3 && sourceLength==destLength &&
+        sourceUnit==destUnit && sameRange==1 ? prior : dest[0];
+    ensures result==(capacity==0 || prior==0 || prior==3 ? "move-source" :
+        sourceLength!=destLength ? "move-length" : sourceUnit!=destUnit ? "index-unit" :
+        sameRange==0 ? "array-range" : "");
+}
+proc moveOwner implements MoveOwner {
+    [capacity,prior,sourceLength,destLength,sourceUnit,destUnit,sameRange] var reason:string =
+        capacity==0 || prior==0 || prior==3 ? "move-source" :
+        sourceLength!=destLength ? "move-length" : sourceUnit!=destUnit ? "index-unit" :
+        sameRange==0 ? "array-range" : "";
+    [dest,reason,prior] dest[0]=reason=="" ? prior : dest[0];
+    [reason] return reason;
+}
+
+// Move the history head, including a loop mask or a whole-slice update.
+// Prior snapshots use their own immutable version and stay readable.
+intent MoveHistory(source[1]:-16383..32767, dest[1]:-16383..32767) -> 0..0 {
+    uses [];
+    updates dest[0]=source[0];
+    updates source[0]=0;
+    ensures result==0;
+}
+proc moveHistory implements MoveHistory {
+    [dest,source] dest[0]=source[0];
+    [source] source[0]=0;
+    [] return 0;
+}
+
 intent ViewLength<i64>(p:8..8199, q:0..8199, width:0..1024, real:0..1,
         minimum:-9223372036854775808..9223372036854775807,
         maximum:-9223372036854775808..9223372036854775807,
@@ -111,15 +146,16 @@ proc heapExtent implements HeapExtent {
 
 // Source and graph spell the marker before the length name. The element
 // range and both units follow exactly as for a named static extent.
-intent HeapHead(named: string, unit: string, json: 0..1) -> string {
+intent HeapHead(named: string, unit: string, json: 0..1, moving:0..1) -> string {
     uses [ShowUnit];
     requires #unit <= 1025 && #named <= 63;
-    ensures result == (json == 1 ? "[[\"heap\",\"" + named + "\"]," :
-        "[heap " + named + (#unit == 0 ? "" : " @" + unit) + "]: ");
+    ensures result == (json == 1 ? "[[\"" + (moving==1 ? "move" : "heap") + "\",\"" + named + "\"]," :
+        "[" + (moving==1 ? "move" : "heap") + " " + named + (#unit == 0 ? "" : " @" + unit) + "]: ");
 }
 proc heapHead implements HeapHead {
-    [json] if (json == 1) { [named] return "[[\"heap\",\"" + named + "\"],"; }
-    [named,unit,showUnit] return "[heap " + named + showUnit(unit,0) + "]: ";
+    [moving] var key:string = moving==1 ? "move" : "heap";
+    [json] if (json == 1) { [key,named] return "[[\"" + key + "\",\"" + named + "\"],"; }
+    [key,named,unit,showUnit] return "[" + key + " " + named + showUnit(unit,0) + "]: ";
 }
 
 // Contracted procedures have only local mutable state. Each local array
@@ -161,21 +197,21 @@ unverified proc readRange(i) uses [viewLength,writeTarget,parameter,lower,upper,
         [] var marked = 0;
         [owner,json] if (!owner && json) {
             [readWord] if (readWord("[")) {
-                [readWord] if (readWord(-1)!="heap") { [error] error("expected-heap"); }
+                [readWord] var tag = readWord(-1);
+                [tag] if (tag!="heap" && tag!="move") { [error] error("expected-heap"); }
                 [need] need(",");
-                [] marked = 1;
+                [tag] marked = tag=="move" ? 2 : 1;
             }
         }
-        [owner,json,typeToken,currentToken] if (!owner && !json && typeToken(currentToken,0,"heap")) {
+        [owner,json,typeToken,currentToken] if (!owner && !json && (typeToken(currentToken,0,"heap") || typeToken(currentToken,0,"move"))) {
             [tokenKind,tokens,nextToken,cursor,currentToken] if (tokenKind(tokens[nextToken(cursor,currentToken)])==1) {
-                [readWord] readWord(0);
-                [] marked = 1;
+                [readWord] marked = readWord(0)=="move" ? 2 : 1;
             }
         }
         [typeToken,currentToken,json] if (typeToken(currentToken,json,0)) {
             [lengthName,i,readWord] lengthName[i] = readWord(-2);
             [marked] if (marked) {
-                [heapCells,i] heapCells[i] = 1;
+                [heapCells,i,marked] heapCells[i] = marked;
                 [json] if (json) { [need] need("]"); }
             }
         }
@@ -224,7 +260,7 @@ buffer invLine[16384];
 buffer rankLine[16384];
 // Row i describes a parameter or local. A nonzero signature s instead
 // selects its output. Keep numeric spelling identical across all three.
-unverified proc showRange(i,s,json) uses [viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+unverified proc showRange(i,s,json) uses [op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
     [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
     [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
@@ -234,7 +270,7 @@ unverified proc showRange(i,s,json) uses [viewTail,realVar,realLow,realHigh,real
     }
     [s] if (!s) {
         [p,heapCells,i] if (!p && heapCells[i]) {
-            [put,heapHead,lengthName,i,indexUnit,json] stream put(heapHead(lengthName[i],indexUnit[i],json!=0));
+            [put,heapHead,lengthName,i,indexUnit,json,op,rhs] stream put(heapHead(lengthName[i],indexUnit[i],json!=0,op[rhs[i]]=="id"));
         } else {
             [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
                 stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
@@ -263,7 +299,7 @@ unverified proc showRange(i,s,json) uses [viewTail,realVar,realLow,realHigh,real
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -274,6 +310,9 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mCatalogName,heapCells,hea
         // A named extent is bound only in the immutable parameter prefix.
         // Resolve it before deciding whether an initializer is scalar.
         [lengthName,i] var key = lengthName[i];
+        [heapCells,i] var moving = heapCells[i]==2;
+        [] var prior = 0;
+        [moving] if (moving) { [] transfer = 1; }
         [key] if (key) {
             [has,deps,i,key,at] has(deps[i],key,at,1,0);
             [spec,f] var base = spec[f]*8;
@@ -302,9 +341,10 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mCatalogName,heapCells,hea
         [l] if (l) {
             [op,l] if (op[l]=="id") {
                 [val,l] var subject = val[l];
-                [transition,slot,l,target,accessState,declSlot,localIndex,local,f,n,subject,nameSlots,transfer,k] var fault =
-                    transition(slot[l,1],target[l,1],accessState,declSlot,
-                        localIndex(local[f*64,64],n,subject,nameSlots[subject/2]),transfer,k=="seal");
+                [localIndex,local,f,n,subject,nameSlots] var source = localIndex(local[f*64,64],n,subject,nameSlots[subject/2]);
+                [moving,source] if (moving && source>=0) { [accessState,source] prior = accessState[source]; }
+                [transition,slot,l,target,accessState,declSlot,source,transfer,k] var fault =
+                    transition(slot[l,1],target[l,1],accessState,declSlot,source,transfer,k=="seal");
                 // Missing dependencies precede released and read-only errors.
                 [transfer,target,l] if (transfer && target[l]) { [has,deps,i,subject,at] has(deps[i],subject,at,1,0); }
                 [fault] if (fault) { [issue,at,bindingFault,fault,subject] issue(at,bindingFault(fault),subject); }
@@ -333,7 +373,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mCatalogName,heapCells,hea
                 [issue,invalid,at,varLine,i,name] issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name);
             }
             [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
-            [n,width,op,value,val] if (!n || width && (op[value]!="num" || val[value])) {
+            [n,width,moving,op,value,val] if (!n || width && !moving && (op[value]!="num" || val[value])) {
                 [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
             }
             // Heap storage reserves no static cells, yet it is a resource
@@ -341,7 +381,13 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mCatalogName,heapCells,hea
             [heapCells,i] var dynamic = heapCells[i]!=0;
             [publishLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,used,dynamic] used = publishLocal(
                 declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,dynamic ? 0 : width,i,used);
-            [dynamic] if (dynamic) { [accessState,n] accessState[n-1] = 1; }
+            [moving] if (moving) {
+                [target,value] var from = target[value];
+                [moveOwner,accessState,n,prior,heapCells,from,lengthSlot,i,indexUnit,varLo,varHi] var fault = moveOwner(
+                    accessState[n-1,1],prior,heapCells[from],lengthSlot[from],lengthSlot[i],indexUnit[from],indexUnit[i],
+                    varLo[from]==varLo[i] && varHi[from]==varHi[i]);
+                [fault] if (fault!="") { [issue,at,fault,val,value] issue(at,fault,val[value]); }
+            } else { [dynamic] if (dynamic) { [accessState,n] accessState[n-1] = 1; } }
             [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
         }
         [k] if (k=="while") {
@@ -754,14 +800,16 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,loopKind,lo,sym
     }
     [issue,at] return issue(at,"proof-budget","loop iterations");
 }
-unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
+unverified proc proveBlock(i) uses [heapCells,op,moveHistory,lastStore,target,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [k] if (k=="while") {
             [proveLoop,i] var loopOut = proveLoop(i);
             [loopOut] if (loopOut) { [loopOut] return loopOut; }
         } else {
-            [k] if (k!="seal" && k!="release") {
+            [heapCells,i,op,rhs] var moving = heapCells[i] && op[rhs[i]]=="id";
+            [moving] if (moving) { [moveHistory,lastStore,target,rhs,i] moveHistory(lastStore[target[rhs[i]],1],lastStore[i,1]); }
+            [moving,k] if (!moving && k!="seal" && k!="release") {
                 [symbolic,rhs,i] var v = symbolic(rhs[i],0,0);
                 [k] if (k=="return") { [v] return v; }
                 [k,lo,v] if (k=="assert" && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }

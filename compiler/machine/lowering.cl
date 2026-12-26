@@ -569,12 +569,20 @@ unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPai
             [packed,l,op] if (!packed && !(l && op[l]=="at")) {
                 [l,extent,i] if (!l && extent[i]) {
                     [heapCells,i] if (heapCells[i]) {
-                        // A fresh mapping of exactly the actual length.
-                        // The operating system supplies zeroed cells.
-                        [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
-                        [mEmit,mRR] mEmit(mRR(137,1,0));
-                        [mRip] mRip("call","alloc");
-                        [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                        [op,e] if (op[e]=="id") {
+                            // Other paths may still own the source. Clear
+                            // only the pointer on this path, so every exit
+                            // can run the same zero-aware cleanup.
+                            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
+                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            [mImm] mImm(0,0);
+                            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
+                        } else {
+                            [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
+                            [mEmit,mRR] mEmit(mRR(137,1,0));
+                            [mRip] mRip("call","alloc");
+                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                        }
                         [mHeapLive,n,i] mHeapLive[n] = i;
                         [mHeapUse] mHeapUse[0] = 1;
                     } else {

@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.276/codelang-1.276-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.276/codelang-1.276-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.277/codelang-1.277-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.277/codelang-1.277-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1303,6 +1303,7 @@ proc countTo implements Count {
 - `[] var cells[4]: 0..100 = 0;` 宣告 4 個初值為零的整數。陣列由所在作用域擁有，可以在呼叫時依契約借出，不能取址或傳回給呼叫者。範圍省略時使用意圖指定的完整整數範圍。每次讀寫須能證明索引在界內，寫入值須符合宣告範圍。
 - [length.cl](examples/length.cl) 示範 `[n] var data[n]: -100..100 = 0;`。長度來自唯讀參數，依賴必須包含 `n`。參數下限可為零，上限為 1 到 1024。索引必須小於實際長度。C 以參數上限預留空間，修改上限時會使相應的 C 本體失效。
 - [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。**目前只有 Windows 和 Linux AMD64 的 `clself` 支援。** 長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。儲存空間在執行到宣告時向作業系統取得，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數，陣列不能傳回或改變大小。Mac ARM64、C 參考版及 `clc run` 尚不支援這個語法。
+- [heap_move.cl](examples/heap_move.cl) 示範 AMD64 的所有權移交。寫成 `[data,n] var next[move n]: -100..100 = data;` 時，`next` 取得原配置與資料，`data` 立刻失效。來源必須是仍有效的區域堆積陣列，兩邊的長度參數、索引與元素單位、數值型別及範圍都要相同。若原本已經 `seal`，移交後仍為唯讀。整個操作只轉交指標，不配置第二個陣列。JSON 程式圖用 `[["move","n"],-100,100]` 表示這項宣告。
 - 區塊內每個敘述、`invariant` 及 `decreases` 的方括號均列出該表達式的直接依賴。陣列寫入也要列出陣列及目的索引讀取的名稱。
 - 若讀取位置和先前寫入位置可證明相同，驗證器會沿用該值。若當下無法確定，驗證器會保留讀取時的寫入紀錄，等比較條件足夠時再判斷。每條路徑最多保存 1,024 筆讀取快照，不同迴圈的入口狀態分開記錄。若寫入版本大於這條路徑上所有已記錄的版本，便能直接略過舊快照。其餘情況若最初一段讀取的索引都已確定，驗證器可以用記憶體中的提示找到先前的快照。必須核對陣列、版本及索引，否則從頭查找。資訊不足時只採用元素範圍。只變更不變量或遞減量會重驗該程序，產生的 C 本體可重用。
 
@@ -1554,7 +1555,7 @@ intent Exchange(data[4]: 0..99, i: 0..3, j: 0..3) -> 0..99 {
 
 ### 陣列狀態與生命週期
 
-`[inventory] seal inventory;` 將可讀寫陣列永久轉為唯讀。`[inventory] release inventory;` 結束對此名稱的存取權，之後再讀寫、釋放或變更狀態都會被拒絕。結束存取不承諾清除舊資料。未提前釋放的陣列由所屬區塊結束生命週期，狀態轉移不產生額外的執行期操作。
+`[inventory] seal inventory;` 將可讀寫陣列永久轉為唯讀。`[inventory] release inventory;` 結束對此名稱的存取權，之後再讀寫、釋放或變更狀態都會被拒絕。結束存取不承諾清除舊資料。未提前釋放的陣列由所屬區塊結束生命週期。固定陣列的狀態轉移不產生額外的執行期操作。堆積陣列由當下的擁有者負責歸還記憶體。
 
 分支重新合流時，各條能繼續執行的路徑必須有相同的資源狀態。迴圈若會回到開頭，就必須恢復外層資源的入口狀態。直譯器讓互斥區塊重用同一段陣列空間，每次宣告都重新歸零。單一區塊內提早釋放的陣列仍佔用該區塊的空間預算。
 

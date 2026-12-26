@@ -327,7 +327,12 @@ unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,knownOrde
     [top,savedTop] top[0] = savedTop;
     [match] return match;
 }
-unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
+unverified proc snapshotCell(d,x,head,at) uses [heapCells,op,rhs,target,readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
+    // Moving changes the local name but preserves the allocation.
+    // A move can refer only to an earlier live owner in this scope.
+    [d,heapCells,op,rhs] while (d<16384 && heapCells[d] && op[rhs[d]]=="id") {
+        [target,rhs,d] d = target[rhs[d]];
+    }
     [readBucket,d,lo,x,hi] var bucket = readBucket(d,lo[x],hi[x]);
     [readCandidate,readHint,bucket,head,readCount] var j = readCandidate(readHint[bucket%64],bucket,head,readCount);
     [j,readCount] if (j && j<readCount[0]) {
