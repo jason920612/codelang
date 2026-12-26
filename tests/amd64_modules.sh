@@ -64,6 +64,12 @@ change 's/uses \[Pricing\] exports \[savings\]/uses [Pricing,Checkout] exports [
 reject 'unused-import Checkout' check "$project"
 change 's/exports \[netPrice\]/exports [sub]/'
 reject 'private-function netPrice' check "$project"
+# A later provider is unreachable in either mode. If its implementation
+# is also private, report the visibility error first.
+printf '%s\n' 'project modules [Checkout "checkout.cl" uses [] exports [payable],Pricing "pricing.cl" uses [] exports [sub]];' > "$project"
+reject 'private-function netPrice' build "$project" payable -o "$work/rejected"
+printf '%s\n' 'project modules [Checkout "checkout.cl" uses [] exports [payable],Pricing "pricing.cl" uses [] exports [netPrice]];' > "$project"
+reject 'missing-import netPrice' build "$project" payable -o "$work/rejected"
 change 's/exports \[netPrice\]/exports [netPrice,notHere]/'
 reject 'missing-export Pricing' check "$project"
 change 's/exports \[payable\]/exports [payable,sub]/'

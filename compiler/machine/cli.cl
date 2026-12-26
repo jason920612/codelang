@@ -47,7 +47,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,mOptionUse,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mFileModule,sourceFile,spec,intentLine,mModuleDefinition,mModuleLeft,mModulePublic,uses,edge,impl,seen,mModuleAccess,mModuleUse,mModuleRow,fileCount,mModuleLine,mModuleName,mModuleImports,mModuleSlots,quote,mModuleFile,mModuleEntry,mModuleIndex,mModuleCell,mModuleLock,mSeparate,mMark,mApplication,mLink] {
+unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mModuleLock,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -103,48 +103,16 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
     [platform,mHost] var windows = platform ? platform=="windows-amd64" : mHost[0];
-    [] var seq = 0;
-    [] var startLabel = 0;
-    [separate] if (separate) {
-        [mSeparate,arg,building,windows] startLabel = mSeparate(arg(2),building ? arg(3) : 0,windows);
-    } else {
-        [loadProgram,arg] seq = loadProgram(arg(2));
-    }
+    [loadProgram,arg,building,windows,separate] var seq = loadProgram(arg(2),building ? arg(3) : 0,windows,separate);
     [enforce,strict,mFlags,preview] enforce(strict,mFlags[5],mFlags[6],preview);
-    // Recheck ownership and visibility on every request. A proof or
-    // code hit cannot stand in for the current manifest's permissions.
+    // Per-function access was checked before proof reuse. Discharge the
+    // remaining obligations on this request even if every cache key hit.
     [mFileModule] var modular = mFileModule[1]!=0;
     [cmd] var mapRequest = cmd=="modules" || cmd=="preview-modules";
     [modular,mFlags,mapRequest] if (!modular && (mFlags[10] || mFlags[11] || mapRequest)) {
         [issue,arg] return issue(1,"expected-modules",arg(2));
     }
     [modular] if (modular) {
-        [] var unitId = 1;
-        [unitId,pureCount] while (unitId<=pureCount[0]) {
-            [sourceFile,fnLine,unitId] var home = sourceFile(fnLine[unitId]);
-            [mFileModule,home] var owner = mFileModule[home];
-            [spec,unitId] var signature = spec[unitId];
-            [sourceFile,intentLine,signature] var declaredIn = sourceFile(intentLine[signature]);
-            [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,unitId] var valid =
-                mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[unitId]]);
-            [valid] if (valid<0) {
-                [issue,fnLine,unitId,valid,fnName] return issue(fnLine[unitId],
-                    valid== -2 ? "split-module-definition" : "wrong-export-owner",fnName[unitId]);
-            }
-            [uses,signature] var pos = uses[signature];
-            [edge,pos] while (edge[pos]) {
-                [impl,seen,pos] var callee = impl[seen[pos]];
-                [sourceFile,fnLine,callee] var otherFile = sourceFile(fnLine[callee]);
-                [mModuleAccess,mModuleUse,mModuleCell,home,otherFile,owner,mFileModule,mModulePublic,fnName,callee] var access =
-                    mModuleAccess(mModuleUse[mModuleCell(home,otherFile),1],owner,mFileModule[otherFile],mModulePublic[fnName[callee]]);
-                [access] if (access<0) {
-                    [issue,fnLine,unitId,access,fnName,callee] return issue(fnLine[unitId],
-                        access== -2 ? "private-function" : "missing-import",fnName[callee]);
-                }
-                [pos] pos = pos+1;
-            }
-            [unitId] unitId = unitId+1;
-        }
         [] var fileId = 1;
         [fileId,fileCount] while (fileId<=fileCount[0]) {
             [mFileModule,fileId] var member = mFileModule[fileId];
@@ -267,7 +235,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
         [i] i = i+1;
     }
     [separate] if (separate) {
-        [mMark,startLabel] mMark(startLabel);
+        [mMark] mMark("module:entry");
         [mApplication,f] mApplication(f);
         [mLink] return mLink();
     }

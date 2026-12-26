@@ -99,16 +99,16 @@ proc mModuleDefinition implements ModuleDefinition {
 }
 
 // 0 = absent, 1 = declared, 2 = used. A transitive import grants no
-// direct access. Only a public call across a declared edge consumes it.
+// direct access. A later provider is forbidden even with a stale cell.
 intent ModuleAccess(accessCell[1]:0..2, owner:1..1024, provider:1..1024,
                     publisher:0..1024) -> -2..1 {
     uses [];
-    updates accessCell[0] = owner!=provider && publisher==provider && accessCell[0]!=0 ? 2 : accessCell[0];
-    ensures result == (owner==provider ? 0 : publisher!=provider ? -2 : accessCell[0]==0 ? -1 : 1);
+    updates accessCell[0] = provider<owner && publisher==provider && accessCell[0]!=0 ? 2 : accessCell[0];
+    ensures result == (owner==provider ? 0 : publisher!=provider ? -2 : provider>owner || accessCell[0]==0 ? -1 : 1);
 }
 proc mModuleAccess implements ModuleAccess {
     [owner,provider,publisher,accessCell] var status = owner==provider ? 0 :
-        publisher!=provider ? -2 : accessCell[0]==0 ? -1 : 1;
+        publisher!=provider ? -2 : provider>owner || accessCell[0]==0 ? -1 : 1;
     [accessCell,status] accessCell[0] = status==1 ? 2 : accessCell[0];
     [status] return status;
 }
@@ -140,21 +140,53 @@ proc mModuleBrace implements ModuleBrace {
     [tag,opening,closing,level] return tag==opening ? level+1 : tag==closing ? level-1 : level;
 }
 
-// Move one proof-order row between the current module and the complete
-// report. A missing or already occupied row is never silently overwritten.
-intent ModuleOrder(source[1]:0..1024, destination[1]:0..1024,
-                   first:1..1024, last:1..1024) -> 0..1 {
+// Reserve a body span only after seeing its opening brace. The same
+// position initializes the eventual end scan and locates the parser.
+// link() needs one result slot until a dataflow body is materialized.
+intent ModuleHeader(form[1]:0..1, startCell[1]:0..1048575, endCell[1]:0..1048575,
+    sizeCell[1]:0..32, procedure:0..1, position:1..1048575) -> 1..1 {
     uses [];
-    requires first<=last;
-    updates source[0] = source[0]>=first && source[0]<=last && destination[0]==0 ? 0 : source[0];
-    updates destination[0] = source[0]>=first && source[0]<=last && destination[0]==0 ? source[0] : destination[0];
-    ensures result == (source[0]>=first && source[0]<=last && destination[0]==0 ? 1 : 0);
+    requires form[0]==0 && startCell[0]==0 && endCell[0]==0 && sizeCell[0]==0;
+    updates form[0] = procedure;
+    updates startCell[0] = position-1;
+    updates endCell[0] = position;
+    updates sizeCell[0] = 1;
+    ensures result==1;
 }
-proc mModuleOrder implements ModuleOrder {
-    [first,last,source,destination] var ok = source[0]>=first && source[0]<=last && destination[0]==0 ? 1 : 0;
-    [destination,source,ok] destination[0] = ok==1 ? source[0] : destination[0];
-    [source,ok] source[0] = ok==1 ? 0 : source[0];
-    [ok] return ok;
+proc mModuleHeader implements ModuleHeader {
+    [form,procedure] form[0] = procedure;
+    [startCell,position] startCell[0] = position-1;
+    [endCell,position] endCell[0] = position;
+    [sizeCell] sizeCell[0] = 1;
+    [] return 1;
+}
+
+// Enter the exact saved token range. Procedures have a single result
+// slot. The dataflow parser counts its own nodes, including the result.
+intent ModuleResume<i64>(startAt:0..1048575, endAt:0..1048575, form:0..1,
+        sizeCell[1]:0..32, position[1]:0..1048575, active[1]:0..67658620665855,
+        word:524288..67658620665855) -> 0..1 {
+    uses [SetToken];
+    requires startAt<endAt && sizeCell[0]==1;
+    updates sizeCell[0] = form;
+    updates position[0] = startAt;
+    updates active[0] = word;
+    ensures result == form;
+}
+proc mModuleResume implements ModuleResume {
+    [setToken,position,active,startAt,word] var oldText = setToken(position,active,startAt,word);
+    [sizeCell,form] sizeCell[0] = form;
+    [form] return form;
+}
+
+// Every new member consumes the bytes of one immutable snapshot.
+// The limit applies to the entire selection, including separate builds.
+intent ModuleBytes(total:0..1048576, bytes:0..1048576) -> -1..1048576 {
+    uses [];
+    ensures result==(total+bytes>1048576 ? -1 : total+bytes);
+}
+fn mModuleBytes implements ModuleBytes {
+    return [total,bytes] = bytes>1048576-total ? -1 : total+bytes;
 }
 
 // The prefix contains only contracts. Retire nodes from the top down,
@@ -366,211 +398,3 @@ unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,
 buffer mBodyStart[1025];
 buffer mBodyEnd[1025];
 buffer mIsProc[1025];
-buffer mFullOrder[1025];
-
-// All modules share the same symbol, contract and relocation tables.
-// Only the body expressions and the active proof schedule are recycled.
-// Keep the graph, raw procedure and ordinary project readers unchanged.
-unverified proc mSeparate(root,entryName,windows) uses [files,lex,read,setToken,cursor,currentToken,tokens,readWord,issue,manifest,mFileModule,fileCount,len,sourcePosition,peek,graphFn,error,need,readDeclaration,contract,nodeCount,mIsProc,mBodyStart,mModuleBrace,mBodyEnd,tails,nf,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mFresh,mNext,mJump,eTop,stTop,body,graphBlock,readFn,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,arity,local,indexLocal,nameSlots,parameterRow,declSlot,viewSlot,extent,nodeName,nodeIdLine,addLocal,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,seen,checkUnits,ownedText,sortFn,scheduled,verify,mModuleOrder,schedule,mFullOrder,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,count,writeSite] {
-    [files,root] files[0] = root;
-    [lex,read,root] lex(read(root),0,0);
-    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
-    [readWord] if (!readWord("project")) { [issue,root] issue(1,"expected-modules",root); }
-    [manifest,root] manifest(root);
-    [mFileModule] if (!mFileModule[1]) { [issue,root] issue(1,"expected-modules",root); }
-    [] var fileId = 1;
-    [] var next = 0;
-    [] var total = 0;
-    [fileId,fileCount] while (fileId<=fileCount[0]) {
-        [read,files,fileId] var src = read(files[fileId]);
-        [total,len,src] total = total+len(src);
-        [total] if (total>1048576) { [issue,sourcePosition,fileId] issue(sourcePosition(fileId,1),"limit","project bytes"); }
-        [lex,src,next,fileId] var end = lex(src,next,fileId);
-        [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
-        [end] next = end+1;
-        [cursor,end] while (cursor[0]<end) {
-            [peek,currentToken] var kind = peek(currentToken,"$string");
-            [kind] if (kind=="intent") {
-                [graphFn] graphFn(0);
-            } else {
-                [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                [readWord] var block = readWord("proc");
-                [block] if (!block) { [need] need("fn"); }
-                [readDeclaration] var id = readDeclaration(0);
-                [need] need("implements");
-                [contract,id,readWord] contract[id] = readWord(-2);
-                [nodeCount,id] nodeCount[id] = 1;
-                [mIsProc,id,block] mIsProc[id] = block;
-                [mBodyStart,id,cursor] mBodyStart[id] = cursor[0];
-                [need] need("{");
-                [mBodyEnd,id,cursor] mBodyEnd[id] = cursor[0];
-                [] var depth = 1;
-                [depth] while (depth) {
-                    [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
-                    [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
-                        mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
-                }
-                [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
-            }
-        }
-        [tails,fileId,nf] tails[fileId] = nf[0];
-        [fileId] fileId = fileId+1;
-    }
-    [nf] var allFns = nf[0];
-    [ns] if (!ns[0]) { [error] error("missing-intent"); }
-    [pureCount,allFns] pureCount[0] = allFns;
-    [link] link();
-    // A declared edge can plan inclusion but cannot discharge a use.
-    // Binding below must still find every reference in the actual body.
-    [] var startLabel = 0;
-    [entryName] if (entryName) {
-        [fnIndex,entryName] var rootId = fnIndex[entryName];
-        [rootId] if (!rootId) { [issue,entryName] issue(1,"unknown-entry",entryName); }
-        [pushEffect,reached,rootId,pending] var tail = pushEffect(reached[rootId,1],pending[0,1],0,rootId);
-        [] var head = 0;
-        [head,tail] while (head<tail) {
-            [uses,spec,pending,head] var dep = uses[spec[pending[head]]];
-            [edge,dep] while (edge[dep]) {
-                [impl,intentIndex,edge,dep] var callee = impl[intentIndex[edge[dep]]];
-                [callee] if (callee) {
-                    [pushEffect,reached,callee,pending,tail] tail = pushEffect(reached[callee,1],pending[tail,1],tail,callee);
-                }
-                [dep] dep = dep+1;
-            }
-            [head] head = head+1;
-        }
-        [mInit,windows] mInit(windows);
-        [mFresh,mNext] startLabel = mFresh(mNext);
-        [mJump,startLabel] mJump(startLabel);
-    }
-
-    [eTop] var floorId = eTop[0];
-    [] fileId = 1;
-    [] var prior = 0;
-    [fileId,fileCount] while (fileId<=fileCount[0]) {
-        [tails,fileId] var last = tails[fileId];
-        [stTop] var earlier = stTop[0];
-        [prior] var f = prior+1;
-        [f,last] while (f<=last) {
-            [mBodyStart,f] var pos = mBodyStart[f];
-            [setToken,cursor,currentToken,pos,tokens] setToken(cursor,currentToken,pos,tokens[pos]);
-            [mIsProc,f] if (mIsProc[f]) {
-                [body,f,graphBlock] body[f] = graphBlock(0,1);
-                [body,f] if (!body[f]) { [error] error("missing-return"); }
-            } else {
-                [nodeCount,f] nodeCount[f] = 0;
-                [readFn,f] readFn(f,0);
-            }
-            [readWord] if (readWord("proof")) {
-                [need] need("{"); [need] need("split");
-                [splitLine,f,row,currentToken] splitLine[f] = row(currentToken);
-                [split,f,readWord] split[f] = readWord(-2);
-                [need] need("at");
-                [cut,f,integer] cut[f] = integer(2);
-                [need] need(";"); [need] need("}");
-            }
-            [need] need("}");
-            [cursor,mBodyEnd,f] if (cursor[0]!=mBodyEnd[f]) { [error] error("module-body"); }
-            [f] f = f+1;
-        }
-        // Later statements already know the first live sibling in their block.
-        [stTop] var point = stTop[0];
-        [point,earlier] while (point>earlier) {
-            [markStatement,statementAfter,point,after,action] markStatement(
-                statementAfter[point,1],point,after[point],statementAfter[after[point]],action[point],"assert","seal","release");
-            [point] point = point-1;
-        }
-        [prior] f = prior+1;
-        [f,last] while (f<=last) {
-            [currentFn,f] currentFn[0] = f;
-            [spec,f] var s = spec[f];
-            // link() installed the parameters before the body was available.
-            // Rebuild the lookup hints before adding the local dataflow nodes.
-            [] var j = 0;
-            [j,arity,f] while (j<arity[f]) {
-                [local,f,j] var key = local[f*64+j];
-                [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
-                [parameterRow,declSlot,j,viewSlot,s,extent] declSlot[j] = viewSlot(s,j,extent[parameterRow(s*8+j)]);
-                [j] j = j+1;
-            }
-            [j,arity,f,nodeCount] while (j<arity[f]+nodeCount[f]-1) {
-                [f,j,arity] var rowId = f*32+j-arity[f];
-                [nodeName,rowId] var name = nodeName[rowId];
-                [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
-                [addLocal,local,f,j,name,nameSlots] j = addLocal(local[f*64,64],j,name,nameSlots[name/2,1]);
-                [j] if (!j) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"duplicate",name); }
-            }
-            [local,f,j] local[f*64+j] = "result";
-            // The proof and its dependency report refer to the same parameter.
-            [split,f] if (split[f]) {
-                [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
-            }
-            [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
-            [bindUpdate,f,s] bindUpdate(f,s);
-            [bindName,post,s,f,mentions,height] if (!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
-            [body,f] if (body[f]) {
-                [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-            } else {
-                [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0);
-                [] var i = 0;
-                [i,nodeCount,f] while (i<nodeCount[f]) {
-                    [f,i] var n = f*32+i;
-                    [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
-                    [i] i = i+1;
-                }
-            }
-            [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
-            // A later module has no available proof. Never let sortFn cross
-            // that boundary even when both declarations are already visible.
-            [uses,s] var edgeId = uses[s];
-            [edge,edgeId] while (edge[edgeId]) {
-                [impl,seen,edgeId] var provider = impl[seen[edgeId]];
-                [provider,last] if (provider>last) { [issue,fnLine,f,fnName,provider] issue(fnLine[f],"missing-import",fnName[provider]); }
-                [edgeId] edgeId = edgeId+1;
-            }
-            [checkUnits,f,s] checkUnits(f,s);
-            [ownedText,f] if (ownedText[f]) { [ownedText] ownedText[0] = 1; }
-            [f] f = f+1;
-        }
-        [currentFn] currentFn[0] = 0;
-        [prior] f = prior+1;
-        [f,last] while (f<=last) {
-            [sortFn,f] sortFn(f);
-            [f] f = f+1;
-        }
-        // verify reads nf as the length of schedule. Function IDs in
-        // that array, and in the proof and native caches, stay global.
-        [scheduled,last,prior] if (scheduled[0]!=last-prior) { [error] error("module-order"); }
-        [nf,scheduled] nf[0] = scheduled[0];
-        [verify] verify();
-        [nf,allFns] nf[0] = allFns;
-        [] var k = 0;
-        [k,scheduled] while (k<scheduled[0]) {
-            [mModuleOrder,schedule,k,mFullOrder,prior,last] var moved = mModuleOrder(schedule[k,1],mFullOrder[prior+k,1],prior+1,last);
-            [moved] if (!moved) { [error] error("module-order"); }
-            [k] k = k+1;
-        }
-        [scheduled] scheduled[0] = 0;
-        [prior] f = prior+1;
-        [f,last] while (f<=last) {
-            [reached,f] if (reached[f]) { [mFunction,f] mFunction(f); }
-            [f] f = f+1;
-        }
-        [eTop] var e = eTop[0];
-        [fileId,fileCount,e,floorId] while (fileId<fileCount[0] && e>floorId) {
-            [mModuleClear,child,e,slot,target,evalValue] mModuleClear(child[e*8,8],slot[e,1],target[e,1],evalValue[e,1]);
-            [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
-                eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
-        }
-        [last] prior = last;
-        [fileId] fileId = fileId+1;
-    }
-    [] var index = 0;
-    [index,allFns] while (index<allFns) {
-        [mModuleOrder,mFullOrder,index,schedule,allFns] var restored = mModuleOrder(mFullOrder[index,1],schedule[index,1],1,allFns);
-        [restored] if (!restored) { [error] error("module-order"); }
-        [index] index = index+1;
-    }
-    [scheduled,allFns] scheduled[0] = allFns;
-    [startLabel] return startLabel;
-}

@@ -30,7 +30,6 @@
 "link":{"statements":30,"expressions":178,"dependencySlots":147},
 "visit":{"statements":19,"expressions":94,"dependencySlots":94},
 "sortFn":{"statements":16,"expressions":101,"dependencySlots":89},
-"resolve":{"statements":44,"expressions":220,"dependencySlots":193},
 "knownOrder":{"statements":71,"expressions":509,"dependencySlots":330},
 "refineOrder":{"statements":32,"expressions":180,"dependencySlots":147},
 "compareValues":{"statements":125,"expressions":753,"dependencySlots":557},
@@ -60,7 +59,6 @@
 "projectEquations":{"statements":60,"expressions":306,"dependencySlots":228},
 "checkPath":{"statements":78,"expressions":326,"dependencySlots":336},
 "checkBox":{"statements":17,"expressions":97,"dependencySlots":97},
-"verify":{"statements":21,"expressions":69,"dependencySlots":91},
 "verifyOne":{"statements":15,"expressions":93,"dependencySlots":97},
 "evaluateGuard":{"statements":42,"expressions":238,"dependencySlots":182},
 "confirmEntry":{"statements":89,"expressions":426,"dependencySlots":355},
@@ -109,8 +107,9 @@
 "showLocation":{"statements":5,"expressions":13,"dependencySlots":22},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
 "manifest":{"statements":115,"expressions":365,"dependencySlots":345},
-"mSeparate":{"statements":183,"expressions":737,"dependencySlots":683},
-"loadProgram":{"statements":49,"expressions":175,"dependencySlots":164},
+"resolve":{"statements":91,"expressions":436,"dependencySlots":404},
+"loadProgram":{"statements":111,"expressions":433,"dependencySlots":399},
+"verify":{"statements":33,"expressions":136,"dependencySlots":162},
 "reuseProof":{"statements":25,"expressions":96,"dependencySlots":109},
 "contracts":{"statements":33,"expressions":115,"dependencySlots":98},
 "enforce":{"statements":19,"expressions":83,"dependencySlots":77},
@@ -177,5 +176,5 @@
 "mProgram":{"statements":40,"expressions":155,"dependencySlots":131},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":181,"expressions":667,"dependencySlots":575}
+"machine":{"statements":159,"expressions":577,"dependencySlots":486}
 }}

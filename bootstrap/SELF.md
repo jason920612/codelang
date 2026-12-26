@@ -82,6 +82,8 @@ Windows 請使用 `.\clself.exe`、`-o shop.exe` 和 `.\shop.exe 80 30 6`。只�
 
 若模組合計超出運算式上限，執行 `./clself build examples/shop/shop.clproj payable --module Checkout --separate -o shop2` 可逐模組驗證和產碼。每個模組的本體加上所有選取的契約必須裝入 131,071 個運算式位置。可搭配 `--incremental`。機器碼在記憶體內連結，不會寫出物件檔。Linux 可用 `sh tests/amd64_modules.sh ./clself --separate` 和 `sh tests/amd64_separate.sh ./clself` 驗收。
 
+Linux 可用 `sh tests/amd64_schedule.sh ./clself` 核對批次界限、宣告順序與證明順序不同的情況，以及跨模組的 1,024 個函數能否全部重用。
+
 ## 在 AMD64 持續處理事件
 
 Windows 使用以下指令。
