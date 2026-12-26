@@ -60,21 +60,55 @@ proc mImportName implements MachineImportName {
     proof { split extra at 1; }
 }
 
-// All import RVAs fit in two bytes. Both eight-byte table entries
-// receive the same low word. The six high bytes stay zero in the
-// cleared image. A DLL row terminates the preceding list with zero.
-intent MachineImportEntry(tables[208]:0..255, index:0..11, extra:0..1, offset:14..186) -> 778..968 {
+// A PE32+ thunk is a complete 64-bit little-endian entry. An RVA
+// in this image needs only the low two bytes. A zero entry terminates
+// the list, even when the destination previously contained other data.
+intent MachineImportRow(rowBytes[8]:0..255, rva:0..65535) -> 0..65535 {
     uses [];
-    requires index<11+extra &&
-        tables[8*index+2]==0 && tables[8*index+3]==0 && tables[8*index+4]==0 &&
-        tables[8*index+5]==0 && tables[8*index+6]==0 && tables[8*index+7]==0 &&
-        tables[8*(12+extra+index)+2]==0 && tables[8*(12+extra+index)+3]==0 &&
-        tables[8*(12+extra+index)+4]==0 && tables[8*(12+extra+index)+5]==0 &&
-        tables[8*(12+extra+index)+6]==0 && tables[8*(12+extra+index)+7]==0;
+    updates rowBytes[0] = rva%256;
+    updates rowBytes[1] = rva/256;
+    updates rowBytes[2] = 0;
+    updates rowBytes[3] = 0;
+    updates rowBytes[4] = 0;
+    updates rowBytes[5] = 0;
+    updates rowBytes[6] = 0;
+    updates rowBytes[7] = 0;
+    ensures result==rva;
+}
+proc mImportRow implements MachineImportRow {
+    [rowBytes,rva] rowBytes[0] = rva%256;
+    [rowBytes,rva] rowBytes[1] = rva/256;
+    [rowBytes] rowBytes[2] = 0;
+    [rowBytes] rowBytes[3] = 0;
+    [rowBytes] rowBytes[4] = 0;
+    [rowBytes] rowBytes[5] = 0;
+    [rowBytes] rowBytes[6] = 0;
+    [rowBytes] rowBytes[7] = 0;
+    [rowBytes] return rowBytes[0]+256*rowBytes[1];
+}
+
+// All import RVAs fit in two bytes. Both eight-byte table entries
+// receive the same low word. Write the six high bytes explicitly in
+// each entry. A DLL row terminates the preceding list with zero.
+intent MachineImportEntry(tables[208]:0..255, index:0..11, extra:0..1, offset:14..186) -> 778..968 {
+    uses [MachineImportRow];
+    requires index<11+extra;
     updates tables[8*index] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)%256;
     updates tables[8*index+1] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)/256;
     updates tables[8*(12+extra+index)] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)%256;
     updates tables[8*(12+extra+index)+1] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)/256;
+    updates tables[8*index+2] = 0;
+    updates tables[8*index+3] = 0;
+    updates tables[8*index+4] = 0;
+    updates tables[8*index+5] = 0;
+    updates tables[8*index+6] = 0;
+    updates tables[8*index+7] = 0;
+    updates tables[8*(12+extra+index)+2] = 0;
+    updates tables[8*(12+extra+index)+3] = 0;
+    updates tables[8*(12+extra+index)+4] = 0;
+    updates tables[8*(12+extra+index)+5] = 0;
+    updates tables[8*(12+extra+index)+6] = 0;
+    updates tables[8*(12+extra+index)+7] = 0;
     ensures result==512+16*(12+extra)+60+offset+(index==9+extra ? 0 : 2);
 }
 proc mImportEntry implements MachineImportEntry {
@@ -83,10 +117,9 @@ proc mImportEntry implements MachineImportEntry {
     [index] var first = 8*index;
     [first,extra] var second = first+96+8*extra;
     [first,second,extra] assert first+8<=96+8*extra && second+8<=192+16*extra;
-    [tables,first,rva] tables[first] = rva%256;
-    [tables,first,rva] tables[first+1] = rva/256;
-    [tables,second,rva] tables[second] = rva%256;
-    [tables,second,rva] tables[second+1] = rva/256;
+    [mImportRow,tables,first,rva] var mirror = mImportRow(tables[first,8],rva);
+    [mImportRow,tables,second,mirror] var stored = mImportRow(tables[second,8],mirror);
+    [stored,rva] assert stored==rva;
     [at,index,extra] return index==9+extra ? at : at+2;
     proof { split extra at 1; }
 }

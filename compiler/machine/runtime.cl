@@ -175,33 +175,34 @@ intent MachineFaultSymbol(index:0..25) -> string {
         index==24 ? "proof_input_error" :
         "proof_input");
 }
-proc mFaultSymbol implements MachineFaultSymbol {
-    [index] if (index==0) { [] return "pool_invalid"; }
-    [index] if (index==1) { [] return "pool_arg"; }
-    [index] if (index==2) { [] return "pool_bounds"; }
-    [index] if (index==3) { [] return "pool_nul"; }
-    [index] if (index==4) { [] return "pool_full"; }
-    [index] if (index==5) { [] return "pool_number"; }
-    [index] if (index==6) { [] return "pool_literal"; }
-    [index] if (index==7) { [] return "pool_escape"; }
-    [index] if (index==8) { [] return "stream_nested"; }
-    [index] if (index==9) { [] return "stream_no_capture"; }
-    [index] if (index==10) { [] return "stream_capacity"; }
-    [index] if (index==11) { [] return "stream_control"; }
-    [index] if (index==12) { [] return "stream_source"; }
-    [index] if (index==13) { [] return "fault:subtraction overflow"; }
-    [index] if (index==14) { [] return "fault:addition overflow"; }
-    [index] if (index==15) { [] return "fault:multiplication overflow"; }
-    [index] if (index==16) { [] return "fault:invalid division"; }
-    [index] if (index==17) { [] return "fault:invalid remainder"; }
-    [index] if (index==18) { [] return "fault:call depth"; }
-    [index] if (index==19) { [] return "fault:buffer bounds"; }
-    [index] if (index==20) { [] return "fault:argument-range"; }
-    [index] if (index==21) { [] return "fault:string-length"; }
-    [index] if (index==22) { [] return "fault:precondition"; }
-    [index] if (index==23) { [] return "fault:update-alias"; }
-    [index] if (index==24) { [] return "proof_input_error"; }
-    [] return "proof_input";
+match mFaultSymbol implements MachineFaultSymbol {
+    [index]
+    0 { [] return "pool_invalid"; }
+    1 { [] return "pool_arg"; }
+    2 { [] return "pool_bounds"; }
+    3 { [] return "pool_nul"; }
+    4 { [] return "pool_full"; }
+    5 { [] return "pool_number"; }
+    6 { [] return "pool_literal"; }
+    7 { [] return "pool_escape"; }
+    8 { [] return "stream_nested"; }
+    9 { [] return "stream_no_capture"; }
+    10 { [] return "stream_capacity"; }
+    11 { [] return "stream_control"; }
+    12 { [] return "stream_source"; }
+    13 { [] return "fault:subtraction overflow"; }
+    14 { [] return "fault:addition overflow"; }
+    15 { [] return "fault:multiplication overflow"; }
+    16 { [] return "fault:invalid division"; }
+    17 { [] return "fault:invalid remainder"; }
+    18 { [] return "fault:call depth"; }
+    19 { [] return "fault:buffer bounds"; }
+    20 { [] return "fault:argument-range"; }
+    21 { [] return "fault:string-length"; }
+    22 { [] return "fault:precondition"; }
+    23 { [] return "fault:update-alias"; }
+    24 { [] return "proof_input_error"; }
+    25 { [] return "proof_input"; }
 }
 
 intent MachineFaultText(index:0..25, shared:0..1) -> string {
@@ -233,33 +234,34 @@ intent MachineFaultText(index:0..25, shared:0..1) -> string {
         index==24 ? "cannot read incremental requests\n" :
         "expected a complete incremental request line (up to 4096 bytes)\n");
 }
-proc mFaultText implements MachineFaultText {
-    [index] if (index==0) { [] return "runtime: invalid text\n"; }
-    [index] if (index==1) { [] return "runtime: buffer bounds\n"; }
-    [index] if (index==2) { [] return "runtime: substring bounds\n"; }
-    [index] if (index==3) { [] return "runtime: NUL in text\n"; }
-    [index] if (index==4) { [] return "runtime: text capacity\n"; }
-    [index] if (index==5) { [] return "runtime: integer range or syntax\n"; }
-    [index] if (index==6) { [] return "runtime: invalid string literal\n"; }
-    [index] if (index==7) { [] return "runtime: invalid escape\n"; }
-    [index] if (index==8) { [] return "runtime: nested capture\n"; }
-    [index] if (index==9) { [] return "runtime: no active capture\n"; }
-    [index] if (index==10) { [] return "runtime: capture capacity\n"; }
-    [index] if (index==11) { [] return "runtime: invalid text character\n"; }
-    [index] if (index==12) { [shared] return (shared==1 ? "runtime: expected text up to 2 MiB without NUL\n" : "runtime: expected text up to 1 MiB without NUL\n"); }
-    [index] if (index==13) { [] return "runtime: subtraction overflow\n"; }
-    [index] if (index==14) { [] return "runtime: addition overflow\n"; }
-    [index] if (index==15) { [] return "runtime: multiplication overflow\n"; }
-    [index] if (index==16) { [] return "runtime: invalid division\n"; }
-    [index] if (index==17) { [] return "runtime: invalid remainder\n"; }
-    [index] if (index==18) { [] return "runtime: call depth\n"; }
-    [index] if (index==19) { [] return "runtime: buffer bounds\n"; }
-    [index] if (index==20) { [] return "runtime: argument-range\n"; }
-    [index] if (index==21) { [] return "runtime: string-length\n"; }
-    [index] if (index==22) { [] return "runtime: precondition\n"; }
-    [index] if (index==23) { [] return "runtime: update-alias\n"; }
-    [index] if (index==24) { [] return "cannot read incremental requests\n"; }
-    [] return "expected a complete incremental request line (up to 4096 bytes)\n";
+match mFaultText implements MachineFaultText {
+    [index]
+    0 { [] return "runtime: invalid text\n"; }
+    1 { [] return "runtime: buffer bounds\n"; }
+    2 { [] return "runtime: substring bounds\n"; }
+    3 { [] return "runtime: NUL in text\n"; }
+    4 { [] return "runtime: text capacity\n"; }
+    5 { [] return "runtime: integer range or syntax\n"; }
+    6 { [] return "runtime: invalid string literal\n"; }
+    7 { [] return "runtime: invalid escape\n"; }
+    8 { [] return "runtime: nested capture\n"; }
+    9 { [] return "runtime: no active capture\n"; }
+    10 { [] return "runtime: capture capacity\n"; }
+    11 { [] return "runtime: invalid text character\n"; }
+    12 { [shared] return (shared==1 ? "runtime: expected text up to 2 MiB without NUL\n" : "runtime: expected text up to 1 MiB without NUL\n"); }
+    13 { [] return "runtime: subtraction overflow\n"; }
+    14 { [] return "runtime: addition overflow\n"; }
+    15 { [] return "runtime: multiplication overflow\n"; }
+    16 { [] return "runtime: invalid division\n"; }
+    17 { [] return "runtime: invalid remainder\n"; }
+    18 { [] return "runtime: call depth\n"; }
+    19 { [] return "runtime: buffer bounds\n"; }
+    20 { [] return "runtime: argument-range\n"; }
+    21 { [] return "runtime: string-length\n"; }
+    22 { [] return "runtime: precondition\n"; }
+    23 { [] return "runtime: update-alias\n"; }
+    24 { [] return "cannot read incremental requests\n"; }
+    25 { [] return "expected a complete incremental request line (up to 4096 bytes)\n"; }
 }
 
 // CMP AL,byte then JNE rel32. Bundle the test with the branch.

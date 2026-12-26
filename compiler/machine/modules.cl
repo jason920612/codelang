@@ -257,8 +257,8 @@ proc mMatchBegin implements MatchBegin {
 // Each descent retains a valid ordinal and strictly reduces the width.
 intent MatchBranch(path[3]:0..16383, left[1]:0..16383, right[1]:0..16383, half:1..4096) -> 0..1 {
     uses [];
-    requires path[0]>=1 && path[0]+2*path[2]<=16385 && path[0]+2*half<=16383 &&
-        path[1]<path[2] && 2*half<=path[2] && path[2]<=2*half+1;
+    requires 2*half<=path[2] && path[2]<=2*half+1 && path[1]<path[2] &&
+        path[0]>=1 && path[0]+2*half<=16383 && path[0]+2*path[2]<=16385;
     updates left[0] = path[0]+1;
     updates right[0] = path[0]+2*half;
     updates path[0] = path[1]<half ? path[0]+1 : path[0]+2*half;

@@ -17,6 +17,8 @@ fn mOption implements MachineOption {
 
 // A rejected or duplicate option must not consume a following argument.
 // Only commands whose output survives body reclamation can use --separate.
+// Dispatch by option first. This isolates the command list for flag 12
+// from unrelated flags and covers each flag exactly once.
 intent MachineOptionUse(flagId:0..17, present:0..1, command:string) -> 0..2 {
     uses [];
     ensures result==(present==1 || flagId==0 ? 0 :
@@ -28,19 +30,27 @@ intent MachineOptionUse(flagId:0..17, present:0..1, command:string) -> 0..2 {
             command!="preview-contracts" && command!="preview-effects" && command!="preview-modules" ? 0 :
         (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 || flagId==13 || flagId>=16 ? 2 : 1);
 }
-proc mOptionUse implements MachineOptionUse {
-    [present,flagId] if (present==1 || flagId==0) { [] return 0; }
-    [command,flagId] if (flagId>=14 && flagId<=15 && command!="context") { [] return 0; }
-    [command] if (command!="build") {
-        [flagId] if (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) { [] return 0; }
-        [flagId,command] if (flagId==8 && command!="check") { [] return 0; }
-        [flagId,command] if (flagId==12 && command!="check" && command!="diagnose" &&
-                command!="contracts" && command!="effects" && command!="modules" && command!="events" && command!="enums" && command!="preview-enums" && command!="records" &&
-                command!="preview-contracts" && command!="preview-effects" && command!="preview-modules") {
-            [] return 0;
-        }
+match mOptionUse implements MachineOptionUse {
+    [flagId]
+    0 { [] return 0; }
+    1 { [present] return present==1 ? 0 : 1; }
+    2..3 { [present,command] return present==0 && command=="build" ? 1 : 0; }
+    4 { [present,command] return present==0 && command=="build" ? 2 : 0; }
+    5..6 { [present] return present==1 ? 0 : 2; }
+    7 { [present,command] return present==0 && command=="build" ? 2 : 0; }
+    8 { [present,command] return present==0 && (command=="build" || command=="check") ? 1 : 0; }
+    9 { [present,command] return present==0 && command=="build" ? 1 : 0; }
+    10..11 { [present] return present==1 ? 0 : 2; }
+    12 {
+        [present,command] return present==0 && (command=="build" || command=="check" || command=="diagnose" ||
+            command=="contracts" || command=="effects" || command=="modules" ||
+            command=="events" || command=="enums" || command=="preview-enums" ||
+            command=="records" || command=="preview-contracts" || command=="preview-effects" ||
+            command=="preview-modules") ? 1 : 0;
     }
-    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 || flagId==13 || flagId>=16 ? 2 : 1;
+    13 { [present] return present==1 ? 0 : 2; }
+    14..15 { [present,command] return present==0 && command=="context" ? 1 : 0; }
+    16..17 { [present] return present==1 ? 0 : 2; }
 }
 
 // Context requests carry at most a function and a binding before the
