@@ -29,6 +29,36 @@ reject() {
     fi
 }
 
+# Exercise binary64 declarations through the AMD64 heap range reader.
+cat > "$work/mixed.cl" <<'SOURCE'
+intent Pair<i64>(n: 2..1048576, x: -4.0..4.0) -> -8.0..8.0 {
+    uses [];
+    ensures result == x + x;
+}
+proc pair implements Pair {
+    [n] var data[heap n]: -8.0..8.0 = 0.0;
+    [data,x] data[0,2] = x;
+    [data,x] data[0,2] = data[0,2] + x;
+    [data] return data[1];
+}
+SOURCE
+native "$seed" graph "$work/mixed.cl" > "$work/mixed.json"
+native "$seed" source "$work/mixed.json" > "$work/mixed-src.cl"
+native "$seed" build "$work/mixed-src.cl" pair --strict -o "$work/mixed"
+expect -2.5 "$work/mixed" 2 -1.25
+expect -2.5 "$work/mixed" 1048576 -1.25
+cat > "$work/badsize.cl" <<'SOURCE'
+intent Check<i64>(n: 5.0e-324..1.0e-323) -> 0..0 {
+    uses [];
+    ensures result==0;
+}
+proc checkSize implements Check {
+    [n] var a[heap n]: 0..1 = 0;
+    [a] return a[0];
+}
+SOURCE
+reject 'type f64 length' check "$work/badsize.cl" --strict
+
 # One million cells, the empty case and an early return that frees.
 native "$seed" check examples/heap.cl > "$work/report"
 grep -q '^VERIFIED heapBack implements HeapBack' "$work/report"

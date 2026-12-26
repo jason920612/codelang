@@ -75,8 +75,8 @@ cat > "$work/empty.cl" <<'EOF'
 intent Zero() -> 0..0 { uses []; ensures result==0; }
 fn zero implements Zero { return [] = 0; }
 EOF
-reject_build 1 'final string or integer' "$work/empty.cl" zero
-reject_build 1 'final string or integer' examples/slices.cl pairSum
+reject_build 1 'final string or numeric parameter at a record boundary' "$work/empty.cl" zero
+reject_build 1 'final string or numeric parameter at a record boundary' examples/slices.cl pairSum
 reject_build 1 'unique-intent-required' examples/guarantees.cl gap
 reject_build 2 'clself build' examples/stream.cl main --allow-procedures
 reject_build 2 'clself build' examples/delivery.cl delivery --events
