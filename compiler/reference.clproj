@@ -61,7 +61,7 @@ project [
     "machine/reference_c.cl",
     "machine/reference.cl",
     "machine/reference_decimal.cl",
-    "commands.cl"
+    "machine/reference_main.cl"
 ];
 contracts "reference_contracts.json";
 effects "reference_effects.json";

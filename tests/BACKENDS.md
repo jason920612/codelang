@@ -6,9 +6,10 @@
 | --- | --- | --- | --- | --- |
 | [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 已在 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
 | [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 已執行 | 尚未核對 | 已在 Linux 執行，包含容量不足和配置失敗 | 已透過受檢呼叫端執行 |
-| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 驗證後拒絕輸出 | 已執行 `tenths`、`mix` 與 `speed` |
-| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 驗證後拒絕輸出 | 已執行轉換、除法和陣列寫回 |
-| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 整份檔案含浮點，拒絕輸出 | 四個入口均已執行 |
+| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 已在 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
+| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 已在 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
+| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Linux 執行 | 四個入口均已執行 |
+| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 尚未核對 | 在 Linux 執行，核對空切片與非零偏移量 | 已執行 |
 | [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Linux 執行 | 已執行 |
 | 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 已交叉產生 Mach-O，尚待實機執行 | 已產生 C | 已執行 |
 
@@ -50,7 +51,17 @@
 
 這個指令只輸出原始碼。若選擇用本機的 C11 編譯器建置 `take.c`，以 `1048576 93` 作為參數執行會輸出 `93`。產生的程式使用標準函式庫的 `calloc` 與 `free`，支援整數堆積陣列、變長借用、移動與具名回傳。一般配置失敗會輸出 `runtime: out of memory` 並以狀態碼 2 結束。`reserve` 失敗會保留原陣列，依程式指定的分支繼續。容量相同時直接移動，擴容時只複製可見的資料。
 
-所有 C 輸出命令先檢查整份來源，含浮點數的來源仍會報 `reference-float`。`emit-c` 和 `run` 的命令列入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有不依賴配置器的介面，遇到堆積陣列或變長參數分別報 `reference-heap` 或 `reference-view`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+浮點運算和向量可從同一條命令輸出。下面以 Linux 和 Clang 示範如何另行執行 C 產物，預期輸出 `1.0e-20`。自舉、直譯和輸出 C 原始碼都不需要外部 C 編譯器。
+
+```sh
+./clref emit-c examples/vectors.cl dot --strict > dot.c
+clang -std=c11 -O2 dot.c -lm -o dot
+./dot 1 1e-20 -1 1e-20 1 1 1 1
+```
+
+浮點 C 產物使用 IEEE 754 binary32 與 binary64、最近偶數捨入和 C 標準數學函式庫。它保留已驗證常值的位元，每次運算後先捨入再傳給下一步。標準輸出採用與直譯器相同的最短有效位數規則。請停用快速數學最佳化。產物會拒絕定義了 `__FAST_MATH__` 或使用額外求值精度的平台。每個受檢函數的數值參數在產生的 C 內部以整數傳遞，請透過產物的命令列指定一般十進位值。
+
+所有 C 輸出命令先檢查整份來源。`emit-c` 和 `run` 的入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有的獨立模組介面，遇到堆積陣列、變長參數或浮點數分別報 `reference-heap`、`reference-view` 或 `reference-float`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 用原版前端讀取已展開的程式圖
 
@@ -78,9 +89,9 @@
 | 指令 | 核對範圍 |
 | --- | --- |
 | `sh tests/backend_parity.sh native ./clself` | 在目前平台建置並執行原始語法，含零長度、最後一格、反覆配置、同值取偶、重疊寫入及左折疊。拒絕釋放後讀取、除數可能為零、切片寬度不符。 |
-| `sh tests/backend_parity.sh reference ./clself` | 自行建置 `clref`，核對豁免清單、單檔驗證結果、堆積陣列與浮點的直譯和原生結果、整數向量及堆積陣列的 C 輸出、相依函數和不支援的功能診斷。 |
+| `sh tests/backend_parity.sh reference ./clself` | 自行建置 `clref`，核對豁免清單、單檔驗證結果、堆積陣列與浮點的直譯和原生結果、浮點、向量及堆積陣列的 C 輸出、相依函數和不支援的功能診斷。 |
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。

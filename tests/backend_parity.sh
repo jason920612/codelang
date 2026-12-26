@@ -62,8 +62,12 @@ hosted_case() {
         native "$ref" emit-c "$hosted_src" "$hosted_name" $hosted_mode > "$hosted_image.c"
         grep -q 'int main(' "$hosted_image.c"
         if [ -n "$cc" ]; then
-            cp "$hosted_image.c" "$work/unit.c"
-            "$cc" -O2 -std=c11 -pedantic-errors "$work/monitor.c" -o "$hosted_image"
+            if [ "${compare_hosted:-}" = numeric ]; then
+                "$cc" -O2 -std=c11 -pedantic-errors "$hosted_image.c" -lm -o "$hosted_image"
+            else
+                cp "$hosted_image.c" "$work/unit.c"
+                "$cc" -O2 -std=c11 -pedantic-errors "$work/monitor.c" -o "$hosted_image"
+            fi
         fi
     fi
     if [ -n "$cc" ]; then expect "$hosted_result" "$hosted_image" "$@"; fi
@@ -109,7 +113,7 @@ compare_case() {
     shift 3
     evaluate "$case_src" "$case_fn" "$case_want" "$@"
     expect "$case_want" "$ref" run "$case_src" "$case_fn" "$@" --strict
-    if [ "${compare_hosted:-}" = yes ]; then
+    if [ "${compare_hosted:-no}" != no ]; then
         hosted_case "$case_src" "$case_fn" "$case_want" --strict "$@"
     fi
 }
@@ -223,6 +227,7 @@ SOURCE
 }
 
 reference_numbers() {
+    compare_hosted=numeric
     cat > "$work/same.cl" <<'SOURCE'
 intent Same<i64>(x:f64) -> f64 { uses []; ensures result==x; }
 fn same implements Same { return [x]=x; }
@@ -260,7 +265,56 @@ SOURCE
     compare_case examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
     compare_case examples/vectors.cl decay '0 0.5 1.0 1.5 2.0' 1 2 3 4 0.5
     compare_case examples/vectors.cl axpy '0 -1.0 1.0 3.0 5.0' 0.5 -4 0 4 8 1 1 1 1 0 0 0 0
+    compare_case examples/root.cl root32 1.4142135381698608 2
+    compare_case examples/word.cl encode 0 -0.0
+    compare_case examples/word.cl encode 2139095039 3.40282355e38
+    compare_case examples/f32.cl single -9.223372036854776e18 -9223372036854775808
+    compare_case examples/float_bounds.cl within 1 0.30000000000000004 0.3 6.0e-17
+    compare_case examples/word.cl decode 1.401298464324817e-45 1
+    compare_case examples/word.cl decode 0.0 2147483648
+    compare_case examples/word.cl roundWord 4286578687 4286578687
+    compare_case examples/simd_slice.cl probe 1.75 8 10 4 1.5
+    compare_case examples/simd_slice.cl probe -1.0 0 2 1 0.5
+    # A multiply evaluated separately rounds to one. Fusing the
+    # subtraction would instead preserve the nonzero low bits.
+    cat > "$work/round.cl" <<'SOURCE'
+intent Separate<i64>(a:1.0000000000000002..1.0000000000000002,
+    b:0.9999999999999998..0.9999999999999998) -> 0.0..0.0 {
+    uses []; ensures result==0.0;
+}
+fn separate implements Separate { return [a,b]=a*b-1.0; }
+SOURCE
+    compare_case "$work/round.cl" separate 0.0 1.0000000000000002 0.9999999999999998
+    # An entire 1024-cell view may precede both text and numeric
+    # arguments. The absolute index then exceeds the maximum view width.
+    cat > "$work/wide.cl" <<'SOURCE'
+intent Wide<i64>(data[1024]:0..1, label:string, x:f64) -> f64 {
+    uses []; ensures result==x;
+}
+fn wide implements Wide { return [x]=x; }
+SOURCE
+    set -- $(awk 'BEGIN{for(i=0;i<1024;i++) print 0}')
+    compare_case "$work/wide.cl" wide 1.25 "$@" label 1.25
+    cat > "$work/text-real.cl" <<'SOURCE'
+intent Choose<i64>(name:string,x:f64) -> string {
+    uses [];
+    ensures result==(x<0.0 ? name : "guest");
+}
+fn choose implements Choose { return [x,name]=x<0.0 ? name : "guest"; }
+SOURCE
+    compare_case "$work/text-real.cl" choose value value -0.5
+    compare_case "$work/text-real.cl" choose guest value 0
+    compare_hosted=no
     native "$seed" graph examples/vectors.cl --strict > "$work/floats.json"
+    native "$seed" contracts examples/vectors.cl --strict > "$work/real_contracts"
+    native "$seed" effects examples/vectors.cl --strict > "$work/real_effects"
+    native "$ref" emit-c "$work/floats.json" dot --strict \
+        --require-contracts "$work/real_contracts" --require-effects "$work/real_effects" > "$work/float_graph.c"
+    cmp "$work/float_graph.c" "$work/hosted-dot.c"
+    reject contract-mismatch "$ref" emit-c "$work/floats.json" dot --strict --require-contracts "$work/wrong-contracts.json"
+    test ! -s "$work/out"
+    reject effect-mismatch "$ref" emit-c "$work/floats.json" dot --strict --require-effects "$work/wrong-effects.json"
+    test ! -s "$work/out"
     expect 1.0e-20 "$ref" run "$work/floats.json" dot 1 1e-20 -1 1e-20 1 1 1 1 --strict
     expect Guest "$ref" run examples/strings.cl welcome '' --strict
     cat > "$work/order.cl" <<'SOURCE'
@@ -273,9 +327,17 @@ SOURCE
         status=0
         native "$ref" run "$work/same.cl" same "$invalid" --strict > "$work/out" || status=$?
         test "$status" = 2 && test ! -s "$work/out" || { echo "unexpected result for $invalid" >&2; exit 1; }
+        if [ -n "$cc" ]; then
+            status=0
+            native "$work/hosted-same" "$invalid" > "$work/out" || status=$?
+            test "$status" = 2 && test ! -s "$work/out" || { echo "C accepted $invalid" >&2; exit 1; }
+        fi
     done
+    reject 'division-by-zero' "$ref" emit-c "$work/zero.cl" invert --strict
+    test ! -s "$work/out"
     reject 'division-by-zero' "$ref" run "$work/zero.cl" invert 1 --strict
     test ! -s "$work/out"
+    if [ -n "$cc" ]; then echo 'C11 floating arguments, rounding, calls and vector writes passed'; fi
     echo 'Interpreted floating arguments, rounding, calls and vector writes passed'
 }
 
@@ -405,16 +467,15 @@ SOURCE
                 test ! -s "$work/out"
                 reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
                 test ! -s "$work/out"
-            fi
-            if [ "$op" != run ]; then
                 reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
                 test ! -s "$work/out"
             fi
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
             test ! -s "$work/out"
         done
-        reject reference-float "$ref" emit-c examples/vectors.cl halve --strict
-        test ! -s "$work/out"
+        compare_hosted=numeric
+        hosted_case examples/vectors.cl halve '0 4 -3 500 -500' --strict 9 -7 1000 -1000
+        compare_hosted=no
         for op in emit-header emit-module emit-parallel; do
             native "$ref" "$op" "$lanes" prefixSum --strict > "$work/out"
             test -s "$work/out"

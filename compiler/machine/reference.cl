@@ -16,23 +16,22 @@ proc backendScope implements BackendScope {
 // a dynamic view or supply a private output to a heap constructor.
 intent BackendUse(scope:0..3, atEntry:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
     uses [];
-    ensures result==(scope==0 ? "" : scope!=2 ? (atEntry==1 && dynamic==1 ? "reference-view" :
-        scope==3 && floating==1 ? "reference-float" : "") :
+    ensures result==(scope==0 ? "" : scope!=2 ? (atEntry==1 && dynamic==1 ? "reference-view" : "") :
         heap==1 ? "reference-heap" : dynamic==1 ? "reference-view" : floating==1 ? "reference-float" : "");
 }
 proc backendUse implements BackendUse {
     [scope] if (scope==0) { [] return ""; }
     [scope] if (scope!=2) {
-        [atEntry,dynamic] if (atEntry==1 && dynamic==1) { [] return "reference-view"; }
-        [scope,floating] return scope==3 && floating==1 ? "reference-float" : "";
+        [atEntry,dynamic] return atEntry==1 && dynamic==1 ? "reference-view" : "";
     }
     [heap] if (heap==1) { [] return "reference-heap"; }
     [dynamic] if (dynamic==1) { [] return "reference-view"; }
     [floating] return floating==1 ? "reference-float" : "";
 }
 
+buffer refCReal[1];
 buffer mFlags[22];
-unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,field,wire,integer,need,readPure,peek,error,ns,nf,pureCount,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,stTop,heapCells,body,heapResult,spec,arity,lengthName,parameterRow,refCBody,memOffset,backendUse,realUse,realOutLow,fnName,fnLine] {
+unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,field,wire,integer,need,readPure,peek,error,ns,nf,pureCount,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,stTop,heapCells,body,heapResult,spec,arity,lengthName,parameterRow,refCBody,memOffset,refCReal,backendUse,realUse,realOutLow,fnName,fnLine] {
     [files,root] files[0] = root;
     [read,root] var src = read(root);
     [len,src] var bytes = len(src);
@@ -85,6 +84,9 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
         }
         [scope,body,f,heap,dynamic] if (scope==3 && body[f] && (heap || dynamic)) {
             [refCBody,f,guarded] refCBody[f]=1+guarded;
+        }
+        [scope,realUse,f,realOutLow,s] if (scope==3 && (realUse[f] || realOutLow[s])) {
+            [refCReal] refCReal[0]=1;
         }
         [backendUse,scope,entryId,f,heap,dynamic,realUse,realOutLow,s] var fault =
             backendUse(scope,entryId==f,heap,dynamic,realUse[f] || realOutLow[s]);

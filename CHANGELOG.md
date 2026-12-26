@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.322
+
+[AMD64 參考前端](tests/BACKENDS.md)的 `emit-c` 支援 `f64`、`f32`、轉型、平方根、浮點向量與堆積切片。已在 Linux 執行 C11 產物，另比對 1,900 個十進位輸入。獨立的標頭、模組和並行輸出仍明確拒絕浮點。Apple Silicon 的支援進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+
+新增 4 個嚴格實作。參考前端維持 156 個豁免，保留原版 C 自舉入口後全庫增加一個未證明定義。詳見[審查紀錄](AUDIT.md#1322-amd64-參考前端的浮點-c-輸出)。
+
 ## 1.321
 
 [AMD64 參考前端](tests/BACKENDS.md)的 `emit-c` 支援整數堆積陣列、變長借用、移動、具名回傳和 `reserve`。相同容量可沿用原配置。擴容失敗保留舊資料。Linux 已執行產生的 C11 程式，核對配置失敗、正常回收與提前返回。無配置器的模組介面維持原限制。浮點 C 輸出仍由 [#27](https://github.com/jason920612/codelang/issues/27) 追蹤。
