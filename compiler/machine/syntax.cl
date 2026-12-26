@@ -186,11 +186,13 @@ fn mLaneIndex implements MachineLaneIndex {
 // Token kinds: identifier, integer, quoted string, punctuation.
 // Reserve a page for each file plus the maximum number of additional
 // pages covered by earlier bytes. No two files can claim the same page.
-// Pages 0..32 always belong to the project manifest. Ordinary builds
-// continue to use the shared source coordinate codec.
+// Pages 0..32 belong to the manifest or the standalone input. Both
+// ordinary projects and separate builds tag all selected members.
 intent SourcePage(file:1..1024, prior:0..67108864) -> 33..3104 {
     uses [];
-    ensures result==32+file+prior/32768;
+    ensures result==32+file+prior/32768 &&
+        (result-(32+file))*32768+prior%32768==prior &&
+        prior%32768>=0 && prior%32768<32768;
 }
 fn mSourcePage implements SourcePage {
     return [file,prior] = 32+file+prior/32768;

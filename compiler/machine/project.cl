@@ -9,7 +9,7 @@ unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGen
     [] var i = 0;
     [more] while (more) {
         [i] i = i+1;
-        [i,modular] if (i>(modular ? 1024 : 64)) { [error] error("limit"); }
+        [i] if (i>1024) { [error] error("limit"); }
         [row,currentToken] var at = row(currentToken);
         [modular] if (modular) {
             [readWord] var id = readWord(-2);
@@ -387,7 +387,7 @@ unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGen
     [] var member = 1;
     [member,i] while (member<=i) {
         [mModuleLast,member] mModuleLast[member]=0;
-        [mModuleSlot,fileCount,mModuleSlots,member,focus,mFlags] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus,mFlags[12] ? 1024 : 64);
+        [mModuleSlot,fileCount,mModuleSlots,member,focus] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus);
         [fileId] if (fileId<0) { [issue,mModuleLine,member] issue(mModuleLine[member],"limit","selected modules"); }
         [fileId] if (fileId) {
             [files,fileId,mModulePath,member] files[fileId] = mModulePath[member];
@@ -436,16 +436,16 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mFile
         [saved,len,src] var bytes=saved>0 ? saved%4194304 : len(src);
         [] var page = 0;
         [i] if (i) {
-            [separate] if (separate) {
-                [mSourcePage,i,total] page = mSourcePage(i,total);
-                [] var offset = 0;
-                [offset,bytes] while (offset<=32 && offset<=bytes/32768) {
-                    [mSourceTag,mSourcePages,page,offset,i] var tag = mSourceTag(mSourcePages[page+offset,1],i,offset);
-                    [tag] if (!tag) {
-                        [issue,root] issue(1,"source-overlap",root);
-                    }
-                    [offset] offset = offset+1;
+            // All project members use the same page map. Only the total
+            // byte budget and the lifetime of each body depend on the mode.
+            [mSourcePage,i,total] page = mSourcePage(i,total);
+            [] var offset = 0;
+            [offset,bytes] while (offset<=32 && offset<=bytes/32768) {
+                [mSourceTag,mSourcePages,page,offset,i] var tag = mSourceTag(mSourcePages[page+offset,1],i,offset);
+                [tag] if (!tag) {
+                    [issue,root] issue(1,"source-overlap",root);
                 }
+                [offset] offset = offset+1;
             }
             [mModuleBytes,total,bytes,separate] total = mModuleBytes(total,bytes,separate);
             [total] if (total<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","project bytes"); }

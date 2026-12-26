@@ -84,15 +84,15 @@ proc mModuleSelect implements ModuleSelect {
 
 // Compact into the ordinary file table. An unselected member consumes
 // no parser space. Overflow cannot advance the count or alias a file.
-intent ModuleSlot(total[1]:0..1024, slotCell[1]:0..1024, allMembers:0..1, moduleLimit:64..1024) -> -1..1024 {
+intent ModuleSlot(total[1]:0..1024, slotCell[1]:0..1024, allMembers:0..1) -> -1..1024 {
     uses [];
-    requires slotCell[0]<=1 && total[0]<=moduleLimit;
-    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<moduleLimit ? total[0]+1 : total[0];
-    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==moduleLimit ? slotCell[0] : total[0]+1;
-    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==moduleLimit ? -1 : total[0]+1);
+    requires slotCell[0]<=1;
+    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<1024 ? total[0]+1 : total[0];
+    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? slotCell[0] : total[0]+1;
+    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? -1 : total[0]+1);
 }
 proc mModuleSlot implements ModuleSlot {
-    [allMembers,slotCell,total,moduleLimit] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==moduleLimit ? -1 : total[0]+1;
+    [allMembers,slotCell,total] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? -1 : total[0]+1;
     [slotCell,next] slotCell[0] = next>0 ? next : slotCell[0];
     [total,next] total[0] = next>0 ? next : total[0];
     [next] return next;

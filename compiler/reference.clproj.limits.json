@@ -120,7 +120,7 @@
 "context":{"statements":36,"expressions":127,"dependencySlots":127},
 "traceBindings":{"statements":20,"expressions":189,"dependencySlots":114},
 "traceDictionary":{"statements":33,"expressions":125,"dependencySlots":123},
-"traceExpr":{"statements":91,"expressions":379,"dependencySlots":318},
+"traceExpr":{"statements":91,"expressions":384,"dependencySlots":320},
 "traceEmit":{"statements":71,"expressions":230,"dependencySlots":210},
 "traceBlock":{"statements":25,"expressions":166,"dependencySlots":148},
 "traceNodes":{"statements":13,"expressions":108,"dependencySlots":80},

@@ -3,7 +3,7 @@
 // Both passes use the same binding, operand order and borrowing mode.
 // Expression zero is only used on pass zero for a binding with no AST
 // node (a definition, dynamic length or split). Then raw is its ID.
-unverified proc traceExpr(e,raw,mode,pass) uses [mRecords,mVariantMember,mVariantNote,outUnit,byte,len,part,heapResult,traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,sourceLine,showExpr,traceParameter,arity,local,traceParameterCell] {
+unverified proc traceExpr(e,raw,mode,pass) uses [mRecords,mVariantMember,mVariantNote,outUnit,byte,len,part,heapResult,traceVar,op,target,traceRef,traceRefs,traceMode,traceRows,traceGlobal,traceSlots,slot,traceCall,callMask,traceBits,traceCalls,nextIndex,issue,val,spec,updateCount,count,child,traceExpr,traceOperand,traceInputMode,put,num,quote,loc,mSourceNumber,mSourcePages,showExpr,traceParameter,arity,local,traceParameterCell] {
     [op,e] var k = op[e];
     [target,e] var g = target[e];
     [] var binding = 0;
@@ -39,7 +39,7 @@ unverified proc traceExpr(e,raw,mode,pass) uses [mRecords,mVariantMember,mVarian
     [pass] if (pass==2) { [put] put(","); }
     [put] put("{\"id\":"); [num,e] num(e);
     [put] put(",\"op\":"); [quote,k] quote(k);
-    [put] put(",\"line\":"); [num,sourceLine,loc,e] num(sourceLine(loc[e]));
+    [put] put(",\"line\":"); [num,mSourceNumber,loc,e,mSourcePages] num(mSourceNumber(loc[e],mSourcePages[loc[e]/32768]));
     [put] put(",\"inputs\":[");
     [] j = 0;
     [j,operands] while (j<operands) {
