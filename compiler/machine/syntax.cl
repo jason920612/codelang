@@ -379,26 +379,35 @@ unverified proc readWord(request) uses [wordMode,wire,tokenKind,currentToken,nam
         pop(cursor,currentToken,tokens[nextToken(cursor,currentToken)],request,used);
     [value,error,wordError] return value<0 ? error(wordError(value)) : value;
 }
-// Mode 3 applies graph spelling rules even before the version is known.
-// Leave the cursor at the offending token until all digits are accepted.
-unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue] {
-    [mode,readWord] var minus = mode==2 && readWord("-");
+// Modes 0..3 read only integers. Add 4 for an expression or range that
+// also permits a real spelling. The graph quotes all real spellings.
+// Defer graph integer canonicality until the whole token is classified.
+unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue,realToken,realWord,realEdge] {
+    [mode,readWord] var minus = mode%4==2 && readWord("-");
     [mode,wire] var json = mode==3 || wire[0]!=0;
     [tokenText,currentToken] var raw = tokenText(currentToken[0]);
     [integerToken,mode,json,minus,tokenKind,currentToken,byte,raw] var form =
-        integerToken(mode,json,minus,tokenKind(currentToken[0]),byte(raw,0));
+        integerToken(mode%4,json,minus,tokenKind(currentToken[0]),byte(raw,0));
     [form] if (!form) { [error] error("expected-integer"); }
     [form] var neg = form==2 || form==4;
-    [form] var i = form==4;
+    [form] var first = form==4;
+    [first] var i = first;
     [len,raw] var end = len(raw);
-    [integerHead,json,neg,end,i,byte,raw] if (!integerHead(json,neg,end-i,byte(raw,i))) { [error] error("range"); }
     [] var x = 0;
     [i,end] while (i<end) {
-        [decimalStep,x,byte,raw,i,neg] x = decimalStep(x,byte(raw,i),neg);
-        [x] if (x>0) { [error] error("range"); }
+        [raw,i,byte] var c = byte(raw,i);
+        [x] if (x<=0) { [decimalStep,x,c,neg] x = decimalStep(x,c,neg); }
+        [x] if (x>0) {
+            [realToken,mode,json,form,i,first,c,byte,raw] var decision =
+                realToken(mode,json,form,i>first,c,c==46 ? byte(raw,i+1) : 0);
+            [decision] if (decision<0) { [error] error("range"); }
+            [decision] if (decision) { [realWord,decision] return realWord(decision==2); }
+        }
         [i] i = i+1;
     }
+    [x,integerHead,json,neg,end,first,byte,raw] if (x>0 || !integerHead(json,neg,end-first,byte(raw,first))) { [error] error("range"); }
     [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
+    [mode] if (mode>=4) { [realEdge] realEdge[0]=0; }
     [readWord] readWord(0);
     [decimalValue,neg,x] return decimalValue(x,neg);
 }
@@ -546,8 +555,14 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [realCast,r
 }
 // The cursor is at a binary64 spelling. A source minus was consumed by the
 // caller and becomes part of the literal. The spelling is left in realEdge.
-unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,realParse,realNone,issue,row,readWord] {
+unverified proc realWord(minus) uses [tokenText,currentToken,realUnchecked,realEdge,capture,put,finish,realParse,realNone,issue,row,readWord] {
     [tokenText,currentToken] var spelling = tokenText(currentToken[0]);
+    // Let realLiteral diagnose at the first token (possibly the minus)
+    // before any decimal conversion or cursor advance.
+    [realUnchecked] if (realUnchecked[0]) {
+        [realEdge,spelling] realEdge[0]=spelling;
+        [] return 0;
+    }
     [minus] if (minus) {
         [capture] capture(); [put] put("-"); [put,spelling] put(spelling);
         [finish] spelling = finish();
@@ -561,13 +576,14 @@ unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,
 // An unchecked statement has no parameter or operator types for binary64.
 // Reject at the literal, without recursively revisiting both expression trees.
 buffer realUnchecked[1];
-unverified proc realLiteral(minus,at) uses [realUnchecked,issue,realWord,make,realText,realEdge] {
-    [realUnchecked] if (realUnchecked[0]) { [issue,at] issue(at,"type","f64 in unverified definition"); }
-    [make,realWord,minus,at] var e = make("num",realWord(minus),at,0,0);
+unverified proc realLiteral(mode,at) uses [realUnchecked,issue,integer,make,realText,realEdge] {
+    [integer,mode] var value = integer(mode);
+    [realUnchecked,realEdge] if (realEdge[0] && realUnchecked[0]) { [issue,at] issue(at,"type","f64 in unverified definition"); }
+    [make,value,at] var e = make("num",value,at,0,0);
     [realText,e,realEdge] realText[e] = realEdge[0];
     [e] return e;
 }
-unverified proc primary(depth,level) uses [mVariantMember,mEnumIndex,mEnumOrdinal,has,mVariantOffset,mRecordKey,realUnchecked,mRecords,op,target,val,issue,realToken,realLiteral,tokenText,readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
+unverified proc primary(depth,level) uses [mVariantMember,mEnumIndex,mEnumOrdinal,has,mVariantOffset,mRecordKey,realUnchecked,mRecords,op,target,val,issue,realLiteral,readOperands,row,readWord,parseExpr,need,make,tokenKind,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [readWord] if (readWord("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -579,15 +595,13 @@ unverified proc primary(depth,level) uses [mVariantMember,mEnumIndex,mEnumOrdina
     [family] if (family>=5) {
         [readWord] readWord(0);
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
-            [realToken,tokenText,currentToken] if (realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(1,at); }
-            [make,integer,at] return make("num",integer(1),at,0,0);
+            [realLiteral,at] return realLiteral(5,at);
         }
         [readOperands,family,prefix,at,parseExpr,depth,level] return readOperands(
             family==6 ? "neg" : prefix,-parseExpr(8,depth+1,level+1),at,0,level,0);
     }
     [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
-    [category,realToken,tokenText,currentToken] if (category==2 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
-    [category] if (category==2) { [make,integer,at] return make("num",integer(0),at,0,0); }
+    [category] if (category==2) { [realLiteral,at] return realLiteral(4,at); }
     [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at,0,0); }
     [readWord] var name = readWord(-2);
     [mRecords,name,readWord] if (mRecords["@variant"] && mRecords[name]>=16777216 && readWord("{")) {

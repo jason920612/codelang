@@ -42,13 +42,12 @@ unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
         need(":") : issue(row(currentToken),"expected-field",key);
 }
 // Depth zero selects the source parser. Graph roots start at one.
-unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
+unverified proc graphExpr(depth) uses [realCast,realUnchecked,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,tokenText,alpha,need,byte,currentToken] {
     [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
     [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(-2),at,0,0); }
-    [tokenKind,realToken,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
-    [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
+    [readWord] if (!readWord("[")) { [realLiteral,at] return realLiteral(6,at); }
     [readWord] var k = readWord(-1);
     [realCast,k] var cast=realCast(k);
     [cast,realUnchecked] if (cast>8 && cast<17 || cast==18 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
@@ -62,21 +61,10 @@ unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLite
     [readOperands,k,form,readWord,at,depth] return readOperands(k,form>=8 ? readWord(-2) : 0,at,depth,depth-1,form);
 }
 buffer intentIndex[65536];
-// One endpoint of a range. A binary64 spelling yields its key and
-// leaves the text in realEdge. An integer endpoint clears it.
-unverified proc rangeEdge() uses [wire,realEdge,readWord,tokenKind,currentToken,realToken,tokenText,realWord,integer] {
-    [wire] var json = wire[0]!=0;
-    [realEdge] realEdge[0] = 0;
-    [json,readWord] var minus = !json && readWord("-");
-    [tokenKind,currentToken,json,realToken,tokenText] if (tokenKind(currentToken[0])==(json ? 3 : 2) && realToken(tokenText(currentToken[0]))) {
-        [realWord,minus] return realWord(minus);
-    }
-    [minus,integer] return minus ? integer(1) : integer(2);
-}
 // Both endpoints of a declared range, or the keyword f64 for every finite
 // value. The low bound is returned and the high bound left in realEdge[1].
 // Row zero records the output of signature s. A local row has no signature.
-unverified proc rangeBounds(d,s) uses [wordLimit,tokenText,tokenKind,peek,realApply,realNone,wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
+unverified proc rangeBounds(d,s) uses [wordLimit,tokenText,tokenKind,peek,realApply,realNone,wide,wire,typeToken,currentToken,readWord,integer,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
     [wire] var json = wire[0]!=0;
     [] var lowBound = -9218868437227405311;
     [] var highBound = 9218868437227405311;
@@ -110,10 +98,10 @@ unverified proc rangeBounds(d,s) uses [wordLimit,tokenText,tokenKind,peek,realAp
         }
     }
     [full] if (!full) {
-        [rangeEdge] lowBound = rangeEdge();
+        [integer] lowBound = integer(6);
         [realEdge] lowText = realEdge[0];
         [need,json] need(json ? "," : "..");
-        [rangeEdge] highBound = rangeEdge();
+        [integer] highBound = integer(6);
         [realEdge] highText = realEdge[0];
         [lowText,highText] if ((lowText!=0)!=(highText!=0)) { [error] error("range"); }
     }

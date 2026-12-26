@@ -450,13 +450,24 @@ fn realRootUnit implements RealRootUnit {
 // order and equality of keys are exactly the order and equality of the
 // numbers. Every operation rounds to nearest, ties to even. A result
 // outside the finite range is reported and never represented.
-// A binary64 spelling has a point between two digits, in source and as a
-// quoted graph number. Its remaining form is checked when it is parsed.
-unverified proc realToken(text) uses [byte,digit] {
-    [byte,text] var i = byte(text,0)==45;
-    [i] var first = i;
-    [digit,byte,text,i] while (digit(byte(text,i))) { [i] i = i+1; }
-    [i,first,byte,text,digit] return i>first && byte(text,i)==46 && digit(byte(text,i+1));
+// DecimalStep rejected a byte, or an earlier digit overflowed i64.
+// Keep scanning an overflowing prefix (0), switch to a real spelling
+// (1 as written, 2 with a separate minus), or reject the token (-1).
+// Only graph forms 3 and 4 are quoted. Only digits after a sign count towards prior.
+intent RealToken(mode:0..6, json:0..1, form:1..4, prior:0..1,
+        c:0..255, next:0..255) -> -1..2 {
+    uses [Digit];
+    ensures result==(mode<4 || json==1 && form<=2 ? -1 :
+        c==46 ? (next>=48 && next<=57 && prior==1 ? (form==2 ? 2 : 1) : -1) :
+        c>=48 && c<=57 ? 0 : -1);
+}
+proc realToken implements RealToken {
+    [mode] if (mode<4) { [] return -1; }
+    [json,form] if (json==1 && form<=2) { [] return -1; }
+    [c] if (c!=46) { [digit,c] return digit(c)-1; }
+    [next,digit] if (digit(next)==0) { [] return -1; }
+    [prior] if (prior==0) { [] return -1; }
+    [form] return form==2 ? 2 : 1;
 }
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];

@@ -110,6 +110,41 @@ reject 'f64-literal' <<SOURCE
 intent Huge<i64>() -> f64 { uses []; ensures result==1.0; }
 fn huge implements Huge { return [] = ${tiny}e100000; }
 SOURCE
+# An overflowing run of digits may still be the prefix of a finite
+# decimal. A range delimiter and an integer-only field cannot make it real.
+huge=$(printf '1%010000d' 0)
+cat > "$work/prefix.cl" <<SOURCE
+intent Prefix<i64>() -> -${huge}.0e-10000..${huge}.0e-10000 { uses []; ensures result== -1.0; }
+fn prefix implements Prefix { return [] = -${huge}.0e-10000; }
+intent Limit<i64>() -> -9223372036854775808..9223372036854775807 {
+    uses []; ensures result== -9223372036854775808;
+}
+fn limitValue implements Limit { return [] = -9223372036854775808; }
+intent Fraction<i64>() -> -0.5..0.5 { uses []; ensures result== -0.25; }
+fn fraction implements Fraction { return [] = -0.25; }
+SOURCE
+native "$seed" graph "$work/prefix.cl" > "$work/prefix.json"
+native "$seed" graph "$work/prefix.json" | cmp - "$work/prefix.json"
+build "$work/prefix.json" prefix
+expect -1.0
+build "$work/prefix.json" limitValue
+expect -9223372036854775808
+build "$work/prefix.json" fraction
+expect -0.25
+sed 's/"-9223372036854775808"/"-9223372036854775809"/g' "$work/prefix.json" > "$work/outside.json"
+reject_file 'range' "$work/outside.json"
+sed 's/"-0.25"/"-.25"/g' "$work/prefix.json" > "$work/missing.json"
+reject_file 'range' "$work/missing.json"
+reject 'range' <<'SOURCE'
+intent Invalid<i64>(v[2.0]:0..1) -> 0..0 { uses []; ensures result==0; }
+fn invalid implements Invalid { return [] = 0; }
+SOURCE
+reject ':2: type f64 in unverified definition' <<'SOURCE'
+unverified proc bad() uses [] {
+    [] return -
+        1.0e999;
+}
+SOURCE
 # A long, valid source decimal still fits the quoted graph representation.
 cat > "$work/long.cl" <<SOURCE
 intent Long<i64>() -> -${tiny}e10000..${tiny}e10000 { uses []; ensures result==-1.0; }

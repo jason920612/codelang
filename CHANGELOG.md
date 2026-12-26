@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.315
+
+整數與浮點常值共用數字讀取流程，移除一次整數前綴掃描。小數點分流改用嚴格契約，範圍端點共用帶符號數字讀取。AMD64 自舉的豁免程序從 200 降為 198。[審查紀錄](AUDIT.md#1315-amd64-數字分流) · [#32](https://github.com/jason920612/codelang/issues/32) · [#40](https://github.com/jason920612/codelang/issues/40)
+
 ## 1.314
 
 [TCP 串流事件](stdlib/NETWORK.md)支援連線、監聽、接受連線、非阻塞收發、等待期限、取消與關閉。計數只採用實際收發量。完成 [#26](https://github.com/jason920612/codelang/issues/26)。[審查範圍](AUDIT.md#1314-amd64-tcp-串流與取消)
