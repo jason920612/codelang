@@ -857,10 +857,19 @@ fn mEnumInput implements EnumInput {
         ordinal==3 ? "Invalid" : ordinal==4 ? "TooLong" : "ReadError";
 }
 
-// Record types are validated by the ordinary formal-parameter reader
-// before any source is loaded. Preserve the token interval (excluding
-// parentheses) and the number of fields. The end is exclusive.
-intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..8) -> 1..17592186044415 {
+// The retained template records the token interval without parentheses
+// and a four-bit leaf count. Wide local records need no argument slots.
+intent RecordMembers(prior:0..15, indirect:0..1) -> 0..15 {
+    uses [];
+    ensures result==(prior==15 || prior>=8 && indirect==1 ? 0 : prior+1)
+        && (result==0 || result<=8 || indirect==0);
+}
+proc mRecordMembers implements RecordMembers {
+    [prior,indirect] if (prior==15 || prior>=8 && indirect==1) { [] return 0; }
+    [prior] return prior+1;
+}
+
+intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..15) -> 1..17592186044415 {
     uses [];
     requires stop>=first+4*fields-1;
     ensures result==(first*1048576+stop)*16+fields &&
@@ -1366,9 +1375,11 @@ buffer mEnumIndex[65536];
 // a projection, and intent/path a declaration or pending claim. Direct
 // members use type@member and type>key retains intermediate type names.
 // Slots 65536+p hold the formal shapes.
-buffer mRecords[73736];
+// 73736+i stores the local root, positive on the first leaf and
+// negative on later leaves of the same declaration.
+buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -1449,11 +1460,11 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
             [] var nested = 0;
             [] var another = 1;
             [peek,currentToken] if (peek(currentToken,"$string")==")") { [issue,schemaLine,schema] issue(schemaLine,"empty-record",schema); }
-            // Every direct member needs at least one parameter slot.
+            // The layout encodes at most fifteen terminal fields.
             // Bound the number of child visits before expansion starts.
             [] var members = 0;
             [another] while (another) {
-                [members,nextIndex] members = nextIndex(members,9);
+                [members,nextIndex] members = nextIndex(members,16);
                 [members] if (!members) { [error] error("arity"); }
                 [readWord] var fieldKey = readWord(-2);
                 [] var childType = 0;
@@ -1594,14 +1605,27 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
             else {
                 [setToken,cursor,currentToken,begin,tokens] setToken(cursor,currentToken,begin,tokens[begin]);
                 [wide] wide[1] = 1;
-                [readParams] readParams(1);
-                [inputs] var fieldCount = inputs[1];
-                [mRecordPublish,mRecords,schema,mRecordLayout,begin,cursor,fieldCount] opening = mRecordPublish(
-                    mRecords[schema,1],mRecordLayout(begin+1,cursor[0]-1,fieldCount));
-                [fieldCount] while (fieldCount) {
-                    [fieldCount] fieldCount = fieldCount-1;
-                    [fieldCount] var p = 8+fieldCount;
+                // Validate one field at a time in a scratch row. A template
+                // can be wider than an actual function's parameter list.
+                [need] need("(");
+                [] var fieldCount=0;
+                [] var indirect=0;
+                [] var moreFields=1;
+                [moreFields] while (moreFields) {
+                    [] var p=8;
                     [parameterRow,p] var d = parameterRow(p);
+                    [argLine,p,row,currentToken] argLine[p]=row(currentToken);
+                    [parameter,p,readWord] parameter[p]=readWord(-2);
+                    [peek,currentToken,tokens,nextToken,cursor,tokenKind] if (peek(currentToken,"$string")=="[" &&
+                        tokenKind(tokens[nextToken(cursor,currentToken)])==1) { [issue,argLine,p,parameter] issue(argLine[p],"record-length",parameter[p]); }
+                    [readRange,d] readRange(d);
+                    [need] need(":");
+                    [bounds,p] bounds(1,p);
+                    [paramUnit,p,extent,d] if (paramUnit[p]=="$string" && extent[d]) { [error] error("string-array"); }
+                    [paramUnit,p,extent,d] if (paramUnit[p]=="$string" || extent[d]) { [] indirect=1; }
+                    [fieldCount,mRecordMembers,indirect] fieldCount=mRecordMembers(fieldCount,indirect);
+                    [fieldCount] if (!fieldCount) { [error] error("arity"); }
+                    [readWord] moreFields=readWord(",");
                     [lengthName,d] if (lengthName[d]) { [issue,argLine,p,parameter] issue(argLine[p],"record-length",parameter[p]); }
                     [mEnumRange,mEnumIndex,paramUnit,p,realVar,d,lower,upper] if (!mEnumRange(
                         mEnumIndex[paramUnit[p]]/65536,realVar[d],lower[p],upper[p])) {
@@ -1610,6 +1634,9 @@ unverified proc manifest(root,limitId) uses [lengthName,realVar,nextIndex,mRecor
                     [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine,realVar] mRecordRetire(
                         parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1],realVar[d,1]);
                 }
+                [need] need(")");
+                [mRecordPublish,mRecords,schema,mRecordLayout,begin,cursor,fieldCount] opening = mRecordPublish(
+                    mRecords[schema,1],mRecordLayout(begin+1,cursor[0]-1,fieldCount));
                 [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
             }
         }
@@ -1674,6 +1701,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
     [f,last] while (f<=last) {
         [mLinkId,f,mLive] var object = mLinkId(f,mLive[f]);
         [separate,mBodyForm,object] if (separate || mBodyForm[object]) {
+            [currentFn,f] currentFn[0]=f;
             [mBodyStart,object] var pos = mBodyStart[object];
             [mModuleResume,pos,mBodyEnd,object,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
                 mModuleResume(pos,mBodyEnd[object],mBodyForm[object],nodeCount[f,1],cursor,currentToken,tokens[pos]);
@@ -2098,6 +2126,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                             [instance,mEnumIndex] if (instance=="result" || mEnumIndex[instance]) {
                                 [issue,where,instance] issue(where,"record-binding",instance);
                             }
+                            [layout] if (layout%16>8) { [issue,where,schema] issue(where,"record-arity",schema); }
                             [mRecordMarker,where,instance,schema,form] word = -mRecordMarker(where,instance,schema,form-2);
                             [mRecordWidth,layout,form] growth = mRecordWidth(layout/16/1048576,layout/16%1048576,layout%16,form-2);
                             [from,form] from = from+form;
@@ -2582,6 +2611,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [bound
                 [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
                     [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
                         action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
+                    [mRecords,line] mRecords[73736+line]=0;
                     [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
                         variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
                     [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(

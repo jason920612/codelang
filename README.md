@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.283/codelang-1.283-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.283/codelang-1.283-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.284/codelang-1.284-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.284/codelang-1.284-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -330,8 +330,25 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 - `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
 - `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
-- 記錄用作輸入參數。欄位可以是其他具名記錄、具範圍與單位的整數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
+- 記錄用作輸入參數時，欄位可以是其他具名記錄、具範圍與單位的整數、浮點數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
 - 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。尚未支援整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+
+#### 建立本地記錄和記錄陣列
+
+[頂點型別](examples/vertex.clproj)由位置、法線、UV 和顏色組成，共 12 個數值欄位。[編輯範例](examples/vertex.cl)宣告 `[] var source:Vertex=0;` 和 `[] var mesh[3]:Vertex=0;`。每個欄位都以其型別的零初始化。下列敘述寫入指定頂點的 X 座標，並檢查法線的 Z 分量。
+
+```cl
+[mesh.position.x,index,next] mesh[index].position.x=next;
+[mesh.normal.z,index,light] assert mesh[index].normal.z==light;
+```
+
+```sh
+./clself build examples/vertex.clproj edit --strict --separate -o edit
+./edit 2 -18 -0.5 0.75 168
+./clself context examples/vertex.clproj edit mesh.normal.z --links
+```
+
+程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準只涵蓋參數。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。跨函數傳參仍限共八個位置。
 
 #### 將巢狀記錄交給現有函數
 

@@ -8,6 +8,58 @@ fn mIntegerLiteral implements MachineIntegerLiteral {
     return [kind,spelling] = spelling==0 && kind=="num" ? 1 : 0;
 }
 
+// One local binding per terminal field. Fixed record arrays use an
+// array per field, preserving the declared element and index units.
+intent LocalRecordField(name[1]:0..65535, extentCell[1]:0..1024,
+        indexCell[1]:0..65535, path:1..65535, width:0..1024,
+        indexTag:0..65535, owner[1]:-65535..65535, root:-65535..65535) -> 0..0 {
+    uses [];
+    updates name[0]=path;
+    updates extentCell[0]=width;
+    updates indexCell[0]=indexTag;
+    updates owner[0]=root;
+    ensures result==0;
+}
+proc mLocalRecordField implements LocalRecordField {
+    [name,path] name[0]=path;
+    [extentCell,width] extentCell[0]=width;
+    [indexCell,indexTag] indexCell[0]=indexTag;
+    [owner,root] owner[0]=root;
+    [] return 0;
+}
+
+intent LocalRecordCheck(root:string, namedLength:0..1, zero:0..1,
+        reservedName:0..1) -> string {
+    uses [];
+    ensures result==(root=="result" || reservedName==1 ? "record-binding" :
+        namedLength==1 ? "record-length" : zero==0 ? "zero-initializer" : "");
+}
+proc mLocalRecordCheck implements LocalRecordCheck {
+    [root,reservedName] if (root=="result" || reservedName==1) { [] return "record-binding"; }
+    [namedLength,zero] return namedLength==1 ? "record-length" : zero==0 ? "zero-initializer" : "";
+}
+
+intent LocalRecordCollision(root:0..65535, name:1..65535, claimed:-65535..65535,
+        other:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(root==0 ? (name==claimed ? 1 : 0) :
+        (root==claimed || root==other ? 1 : 0));
+}
+proc mLocalRecordCollision implements LocalRecordCollision {
+    [root] if (root==0) { [name,claimed] return name==claimed ? 1 : 0; }
+    [root,claimed,other] return root==claimed || root==other ? 1 : 0;
+}
+
+// Projection claims are shared across a function. The actual name
+// binding ends at block exit, just like a scalar local.
+intent LocalRecordType(claim:-65536..65536, schema:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(claim==0 || claim== -1-schema ? 1 : 0);
+}
+fn mLocalRecordType implements LocalRecordType {
+    return [claim,schema] = claim==0 || claim== -1-schema ? 1 : 0;
+}
+
 // Zero broadcasts a scalar. A malformed subtree cannot be repaired by
 // combining it with a scalar or with a slice of any width.
 intent MachineLaneCount(left:-1..1024, right:-1..1024) -> -1..1024 {
@@ -381,7 +433,7 @@ unverified proc realLiteral(minus,at) uses [realUnchecked,issue,realWord,make,re
     [realText,e,realEdge] realText[e] = realEdge[0];
     [e] return e;
 }
-unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
+unverified proc primary(depth,level) uses [mRecordKey,realUnchecked,mRecords,op,target,val,issue,realToken,realLiteral,tokenText,readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [readWord] if (readWord("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -404,7 +456,18 @@ unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readO
     [category] if (category==2) { [make,integer,at] return make("num",integer(0),at,0,0); }
     [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at,0,0); }
     [readWord] var name = readWord(-2);
-    [readWord] if (readWord("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
+    [readWord] if (readWord("[")) {
+        [readOperands,name,at,depth,level] var element=readOperands("at",name,at,depth,level,-9);
+        [mRecords,realUnchecked,readWord] if (mRecords[0] && !realUnchecked[0] && readWord(".")) {
+            [op,element] if (op[element]!="at") { [issue,at,name] issue(at,"record-index",name); }
+            [mRecordKey,name,readWord] var path=mRecordKey(name,readWord(-2));
+            [path] if (!path) { [issue,at,name] issue(at,"record-field-limit",name); }
+            // Keep the indexed root until the owning declaration is known.
+            [target,element,name] target[element]=name;
+            [val,element,path] val[element]=path;
+        }
+        [element] return element;
+    }
     [readWord] if (readWord("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
     [make,name,at] return make("id",name,at,0,0);
 }
@@ -543,7 +606,71 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+    [action,i] if (action[i]=="record") {
+        [variable,i] var root=variable[i];
+        [varUnit,i] var schema=varUnit[i];
+        [varUnit,i] varUnit[i]=0;
+        [stLine,i] var at=stLine[i];
+        [rhs,i] var initial=rhs[i];
+        [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex] var fault=mLocalRecordCheck(
+            root,lengthName[i]!=0,op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial],mEnumIndex[root]!=0);
+        [fault] if (fault!="") { [issue,at,fault,root] issue(at,fault,root); }
+        [contract,currentFn,nf] var scope=contract[currentFn[0] ? currentFn[0] : nf[0]];
+        [mRecordSymbol,scope,root] var ownerKey=mRecordSymbol(scope,root,0);
+        [mLocalRecordType,mRecords,ownerKey,schema] if (!mLocalRecordType(mRecords[ownerKey],schema)) {
+            [issue,at,root] issue(at,"record-binding",root);
+        }
+
+        [extent,i] var width=extent[i];
+        [indexUnit,i] var tag=indexUnit[i];
+        [cursor] var saved=cursor[0];
+        [mRecords,schema] var layout=mRecords[schema];
+        [layout] var start=layout/16/1048576;
+        [setToken,cursor,currentToken,start,tokens] setToken(cursor,currentToken,start,tokens[start]);
+        [i] var r=i;
+        [] var more=1;
+        [more] while (more) {
+            [readWord] var member=readWord(-2);
+            [mRecordKey,root,member] var path=mRecordKey(root,member);
+            [path] if (!path) { [issue,at,root] issue(at,"record-field-limit",root); }
+            // Projections may have been seen before the local declaration.
+            // Check each projected parent, including same-shaped siblings.
+            [schema] var parent=schema;
+            [] var begin=0;
+            [] var k=0;
+            [byte,member,k] while (byte(member,k)) {
+                [byte,member,k] if (byte(member,k)==46) {
+                    [part,path,len,root,k] var prefix=part(path,0,len(root)+1+k);
+                    [mRecordChild,mRecords,mRecordSymbol,parent,part,member,begin,k,scope,prefix] parent=mRecordChild(
+                        mRecords[mRecordSymbol(parent,part(member,begin,k-begin),2)],
+                        mRecords[mRecordSymbol(scope,prefix,0)]);
+                    [parent] if (!parent) { [issue,at,prefix] issue(at,"record-binding",prefix); }
+                    [k] begin=k+1;
+                }
+                [k] k=k+1;
+            }
+            [peek,currentToken] if (peek(currentToken,"$string")!=":") { [issue,at,path] issue(at,"record-storage",path); }
+            [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root] mLocalRecordField(
+                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],r==i ? root : -root);
+            [readRange,r,varUnit] if (readRange(r) || varUnit[r]=="$string") { [issue,at,path] issue(at,"record-storage",path); }
+            [action,r] action[r]="var";
+            [varLine,r,i] varLine[r]=varLine[i];
+            [stLine,r,at] stLine[r]=at;
+            [deps,r,i] deps[r]=deps[i];
+            [rhs,r,i,initial,make,at] rhs[r]=r==i ? initial : make("num",0,at,0,0);
+            [realVar,r] if (realVar[r]) { [realText,rhs,r] realText[rhs[r]]="0.0"; }
+            [readWord] more=readWord(",");
+            [more] if (more) {
+                [storeRow,stTop] var next=storeRow(stTop,16383);
+                [next] if (!next) { [error] error("limit"); }
+                [after,r,next] after[r]=next;
+                [next] r=next;
+            }
+        }
+        [setToken,cursor,currentToken,saved,tokens] setToken(cursor,currentToken,saved,tokens[saved]);
+        [r] return r;
+    }
     [action,i,wire,safe] if (action[i]!="set" || wire[0] || !safe) { [i] return i; }
     [lhs,i] var sink = lhs[i];
     [rhs,i] var value = rhs[i];
@@ -571,7 +698,7 @@ unverified proc laneExpand(i,safe) uses [wire,lhs,rhs,laneWidth,mLaneCount,issue
 }
 // Decode one row. A source expression statement begins with a name,
 // so its first expression is an assignment target or the complete call.
-unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
+unverified proc procBlock(safe,json) uses [varUnit,need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
     [json] if (json) { [need] need("["); }
     [storeRow,stTop] var i = storeRow(stTop,16383);
     [i] if (!i) { [error] error("limit"); }
@@ -600,7 +727,14 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
         [varLine,i,row,currentToken] varLine[i] = row(currentToken);
         [variable,i,readWord] variable[i] = readWord(-2);
         [json] if (json) { [need] need(","); }
-        [safe] if (safe) { [readRange,i] readRange(i); }
+        [safe] if (safe) {
+            [readRange,i] var schema=readRange(i);
+            [schema] if (schema) {
+                // laneExpand consumes the type before ordinary binding.
+                [action,i] action[i]="record";
+                [varUnit,i,schema] varUnit[i]=schema;
+            }
+        }
         [json] if (!json) { [need] need("="); }
     }
     [k] if (k=="set") {

@@ -318,7 +318,7 @@ buffer flowScope[1];
 // Formal views carry a separate width, after the type in a graph and
 // before it in source. Named views refer only to an earlier scalar.
 // One slot identifies the pointer. All element bounds use its length.
-unverified proc readRange(i) uses [viewLength,writeTarget,parameter,lower,upper,paramUnit,realVar,lengthSlot,rangeBounds,realEdge,heapCells,tokens,nextToken,cursor,tokenKind,cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [mRecords,tokenText,viewLength,writeTarget,parameter,lower,upper,paramUnit,realVar,lengthSlot,rangeBounds,realEdge,heapCells,tokens,nextToken,cursor,tokenKind,cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0]!=0;
     [cellOwner,i] var owner = cellOwner(i);
     [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
@@ -365,6 +365,8 @@ unverified proc readRange(i) uses [viewLength,writeTarget,parameter,lower,upper,
         }
     }
     [owner,json,readWord] if (!owner && (json || readWord(":"))) {
+        [json,tokenKind,currentToken,mRecords,tokenText] if (!json && tokenKind(currentToken[0])==1 &&
+            mRecords[tokenText(currentToken[0])]>=16777216) { [readWord] return readWord(-2); }
         [typed,i] typed[i] = 1;
         [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
             [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
@@ -436,7 +438,7 @@ unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -575,6 +577,20 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [heapExit,heapResult,parame
         [has,deps,i,at] has(deps[i],0,at,0,0);
         [k] if (k=="var") {
             [variable,i] var name = variable[i];
+            [mRecords] if (mRecords[0]) {
+                // Leaf slots store values. The first also reserves the
+                // root for exactly the enclosing lexical scope.
+                [mRecords,i] var root=mRecords[73736+i];
+                [root,fnIndex,mCatalogName] if (root>0 && (fnIndex[root] || mCatalogName[root])) { [issue,at,root] issue(at,"reserved",root); }
+                [arity,f] var live=arity[f];
+                [root,live,n] while (root>=0 && live<n) {
+                    [mRecords,declSlot,live] var claimed=mRecords[73736+declSlot[live]];
+                    [mLocalRecordCollision,root,claimed,local,f,live,name] if (mLocalRecordCollision(root,name,claimed,local[f*64+live])) {
+                        [issue,at,root,name] issue(at,"duplicate",root ? root : name);
+                    }
+                    [live] live=live+1;
+                }
+            }
             [prepareLocal,typed,i,varLo,varHi,wide,spec,f,name,fnIndex,mCatalogName,varSlot,n] var invalid = prepareLocal(
                 typed[i,1],varLo[i,1],varHi[i,1],wide[spec[f]],name=="result" || fnIndex[name] || mCatalogName[name],varSlot[i,1],n);
             [invalid] if (invalid!="") {

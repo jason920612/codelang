@@ -93,6 +93,10 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+## AMD64 本地記錄
+
+用 `./clself build examples/vertex.clproj edit --strict --separate -o edit` 建置 12 欄頂點範例。執行 `./edit 2 -18 -0.5 0.75 168` 應輸出 `-18`。可用 `./clself context examples/vertex.clproj edit mesh.normal.z --links` 查看欄位和索引，Linux 可用 `sh tests/amd64_local_records.sh ./clself` 驗收。
+
 ## AMD64 堆積陣列
 
 `[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
