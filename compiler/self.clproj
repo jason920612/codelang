@@ -52,6 +52,7 @@ project [
     "machine/storage.cl",
     "machine/assembler.cl",
     "machine/amd64_symbols.cl",
+    "machine/bindings.cl",
     "machine/fixups.cl",
     "machine/images.cl",
     "machine/runtime.cl",

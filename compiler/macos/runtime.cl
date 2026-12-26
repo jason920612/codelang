@@ -711,10 +711,6 @@ unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
     [mRaw] return mRaw("f702168b"); // add x23,x23,x22
 }
 
-unverified proc mAppend(asText) uses [mCall] {
-    [mCall,asText] return mCall(asText ? "io_string" : "io_decimal");
-}
-
 unverified proc mSpace() uses [mRaw,mIf] {
     [mRaw] mRaw("df0217eb"); // cmp x22,x23
     [mIf] mIf(3,"bad");

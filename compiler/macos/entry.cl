@@ -18,6 +18,80 @@ fn armLocal implements ArmLocal {
     return [writing,j] = (writing==1 ? 4177527712 : 4181722016) + 1024*j;
 }
 
+// ADD SP,SP,#(16*n) encodes the immediate in bits 21:10. One
+// 16-byte argument slot is released per input, preserving alignment.
+intent ArmDrop<i64>(n:1..8) -> 2432713727..2432828415 {
+    uses [];
+    ensures result == 2432697343 + 1024*(16*n);
+}
+fn armDrop implements ArmDrop {
+    return [n] = 2432697343 + 16384*n;
+}
+
+// Entry saves FP/LR as a pair, reserves 512 bytes for local cells
+// and sets FP to SP. Exit restores SP from FP and pops FP/LR.
+// Text boundaries pop and test the output mode first. Neither ADD nor
+// LDP overwrites its flags, so the caller can tail-branch instead of RET.
+intent ArmFrame(phase:0..2) -> string {
+    uses [];
+    ensures result == (phase==0 ? "fd7bbfa9 ff0308d1 fd030091" :
+        phase==1 ? "bf030891 fd7bc1a8 c0035fd6" : "e10741f8 3f0001ea bf030891 fd7bc1a8");
+}
+fn armFrame implements ArmFrame {
+    return [phase] = phase==0 ? "fd7bbfa9 ff0308d1 fd030091" :
+        phase==1 ? "bf030891 fd7bc1a8 c0035fd6" : "e10741f8 3f0001ea bf030891 fd7bc1a8";
+}
+
+// Each changed array contributes a leading space and up to 20
+// decimal bytes per element. The parser leaves unused write counts
+// at zero. The terminating newline has its own byte in mBegin.
+intent ArmCapacity(resultUnit:string,widths[8]:0..1024,writes[8]:0..16) -> 20..176128 {
+    uses [];
+    ensures result == (resultUnit=="$string" ? 4096 : 20) + 21*(
+        (writes[0]==0 ? 0 : widths[0]) +
+        (writes[1]==0 ? 0 : widths[1]) +
+        (writes[2]==0 ? 0 : widths[2]) +
+        (writes[3]==0 ? 0 : widths[3]) +
+        (writes[4]==0 ? 0 : widths[4]) +
+        (writes[5]==0 ? 0 : widths[5]) +
+        (writes[6]==0 ? 0 : widths[6]) +
+        (writes[7]==0 ? 0 : widths[7]));
+}
+fn armCapacity implements ArmCapacity {
+    return [resultUnit,widths,writes] = (resultUnit=="$string" ? 4096 : 20) + 21*(
+        (writes[0]==0 ? 0 : widths[0]) +
+        (writes[1]==0 ? 0 : widths[1]) +
+        (writes[2]==0 ? 0 : widths[2]) +
+        (writes[3]==0 ? 0 : widths[3]) +
+        (writes[4]==0 ? 0 : widths[4]) +
+        (writes[5]==0 ? 0 : widths[5]) +
+        (writes[6]==0 ? 0 : widths[6]) +
+        (writes[7]==0 ? 0 : widths[7]));
+}
+
+// Only the scalar result may be a string. Array elements always use
+// the decimal routine and require no dynamic selection.
+intent ArmAppend(resultUnit:string) -> string {
+    uses [];
+    ensures result == (resultUnit=="$string" ? "io_string" : "io_decimal");
+}
+fn armAppend implements ArmAppend {
+    return [resultUnit] = resultUnit=="$string" ? "io_string" : "io_decimal";
+}
+
+// X10 walks eight-byte cells, X11 writes bytes and X12 counts down.
+// A full bank first sets X12 to 1 MiB. The tail already has its count.
+// The final B.NE jumps back three instructions to LDR, skipping MOVZ.
+intent ArmPack(fullBank:0..1) -> string {
+    uses [];
+    ensures result == (fullBank==1 ? "0c02a0d2 438540f8 63150038 8c0500f1 a1ffff54" :
+        "438540f8 63150038 8c0500f1 a1ffff54");
+}
+fn armPack implements ArmPack {
+    let setup [fullBank] = fullBank==1 ? "0c02a0d2 " : "";
+    return [setup] = setup+"438540f8 63150038 8c0500f1 a1ffff54";
+}
+
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
@@ -29,7 +103,7 @@ unverified proc mLocal(j,writing) uses [mDword,armLocal] {
     [mDword,armLocal,j,writing] return mDword(armLocal(j,writing));
 }
 
-unverified proc mPrologue(f) uses [spec,mRip,mRaw,mIf,mEnter,arity,mDword,mLocal] {
+unverified proc mPrologue(f,n) uses [spec,mRip,mRaw,mIf,armFrame,mDword,mLocal] {
     [spec,f] if (!spec[f]) {
         [mRip] mRip(139,0,"depth");
         [mRaw] mRaw("1f0006f1");
@@ -37,40 +111,26 @@ unverified proc mPrologue(f) uses [spec,mRip,mRaw,mIf,mEnter,arity,mDword,mLocal
         [mRaw] mRaw("00040091");
         [mRip] mRip(137,0,"depth");
     }
-    [mEnter] mEnter();
+    [mRaw,armFrame] mRaw(armFrame(0));
     [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [mDword,arity,f,j] mDword(4181787552+2048*(arity[f]-j));
+    [j,n] while (j<n) {
+        [mDword,n,j] mDword(4181787552+2048*(n-j));
         [mLocal,j] mLocal(j,1);
         [j] j = j+1;
     }
     [] return 0;
 }
 
-unverified proc mReturn(f) uses [spec,mRip,mRaw,mLeave] {
+unverified proc mReturn(f) uses [spec,mRip,mRaw,armFrame] {
     [spec,f] if (!spec[f]) {
         [mRip] mRip(139,1,"depth");
         [mRaw] mRaw("210400d1");
         [mRip] mRip(137,1,"depth");
     }
-    [mLeave] mLeave();
-    [mRaw] return mRaw("c0035fd6");
+    [mRaw,armFrame] return mRaw(armFrame(1));
 }
 
-unverified proc mDrop(n) uses [mDword] {
-    [mDword,n] return mDword(2432697343+n*16384); // add sp,sp,#16*n
-}
-
-// Save FP and LR together, keep SP aligned. The boundary loops walk X6
-// counting down X7. A checked string contains at most 4096 bytes.
-unverified proc mEnter() uses [mRaw] {
-    [mRaw] return mRaw("fd7bbfa9 ff0308d1 fd030091");
-}
-unverified proc mLeave() uses [mRaw] {
-    [mRaw] return mRaw("bf030891 fd7bc1a8");
-}
-
-unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf] {
+unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mCall,mIf] {
     [mLocal,j] mLocal(j,0);
     [mRR] mRR(137,20,0);
     [mImm,w] mImm(21,w);
@@ -83,26 +143,16 @@ unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArg
     } else {
         [mSpace] mSpace();
         [mRaw] mRaw("800240f9");
-        [mAppend] mAppend(0);
+        [mCall] mCall("io_decimal");
     }
     [mRaw] mRaw("94220091 b50600f1");
     [mIf,again] return mIf(5,again);
 }
 
-// Pack each eight-byte cell into a byte. X10 reads the current bank,
-// X11 writes the first bank and X12 counts down its remaining cells.
-unverified proc macPack() uses [mFresh,mMark,mRaw,mIf] {
-    [mFresh] var loop = mFresh();
-    [mMark,loop] mMark(loop);
-    [mRaw] mRaw("438540f8 63150038 8c0500f1"); // ldr x3,[x10],#8; strb w3,[x11],#1; subs x12,x12,#1
-    [mIf,loop] return mIf(5,loop);
-}
-
 // Only --self installs this convention. Results 0..2 are exit codes.
 // Keep the signed image size in X20 until the output has been opened.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRR,mRip,bufIndex,mImm,macPack,mMark,mCall,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRR,mRip,bufIndex,mImm,armPack,mMark,mCall,mJump,mLit] {
     [mFresh] var done = mFresh();
-    [mFresh] var small = mFresh();
     [mRaw] mRaw("1f0800f1");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("1f0048f1"); // cmp x0,#2097152
@@ -116,13 +166,12 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRR,mR
     [mRR] mRR(137,11,10);
     [mRR] mRR(137,12,0);
     [mRaw] mRaw("1f0044f1"); // cmp x0,#1048576
-    [mIf,small] mIf(6,small);
-    [mImm] mImm(12,1048576);
-    [macPack] macPack();
+    [mIf] mIf(6,"publish_tail");
+    [mRaw,armPack] mRaw(armPack(1));
     [mRip,bufIndex] mRip(141,10,71000+bufIndex["mImage2"]);
     [mRaw] mRaw("8c0244d1"); // sub x12,x20,#1048576
-    [mMark,small] mMark(small);
-    [macPack] macPack();
+    [mMark] mMark("publish_tail");
+    [mRaw,armPack] mRaw(armPack(0));
 
     // Darwin open(path, O_WRONLY | O_CREAT | O_EXCL, 0755).
     // Carry set indicates an error. No file exists before signing succeeds.
@@ -169,10 +218,10 @@ unverified proc mGuard(p,fault) uses [mImm,lower,mRR,mIf,upper] {
     [mIf,fault] return mIf(15,fault);
 }
 
-unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mDrop] {
-    [spec,f] var s = spec[f];
-    [pre,s] if (pre[s]) {
-        [mExpr,f,pre,s] mExpr(f,pre[s]);
+unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mDword,armDrop] {
+    [pre,spec,f] var test = pre[spec[f]];
+    [test] if (test) {
+        [mExpr,f,test] mExpr(f,test);
         [mRR] mRR(133,0,0);
         [mIf,fault] mIf(4,fault);
     }
@@ -183,18 +232,15 @@ unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,
         [j] j = j+1;
     }
     [mCall,f] mCall(65536+f);
-    [j] if (j) {
-        [mDrop,j] mDrop(j);
-    }
-    [] return 0;
+    // No pushed arguments means no cleanup instruction.
+    [j,mDword,armDrop] return j && mDword(armDrop(j));
 }
 
-unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mEnter,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish] {
+unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,armFrame,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,armCapacity,mCall,armAppend,mFinish] {
     [spec,f] var s = spec[f];
     [mConsoleStart,entryOffset,arity,f,extent,parameterRow,s] mConsoleStart(entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
-    [mEnter] mEnter();
+    [mRaw,armFrame] mRaw(armFrame(0));
     [] var j = 0;
-    [] var changed = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p = s*8+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
@@ -202,9 +248,6 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
             [mRip,mBss,w] mRip(141,0,mBss(8*w));
             [mLocal,j] mLocal(j,1);
             [mElements,j,p,w] mElements(j,p,w,1);
-            [updateCount,p] if (updateCount[p]) {
-                [changed,w] changed = changed+w;
-            }
         } else {
             [paramUnit,p] var asText = paramUnit[p]=="$string";
             [mArgument,asText] mArgument(asText);
@@ -216,9 +259,8 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
         [j] j = j+1;
     }
     [mCheckedCall,f] mCheckedCall(f,"bad");
-    [outUnit,s] var isText = outUnit[s]=="$string";
-    [mBegin,isText,changed] mBegin((isText ? 4096 : 20)+21*changed);
-    [mAppend,isText] mAppend(isText);
+    [mBegin,armCapacity,outUnit,extent,parameterRow,s,updateCount] mBegin(armCapacity(outUnit[s],extent[parameterRow(s*8),8],updateCount[s*8,8]));
+    [mCall,armAppend,outUnit,s] mCall(armAppend(outUnit[s]));
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
@@ -232,7 +274,7 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,mLeave,mGuard,paramUnit,mCall,mCheckedCall,mPop,mReturn] {
+unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,armFrame,mGuard,paramUnit,mCall,mCheckedCall,mReturn] {
     [spec,f] var s = spec[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
     [mFresh] var common = mFresh();
@@ -246,7 +288,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
         [mImm] mImm(10,0);
         [mMark,common] mMark(common);
     }
-    [mPrologue,f] mPrologue(f);
+    [mPrologue,f,arity] mPrologue(f,arity[f]);
     [isText] if (isText) {
         [mPush] mPush(10);
     }
@@ -305,9 +347,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     }
     [mCheckedCall,f] mCheckedCall(f,"fault:precondition");
     [isText] if (isText) {
-        [mPop] mPop(1);
-        [mRR] mRR(133,1,1);
-        [mLeave] mLeave();
+        [mRaw,armFrame] mRaw(armFrame(2));
         [mIf] mIf(5,"stream");
         [mJump] return mJump("cstr");
     }

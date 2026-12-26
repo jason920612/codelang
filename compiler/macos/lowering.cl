@@ -1,12 +1,15 @@
-// The assembler maps these predicate IDs to AArch64 condition codes.
-intent MachineCondition(k: string) -> 0..15 {
+// CSET X0,cond is CSINC X0,XZR,XZR,!cond. Use inverse AArch64 codes
+// NE, EQ, GE, LT, GT, LE directly. Zero denotes a non-comparison.
+intent A64Comparison<i64>(k: string) -> 0..2594166752 {
     uses [];
-    ensures result == (k=="==" ? 4 : k=="!=" ? 5 : k=="<" ? 12 :
-        k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0);
+    ensures result == (k=="==" ? 2594113504+4096 : k=="!=" ? 2594113504 :
+        k=="<" ? 2594113504+10*4096 : k==">=" ? 2594113504+11*4096 :
+        k=="<=" ? 2594113504+12*4096 : k==">" ? 2594113504+13*4096 : 0);
 }
-fn mCondition implements MachineCondition {
-    return [k] = k=="==" ? 4 : k=="!=" ? 5 : k=="<" ? 12 :
-        k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0;
+fn a64Comparison implements A64Comparison {
+    let inverse [k] = k=="==" ? 1 : k=="!=" ? 0 : k=="<" ? 10 :
+        k==">=" ? 11 : k=="<=" ? 12 : k==">" ? 13 : -1;
+    return [inverse] = inverse<0 ? 0 : 2594113504+inverse*4096;
 }
 
 // An indexed store must finish checking its destination before evaluating
@@ -41,7 +44,7 @@ unverified proc mAddress(f,e) uses [target,child,op,val,mExpr,spec,mImm,size,mRi
 
 // Expression results live in X0. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mDrop,mLocal,mExpr,mAddress,mCondition] {
+unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mDword,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,armDrop,mLocal,mExpr,mAddress,a64Comparison] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -86,7 +89,7 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
         // stream producer bypasses interning and writes its text once.
         [mCall,s,spec,g,idx] mCall((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
-            [mDrop,n] mDrop(n);
+            [mDword,armDrop,n] mDword(armDrop(n));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mRip,mBss] mRip(141,3,mBss(4097));
@@ -96,26 +99,25 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
     }
     [child,e] var x = child[e*8];
     [k] if (k=="slice") { [mAddress,f,e] return mAddress(f,e); }
-    [k] if (k=="at") {
-        [s,extent,g] if (s && !extent[g]) {
-            [mExpr,f,x] mExpr(f,x);
-            [mRR] mRR(137,2,0);
-            [mLocal,idx] mLocal(idx,0);
-            // length preserves the byte pointer and index in X1 and X2.
-            [mRR] mRR(137,1,0);
-            [mCall] mCall("length");
-            [mRR] mRR(57,2,0);
-            [mIf] mIf(3,"bad");
-            [mRaw] return mRaw("20686238");
-        }
+    [k,s,extent,g] if (k=="at" && (!s || extent[g])) {
         [mAddress,f,e] mAddress(f,e);
         [mRaw] return mRaw("000040f9");
     }
     [mExpr,f,x] mExpr(f,x);
+    [k] if (k=="at") {
+        [mRR] mRR(137,2,0);
+        [mLocal,idx] mLocal(idx,0);
+        // length preserves the byte pointer and index in X1 and X2.
+        [mRR] mRR(137,1,0);
+        [mCall] mCall("length");
+        [mRR] mRR(57,2,0);
+        [mIf] mIf(3,"bad");
+        [mRaw] return mRaw("20686238");
+    }
     [k] if (k=="#") { [mCall] return mCall("length"); }
     [k] if (k=="!") {
         [mRR] mRR(133,0,0);
-        [mBool] return mBool(4);
+        [mDword,a64Comparison] return mDword(a64Comparison("=="));
     }
     [child,e] var y = child[e*8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
@@ -131,7 +133,7 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
             [mMark,done] return mMark(done);
         }
         [mMark,other] mMark(other);
-        [s] if (!s) { [mRR] mRR(133,0,0); [mBool] mBool(5); }
+        [s] if (!s) { [mRR] mRR(133,0,0); [mDword,a64Comparison] mDword(a64Comparison("!=")); }
         [] return 0;
     }
     [s,wide] var narrowInt = s && !wide[s];
@@ -153,15 +155,16 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
                 [mPop] mPop(0);
             }
         }
-        [k,idx] if (k=="span" || k=="+" && idx==3) {
+        // For binary operators, StringRule reserves slot 3 for concatenation.
+        [k,idx] if (k=="span" || idx==3) {
             [mRip,mBss] mRip(141,3,mBss(4097));
             [mCall,k] return mCall(k=="span" ? "span" : "join");
         }
-        [mCondition,k] var cc = mCondition(k);
-        [cc] if (cc) {
+        [a64Comparison,k] var cset = a64Comparison(k);
+        [cset] if (cset) {
             [idx] if (idx) { [mCall] mCall("compare"); }
             else { [mRR] mRR(57,0,1); }
-            [mBool,cc] return mBool(cc);
+            [mDword,cset] return mDword(cset);
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
@@ -255,17 +258,18 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
 
 unverified proc mFunction(f) uses [mMark,mPrologue,body,mBlock,arity,mJump,nodeCount,order,mExpr,nodeExpr,mLocal,dataSlot,mReturn] {
     [mMark,f] mMark(65536+f);
-    [mPrologue,f] mPrologue(f);
+    [mPrologue,f,arity] mPrologue(f,arity[f]);
     [body,f] if (body[f]) {
         [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
         [mJump] return mJump("bad");
     }
-    [] var j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
-        [order,f,j] var rowId = order[f*32+j];
+    // Visit nodes in order and leave the last result in X0.
+    [nodeCount,f] var left = nodeCount[f];
+    [left] while (left) {
+        [order,f,nodeCount,left] var rowId = order[f*32+nodeCount[f]-left];
         [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
-        [j] j = j+1;
-        [j,nodeCount,f] if (j<nodeCount[f]) {
+        [left] left = left-1;
+        [left] if (left) {
             [mLocal,dataSlot,arity,f,rowId,nodeCount] mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1);
         }
     }

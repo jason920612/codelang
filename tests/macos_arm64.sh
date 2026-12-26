@@ -60,6 +60,46 @@ native "$third" check compiler/core.cl --strict > "$work/core"
 native "$third" exemptions "$project" > "$work/limits"
 cmp "$project.limits.json" "$work/limits"
 
+# Check each strict section in isolation. A broken implementation must
+# fail its proof even without the project baselines or any raw procedures.
+check_section() {
+    sed '/^buffer /,$d; /^unverified proc /,$d' "compiler/$1.cl" > "$work/strict.cl"
+    native "$third" check "$work/strict.cl" --strict > "$work/check"
+}
+
+break_body() {
+    sed "/ $1 implements /,/^}/s|$2|$3|" "$work/strict.cl" > "$work/broken.cl"
+    reject 1 "$4" "$third" build "$work/broken.cl" "$1" --strict -o "$work/invalid"
+    test ! -e "$work/invalid"
+}
+
+check_section machine/bindings
+break_body mDefine ' = binding;' ' = binding-1;' 'update-value cell'
+check_section machine/symbols
+break_body macLiteral 'start+n+1' 'start+n' 'update-value cursorCell'
+check_section macos/assembler
+break_body a64Register 65536 65535 'proof-required A64Register'
+break_body a64AddressKind '96+reg' '95+reg' 'proof-required A64AddressKind'
+break_body a64Relocation '128+kind' '127+kind' 'proof-required A64Relocation'
+break_body a64Base 17 16 'proof-required A64Base'
+break_body a64PageUse 1024 1023 'proof-required A64PageUse'
+check_section macos/lowering
+break_body a64Comparison '=="==" ? 1' '=="==" ? 0' 'proof-required A64Comparison'
+check_section macos/entry
+break_body armDrop 16384 16383 'output-range armDrop'
+break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
+break_body armCapacity 4096 4095 'proof-required ArmCapacity'
+break_body armAppend io_string io_decimal 'proof-required ArmAppend'
+break_body armPack a1ffff54 81ffff54 'postcondition ArmPack'
+check_section macos/images
+break_body macSegmentFields 'vm%4294967296' 'vm%4294967295' 'update-value fields'
+break_body macLaunch 16777216 16384 'update-value fields'
+break_body macDirectory '88+20' '88+19' 'update-value fields'
+break_body macRotate 4294967296 2147483648 'proof-required MacRotate'
+break_body macReadBig 16777216 16777215 'proof-required MacReadBig'
+break_body macBig 16777216 16777215 'proof-required MacBig'
+break_body macInitialState 1779033703 1779033702 'update-value words'
+
 # Each lock must independently prevent publication. Corrupt only copies.
 cp -R compiler "$work/compiler"
 for lock in macos_contracts.json macos_effects.json macos.clproj.limits.json; do

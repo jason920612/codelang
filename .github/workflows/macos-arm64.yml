@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Verify the published Linux seed and cross-build with Codelang
         run: |
@@ -22,6 +23,10 @@ jobs:
           ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross
           ./cross build compiler/macos.clproj machine --allow-procedures --self --target macos-arm64 -o clself-macos-arm64
           sha256sum -c bootstrap/macos-arm64.sha256
+      - name: Audit the Mac graph and compare each exemption with the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 -BS tests/macos_exemptions.py ./clself --base "$BASE_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-seed

@@ -87,6 +87,8 @@ cmp clself next && cmp next third
 
 產碼器完成重定位後，會在記憶體內為每個 Mach-O 寫入 SHA-256 ad hoc 簽章，包含應用程式、編譯器和 `-o -` 的輸出。這種簽章供本機驗證內容完整性，沒有 Developer ID 身分或 Apple 公證。可選用 `codesign --verify --strict ./checkout` 獨立驗證，或執行 `sh tests/macos_arm64.sh ./clself` 做[完整驗收](AUDIT.md#1245-macos-arm64-自舉驗收)。編譯本身不呼叫外部簽章工具。
 
+在 Git 工作目錄中，可選用 `python3 -BS tests/macos_exemptions.py ./clself --base origin/main` [核對 Mac 豁免](AUDIT.md#12461-mac-arm64-豁免縮減)。這會比對實際程式圖和清單，並拒絕相對於指定提交新增豁免、增加任一程序的敘述、運算式或依賴位置。省略 `--base` 時只檢查本版。
+
 ## 直接產生 AMD64 執行檔
 
 ### 只用 Codelang 重建編譯器

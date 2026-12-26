@@ -51,6 +51,7 @@ project [
     "cli.cl",
     "machine/storage.cl",
     "machine/symbols.cl",
+    "machine/bindings.cl",
     "macos/assembler.cl",
     "macos/images.cl",
     "macos/runtime.cl",
