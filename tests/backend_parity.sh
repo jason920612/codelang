@@ -1,13 +1,13 @@
 #!/bin/sh
 # Compare the same programs and rejection reasons on each native host.
-# With "portable", also build the Codelang reference front end directly
-# and feed its interpreter and C emitter a checked scalar graph.
+# "reference" reads a checked source directly. "portable" and "cross"
+# pass an expanded scalar graph to the original Codelang front end.
 set -eu
 mode=${1:-}
 seed=${2:-}
 case "$mode" in
-    native|run|portable|cross) test -n "$seed" || exit 2 ;;
-    *) echo "Usage: $0 native|run|portable|cross COMPILER [optional-C-compiler]" >&2; exit 2 ;;
+    native|run|reference|portable|cross) test -n "$seed" || exit 2 ;;
+    *) echo "Usage: $0 native|run|reference|portable|cross COMPILER [optional-C-compiler]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -50,13 +50,20 @@ evaluate() {
 }
 
 lanes=examples/integer_lanes.cl
-if [ "$mode" = portable ] || [ "$mode" = cross ]; then
+if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; then
     cc=${3:-}
     ref=$work/reference
     if [ "$mode" = cross ]; then
         native "$seed" build compiler/macos.clproj machine --allow-procedures --self -o "$work/cross"
     fi
-    native "$seed" build compiler/compiler.cl main --allow-procedures -o "$ref"
+    if [ "$mode" = reference ]; then
+        project=compiler/reference.clproj
+        native "$seed" exemptions "$project" > "$work/limits"
+        cmp "$work/limits" "$project.limits.json"
+    else
+        project=compiler/compiler.cl
+    fi
+    native "$seed" build "$project" main --allow-procedures -o "$ref"
     # Extract only the all-integer declaration from the mixed example.
     awk '/^intent Halve</ {copy=1} /^proc halve / {body=1}
         copy {print} body && /^}/ {exit}' examples/vectors.cl > "$work/halve.cl"
@@ -82,9 +89,15 @@ if [ "$mode" = portable ] || [ "$mode" = cross ]; then
         fi
         native "$ref" graph "$work/graph.json" --strict > "$work/reloaded.json"
         cmp "$work/graph.json" "$work/reloaded.json"
-        expect "$answer" "$ref" run "$work/graph.json" "$entry" "$@" --strict \
+        input=$work/graph.json
+        if [ "$mode" = reference ]; then
+            input=$src
+            native "$ref" graph "$input" --strict > "$work/direct.json"
+            cmp "$work/graph.json" "$work/direct.json"
+        fi
+        expect "$answer" "$ref" run "$input" "$entry" "$@" --strict \
             --require-contracts "$work/contracts.json" --require-effects "$work/effects.json"
-        native "$ref" emit-c "$work/graph.json" "$entry" --strict \
+        native "$ref" emit-c "$input" "$entry" --strict \
             --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" > "$work/result.c"
         test -s "$work/result.c"
         if [ "$entry" = prefixSum ]; then
@@ -95,9 +108,9 @@ if [ "$mode" = portable ] || [ "$mode" = cross ]; then
             cp "$work/contracts.json" "$work/wrong-contracts.json"
             cp "$work/effects.json" "$work/wrong-effects.json"
         else
-            reject 'contract-mismatch' "$ref" run "$work/graph.json" halve "$@" --strict \
+            reject 'contract-mismatch' "$ref" run "$input" halve "$@" --strict \
                 --require-contracts "$work/wrong-contracts.json"
-            reject 'effect-mismatch' "$ref" emit-c "$work/graph.json" halve --strict \
+            reject 'effect-mismatch' "$ref" emit-c "$input" halve --strict \
                 --require-effects "$work/wrong-effects.json"
             test ! -s "$work/out"
         fi
@@ -106,6 +119,58 @@ if [ "$mode" = portable ] || [ "$mode" = cross ]; then
             expect "$answer" "$work/reference-c" "$@"
         fi
     done
+    if [ "$mode" = reference ]; then
+        for src in examples/heap.cl examples/vectors.cl examples/f64.cl examples/dynamic_views.cl; do
+            for report in contracts effects graph; do
+                native "$seed" "$report" "$src" --strict > "$work/expected"
+                native "$ref" "$report" "$src" --strict > "$work/actual"
+                cmp "$work/expected" "$work/actual"
+            done
+        done
+        expect -34 "$ref" run "$lanes" prefixSum -10 --strict
+        expect 46 "$ref" run "$lanes" prefixSum 10 --strict
+        expect '0 4 -3 500 -500' "$ref" run examples/vectors.cl halve 9 -7 1000 -1000 --strict
+        sed 's/\[v,start\]/[v]/' "$lanes" > "$work/dep.cl"
+        reject 'missing-dependency start' "$ref" run "$work/dep.cl" prefixSum 5 --strict
+        sed 's/v\[0,3\]/v[0,2]/' "$lanes" > "$work/width.cl"
+        reject lane-width "$ref" emit-c "$work/width.cl" prefixSum --strict
+        test ! -s "$work/out"
+        reject reference-single-file "$ref" check "$project" --strict
+        echo 'unverified proc p() uses [] { [] return 0; }' > "$work/raw.cl"
+        reject reference-checked-only "$ref" check "$work/raw.cl"
+        # The wrapper signature is entirely integer. The heap occurs in
+        # a callee, after the entry in declaration order.
+        cat > "$work/nested.cl" <<'SOURCE'
+intent Entry() -> 0..0 { uses [Alloc]; ensures result==0; }
+fn entry implements Entry { return [alloc] = alloc(1); }
+intent Alloc(n:1..10) -> 0..0 { uses []; ensures result==0; }
+proc alloc implements Alloc {
+    [n] var a[heap n]:0..9 = 0;
+    [a] release a;
+    [] return 0;
+}
+SOURCE
+        native "$ref" check "$work/nested.cl" --strict > /dev/null
+        reject 'reference-heap alloc' "$ref" run "$work/nested.cl" entry --strict
+        sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
+        reject 'released a' "$ref" check "$work/late.cl" --strict
+        awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
+        for op in run emit-c emit-header emit-module emit-parallel; do
+            reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
+            test ! -s "$work/out"
+            reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
+            test ! -s "$work/out"
+            reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
+            test ! -s "$work/out"
+        done
+        reject reference-float "$ref" emit-c examples/vectors.cl halve --strict
+        test ! -s "$work/out"
+        for op in emit-header emit-module emit-parallel; do
+            native "$ref" "$op" "$lanes" prefixSum --strict > "$work/out"
+            test -s "$work/out"
+        done
+        echo 'Direct source, dependency closure and backend diagnostics passed'
+    fi
     if [ "$mode" = cross ]; then echo 'Mach-O ARM64 outputs built, not executed'; fi
     echo 'Integer lane graph, interpreter and C emission checks passed'
     exit 0

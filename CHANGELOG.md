@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.318
+
+Windows 和 Linux AMD64 可直接以 `clself` 建置[原生參考前端](tests/BACKENDS.md)。單一來源的整數向量可以直接直譯及輸出 C。堆積陣列、浮點和變長陣列參數已能驗證，參考後端遇到無法執行的操作會先回報原因。其餘跨後端功能由 [#27](https://github.com/jason920612/codelang/issues/27) 追蹤。
+
+主編譯器豁免數不變。單檔參考前端新增一個未證明的載入程序，限制與統計見[審查紀錄](AUDIT.md#1318-amd64-原生參考前端)。
+
 ## 1.317
 
 新增[後端功能對照與共用驗收](tests/BACKENDS.md)。整數向量可透過已展開的程式圖交由直譯器執行或轉成 C。直接讀取向量語法、浮點及堆積陣列的跨後端支援仍由 [#27](https://github.com/jason920612/codelang/issues/27) 追蹤。

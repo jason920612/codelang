@@ -47,6 +47,7 @@ project [
     "trace_sites.cl",
     "members.cl",
     "machine/modules.cl",
+    "machine/project.cl",
     "machine/proof_pass.cl",
     "cli.cl",
     "amd64.cl",

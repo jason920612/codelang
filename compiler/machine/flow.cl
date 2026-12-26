@@ -1,18 +1,18 @@
 // The source is a live local selected by transition. Moving consumes it
 // exactly like release, but the destination inherits its access state.
-intent MoveOwner<i64>(dest[1]:0..3 @Access, prior:0..3 @Access, capacity:0..1048576,
+intent MoveOwner<i64>(dest[1]:0..3 @Access, prior:0..3 @Access, sourceSize:0..1048576,
         sameLength:0..1, guarded:0..1, sourceUnit:0..65535,
         destUnit:0..65535, sameRange:0..1) -> string {
     uses [];
-    updates dest[0]=capacity>0 && prior>0 && prior<3 && (guarded==1 && prior==1 || guarded==0 && sameLength==1) &&
+    updates dest[0]=sourceSize>0 && prior>0 && prior<3 && (guarded==1 && prior==1 || guarded==0 && sameLength==1) &&
         sourceUnit==destUnit && sameRange==1 ? prior : dest[0];
-    ensures result==(capacity==0 || prior==0 || prior==3 ? "move-source" :
+    ensures result==(sourceSize==0 || prior==0 || prior==3 ? "move-source" :
         guarded==1 && prior==2 ? "read-only" : guarded==0 && sameLength==0 ? "move-length" : sourceUnit!=destUnit ? "index-unit" :
         sameRange==0 ? "array-range" : "");
 }
 proc moveOwner implements MoveOwner {
-    [capacity,prior,sameLength,guarded,sourceUnit,destUnit,sameRange] var reason:string =
-        capacity==0 || prior==0 || prior==3 ? "move-source" :
+    [sourceSize,prior,sameLength,guarded,sourceUnit,destUnit,sameRange] var reason:string =
+        sourceSize==0 || prior==0 || prior==3 ? "move-source" :
         guarded==1 && prior==2 ? "read-only" : guarded==0 && sameLength==0 ? "move-length" : sourceUnit!=destUnit ? "index-unit" :
         sameRange==0 ? "array-range" : "";
     [dest,reason,prior] dest[0]=reason=="" ? prior : dest[0];
@@ -132,21 +132,21 @@ fn heapTransfer implements HeapTransfer {
 // the old exclusive end before a possible loop mask or opaque write.
 // A transfer without growth needs no extra row.
 intent MoveHistory<i64>(source[1]:-16383..32767, dest[1]:-16383..32767,
-        record[1]:0..158313568272383, used[1]:0..32767, boundary:0..32767) -> 0..1 {
+        record[1]:0..158313568272383, used[1]:0..32767, guardRow:0..32767) -> 0..1 {
     uses [HistoryEntry];
     requires source[0]<=used[0];
-    updates record[0]=boundary>0 && source[0]!=0 && used[0]<32767 ?
-        (source[0]+16384)*1073741824+boundary*32768 : record[0];
-    updates dest[0]=boundary>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : source[0];
-    updates used[0]=boundary>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : used[0];
+    updates record[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ?
+        (source[0]+16384)*1073741824+guardRow*32768 : record[0];
+    updates dest[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : source[0];
+    updates used[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : used[0];
     updates source[0]=0;
-    ensures result==(boundary>0 && source[0]!=0 && used[0]==32767 ? 0 : 1);
+    ensures result==(guardRow>0 && source[0]!=0 && used[0]==32767 ? 0 : 1);
 }
 proc moveHistory implements MoveHistory {
-    [boundary,source] var marker=boundary>0 && source[0]!=0 ? 1 : 0;
+    [guardRow,source] var marker=guardRow>0 && source[0]!=0 ? 1 : 0;
     [marker,used] var full=marker==1 && used[0]==32767 ? 1 : 0;
-    [marker,used,source,record,boundary,historyEntry] record[0]=marker==1 && used[0]<32767 ?
-        historyEntry(source[0],boundary,0) : record[0];
+    [marker,used,source,record,guardRow,historyEntry] record[0]=marker==1 && used[0]<32767 ?
+        historyEntry(source[0],guardRow,0) : record[0];
     [dest,marker,source,used] dest[0]=marker==1 && used[0]<32767 ? used[0]+1 : source[0];
     [used,marker] used[0]=marker==1 && used[0]<32767 ? used[0]+1 : used[0];
     [source] source[0]=0;
@@ -183,16 +183,16 @@ proc viewTail implements ViewTail {
 // first selects a cell inside the fixed view, then shifts the region by
 // the possible slice starts. Zero masks the whole owner.
 intent ProjectRegion<i64>(startLow:-1..1048575, startHigh:-1..1048575, width:1..1024,
-        firstIndex:0..1048575, pastIndex:0..1048576, capacity:1024..1048576) -> 0..2199022206976 {
+        firstIndex:0..1048575, pastIndex:0..1048576, cellLimit:1024..1048576) -> 0..2199022206976 {
     uses [];
-    ensures result==(startLow<0 || startHigh<startLow || startHigh+width>capacity || startLow+width>capacity ? 0 :
+    ensures result==(startLow<0 || startHigh<startLow || startHigh+width>cellLimit || startLow+width>cellLimit ? 0 :
         firstIndex<pastIndex && pastIndex<=width ?
             (startLow+firstIndex)*2097152+startHigh+pastIndex :
             startLow*2097152+startHigh+width)
         && (result==0 || result/2097152<result%2097152 && result%2097152<=1048576);
 }
 proc projectRegion implements ProjectRegion {
-    [startLow,startHigh,width,capacity] if (startLow<0 || startLow>=startHigh+1 || startHigh>=capacity+1-width || startLow>=capacity+1-width) { [] return 0; }
+    [startLow,startHigh,width,cellLimit] if (startLow<0 || startLow>=startHigh+1 || startHigh>=cellLimit+1-width || startLow>=cellLimit+1-width) { [] return 0; }
     [firstIndex,pastIndex,width] if (firstIndex>=pastIndex || firstIndex>=width || pastIndex>width) {
         [startLow,startHigh,width] return startLow*2097152+(startHigh+width);
     }
@@ -253,25 +253,25 @@ fn heapLimit implements HeapLimit {
     return [checkedLength,maximum] = checkedLength==0 ? maximum :
         maximum<1 ? 1 : maximum>1048576 ? 1048576 : maximum;
 }
-intent HeapExtent<i64>(capacity[1]: 0..1048576, position[1]: -1..7, j: -1..7,
+intent HeapExtent<i64>(maxCells[1]: 0..1048576, position[1]: -1..7, j: -1..7,
     descriptor: 0..24583, minimum: -9223372036854775808..9223372036854775807,
     maximum: -9223372036854775808..9223372036854775807, unit: 0..65535, index: 0..65535) -> string {
     uses [];
     updates position[0] = j;
-    updates capacity[0] = j >= 0 && descriptor == 0 && minimum >= 0 && maximum >= 1 && maximum <= 1048576 &&
-        (unit == 0 || unit == index) ? maximum : capacity[0];
+    updates maxCells[0] = j >= 0 && descriptor == 0 && minimum >= 0 && maximum >= 1 && maximum <= 1048576 &&
+        (unit == 0 || unit == index) ? maximum : maxCells[0];
     ensures result == (j < 0 ? "unknown-value" : descriptor != 0 ? "array-length" :
         minimum < 0 || maximum < 1 || maximum > 1048576 ? "array-size" :
         unit != 0 && unit != index ? "index-unit" : "");
 }
 proc heapExtent implements HeapExtent {
     [position,j] position[0] = j;
-    [j] if (j < 0) { [capacity] capacity[0] = capacity[0]; [] return "unknown-value"; }
+    [j] if (j < 0) { [maxCells] maxCells[0] = maxCells[0]; [] return "unknown-value"; }
     [descriptor,minimum,maximum,unit,index] var status: string =
         descriptor != 0 ? "array-length" :
         minimum < 0 || maximum < 1 || maximum >= 1048577 ? "array-size" :
         unit != 0 && unit != index ? "index-unit" : "";
-    [capacity,maximum,status] capacity[0] = status == "" ? maximum : capacity[0];
+    [maxCells,maximum,status] maxCells[0] = status == "" ? maximum : maxCells[0];
     [status] return status;
 }
 
@@ -1125,21 +1125,21 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
                     [rhs,i] var guard = rhs[i];
                     [stLine,i] var at = stLine[i];
                     [env,lengthSlot,dest] var requested = env[lengthSlot[dest]];
-                    [env,memOffset,dest] var capacity = env[memOffset[dest]/2];
+                    [env,memOffset,dest] var reservedSize = env[memOffset[dest]/2];
                     [op,rhs,dest,target] var owner = op[rhs[dest]]=="id" ? target[rhs[dest]] : 0;
                     [owner,env,lengthSlot] var prior = owner ? env[lengthSlot[owner]] : 0;
                     [owner,env,memOffset] var previous = owner ? env[memOffset[owner]/2] : 0;
                     // Equal capacities reuse the mapping and cannot fail
                     // after the logical length checks have passed.
-                    [compareValues,capacity,interval,at,guard,requested,owner,prior,previous] var success =
-                        compareValues(capacity,interval(1048576,0,2),3,at,guard,0) &&
-                        (requested==capacity || compareValues(requested,capacity,3,at,guard,0)) &&
+                    [compareValues,reservedSize,interval,at,guard,requested,owner,prior,previous] var success =
+                        compareValues(reservedSize,interval(1048576,0,2),3,at,guard,0) &&
+                        (requested==reservedSize || compareValues(requested,reservedSize,3,at,guard,0)) &&
                         (!owner || compareValues(prior,requested,3,at,guard,0)) &&
-                        (!owner || prior==previous && requested==capacity || compareValues(previous,capacity,3,at,guard,0)) &&
-                        (owner && compareValues(previous,capacity,2,at,guard,0) ||
+                        (!owner || prior==previous && requested==reservedSize || compareValues(previous,reservedSize,3,at,guard,0)) &&
+                        (owner && compareValues(previous,reservedSize,2,at,guard,0) ||
                             compareValues(interval(0,1,0),interval(1,0,2),2,at,guard,0));
                     [success] if (success) {
-                        [narrow,lo,capacity,hi] narrow(lo[capacity,1],hi[capacity,1],0,1048576);
+                        [narrow,lo,reservedSize,hi] narrow(lo[reservedSize,1],hi[reservedSize,1],0,1048576);
                         [narrow,lo,requested,hi] narrow(lo[requested,1],hi[requested,1],0,1048576);
                     }
                     [interval,success] v=interval(success,0,2);

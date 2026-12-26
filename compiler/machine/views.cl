@@ -188,9 +188,9 @@ unverified proc bindName(e,f,ctx,expected) uses [mRecordSymbol,realCast,outUnit,
             [named,lengthName,expected,k,d] if (named!=(lengthName[expected]!=0) || k=="id" && d>=16384 && lengthName[d]) {
                 [issue,at,name] issue(at,"slice-length",name);
             }
-            [d,lengthName,extent] var capacity = d>=16384 && lengthName[d] ? 1024 : extent[d];
-            [viewFault,k,d,accessState,slot,e,capacity,extent,expected,val,child,named] var fault =
-                viewFault(k,d,accessState[slot[e]],capacity,extent[expected],
+            [d,lengthName,extent] var availableCells = d>=16384 && lengthName[d] ? 1024 : extent[d];
+            [viewFault,k,d,accessState,slot,e,availableCells,extent,expected,val,child,named] var fault =
+                viewFault(k,d,accessState[slot[e]],availableCells,extent[expected],
                           named ? 1 : k=="slice" ? val[child[e*8+1]] : extent[d]);
             [fault] if (fault!="") { [issue,at,fault,name] issue(at,fault,name); }
             [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
