@@ -69,6 +69,19 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
                     } else {
                         [category] if (category==2) {
                             [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
+                            // A point between digits starts a binary64 fraction, so a
+                            // range keeps both of its points. Graphs quote the spelling.
+                            [mode,byte,src,i,digit] if (mode==1 && byte(src,i)==46 && digit(byte(src,i+1))) {
+                                [i] i = i+1;
+                                [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
+                                [byte,src,i] if (byte(src,i)==101 || byte(src,i)==69) {
+                                    [byte,src,i] var mark = byte(src,i+1)==43 || byte(src,i+1)==45 ? i+2 : i+1;
+                                    [digit,byte,src,mark] if (digit(byte(src,mark))) {
+                                        [mark] i = mark;
+                                        [digit,byte,src,i] while (digit(byte(src,i))) { [i] i = i+1; }
+                                    }
+                                }
+                            }
                         } else { [a,width] i = a+width; }
                     }
                     [part,src,a,i] spelling = part(src,a,i-a);
@@ -236,7 +249,27 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
     }
     [e] return e;
 }
-unverified proc primary(depth,level) uses [readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
+// The cursor is at a binary64 spelling. A source minus was consumed by the
+// caller and becomes part of the literal. The spelling is left in realEdge.
+unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,realParse,realNone,issue,row,readWord,realEdge] {
+    [tokenText,currentToken] var spelling = tokenText(currentToken[0]);
+    [minus] if (minus) {
+        [capture] capture(); [put] put("-"); [put,spelling] put(spelling);
+        [finish] spelling = finish();
+    }
+    [realParse,spelling] var key = realParse(spelling);
+    [key,realNone] if (key==realNone()) { [issue,row,currentToken,spelling] issue(row(currentToken),"f64-literal",spelling); }
+    [readWord] readWord(0);
+    [realEdge,spelling] realEdge[0] = spelling;
+    [key] return key;
+}
+// A negative literal is one node. Its value is the ordered key.
+unverified proc realLiteral(minus,at) uses [realWord,make,realText,realEdge] {
+    [make,realWord,minus,at] var e = make("num",realWord(minus),at);
+    [realText,e,realEdge] realText[e] = realEdge[0];
+    [e] return e;
+}
+unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [readWord] if (readWord("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -248,12 +281,14 @@ unverified proc primary(depth,level) uses [readOperands,row,readWord,parseExpr,n
     [family] if (family>=5) {
         [readWord] readWord(0);
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
+            [realToken,tokenText,currentToken] if (realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(1,at); }
             [make,integer,at] return make("num",integer(1),at);
         }
         [readOperands,family,prefix,at,parseExpr,depth,level] return readOperands(
             family==6 ? "neg" : prefix,-parseExpr(8,depth+1,level+1),at,0,level,0);
     }
     [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
+    [category,realToken,tokenText,currentToken] if (category==2 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
     [category] if (category==2) { [make,integer,at] return make("num",integer(0),at); }
     [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at); }
     [readWord] var name = readWord(-2);

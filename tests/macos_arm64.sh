@@ -128,6 +128,9 @@ printf '\n' | reject 1 'cannot write output' "$third" build examples/checkout.cl
     --strict --incremental -o "$work/repeated"
 cmp "$work/checkout" "$work/repeated"
 
+# Binary64 is checked on every host and lowered on AMD64 only.
+native "$third" check examples/f64.cl --strict > /dev/null
+reject 1 'f64-target macos-arm64' "$third" build examples/f64.cl mix --strict -o "$work/invalid"
 reject 1 postcondition "$third" build examples/wrong.cl absolute --strict -o "$work/invalid"
 reject 1 unique-intent-required "$third" build examples/guarantees.cl gap --strict -o "$work/invalid"
 test ! -e "$work/invalid"

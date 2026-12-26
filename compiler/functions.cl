@@ -38,11 +38,12 @@ unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
         need(":") : issue(row(currentToken),"expected-field",key);
 }
 // Depth zero selects the source parser. Graph roots start at one.
-unverified proc graphExpr(depth) uses [readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
+unverified proc graphExpr(depth) uses [realToken,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
     [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
     [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(-2),at); }
+    [tokenKind,realToken,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
     [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at); }
     [readWord] var k = readWord(-1);
     [graphTag,k] var form = graphTag(k);
@@ -55,7 +56,49 @@ unverified proc graphExpr(depth) uses [readOperands,parseExpr,graphTag,issue,row
     [readOperands,k,form,readWord,at,depth] return readOperands(k,form>=8 ? readWord(-2) : 0,at,depth,depth-1,form);
 }
 buffer intentIndex[65536];
-unverified proc bounds(s,p) uses [strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
+// One endpoint of a range. A binary64 spelling yields its key and
+// leaves the text in realEdge. An integer endpoint clears it.
+unverified proc rangeEdge() uses [wire,realEdge,readWord,tokenKind,currentToken,realToken,tokenText,realWord,integer] {
+    [wire] var json = wire[0]!=0;
+    [realEdge] realEdge[0] = 0;
+    [json,readWord] var minus = !json && readWord("-");
+    [tokenKind,currentToken,json,realToken,tokenText] if (tokenKind(currentToken[0])==(json ? 3 : 2) && realToken(tokenText(currentToken[0]))) {
+        [realWord,minus] return realWord(minus);
+    }
+    [minus,integer] return minus ? integer(1) : integer(2);
+}
+// Both endpoints of a declared range, or the keyword f64 for every finite
+// value. The low bound is returned and the high bound left in realEdge[1].
+// Row zero records the output of signature s. A local row has no signature.
+unverified proc rangeBounds(d,s) uses [wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
+    [wire] var json = wire[0]!=0;
+    [] var lowBound = -9218868437227405311;
+    [] var highBound = 9218868437227405311;
+    [] var lowText = "-1.7976931348623157e308";
+    [] var highText = "1.7976931348623157e308";
+    [json,typeToken,currentToken] if (!json && typeToken(currentToken,0,"f64")) { [readWord] readWord(0); }
+    else {
+        [rangeEdge] lowBound = rangeEdge();
+        [realEdge] lowText = realEdge[0];
+        [need,json] need(json ? "," : "..");
+        [rangeEdge] highBound = rangeEdge();
+        [realEdge] highText = realEdge[0];
+        [lowText,highText] if ((lowText!=0)!=(highText!=0)) { [error] error("range"); }
+    }
+    [s,lowText,wide] if (s && lowText && !wide[s]) { [error] error("f64-width"); }
+    [d] if (d) {
+        [realVar,d,lowText] realVar[d] = lowText!=0;
+        [realLow,d,lowText] realLow[d] = lowText;
+        [realHigh,d,highText] realHigh[d] = highText;
+        [s] if (!s) { [realTyped,d] realTyped[d] = 1; }
+    } else {
+        [realOutLow,s,lowText] realOutLow[s] = lowText;
+        [realOutHigh,s,highText] realOutHigh[s] = highText;
+    }
+    [realEdge,highBound] realEdge[1] = highBound;
+    [lowBound] return lowBound;
+}
+unverified proc bounds(s,p) uses [rangeBounds,realEdge,parameterRow,strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.
     [wire] var json = wire[0]!=0;
@@ -67,9 +110,8 @@ unverified proc bounds(s,p) uses [strings,typeToken,currentToken,readWord,wide,p
         [readWord] readWord(0);
         [strings] strings[0] = 1;
     } else {
-        [integer] lowBound = integer(2);
-        [need,json] need(json ? "," : "..");
-        [integer] highBound = integer(2);
+        [rangeBounds,p,parameterRow,s] lowBound = rangeBounds(p ? parameterRow(p) : 0,s);
+        [realEdge] highBound = realEdge[1];
         [dimension] tag = dimension(1);
     }
     [json] if (json) { [need] need("]"); }

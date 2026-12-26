@@ -19,6 +19,115 @@ buffer varLine[16384];
 
 // Both input formats register through the same two-way map.
 buffer bufIndex[65536];
+// A vector statement names lanes with slices: target[start, W] = value,
+// where every slice outside a call argument has the same literal width W.
+// It stands for W ordinary statements in ascending lane order. In lane j a
+// slice a[s, W] is the element a[s + j], and all other operands are repeated.
+// A scalar target folds the lanes in order. The prover, the reports and the
+// backends see only the expanded statements.
+buffer laneArgs[520];
+unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth] {
+    [op,e] var k = op[e];
+    [k] if (k=="slice") {
+        [laneWidth,child,e] if (laneWidth(child[e*8],0)) { [] return -1; }
+        [inCall,val,child,e] return inCall ? 0 : val[child[e*8+1]];
+    }
+    [] var w = 0;
+    [] var j = 0;
+    [j,count,e] while (j<count[e]) {
+        [laneWidth,child,e,j,k] var inner = laneWidth(child[e*8+j],k=="call");
+        [inner,w] if (inner<0 || inner && w && inner!=w) { [] return -1; }
+        [inner] if (inner) { [inner] w = inner; }
+        [j] j = j+1;
+    }
+    [w] return w;
+}
+unverified proc laneNode(k,v,at,n,level) uses [make,laneArgs,childEdge,attachOperand,count,height,child,eTop,issue] {
+    [make,k,v,at] var e = make(k,v,at);
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [laneArgs,level,j] var a = laneArgs[level*8+j];
+        [childEdge,e,j] var edgeId = childEdge(e,j);
+        [attachOperand,count,e,height,child,edgeId,eTop,a] var attached = attachOperand(
+            count[e,1],height[e,1],child[edgeId,1],e,eTop[0],a,height[a],edgeId);
+        [attached] if (!attached) { [issue,at] issue(at,"limit","expression height"); }
+        [j] j = j+1;
+    }
+    [e] return e;
+}
+unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realText,make,laneArgs,laneNode,laneCopy,issue] {
+    [op,e] var k = op[e];
+    [loc,e] var at = loc[e];
+    [level] if (level>=60) { [issue,at] issue(at,"limit","expression height"); }
+    [k,keep] if (k=="slice" && !keep) {
+        [child,e] var start = child[e*8];
+        [op,start,realText] if (op[start]=="num" && !realText[start]) {
+            [laneArgs,level,make,val,start,lane,at] laneArgs[level*8] = make("num",val[start]+lane,at);
+        } else {
+            [laneCopy,start,lane,level] var base = laneCopy(start,lane,level+2,0);
+            [lane] if (lane) {
+                [laneArgs,level,base] laneArgs[level*8+8] = base;
+                [laneArgs,level,make,lane,at] laneArgs[level*8+9] = make("num",lane,at);
+                [laneNode,at,level] base = laneNode("+",0,at,2,level+1);
+            }
+            [laneArgs,level,base] laneArgs[level*8] = base;
+        }
+        [laneNode,val,e,at,level] return laneNode("at",val[e],at,1,level);
+    }
+    [count,e] var n = count[e];
+    [] var j = 0;
+    [j,n] while (j<n) {
+        [laneCopy,child,e,j,lane,level,k] var copy = laneCopy(child[e*8+j],lane,level+1,k=="call");
+        [laneArgs,level,j,copy] laneArgs[level*8+j] = copy;
+        [j] j = j+1;
+    }
+    [laneNode,k,val,e,at,n,level] var r = laneNode(k,val[e],at,n,level);
+    [realText,r,e] realText[r] = realText[e];
+    [r] return r;
+}
+// An exempt body has no declared kinds, so a binary64 literal in it would
+// be computed with as its integer key. Reject the literal instead.
+unverified proc realForbid(e) uses [op,realText,issue,loc,count,child,realForbid] {
+    [e] if (!e) { [] return 0; }
+    [op,e,realText] if (op[e]=="num" && realText[e]) { [issue,loc,e] issue(loc[e],"type","f64 in unverified definition"); }
+    [] var j = 0;
+    [j,count,e] while (j<count[e]) {
+        [realForbid,child,e,j] realForbid(child[e*8+j]);
+        [j] j = j+1;
+    }
+    [] return 0;
+}
+// Called once for each parsed statement, before it is linked to the next.
+// The result is the last statement of the expansion, or the statement itself.
+unverified proc laneExpand(i,safe) uses [realForbid,wire,lhs,rhs,op,val,child,laneWidth,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+    [safe] if (!safe) { [realForbid,lhs,i] realForbid(lhs[i]); [realForbid,rhs,i] realForbid(rhs[i]); }
+    [action,i,wire,safe] if (action[i]!="set" || wire[0] || !safe) { [i] return i; }
+    [lhs,i] var sink = lhs[i];
+    [rhs,i] var value = rhs[i];
+    [laneWidth,value] var w = laneWidth(value,0);
+    [op,sink,val,child] var declared = op[sink]=="slice" ? val[child[sink*8+1]] : 0;
+    [w,declared] if (w<0 || w && declared && w!=declared) { [issue,stLine,i] issue(stLine[i],"lane-width","slices differ"); }
+    [declared,w] var lanes = declared ? declared : w;
+    [lanes] if (!lanes) { [i] return i; }
+    [i] var r = i;
+    [] var j = 0;
+    [j,lanes] while (j<lanes) {
+        [j] if (j) {
+            [storeRow,stTop] var next = storeRow(stTop,16383);
+            [next] if (!next) { [error] error("limit"); }
+            [stLine,next,i] stLine[next] = stLine[i];
+            [action,next] action[next] = "set";
+            // Every lane reads and writes the same names, so the list is shared.
+            [deps,next,i] deps[next] = deps[i];
+            [after,r,next] after[r] = next;
+            [next] r = next;
+        }
+        [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0);
+        [rhs,r,laneCopy,value,j] rhs[r] = laneCopy(value,j,0,0);
+        [j] j = j+1;
+    }
+    [r] return r;
+}
 // Decode one row. A source expression statement begins with a name,
 // so its first expression is an assignment target or the complete call.
 unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
@@ -55,7 +164,7 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
     }
     [k] if (k=="set") {
         [json] if (json) { [graphExpr,json] first = graphExpr(json); }
-        [op,first] if (op[first]!="id" && op[first]!="at") { [error] error("assignment"); }
+        [op,first,json,safe] if (op[first]!="id" && op[first]!="at" && (json || !safe || op[first]!="slice")) { [error] error("assignment"); }
         [lhs,i,first] lhs[i] = first;
         [json] if (json) { [need] need(","); }
     }

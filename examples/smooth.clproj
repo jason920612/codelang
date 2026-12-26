@@ -1,0 +1,2 @@
+project ["smooth.cl"];
+events smooth(sample) reads [stdin] writes [stdout] invariant [];

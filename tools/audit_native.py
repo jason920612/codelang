@@ -331,8 +331,8 @@ WORD_INPUTS = {
     "manifest": [(0, -1), (5, -1)],
 }
 INTEGER_INPUTS = {
-    "primary": [1, 0], "graphProcs": [0], "graphExpr": [2], "bounds": [2, 2],
-    "graphFn": [2], "readRange": [0, 2, 2], "loadProgram": [3],
+    "primary": [1, 0], "graphProcs": [0], "graphExpr": [2], "rangeEdge": [1, 2],
+    "graphFn": [2], "readRange": [0], "loadProgram": [3],
 }
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
@@ -351,6 +351,16 @@ GRAPH_ROOTS = {"graphFn": (1, "json"), "graphBlock": (2, "json"),
                "readClause": (2, "json")}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
+
+
+# The largest finite binary64 value and its ordered key. Every binary64
+# range lies between the two signs of this key.
+REAL_LIMIT = 9218868437227405311
+REAL_LARGEST = "1.7976931348623157e308"
+
+
+def owners_of(procedures, name):
+    return {p["proc"] for p in procedures if name in p["uses"]}
 
 
 def trace_operand(node="e", position="j", total=None):
@@ -433,7 +443,7 @@ def check_expression_storage(procedures, buffers):
     require(len(loops) == 1 and loops[0][2][:3] == [
         ["var", "i", call("procBlock", "safe", "json")],
         ["if", "tail", [["set", at("after", "tail"), "i"]], [["set", "first", "i"]]],
-        ["set", "tail", "i"]], "graphBlock: incorrect statement linkage")
+        ["set", "tail", call("laneExpand", "i", "safe")]], "graphBlock: incorrect statement linkage")
 
     def check(name, args, body):
         proc = owners[name]
@@ -517,6 +527,13 @@ def check_expression_storage(procedures, buffers):
 
     token = at("currentToken")
     kind = call("tokenKind", token)
+    # A token with a point is a binary64 literal. The lexer admits one only
+    # in source, and a graph quotes it. It never reaches the integer reader.
+    real = call("realToken", call("tokenText", token))
+
+    def literal(minus):
+        return ["return", call("realLiteral", minus, "at")]
+
     inner = call("parseExpr", 8, depth, level)
     check("primary", "depth level", [
         position,
@@ -524,9 +541,10 @@ def check_expression_storage(procedures, buffers):
         ["var", "prefix", call("peek", "currentToken", text("$string"))],
         ["var", "family", call("operatorClass", call("byte", "prefix", 0), call("byte", "prefix", 1))],
         guard([">=", "family", 5], ["do", call("readWord", 0)],
-              guard(["&&", ["==", "family", 6], ["==", kind, 2]], leaf("num", call("integer", 1))),
+              guard(["&&", ["==", "family", 6], ["==", kind, 2]], guard(real, literal(1)), leaf("num", call("integer", 1))),
               ["return", operator(["?:", ["==", "family", 6], text("neg"), "prefix"], inner)]),
         ["var", "category", kind],
+        guard(["&&", ["==", "category", 2], real], literal(0)),
         guard(["==", "category", 2], leaf("num", call("integer", 0))),
         guard(["==", "category", 3], leaf("text", call("readWord", 0))),
         ["var", "name", call("readWord", -2)],
@@ -553,6 +571,7 @@ def check_expression_storage(procedures, buffers):
         position, guard([">", "depth", 64], fail("at", "limit", tall)),
         guard(["&&", ["==", kind, 3], call("alpha", call("byte", call("tokenText", token), 0))],
               leaf("id", call("readWord", -2))),
+        guard(["&&", ["==", kind, 3], real], literal(0)),
         guard(["!", take("[")], leaf("num", call("integer", 2))),
         ["var", "k", call("readWord", -1)], ["var", "form", call("graphTag", "k")],
         guard(named, need(",")),
@@ -560,9 +579,76 @@ def check_expression_storage(procedures, buffers):
         ["return", call("readOperands", "k", ["?:", named, call("readWord", -2), 0],
                         "at", "depth", ["-", "depth", 1], "form")]])
 
+    # One reader consumes a binary64 token. The literal node holds its key
+    # and the spelling recorded for exactly that node.
+    spelled = ["set", "spelling", call("finish")]
+    check("realWord", "minus", [
+        ["var", "spelling", call("tokenText", token)],
+        guard("minus", ["do", call("capture")], ["do", call("put", text("-"))], ["do", call("put", "spelling")], spelled),
+        ["var", "key", call("realParse", "spelling")],
+        guard(["==", "key", call("realNone")], fail(call("row", "currentToken"), "f64-literal", "spelling")),
+        ["do", call("readWord", 0)], ["set", at("realEdge"), "spelling"], ["return", "key"]])
+    check("realLiteral", "minus at", [
+        ["var", "e", call("make", text("num"), call("realWord", "minus"), "at")],
+        ["set", at("realText", "e"), at("realEdge")], ["return", "e"]])
+    check("rangeEdge", "", [
+        ["var", "json", ["!=", at("wire"), 0]], ["set", at("realEdge"), 0],
+        ["var", "minus", ["&&", ["!", "json"], take("-")]],
+        guard(["&&", ["==", kind, ["?:", "json", 3, 2]], real], ["return", call("realWord", "minus")]),
+        ["return", ["?:", "minus", call("integer", 1), call("integer", 2)]]])
+    require(owners_of(procedures, "realWord") == {"realLiteral", "rangeEdge"} and
+            owners_of(procedures, "realLiteral") == {"primary", "graphExpr"}, "unexpected binary64 literal reader")
+
+    # A lane copy builds new nodes bottom-up with the parser's own verified
+    # operations. Operands wait in a private frame of eight slots per level
+    # and are attached in order to a parent allocated after them.
+    def frame(position):
+        return at("laneArgs", ["+", ["*", "level", 8], position] if position else ["*", "level", 8])
+
+    check("laneNode", "k v at n level", [
+        ["var", "e", call("make", "k", "v", "at")], ["var", "j", 0],
+        ["while", ["<", "j", "n"], [
+            ["var", "a", frame("j")],
+            ["var", "edgeId", call("childEdge", "e", "j")],
+            ["var", "attached", call("attachOperand", cell("count", "e"), cell("height", "e"),
+                                     cell("child", "edgeId"), "e", top, "a", at("height", "a"), "edgeId")],
+            guard(["!", "attached"], fail("at", "limit", tall)), ["set", "j", ["+", "j", 1]]]],
+        ["return", "e"]])
+    start = at("child", ["*", "e", 8])
+    shifted = [["set", frame(8), "base"], ["set", frame(9), call("make", text("num"), "lane", "at")],
+               ["set", "base", call("laneNode", text("+"), 0, "at", 2, ["+", "level", 1])]]
+    element = guard(["&&", ["==", "k", text("slice")], ["!", "keep"]],
+        ["var", "start", start],
+        ["if", ["&&", ["==", at("op", "start"), text("num")], ["!", at("realText", "start")]],
+         [["set", frame(0), call("make", text("num"), ["+", at("val", "start"), "lane"], "at")]],
+         [["var", "base", call("laneCopy", "start", "lane", ["+", "level", 2], 0)],
+          guard("lane", *shifted), ["set", frame(0), "base"]]],
+        ["return", call("laneNode", text("at"), at("val", "e"), "at", 1, "level")])
+    check("laneCopy", "e lane level keep", [
+        ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
+        guard([">=", "level", 60], fail("at", "limit", tall)), element,
+        ["var", "n", at("count", "e")], ["var", "j", 0],
+        ["while", ["<", "j", "n"], [
+            ["var", "copy", call("laneCopy", at("child", ["+", ["*", "e", 8], "j"]), "lane", ["+", "level", 1],
+                                 ["==", "k", text("call")])],
+            ["set", frame("j"), "copy"], ["set", "j", ["+", "j", 1]]]],
+        ["var", "r", call("laneNode", "k", at("val", "e"), "at", "n", "level")],
+        ["set", at("realText", "r"), at("realText", "e")], ["return", "r"]])
+    require(buffers.get("laneArgs") == 65 * 8 and owners_of(procedures, "laneArgs") == {"laneNode", "laneCopy"} and
+            owners_of(procedures, "laneNode") == {"laneCopy"} and
+            owners_of(procedures, "laneCopy") == {"laneCopy", "laneExpand"}, "unexpected lane copy client")
+
+    # The binary64 pass replaces an arithmetic tag by its binary64 tag on
+    # a node it has classified. No other pass rewrites a parsed node.
+    renamed = [s[1:] for s in graph_statements(owners["classifyNode"]["body"])
+               if s[1] in ("var", "set") and (s[2] == "renamed" or s[2] == at("op", "e"))]
+    require(renamed == [["var", "renamed", call("realRename", "k")], ["set", at("op", "e"), "renamed"]],
+            "classifyNode: incorrect binary64 operator")
+
     # Outside these bodies, only indexed reads are needed. Inspect whole
     # arrays and slices as well as assignment targets and nested calls.
     roots = {}
+    builders = {"realLiteral", "laneNode", "laneCopy"}
     internal = {"make", "primary", "parseExpr", "readOperands"}
     views = {"traceExpr": [trace_operand(total="operands")], "isolate": [trace_operand("basis", 0)],
              "havocBlock": [trace_operand("e", ["-", "p", ["*", "s", 8]]), trace_operand("e", "argIndex")],
@@ -589,11 +675,12 @@ def check_expression_storage(procedures, buffers):
             inspect(arg)
 
     for owner, proc in owners.items():
-        if owner in internal or owner == "graphExpr":
+        if owner in internal or owner in builders or owner == "graphExpr":
             continue
         for stmt in graph_statements(proc["body"]):
             if stmt[1] == "set" and isinstance(stmt[2], list):
-                require(stmt[2][1] not in layout, owner + ": unexpected expression table write")
+                require(stmt[2][1] not in layout or owner == "classifyNode" and stmt[2:] == [at("op", "e"), "renamed"],
+                        owner + ": unexpected expression table write")
             for expr in stmt[2:] if stmt[1] in ("var", "set") else stmt[2:3]:
                 inspect(expr)
     require(roots == {name: spec[0] for name, spec in GRAPH_ROOTS.items()}, "incorrect external expression roots")
@@ -687,18 +774,22 @@ def check_graph_expression(procedures):
     named = [">=", call("graphTag", "k"), 8]
     child = at("child", ["+", ["*", "e", 8], "j"])
     expr = owners["showExpr"]
+    # A binary64 operator prints as the integer operator it was written
+    # with. A binary64 literal prints its recorded spelling, never its key.
+    spelling = at("realText", "e")
     head = ["if", graph, [
         put("["), ["do", call("quote", ["?:", tag("neg"), ["text", "-"], "k"])],
         guard(named, put(","), ["do", call("quote", "v")])],
         [["stream", call("put", call("callHead", "v", native))]]]
     comma = ["?:", graph, ["text", ","], ["?:", "j", ["text", ", "], ["text", ""]]]
     require(expr["args"] == ["e", "mode"] and operations(expr["body"][:8]) == [
-        ["var", "k", at("op", "e")], ["var", "idx", at("slot", "e")], ["var", "v", at("val", "e")],
+        ["var", "k", call("realSpelling", at("op", "e"))], ["var", "idx", at("slot", "e")], ["var", "v", at("val", "e")],
         ["var", "native", [">=", "mode", 2]],
         guard(owns,
               guard(["&&", ["&&", ["!=", "k", ["text", "call"]], ["!=", "k", ["text", "span"]]], ["!", ["&&", tag("+"), ["==", "idx", 3]]]],
                     put("cl_text_join("), ["do", call("showExpr", "e", 2)], ["return", call("put", ["text", ',"")'])])),
-        guard(tag("num"), guard(native, put("(")),
+        guard(tag("num"), guard(spelling, ["return", ["?:", "mode", call("quote", spelling), call("put", spelling)]]),
+              guard(native, put("(")),
               stream_number("v", "mode"),
               ["return", ["?:", native, call("put", ["text", ")"]), 0]]),
         guard(tag("id"), guard(native, put("v"), ["return", call("num", "idx")]),
@@ -1822,8 +1913,9 @@ def check_value_arguments(procedures):
 TOKEN_READERS = {
     "error": ["tokenText"], "readWord": ["tokenKind", "tokenText"],
     "integer": ["tokenText", "tokenKind"],
-    "primary": ["tokenKind"] * 2, "procBlock": ["tokenKind", "tokenText", "tokenText"],
-    "graphExpr": ["tokenKind", "tokenText"], "readFn": ["tokenText"],
+    "primary": ["tokenKind", "tokenText"] * 2, "procBlock": ["tokenKind", "tokenText", "tokenText"],
+    "graphExpr": ["tokenKind", "tokenText"] * 2, "readFn": ["tokenText"],
+    "realWord": ["tokenText"], "rangeEdge": ["tokenKind", "tokenText"],
 }
 TOKEN_QUERIES = {
     # Counts of row and peek at direct callers, including nested calls.
@@ -1833,9 +1925,9 @@ TOKEN_QUERIES = {
     "readParams": (1, 0), "readIntent": (1, 0),
     "readFn": (2, 0), "graphFn": (2, 0), "readPure": (0, 1),
     "readClause": (1, 0), "dimension": (1, 0), "graphBlock": (2, 1), "graphProcs": (1, 1),
-    "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
+    "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4), "realWord": (1, 0),
 }
-TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", *TOKEN_READERS, *TOKEN_QUERIES)))
+TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", "rangeBounds", *TOKEN_READERS, *TOKEN_QUERIES)))
 TOKEN_FUNCTIONS = ("row", "peek", "typeToken", "sourceSection", "nextToken", "setToken", "pop")
 
 
@@ -2413,7 +2505,9 @@ def check_streams(procedures, bodies):
     serial = call("showC", "f", 0)
     check_sites(procedures, "showC", {"emitUnit": [["do", serial], ["return", serial]],
                                        "emitModule": [["do", call("showC", "f", 1)]]})
+    # No C is produced for a definition that computes with binary64.
     require(bodies["emitUnit"] == [
+        ["if", at("realUse", "f"), [["do", call("issue", at("fnLine", "f"), ["text", "f64-target"], ["text", "c"])]], []],
         ["if", at("incremental"), [
             ["var", "group", ["+", 3, raw]], ["var", "name", at("fnName", "f")],
             ["do", call("bodyKey", "f")],
@@ -2700,9 +2794,12 @@ def check_reports(procedures, bodies):
     def spelling(graph, source):
         return ["?:", "json", ["text", graph], ["text", source]]
 
-    def bounds(low, high, unit):
-        return [stream_number(low, "json"), output(spelling(",", "..")),
-                stream_number(high, "json"), stream("showUnit", unit, "json")]
+    # A binary64 range prints its two recorded spellings. Its integer keys
+    # are never printed as a declared range.
+    def bounds(low, high, unit, kind, first, last):
+        return [["if", kind, [["do", call("realRange", first, last, "json")]],
+                 [stream_number(low, "json"), output(spelling(",", "..")), stream_number(high, "json")]],
+                stream("showUnit", unit, "json")]
 
     # link publishes all three fields of each formal in its declaration row.
     # Only locals have a typed[] entry or a named length.
@@ -2717,7 +2814,7 @@ def check_reports(procedures, bodies):
                 ["var", "u", at("varUnit", "i")],
                 when(["==", "u", text], ["return", call("put", as_text)]),
                 stream("rangeHead", *view, at("lengthName", "i"), "json", formal),
-                *bounds(at("varLo", "i"), at("varHi", "i"), "u"),
+                *bounds(at("varLo", "i"), at("varHi", "i"), "u", at("realVar", "i"), at("realLow", "i"), at("realHigh", "i")),
                 when("json", stream("rangeTail", *view, ["==", "u", 0], formal)),
                 ["return", 0]], "showRange: inconsistent declaration row or range")
 
@@ -2754,7 +2851,7 @@ def check_reports(procedures, bodies):
                      ["return", 0]),
                 output(spelling('],"output":[', ") -> ")),
                 ["if", ["==", result_unit, text], [output(spelling('"string"', "string"))],
-                 bounds(at("outLo", "s"), at("outHi", "s"), result_unit)],
+                 bounds(at("outLo", "s"), at("outHi", "s"), result_unit, at("realOutLow", "s"), at("realOutLow", "s"), at("realOutHigh", "s"))],
                 ["return", 0]], "showContract: inconsistent input, output or arithmetic mode")
 
     walk = bodies["showSource"]
@@ -2852,9 +2949,13 @@ def check_format_output(procedures):
     left, right = at("lhs", "i"), at("rhs", "i")
     writers = [(p["proc"], s[2], s[3]) for p in procedures for s in graph_statements(p["body"])
                if s[1] == "set" and isinstance(s[2], list) and s[2][:2] == ["at", "lhs"]]
-    require(writers == [("procBlock", left, "first")], "unexpected assignment operand writer")
+    # A vector statement is a checked source assignment whose target may be
+    # a slice. Its expansion gives every lane a copied element target.
+    lane = ("laneExpand", at("lhs", "r"), call("laneCopy", "sink", "j", 0, 0))
+    require(writers == [lane, ("procBlock", left, "first")], "unexpected assignment operand writer")
     branches = [s for s in bodies["procBlock"] if s[:2] == ["if", kind("set")]]
-    valid = ["&&", ["!=", at("op", "first"), ["text", "id"]], ["!=", at("op", "first"), ["text", "at"]]]
+    valid = ["&&", ["&&", ["!=", at("op", "first"), ["text", "id"]], ["!=", at("op", "first"), ["text", "at"]]],
+             ["||", ["||", "json", ["!", "safe"]], ["!=", at("op", "first"), ["text", "slice"]]]]
     require(branches == [guard(kind("set"), guard("json", ["set", "first", call("graphExpr", "json")]),
                                guard(valid, ["do", call("error", ["text", "assignment"])]),
                                ["set", left, "first"], guard("json", ["do", call("need", ["text", ","])]))],
@@ -2946,7 +3047,7 @@ def check_format_output(procedures):
 
 UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
 FACTOR_STEPS = ("beginFactor", "scanFactor", "insertFactor")
-UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
+UNIT_PROCEDURES = ("rangeBounds", "emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "canonicalUnit", "dimension", "bounds", "readParams", "readRange", "parseFactors", "bindFlow", "bindName")
 
 
@@ -3530,8 +3631,10 @@ def check_unit_storage(procedures, buffers):
             outer[1] == do("put", call("emitJoin", at("ownedText"), ["!", "cmd"])) and
             entry[10] == entry_call_site(), "unowned module result")
     require(expr[7][2][-1] == call_close(), "wrong C string value or lifetime")
+    # Units are checked before the binary64 pass renames an operator, and a
+    # renamed operator keeps the unit rule of the one it was written as.
     require(bodies["measure"] == [
-        ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
+        ["var", "k", call("realSpelling", at("op", "e"))], ["var", "at", at("loc", "e")],
         guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
         guard(kind("call"), ["var", "s", at("spec", slot)], ["var", "j", 0],
               ["while", ["<", "j", at("count", "e")], [
@@ -3576,20 +3679,22 @@ def check_unit_storage(procedures, buffers):
         ["set", "i", at("after", "i")]]], ["return", 0]], "incorrect statement unit")
     line, declared = at("nodeLine", "i"), at("declaredUnit", "i")
     split = at("splitSlot", "f")
+    # Both exits classify the definition once every unit has been checked.
+    classified = ["return", call("classifyFn", "f", "s")]
     require(bodies["checkUnits"] == [
         guard(["&&", ["&&", at("split", "f"), [">=", split, 0]],
                ["==", at("paramUnit", ["+", ["*", "s", 8], split]), marker]],
               do("issue", at("fnLine", "f"), text("type"), text("split string"))),
         guard(["==", at("outUnit", "s"), marker], owned),
         guard(at("pre", "s"), ["do", measure(at("pre", "s"))]), ["do", measure(at("post", "s"))],
-        guard(at("body", "f"), ["return", call("measureBlock", at("body", "f"), "f")]),
+        guard(at("body", "f"), do("measureBlock", at("body", "f"), "f"), classified),
         ["var", "j", 0], ["while", ["<", "j", at("nodeCount", "f")], [
             ["var", "i", at("order", ["+", ["*", "f", 32], "j"])], ["var", "u", measure(at("nodeExpr", "i"))],
             guard(["==", "u", marker], owned),
             ["if", ["==", at("nodeName", "i"), text("result")],
              [["set", at("nodeUnit", "i"), pair(at("outUnit", "s"), "u", pos=line)]],
              [guard(declared, ["set", "u", pair(declared, "u", pos=line)]),
-              ["set", at("nodeUnit", "i"), call("concreteUnit", "u")]]], step]], ["return", 0]],
+              ["set", at("nodeUnit", "i"), call("concreteUnit", "u")]]], step]], classified],
         "incorrect contract or dataflow unit")
     require(bodies["bindUpdate"][2][2][-3:-1] == [
         ["do", pair(at("indexUnit", parameter_row("p")), measure(at("updateIndex", "u")))],
@@ -3664,6 +3769,27 @@ def check_unit_storage(procedures, buffers):
         return ["set", "valid", call("storeBounds", *cells, "lowBound", "highBound", "tag", at("wide", "s"))]
 
     graph_mode = ["var", "json", ["!=", at("wire"), 0]]
+    # One reader serves every declared numeric range. Both endpoints have
+    # the same kind, and the row or output records the binary64 spellings.
+    edge = call("rangeEdge")
+    whole = ["&&", ["!", "json"], call("typeToken", "currentToken", 0, text("f64"))]
+    mixed = ["!=", ["!=", "lowText", 0], ["!=", "highText", 0]]
+    require(owners_of(procedures, "rangeBounds") == {"bounds", "readRange"} and
+            owners_of(procedures, "rangeEdge") == {"rangeBounds"} and
+            [p["args"] for p in procedures if p["proc"] == "rangeBounds"] == [["d", "s"]] and
+            bodies["rangeBounds"] == [
+        graph_mode, ["var", "lowBound", str(-REAL_LIMIT)], ["var", "highBound", str(REAL_LIMIT)],
+        ["var", "lowText", text("-" + REAL_LARGEST)], ["var", "highText", text(REAL_LARGEST)],
+        ["if", whole, [do("readWord", 0)], [
+            ["set", "lowBound", edge], ["set", "lowText", at("realEdge")],
+            do("need", ["?:", "json", text(","), text("..")]),
+            ["set", "highBound", edge], ["set", "highText", at("realEdge")],
+            guard(mixed, do("error", text("range")))]],
+        guard(["&&", ["&&", "s", "lowText"], ["!", at("wide", "s")]], do("error", text("f64-width"))),
+        ["if", "d", [["set", at("realVar", "d"), ["!=", "lowText", 0]], ["set", at("realLow", "d"), "lowText"],
+                     ["set", at("realHigh", "d"), "highText"], guard(["!", "s"], ["set", at("realTyped", "d"), 1])],
+         [["set", at("realOutLow", "s"), "lowText"], ["set", at("realOutHigh", "s"), "highText"]]],
+        ["set", at("realEdge", 1), "highBound"], ["return", "lowBound"]], "rangeBounds: incorrect declared endpoints")
     is_string = call("typeToken", "currentToken", "json", text("string"))
     enable = [do("readWord", 0), ["set", at("strings"), 1]]
     require({p["proc"] for p in procedures if "storeBounds" in p["uses"]} == {"bounds", "readRange"}
@@ -3671,8 +3797,8 @@ def check_unit_storage(procedures, buffers):
         graph_mode, guard("json", do("need", text("["))),
         ["var", "lowBound", 0], ["var", "highBound", 4096 * 131072], ["var", "tag", marker],
         ["if", is_string, enable, [
-            ["set", "lowBound", call("integer", 2)], do("need", ["?:", "json", text(","), text("..")]),
-            ["set", "highBound", call("integer", 2)], ["set", "tag", call("dimension", 1)]]],
+            ["set", "lowBound", call("rangeBounds", ["?:", "p", parameter_row("p"), 0], "s")],
+            ["set", "highBound", at("realEdge", 1)], ["set", "tag", call("dimension", 1)]]],
         guard("json", do("need", text("]"))), ["var", "valid", 0],
         ["if", "p", [publish("p", "lower", "upper", "paramUnit")], [publish("s", "outLo", "outHi", "outUnit")]],
         guard(["!", "valid"], do("error", text("range"))), ["return", 0]], "bounds: incorrect declared interval")
@@ -3719,8 +3845,8 @@ def check_unit_storage(procedures, buffers):
     tags = guard(take(","), ["set", at("varUnit", "i"), ["?:", take("null"), 0, call("dimension", 0)]],
                  unit("indexUnit", "i", 1),
                  guard(["&&", ["&&", index, ["!", extent]], ["!", length]], do("error", text("index-unit"))))
-    numeric = [["set", low, call("integer", 2)], do("need", delimiter(",", "..")),
-               ["set", high, call("integer", 2)], guard([">", low, high], do("error", text("range"))),
+    numeric = [["set", low, call("rangeBounds", "i", 0)],
+               ["set", high, at("realEdge", 1)], guard([">", low, high], do("error", text("range"))),
                ["if", "json", [tags], [unit("varUnit", "i", 1)]]]
     require(bodies["readRange"] == [
         graph_mode, ["var", "owner", call("cellOwner", "i")],
@@ -4407,7 +4533,18 @@ def check_lexer(bodies):
                 ["set", "ch", current]]],
             ["set", "spelling", call("decode", call("part", "src", ["+", "a", 1], ["-", size, 1]))], more]
     name = [*name_scan("src", "a", "i", 1), guard(["<", "used", -1], issue("limit", "name"))]
-    other = ["if", ["==", "category", 2], [["while", call("digit", current), [more]]],
+    # A source number continues through a fraction, which needs a digit on
+    # both sides of its point, and then through a complete exponent. A graph
+    # has no such token, and an incomplete suffix is left for the parser.
+    digits = ["while", call("digit", current), [more]]
+    following = byte(["+", "i", 1])
+    signed = ["||", ["==", following, ord("+")], ["==", following, ord("-")]]
+    exponent = guard(["||", ["==", current, ord("e")], ["==", current, ord("E")]],
+                     ["var", "mark", ["?:", signed, ["+", "i", 2], ["+", "i", 1]]],
+                     guard(call("digit", byte("mark")), ["set", "i", "mark"], digits))
+    fraction = guard(["&&", ["&&", ["==", "mode", 1], ["==", current, ord(".")]], call("digit", following)],
+                     more, digits, exponent)
+    other = ["if", ["==", "category", 2], [digits, fraction],
              [["set", "i", ["+", "a", "width"]]]]
     plain = [["if", ["==", "category", 1], name, [other]], ["set", "spelling", call("part", "src", "a", size)]]
     limit = issue("limit", "tokens")
@@ -4436,7 +4573,7 @@ def check_token_requests(procedures):
     read = call("readWord", 0)
     consume = ["do", read]
     reads = {
-        "integer": [consume], "bounds": [consume], "readRange": [consume],
+        "integer": [consume], "bounds": [consume], "readRange": [consume], "rangeBounds": [consume], "realWord": [consume],
         "primary": [consume, ["return", call("make", ["text", "text"], read, "at")]],
         "parseExpr": [["var", "k", read]], "procBlock": [["set", "k", read]],
     }
@@ -4855,6 +4992,7 @@ def check_token_storage(procedures, buffers):
         "readPure": [section],
         "graphFn": [typed("arithmetic"), typed("updates"), typed("allows", "json")],
         "bounds": [call("typeToken", "currentToken", "json", ["text", "string"])],
+        "rangeBounds": [call("typeToken", "currentToken", 0, ["text", "f64"])],
         "readRange": [call("typeToken", "currentToken", "json", t) for t in (0, ["text", "string"])],
         "procBlock": [at("tokens", ahead), call("tokenKind", current), call("tokenText", current),
                       *[call(field, "ahead") for field in TOKEN_READERS["procBlock"]]],
@@ -5574,7 +5712,7 @@ def check_write_history(procedures):
         ("writeTarget", {"readClause"}), ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
-        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock"}),
+        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "laneExpand"}),
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
@@ -5797,10 +5935,14 @@ def check_loop_writes(bodies):
     charge = [["var", "charged", call("chargeSteps", "steps", 1)],
               when(["!", "charged"], ["do", call("error", ["text", "proof-budget"])])]
     literal = ["||", ["==", "k", ["text", "num"]], ["==", "k", ["text", "text"]]]
+    # A binary64 operator leaves here, before any rule for integers, strings
+    # or comparisons can read its operands.
+    real = [["var", "realCode", call("realOperator", "k")],
+            leave("realCode", call("realValue", "e", "frame", "realCode", "at"))]
     require(ops[:6] == [["var", "k", at("op", "e")], ["var", "ordered", ["==", at("slot", "e"), 2]],
                         ["var", "probe", 0], ["if", ["==", "demand", 2], probe, charge],
                         ["var", "at", at("loc", "e")], leave(literal, constant_row(symbolic_literal()))] and
-            ops[7] == leave(["==", "k", ["text", "call"]], call("symbolicCall", "e", "frame")) and
+            ops[7] == ["if", ["==", "k", ["text", "call"]], [["return", call("symbolicCall", "e", "frame")]], real] and
             ops[10] == ["var", "x", symbolic_left()] and
             ops[16:18] == [["var", "y", call("symbolic", rhs, "frame", 0)], loop_probe_answer()],
             "symbolic: incorrect initial guard comparison")
@@ -5968,7 +6110,10 @@ def check_invocation(body):
         arguments, ["var", "next", call("nextRoot", "f", "frame", "e")],
         ["if", "next", [["set", "e", "next"], fresh], leave]]]]
     charge = ["set", "e", call("enterNode", cell("parentEdge", "e"), "e", "linkIndex", "steps")]
+    # The interpreter has no binary64 arithmetic. It refuses the program
+    # before the first node, since a callee runs in the same loop.
     require(operations(body) == [
+        ["do", call("realReject", ["text", "run"])],
         ["var", "frame", 0], ["var", "e", 0], ["var", "resumeAt", -1],
         ["while", ["||", "e", "resumeAt"], [
             ["var", "linkIndex", 0], ["if", [">=", "resumeAt", 0], descend, finish],
@@ -6567,7 +6712,7 @@ def symbolic_left():
 
 # Each value is the number of ordinary (unrestricted) evaluations.
 # A new caller needs review before it can assume any comparison result.
-DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 3, "proveUnique": 1, "checkPath": 2,
+DEMAND_CALLERS = {"importBounds": 2, "symbolicCall": 3, "symbolic": 3, "realValue": 2, "proveUnique": 1, "checkPath": 2,
                   "proveLoop": 7, "proveBlock": 1, "proveWindow": 2, "readCell": 3, "compareReads": 0,
                   "proveLoans": 3, "applyUpdate": 2, "proveUpdate": 3}
 
@@ -8874,6 +9019,8 @@ def interval_sources():
         "proveWindow": ("e frame", [point(["-", "width", 1])]),
         "snapshotCell": ("d x head at", [call("interval", *var, 0), call("interval", *var, ["<=", "head", 0])]),
         "proveLoans": ("e s base", [point("n"), point("w")]),
+        # The exact corners of a binary64 operation bound its rounded result.
+        "realValue": ("e frame code at", [call("interval", "least", "most", 0)]),
     }
 
 
@@ -10459,6 +10606,14 @@ def check_entry_witness(procedures):
         return [["do", call("error", ["text", code])]]
 
     second = at("evalValue", at("child", ["+", index, 1]))
+    # A binary64 operator is folded on ordered keys with the prover's own
+    # rounding. A zero divisor or a result that is not finite ends the trial.
+    folded = call("realApply", "realCode", "left", "right")
+    real = [["var", "realCode", call("realOperator", "k")], ["if", "realCode", [
+        ["var", "left", first], ["var", "right", ["?:", ["==", "realCode", 5], "left", second]],
+        reject(["&&", ["==", "realCode", 4], ["!", "right"]]),
+        ["var", "folded", folded], reject(["==", "folded", call("realNone")]),
+        ["set", value, "folded"], ["return", 1]], []]]
     last = at("evalValue", at("child", ["+", index, ["!=", "k", ["text", "neg"]]]))
     attempt = call("tryArithmetic", cell("evalValue", "e"), "code", ["?:", kind("neg"), 0, first], last, at("activeWidth"))
     exceeds_i32 = either(["<", "value", -2147483648], [">", "value", 2147483647])
@@ -10473,7 +10628,7 @@ def check_entry_witness(procedures):
                 ["set", "resumeAt", ["+", "resumeAt", 1]]], []]]],
         reject(["&&", kind("span"), ["!", call("spanFits", first, at("evalValue", at("child", ["+", index, 1])),
                call("len", at("env", call("argumentSlot", 64, at("slot", "e")))))]]),
-        ["if", kind("at"), sample, []],
+        ["if", kind("at"), sample, []], *real,
         ["var", "code", ["?:", ["&&", kind("+"), ["==", at("slot", "e"), 3]], 0, call("mathOp", "k")]],
         reject(["&&", ["&&", kind("+"), ["!", "code"]],
                 ["<", call("joinedSize", call("len", first), call("len", second)), 0]]),

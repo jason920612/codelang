@@ -27,8 +27,8 @@ unverified proc unitPair(a,b,mode,at) uses [unitRule,issue,factorState,concreteU
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
-    [op,e] var k = op[e];
+unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+    [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
     [k] if (k=="num") { [] return 65536; }
@@ -108,14 +108,128 @@ unverified proc measureBlock(i,f) uses [ownedText,issue,action,measure,rhs,stLin
     }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
+// Binary64 and integers never mix. One pass after the unit check gives
+// every expression its kind and renames arithmetic on binary64 operands,
+// so that only the binary64 rules of the prover and the backend see it.
+unverified proc classifyNode(e,f) uses [op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
+    [op,e] var k = op[e];
+    [loc,e] var at = loc[e];
+    [k] if (k=="text") { [] return 0; }
+    [k] if (k=="num") { [realText,e] return realText[e]!=0; }
+    [k] if (k=="call") {
+        [spec,target,e] var s = spec[target[e]];
+        [] var j = 0;
+        [j,count,e] while (j<count[e]) {
+            [child,e,j] var argExpr = child[e*8+j];
+            [classify,argExpr,f,realVar,parameterRow,s,j] if (classify(argExpr,f)!=realVar[parameterRow(s*8+j)]) {
+                [issue,loc,argExpr] issue(loc[argExpr],"type","f64 argument");
+            }
+            [j] j = j+1;
+        }
+        [realOutLow,s] return realOutLow[s]!=0;
+    }
+    [k,classify,child,e,f] var a = k=="id" ? 0 : classify(child[e*8],f);
+    [k] if (k=="id" || k=="at" || k=="slice" || k=="span") {
+        [a] if (a) { [issue,at] issue(at,"type","f64 index"); }
+        [k,classify,child,e,f] if (k=="span" && classify(child[e*8+1],f)) { [issue,at] issue(at,"type","f64 index"); }
+        [k,extent,target,e] if (k=="span" || k=="at" && !extent[target[e]]) { [] return 0; }
+        [k] if (k!="id") { [realVar,target,e] return realVar[target[e]]; }
+        [slot,e] var idx = slot[e];
+        [val,e,realOutLow,spec,f,idx,arity,realVar,parameterRow,target,realNode] return
+            val[e]=="result" ? realOutLow[spec[f]]!=0 : idx<arity[f] ? realVar[parameterRow(spec[f]*8+idx)] :
+            target[e] ? realVar[target[e]] : realNode[f*32+idx-arity[f]];
+    }
+    [k] if (k=="#") { [] return 0; }
+    [k] if (k=="!") {
+        [a] if (a) { [issue,at,k] issue(at,"type",k); }
+        [] return 0;
+    }
+    // Negation has one operand, which stands for both sides below.
+    [k,a,classify,child,e,f] var b = k=="neg" || k=="fneg" ? a : classify(child[e*8+1],f);
+    [k] if (k=="?:") {
+        [classify,child,e,f] var c = classify(child[e*8+2],f);
+        [a,b,c] if (a || b!=c) { [issue,at] issue(at,"type","f64 operand"); }
+        [b] return b;
+    }
+    [a,b] if (a!=b) { [issue,at] issue(at,"type","f64 operand"); }
+    [a] if (!a) { [] return 0; }
+    [operatorClass,byte,k] if (operatorClass(byte(k,0),byte(k,1))==3) { [] return 0; }
+    [realRename,k] var renamed = realRename(k);
+    [renamed] if (renamed=="") { [issue,at,k] issue(at,"type",k); }
+    [op,e,renamed] op[e] = renamed;
+    [] return 1;
+}
+unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issue,loc] {
+    [classifyNode,e,f] var kind = classifyNode(e,f);
+    [kind,wide,spec,f] if (kind && !wide[spec[f]]) { [issue,loc,e] issue(loc[e],"f64-width","i64 intent required"); }
+    [kind] if (kind) { [realUse,f] realUse[f] = 1; }
+    [realExpr,e,kind] realExpr[e] = kind;
+    [kind] return kind;
+}
+unverified proc classifyBlock(i,f) uses [action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
+    [i] while (i) {
+        [action,i] var k = action[i];
+        [classify,rhs,i,f] var kind = classify(rhs[i],f);
+        [stLine,i] var at = stLine[i];
+        [k] if (k=="var") {
+            [realTyped,i,realVar,kind] if (realTyped[i] && realVar[i]!=kind) { [issue,at] issue(at,"type","f64 value"); }
+            [realVar,i,wide,spec,f] if (realVar[i] && !wide[spec[f]]) { [issue,at] issue(at,"f64-width","i64 intent required"); }
+            [realVar,i,kind] realVar[i] = kind;
+        }
+        [k,classify,lhs,i,f,kind] if (k=="set" && classify(lhs[i],f)!=kind) { [issue,at] issue(at,"type","f64 value"); }
+        [k,realOutLow,spec,f,kind] if (k=="return" && (realOutLow[spec[f]]!=0)!=kind) { [issue,at] issue(at,"type","f64 value"); }
+        [k,kind] if ((k=="if" || k=="while") && kind) { [issue,at] issue(at,"type","f64 value"); }
+        [k] if (k=="while") {
+            [classify,invExpr,i,f] classify(invExpr[i],f);
+            [classify,rankExpr,i,f] if (classify(rankExpr[i],f)) { [issue,at] issue(at,"type","decreases"); }
+        }
+        [yes,i] if (yes[i]) { [classifyBlock,yes,i,f] classifyBlock(yes[i],f); }
+        [no,i] if (no[i]) { [classifyBlock,no,i,f] classifyBlock(no[i],f); }
+        [after,i] i = after[i];
+    }
+    [] return 0;
+}
+unverified proc classifyFn(f,s) uses [exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
+    [] var k = 0;
+    [realUse,f] realUse[f] = 0;
+    [k,arity,f] while (k<arity[f]) {
+        [realVar,parameterRow,s,k] if (realVar[parameterRow(s*8+k)]) { [realUse,f] realUse[f] = 1; }
+        [k] k = k+1;
+    }
+    [realUse,f,realOutLow,s,wide] if ((realUse[f] || realOutLow[s]) && !wide[s]) { [issue,fnLine,f] issue(fnLine[f],"f64-width","i64 intent required"); }
+    [pre,s] if (pre[s]) { [classify,pre,s,f] classify(pre[s],f); }
+    [] k = 0;
+    [k,updateSize,s] while (k<updateSize[s]) {
+        [s,k] var u = s*16+k;
+        [classify,updateIndex,u,f,updateValue,realVar,parameterRow,updateParam] if (classify(updateIndex[u],f) ||
+            classify(updateValue[u],f)!=realVar[parameterRow(updateParam[u])]) {
+            [issue,updateLine,u] issue(updateLine[u],"type","f64 value");
+        }
+        [k] k = k+1;
+    }
+    [body,f] if (body[f]) { [classifyBlock,body,f] classifyBlock(body[f],f); }
+    [] var j = 0;
+    [j,nodeCount,f,body] while (!body[f] && j<nodeCount[f]) {
+        [order,f,j] var i = order[f*32+j];
+        [classify,nodeExpr,i,f] var kind = classify(nodeExpr[i],f);
+        [nodeName,i,realOutLow,s,kind] if (nodeName[i]=="result" && (realOutLow[s]!=0)!=kind) { [issue,nodeLine,i] issue(nodeLine[i],"type","f64 value"); }
+        [realNode,i,kind] realNode[i] = kind;
+        [j] j = j+1;
+    }
+    // The contract is last: an ensures may name the classified result.
+    [classify,post,s,f] if (classify(post[s],f)) { [issue,fnLine,f] issue(fnLine[f],"type","f64 value"); }
+    // An exempt body has no declared kinds for binary64 to be checked against.
+    [exempt,f,realUse] if (exempt[f] && realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"type","f64 in unverified definition"); }
+    [] return 0;
+}
+unverified proc checkUnits(f,s) uses [classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
     [split,f,paramUnit,s,splitSlot] if (split[f] && splitSlot[f]>=0 && paramUnit[s*8+splitSlot[f]]=="$string") {
         [issue,fnLine,f] issue(fnLine[f],"type","split string");
     }
     [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
     [pre,s] if (pre[s]) { [measure,pre,s,f] measure(pre[s],f); }
     [measure,post,s,f] measure(post[s],f);
-    [body,f] if (body[f]) { [measureBlock,body,f] return measureBlock(body[f],f); }
+    [body,f] if (body[f]) { [measureBlock,body,f] measureBlock(body[f],f); [classifyFn,f,s] return classifyFn(f,s); }
     [] var j = 0;
     [j,nodeCount,f] while (j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
@@ -128,7 +242,7 @@ unverified proc checkUnits(f,s) uses [ownedText,split,splitSlot,paramUnit,fnLine
         }
         [j] j = j+1;
     }
-    [] return 0;
+    [classifyFn,f,s] return classifyFn(f,s);
 }
 
 // A normalized unit is a product of sorted named factors, followed by its

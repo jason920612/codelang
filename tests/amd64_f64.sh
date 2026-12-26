@@ -1,0 +1,220 @@
+#!/bin/sh
+# Binary64 and vector statements on Linux AMD64. Expected values are the
+# IEEE 754 results of the same expressions, rounded to nearest, ties to even.
+# Compiler invocations and generated programs have no PATH.
+set -eu
+seed=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+native() { PATH='' "$@"; }
+count=0
+build() {
+    count=$((count+1))
+    program=$work/program$count
+    native "$seed" build "$@" --strict -o "$program" 2> "$work/log" || { cat "$work/log" >&2; exit 1; }
+}
+expect() {
+    wanted=$1
+    shift
+    actual=$(native "$program" "$@" | tr '\n' ' ')
+    if [ "$actual" != "$wanted " ]; then
+        echo "Expected '$wanted' but got '$actual' for $*" >&2
+        exit 1
+    fi
+}
+refuse() {
+    status=0
+    native "$program" "$@" > "$work/out" 2> "$work/err" || status=$?
+    if [ "$status" != 2 ] || [ -s "$work/out" ]; then
+        echo "Expected status 2 without output for $*, got $status" >&2
+        exit 1
+    fi
+}
+reject() {
+    error=$1
+    count=$((count+1))
+    cat > "$work/case$count.cl"
+    status=0
+    native "$seed" check "$work/case$count.cl" --strict > "$work/out" 2> "$work/err" || status=$?
+    if [ "$status" != 1 ] || ! grep -Fq "$error" "$work/err"; then
+        cat "$work/err" >&2
+        echo "Expected $error, status $status" >&2
+        exit 1
+    fi
+}
+
+# Scalar arithmetic, comparison and the two output spellings.
+build examples/f64.cl tenths
+expect 0.30000000000000004
+build examples/f64.cl mix
+expect 1.5 1.0 3.0 0.25
+expect 0.2 0.1 0.2 1.0
+expect -10.0 -10 10 0
+refuse 1.0 3.0 1.5
+refuse 1.0 3.0
+refuse 1.0 3.0 x
+refuse 1.0 3.0 0x1p-1
+refuse 1.0 3.0 nan
+build examples/f64.cl clamp
+expect 0.0 -2.5
+expect 0.0 -0.0
+expect 1.0 1.7976931348623157e308
+expect 0.75 0.75
+expect 5.0e-324 4.9e-324
+refuse 1.8e308
+refuse 1.7976931348623159e308
+build examples/f64.cl speed
+expect 10.438413361169102 100 9.58
+expect 1000000000.0 1e6 0.001
+refuse 100 0.0009
+
+# Decimal input is correctly rounded and output is the shortest spelling
+# that reads back as the same value.
+cat > "$work/same.cl" <<'SOURCE'
+intent Same<i64>(x: f64) -> f64 { uses []; ensures result == x; }
+fn same implements Same { return [x] = x; }
+intent Round<i64>(a: -1.0e150..1.0e150, b: -1.0e150..1.0e150, c: -1.0e150..1.0e150) -> f64 {
+    uses [];
+    ensures result == a * b + c;
+}
+fn round implements Round { return [a,b,c] = a * b + c; }
+intent Ratio<i64>(a: -1.0e150..1.0e150, b: 1.0e-150..1.0e150) -> f64 {
+    uses [];
+    ensures result == -a / b;
+}
+fn ratio implements Ratio { return [a,b] = -a / b; }
+SOURCE
+build "$work/same.cl" same
+expect 9007199254740992.0 9007199254740993
+expect 9007199254740996.0 9007199254740995
+expect 1.0e-323 0.1e-322
+expect 2.225073858507201e-308 2.2250738585072011e-308
+expect 1.2345678901234568e17 123456789012345678
+expect 1.0e16 10000000000000000
+expect 0.00001 1e-5
+expect -0.1 -0.100000000000000006
+expect 1.0e21 1000000000000000000000
+expect 123456.789 123456.789
+expect 1.0e-7 0.0000001
+# A nonzero decimal stays finite and nonzero, with at most 18 significant digits.
+refuse 1e-400
+refuse 2.4e-324
+refuse 1234567890123456789
+build "$work/same.cl" round
+expect 1.0 0.1 3.0 0.7
+expect 434.99999999999994 4.35 100 0
+expect -0.9100000000000001 -1.1 1.1 0.3
+expect 0.0 5e-324 0.5 0
+build "$work/same.cl" ratio
+expect -0.8333333333333334 2.5 3.0
+expect 0.0 0 3.0
+expect 9.999999999999999e299 -1e150 1e-150
+
+# Vector statements: each lane is a separate checked statement, and pairs
+# of binary64 lanes use packed instructions with identical results.
+build examples/vectors.cl axpy
+expect '0 10.990000000000002 0.43000000000000005 1.275 2.117582368135751e-22' \
+    0.1 99.9 3.3 -7.25 1e-5 1.0 0.1 2.0 -1e-6 0 0 0 0
+build examples/vectors.cl dot
+expect 9.375 1 2 3 4 0.5 0.25 0.125 2
+build examples/vectors.cl halve
+expect '0 4 -3 500 -500' 9 -7 1000 -1000
+build examples/vectors.cl decay
+expect '0 0.1 0.25 -0.30000000000000004 102.4' 1 2.5 -3 1024 0.1
+
+# State kept between events is binary64 as well.
+build examples/smooth.clproj smooth
+actual=$(printf '8.0\n8\n-1000\n1e3\n0.1\n' | native "$program" 0.0 | tr '\n' ' ')
+test "$actual" = '2.0 3.5 -247.375 64.46875 48.3765625 '
+status=0
+printf '4.0\n1e4\n' | native "$program" 0.0 > "$work/out" || status=$?
+test "$status" = 2
+test "$(cat "$work/out")" = 1.0
+
+# Source and graph keep every spelling, and the expansion is a fixed point.
+for name in f64 vectors smooth; do
+    native "$seed" source "examples/$name.cl" > "$work/$name.cl"
+    native "$seed" source "$work/$name.cl" > "$work/$name.again"
+    cmp "$work/$name.cl" "$work/$name.again"
+    native "$seed" graph "examples/$name.cl" > "$work/$name.json"
+    native "$seed" graph "$work/$name.json" > "$work/$name.back"
+    cmp "$work/$name.json" "$work/$name.back"
+    native "$seed" graph "$work/$name.cl" | cmp - "$work/$name.json"
+    native "$seed" check "$work/$name.json" --strict > /dev/null
+done
+grep -Fq 'out[3] = ((k * x[3]) + y[3]);' "$work/vectors.cl"
+grep -Fq '"0.30000000000000004"' "$work/f64.json"
+
+# Kinds never mix, and every result is proved finite and in range.
+reject 'type f64 operand' <<'SOURCE'
+intent A<i64>(x: 0.0..1.0, n: 0..3) -> 0.0..4.0 { uses []; ensures result == x + n; }
+fn a implements A { return [x,n] = x + n; }
+SOURCE
+reject 'type %' <<'SOURCE'
+intent A<i64>(x: 1.0..2.0) -> 0.0..4.0 { uses []; ensures result == x % x; }
+fn a implements A { return [x] = x % x; }
+SOURCE
+reject 'type f64 index' <<'SOURCE'
+intent A<i64>(v[4]: 0..9, x: 0.0..3.0) -> 0..9 { uses []; ensures result == v[x]; }
+fn a implements A { return [v,x] = v[x]; }
+SOURCE
+reject 'type f64 argument' <<'SOURCE'
+intent B<i64>(x: 0.0..1.0) -> 0.0..1.0 { uses []; ensures result == x; }
+fn b implements B { return [x] = x; }
+intent A<i64>(n: 0..1) -> 0.0..1.0 { uses [B]; ensures result == 0.5; }
+fn a implements A { return [n,b] = b(n); }
+SOURCE
+reject 'f64-width' <<'SOURCE'
+intent A(x: 0.0..1.0) -> 0.0..1.0 { uses []; ensures result == x; }
+fn a implements A { return [x] = x; }
+SOURCE
+reject 'range' <<'SOURCE'
+intent A<i64>(x: 0..1.0) -> 0.0..1.0 { uses []; ensures result == x; }
+fn a implements A { return [x] = x; }
+SOURCE
+reject 'f64-literal 1.0e999' <<'SOURCE'
+intent A<i64>() -> f64 { uses []; ensures result == 1.0e999; }
+fn a implements A { return [] = 1.0e999; }
+SOURCE
+reject 'f64-literal 0.1234567890123456789' <<'SOURCE'
+intent A<i64>() -> f64 { uses []; ensures result == 0.1234567890123456789; }
+fn a implements A { return [] = 0.1234567890123456789; }
+SOURCE
+reject 'overflow cannot prove finite f64 result' <<'SOURCE'
+intent A<i64>(x: f64) -> f64 { uses []; ensures result == x * 2.0; }
+fn a implements A { return [x] = x * 2.0; }
+SOURCE
+reject 'division-by-zero f64 divisor may be zero' <<'SOURCE'
+intent A<i64>(x: -1.0..1.0) -> f64 { uses []; ensures result == 1.0 / x; }
+fn a implements A { return [x] = 1.0 / x; }
+SOURCE
+reject 'output-range' <<'SOURCE'
+intent A<i64>(x: 0.0..1.0) -> 0.0..1.0 { uses []; ensures result == x + 0.5; }
+fn a implements A { return [x] = x + 0.5; }
+SOURCE
+reject 'intent-uniqueness-unproved' <<'SOURCE'
+intent A<i64>(x: 0.0..1.0) -> 0.0..2.0 { uses []; ensures result + 1.0 == x + 1.0; }
+fn a implements A { return [x] = x; }
+SOURCE
+reject 'lane-width slices differ' <<'SOURCE'
+intent A<i64>(v[4]: 0..9, w[4]: 0..9) -> 0..0 {
+    uses []; updates w[0] = v[0]; updates w[1] = v[1]; ensures result == 0;
+}
+proc a implements A { [w,v] w[0, 2] = v[0, 3]; [] return 0; }
+SOURCE
+reject 'update-value' <<'SOURCE'
+intent A<i64>(v[2]: -1.0..1.0) -> 0..0 {
+    uses []; updates v[0] = v[0] + 1.0; updates v[1] = v[1] + 1.0; ensures result == 0;
+}
+proc a implements A { [v] v[0, 2] = v[0, 2] + 1.0; [] return 0; }
+SOURCE
+
+# An exempt body has no kinds to check a binary64 value against.
+printf '%s\n' 'unverified proc raw() uses [] { [] var x = 1.5; [] return 0; }' > "$work/raw.cl"
+status=0
+native "$seed" build "$work/raw.cl" raw --allow-procedures -o "$work/raw" 2> "$work/err" || status=$?
+test "$status" = 1
+grep -Fq 'type f64 in unverified definition' "$work/err"
+test ! -e "$work/raw"
+echo "AMD64 binary64 and vector statements passed"

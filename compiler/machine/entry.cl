@@ -78,20 +78,21 @@ unverified proc mGuard(p,fault) uses [mImm,lower,mRR,mIf,upper] {
     [mIf,fault] return mIf(15,fault);
 }
 
-unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf,mNext] {
+unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mRealArgument,mRealAppend,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf,mNext] {
     [mLocal,j] mLocal(j,0);
     [mRR] mRR(137,13,0);
     [mImm,w] mImm(14,w);
     [mFresh,mNext] var again = mFresh(mNext);
     [mMark,again] mMark(again);
+    [realVar,parameterRow,p] var isReal = realVar[parameterRow(p)];
     [reading] if (reading) {
-        [mArgument] mArgument(0);
+        [isReal] if (isReal) { [mRealArgument] mRealArgument(0); } else { [mArgument] mArgument(0); }
         [mGuard,p] mGuard(p,"bad");
         [mRaw] mRaw("49894500");
     } else {
         [mSpace] mSpace();
         [mRaw] mRaw("498b4500");
-        [mAppend] mAppend(0);
+        [isReal] if (isReal) { [mRealAppend] mRealAppend(); } else { [mAppend] mAppend(0); }
     }
     [mRaw] mRaw("4983c508 49ffce");
     [mIf,again] return mIf(5,again);
@@ -120,7 +121,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEventGuard,mEventId,spec,pr
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mEventId,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
+unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppend,mEventId,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -139,12 +140,14 @@ unverified proc mApplication(f) uses [mEventId,spec,mConsoleStart,entryOffset,ar
             [mRip,mBss,w] mRip(141,0,mBss(8*w));
             [mLocal,j] mLocal(j,1);
             [mElements,j,p,w] mElements(j,p,w,1);
+            // A written binary64 element needs up to 24 bytes and its space.
             [updateCount,p] if (updateCount[p]) {
-                [changed,w] changed = changed+w;
+                [changed,w,realVar,parameterRow,p] changed = changed+w*(realVar[parameterRow(p)] ? 25 : 21);
             }
         } else {
             [paramUnit,p] var asText = paramUnit[p]=="$string";
-            [mArgument,asText] mArgument(asText);
+            [realVar,parameterRow,p] if (realVar[parameterRow(p)]) { [mRealArgument] mRealArgument(0); }
+            else { [mArgument,asText] mArgument(asText); }
             [asText] if (!asText) {
                 [mGuard,p] mGuard(p,"bad");
             }
@@ -159,8 +162,11 @@ unverified proc mApplication(f) uses [mEventId,spec,mConsoleStart,entryOffset,ar
         [mSession] mSession();
         [s,startup] var input = s*8+startup;
         [paramUnit,input] if (paramUnit[input]!="$string") {
-            [mRaw] mRaw("4889c6");
-            [mCall] mCall("io_integer");
+            [realVar,parameterRow,input] if (realVar[parameterRow(input)]) { [mRealArgument] mRealArgument(1); }
+            else {
+                [mRaw] mRaw("4889c6");
+                [mCall] mCall("io_integer");
+            }
             [mGuard,input] mGuard(input,"bad");
         }
         [mLocal,startup] mLocal(startup,1);
@@ -168,8 +174,9 @@ unverified proc mApplication(f) uses [mEventId,spec,mConsoleStart,entryOffset,ar
     }
     [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [outUnit,s] var isText = outUnit[s]=="$string";
-    [mBegin,isText,changed] mBegin((isText ? 4096 : 20)+21*changed);
-    [mAppend,isText] mAppend(isText);
+    [realOutLow,s] var isReal = realOutLow[s]!=0;
+    [mBegin,isText,isReal,changed] mBegin((isText ? 4096 : isReal ? 24 : 20)+changed);
+    [isReal] if (isReal) { [mRealAppend] mRealAppend(); } else { [mAppend,isText] mAppend(isText); }
     [events] if (events) { [mFinish] return mFinish(); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {

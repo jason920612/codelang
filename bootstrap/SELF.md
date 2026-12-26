@@ -21,7 +21,7 @@ cmp clself next && cmp next third
 
 ### 從 AMD64 產生第一顆 Mac 種子
 
-若已有 Mac 種子，請直接使用上一節。首次移植可從 1.244.1 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
+若已有 Mac 種子，請直接使用上一節。首次移植可從 1.254 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
 
 ```sh
 ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross

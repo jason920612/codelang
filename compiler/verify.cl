@@ -778,7 +778,39 @@ unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,rema
 // Only proveLoop requests the entry probe (2). Its result is a bit,
 // never a symbolic row. A positive predicate admits only two leaf
 // operands, both evaluated with no assumption about the outcome.
-unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+// Binary64 arithmetic on keys. Rounding is monotone and each operation is
+// monotone in each operand, so the corners of the operand intervals bound
+// every result exactly. A corner outside the finite range rejects the
+// operation, as does a divisor interval that contains zero.
+unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZero,issue,realApply,realNone,interval,arithmeticTerm,op] {
+    [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
+    [code,x,symbolic,child,e,frame] var y = code==5 ? x : symbolic(child[e*8+1],frame,0);
+    [code,realSpansZero,lo,y,hi] if (code==4 && realSpansZero(lo[y],hi[y])) {
+        [issue,at] issue(at,"division-by-zero","f64 divisor may be zero");
+    }
+    [code,lo,x] var a = code==5 ? 0 : lo[x];
+    [code,hi,x] var b = code==5 ? 0 : hi[x];
+    // Subtraction and negation reverse the second operand.
+    [realApply,code,a,lo,hi,y] var least = realApply(code,a,code==2 || code==5 ? hi[y] : lo[y]);
+    [realApply,code,b,lo,hi,y] var most = realApply(code,b,code==2 || code==5 ? lo[y] : hi[y]);
+    [least,most,realNone] var failed = least==realNone() || most==realNone();
+    [code] if (code==3 || code==4) {
+        [] var turn = 0;
+        [turn,failed] while (turn<4 && !failed) {
+            [realApply,code,turn,a,b,lo,hi,y] var trial = realApply(code,turn<2 ? a : b,turn%2 ? hi[y] : lo[y]);
+            [trial,realNone] if (trial==realNone()) { [] failed = 1; }
+            else {
+                [trial,least] if (trial<least) { [trial] least = trial; }
+                [trial,most] if (trial>most) { [trial] most = trial; }
+            }
+            [turn] turn = turn+1;
+        }
+    }
+    [failed] if (failed) { [issue,at] issue(at,"overflow","cannot prove finite f64 result"); }
+    [interval,least,most] var v = interval(least,most,0);
+    [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
+}
+unverified proc symbolic(e,frame,demand) uses [realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -796,6 +828,11 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
     }
     [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
+    else {
+        // Binary64 arithmetic has its own rule and takes no integer path below.
+        [realOperator,k] var realCode = realOperator(k);
+        [realCode] if (realCode) { [realValue,e,frame,realCode,at] return realValue(e,frame,realCode,at); }
+    }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
     [k] if (k=="||") {

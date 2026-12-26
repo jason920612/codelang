@@ -64,7 +64,10 @@ buffer parentEdge[131072];
 // resumeAt is negative when entering a frame (e == 0) or finishing a
 // node. Zero starts a fresh node, positive positions resume after a child.
 // Only a failed enterNode leaves both e and resumeAt zero.
-unverified proc invoke(f) uses [frameArgument,parameterRow,spec,arity,extent,lower,upper,issue,fnLine,parameter,argumentSlot,enterNode,parentEdge,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
+unverified proc invoke(f) uses [realReject,frameArgument,parameterRow,spec,arity,extent,lower,upper,issue,fnLine,parameter,argumentSlot,enterNode,parentEdge,steps,error,op,evalValue,child,nextOperand,count,childEdge,pushFrame,env,target,enterCall,callParent,returnPoint,applyValue,resumePosition,resumeNode,nextRoot,leaveCall] {
+    // A callee is evaluated in this loop as well, so no definition of the
+    // program may compute with binary64.
+    [realReject] realReject("run");
     [] var frame = 0;
     [] var e = 0;
     [] var resumeAt = -1;

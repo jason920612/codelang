@@ -253,7 +253,9 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
     [] return 0;
 }
 
-unverified proc mFunction(f) uses [mMark,mPrologue,body,mBlock,arity,mJump,nodeCount,order,mExpr,nodeExpr,mLocal,dataSlot,mReturn] {
+unverified proc mFunction(f) uses [realUse,issue,fnLine,mMark,mPrologue,body,mBlock,arity,mJump,nodeCount,order,mExpr,nodeExpr,mLocal,dataSlot,mReturn] {
+    // Binary64 is lowered on AMD64 only.
+    [realUse,f] if (realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"f64-target","macos-arm64"); }
     [mMark,f] mMark(65536+f);
     [mPrologue,f] mPrologue(f);
     [body,f] if (body[f]) {

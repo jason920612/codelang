@@ -168,7 +168,7 @@ unverified proc mAddress(f,e) uses [target,child,op,val,mExpr,spec,mImm,size,mRi
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [realOperator,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -262,6 +262,10 @@ unverified proc mExpr(f,e) uses [mResource,spec,op,val,target,slot,child,count,w
         [] return 0;
     }
     [s,wide] var narrowInt = s && !wide[s];
+    // A binary64 value is carried as its ordered key, so literals, moves,
+    // comparisons and range checks are the integer ones. Negating a key
+    // negates the number and cannot overflow.
+    [k] if (k=="fneg") { [mRaw] return mRaw("48 f7 d8"); }
     [k] if (k=="neg") {
         [mRaw] mRaw("48 f7 d8");
     } else {
@@ -282,6 +286,22 @@ unverified proc mExpr(f,e) uses [mResource,spec,op,val,target,slot,child,count,w
             [idx] if (idx) { [mCall] mCall("compare"); }
             else { [mRR] mRR(57,0,1); }
             [mBool,cc] return mBool(cc);
+        }
+        [realOperator,k] var realCode = realOperator(k);
+        [realCode] if (realCode) {
+            // Keys in RAX and RCX become bit patterns in XMM0 and XMM1:
+            // the magnitude, with the sign moved to bit 63.
+            [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0");
+            [mRaw] mRaw("48 89 ca 48 c1 fa 3f 48 31 d1 48 29 d1 48 c1 e2 3f 48 09 d1 66 48 0f 6e c9");
+            [mRaw,realCode] mRaw(realCode==1 ? "f2 0f 58 c1" : realCode==2 ? "f2 0f 5c c1" :
+                realCode==3 ? "f2 0f 59 c1" : "f2 0f 5e c1");
+            // Back to a key. Clearing the sign first maps -0 to the one zero.
+            // An infinity or a NaN has a magnitude above the largest finite one.
+            [mRaw] mRaw("66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f");
+            [mImm] mImm(1,9218868437227405311);
+            [mRR] mRR(57,0,1);
+            [mIf] mIf(7,"bad");
+            [mRaw] return mRaw("48 31 d0 48 29 d0");
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
@@ -313,7 +333,73 @@ unverified proc mExpr(f,e) uses [mResource,spec,op,val,target,slot,child,count,w
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn,mNext] {
+// Two adjacent stores of binary64 lanes can run as one packed operation
+// when the second statement is the first with every lane index advanced
+// by one. Packed and scalar SSE2 operations round each lane identically,
+// so the pair leaves the same keys as the two statements in order.
+// The second index is the first plus one, as literals or as offsets
+// from identical expressions.
+unverified proc mStep(x,y) uses [op,val,child,realText,identical] {
+    [op,x,y,realText] if (op[x]=="num" && op[y]=="num" && !realText[x] && !realText[y]) { [val,x,y] return val[y]==val[x]+1; }
+    [op,y,child] if (op[y]!="+" || op[child[y*8+1]]!="num") { [] return 0; }
+    [child,y] var base = child[y*8];
+    [val,child,y] var offset = val[child[y*8+1]];
+    [offset,identical,x,base] if (offset==1 && identical(x,base)) { [] return 1; }
+    [op,x,child] if (op[x]!="+" || op[child[x*8+1]]!="num") { [] return 0; }
+    [offset,val,child,x,identical,base] return offset==val[child[x*8+1]]+1 && identical(child[x*8],base);
+}
+// The store writes cell `cell` of declaration `written`. The second lane
+// must not read what the first lane wrote: a read of that array is a
+// lane read at the written index itself. Repeated operands are binary64
+// scalars or elements of other arrays.
+unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,count,realText,realExpr,realOperator,identical,mStep,mLane] {
+    [op,a] var k = op[a];
+    [k,op,b] if (k!=op[b]) { [] return 0; }
+    [k] if (k=="num") { [val,a,b,realText] return val[a]==val[b] && realText[a] && realText[b]; }
+    [k] if (k=="id") { [slot,a,b,realExpr,extent,target] return slot[a]==slot[b] && realExpr[a] && !extent[target[a]]; }
+    [k] if (k=="at") {
+        [target,a,b,extent,realExpr] if (target[a]!=target[b] || !extent[target[a]] || !realExpr[a]) { [] return 0; }
+        [target,a,written] if (target[a]==written) { [identical,child,a,cell,mStep,b] return identical(child[a*8],child[cell*8]) && mStep(child[a*8],child[b*8]); }
+        [identical,child,a,b,mStep] return identical(child[a*8],child[b*8]) || mStep(child[a*8],child[b*8]);
+    }
+    [realOperator,k] if (!realOperator(k)) { [] return 0; }
+    [mLane,child,a,b,written,cell] if (!mLane(child[a*8],child[b*8],written,cell)) { [] return 0; }
+    [count,a,mLane,child,b,written,cell] return count[a]<2 || mLane(child[a*8+1],child[b*8+1],written,cell);
+}
+// XMM0 receives both lanes as keys. Each operation converts its operands
+// to bit patterns and its result back, with the scalar finite check.
+unverified proc mVector(f,a,b) uses [op,child,identical,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRR,mIf] {
+    [op,a] var k = op[a];
+    [k,identical,child,a,b] if (k=="num" || k=="id" || k=="at" && identical(child[a*8],child[b*8])) {
+        [mExpr,f,a] mExpr(f,a);
+        [mRaw] return mRaw("66 48 0f 6e c0 66 0f 6c c0");
+    }
+    [k] if (k=="at") {
+        [mAddress,f,b] mAddress(f,b);
+        [mAddress,f,a] mAddress(f,a);
+        [mRaw] return mRaw("f3 0f 6f 00");
+    }
+    [mVector,f,child,a,b] mVector(f,child[a*8],child[b*8]);
+    [k] if (k=="fneg") { [mRaw] return mRaw("66 0f ef d2 66 0f fb d0 66 0f 6f c2"); }
+    [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
+    [mVector,f,child,a,b] mVector(f,child[a*8+1],child[b*8+1]);
+    [mRaw] mRaw("66 0f 6f c8 f3 0f 6f 04 24 48 83 c4 10");
+    [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f ef c2 66 0f fb c2 66 0f 73 f2 3f 66 0f eb c2");
+    [mRaw] mRaw("66 0f 70 d9 f5 66 0f 72 e3 1f 66 0f ef cb 66 0f fb cb 66 0f 73 f3 3f 66 0f eb cb");
+    [realOperator,k] var realCode = realOperator(k);
+    [mRaw,realCode] mRaw(realCode==1 ? "66 0f 58 c1" : realCode==2 ? "66 0f 5c c1" :
+        realCode==3 ? "66 0f 59 c1" : "66 0f 5e c1");
+    [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f 73 f0 01 66 0f 73 d0 01");
+    [mImm] mImm(1,9218868437227405311);
+    [mRaw] mRaw("66 48 0f 7e c0");
+    [mRR] mRR(57,0,1);
+    [mIf] mIf(7,"bad");
+    [mRaw] mRaw("66 0f 70 d8 ee 66 48 0f 7e d8");
+    [mRR] mRR(57,0,1);
+    [mIf] mIf(7,"bad");
+    [mRaw] return mRaw("66 0f ef c2 66 0f fb c2");
+}
+unverified proc mBlock(f,i,n) uses [mStep,mLane,mVector,realVar,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn,mNext] {
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
@@ -335,13 +421,28 @@ unverified proc mBlock(f,i,n) uses [mResource,action,rhs,lhs,op,child,slot,targe
         }
         [k] if (k=="var" || k=="set") {
             [lhs,i] var l = lhs[i];
-            [l,op] if (l && op[l]=="at") {
+            [after,i] var pair = after[i];
+            [lhs,pair] var m = lhs[pair];
+            [k,l,op,m,action,pair,target,extent,realVar,mStep,child,mLane,e,rhs] var packed = k=="set" && l && pair && m &&
+                action[pair]=="set" && op[l]=="at" && op[m]=="at" && target[l]==target[m] &&
+                extent[target[l]] && realVar[target[l]] && mStep(child[l*8],child[m*8]) &&
+                mLane(e,rhs[pair],target[l],l);
+            [packed] if (packed) {
+                [mVector,f,e,rhs,pair] mVector(f,e,rhs[pair]);
+                [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
+                [mAddress,f,m] mAddress(f,m);
+                [mAddress,f,l] mAddress(f,l);
+                [mRaw] mRaw("f3 0f 6f 04 24 48 83 c4 10 f3 0f 7f 00");
+                [pair] i = pair;
+            }
+            [packed,l,op] if (!packed && l && op[l]=="at") {
                 [mAddress,f,l] mAddress(f,l);
                 [mPush] mPush(0);
                 [mExpr,f,e] mExpr(f,e);
                 [mPop] mPop(1);
                 [mRaw] mRaw("48 89 01");
-            } else {
+            }
+            [packed,l,op] if (!packed && !(l && op[l]=="at")) {
                 [l,extent,i] if (!l && extent[i]) {
                     // Checked calls are acyclic. Each local array owns
                     // one backing region, cleared on every declaration.
