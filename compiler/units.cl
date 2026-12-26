@@ -31,25 +31,29 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
-    [k] if (k=="num") { [] return 65536; }
+    // The target of a nominal literal is its unit. A plain number can
+    // still adapt to the surrounding unit, including in old graphs.
+    [target,e] var d = target[e];
+    [k] if (k=="num") { [d] return d ? d : 65536; }
     [k] if (k=="call") {
-        [spec,target,e] var s = spec[target[e]];
+        [spec,d] var s = spec[d];
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [child,e,j] var argExpr = child[e*8+j];
             [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
-        [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
-        [outUnit,s] return outUnit[s];
+        [outUnit,s] var resultType = outUnit[s];
+        [resultType] if (resultType=="$string") { [ownedText,f] ownedText[f] = 1; }
+        [resultType] return resultType;
     }
     // Identifiers and text views resolve their source from the same binding.
     [k,measure,child,e,f] var a = k=="id" ? 0 : measure(child[e*8],f);
-    [k,extent,target,e] if (k=="id" || k=="span" || k=="at" && !extent[target[e]]) {
+    [k,extent,d] if (k=="id" || k=="span" || k=="at" && !extent[d]) {
         [slot,e] var idx = slot[e];
-        [val,e,outUnit,spec,f,idx,arity,paramUnit,target,varUnit,nodeUnit] var source =
+        [val,e,outUnit,spec,f,idx,arity,paramUnit,d,varUnit,nodeUnit] var source =
             val[e]=="result" ? outUnit[spec[f]] : idx<arity[f] ? paramUnit[spec[f]*8+idx] :
-            target[e] ? varUnit[target[e]] : nodeUnit[f*32+idx-arity[f]];
+            d ? varUnit[d] : nodeUnit[f*32+idx-arity[f]];
         [k] if (k=="id") { [source] return source; }
         [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
         [unitPair,a,at] unitPair(0,a,0,at);
@@ -57,17 +61,16 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
             [unitPair,measure,child,e,f,at] unitPair(0,measure(child[e*8+1],f),0,at);
             [strings] strings[2] = 1;
             [ownedText,f] ownedText[f] = 1;
-            [] return "$string";
+            [source] return source;
         }
         [] return 0;
     }
     [k] if (k=="at" || k=="slice") {
-        [unitPair,indexUnit,target,e,a,at] unitPair(indexUnit[target[e]],a,0,at);
-        [varUnit,target,e] return varUnit[target[e]];
+        [unitPair,indexUnit,d,a,at] unitPair(indexUnit[d],a,0,at);
+        [varUnit,d] return varUnit[d];
     }
     [k] if (k=="#") {
-        [a] if (a!="$string") { [issue,at,k] issue(at,"type",k); }
-        [] return 0;
+        [a,issue,at,k] return a=="$string" ? 0 : issue(at,"type",k);
     }
     [k] if (k=="neg" || k=="!") {
         [a] if (a=="$string") { [issue,at,k] issue(at,"type",k); }

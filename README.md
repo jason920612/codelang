@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.261/codelang-1.261-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.261/codelang-1.261-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -243,7 +243,30 @@ match advance implements Advance {
 ./advance 1
 ```
 
-最後一行輸出 `2`，代表 `Finished`。目前只有 `match` 標籤可直接寫成員名稱。契約、運算式和命令列仍使用數值及既有的單位規則。執行時只比較整數。
+最後一行輸出 `2`，代表 `Finished`。命令列仍使用數值。契約和運算式可直接寫 `Phase.Finished`，編譯器會保留它的 `@Phase` 單位，執行時只需比較整數。
+
+### 在契約和運算式中使用列舉
+
+[工作看板](examples/task_board.clproj)有主欄和備用欄。每欄的值是 `Phase`，收到的命令是 `Command`，索引是 `Lane`。[狀態規則](examples/task_rules.cl)明列每個命令如何影響階段。[看板操作](examples/task_board.cl)只允許主欄被改寫，並回傳原有階段。
+
+```text
+[board] var previous:0..2 @Phase = board[Lane.Primary];
+[nextPhase,previous,command] var next:0..2 @Phase = nextPhase(previous,command);
+[board,next] board[Lane.Primary] = next;
+[previous] return previous;
+```
+
+`Lane.Primary` 和 `Command.Start` 的編號都是 0。把主欄索引換成 `Command.Start` 會得到 `unit-mismatch`。同樣的檢查適用於 `requires`、`updates`、`ensures`、引數、回傳值和三元運算。裸整數仍可依既有規則適配單位。切片長度仍須使用整數字面值。
+
+```sh
+./clself context examples/task_board.clproj --links
+./clself build examples/task_board.clproj dispatch --separate -o dispatch
+./dispatch 0 2 0
+```
+
+輸出 `0 1 2`。回傳值為原有階段 0，主欄進入執行中 1，備用欄維持已完成 2。
+
+- 運算式要寫完整名稱。常數不列入變數或函數依賴。對整個專案查詢 `context --links` 時，`enumConstants` 依 `id` 連到同一份報告裡的運算式節點，包含 `match` 展開的比較與斷言。節點的 `value` 是編號，`name` 保留完整名稱。`contracts` 報告維持正規化後的數值。
 
 - `enums` 按宣告順序列出全部名稱。換序會改變數值含義，即使某些區間仍完整也可能影響外部資料。用專案的 `enums "phase.enums.json";` 或 `--require-enums` 固定已審查的對應。兩者同時使用時都要符合。[範例基準](examples/phase.enums.json)也適用於增量和分模組建置。
 - `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。

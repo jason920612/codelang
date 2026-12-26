@@ -85,7 +85,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -304,7 +304,29 @@ unverified proc machine() uses [baselinePath,mEnums,mEnumIndex,byte,mQueryMode,m
             [mQueryNext,query,ownerId,nf] i = mQueryNext(query,ownerId,nf[0],0);
             [i] if (i<0) { [issue,arg] return issue(1,"unknown-symbol",arg(3)); }
             [query] if (query==2) {
-                [put,mFlags] put(mFlags[15] ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
+                [put,mFlags] put(mFlags[15] ? "{\"version\":2" : "{\"version\":1");
+                // Only the complete graph owns the global expression IDs.
+                // A literal contributes a name, never a variable read.
+                [mFlags,mEnums] if (mFlags[15] && mEnums[0]) {
+                    [put] put(",\"enumConstants\":[");
+                    [] var expr = 1;
+                    [] var emittedName = 0;
+                    [expr,eTop] while (expr<=eTop[0]) {
+                        [op,expr,target] if (op[expr]=="num" && target[expr]) {
+                            [target,expr] var tag = target[expr];
+                            [mEnumIndex,tag] var layout = mEnumIndex[tag];
+                            [mEnumMember,layout,val,expr] var pos = mEnumMember(layout%65536,layout/65536,val[expr]);
+                            [emittedName] if (emittedName) { [put] put(","); }
+                            [put] put("{\"id\":"); [num,expr] num(expr);
+                            [put] put(",\"name\":"); [quote,mEnumName,tag,edge,pos] quote(mEnumName(tag,edge[pos]));
+                            [put] put("}");
+                            [] emittedName = 1;
+                        }
+                        [expr] expr = expr+1;
+                    }
+                    [put] put("]");
+                }
+                [put] put(",\"functions\":[");
             }
             [i] while (i>0) {
                 [query,i] if (query==2 && i>1) { [put] put(","); }
