@@ -108,7 +108,7 @@
 "reportProcs":{"statements":25,"expressions":111,"dependencySlots":115},
 "showLocation":{"statements":5,"expressions":13,"dependencySlots":22},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
-"manifest":{"statements":34,"expressions":110,"dependencySlots":99},
+"manifest":{"statements":115,"expressions":365,"dependencySlots":345},
 "loadProgram":{"statements":49,"expressions":175,"dependencySlots":164},
 "reuseProof":{"statements":25,"expressions":96,"dependencySlots":109},
 "contracts":{"statements":33,"expressions":115,"dependencySlots":98},
@@ -176,6 +176,6 @@
 "mProgram":{"statements":40,"expressions":155,"dependencySlots":131},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"mUsage":{"statements":5,"expressions":9,"dependencySlots":11},
-"machine":{"statements":80,"expressions":348,"dependencySlots":247}
+"mUsage":{"statements":6,"expressions":11,"dependencySlots":13},
+"machine":{"statements":163,"expressions":658,"dependencySlots":529}
 }}

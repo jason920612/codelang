@@ -29,7 +29,7 @@ proc mStartup implements MachineStartup {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[10];
+buffer mFlags[12];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 

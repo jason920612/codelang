@@ -1,12 +1,28 @@
+// Options are unique. Values 4..7 and 10..11 take an argument.
+intent MachineOption(key: string) -> 0..11 {
+    uses [];
+    ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
+        key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
+        key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : 0);
+}
+fn mOption implements MachineOption {
+    return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
+        key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
+        key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : 0;
+}
+
 unverified proc mUsage() uses [warn] {
     [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n");
     [warn] warn("--events implies --strict and supplies the last scalar argument from each stdin line\n");
-    [warn] warn("clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n");
+    [warn] warn("clself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n");
     [warn] warn("--incremental for check or build: one further request per input line\n");
+    [warn] warn("--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n");
     [] return 2;
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost] {
+unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mFileModule,sourceFile,spec,intentLine,mModuleDefinition,mModuleLeft,mModulePublic,uses,edge,impl,seen,mModuleAccess,mModuleUse,mModuleRow,fileCount,mModuleLine,mModuleName,mModuleImports,mModuleSlots,quote,mModuleFile,mModuleEntry,mModuleIndex,mModuleCell,mModuleLock] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -19,12 +35,12 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [building] var i = 3+building;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
-        [mOption,len,flag] var choice = flag=="--events" ? 9 : mOption(len(flag)>4096 ? "" : flag);
-        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
+        [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
+        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=10 && choice!=11 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
             [mUsage] return mUsage();
         }
         [i] i = i+1;
-        [choice] if (choice>=4 && choice<=7) {
+        [choice] if (choice>=4 && choice<=7 || choice>=10) {
             [i,argc,arg] if (i>=argc || !arg(i)) {
                 [mUsage] return mUsage();
             }
@@ -34,7 +50,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
             [mFlags,choice] mFlags[choice] = 1;
         }
     }
-    [mFlags] var strict = mFlags[1] || mFlags[9];
+    [mFlags] var strict = mFlags[1] || mFlags[9] || mFlags[10];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
     [mFlags] var platform = mFlags[4];
@@ -57,12 +73,113 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
         [mUsage] return mUsage();
     }
-    [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts";
+    [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
     [loadProgram,arg] var seq = loadProgram(arg(2));
     [enforce,strict,mFlags,preview] enforce(strict,mFlags[5],mFlags[6],preview);
+    // Recheck ownership and visibility on every request. A proof or
+    // code hit cannot stand in for the current manifest's permissions.
+    [mFileModule] var modular = mFileModule[1]!=0;
+    [cmd] var mapRequest = cmd=="modules" || cmd=="preview-modules";
+    [modular,mFlags,mapRequest] if (!modular && (mFlags[10] || mFlags[11] || mapRequest)) {
+        [issue,arg] return issue(1,"expected-modules",arg(2));
+    }
+    [modular] if (modular) {
+        [] var unitId = 1;
+        [unitId,pureCount] while (unitId<=pureCount[0]) {
+            [sourceFile,fnLine,unitId] var home = sourceFile(fnLine[unitId]);
+            [mFileModule,home] var owner = mFileModule[home];
+            [spec,unitId] var signature = spec[unitId];
+            [sourceFile,intentLine,signature] var declaredIn = sourceFile(intentLine[signature]);
+            [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,unitId] var valid =
+                mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[unitId]]);
+            [valid] if (valid<0) {
+                [issue,fnLine,unitId,valid,fnName] return issue(fnLine[unitId],
+                    valid== -2 ? "split-module-definition" : "wrong-export-owner",fnName[unitId]);
+            }
+            [uses,signature] var pos = uses[signature];
+            [edge,pos] while (edge[pos]) {
+                [impl,seen,pos] var callee = impl[seen[pos]];
+                [sourceFile,fnLine,callee] var otherFile = sourceFile(fnLine[callee]);
+                [mModuleAccess,mModuleUse,mModuleCell,home,otherFile,owner,mFileModule,mModulePublic,fnName,callee] var access =
+                    mModuleAccess(mModuleUse[mModuleCell(home,otherFile),1],owner,mFileModule[otherFile],mModulePublic[fnName[callee]]);
+                [access] if (access<0) {
+                    [issue,fnLine,unitId,access,fnName,callee] return issue(fnLine[unitId],
+                        access== -2 ? "private-function" : "missing-import",fnName[callee]);
+                }
+                [pos] pos = pos+1;
+            }
+            [unitId] unitId = unitId+1;
+        }
+        [] var fileId = 1;
+        [fileId,fileCount] while (fileId<=fileCount[0]) {
+            [mFileModule,fileId] var member = mFileModule[fileId];
+            [mModuleLeft,member] if (mModuleLeft[member]) {
+                [issue,mModuleLine,member,mModuleName] return issue(mModuleLine[member],"missing-export",mModuleName[member]);
+            }
+            [mModuleRow,member] var d = mModuleRow(member,0);
+            [mModuleImports,d] while (mModuleImports[d]) {
+                [mModuleImports,d] var provider = mModuleImports[d];
+                [mModuleUse,mModuleCell,fileId,mModuleSlots,provider] if (mModuleUse[mModuleCell(fileId,mModuleSlots[provider])]!=2) {
+                    [issue,mModuleLine,member,mModuleName,provider] return issue(mModuleLine[member],"unused-import",mModuleName[provider]);
+                }
+                [d] d = d+1;
+            }
+            [fileId] fileId = fileId+1;
+        }
+    }
     [preview] if (preview) {
         [warn] warn("candidate only: project baselines not compared\n");
+    }
+    [mapRequest,mModuleLock,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mModuleLock[0]) {
+        [capture] capture();
+        [put] put("{\"modules\":[");
+        [] var fileNo = 1;
+        [fileNo,fileCount] while (fileNo<=fileCount[0]) {
+            [fileNo] if (fileNo!=1) { [put] put(","); }
+            [mFileModule,fileNo] var unit = mFileModule[fileNo];
+            [put] put("{\"name\":"); [quote,mModuleName,unit] quote(mModuleName[unit]);
+            [put] put(",\"file\":"); [quote,mModuleFile,unit] quote(mModuleFile[unit]);
+            [put] put(",\"uses\":[");
+            [mModuleRow,unit] var first = mModuleRow(unit,0);
+            [first] var scan = first;
+            [mModuleImports,scan] while (mModuleImports[scan]) {
+                [scan,first] if (scan!=first) { [put] put(","); }
+                [quote,mModuleName,mModuleImports,scan] quote(mModuleName[mModuleImports[scan]]);
+                [scan] scan = scan+1;
+            }
+            [put] put("],\"exports\":[");
+            [] var comma = 0;
+            [] var j = 1;
+            [j,pureCount] while (j<=pureCount[0]) {
+                [mModulePublic,fnName,j,unit] if (mModulePublic[fnName[j]]==unit) {
+                    [comma] if (comma) { [put] put(","); }
+                    [quote,fnName,j] quote(fnName[j]);
+                    [] comma = 1;
+                }
+                [j] j = j+1;
+            }
+            [put] put("]}");
+            [fileNo] fileNo = fileNo+1;
+        }
+        [put] put("]}");
+        [finish] var listing = finish();
+        [preview] var step = preview ? 1 : 0;
+        [step] while (step<2) {
+            [step,mModuleLock,mFlags] var wanted = step ? mFlags[11] : mModuleLock[0];
+            [wanted] if (wanted) {
+                [capture] capture();
+                [put,listing] put(listing);
+                [matchFile,wanted] if (!matchFile(wanted)) {
+                    [issue,wanted] return issue(1,"module-mismatch",wanted);
+                }
+            }
+            [step] step = step+1;
+        }
+        [mapRequest] if (mapRequest) {
+            [put,listing] put(listing);
+            [put] return put("\n");
+        }
     }
     [self] if (self) {
         [projectPolicy] if (!projectPolicy[1] || !projectPolicy[2]) {
@@ -100,6 +217,10 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [fnIndex,arg] var f = fnIndex[arg(3)];
     [f] if (!f) {
         [issue,arg] return issue(1,"unknown-entry",arg(3));
+    }
+    [modular,mModuleEntry,mFileModule,sourceFile,fnLine,f,mModulePublic,fnName,mModuleIndex,mFlags] if (modular &&
+        !mModuleEntry(mFileModule[sourceFile(fnLine[f])],mModulePublic[fnName[f]],mModuleIndex[mFlags[10]])) {
+        [issue,fnLine,f,fnName] return issue(fnLine[f],"module-entry",fnName[f]);
     }
     [raw,seq,f,pureCount,arity] if (raw!=seq || raw!=(f>pureCount[0]) || raw && arity[f]) {
         [mError] return mError("expected a checked program or --allow-procedures with a zero-argument procedure");
