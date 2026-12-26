@@ -74,16 +74,37 @@ proc mLocalRecordField implements LocalRecordField {
     [] return 0;
 }
 
-intent LocalRecordCheck(root:string, namedLength:0..1, zero:0..1,
+// Initialization mode 0 needs a named source, 1 supplies literal zero,
+// and 2 supplies every leaf individually. Arrays still require zero.
+intent LocalRecordCheck(root:string, namedLength:0..1, mode:0..2,
         reservedName:0..1, declared:1..65535, copied:0..65535, array:0..1) -> string {
     uses [];
     ensures result==(root=="result" || reservedName==1 || copied>0 && (declared!=copied || array==1) ?
-        "record-binding" : namedLength==1 ? "record-length" : copied==0 && zero==0 ? "zero-initializer" : "");
+        "record-binding" : namedLength==1 ? "record-length" : mode==2 && array==1 ?
+        "record-array-initializer" : copied==0 && mode==0 ? "zero-initializer" : "");
 }
 proc mLocalRecordCheck implements LocalRecordCheck {
     [root,reservedName] if (root=="result" || reservedName==1) { [] return "record-binding"; }
     [copied,declared,array] if (copied!=0 && (copied!=declared || array==1)) { [] return "record-binding"; }
-    [namedLength,zero,copied] return namedLength==1 ? "record-length" : copied==0 && zero==0 ? "zero-initializer" : "";
+    [namedLength] if (namedLength==1) { [] return "record-length"; }
+    [mode,array] if (mode==2 && array==1) { [] return "record-array-initializer"; }
+    [mode,copied] return copied==0 && mode==0 ? "zero-initializer" : "";
+}
+
+// The expected path is always the next leaf of the declared type.
+// Preserve the source position of the individual expression in reports.
+intent RecordInitializer(root:string, key:string, expected:string, line:1..129048577,
+        declaration[1]:0..129048577, statement[1]:0..129048577) -> 0..1 {
+    uses [RecordKey];
+    requires #root>0 && #root<=63 && #key>0 && #key<=63 && #expected>0 && #expected<=63;
+    updates declaration[0]=line;
+    updates statement[0]=line;
+    ensures result==(#root+#key<=62 && root+"."+key==expected ? 1 : 0);
+}
+proc mRecordInitializer implements RecordInitializer {
+    [declaration,line] declaration[0]=line;
+    [statement,line] statement[0]=line;
+    [mRecordKey,root,key,expected] return mRecordKey(root,key)==expected ? 1 : 0;
 }
 
 intent LocalRecordCollision(root:0..65535, name:1..65535, claimed:-65535..65535,
@@ -653,7 +674,7 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
     [mRecords,i] var copying=mRecords[73736+i];
     [action,i] if (action[i]=="record") {
         [variable,i] var root=variable[i];
@@ -662,7 +683,7 @@ unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop
         [stLine,i] var at=stLine[i];
         [rhs,i] var initial=rhs[i];
         [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex,copying,schema,extent] var fault=mLocalRecordCheck(
-            root,lengthName[i]!=0,op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial],
+            root,lengthName[i]!=0,!initial ? 2 : op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial] ? 1 : 0,
             mEnumIndex[root]!=0,schema,copying,extent[i]!=0);
         [fault] if (fault!="") { [issue,at,fault,root] issue(at,fault,root); }
         [contract,currentFn,nf] var scope=contract[currentFn[0] ? currentFn[0] : nf[0]];
@@ -703,11 +724,11 @@ unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop
             [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root,mLocalRecordId,schema] mLocalRecordField(
                 variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],mLocalRecordId(schema,root,r==i));
             [readRange,r,varUnit] if (readRange(r) || varUnit[r]=="$string") { [issue,at,path] issue(at,"record-storage",path); }
-            [action,r] action[r]="var";
+            [action,r,copying] action[r]=copying ? "record-copy" : "var";
             [varLine,r,i] varLine[r]=varLine[i];
             [stLine,r,at] stLine[r]=at;
             [deps,r,i] deps[r]=deps[i];
-            [copying] if (!copying) {
+            [copying,initial] if (!copying && initial) {
                 [rhs,r,i,initial,make,at] rhs[r]=r==i ? initial : make("num",0,at,0,0);
                 [realVar,r] if (realVar[r]) { [realText,rhs,r] realText[rhs[r]]="0.0"; }
             }
@@ -720,6 +741,32 @@ unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop
             }
         }
         [setToken,cursor,currentToken,saved,tokens] setToken(cursor,currentToken,saved,tokens[saved]);
+        [initial] if (!initial) {
+            // Each explicit field owns its edges and source position.
+            // The template list gives a finite, ordered completeness check.
+            [has,deps,i,at] has(deps[i],0,at,0,0);
+            [i] var fieldId=i;
+            [fieldId] while (fieldId) {
+                [row,currentToken] var line=row(currentToken);
+                [peek,currentToken] if (peek(currentToken,"$string")!="[") {
+                    [issue,line,variable,fieldId] issue(line,"record-field",variable[fieldId]);
+                }
+                [deps,fieldId,edges] deps[fieldId]=edges();
+                [readWord] var key=readWord(-2);
+                [mRecordInitializer,root,key,variable,fieldId,line,varLine,stLine] var matches=mRecordInitializer(
+                    root,key,variable[fieldId],line,varLine[fieldId,1],stLine[fieldId,1]);
+                [matches] if (!matches) {
+                    [issue,line,variable,fieldId] issue(line,"record-field",variable[fieldId]);
+                }
+                [need] need("=");
+                [rhs,fieldId,graphExpr] rhs[fieldId]=graphExpr(0);
+                [need] need(";");
+                [after,fieldId] fieldId=after[fieldId];
+            }
+            [peek,currentToken] if (peek(currentToken,"$string")=="[") { [issue,row,currentToken,root] issue(row(currentToken),"record-extra",root); }
+            [need] need("}");
+            [need] need(";");
+        }
         [copying] if (!copying) { [r] return r; }
     }
     [copying,action,i,wire,safe] if (!copying && (action[i]!="set" || wire[0] || !safe)) { [i] return i; }
@@ -737,6 +784,16 @@ unverified proc laneExpand(i,safe) uses [mRecordCopyEdge,edge,edgeWindow,edgeTop
             [mRecordCopyForm,op,operand,subscript,realText] if (!mRecordCopyForm(
                     op[operand],op[subscript],realText[subscript]!=0)) {
                 [issue,stLine,i] issue(stLine[i],"record-copy","expected name or indexed element");
+            }
+            // A qualified index could coincide with a projected edge
+            // on just one leaf. Reject it before projecting the list.
+            [op,operand,subscript] if (op[operand]=="at" && op[subscript]=="id") {
+                [val,subscript] var key=val[subscript];
+                [] var offset=0;
+                [byte,key,offset] while (byte(key,offset)) {
+                    [byte,key,offset] if (byte(key,offset)==46) { [issue,stLine,i,key] issue(stLine[i],"record-index",key); }
+                    [offset] offset=offset+1;
+                }
             }
             [operand,value,op] if (operand==value || op[operand]=="at") {
                 [has,declared,val,operand,stLine,i] has(declared,val[operand],stLine[i],1,0);
@@ -845,7 +902,11 @@ unverified proc procBlock(safe,json) uses [mRecords,varUnit,need,storeRow,stTop,
                 [varUnit,i,schema] varUnit[i]=schema;
             }
         }
-        [json] if (!json) { [need] need("="); }
+        [json] if (!json) {
+            [need] need("=");
+            // The record expander consumes the complete field block.
+            [action,i,readWord] if (action[i]=="record" && readWord("{")) { [i] return i; }
+        }
     }
     [k] if (k=="set") {
         [json] if (json) { [graphExpr,json] first = graphExpr(json); }

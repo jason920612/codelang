@@ -444,6 +444,8 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalReco
         [stLine,i] var at = stLine[i];
         [exits] if (exits) { [issue,at,fnName,f] issue(at,"dead-node",fnName[f]); }
         [action,i] var k = action[i];
+        [k] var copying=k=="record-copy";
+        [copying] if (copying) { [] k="var"; [action,i,k] action[i]=k; }
         [k] if (k=="do") { [issue,at] issue(at,"unused-result","call"); }
         [beginBinding,orderedUse,f,flowScope,n,k,scopeAt,i] var transfer = beginBinding(orderedUse[f,1],flowScope,n,k,scopeAt[i,1]);
         // A named extent is bound only in the immutable parameter prefix.
@@ -574,7 +576,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalReco
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
-        [mRecords,i,k,op,value] if (mRecords[73736+i] && (k=="set" || k=="var" && op[value]!="num")) {
+        [copying,k,mRecords,i] if (copying || k=="set" && mRecords[73736+i]) {
             [l,value] var operand=l ? l : value;
             [operand] while (operand) {
                 [target,operand] var home=target[operand];
@@ -583,13 +585,6 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalReco
                 [home,mRecordCopyType,mRecords,i,formal] if (home>=16384 ||
                         !mRecordCopyType(mRecords[73736+i],mRecords[73736+home],formal)) {
                     [issue,at,val,operand] issue(at,"record-binding",val[operand]);
-                }
-                [op,operand] if (op[operand]=="at") {
-                    [child,operand] var subscript=child[operand*8];
-                    [target,subscript] var indexHome=target[subscript];
-                    [indexHome,mRecords] if (indexHome && indexHome<16384 && mRecords[73736+indexHome]) {
-                        [issue,at,val,subscript] issue(at,"record-index",val[subscript]);
-                    }
                 }
                 [operand,l,value] operand=operand==l ? value : 0;
             }

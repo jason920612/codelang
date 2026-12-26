@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.285/codelang-1.285-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.285/codelang-1.285-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.286/codelang-1.286-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.286/codelang-1.286-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -350,6 +350,19 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準只涵蓋參數。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。跨函數傳參仍限共八個位置。
 
+#### 逐欄建構記錄
+
+可用具名初值建立單筆記錄，每個欄位都有自己的依賴。即使欄位範圍不含零，也可以直接建構。例如專案宣告 `record Interval(start:1..10, stop:2..11);`，而 `n` 的範圍是 `1..10`，則以下程式能證明 `stop` 恰好比 `start` 多一。
+
+```cl
+[] var span:Interval={
+    [n] start=n;
+    [span.start] stop=span.start+1;
+};
+```
+
+外層的 `[]` 保持空白。依型別宣告的順序列出所有末端欄位，每個欄位恰好一次。可以讀取較早建立的欄位，不能提前讀取後面的欄位。[頂點範例](examples/vertex_copy.cl)用 `[light] normal.z=light;` 設定巢狀欄位。執行 `./clself context examples/vertex_copy.clproj edit source.normal.z --links` 可看到該初值的來源行、讀取和寫入。
+
 #### 複製整筆記錄
 
 [整筆複製範例](examples/vertex_copy.cl)把頂點寫進陣列、修改位置，然後保存一份獨立的值。再覆寫同一格，已保存的座標仍是 `next`。
@@ -362,7 +375,7 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 [saved.position.x] return saved.position.x;
 ```
 
-來源、明列的型別與目的地必須是同一個具名數值記錄。可從本地記錄、記錄陣列元素或數值記錄參數複製，也能用 `[source] saved=Vertex{source};` 覆寫現有本地值。整筆複製的索引可用整數常值或獨立純量名稱。先將計算結果或本地記錄欄位存入獨立純量，再拿來當索引。記錄陣列本身仍以零初始化。
+來源、明列的型別與目的地必須是同一個具名數值記錄。可從本地記錄、記錄陣列元素或數值記錄參數複製，也能用 `[source] saved=Vertex{source};` 覆寫現有本地值。整筆複製的索引可用整數常值或獨立純量名稱。先將計算結果或記錄欄位存入獨立純量，再拿來當索引。記錄陣列本身仍以零初始化。
 
 相依清單列出來源、索引和被寫入的陣列。整筆複製會展開為每個末端欄位各自的讀寫。用 `./clself context examples/vertex_copy.clproj edit mesh.normal.z --links` 可追到 `source.normal.z`、`index` 和 `saved.normal.z`。
 

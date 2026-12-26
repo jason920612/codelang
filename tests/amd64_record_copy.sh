@@ -39,6 +39,45 @@ for binary in "$work/linux-amd64" "$work/linux-amd64.flat"; do
     test "$(native "$binary" 2 100 -1.0 1.0 255)" = 100
 done
 cp "$project" "$app"
+native "$seed" context "$project" edit source.normal.z --links > "$work/fields"
+grep -Fq '"location":{"file":"examples/vertex_copy.cl","line":15},"parent":0,"arm":"body","depends":["light"],"reads":[3],"writes":[12]' "$work/fields"
+sed '/position.y=0;/d' "$sample" > "$src"
+reject 'record-field source.position.y'
+sed 's/position.y=0/position.x=0/' "$sample" > "$src"
+reject 'record-field source.position.y'
+sed '/color.a=255;/d' "$sample" > "$src"
+reject 'record-field source.color.a'
+sed 's/color.a=255;/color.a=255; [] color.a=0;/' "$sample" > "$src"
+reject 'record-extra source'
+sed 's/\[red\] color.r/[] color.r/' "$sample" > "$src"
+reject 'missing-dependency red'
+sed 's/^\( *\)\[\] var source:/\1[red] var source:/' "$sample" > "$src"
+reject 'unused-dependency red'
+sed 's/\[\] color.g=0;/[source.color.b] color.g=source.color.b;/' "$sample" > "$src"
+reject 'unknown-value source.color.b'
+sed 's/\[\] position.y=0;/[red] position.y=red;/' "$sample" > "$src"
+reject 'unit-mismatch Metre'
+sed 's/var source:Vertex/var source[2]:Vertex/' "$sample" > "$src"
+reject 'record-array-initializer source'
+# No zero is ever needed, even for an intermediate value. Later
+# fields may depend explicitly on an earlier field.
+echo 'record Interval(start:1..10, stop:2..11);' >> "$app"
+cat > "$src" <<'EOF'
+intent Edit(n:1..10) -> 2..11 { uses []; ensures result==n+1; }
+proc edit implements Edit {
+    [] var span:Interval={
+        [n] start=n;
+        [span.start] stop=span.start+1;
+    };
+    [span] var saved:Interval=Interval{span};
+    [saved.stop] return saved.stop;
+}
+EOF
+native "$seed" build "$app" edit --strict --separate -o "$work/interval"
+test "$(native "$work/interval" 10)" = 11
+sed -i 's/\[n\] start=n;/[] start=0;/' "$src"
+reject 'local-range span.start'
+cp "$project" "$app"
 # Copy between elements, including equal indices, then between locals.
 sed '/var saved:Vertex=/c\
     [mesh,index] mesh[1]=Vertex{mesh[index]};\
@@ -114,4 +153,24 @@ proc edit implements Edit {
 }
 EOF
 reject 'record-storage saved.x'
+# Index eligibility is independent of the record width and the order
+# in which the index and the aggregate appear in the dependency list.
+echo 'record R(i:0..1,x:0..1);' >> "$app"
+cat > "$src" <<'EOF'
+intent Edit(item:R) -> 0..1 { uses []; ensures result==item.x; }
+proc edit implements Edit {
+    [] var buf[2]:R=0;
+    [buf,item,item.i] buf[item.i]=R{item};
+    [buf.x,item.i] return buf[item.i].x;
+}
+EOF
+reject 'record-index item.i'
+sed -i 's/buf,item,item.i/buf,item/' "$src"
+reject 'record-index item.i'
+sed -i 's/R(i:0..1,x:0..1)/R(i:0..1)/' "$app"
+sed -i 's/\.x/\.i/g' "$src"
+reject 'record-index item.i'
+sed -i 's/    \[buf,item\] buf\[item.i\]/    [item.i] var pos:0..1=item.i; [buf,item,pos] buf[pos]/' "$src"
+native "$seed" build "$app" edit --strict --separate -o "$work/index"
+test "$(native "$work/index" 1)" = 1
 echo 'AMD64 whole-record copies passed'
