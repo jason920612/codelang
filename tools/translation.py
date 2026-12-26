@@ -422,7 +422,7 @@ def runtime_prefix(body):
         expect(count <= 64, body, "temporary storage")
     if prefix:
         cells = runtime_array(prefix[0], static=True)
-        expect(len(prefix) == 1 and prefix[0].name == "l" and cells <= 65535, body, "literal storage")
+        expect(len(prefix) == 1 and prefix[0].name == "l" and cells <= 131071, body, "literal storage")
     return count, cells
 
 

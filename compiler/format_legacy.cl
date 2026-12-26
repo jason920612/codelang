@@ -113,24 +113,26 @@ proc tempDeclaration implements TempDeclaration {
     [digits,words,widthText] return "{" + (words == 0 ? "" : "V t[" + widthText(digits,words) + "];");
 }
 
-// For each place p, (literals + (65536 - p)) / 65536 is exactly
-// the span length, zero before p and one from p through 65535.
-intent LiteralDeclaration(digits: string, literals: 0..65535) -> string {
+// For each place p, (literals + (131072 - p)) / 131072 is exactly
+// the span length, zero before p and one from p through 131071.
+intent LiteralDeclaration(digits: string, literals: 0..131071) -> string {
     uses [];
     requires digits == "0123456789";
     ensures result == (literals == 0 ? "" : "static V l[" +
-        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
-        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
-        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
-        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        (digits[literals/100000:literals/100000+(literals+31072)/131072] +
+        digits[literals/10000%10:literals/10000%10+(literals+121072)/131072] +
+        digits[literals/1000%10:literals/1000%10+(literals+130072)/131072] +
+        digits[literals/100%10:literals/100%10+(literals+130972)/131072] +
+        digits[literals/10%10:literals/10%10+(literals+131062)/131072] +
         digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
 }
 proc literalDeclaration implements LiteralDeclaration {
     [digits,literals] return (literals == 0 ? "" : "static V l[" +
-        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
-        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
-        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
-        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        (digits[literals/100000:literals/100000+(literals+31072)/131072] +
+        digits[literals/10000%10:literals/10000%10+(literals+121072)/131072] +
+        digits[literals/1000%10:literals/1000%10+(literals+130072)/131072] +
+        digits[literals/100%10:literals/100%10+(literals+130972)/131072] +
+        digits[literals/10%10:literals/10%10+(literals+131062)/131072] +
         digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
 }
 

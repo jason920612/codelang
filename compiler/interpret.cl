@@ -60,7 +60,7 @@ unverified proc nextRoot(f,frame,e) uses [publishPure,dataSlot,pre,spec,evalValu
     [stepFlow,f,i,frame,l] return stepFlow(f,i,frame,l);
 }
 
-buffer parentEdge[65536];
+buffer parentEdge[131072];
 // resumeAt is negative when entering a frame (e == 0) or finishing a
 // node. Zero starts a fresh node, positive positions resume after a child.
 // Only a failed enterNode leaves both e and resumeAt zero.

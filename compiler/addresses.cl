@@ -1,13 +1,13 @@
 // One cell per nonempty literal occurrence, numbered within its procedure.
 // The expression arena bounds the number of allocations in any one body.
-intent LiteralSlot(used[1]: 0..65535) -> 0..65534 {
+intent LiteralSlot(used[1]: 0..131071) -> 0..131070 {
     uses [];
-    requires used[0] < 65535;
+    requires used[0] < 131071;
     updates used[0] = used[0] + 1;
     ensures result == used[0];
 }
 proc literalSlot implements LiteralSlot {
-    [used] var position: 0..65534 = used[0];
+    [used] var position: 0..131070 = used[0];
     [used,position] used[0] = position + 1;
     [position] return position;
 }

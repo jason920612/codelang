@@ -1,6 +1,6 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
-buffer evalValue[65536];
+buffer evalValue[131072];
 unverified proc applyValue(e,frame) uses [mathOp,tryArithmetic,failAt,arithmeticError,spanText,joinText,joinedSize,precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }

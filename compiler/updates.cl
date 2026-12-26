@@ -50,7 +50,7 @@ unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentL
 // statement. Its arguments are pure and are all read before the writes.
 buffer writeRoot[1];
 buffer loanCount[1];
-buffer writeSite[65536];
+buffer writeSite[131072];
 // The bound child already identifies each written array. Only the
 // statement of the fully checked root call needs a separate link.
 unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {

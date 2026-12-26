@@ -21,7 +21,7 @@ proc dataSlot implements DataSlot {
 
 // Each expression owns at most eight child positions. Edge zero denotes
 // a root. All other edges encode a nonzero parent and a zero-based slot.
-intent ChildEdge(parentNode: 1..65535, position: 0..7) -> 8..524287 {
+intent ChildEdge(parentNode: 1..131071, position: 0..7) -> 8..1048575 {
     uses [];
     ensures result == parentNode * 8 + position;
 }
@@ -55,13 +55,13 @@ fn mentions implements Mentions {
 
 // Allocate after parsing the operands. Source text and imported graphs
 // share the same tables, including the full signed range of a literal.
-intent NewExpression<i64>(total[1]: 0..65535, kindCell[1]: 0..65535,
+intent NewExpression<i64>(total[1]: 0..131071, kindCell[1]: 0..65535,
     valueCell[1]: -9223372036854775808..9223372036854775807,
     sourceCell[1]: 0..129048577, levelCell[1]: -64..64,
     tag: -65535..65535, payload: -9223372036854775808..9223372036854775807,
-    position: 1..129048577) -> 1..65535 {
+    position: 1..129048577) -> 1..131071 {
     uses [];
-    requires tag != 0 && total[0] < 65535 && kindCell[0] == 0 && valueCell[0] == 0 &&
+    requires tag != 0 && total[0] < 131071 && kindCell[0] == 0 && valueCell[0] == 0 &&
         sourceCell[0] == 0 && levelCell[0] == 0;
     updates total[0] = total[0] + 1;
     updates kindCell[0] = tag < 0 ? -tag : tag;
@@ -82,9 +82,9 @@ proc newExpression implements NewExpression {
 // Only the newest node can gain operands. Each operand is already
 // complete and strictly older. Magnitude is tree height. A negative
 // sign records result anywhere in the parent or the new operand.
-intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..65535,
-    parentNode: 1..65535, lastNode: 1..65535, operand: 1..65535,
-    subHeight: -64..64, offset: 8..524287) -> 0..65535 {
+intent AttachOperand(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..131071,
+    parentNode: 1..131071, lastNode: 1..131071, operand: 1..131071,
+    subHeight: -64..64, offset: 8..1048575) -> 0..131071 {
     uses [];
     requires levelCell[0] != 0 && subHeight != 0 && parentNode == lastNode && operand < parentNode && sizeCell[0] < 8 &&
         offset == parentNode * 8 + sizeCell[0] && edgeCell[0] == 0;
@@ -132,7 +132,7 @@ fn sameNode implements SameNode {
 
 // Consume one row. A negative result rejects the comparison, zero
 // means the scan is complete unless an operand extends it.
-intent MatchOperands(a: 1..65535, b: 1..65535, remaining: 1..65535, equal: 0..1) -> -1..65534 {
+intent MatchOperands(a: 1..131071, b: 1..131071, remaining: 1..131071, equal: 0..1) -> -1..131070 {
     uses [];
     ensures result == (equal == 0 || remaining > a || remaining > b ?
         -1 : remaining - 1) && result < a && result < b;
@@ -146,8 +146,8 @@ proc matchOperands implements MatchOperands {
 // An active edge extends both scans by the same positive distance.
 // Since 0 < a - x < b, equality with b - y also implies 0 < y < b.
 // Unused slots preserve a valid count. A mismatch cannot be undone.
-intent ExtendMatch(a: 1..65535, b: 1..65535, x: 0..65535, y: 0..65535,
-                   width: 0..8, position: 0..2, covered: -1..65534) -> -1..65534 {
+intent ExtendMatch(a: 1..131071, b: 1..131071, x: 0..131071, y: 0..131071,
+                   width: 0..8, position: 0..2, covered: -1..131070) -> -1..131070 {
     uses [];
     ensures result == (covered < 0 || covered >= a || covered >= b ? -1 :
         position >= width ? covered :
@@ -172,8 +172,8 @@ intent PendingSlot(level: 0..63, position: 0..7) -> 0..511 {
 fn pendingSlot implements PendingSlot {
     return [level,position] = 8 * level + position;
 }
-intent SaveOperand(cell[1]: 0..65535, position: 0..7,
-                   operand: 1..65535, latest: 1..65535) -> 1..8 {
+intent SaveOperand(cell[1]: 0..131071, position: 0..7,
+                   operand: 1..131071, latest: 1..131071) -> 1..8 {
     uses [];
     requires cell[0] == 0 && operand == latest;
     updates cell[0] = operand;
@@ -183,14 +183,14 @@ proc saveOperand implements SaveOperand {
     [cell,operand] cell[0] = operand;
     [position] return position + 1;
 }
-intent TakeOperand(cell[1]: 0..65535, parentNode: 1..65535) -> 1..65534 {
+intent TakeOperand(cell[1]: 0..131071, parentNode: 1..131071) -> 1..131070 {
     uses [];
     requires cell[0] > 0 && cell[0] < parentNode;
     updates cell[0] = 0;
     ensures result == cell[0] && result < parentNode;
 }
 proc takeOperand implements TakeOperand {
-    [cell] var saved: 1..65534 = cell[0];
+    [cell] var saved: 1..131070 = cell[0];
     [cell] cell[0] = 0;
     [saved] return saved;
 }

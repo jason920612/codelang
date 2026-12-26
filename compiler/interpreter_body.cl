@@ -1,7 +1,7 @@
 // A call either starts at a real statement or at the first scheduled
 // expression of a dataflow function. Index zero is the latter's cursor.
 intent InitBody(cursorCell[1]: 0..16383, block: 0..16383, head: 0..16383,
-                statementRoot: 0..65535, dataRoot: 0..65535) -> 1..65535 {
+                statementRoot: 0..131071, dataRoot: 0..131071) -> 1..131071 {
     uses [];
     requires block == 0 ? head == 0 && dataRoot > 0 : head >= block && statementRoot > 0;
     updates cursorCell[0] = head;

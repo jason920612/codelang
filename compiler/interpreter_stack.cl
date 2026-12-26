@@ -1,7 +1,7 @@
 // A pending expression cannot be entered a second time. Completing a
 // child releases its edge. A root never needs an edge to return through.
 // Rejecting a fresh node consumes no steps and leaves no pending edge.
-intent EnterNode(edgeSlot[1]: 0..524287, nodeId: 1..65535, linkId: 0..524287, meter[1]: 0..1000000) -> 0..65535 {
+intent EnterNode(edgeSlot[1]: 0..1048575, nodeId: 1..131071, linkId: 0..1048575, meter[1]: 0..1000000) -> 0..131071 {
     uses [ChargeSteps];
     requires edgeSlot[0] == 0 && (linkId == 0 || linkId >= 8 && linkId / 8 != nodeId);
     updates edgeSlot[0] = meter[0] < 1000000 ? linkId : 0;
@@ -14,7 +14,7 @@ proc enterNode implements EnterNode {
     [accepted,nodeId] return accepted == 1 ? nodeId : 0;
 }
 
-intent ResumePosition(linkId: 8..524287) -> 1..8 {
+intent ResumePosition(linkId: 8..1048575) -> 1..8 {
     uses [];
     ensures result == linkId % 8 + 1;
 }
@@ -22,22 +22,22 @@ fn resumePosition implements ResumePosition {
     return [linkId] = linkId % 8 + 1;
 }
 
-intent ResumeNode(edgeSlot[1]: 0..524287) -> 1..65535 {
+intent ResumeNode(edgeSlot[1]: 0..1048575) -> 1..131071 {
     uses [];
     requires edgeSlot[0] >= 8;
     updates edgeSlot[0] = 0;
     ensures result == edgeSlot[0] / 8;
 }
 proc resumeNode implements ResumeNode {
-    [edgeSlot] var parentNode: 1..65535 = edgeSlot[0] / 8;
+    [edgeSlot] var parentNode: 1..131071 = edgeSlot[0] / 8;
     [edgeSlot] edgeSlot[0] = 0;
     [parentNode] return parentNode;
 }
 
 // The call graph is acyclic. A callee's two continuation cells are
 // vacant on entry, and hold its caller and call expression until return.
-intent EnterCall(parentSlot[1]: 0..1024, pointSlot[1]: 0..65535,
-                 caller: 1..1024, callee: 1..1024, nodeId: 1..65535) -> 1..1024 {
+intent EnterCall(parentSlot[1]: 0..1024, pointSlot[1]: 0..131071,
+                 caller: 1..1024, callee: 1..1024, nodeId: 1..131071) -> 1..1024 {
     uses [];
     requires caller != callee && parentSlot[0] == 0 && pointSlot[0] == 0;
     updates parentSlot[0] = caller;
@@ -52,7 +52,7 @@ proc enterCall implements EnterCall {
 
 // Pop a non-root frame only after the interpreter saved both links.
 // The return value may use the entire signed range of a Codelang value.
-intent LeaveCall<i64>(parentSlot[1]: 0..1024, pointSlot[1]: 0..65535,
+intent LeaveCall<i64>(parentSlot[1]: 0..1024, pointSlot[1]: 0..131071,
     valueSlot[1]: -9223372036854775808..9223372036854775807,
     completed: -9223372036854775808..9223372036854775807, activeFrame: 64..65472) -> 0..65408 {
     uses [];
