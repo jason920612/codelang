@@ -124,6 +124,30 @@ expect -0.8333333333333334 2.5 3.0
 expect 0.0 0 3.0
 expect 9.999999999999999e299 -1e150 1e-150
 
+# Exact singleton contracts exercise the compiler's rounding and the
+# generated SSE2 instructions independently at the same boundaries.
+cat > "$work/boundary.cl" <<'SOURCE'
+// Half-way cases spanning zero, subnormals, normal bins, and carry.
+intent EvenDown<i64>() -> 1.0..1.0 { uses []; ensures result==1.0; }
+fn evenDown implements EvenDown { return [] = 1.0+1.1102230246251565e-16; }
+intent EvenUp<i64>() -> 1.0000000000000004..1.0000000000000004 { uses []; ensures result==1.0000000000000004; }
+fn evenUp implements EvenUp { return [] = 1.0000000000000002+1.1102230246251565e-16; }
+intent Carry<i64>() -> 2.0..2.0 { uses []; ensures result==2.0; }
+fn carry implements Carry { return [] = 1.9999999999999998+1.1102230246251565e-16; }
+intent Under<i64>() -> 0.0..0.0 { uses []; ensures result==0.0; }
+fn under implements Under { return [] = 5.0e-324/2.0; }
+intent Tiny<i64>() -> 1.0e-323..1.0e-323 { uses []; ensures result==1.0e-323; }
+fn tiny implements Tiny { return [] = 1.5e-323/2.0; }
+intent Normal<i64>() -> 2.2250738585072014e-308..2.2250738585072014e-308 {
+    uses []; ensures result==2.2250738585072014e-308;
+}
+fn normal implements Normal { return [] = 2.225073858507201e-308+5.0e-324; }
+SOURCE
+for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e-323 normal:2.2250738585072014e-308; do
+    build "$work/boundary.cl" "${pair%:*}"
+    expect "${pair#*:}"
+done
+
 # Vector statements: each lane is a separate checked statement, and pairs
 # of binary64 lanes use packed instructions with identical results.
 build examples/vectors.cl axpy
@@ -307,6 +331,11 @@ native "$seed" build "$work/raw.cl" raw --allow-procedures -o "$work/raw" 2> "$w
 test "$status" = 1
 grep -Fq 'type f64 in unverified definition' "$work/err"
 test ! -e "$work/raw"
+# The same rejection is required inside a nested expression, before
+# lowering a numeric key as an unchecked integer.
+reject 'type f64 in unverified definition' <<'SOURCE'
+unverified proc raw() uses [] { [] if (1) { [] return 1+(2*3.5); } [] return 0; }
+SOURCE
 
 # Both spellings prove the same statements. The vector form allocates
 # four extra nodes, moving the old "ok" offset onto the assertion's "NO".

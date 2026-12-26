@@ -126,7 +126,7 @@ proc mImportEntry implements MachineImportEntry {
 
 // FF 15 disp32 calls through the selected IAT entry. Its signed RIP
 // displacement is measured from the end of the six-byte instruction.
-intent MachineApiCall<i64>(index:0..11, position:1024..2097146) -> 281474976710656..562949953421311 {
+intent MachineApiCall<i64>(index:0..14, position:1024..2097146) -> 281474976710656..562949953421311 {
     uses [];
     ensures result==(8589934592+(4096+8*index-(position+7168+6)))*65536+21*256+255;
 }
@@ -174,6 +174,42 @@ proc mImportLayout implements MachineImports {
     [] return 0;
 }
 
+// With the two memory imports the lookup tables are omitted and each
+// descriptor binds through its address table. The second kernel32 group
+// follows shell32, so every slot of the default layout keeps its place.
+// Four descriptors occupy 80 bytes. The names grow by 32 bytes.
+intent MachineHeapImports(fields[5]: 0..1024, directory[15]:0..8192, extra: 0..1) -> 0..0 {
+    uses [MachineImportOffset];
+    updates fields[0] = 8 * (15 + extra);
+    updates fields[1] = 512 + 8 * (15 + extra);
+    updates fields[2] = 512 + 8 * (15 + extra) + 80;
+    updates fields[3] = 512 + 8 * (15 + extra) + 80 + 224 + 16 * extra;
+    updates fields[4] = 8 * (15 + extra) + 80 + 224 + 16 * extra + 12;
+    updates directory[3] = 4096+8*(15+extra)+80;
+    updates directory[4] = 4096;
+    updates directory[8] = 4096+8*(15+extra)+80+158+15*extra;
+    updates directory[9] = 4096+8*(10+extra);
+    updates directory[13] = 4096+8*(15+extra)+80;
+    updates directory[14] = 4096+8*(12+extra);
+    ensures result == 0;
+}
+proc mHeapImportLayout implements MachineHeapImports {
+    [extra] var table: 120..128 = 120 + 8 * extra;
+    [fields,table] fields[0] = table;
+    [fields,table] fields[1] = 512 + table;
+    [fields,table] fields[2] = 592 + table;
+    [fields,extra] fields[3] = 936 + 24 * extra;
+    [fields,extra] fields[4] = 436 + 24 * extra;
+    [directory,fields] directory[3] = 3584+fields[2];
+    [directory] directory[4] = 4096;
+    [directory,fields,mImportOffset,extra] directory[8] = 3584+fields[2]+mImportOffset(9+extra,extra);
+    [directory,table] directory[9] = 4096+table-40;
+    [directory] directory[13] = directory[3];
+    [directory,table] directory[14] = 4096+table-24;
+    [fields,mImportOffset,extra] assert fields[2]+mImportOffset(11+extra,extra)+32==fields[3] && fields[3]+12<=1024;
+    [] return 0;
+}
+
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
@@ -201,29 +237,62 @@ unverified proc mCString(s) uses [mEmit,byte,len,mOctetPacket] {
 }
 
 // For .idata only, RVA = file offset + 4096 - 512.
-unverified proc mImports() uses [mEmit,mFlags,bufIndex,mImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
+// Heap support is decided after emitting or replaying every body.
+// Retain the ordinary import slots and replace only the PE header page.
+unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
     [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
-    [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
+    [mPos] var saved = mPos[0];
+    [heap] if (heap) {
+        [mPos] mPos[0] = 512;
+        [mPos] while (mPos[0]<1024) { [mEmit,mWordPacket] mEmit(mWordPacket(0)); }
+        [mHeapImportLayout,mImportSizes,mWords,extra] mHeapImportLayout(mImportSizes,mWords[0,15],extra);
+    } else {
+        [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
+    }
     [mPos,mImportSizes] mPos[0] = mImportSizes[1];
-    [mRecord] mRecord(10);
+    [mRecord,heap] mRecord(heap ? 15 : 10);
     [mPos,mImportSizes] mPos[0] = mImportSizes[2];
     [mCString] mCString("kernel32.dll");
     [] var i = 0;
     [i,extra] while (i<11+extra) {
-        [mImportEntry,mImage,i,extra,mImportOffset] var textOffset =
-            mImportEntry(mImage[512,208],i,extra,mImportOffset(i,extra));
-        [mPos,textOffset] mPos[0] = textOffset;
+        [mImportOffset,i,extra] var offset = mImportOffset(i,extra);
+        [heap] if (heap) {
+            [mPos,mImportSizes,offset] mPos[0] = mImportSizes[2]+offset;
+            [i,extra] if (i!=9+extra) {
+                [mImportRow,mImage,i,mPos] mImportRow(mImage[512+8*i,8],3584+mPos[0]);
+                [mPos] mPos[0] = mPos[0]+2;
+            }
+        } else {
+            [mImportEntry,mImage,i,extra,offset] var textOffset = mImportEntry(mImage[512,208],i,extra,offset);
+            [mPos,textOffset] mPos[0] = textOffset;
+        }
         [mCString,mImportName,i,extra] mCString(mImportName(i,extra));
         [i] i = i+1;
+    }
+    [heap] if (heap) {
+        // Each additional entry fits two hint bytes, a name and its NUL.
+        [] var j = 0;
+        [j] while (j<2) {
+            [mPos,mImportSizes,j] mPos[0] = mImportSizes[3]-32+16*j;
+            [mImportRow,mImage,j,extra,mPos] mImportRow(mImage[512+8*(12+extra+j),8],3584+mPos[0]);
+            [mPos] mPos[0] = mPos[0]+2;
+            [mCString,j] mCString(j ? "VirtualFree" : "VirtualAlloc");
+            [j] j = j+1;
+        }
     }
     [mPos,mImportSizes] mPos[0] = mImportSizes[3];
     [mEmit,mWordPacket] mEmit(mWordPacket(8192));
     [mEmit,mWordPacket] mEmit(mWordPacket(12));
-    [mEmit,mWordPacket] return mEmit(mWordPacket(0));
+    [mEmit,mWordPacket] mEmit(mWordPacket(0));
+    [mPos,saved] mPos[0] = saved;
+    [] return 0;
 }
 
+// The heap layout holds three more table rows than the default one.
 unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
-    [mApiSlot,name,mImportSizes] var i = mApiSlot(name,mImportSizes[0]==104);
+    [mImportSizes] var extra = mImportSizes[0]==104 || mImportSizes[0]==128;
+    [mApiSlot,name,extra] var i = name=="VirtualAlloc" ? 12+extra :
+        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra);
     [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
@@ -240,7 +309,7 @@ unverified proc mPE(codeSize) uses [mImportSizes,mPos,mWords,mSizes,mZero,mDataB
     [mRecord] mRecord(16);
     [peWindows,mWords] peWindows(mWords[0,12]);
     [mRecord] mRecord(12);
-    [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],60,3584+mImportSizes[3],12);
+    [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],mImportSizes[2]-mImportSizes[1],3584+mImportSizes[3],12);
     [mRecord] mRecord(16);
     [peAddresses,mWords,mImportSizes] peAddresses(mWords,4096,mImportSizes[0]);
     [mRecord] mRecord(16);
@@ -276,12 +345,14 @@ unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
         [mZero,mSymbols] mZero[0] = mSymbols["wipe_end"]/4;
     }
+    // The allocator follows the last body, and only when one needs it.
+    [mHeapUse] if (mHeapUse[0]) { [mHeap] mHeap(); }
     [mPos,mWindows] var codeSize = mPos[0]-(mWindows[0] ? 1024 : 4096);
     [mNext,codeSize] if (mNext[0]<80000 || codeSize<=0) { [mError] return mError("empty or already linked image"); }
     [mNext] mNext[0] = -1;
@@ -317,7 +388,7 @@ unverified proc mInit(windows) uses [mNext,mWindows,mImports,mPos,mBias,mError] 
     [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
     [mNext] mNext[0] = 80000;
     [mWindows,windows] mWindows[0] = windows;
-    [windows] if (windows) { [mImports] mImports(); }
+    [windows] if (windows) { [mImports] mImports(0); }
     [mPos,windows] mPos[0] = windows ? 1024 : 4096;
     [mBias,windows] mBias[0] = windows ? 7168 : 0;
     [] return 0;

@@ -23,7 +23,7 @@ buffer flowScope[1];
 // A graph local carries its width and type in one bracketed record.
 // Formal views carry a separate width, after the type in a graph and
 // before it in source. Only a local can name a length parameter.
-unverified proc readRange(i) uses [rangeBounds,realEdge,cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
+unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
     [wire] var json = wire[0]!=0;
     [cellOwner,i] var owner = cellOwner(i);
     [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
@@ -45,8 +45,9 @@ unverified proc readRange(i) uses [rangeBounds,realEdge,cellOwner,declareWidth,v
             [strings] strings[0] = 1;
             [storeBounds,varLo,i,varHi,varUnit] storeBounds(varLo[i,1],varHi[i,1],varUnit[i,1],0,536870912,"$string",1);
         } else {
-            [varLo,i,rangeBounds] varLo[i] = rangeBounds(i,0);
-            [varHi,i,realEdge] varHi[i] = realEdge[1];
+            [varLo,i,integer] varLo[i] = integer(2);
+            [need,json] need(json ? "," : "..");
+            [varHi,i,integer] varHi[i] = integer(2);
             [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
             [json] if (json) {
                 [readWord] if (readWord(",")) {
@@ -62,20 +63,16 @@ unverified proc readRange(i) uses [rangeBounds,realEdge,cellOwner,declareWidth,v
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-unverified proc showRange(i,json) uses [realVar,realLow,realHigh,realRange,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
     [formalPosition,i] var p = formalPosition(i);
     [p,typed,i] if (!p && !typed[i]) { [] return 0; }
     [varUnit,i] var u = varUnit[i];
     [u] if (u=="$string") { [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string"); }
     [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
         stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
-    // An untyped binary64 local is shown with the full finite range.
-    [realVar,i] if (realVar[i]) { [realRange,realLow,i,realHigh,json] realRange(realLow[i],realHigh[i],json); }
-    else {
-        [put,showNumber,varLo,i,json] stream put(showNumber(varLo[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-        [put,json] put(json ? "," : "..");
-        [put,showNumber,varHi,i,json] stream put(showNumber(varHi[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-    }
+    [put,showNumber,varLo,i,json] stream put(showNumber(varLo[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
+    [put,json] put(json ? "," : "..");
+    [put,showNumber,varHi,i,json] stream put(showNumber(varHi[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
     [put,showUnit,u,json] stream put(showUnit(u,json));
     [json] if (json) {
         [put,rangeTail,extent,i,indexUnit,u,p] stream put(rangeTail("0123456789",extent[i],indexUnit[i],u==0,p!=0));

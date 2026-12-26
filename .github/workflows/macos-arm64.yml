@@ -16,8 +16,8 @@ jobs:
           persist-credentials: false
       - name: Verify the published Linux seed and cross-build with Codelang
         run: |
-          curl --fail --location --retry 3 -o seed.tar.gz https://github.com/jason920612/codelang/releases/download/v1.254/codelang-1.254-linux-amd64.tar.gz
-          tar -xzf seed.tar.gz --strip-components=1 codelang-1.254-linux-amd64/clself
+          curl --fail --location --retry 3 -o seed.tar.gz https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-linux-amd64.tar.gz
+          tar -xzf seed.tar.gz --strip-components=1 codelang-1.244.1-linux-amd64/clself
           grep '  clself$' bootstrap/self.sha256 | sha256sum -c -
           ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross
           ./cross build compiler/macos.clproj machine --allow-procedures --self --target macos-arm64 -o clself-macos-arm64

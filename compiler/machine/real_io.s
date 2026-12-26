@@ -1,5 +1,5 @@
 # Binary64 text conversion for the AMD64 entry of a compiled program.
-# The compiler emits these bytes from machine/real_io.cl. tools/real_io.py
+# The compiler emits these bytes from machine/runtime.cl. tools/real_io.py
 # assembles this file and checks that both agree.
 #
 # A value is an ordered key: the IEEE 754 magnitude bits with the sign

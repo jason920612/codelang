@@ -1,6 +1,6 @@
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
-    [realSpelling,op,e] var k = realSpelling(op[e]);
+unverified proc showExpr(e,mode) uses [callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+    [op,e] var k = op[e];
     [slot,e] var idx = slot[e];
     [val,e] var v = val[e];
     // An owned return or local can consume a fresh value directly.
@@ -13,8 +13,6 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
         }
     }
     [k] if (k=="num") {
-        // A binary64 literal keeps its spelling. Its value is the ordered key.
-        [realText,e] if (realText[e]) { [mode,quote,realText,e,put] return mode ? quote(realText[e]) : put(realText[e]); }
         [native] if (native) { [put] put("("); }
         [put,showNumber,v,mode] stream put(showNumber(v,mode,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
         [native,put] return native ? put(")") : 0;
@@ -110,7 +108,7 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [realOutLow,realOutHigh,realRange,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
+unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
@@ -132,12 +130,8 @@ unverified proc showContract(f,s,json,includeUses) uses [realOutLow,realOutHigh,
     [put,json] put(json ? "],\"output\":[" : ") -> ");
     [outUnit,s] if (outUnit[s]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
     else {
-        [realOutLow,s] if (realOutLow[s]) {
-            [realRange,realOutLow,s,realOutHigh,json] realRange(realOutLow[s],realOutHigh[s],json);
-        } else {
-            [put,showNumber,outLo,s,json] stream put(showNumber(outLo[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899")); [put,json] put(json ? "," : "..");
-            [put,showNumber,outHi,s,json] stream put(showNumber(outHi[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-        }
+        [put,showNumber,outLo,s,json] stream put(showNumber(outLo[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899")); [put,json] put(json ? "," : "..");
+        [put,showNumber,outHi,s,json] stream put(showNumber(outHi[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
         [put,showUnit,outUnit,s,json] stream put(showUnit(outUnit[s],json));
     }
     [] return 0;

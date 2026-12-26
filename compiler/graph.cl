@@ -1,6 +1,6 @@
 // Source and graph blocks publish one linked sequence. At the outer
 // checked source block the caller owns the optional proof and closing brace.
-unverified proc graphBlock(depth,safe) uses [laneExpand,error,wire,need,readWord,peek,currentToken,procBlock,after,action,invLine,row,invDeps,edges,invExpr,graphExpr,rankLine,rankDeps,rankExpr,yes,graphBlock,no] {
+unverified proc graphBlock(depth,safe) uses [error,wire,need,readWord,peek,currentToken,procBlock,after,action,invLine,row,invDeps,edges,invExpr,graphExpr,rankLine,rankDeps,rankExpr,yes,graphBlock,no] {
     [depth] if (depth>48) { [error] error("limit"); }
     [wire] var json = wire[0]!=0;
     [need,json] need(json ? "[" : "{");
@@ -10,7 +10,7 @@ unverified proc graphBlock(depth,safe) uses [laneExpand,error,wire,need,readWord
     [json,more,safe,depth,peek,currentToken,readWord] while (json ? more : safe && !depth ? peek(currentToken,"$string")=="[" : !readWord("}")) {
         [procBlock,safe,json] var i = procBlock(safe,json);
         [tail] if (tail) { [after,tail,i] after[tail] = i; } else { [i] first = i; }
-        [laneExpand,i,safe] tail = laneExpand(i,safe);
+        [i] tail = i;
         [action,i] var k = action[i];
         [k] if (k=="if" || k=="while") {
             [safe,k] if (safe && k=="while") {

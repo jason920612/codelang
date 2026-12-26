@@ -59,9 +59,7 @@ unverified proc bodyKey(f) uses [ownedText,outUnit,paramUnit,uses,edge,seen,fnNa
     }
     [] return 0;
 }
-unverified proc emitUnit(f) uses [realUse,issue,fnLine,incremental,showC,pureCount,fnName,bodyKey,cacheGet,codeHits,warn,capture,emitted,cachePut] {
-    // Binary64 is lowered by the AMD64 backend only.
-    [realUse,f] if (realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"f64-target","c"); }
+unverified proc emitUnit(f) uses [incremental,showC,pureCount,fnName,bodyKey,cacheGet,codeHits,warn,capture,emitted,cachePut] {
     [incremental] if (incremental[0]) {
         [f,pureCount] var group = 3+(f>pureCount[0]);
         [fnName,f] var name = fnName[f];

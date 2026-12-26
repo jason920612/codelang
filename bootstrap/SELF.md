@@ -21,7 +21,7 @@ cmp clself next && cmp next third
 
 ### 從 AMD64 產生第一顆 Mac 種子
 
-若已有 Mac 種子，請直接使用上一節。首次移植可從 1.254 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
+若已有 Mac 種子，請直接使用上一節。首次移植可從 1.244.1 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
 
 ```sh
 ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross
@@ -92,6 +92,10 @@ Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫�
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
+
+## AMD64 堆積陣列
+
+`[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
 
 ## 在 AMD64 按模組建置
 
