@@ -4,9 +4,7 @@ Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉�
 
 [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
-[自舉編譯器 clself](compiler/self.clproj) 以 Codelang 撰寫。Windows 和 Linux AMD64 上，驗證、產生機器碼、連結和重建編譯器都由同一個程式完成。首次啟動需要一個可信任的 Codelang 種子，套件內已附。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
-
-Apple Silicon Mac 可用 `clbuild` 搭配 Apple Clang，從[完整前端](compiler/compiler.cl)重建編譯器並產生 ARM64 Mach-O 執行檔。
+自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -74,50 +72,26 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-只需要 Xcode Command Line Tools。若尚未安裝，先執行 `xcode-select --install`。在儲存庫根目錄執行以下指令，不需要 Homebrew、CMake、Python 或 Rosetta。
+從 [macOS ARM64 bootstrap](https://github.com/jason920612/codelang/actions/workflows/macos-arm64.yml) 成功的執行紀錄下載 `codelang-macos-arm64`，解開其中的 `codelang-macos-arm64.tar.gz`。已有工作目錄時，只需將套件中的 `clself` 放在根目錄。執行前比對[種子摘要](bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
-mkdir -p build
-xcrun --sdk macosx clang -arch arm64 -std=c11 -O1 -Wl,-stack_size,0x1000000 native/*.c -o build/clbuild
-./build/clbuild examples/checkout.cl checkout --strict -o build/checkout
-./build/checkout 80 30
-file build/clbuild build/checkout
+shasum -a 256 clself
+./clself build examples/checkout.cl checkout --strict -o checkout
+./checkout 80 30
+./clself build compiler/macos.clproj machine --allow-procedures --self -o next
+./next build compiler/macos.clproj machine --allow-procedures --self -o third
+cmp clself next && cmp next third
 ```
 
-範例會印出 `50`，兩個檔案都應顯示 `Mach-O 64-bit executable arm64`。Mac 版預設使用 `--target macos-arm64`。如需交叉建置，可指定 `--target windows-amd64` 或 `--target linux-amd64`。
+折抵範例應印出 `50`。相同版本的來源和種子會產生逐位元組一致的三代編譯器。`-o` 只建立新檔。Mac 版預設目標為 `macos-arm64`。`--self` 會逐一核對契約、副作用及豁免程序的基準。一般程式請使用 `--strict`，需要重複驗證時可加上 `--incremental`。
 
-### 在 Mac 重建編譯器
-
-Mac 版 `clbuild` 內建由 [C 種子](bootstrap/seed.c)編譯的前端，可以直接用 `clbuild clc` 查詢或驗證。執行 `bootstrap` 會從[文字種子](bootstrap/seed.json)重建獨立的 `build/clc-native`。若要使用這個前端建置程式，請明列 `--clc`。
-
-```sh
-./build/clbuild clc check examples/strings.cl --strict
-./build/clbuild bootstrap
-./build/clbuild examples/strings.cl welcome --clc build/clc-native --strict -o build/welcome
-./build/welcome 小林
-```
-
-自舉時核對產生的 C 與執行期標頭摘要，再用新前端依契約及副作用基準驗證編譯器原始碼和文字種子，比對兩者的程式圖。Mach-O 會隨 SDK、連結器及簽章而異。建置時仍須信任 C 種子、`clbuild`、執行期和 Apple 工具鏈，編譯器的[豁免程序](AUDIT.md)仍然存在。
-
-Mac 目標先驗證專案，再由前端讀回通過檢查的 JSON 程式圖，產生 C11 交給 Apple Clang 編譯和連結。程式圖受前端單檔 1 MiB 上限約束。每次都重新編譯，不使用 AMD64 的 `.clpack` 快取。預設拒絕豁免，`--strict` 另要求結果唯一。只有明列 `--allow-procedures` 才能使用無參數的豁免程序入口。
-
-### 用 CMake 驗收 Mac 版
-
-已有 CMake 時，可在根目錄建置多代 `clc` 和 `clbuild`，再執行[ARM64 驗收](tests/macos_arm64.cmake)。
-
-```sh
-cmake -S . -B build/mac -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
-cmake --build build/mac --parallel
-ctest --test-dir build/mac -R standalone-macos-arm64 --output-on-failure
-```
-
-移除 `-R standalone-macos-arm64` 可跑完整測試。若只需建置工具與可搬移的套件，改用 `cmake -S native -B build/driver -DCMAKE_BUILD_TYPE=Release`、`cmake --build build/driver` 和 `cmake --install build/driver --prefix build/portable`，再依 [START.md](native/START.md) 操作。
+產碼器完成重定位後，會在記憶體內為每個 Mach-O 寫入 SHA-256 ad hoc 簽章，包含應用程式、編譯器和 `-o -` 的輸出。這種簽章供本機驗證內容完整性，沒有 Developer ID 身分或 Apple 公證。可選用 `codesign --verify --strict ./checkout` 獨立驗證，或執行 `sh tests/macos_arm64.sh ./clself` 做[完整驗收](AUDIT.md#1245-macos-arm64-自舉驗收)。編譯本身不呼叫外部簽章工具。
 
 ## 直接產生 AMD64 執行檔
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244/codelang-1.244-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244/codelang-1.244-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[種子摘要](bootstrap/self.sha256)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[種子摘要](bootstrap/self.sha256)。
 
 Windows PowerShell
 
@@ -139,7 +113,7 @@ Linux
 
 第二行會輸出 `50`，第三行重建整個編譯器，第四行用新一代做交叉編譯。[套件說明](bootstrap/SELF.md) 包含三代比對方式。
 
-- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，沒有中間檔或增量快取。
+- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
 - `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`exemptions` 和兩種基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
@@ -617,7 +591,33 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 ## 日常增量建置
 
-本節的證明快取適用於搭配本機快取執行期的 C 參考版。
+### 在自舉編譯器重用證明
+
+`clself` 加上 `--incremental` 後立即工作一次。每收到一行輸入就重讀同一份原始碼、專案清單及基準。用下列指令檢查 [checkout](examples/checkout.cl)，看到第一輪結果後按 Enter，就能看到第二輪的結果。使用舊的 1.244 種子時，先用新來源連續自舉兩次再啟用此選項。
+
+```powershell
+.\clself.exe check examples/checkout.cl --strict --incremental
+```
+
+```sh
+./clself check examples/checkout.cl --strict --incremental
+```
+
+第一輪會在標準錯誤顯示 `incremental verified=2 proof_hits=0 bytes=0`。若沒有修改，第二輪會顯示 `incremental verified=0 proof_hits=2 bytes=0`。若只改 `sub` 的本體且新實作仍符合原契約，`checkout` 可以重用證明。若改 `Subtract` 的契約，兩者都要重新驗證。每輪仍會檢查所有明列依賴，命中的證明也要計入驗證步數。
+
+`build` 第一輪用 `-o` 的檔名。後續每行提供新的輸出路徑，空行沿用啟動參數，已存在的檔案仍會被拒絕。以下例子用一個程序建置兩次。
+
+```sh
+printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incremental -o first
+```
+
+- 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
+- 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
+- 證明只保留在目前程序，容量用完的項目會重新驗證。每次建置仍會重新產生機器碼並連結。關閉程序後不留下快取檔。
+
+### C 參考版的磁碟快取
+
+下列命令適用於搭配本機快取執行期的 C 參考版。
 
 在 Windows 上，將 `--incremental 路徑.clcache` 放在指令最後。第一次會建立快取，之後同一份程式可在 `check`、`contracts`、`context`、`emit-c`、`graph`、`source` 和 `run` 間共用。省略選項可從頭驗證，完全不讀寫快取。
 
@@ -628,7 +628,7 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 ### 原生增量編譯
 
-以下增量編譯數據適用於選用的 [clbuild](native/) 和 Python 工具。自舉版 `clself` 目前每次完整建置。以 `checkout` 為例，第一次建置會顯示 `compiled=2 reused=0 linked=1`，未改程式再建置會顯示 `compiled=0 reused=2 linked=0`。這裡只計算入口可達的函數與程序。入口包裝與共用常式在連結時處理。每次仍會核對依賴、專案政策及指定的基準。
+以下增量編譯數據適用於選用的 [clbuild](native/) 和 Python 工具。以 `checkout` 為例，第一次建置會顯示 `compiled=2 reused=0 linked=1`，未改程式再建置會顯示 `compiled=0 reused=2 linked=0`。這裡只計算入口可達的函數與程序。入口包裝與共用常式在連結時處理。每次仍會核對依賴、專案政策及指定的基準。
 
 只改子函數本體且介面不變時，呼叫端可沿用舊機器碼，連結時會依新配置重填位址。遺失或損壞執行檔時，可從有效物件包重新連結。改變目標、編譯器或後端實作會重新編譯。`--clean` 略過舊快取。
 
@@ -1489,7 +1489,8 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_capture.py`、`tools/prove_capture_cache.py` | 輸出容量、擁有權移交、超限串流及快取欄位檢查 |
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
-| `native/` | 獨立建置工具、macOS ARM64 的 Apple Clang 建置流程、AMD64 產碼、系統介面、連結與快取 |
+| `compiler/macos/` | Codelang 的 ARM64 產碼、Darwin 執行期、Mach-O 連結及簽章 |
+| `native/` | 獨立建置工具、AMD64 產碼、系統介面、連結與快取 |
 | `tools/build.py` | 用 Python 獨立比對 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
 | `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
 | `tools/amd64_procedures.py`、`tools/amd64_pool.py`、`tools/amd64_stream.py`、`tools/amd64_system.py` | 程序入口、契約呼叫檢查、文字表、輸出及系統介面 |

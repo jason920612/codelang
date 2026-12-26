@@ -1,6 +1,35 @@
-# Codelang AMD64 自舉套件
+# Codelang 原生自舉套件
 
-解壓後，在套件根目錄操作。每個平台只需一個已編好的 Codelang 種子。Windows 使用 `clself.exe`，Linux 使用 `clself`。建置應用程式只需這個檔案與應用程式來源。重建編譯器時還要保留 `compiler/` 內的來源和基準。
+解壓後，在套件根目錄操作。每個平台只需一個已編好的 Codelang 種子。Windows 使用 `clself.exe`，Linux 和 macOS 使用 `clself`。建置應用程式只需這個檔案與應用程式來源。重建編譯器時還要保留 `compiler/` 內的來源和基準。
+
+## Apple Silicon Mac
+
+先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
+
+```sh
+shasum -a 256 clself
+codesign --verify --strict ./clself
+./clself check examples/strings.cl --strict
+./clself build examples/checkout.cl checkout --strict -o checkout
+./checkout 80 30
+./clself build compiler/macos.clproj machine --allow-procedures --self -o next
+./next build compiler/macos.clproj machine --allow-procedures --self -o third
+cmp clself next && cmp next third
+```
+
+`checkout` 應印出 `50`。三代 SHA-256 應一致。執行 `sh tests/macos_arm64.sh ./clself` 可另行驗證簽章、重建、基準拒絕、增量會話和執行期。
+
+### 從 AMD64 產生第一顆 Mac 種子
+
+若已有 Mac 種子，請直接使用上一節。首次移植可從 1.244.1 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
+
+```sh
+./clself build compiler/macos.clproj machine --allow-procedures --self -o cross
+./cross build compiler/macos.clproj machine --allow-procedures --self --target macos-arm64 -o clself-macos-arm64
+sha256sum -c bootstrap/macos-arm64.sha256
+```
+
+將檔案以二進位方式複製到 Mac，命名為 `clself`，視需要執行 `chmod +x clself`。Mac 目標專案只輸出 ARM64 Mach-O。從 AMD64 執行交叉編譯器時須明列 `--target macos-arm64`。從 Mac 執行時可省略。
 
 ## Windows AMD64
 
@@ -27,7 +56,13 @@ sha256sum clself next third
 `checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。最後一行只供核對。可以另行比對儲存庫中的 `bootstrap/self.sha256`。第一次執行請先確認種子的來源可信。
 
 - `-o` 只建立新檔。重跑時請指定新名稱。編譯失敗不會先截斷舊檔。輸出階段若磁碟發生錯誤，請捨棄未完成的新檔。`-o -` 會把二進位資料寫到標準輸出，只適合能保留原始位元組的接收端。
-- 在 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
+- 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
 - `--allow-procedures` 只適用於明確豁免、沒有參數的程序入口。`--self` 另外啟用編譯器的檔案輸出介面，並逐項比對自舉專案的豁免清單。一般程式請省略這兩個選項。
 - `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `context` 與 `run`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
-- 自舉版每次重新驗證和產碼，單一輸出上限 2 MiB。它不寫入中間碼或快取。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+- 單一輸出上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+
+## 在同一個程序重用證明
+
+執行 `./clself check examples/checkout.cl --strict --incremental`。Windows 使用 `.\clself.exe`。第一輪立即檢查，之後每按一次 Enter 就重讀原始碼和基準。沒有修改時，第二輪會顯示 `incremental verified=0 proof_hits=2 bytes=0`。結束輸入即釋放快取。
+
+`build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。編譯器每次都產碼及連結，證明只保留在程序記憶體。任何一輪失敗都會結束程序。

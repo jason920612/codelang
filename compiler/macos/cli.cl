@@ -1,10 +1,11 @@
 unverified proc mUsage() uses [warn] {
     [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\n");
     [warn] warn("clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n");
+    [warn] warn("--incremental for check or build: one further request per input line\n");
     [] return 2;
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,mError,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
+unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -18,11 +19,11 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
-        [choice,mFlags,building] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6) {
+        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
             [mUsage] return mUsage();
         }
         [i] i = i+1;
-        [choice] if (choice>=4) {
+        [choice] if (choice>=4 && choice<=7) {
             [i,argc,arg] if (i>=argc || !arg(i)) {
                 [mUsage] return mUsage();
             }
@@ -38,6 +39,18 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [mTarget,mHost,mFlags,len] var platform = mTarget(mHost[0],len(mFlags[4])>4096 ? "invalid" : mFlags[4]);
     [building,mFlags] if (building && !mFlags[7]) {
         [mUsage] return mUsage();
+    }
+    [mFlags] if (mFlags[8]) {
+        [cacheOpen] if (!cacheOpen(0)) {
+            [mError] return mError("rebuild --self to enable incremental sessions");
+        }
+        [incremental] incremental[0] = 1;
+        [mNextOutput] if (mNextOutput[0]) {
+            [building] if (!building) {
+                [mUsage] return mUsage();
+            }
+            [mFlags,mNextOutput] mFlags[7] = mNextOutput[0];
+        }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform<0) {

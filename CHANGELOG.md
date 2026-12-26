@@ -4,11 +4,13 @@
 
 ## 1.245
 
-[Apple Silicon 建置流程](AUDIT.md#1245-apple-silicon-建置流程)。`clbuild` 可用 Apple Clang 編譯 ARM64 Mach-O 程式並重建編譯器，也能交叉建置兩種 AMD64 執行檔。修正 CMake 測試直接呼叫 Apple Clang 時找不到 macOS SDK 的問題。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)
+[Apple Silicon 原生自舉](AUDIT.md#1245-apple-silicon-建置流程)。Mac 上的 `clself` 直接以 Codelang 產生 ARM64 指令、連結 Mach-O 並寫入 SHA-256 ad hoc 簽章。支援 `--incremental` 與 `--self`，建置無須 Apple Clang 或外部簽章工具。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)
 
-補齊嚴格核心在 1.244 拆分後的格式化來源，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
+修正選用的 CMake 參考測試在 macOS 上取得 SDK 的方式，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
 
 ## 1.244
+
+**1.244.1**　[自舉版增量驗證](AUDIT.md#12441-自舉版增量驗證)。Windows 和 Linux AMD64 的 `clself check` 和 `clself build` 可在同一程序重用上一輪成功的證明。修復嚴格核心來源清單遺漏三個格式化模組的問題。每輪建置仍會產碼和連結。從 1.244 種子升級時請連續自舉兩次，第二代才有新的執行期。
 
 [由 Codelang 建置整個原生編譯器](AUDIT.md#1244-全程由-codelang-建置)。從單一種子直接驗證、組譯、連結和重建 Windows 及 Linux AMD64 執行檔。自舉新增逐程序豁免基準，兩平台三代及交叉產物一致。[驗收](AUDIT.md#1244-自舉及跨平台驗收)
 

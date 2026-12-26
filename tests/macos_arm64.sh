@@ -99,6 +99,35 @@ fi
 reject 2 'clself build' "$third" build examples/checkout.cl checkout --target linux-amd64 -o "$work/invalid"
 expect_line 50 "$work/checkout" 80 30
 reject 2 '' "$work/checkout" 101 30
+
+# The first round runs immediately. Two input lines rotate both proof banks.
+cold='incremental verified=2 proof_hits=0'
+warm='incremental verified=0 proof_hits=2'
+native "$third" check examples/checkout.cl --strict > "$work/once"
+printf '\n\r\n' | native "$third" check examples/checkout.cl --strict --incremental \
+    > "$work/checks" 2> "$work/log"
+cat "$work/once" "$work/once" "$work/once" | cmp - "$work/checks"
+grep '^incremental ' "$work/log" > "$work/counts"
+printf '%s bytes=0\n' "$cold" "$warm" "$warm" | cmp - "$work/counts"
+
+# A fresh process starts cold. Reusing proofs must preserve the signed image.
+bytes=$(wc -c < "$work/checkout" | tr -d '[:space:]')
+printf '%s\r\n' "$work/second build" | native "$third" build examples/checkout.cl checkout \
+    --strict --incremental -o "$work/first build" > "$work/out" 2> "$work/log"
+test ! -s "$work/out"
+cmp "$work/checkout" "$work/first build"
+cmp "$work/checkout" "$work/second build"
+grep '^incremental ' "$work/log" > "$work/counts"
+printf '%s bytes=%s\n' "$cold" "$bytes" "$warm" "$bytes" | cmp - "$work/counts"
+
+reject 2 'clself build' "$third" graph examples/checkout.cl --incremental </dev/null
+printf '%s' "$work/invalid" | reject 1 'complete incremental request' "$third" build \
+    examples/checkout.cl checkout --strict --incremental -o "$work/before EOF"
+test ! -e "$work/invalid"
+printf '\n' | reject 1 'cannot write output' "$third" build examples/checkout.cl checkout \
+    --strict --incremental -o "$work/repeated"
+cmp "$work/checkout" "$work/repeated"
+
 reject 1 postcondition "$third" build examples/wrong.cl absolute --strict -o "$work/invalid"
 reject 1 unique-intent-required "$third" build examples/guarantees.cl gap --strict -o "$work/invalid"
 test ! -e "$work/invalid"

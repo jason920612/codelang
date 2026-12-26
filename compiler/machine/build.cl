@@ -1,6 +1,6 @@
 // Preserve the published AMD64 argument name for its effect baseline.
 // The selected assembler interprets the target ID and rejects other IDs.
-unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mLink] {
+unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
     [] var i = 0;
     [i] while (i<21) {
         [capture] capture();
@@ -22,6 +22,9 @@ unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin
             [mFunction,i] mFunction(i);
         }
         [i] i = i+1;
+    }
+    [self] if (self) {
+        [mAlias,mBss] mAlias("wipe_end",mBss(8));
     }
     [mLink] return mLink();
 }

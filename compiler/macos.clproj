@@ -44,6 +44,7 @@ project [
     "macos/assembler.cl",
     "macos/images.cl",
     "macos/runtime.cl",
+    "macos/session.cl",
     "macos/lowering.cl",
     "machine/options.cl",
     "macos/entry.cl",

@@ -7,17 +7,16 @@
 
 // Save the caller's variable stack depth. Windows requires a 16-byte
 // boundary and 32 bytes of home space, plus four more stack arguments.
-unverified proc mOsFrame() uses [mWindows,mRaw] {
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("55 4889e5 4883e4f0 4883ec40");
-    }
-    [] return 0;
+intent MachineFrameCode(windows: 0..1, returning: 0..1) -> string {
+    uses [];
+    ensures result == (returning == 1 ?
+        (windows == 1 ? "4889ec 5d c3" : "c3") :
+        (windows == 1 ? "55 4889e5 4883e4f0 4883ec40" : ""));
 }
-unverified proc mOsReturn() uses [mWindows,mRaw] {
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4889ec 5d");
-    }
-    [mRaw] return mRaw("c3");
+fn mFrameCode implements MachineFrameCode {
+    return [returning,windows] = returning == 1 ?
+        (windows == 1 ? "4889ec 5d c3" : "c3") :
+        (windows == 1 ? "55 4889e5 4883e4f0 4883ec40" : "");
 }
 unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
     [mWindows] if (mWindows[0]) {
@@ -47,10 +46,10 @@ unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mIm
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mMark,mRaw,mWindows,mOsFrame,mApi,mIf,mRip,mBss,mImm,mOsReturn,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
+unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf,mRip,mBss,mImm,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
-        [mOsFrame] mOsFrame();
+        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
         [mApi] mApi("GetCommandLineW");
         [mRaw] mRaw("4889c1 488d542420");
         [mApi] mApi("CommandLineToArgvW");
@@ -58,7 +57,7 @@ unverified proc mSystem() uses [mMark,mRaw,mWindows,mOsFrame,mApi,mIf,mRip,mBss,
         [mRip] mRip(137,0,"argv"); [mRaw] mRaw("4989c4 8b442420");
         [mRip] mRip(137,0,"argc"); [mRaw] mRaw("4989c5");
         // Three bytes per UTF-16 command unit, including terminators.
-        [mRip,mBss] mRip(141,14,mBss(98304)); [mImm] mImm(15,98304);
+        [mRip,mSymbols,mBss] mRip(141,14,mSymbols["argvText"] ? "argvText" : mBss(98304)); [mImm] mImm(15,98304);
         [mMark] mMark("sys_arg"); [mRaw] mRaw("4d85ff"); [mIf] mIf(4,"bad");
         [mImm] mImm(1,65001); [mImm] mImm(2,128);
         [mRaw] mRaw("4d8b0424 49c7c1ffffffff 4c89742420 4c897c2428 31c0 4889442430 4889442438");
@@ -69,11 +68,11 @@ unverified proc mSystem() uses [mMark,mRaw,mWindows,mOsFrame,mApi,mIf,mRip,mBss,
         [mRaw] mRaw("488b442408"); [mRip] mRip(137,0,"argc");
         [mRaw] mRaw("488d442410"); [mRip] mRip(137,0,"argv");
     }
-    [mOsReturn] mOsReturn();
+    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
 
     // sys_write takes RAX = 1 for stdout or 2 for stderr. Complete every
     // partial transfer. Zero progress or an OS error terminates the process.
-    [mMark] mMark("sys_write"); [mOsFrame] mOsFrame();
+    [mMark] mMark("sys_write"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mRaw] mRaw("4889ce 4889d7");
     [mWindows] if (mWindows[0]) {
         [mImm] mImm(1,-10); [mRaw] mRaw("4829c1"); [mApi] mApi("GetStdHandle");
@@ -82,13 +81,13 @@ unverified proc mSystem() uses [mMark,mRaw,mWindows,mOsFrame,mApi,mIf,mRip,mBss,
     [mMark] mMark("sys_more"); [mTransfer] mTransfer(0);
     [mRaw] mRaw("4885c0"); [mIf] mIf(4,"bad");
     [mRaw] mRaw("4801c6 4829c7"); [mIf] mIf(5,"sys_more");
-    [mMark] mMark("sys_written"); [mImm] mImm(0,0); [mOsReturn] mOsReturn();
+    [mMark] mMark("sys_written"); [mImm] mImm(0,0); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
 
     // sys_read and sys_baseline take RAX = path, RCX = bytes, RDX = size.
     // R15 is zero for reads and holds a comparison buffer for baselines.
     [mMark] mMark("sys_read"); [mImm] mImm(15,0); [mJump] mJump("sys_file");
     [mMark] mMark("sys_baseline"); [mRip,mBss] mRip(141,15,mBss(4096));
-    [mMark] mMark("sys_file"); [mOsFrame] mOsFrame(); [mRaw] mRaw("4989c4 4989cd 4989d6");
+    [mMark] mMark("sys_file"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0)); [mRaw] mRaw("4989c4 4989cd 4989d6");
     [mWindows] if (mWindows[0]) {
         [mRip,mBss] mRip(141,3,mBss(65536)); [mImm] mImm(1,65001); [mImm] mImm(2,8);
         [mRaw] mRaw("4d89e0 49c7c1ffffffff 48895c2420 c744242800800000");
@@ -130,7 +129,7 @@ unverified proc mSystem() uses [mMark,mRaw,mWindows,mOsFrame,mApi,mIf,mRip,mBss,
     } else {
         [mRaw] mRaw("4889df"); [mImm] mImm(0,3); [mRaw] mRaw("0f05 4885c0"); [mIf] mIf(8,"sys_file_error");
     }
-    [mRaw] mRaw("4c89f0"); [mOsReturn] mOsReturn();
+    [mRaw] mRaw("4c89f0"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
 
     // R12 retains the original UTF-8 path, even after conversion.
     [mMark] mMark("sys_file_error"); [mRaw] mRaw("4c89e1"); [mImm] mImm(2,0);
@@ -459,7 +458,7 @@ unverified proc mAppend(asText) uses [mCall,mFresh,mRaw,mMark,mIf,mJump] {
 unverified proc mSpace() uses [mRaw,mIf] {
     [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad"); [mRaw] return mRaw("c60720 48ffc7");
 }
-unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mOsFrame,mOsReturn,mParseNumber,mStrings] {
+unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mFrameCode,mParseNumber,mStrings] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip(141,6,"io_buffer"); [mRaw] mRaw("4829f7");
     [mWindows] if (mWindows[0]) {
@@ -480,7 +479,7 @@ unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf
     // in the conversion limit on both operating systems.
     [mMark] mMark("io_string");
     [mWindows] if (mWindows[0]) {
-        [mOsFrame] mOsFrame(); [mRaw] mRaw("4889c7"); [mImm] mImm(1,65001); [mImm] mImm(2,128);
+        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0)); [mRaw] mRaw("4889c7"); [mImm] mImm(1,65001); [mImm] mImm(2,128);
         [mRaw] mRaw("4989f0 49c7c1ffffffff 4889442420 c744242801100000");
         [mRaw] mRaw("31c0 4889442430 4889442438");
         [mApi] mApi("WideCharToMultiByte"); [mRaw] mRaw("85c0"); [mIf] mIf(4,"bad");
@@ -491,7 +490,7 @@ unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf
         [mRaw] mRaw("ffc9"); [mIf] mIf(5,"io_more"); [mJump] mJump("bad");
         [mMark] mMark("io_copied"); [mRaw] mRaw("4889d0");
     }
-    [mOsReturn] mOsReturn();
+    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
     [mParseNumber,mWindows] mParseNumber(mWindows[0],"bad");
 
     // Print signed results from 24 bytes of temporary stack space.

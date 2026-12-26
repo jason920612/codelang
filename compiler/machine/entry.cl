@@ -17,7 +17,8 @@ proc mDisplacement implements MachineDisplacement {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[8];
+buffer mFlags[9];
+buffer mNextOutput[1];
 
 unverified proc mLocal(j,writing) uses [mDisplacement,mRaw,mByte,mDword] {
     [mDisplacement,j] var offset = mDisplacement(j);
@@ -232,13 +233,15 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mCall,mOsFrame,mWindows,mBss,mApi,mTransfer,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit] {
     [mFresh] var done = mFresh();
     [mFresh] var small = mFresh();
     [mRaw] mRaw("4883f802");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("483d00002000");
     [mIf] mIf(7,"bad");
+    [mAlias,mBss] mAlias("published_bytes",mBss(8));
+    [mRip] mRip(137,0,"published_bytes");
     [mRR] mRR(137,2,0);
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage"]);
     [mRR] mRR(137,7,6);
@@ -262,7 +265,7 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
     [mIf,toStdout] mIf(4,toStdout);
     [mRR] mRR(137,14,2);
     [mCall] mCall("ptr");
-    [mOsFrame] mOsFrame();
+    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mWindows] if (mWindows[0]) {
         // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
         [mRR] mRR(137,8,0);
@@ -301,8 +304,11 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
         [mRaw] mRaw("4889df b803000000 0f05 4885c0");
         [mIf,failure] mIf(8,failure);
     }
+    [mWindows] if (mWindows[0]) {
+        [mRaw] mRaw("c9");
+    }
     [mRaw] mRaw("31c0");
-    [mJump] mJump("sys_exit");
+    [mJump,done] mJump(done);
     [mMark,failure] mMark(failure);
     [mRip,mLit] mRip(141,0,mLit("cannot write output, use a new file name\n"));
     [mJump] mJump("panic");
@@ -314,9 +320,17 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnName,bufIndex,mError,mImm,mWindows,mRip,mPublish,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,size,fnName,bufIndex,mError,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [mAlias,mBss] mAlias("argc",mBss(8));
     [mAlias,mBss] mAlias("argv",mBss(8));
+    [self,mWindows] if (self && mWindows[0]) {
+        [mAlias,mBss] mAlias("argvText",mBss(98304));
+    }
+    [mCall] mCall("sys_init");
+    [self] if (self) {
+        [mProofStore] mProofStore();
+        [mSession] mSession();
+    }
     [mAlias,mBss] mAlias("depth",mBss(8));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
@@ -325,9 +339,8 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
         }
         [b] b = b+1;
     }
-    [mCall] mCall("sys_init");
     [self] if (self) {
-        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1) {
+        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1 || size[bufIndex["mNextOutput"]]!=1 || size[bufIndex["currentFn"]]!=1 || size[bufIndex["pureCount"]]!=1 || size[bufIndex["proofHits"]]!=1 || size[bufIndex["incremental"]]!=1) {
             [mError] return mError("invalid self interface");
         }
         [mImm,mWindows] mImm(0,mWindows[0]);
@@ -336,6 +349,12 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
     [mCall,f] mCall(65536+f);
     [self] if (self) {
         [mPublish] mPublish();
+        [mRaw] mRaw("4885c0");
+        [mIf] mIf(5,"proof_exit");
+        [mRip,bufIndex] mRip(139,1,71000+bufIndex["incremental"]);
+        [mRaw] mRaw("4885c9");
+        [mIf] mIf(5,"proof_wait");
+        [mMark] mMark("proof_exit");
     }
     [mRuntime] mRuntime();
     [] var i = 1;

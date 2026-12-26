@@ -21,7 +21,8 @@ fn armLocal implements ArmLocal {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[8];
+buffer mFlags[9];
+buffer mNextOutput[1];
 
 unverified proc mLocal(j,writing) uses [mDword,armLocal] {
     [mDword,armLocal,j,writing] return mDword(armLocal(j,writing));
@@ -98,13 +99,15 @@ unverified proc macPack() uses [mFresh,mMark,mRaw,mIf] {
 
 // Only --self installs this convention. Results 0..2 are exit codes.
 // Keep the signed image size in X20 until the output has been opened.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,macPack,mMark,mCall,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRR,mRip,bufIndex,mImm,macPack,mMark,mCall,mJump,mLit] {
     [mFresh] var done = mFresh();
     [mFresh] var small = mFresh();
     [mRaw] mRaw("1f0800f1");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("1f0048f1"); // cmp x0,#2097152
     [mIf] mIf(7,"bad");
+    [mAlias,mBss] mAlias("published_bytes",mBss(8));
+    [mRip] mRip(137,0,"published_bytes");
     [mRR] mRR(137,20,0);
     [mRip,bufIndex] mRip(141,10,71000+bufIndex["mImage"]);
     [mRR] mRR(137,11,10);
@@ -140,7 +143,7 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,macPack,
     [mRaw] mRaw("011000d4");
     [mIf,failure] mIf(3,failure);
     [mImm] mImm(0,0);
-    [mJump] mJump("sys_exit");
+    [mJump,done] mJump(done);
     [mMark,failure] mMark(failure);
     [mRip,mLit] mRip(141,0,mLit("cannot write output, use a new file name\n"));
     [mJump] mJump("panic");
@@ -308,9 +311,14 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     [mReturn,f] return mReturn(f);
 }
 
-unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnName,bufIndex,mError,mImm,mRip,mPublish,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mAlias,mBss,mCall,mProofStore,mSession,nb,listedMode,size,fnName,bufIndex,mError,mImm,mRip,mPublish,mRR,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [mAlias,mBss] mAlias("argc",mBss(8));
     [mAlias,mBss] mAlias("argv",mBss(8));
+    [mCall] mCall("sys_init");
+    [self] if (self) {
+        [mProofStore] mProofStore();
+        [mSession] mSession();
+    }
     [mAlias,mBss] mAlias("depth",mBss(8));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
@@ -319,9 +327,8 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
         }
         [b] b = b+1;
     }
-    [mCall] mCall("sys_init");
     [self] if (self) {
-        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1) {
+        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1 || size[bufIndex["mNextOutput"]]!=1 || size[bufIndex["currentFn"]]!=1 || size[bufIndex["pureCount"]]!=1 || size[bufIndex["proofHits"]]!=1 || size[bufIndex["incremental"]]!=1) {
             [mError] return mError("invalid self interface");
         }
         [mImm] mImm(0,2);
@@ -330,6 +337,12 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
     [mCall,f] mCall(65536+f);
     [self] if (self) {
         [mPublish] mPublish();
+        [mRR] mRR(133,0,0);
+        [mIf] mIf(5,"proof_exit");
+        [mRip,bufIndex] mRip(139,1,71000+bufIndex["incremental"]);
+        [mRR] mRR(133,1,1);
+        [mIf] mIf(5,"proof_wait");
+        [mMark] mMark("proof_exit");
     }
     [mRuntime] mRuntime();
     [] var i = 1;
