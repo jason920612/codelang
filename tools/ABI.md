@@ -59,8 +59,54 @@ int32_t example(cl_entry move) {
 
 回傳非零時不寫回。宿主仍需提供實際足夠的有效儲存空間及執行緒堆疊。編譯器無法驗證宿主是否已釋放非空指標、是否照實提供格數或是否同時存取。平台載入器、宿主、機器碼呼叫邊界與實際指標存取仍在形式化證明範圍外。
 
-目前匯出支援固定大小數值輸入與單一數值結果。拒絕事件入口、字串、動態借用、堆積配置及需要全域儲存的程式。尚不支援從 Codelang 內部載入外部函式庫。
+目前匯出支援固定大小數值輸入與單一數值結果。拒絕事件入口、字串、動態借用、堆積配置及需要全域儲存的程式。
+
+## 匯入一個具名的 C 回呼
+
+[範例專案](../examples/foreign.clproj)把一次外部讀取接到 [weightedPoint](../examples/foreign.cl) 的最後一個參數。每次宿主呼叫入口，已驗證的程式都會收到剛讀取的兩個權重。外部提供者可以是既有 C 函式庫加上一層符合標頭的轉接函數。宿主負責找出正確的函式、設定提供者及管理載入期間。
+
+```text
+events weightedPoint(weights) reads [foreign(readWeights)] writes [result] invariant [p.x,p.y];
+```
+
+```sh
+./clself events examples/foreign.clproj --separate > foreign.json
+./clself contracts examples/foreign.clproj --separate
+./clself context examples/foreign.clproj --links
+./clself build examples/foreign.clproj weightedPoint --library --separate --require-events foreign.json -o weighted.so
+```
+
+Windows 在 PowerShell 執行 `.\clself.exe build examples/foreign.clproj weightedPoint --library --separate -o weighted.dll`。兩平台的 `events` 會列出輸入來源、符號、宿主信任、讀寫範圍、所有權、事件不變式、處理函數的副作用和契約。`contracts` 的 `provider` 也會記錄符號與回覆參數。整份專案的 `context --links` 在 `foreign` 列出所讀和所寫的處理函數綁定編號。範例中讀取 1 和 2，寫入 3。函數內的每一個使用位置可用 `context examples/foreign.clproj weightedPoint weights --links` 查詢。
+
+### 版本 2 的呼叫順序
+
+1. 使用 [C 標頭](codelang.h) 的 `cl_import_entry`，以 `CL_PROVIDER_VERSION`、格數、呼叫陣列和 `const cl_provider *` 呼叫匯出符號。按版本 1 的規則展開所有前置參數，略過最後一個由外部提供的參數，再加一格結果。範例的三格是 `p.x`、`p.y` 和結果。
+2. 匯出入口先檢查格數、宿主輸入及事件不變式。這些條件只能引用外部讀取前就存在的資料。提供者必須使用版本 2，`active` 設為 1，`symbol` 是與宣告完全相符且以零結尾的名稱，`read` 是有效的 `cl_read` 函數指標。
+3. 回呼取得唯讀的請求副本、請求格數、已清零的獨立回覆區和回覆容量。兩塊記憶體只在這次同步呼叫有效。回呼只能寫入回覆區內的資料。回傳型別為有號 64 位元整數，代表實際填滿的格數。負值代表失敗。最後一個參數可以是純量或固定長度數值陣列，不可由處理函數修改。
+4. 只有回覆格數恰好等於容量、且每格符合宣告的數值格式和範圍時，才執行受檢函數。主機回傳失敗、短少或過量都會終止這次呼叫，保留原始呼叫陣列。成功時採用和版本 1 相同的寫回規則。
+
+```c
+/* consume and read_weights were resolved by the host. */
+cl_provider source = {CL_PROVIDER_VERSION, 1, "readWeights", read_weights};
+cl_slot frame[3] = {{.real = 4}, {.real = 8}, {.real = 0}};
+int32_t status = consume(CL_PROVIDER_VERSION, 3, frame, &source);
+```
+
+[測試提供者](../tests/amd64_provider.c)回傳 `0.25` 和 `0.75` 時，範例得到 `4 × 0.25 + 8 × 0.75 = 7`。驗證對所有合格權重成立，不假設其總和為 1。
+
+| 額外狀態 | 含義 |
+| --- | --- |
+| `CL_MISSING` 7 | 缺少提供者、名稱不符或缺少回呼 |
+| `CL_INACTIVE` 8 | 提供者已停用 |
+| `CL_REPLY_LENGTH` 9 | 非負的回覆格數與宣告長度不同 |
+| `CL_EXTERNAL` 10 | 回呼回傳負值 |
+
+回覆值錯誤仍回傳 `CL_RANGE`。宿主需保證載入期間、有效指標、真實符號與版本相符，並確保外部程式遵守唯讀、容量和借用約定。停用前先等待使用中的呼叫返回，將 `active` 設為 0 並清除指標，再卸載外部庫。停用後的提供者描述本身仍須有效，才能檢查狀態。外部實作沒有形式化證明，也沒有行程隔離。檢查回傳長度不能阻止不守約的原生程式預先越界寫入。
+
+目前每個專案接受一個具名的同步讀取回呼，僅適用於 `--library`。不支援直接依路徑自動載入、任意 C 簽章或可變長度回覆。
 
 ## 驗收
 
 Linux 可用 `sh tests/amd64_library.sh ./clself` 核對兩種平台的匯出表。若另有 C 編譯器，可用 `sh tests/amd64_library.sh ./clself clang` 編譯測試宿主，實際呼叫一般、含行號與分批建置的共享函式庫。Windows 可用 PowerShell 7 執行 `.\tests\amd64_library.ps1 .\clself.exe`。這些宿主僅用於互通性驗收。
+
+Linux 可用 `sh tests/amd64_foreign.sh ./clself clang` 編譯[獨立的 C 宿主](../tests/amd64_foreign.c)和外部 C 函式庫，核對雙向呼叫、錯誤碼和失效狀態。省略 `clang` 時只核對建置、契約、事件與依賴。Windows 可用 PowerShell 7 執行 `.\tests\amd64_foreign.ps1 .\clself.exe` 驗收回呼。

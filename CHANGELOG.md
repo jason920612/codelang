@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.309
+
+[雙向 C 介面](tools/ABI.md#匯入一個具名的-c-回呼)支援由宿主綁定一個具名讀取回呼。版本 2 在呼叫前核對前置條件和提供者狀態，返回後核對回覆長度和數值。保留版本 1 的匯出呼叫方式。完成 [#17](https://github.com/jason920612/codelang/issues/17) 的具名匯入與匯出。[審查紀錄](AUDIT.md#1309-amd64-外部讀取回呼)
+
 ## 1.308
 
 Windows 和 Linux AMD64 新增 [`--library`](tools/ABI.md)。可直接產生具名匯出的 DLL 和共享函式庫。以宿主持有的連續記憶體傳入數值記錄、固定陣列及純量。這是 [#17](https://github.com/jason920612/codelang/issues/17) 的匯出階段，外部函式匯入仍待實作。[審查紀錄](AUDIT.md#1308-amd64-原生函式庫匯出)

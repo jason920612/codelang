@@ -169,6 +169,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/abi.clproj movePoint --library --separate -o point.so` 產生 Linux AMD64 共享函式庫。在 Windows 執行 `.\clself.exe build examples/abi.clproj movePoint --library --separate -o point.dll`。兩者皆可用 `--target` 交叉建置。詳見[宿主介面](tools/ABI.md)。
 
+用 `./clself build examples/foreign.clproj weightedPoint --library --separate -o weighted.so` 建置需要宿主提供 `readWeights` 的入口。使用 `events examples/foreign.clproj` 核對[外部來源及借用約定](tools/ABI.md#匯入一個具名的-c-回呼)。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

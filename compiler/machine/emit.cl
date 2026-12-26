@@ -175,7 +175,7 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
-unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,quote,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     // A proof lookup keys direct imports separately from the interface.
@@ -198,6 +198,10 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses
             }
             [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
+            [mode,mEventPolicy,mEventId,f] if (mode==2 && mEventPolicy[13] && mEventId[0]==f) {
+                [put] put(",\"provider\":{\"symbol\":"); [quote,mEventPolicy] quote(mEventPolicy[13]);
+                [put] put(",\"abi\":2,\"parameter\":"); [quote,mEventPolicy] quote(mEventPolicy[2]); [put] put("}");
+            }
             [mode] if (mode>=2) { [put] return put("}"); }
         }
     }

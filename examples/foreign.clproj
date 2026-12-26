@@ -1,0 +1,3 @@
+project modules [Geometry "foreign.cl" uses [] exports [weightedPoint]];
+record Point(x:-100.0..100.0, y:-100.0..100.0);
+events weightedPoint(weights) reads [foreign(readWeights)] writes [result] invariant [p.x,p.y];

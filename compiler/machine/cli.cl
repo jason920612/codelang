@@ -488,8 +488,14 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
         [handler] if (!handler) { [issue,arg] return issue(1,"expected-events",arg(2)); }
         [capture] capture();
         [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
-        [put,mEventPolicy] put(mEventPolicy[10] ? ",\"input\":{\"source\":\"file\",\"parameter\":" :
-            ",\"input\":{\"source\":\"stdin\",\"parameter\":");
+        [mEventPolicy] if (mEventPolicy[13]) {
+            [put] put(",\"input\":{\"source\":\"foreign\",\"abi\":2,\"symbol\":");
+            [quote,mEventPolicy] quote(mEventPolicy[13]);
+            [put] put(",\"trust\":\"host\",\"reads\":\"preceding-arguments\",\"writes\":\"reply-only\",\"ownership\":\"borrowed\",\"parameter\":");
+        } else {
+            [put,mEventPolicy] put(mEventPolicy[10] ? ",\"input\":{\"source\":\"file\",\"parameter\":" :
+                ",\"input\":{\"source\":\"stdin\",\"parameter\":");
+        }
         [quote,mEventPolicy] quote(mEventPolicy[2]);
         [mEventPolicy] if (mEventPolicy[4]) {
             [put] put(",\"status\":"); [quote,mEventPolicy] quote(mEventPolicy[4]);
@@ -505,7 +511,8 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
                 [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
             }
         }
-        [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"");
+        [put,mEventPolicy] put(mEventPolicy[13] ? "},\"output\":{\"sink\":\"caller\",\"value\":\"result\"" :
+            "},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"");
         [mEventPolicy] if (mEventPolicy[12]) {
             [put] put(",\"newfile\":{\"argument\":\"destination\",\"length\":\"result\",\"written\":");
             [quote,mEventPolicy] quote(mEventPolicy[12]);
@@ -579,6 +586,18 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
                 [mFlags,mRecords] if (mFlags[15] && mRecords[0]) {
                     [put] put(",\"recordFields\":");
                     [put,records] put(records);
+                }
+                [mFlags,mEventPolicy] if (mFlags[15] && mEventPolicy[13]) {
+                    [put] put(",\"foreign\":{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
+                    [put] put(",\"symbol\":"); [quote,mEventPolicy] quote(mEventPolicy[13]);
+                    [put] put(",\"reads\":[");
+                    [] var binding=1;
+                    [binding,mEventPolicy] while (binding<=mEventPolicy[5]) {
+                        [binding] if (binding>1) { [put] put(","); }
+                        [num,binding] num(binding);
+                        [binding] binding=binding+1;
+                    }
+                    [put] put("],\"writes\":["); [num,binding] num(binding); [put] put("]}");
                 }
                 // Only the complete graph owns the global expression IDs.
                 // A literal contributes a name, never a variable read.

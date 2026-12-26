@@ -1589,15 +1589,17 @@ proc mFileEventOutput implements FileEventOutput {
 // A declared status channel consumes two scalar positions. The producer
 // can deliver any of the six outcomes, so the tagged interval is exact.
 // Return 0 for a bad payload, -1 for a bad status and 1 for a valid pair.
-intent EventInputs<i64>(named:0..1, reported:0..1, text:0..1, statusNamed:0..1,
+// Mode 2 binds a fixed numeric provider reply, without a status slot.
+intent EventInputs<i64>(named:0..1, reported:0..2, text:0..1, statusNamed:0..1,
                         integerStatus:0..1, minCode:-9223372036854775808..9223372036854775807,
                         maxCode:-9223372036854775808..9223372036854775807, width:0..1024) -> -1..1 {
     uses [];
-    ensures result==(named==0 ? 0 : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
+    ensures result==(named==0 ? 0 : reported==2 ? (text==0 ? 1 : 0) : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
         width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1);
 }
 proc mEventInputs implements EventInputs {
     [named] if (named==0) { [] return 0; }
+    [reported] if (reported==2) { [text] return text==0 ? 1 : 0; }
     [reported] if (reported==0) { [width] return width==0 ? 1 : 0; }
     [text] if (text==0) { [] return 0; }
     [width,statusNamed,integerStatus,minCode,maxCode] return width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1;
@@ -1733,7 +1735,8 @@ buffer mSourceWindow[2];
 // parameter and the exclusive end of the persistent argument prefix.
 // Optional reservation: view, capacity, request and resolved view slot.
 // File input flag, block size and optional output progress parameter.
-buffer mEventPolicy[13];
+// A named, host-provided read callback is mutually exclusive with file/stdin.
+buffer mEventPolicy[14];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -1985,8 +1988,13 @@ unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGen
                     }
                     [need] need(")");
                     [need] need("reads"); [need] need("[");
-                    [mEventPolicy,readWord] mEventPolicy[10]=readWord("file");
-                    [mEventPolicy] if (!mEventPolicy[10]) { [need] need("stdin"); }
+                    [readWord] if (readWord("foreign")) {
+                        [need] need("("); [mEventPolicy,readWord] mEventPolicy[13]=readWord(-2); [need] need(")");
+                        [mEventPolicy,len] if (mEventPolicy[4] || len(mEventPolicy[13])>63) { [error] error("event-import"); }
+                    } else {
+                        [mEventPolicy,readWord] mEventPolicy[10]=readWord("file");
+                        [mEventPolicy] if (!mEventPolicy[10]) { [need] need("stdin"); }
+                    }
                     [need] need("]");
                     [need] need("writes"); [need] need("[");
                     [readWord] if (readWord("newfile")) {
@@ -1994,11 +2002,11 @@ unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGen
                         [need] need("("); [mEventPolicy,readWord] mEventPolicy[12]=readWord(-2);
                         [need] need(")"); [need] need(",");
                     }
-                    [need] need("stdout"); [need] need("]");
+                    [need,mEventPolicy] need(mEventPolicy[13] ? "result" : "stdout"); [need] need("]");
                     [need] need("invariant");
                     [mEventPolicy,edges] mEventPolicy[3] = edges();
                     [readWord] if (readWord("reserve")) {
-                        [mEventPolicy] if (mEventPolicy[10]) { [error] error("event-reserve"); }
+                        [mEventPolicy] if (mEventPolicy[10] || mEventPolicy[13]) { [error] error("event-reserve"); }
                         [mEventPolicy,readWord] mEventPolicy[6]=readWord(-2);
                         [need] need("(");
                         [mEventPolicy,readWord] mEventPolicy[7]=readWord(-2);
@@ -3450,12 +3458,26 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mFile
             [mEventPolicy] var reported = mEventPolicy[4]!=0;
             [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
             [params,input,reported] var payload = params<=reported ? 0 : input-reported;
-            [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
-                mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
+            [mStartup,params,lastWidth,reported,mRecords,payload,input,mEventPolicy] var startup =
+                mStartup(params,mEventPolicy[13] ? 0 : lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
             [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,realVar,parameterRow,lower,upper,lastWidth] var validInput =
-                mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
+                mEventInputs(payload && parameter[payload]==mEventPolicy[2],mEventPolicy[13] ? 2 : reported,paramUnit[payload]=="$string",
                     parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
                     lower[input],upper[input],lastWidth);
+            [mEventPolicy,candidate] if (mEventPolicy[13] && candidate) {
+                [outUnit,spec,candidate] var resultKind=outUnit[spec[candidate]];
+                [payload,updateCount,mRecords,resultKind,byte] if (!payload || updateCount[payload] ||
+                        mRecords[65536+payload] || resultKind=="$string" || resultKind && byte(resultKind,0)==64) {
+                    [issue,mEventPolicy] issue(mEventPolicy[0],"event-import",mEventPolicy[2]);
+                }
+                [spec,candidate] var abiField=spec[candidate]*8;
+                [abiField,input] while (abiField<=input) {
+                    [paramUnit,lengthName,parameterRow,abiField] if (paramUnit[abiField]=="$string" || lengthName[parameterRow(abiField)]) {
+                        [issue,mEventPolicy,parameter,abiField] issue(mEventPolicy[0],"event-import",parameter[abiField]);
+                    }
+                    [abiField] abiField=abiField+1;
+                }
+            }
             [mEventPolicy,candidate] if (mEventPolicy[10] && candidate) {
                 [reported,payload] if (!reported || !payload) {
                     [issue,mEventPolicy,handler] issue(mEventPolicy[0],"event-parameter",handler);

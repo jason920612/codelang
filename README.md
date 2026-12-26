@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.308/codelang-1.308-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.308/codelang-1.308-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.309/codelang-1.309-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.309/codelang-1.309-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -130,7 +130,19 @@ Linux
 ./clself build examples/abi.clproj movePoint --library --separate --target windows-amd64 -o point.dll
 ```
 
-[呼叫方式與限制](tools/ABI.md)說明浮點格式、錯誤碼、有效指標和宿主責任。這個介面目前支援宿主呼叫 Codelang。
+[呼叫方式與限制](tools/ABI.md)說明浮點格式、錯誤碼、有效指標和宿主責任。
+
+### 從 Codelang 呼叫宿主提供的函數
+
+[外部讀取範例](examples/foreign.clproj)宣告 `reads [foreign(readWeights)]`。宿主綁定同名回呼。程式取得兩個權重後，會先檢查實際格數、數值格式及上下限，再套用[加權計算](examples/foreign.cl)。
+
+```sh
+./clself events examples/foreign.clproj
+./clself context examples/foreign.clproj --links
+./clself build examples/foreign.clproj weightedPoint --library --separate -o weighted.so
+```
+
+每個專案支援一個具名同步讀取回呼。宿主負責載入函式庫及管理借用期間，外部程式仍未經證明。[雙向呼叫與信任範圍](tools/ABI.md#匯入一個具名的-c-回呼)
 
 ### 將原生位址對回原始碼
 

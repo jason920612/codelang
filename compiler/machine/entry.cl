@@ -264,25 +264,31 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
         [mError] return mError("variant-unhandled: build a result handler as the entry point");
     }
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
+    [mEventPolicy] var provider=mEventPolicy[13];
+    [provider,mFlags] if (provider && !mFlags[21]) {
+        [mError] return mError("foreign event requires --library");
+    }
     [mFlags] if (mFlags[21]) {
         // int32_t name(uint64_t version, uint64_t slots, cl_slot *frame).
         // Retain the caller's nonvolatile registers and MXCSR. R15 is
         // reserved as a recovery point across all checked numeric code.
-        [events,outUnit,s] if (events || outUnit[s]=="$string") {
+        [events,outUnit,s,provider] if (events && !provider || outUnit[s]=="$string") {
             [mError] return mError("library requires a numeric non-event entry");
         }
-        [entryOffset,n,extent,parameterRow,s] var slots=entryOffset(1,n,extent[parameterRow(s*8),8]);
+        [n,provider] var provided=n-(provider!=0);
+        [entryOffset,provided,extent,parameterRow,s] var slots=entryOffset(1,provided,extent[parameterRow(s*8),8]);
         [mRaw] mRaw("55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc");
         [mRaw] mRaw("0fae1c24 c7442404801f0000 0fae542404");
         [mWindows,mRaw] mRaw(mWindows[0] ? "4889c8 4889d3 4c89c6" : "4889f8 4889f3 4889d6");
-        [mImm] mImm(1,1); [mRip] mRip("cmp rax rcx jne","abi_version");
+        [provider] if (provider) { [mEmit,mRR,mWindows] mEmit(mRR(137,12,mWindows[0] ? 9 : 1)); }
+        [mImm,provider] mImm(1,provider ? 2 : 1); [mRip] mRip("cmp rax rcx jne","abi_version");
         [mEmit,mRR] mEmit(mRR(137,0,3));
         [mImm,slots] mImm(1,slots); [mRip] mRip("cmp rax rcx jne","abi_size");
         [mRaw] mRaw("4885f6"); [mRip] mRip("je","abi_frame");
@@ -297,6 +303,40 @@ unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNex
                 [mError] return mError("library requires fixed numeric arguments");
             }
             [extent,rowId] var width=extent[rowId];
+            [provider,k,provided] if (provider && k==provided) {
+                // Check the invariant before crossing the host boundary.
+                // The reply is not an admissible invariant dependency.
+                [mCheckedCall,f] mCheckedCall(f,"abi_pre",1);
+                [mRaw] mRaw("4d85e4"); [mRip] mRip("je","abi_missing");
+                [mRaw] mRaw("49f7c407000000"); [mRip] mRip("jne","abi_missing");
+                [mRaw] mRaw("4983 3c24 02"); [mRip] mRip("jne","abi_version");
+                [mRaw] mRaw("49837c240801"); [mRip] mRip("jne","abi_inactive");
+                [mRaw] mRaw("49837c245000"); [mRip] mRip("je","abi_missing");
+                [mRip] mRip("lea rsi","abi_name"); [mRaw] mRaw("498d7c2410");
+                [mImm,len,provider] mImm(1,len(provider)+1);
+                [mRaw] mRaw("f3a6"); [mRip] mRip("jne","abi_missing");
+
+                // Expose disjoint, call-local request and reply arrays.
+                // The callback receives neither the caller's storage nor
+                // the private, validated inputs used by the handler.
+                [width] var capacity=width ? width : 1;
+                [mImm,slots,capacity] mImm(1,slots-1+capacity);
+                [mRaw] mRaw("6a00 e2fc 4889e3 4889e7 4c89ee");
+                [mImm,slots] mImm(1,slots-1);
+                [mRaw] mRaw("f3 48a5 4989fe 4883e4f0 4883ec20");
+                [mWindows] if (mWindows[0]) {
+                    [mRaw] mRaw("4889d9 4d89f0");
+                    [mImm,slots] mImm(2,slots-1); [mImm,capacity] mImm(9,capacity);
+                } else {
+                    [mRaw] mRaw("4889df 4c89f2");
+                    [mImm,slots] mImm(6,slots-1); [mImm,capacity] mImm(1,capacity);
+                }
+                [mRaw] mRaw("41ff542450 fc 410fae9704feffff");
+                [mRip] mRip("test rax js","abi_external");
+                [mImm,capacity] mImm(1,capacity);
+                [mRip] mRip("cmp rax rcx jne","abi_reply");
+                [mEmit,mRR] mEmit(mRR(137,6,14));
+            }
             [mFresh,mNext] var repeat=mFresh(mNext);
             [width] if (width) {
                 // Push one cell at a time to respect Windows stack guard
@@ -322,15 +362,15 @@ unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNex
         [mEmit,mLocal] mEmit(mLocal(8,1));
         [mEmit,mRR] mEmit(mRR(137,7,13));
         [] k=0;
-        [k,n] while (k<=n) {
+        [k,provided] while (k<=provided) {
             [s,k] var key=s*8+k;
-            [k,n,extent,parameterRow,key] var width=k==n ? 0 : extent[parameterRow(key)];
-            [k,n,updateCount,key] if (k<n && !updateCount[key]) {
+            [k,provided,extent,parameterRow,key] var width=k==provided ? 0 : extent[parameterRow(key)];
+            [k,provided,updateCount,key] if (k<provided && !updateCount[key]) {
                 [mImm,width] mImm(1,width ? 8*width : 8);
                 [mEmit,mRR] mEmit(mRR(1,7,1));
             } else {
                 [mFresh,mNext] var again=mFresh(mNext);
-                [k,n] if (k==n) {
+                [k,provided] if (k==provided) {
                     [mEmit,mLocal] mEmit(mLocal(8,0));
                 } else {
                     [mEmit,mLocal,k] mEmit(mLocal(k,0));
@@ -339,7 +379,7 @@ unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNex
                     [mMark,again] mMark(again);
                     [mRaw] mRaw("48ad");
                 }
-                [k,n,realOutLow,s,realVar,parameterRow,key] if (k==n ? realOutLow[s] : realVar[parameterRow(key)]) {
+                [k,provided,realOutLow,s,realVar,parameterRow,key] if (k==provided ? realOutLow[s] : realVar[parameterRow(key)]) {
                     [mRaw] mRaw("4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0");
                 }
                 [mRaw] mRaw("48ab");
@@ -353,6 +393,13 @@ unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNex
         [mMark] mMark("abi_frame"); [mImm] mImm(0,3); [mRip] mRip("jmp","abi_return");
         [mMark] mMark("abi_range"); [mImm] mImm(0,4); [mRip] mRip("jmp","abi_return");
         [mMark] mMark("abi_pre"); [mImm] mImm(0,5); [mRip] mRip("jmp","abi_return");
+        [provider] if (provider) {
+            [mMark] mMark("abi_missing"); [mImm] mImm(0,7); [mRip] mRip("jmp","abi_return");
+            [mMark] mMark("abi_inactive"); [mImm] mImm(0,8); [mRip] mRip("jmp","abi_return");
+            [mMark] mMark("abi_reply"); [mImm] mImm(0,9); [mRip] mRip("jmp","abi_return");
+            [mMark] mMark("abi_external"); [mImm] mImm(0,10); [mRip] mRip("jmp","abi_return");
+            [mMark] mMark("abi_name"); [mCString,provider] mCString(provider);
+        }
         [mMark] mMark("bad"); [mImm] mImm(0,6);
         [mMark] mMark("abi_return");
         [mRaw] return mRaw("410fae9700feffff 4c89fc 415f 415e 415d 415c 5f 5e 5b 5d c3");
