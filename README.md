@@ -2,9 +2,11 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
+
+**若在 1.259 的同一次 AMD64 增量建置中，曾將含字串的 `match` 與展開的 `proc` 或程式圖互換，請升級至 1.260 或更新版本，開新程序從原始碼重新建置。** 舊版可能取錯字串。詳見[重現條件與處理方式](CHANGELOG.md#1260)。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -91,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.254/codelang-1.254-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.254/codelang-1.254-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -116,7 +118,7 @@ Linux
 - 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
-- `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
+- AMD64 的 `clself` 另支援 `context`、`check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。需要 `run` 時可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
 - 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
 
 ### 持續處理事件
@@ -156,6 +158,96 @@ printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ./clself events examples/delivery.clproj > delivery.json
 ./clself check examples/delivery.clproj --require-events delivery.json
 ```
+
+#### 讓事件函數處理輸入結束與錯誤
+
+[逐行統計](examples/line_summary.cl)只計入非空的完整行，正常結束時回傳總數，讀取失敗或資料不完整時回傳負值。要讓函數收到這些結果，在[專案](examples/line_summary.clproj)明列最後兩個參數。
+
+```text
+events summarize(line, status) reads [stdin] writes [stdout] invariant [];
+```
+
+`line` 必須是 `string`，`status` 必須是 `0..5 @InputStatus`。兩者由標準輸入提供，都不能出現在 `requires` 或 `invariant`，其餘參數仍由命令列提供。參數名稱可自訂，須與宣告順序相符。`events` 報告的 `input.outcomes` 按下表順序列出，會納入 `--require-events` 核對。
+
+| 狀態 | 意義 | 傳給函數的字串 |
+| --- | --- | --- |
+| 0 `line` | 完整一行，包含空行 | 去除 LF 或 CRLF 的內容 |
+| 1 `end` | 正常結束，含完全沒有資料的情況 | 空字串 |
+| 2 `partial` | 資料或單獨的 CR 後直接結束 | 已接收內容，排除末尾 CR |
+| 3 `invalid` | 零位元組或 CR 後接非 LF 的位元組 | 非法位置之前的內容 |
+| 4 `too-long` | 內容超過 4,096 位元組 | 前 4,096 位元組 |
+| 5 `read-error` | 系統讀取失敗 | 當行已接收的內容 |
+
+狀態 0 會繼續讀取。其他狀態只會觸發一次最後呼叫，寫出結果後結束。正常結束的退出碼為 0，輸入錯誤為 2。若初始狀態不合法，程式在第一次讀取前就退出。輸出失敗也可能令程式提早結束。
+
+```sh
+./clself build examples/line_summary.clproj summarize -o summary
+printf 'a\n\nb\n' | ./summary 0
+```
+
+上例逐行輸出 `1`、`1`、`2`、`2`。最後一個 `2` 是正常結束時的總數。如果最後一個 `b` 後沒有換行，輸出會改為 `1`、`1`、`-2`，退出碼為 2。
+
+### 用 match 檢查分支是否完整
+
+Windows 和 Linux AMD64 的 `clself` 可以用 `match` 實作一個意圖。[輸入結果範例](examples/input_result.cl)把六個狀態逐一寫出。移除狀態 2 後，編譯器會在下一段回報 `match-gap status expected 2`。
+
+```text
+intent Group(value:-10..10) -> -1..1 {
+    uses [];
+    ensures result==(value<0 ? -1 : value>0 ? 1 : 0);
+}
+match group implements Group {
+    [value]
+    -10..-1 { [] return -1; }
+    0       { [] return 0; }
+    1..10   { [] return 1; }
+}
+```
+
+- 方括號明列一個整數形參。可以使用帶單位的整數或 `i64`，不可選擇字串、陣列或區域變數。
+- 按數值遞增列出單值或含兩端的區間。每個合法值必須剛好落入一個分支。即使 `requires` 有其他限制，也須完整覆蓋形參的宣告範圍。沒有預設分支。
+- 每個區塊都要回傳，並照一般受檢程序的規則明列各敘述的依賴、證明寫回和回傳契約。各分支的區域名稱各自獨立。
+- 編譯器將分支組成平衡的比較樹。每個分支都會驗證對應的值域斷言。一般的驗證步數、運算式和敘述容量仍適用。`source` 與 `graph` 輸出等價的 `proc`、`if` 和 `assert`。可用 `context --links` 依原始行號追查判斷和讀取。
+
+```sh
+./clself build examples/input_result.clproj inputResult -o inputs
+printf 'apple\n\n' | ./inputs
+./clself context examples/input_result.clproj inputResult status --links
+```
+
+前兩行指令會建立程式並逐行印出 `apple`、`empty` 和 `end`。最後一行會列出狀態參數的依賴圖。需要以既有工具讀取程式時，可對單一來源執行 `./clself source examples/input_result.cl` 取得展開後的程式。
+
+### 用列舉名稱描述狀態
+
+在 AMD64 [專案清單](examples/phase.clproj)中宣告 `enum Phase [Waiting, Running, Finished];`，三個名稱依序對應 0、1、2。這會啟用嚴格驗證。每個使用單位 `@Phase` 的意圖輸入和回傳值都須寫出完整範圍 `0..2 @Phase`。
+
+```text
+intent Advance(phase:0..2 @Phase) -> 0..2 @Phase {
+    uses [];
+    ensures result==(phase<2 ? phase+1 : phase);
+}
+match advance implements Advance {
+    [phase]
+    Phase.Waiting  { [phase] return phase+1; }
+    Phase.Running  { [phase] return phase+1; }
+    Phase.Finished { [phase] return phase; }
+}
+```
+
+移除中間一行會得到 `match-gap phase expected Running`。也可省略型別前綴，或以 `Waiting..Running` 合併相鄰且處理方式相同的狀態。宣告過的列舉只能用成員名稱當標籤。每個列舉至少要有一個成員，名稱不能重複，成員名 `proof` 保留給證明區塊。
+
+```sh
+./clself enums examples/phase.clproj
+./clself context examples/phase.clproj advance phase --links
+./clself build examples/phase.clproj advance --require-enums examples/phase.enums.json -o advance
+./advance 1
+```
+
+最後一行輸出 `2`，代表 `Finished`。目前只有 `match` 標籤可直接寫成員名稱。契約、運算式和命令列仍使用數值及既有的單位規則。執行時只比較整數。
+
+- `enums` 按宣告順序列出全部名稱。換序會改變數值含義，即使某些區間仍完整也可能影響外部資料。用專案的 `enums "phase.enums.json";` 或 `--require-enums` 固定已審查的對應。兩者同時使用時都要符合。[範例基準](examples/phase.enums.json)也適用於增量和分模組建置。
+- `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。
+- 使用雙參數輸入的事件專案若要替狀態命名，必須按既有順序宣告 `enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];`。
 
 ### 選用的 C11 建置工具
 
@@ -216,6 +308,10 @@ python -B tests/amd64_images.py build/clc-native.exe
 修改格式時先核對來源與契約差異，再更新 [欄位計算工具](tools/amd64_images.py)的 `DIGEST`。這個摘要涵蓋專案清單、三份原始碼與契約基準。格式來源未通過核對時，建置工具也會拒絕重用已存在的執行檔。
 
 ### 重建 AMD64 指令欄位
+
+使用 `clself` 時，編碼規則隨自舉來源一同驗證。Linux 可執行 `sh tests/amd64_encoding.sh ./clself`。這會將[指令編碼](compiler/machine/assembler.cl)和[區域變數存取](compiler/machine/entry.cl)的契約編成獨立入口，檢查位元組與整數邊界，並確認對調讀寫指令時編譯失敗。驗收只會在暫存目錄寫入檔案，結束時清除。
+
+Linux 上也可執行 `sh tests/amd64_imports.sh ./clself`，直接核對編譯器產生的 Windows 執行檔。這項驗收會分別讀取一般程式與事件程式的系統函數匯入表，並核對呼叫位移的邊界。
 
 `clbuild` 實作相同的欄位算式。Python 比對工具使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
 
@@ -493,7 +589,7 @@ python -B tools/audit_native.py --cc gcc
 | [名稱](compiler/symbols.cl)、[依賴](compiler/edge_rules.cl)、[呼叫記錄](compiler/call_mask.cl)、[追蹤](compiler/trace_bindings.cl) | 五十一項契約驗證形參描述列與位置的對應、算式綁定時的 i32 字面值範圍、比較順序需求與字串登記、取詞錯誤分類、參數配置、陣列所屬意圖、參數與區域宣告的編號分隔、程式圖的運算式標籤、前綴和中綴運算子分類、運算元數量與型別、子節點順序及切片長度、名稱可見範圍、依賴標記、陣列宣告選擇、內建名稱表初始化、依名稱查詢參數個數、區域名稱與緩衝區、函數及內建操作的衝突判斷、算術運算子對應的 C 函數選擇、區域名稱的登記與查找、陣列參數的界限與單位、資料流節點的配置與行號、前置節點與執行層級、名稱、編號與來源位置的一致登記、意圖與實作的唯一連結、重複依賴的目標一致性、唯讀查詢不改變標記、依賴錯誤的分類、依賴清單的登記、結尾檢查、逐項查找與轉用索引的條件、索引與區間判斷，以及變數圖的計數器重設、宣告編號與來源位置的登記、類別名稱、重複引用的讀寫合併、呼叫去重、父子位置、名稱篩選、參數對應、區域宣告編號、讀寫權限及運算元位置 |
 | [型別與單位規則](compiler/unit_rules.cl) | 三十四項契約涵蓋從固定編碼取回字串編號、字串長度與固定位移的辨識、串接後的相對位置與分界、取回各段內容、單位字串的乘除方向、因子起點、名稱掃描及按順序插入、字串的指派與比較、切片端點與內容、切片重組後還原原文、入口切片位置的選擇、產生 C 切片函數、串接容量與索引分界、字串與其前綴的順序、兩段和三段串接的內容與長度、產生 C 字串複製函數、名稱的位元組順序、長度與符號值的對應、非空推導、相等條件對順序的影響、入口字串下界及可列印位元組的選取、字串與整數常值的型別判定順序、單位相容性、乘除與相消、指數更新及約分後的因子數量 |
 | [指令與輸出格式](compiler/format.cl) | 四十八項契約驗證命令與報告模式、排程順序與欄位分隔、參數和區域宣告的型別範圍、前提與更新子句、敘述和迴圈證明子句的開頭、契約標頭、豁免程序標頭、參數名稱與分隔符號、原始碼和程式圖的實作開頭、節點名稱與單位、分割證明的變數、C 函數與程序的開頭、形參型別及唯讀限定、區域綁定與回傳、暫存和常值陣列的大小、模組參數型別與位置、命令列和模組及執行期入口的字串與數值引數、呼叫格式、區域變數圖的函數標頭、綁定名稱與類別欄位、命令列選項與引數數量、符號查詢和區域變數圖的選擇、驗證狀態標籤、符號路徑數、豁免摘要、緩衝區名稱格式、敘述開頭的名稱是否需要括號、原始碼與程式圖中的單位格式、陣列寬度的十進位表示、陣列形參在原始碼、契約及快取鍵的表示、直接輸出的函數資格、產生 C 名稱時的內容與順序、原始碼縮排寬度、C 模組的陣列型別名稱、字串常值中須跳脫的位元組、原文切片、三位八進位跳脫與結尾引號、呼叫開頭和運算子格式 |
-| 自舉編譯器其餘部分 | 141 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
+| 自舉編譯器其餘部分 | 164 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
 | [早期手寫 C 純函數編譯器](src/) | 僅供獨立交叉比對。62 個函數均有[局部檢查](tools/prove_reference.py)，涵蓋輸入、剖析、依賴排序、整數與區間運算、契約引用、候選輸入、分支重播、求值及輸出。沒有明列的 C 豁免。`REFERENCE-RELATION` 表示只驗證關係，不判定結果唯一性。執行 `check-reference` 時才建置 |
@@ -572,7 +668,7 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
 - 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。每輪選取的來源合計最多 64 份、2 MiB。預設模式一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
-- `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。若要用完整開發前端的 `context` 查詢區域變數，可先用 `clself graph` 匯出選取部分的程式圖。
+- `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。用 `./clself context examples/shop/shop.clproj netPrice --module Checkout` 可查到使用 `netPrice` 的 `payable`。未選取的 `Offers` 不會出現在呼叫者清單。
 
 ### 逐個模組編譯
 
@@ -616,6 +712,19 @@ contracts "contracts.json";
 - 增量工具也接受這兩個選項。CMake 自舉與 `tools/build.py` 建置編譯器時會自動套用 [核心契約基準](compiler/contracts.json)。
 
 ## 從變數查到相關程式碼
+
+Windows 和 Linux AMD64 的 `clself` 可以直接查詢。要找修改一個函數時需要一起檢查的程式碼，先用 `context FILE SYMBOL` 查看 `dependencies` 和 `dependents`。要追蹤變數的每次讀寫，再指定函數名和變數名。以下範例在 Windows 套件根目錄執行，Linux 改用 `./clself`。
+
+```powershell
+.\clself.exe context examples/checkout.cl sub --strict
+.\clself.exe context examples/inventory.cl twoOrders stock --links --strict
+.\clself.exe context examples/delivery.clproj delivery pending --links
+.\clself.exe events examples/delivery.clproj
+```
+
+在最後兩份圖中，`events.handler` 對應查詢的 `function`。按名稱把 `events.input.parameter`、`events.invariant` 和 `events.effects.updates` 對到該函數的參數。範例的 `pending` 是第 2 個參數，`updates` 位置以 `targets:[2]` 標出它，`writes` 則標出實作中寫入它的位置。
+
+`clself context` 支援 `--module` 和契約、副作用、模組及事件基準。查詢需要保留本體，不接受 `--separate`。原生增量工作階段只支援 `check` 和 `build`。以下的 `clc context` 範例也可以在 AMD64 使用 `clself context`，無須建立磁碟快取。
 
 AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴圖。以下命令只驗證一次，輸出 JSON 到標準輸出。原始碼、專案清單和 `graph` 產生的 JSON 都能當作輸入。
 
@@ -1638,7 +1747,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tests/generated_graph.py`、`tools/translation.py` | 從 C 語法樹核對每個實作的參數、運算子、常數、分支、暫存與陣列讀寫。原生稽核工具可用時，更新種子前也會先核對 |
 | `tests/check.cmake` | 純函數、契約、相依圖、反例與原生程式測試 |
 | `tests/bootstrap.cmake` | 跨代比對、修改傳遞、程序安全檢查、離線合成資料驗收 |
-| `compiler/module.cl` | C11 模組介面與資料流排程 |
+| `compiler/module.cl`、`compiler/waves.cl` | C11 模組輸出及與原生查詢共用的資料流排程 |
 | `compiler/trace.cl`、`tests/local_graph.py` | 單一變數、函數與全專案的宣告、讀寫、運算式及呼叫引數關係查詢，以及來源、程式圖與查詢結果的交叉比對 |
 | `compiler/units.cl`、`compiler/effects.cl` | 名義型別檢查、直接讀寫與可達副作用 |
 | `compiler/flow.cl`、`compiler/views.cl`、`tests/flow.py` | 有契約程序的驗證與測試，包含迴圈、區域陣列、圖往返和 C 輸出 |

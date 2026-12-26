@@ -1,55 +1,91 @@
-// Options are unique. Values 4..7, 10..11 and 13 take an argument.
-intent MachineOption(key: string) -> 0..13 {
+// Options are unique. Values 4..7, 10..11, 13 and 16 take an argument.
+intent MachineOption(key: string) -> 0..16 {
     uses [];
     ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
         key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
-        key=="--require-events" ? 13 : 0);
+        key=="--require-events" ? 13 : key=="--locals" ? 14 : key=="--links" ? 15 : key=="--require-enums" ? 16 : 0);
 }
 fn mOption implements MachineOption {
     return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
         key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
-        key=="--require-events" ? 13 : 0;
+        key=="--require-events" ? 13 : key=="--locals" ? 14 : key=="--links" ? 15 : key=="--require-enums" ? 16 : 0;
 }
 
 // A rejected or duplicate option must not consume a following argument.
 // Only commands whose output survives body reclamation can use --separate.
-intent MachineOptionUse(flagId:0..13, present:0..1, command:string) -> 0..2 {
+intent MachineOptionUse(flagId:0..16, present:0..1, command:string) -> 0..2 {
     uses [];
     ensures result==(present==1 || flagId==0 ? 0 :
+        flagId>=14 && flagId<=15 && command!="context" ? 0 :
         command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) ? 0 :
         flagId==8 && command!="check" && command!="build" ? 0 :
         flagId==12 && command!="build" && command!="check" && command!="diagnose" &&
-            command!="contracts" && command!="effects" && command!="modules" && command!="events" &&
+            command!="contracts" && command!="effects" && command!="modules" && command!="events" && command!="enums" && command!="preview-enums" &&
             command!="preview-contracts" && command!="preview-effects" && command!="preview-modules" ? 0 :
-        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 || flagId==13 ? 2 : 1);
+        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 || flagId==13 || flagId==16 ? 2 : 1);
 }
 proc mOptionUse implements MachineOptionUse {
     [present,flagId] if (present==1 || flagId==0) { [] return 0; }
+    [command,flagId] if (flagId>=14 && flagId<=15 && command!="context") { [] return 0; }
     [command] if (command!="build") {
         [flagId] if (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) { [] return 0; }
         [flagId,command] if (flagId==8 && command!="check") { [] return 0; }
         [flagId,command] if (flagId==12 && command!="check" && command!="diagnose" &&
-                command!="contracts" && command!="effects" && command!="modules" && command!="events" &&
+                command!="contracts" && command!="effects" && command!="modules" && command!="events" && command!="enums" && command!="preview-enums" &&
                 command!="preview-contracts" && command!="preview-effects" && command!="preview-modules") {
             [] return 0;
         }
     }
-    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 || flagId==13 ? 2 : 1;
+    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 || flagId==13 || flagId==16 ? 2 : 1;
+}
+
+// Context requests carry at most a function and a binding before the
+// options. Only one output format can be selected. Return 0 for a
+// symbol, 1 for one function, 2 for a project and -1 on misuse.
+intent MachineQueryMode(names:0..2, allLocals:0..1, links:0..1) -> -1..2 {
+    uses [];
+    ensures result==(allLocals==1 && (links==1 || names==2) ? -1 :
+        names==0 ? (links==1 || allLocals==1 ? 2 : -1) :
+        names==1 && links==0 && allLocals==0 ? 0 : 1);
+}
+proc mQueryMode implements MachineQueryMode {
+    [allLocals,links,names] if (allLocals==1 && (links==1 || names==2)) { [] return -1; }
+    [names] if (names==0) { [links,allLocals] return links==1 || allLocals==1 ? 2 : -1; }
+    [names,links,allLocals] return names==1 && links==0 && allLocals==0 ? 0 : 1;
+}
+
+// Cursor zero starts the query. A single-function request is rejected
+// before output if no binding exists. A batch visits each ID exactly
+// once in declaration order without walking any callee recursively.
+intent MachineQueryNext(mode:1..2, ownerId:0..1024, total:0..1024, prior:0..1024) -> -1..1024 {
+    uses [];
+    requires prior<=total;
+    ensures result==(mode==1 ? (ownerId==0 || ownerId>total ? -1 : prior==0 ? ownerId : 0) :
+        prior==total ? 0 : prior+1)
+        && (result<=0 || (result>prior && result<=total))
+        && (mode==1 || result>=0);
+}
+proc mQueryNext implements MachineQueryNext {
+    [mode] if (mode==1) {
+        [ownerId,total] if (ownerId==0 || ownerId>total) { [] return -1; }
+        [prior,ownerId] return prior==0 ? ownerId : 0;
+    }
+    [prior,total] return prior<total ? prior+1 : 0;
 }
 
 intent MachineUsage() -> string {
     uses [];
-    ensures result == "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|events|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    ensures result == "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 fn mUsage implements MachineUsage {
-    return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|events|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mModuleLock,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -60,6 +96,11 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
     [arg] var cmd = arg(1);
     [cmd] var building = cmd=="build";
     [building] var i = 3+building;
+    [cmd] var inspecting = cmd=="context";
+    [inspecting,i,argc,len,arg,byte] while (inspecting && i<5 && i<argc && len(arg(i)) && byte(arg(i),0)!=45) {
+        [i] i = i+1;
+    }
+    [inspecting,i] var names = inspecting ? i-3 : 0;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
@@ -78,6 +119,8 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
             [mFlags,choice] mFlags[choice] = 1;
         }
     }
+    [inspecting,mQueryMode,names,mFlags] var query = inspecting ? mQueryMode(names,mFlags[14],mFlags[15]) : 0;
+    [query] if (query<0) { [warn,mUsage] warn(mUsage()); [] return 2; }
     [mFlags] var separate = mFlags[12];
     [mFlags,separate] var strict = separate || mFlags[1] || mFlags[9] || mFlags[10];
     [mFlags] var raw = mFlags[2];
@@ -102,7 +145,7 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
         [warn,mUsage] warn(mUsage()); [] return 2;
     }
-    [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules";
+    [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules" || cmd=="preview-enums";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
     [platform,mHost] var windows = platform ? platform=="windows-amd64" : mHost[0];
     [loadProgram,arg,building,windows,separate] var seq = loadProgram(arg(2),building ? arg(3) : 0,windows,separate);
@@ -136,7 +179,7 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
         [warn] warn("candidate only: project baselines not compared\n");
     }
     [] var listing = 0;
-    [mapRequest,mModuleLock,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mModuleLock[0]) {
+    [mapRequest,mProjectLocks,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mProjectLocks[0]) {
         [capture] capture();
         [put] put("{\"modules\":[");
         [] var fileNo = 1;
@@ -169,18 +212,37 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
         }
         [put] put("]}");
         [finish] listing = finish();
-        [preview] var step = preview ? 1 : 0;
-        [step] while (step<2) {
-            [step,mModuleLock,mFlags] var wanted = step ? mFlags[11] : mModuleLock[0];
-            [wanted] if (wanted) {
-                [capture] capture();
-                [put,listing] put(listing);
-                [matchFile,wanted] if (!matchFile(wanted)) {
-                    [issue,wanted] return issue(1,"module-mismatch",wanted);
-                }
-            }
-            [step] step = step+1;
+    }
+    [cmd] var enumRequest = cmd=="enums" || cmd=="preview-enums";
+    [] var domains = 0;
+    [enumRequest,mFlags,preview,mProjectLocks] if (enumRequest || mFlags[16] || !preview && mProjectLocks[1]) {
+        [capture] capture();
+        [put] put("{\"enums\":[");
+        [] var rowId = 1;
+        [rowId,mEnums] while (rowId<=mEnums[0]) {
+            [rowId] if (rowId>1) { [put] put(","); }
+            [put] put("{\"name\":"); [quote,mEnums,rowId] quote(mEnums[rowId]);
+            [put] put(",\"members\":"); [effectRecord,mEnumIndex,mEnums,rowId] effectRecord(mEnumIndex[mEnums[rowId]]%65536,1);
+            [put] put("}");
+            [rowId] rowId = rowId+1;
         }
+        [put] put("]}");
+        [finish] domains = finish();
+    }
+    // Use the same checked rule as contract/effect locks. Preview can
+    // skip manifest paths, but cannot skip an explicit request.
+    [] var step = 0;
+    [step] while (step<4) {
+        [baselinePath,step,preview,mProjectLocks,mFlags] var wanted =
+            baselinePath(step,preview,mProjectLocks,mFlags[11],mFlags[16]);
+        [wanted] if (wanted) {
+            [capture] capture();
+            [put,step,domains,listing] put(step%2 ? domains : listing);
+            [matchFile,wanted] if (!matchFile(wanted)) {
+                [issue,step,wanted] return issue(1,step%2 ? "enum-mismatch" : "module-mismatch",wanted);
+            }
+        }
+        [step] step = step+1;
     }
     [cmd,mFlags] if (cmd=="events" || mFlags[13]) {
         [mEventId] if (!mEventId[0]) { [issue,arg] return issue(1,"expected-events",arg(2)); }
@@ -188,6 +250,10 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
         [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
         [put] put(",\"input\":{\"source\":\"stdin\",\"parameter\":");
         [quote,mEventPolicy] quote(mEventPolicy[2]);
+        [mEventPolicy] if (mEventPolicy[4]) {
+            [put] put(",\"status\":"); [quote,mEventPolicy] quote(mEventPolicy[4]);
+            [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
+        }
         [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
         [put] put(",\"effects\":"); [effectRecord,mEventId] effectRecord(mEventId[0],2);
@@ -206,8 +272,8 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
             [put] return put("\n");
         }
     }
-    [mapRequest] if (mapRequest) {
-        [put,listing] put(listing);
+    [mapRequest,enumRequest] if (mapRequest || enumRequest) {
+        [put,listing,domains,enumRequest] put(enumRequest ? domains : listing);
         [put] return put("\n");
     }
     [self] if (self) {
@@ -227,6 +293,25 @@ unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,in
     [building] if (!building) {
         [mEventId,cmd] if (mEventId[0] && (cmd=="source" || cmd=="graph")) {
             [issue,arg] return issue(1,"event-manifest-required",arg(2));
+        }
+        [mEnums,cmd] if (mEnums[0] && (cmd=="source" || cmd=="graph")) {
+            [issue,arg] return issue(1,"enum-manifest-required",arg(2));
+        }
+        // All checks, including module, enum and event locks, precede output.
+        [inspecting] if (inspecting) {
+            [query] if (!query) { [context,arg] return context(arg(3)); }
+            [query,fnIndex,arg] var ownerId = query==2 ? 0 : fnIndex[arg(3)];
+            [mQueryNext,query,ownerId,nf] i = mQueryNext(query,ownerId,nf[0],0);
+            [i] if (i<0) { [issue,arg] return issue(1,"unknown-symbol",arg(3)); }
+            [query] if (query==2) {
+                [put,mFlags] put(mFlags[15] ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
+            }
+            [i] while (i>0) {
+                [query,i] if (query==2 && i>1) { [put] put(","); }
+                [localGraph,i,names,arg,mFlags] localGraph(i,names==2 ? arg(4) : "--locals",mFlags[15]);
+                [mQueryNext,query,ownerId,nf,i] i = mQueryNext(query,ownerId,nf[0],i);
+            }
+            [put,query] return put(query==2 ? "]}\n" : "\n");
         }
         [cmd] if (cmd=="exemptions") {
             [mExemptions] mExemptions();

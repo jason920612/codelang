@@ -1,14 +1,126 @@
+// Offsets relative to the first DLL name. The kernel32 list terminator
+// has no hint/name record. Reuse its row to place the second DLL name.
+// The row past the last function is the start of the relocation block.
+intent MachineImportOffset(index:0..12, extra:0..1) -> 14..208 {
+    uses [];
+    ensures result==(index==0 ? 14 : index==1 ? 26 : index==2 ? 42 :
+        index==3 ? 56 : index==4 ? 74 : index==5 ? 96 : index==6 ? 118 :
+        index==7 ? 132 : index==8 ? 144 : index==9 ? 158 :
+        index==9+extra ? 173 : index==10+extra ? 170+16*extra : 192+16*extra)
+        && (index==9+extra || result%2==0)
+        && (index<11+extra ? result<=186 : result==192+16*extra);
+}
+fn mImportOffset implements MachineImportOffset {
+    return [index,extra] = index==0 ? 14 : index==1 ? 26 : index==2 ? 42 :
+        index==3 ? 56 : index==4 ? 74 : index==5 ? 96 : index==6 ? 118 :
+        index==7 ? 132 : index==8 ? 144 : index==9 ? 158 :
+        index==9+extra ? 173 : index==10+extra ? 170+16*extra : 192+16*extra;
+    proof { split extra at 1; }
+}
+
+// No import can use a null terminator. The optional GetLastError
+// changes both the end of the first list and the base of the second.
+intent MachineApiSlot(name:string, extra:0..1) -> -1..11 {
+    uses [];
+    ensures result==(name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
+        name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
+        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
+        name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1)
+        && result!=9+extra && result<=10+extra;
+}
+fn mApiSlot implements MachineApiSlot {
+    return [name,extra] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
+        name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
+        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
+        name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1;
+}
+
+intent MachineImportName(index:0..11, extra:0..1) -> string {
+    uses [MachineApiSlot,MachineImportOffset];
+    requires index<11+extra;
+    ensures result==(index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
+        index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
+        index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW");
+}
+proc mImportName implements MachineImportName {
+    [index,extra] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
+        index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
+        index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW";
+    [mApiSlot,name,extra,index] assert mApiSlot(name,extra)==(index==9+extra ? -1 : index);
+    // Two hint bytes precede every function. Every name includes a NUL.
+    [mImportOffset,index,extra,name] assert mImportOffset(index,extra)+
+        (index==9+extra ? 0 : 2)+#name+1<=mImportOffset(index+1,extra);
+    [name] return name;
+    proof { split extra at 1; }
+}
+
+// All import RVAs fit in two bytes. Both eight-byte table entries
+// receive the same low word. The six high bytes stay zero in the
+// cleared image. A DLL row terminates the preceding list with zero.
+intent MachineImportEntry(tables[208]:0..255, index:0..11, extra:0..1, offset:14..186) -> 778..968 {
+    uses [];
+    requires index<11+extra &&
+        tables[8*index+2]==0 && tables[8*index+3]==0 && tables[8*index+4]==0 &&
+        tables[8*index+5]==0 && tables[8*index+6]==0 && tables[8*index+7]==0 &&
+        tables[8*(12+extra+index)+2]==0 && tables[8*(12+extra+index)+3]==0 &&
+        tables[8*(12+extra+index)+4]==0 && tables[8*(12+extra+index)+5]==0 &&
+        tables[8*(12+extra+index)+6]==0 && tables[8*(12+extra+index)+7]==0;
+    updates tables[8*index] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)%256;
+    updates tables[8*index+1] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)/256;
+    updates tables[8*(12+extra+index)] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)%256;
+    updates tables[8*(12+extra+index)+1] = index==9+extra ? 0 : (4096+16*(12+extra)+60+offset)/256;
+    ensures result==512+16*(12+extra)+60+offset+(index==9+extra ? 0 : 2);
+}
+proc mImportEntry implements MachineImportEntry {
+    [extra,offset] var at = 764+16*extra+offset;
+    [index,extra,at] var rva = index==9+extra ? 0 : at+3584;
+    [index] var first = 8*index;
+    [first,extra] var second = first+96+8*extra;
+    [first,second,extra] assert first+8<=96+8*extra && second+8<=192+16*extra;
+    [tables,first,rva] tables[first] = rva%256;
+    [tables,first,rva] tables[first+1] = rva/256;
+    [tables,second,rva] tables[second] = rva%256;
+    [tables,second,rva] tables[second+1] = rva/256;
+    [at,index,extra] return index==9+extra ? at : at+2;
+    proof { split extra at 1; }
+}
+
+// FF 15 disp32 calls through the selected IAT entry. Its signed RIP
+// displacement is measured from the end of the six-byte instruction.
+intent MachineApiCall<i64>(index:0..11, position:1024..2097146) -> 281474976710656..562949953421311 {
+    uses [];
+    ensures result==(8589934592+(4096+8*index-(position+7168+6)))*65536+21*256+255;
+}
+proc mApiCall implements MachineApiCall {
+    [index,position] var displacement = 4096+8*index-(position+7168+6);
+    [displacement] assert displacement>= -2147483648 && displacement<0;
+    [displacement,index,position] assert position+7168+6+displacement==4096+8*index;
+    [displacement] return ((8589934592+displacement)*256+21)*256+255;
+}
+
 // The IAT and ILT each end both DLL lists with a zero entry. Reading
 // lines needs one more kernel32 import and a 16-byte hint/name record.
 // The three import descriptors occupy 60 bytes. The last 12 bytes
 // of the section contain the base-relocation block.
-intent MachineImports(fields[5]: 0..1024, extra: 0..1) -> 0..0 {
-    uses [];
+intent MachineImports(fields[5]: 0..1024, directory[10]:0..8192, extra: 0..1) -> 0..0 {
+    uses [MachineImportOffset];
     updates fields[0] = 8 * (12 + extra);
     updates fields[1] = 512 + 16 * (12 + extra);
     updates fields[2] = 512 + 16 * (12 + extra) + 60;
     updates fields[3] = 512 + 16 * (12 + extra) + 60 + 192 + 16 * extra;
     updates fields[4] = 16 * (12 + extra) + 60 + 192 + 16 * extra + 12;
+    updates directory[0] = 4096+8*(12+extra);
+    updates directory[3] = 4096+16*(12+extra)+60;
+    updates directory[4] = 4096;
+    updates directory[5] = 4096+8*(12+extra)+8*(10+extra);
+    updates directory[8] = 4096+16*(12+extra)+60+158+15*extra;
+    updates directory[9] = 4096+8*(10+extra);
     ensures result == 0;
 }
 proc mImportLayout implements MachineImports {
@@ -18,6 +130,14 @@ proc mImportLayout implements MachineImports {
     [fields,table] fields[2] = 572 + 2 * table;
     [fields,extra] fields[3] = 956 + 32 * extra;
     [fields,extra] fields[4] = 456 + 32 * extra;
+    [directory,table] directory[0] = 4096+table;
+    [directory,fields] directory[3] = 3584+fields[2];
+    [directory] directory[4] = 4096;
+    [directory,table] directory[5] = 4096+2*table-16;
+    [directory,fields,mImportOffset,extra] directory[8] = 3584+fields[2]+mImportOffset(9+extra,extra);
+    [directory,table] directory[9] = 4096+table-16;
+    [mImportOffset,extra] assert #"kernel32.dll"+1<=mImportOffset(0,extra);
+    [fields,mImportOffset,extra] assert fields[2]+mImportOffset(11+extra,extra)==fields[3] && fields[3]+12<=1024;
     [] return 0;
 }
 
@@ -25,7 +145,6 @@ proc mImportLayout implements MachineImports {
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
 buffer mSizes[7];
-buffer mApiNames[12];
 buffer mImportSizes[5];
 
 unverified proc mRecord(n) uses [mWords,mDword] {
@@ -49,57 +168,31 @@ unverified proc mCString(s) uses [byte,len,mByte] {
 }
 
 // For .idata only, RVA = file offset + 4096 - 512.
-unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mApiNames,mPos,mPutWord,mCString,mDword,mError] {
+unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImage,mImportName,mImportOffset,mCString,mDword] {
     [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
-    [mImportLayout,mImportSizes,extra] mImportLayout(mImportSizes,extra);
-    [mImportSizes] var tableBytes = mImportSizes[0];
-    [mImportSizes] var descriptors = mImportSizes[1];
-    [mApiNames] mApiNames[0] = "WriteFile";
-    [mApiNames] mApiNames[1] = "GetStdHandle";
-    [mApiNames] mApiNames[2] = "ExitProcess";
-    [mApiNames] mApiNames[3] = "GetCommandLineW";
-    [mApiNames] mApiNames[4] = "WideCharToMultiByte";
-    [mApiNames] mApiNames[5] = "MultiByteToWideChar";
-    [mApiNames] mApiNames[6] = "CreateFileW";
-    [mApiNames] mApiNames[7] = "ReadFile";
-    [mApiNames] mApiNames[8] = "CloseHandle";
-    [extra] if (extra) { [mApiNames] mApiNames[9] = "GetLastError"; }
-    [mApiNames,extra] mApiNames[10+extra] = "CommandLineToArgvW";
+    [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
+    [mPos,mImportSizes] mPos[0] = mImportSizes[1];
+    [mRecord] mRecord(10);
     [mPos,mImportSizes] mPos[0] = mImportSizes[2];
-    [mPutWord,descriptors,tableBytes] mPutWord(descriptors,4096+tableBytes);
-    [mPutWord,descriptors,mPos] mPutWord(descriptors+12,3584+mPos[0]);
-    [mPutWord,descriptors] mPutWord(descriptors+16,4096);
     [mCString] mCString("kernel32.dll");
     [] var i = 0;
     [i,extra] while (i<11+extra) {
-        [i,extra] if (i==9+extra) {
-            [tableBytes] var shell = 4096+tableBytes-16;
-            [mPutWord,descriptors,shell,tableBytes] mPutWord(descriptors+20,shell+tableBytes);
-            [mPutWord,descriptors,mPos] mPutWord(descriptors+32,3584+mPos[0]);
-            [mPutWord,descriptors,shell] mPutWord(descriptors+36,shell);
-            [mCString] mCString("shell32.dll");
-        } else {
-            [mPos] mPos[0] = (mPos[0]+1)/2*2;
-            [mPutWord,i,mPos] mPutWord(512+8*i,3584+mPos[0]);
-            [mPutWord,i,mPos,tableBytes] mPutWord(512+tableBytes+8*i,3584+mPos[0]);
-            [mPos] mPos[0] = mPos[0]+2;
-            [mCString,mApiNames,i] mCString(mApiNames[i]);
-        }
+        [mImportEntry,mImage,i,extra,mImportOffset] var textOffset =
+            mImportEntry(mImage[512,208],i,extra,mImportOffset(i,extra));
+        [mPos,textOffset] mPos[0] = textOffset;
+        [mCString,mImportName,i,extra] mCString(mImportName(i,extra));
         [i] i = i+1;
     }
-    [mPos] mPos[0] = (mPos[0]+3)/4*4;
-    [mPos,mImportSizes] if (mPos[0]!=mImportSizes[3]) { [mError] return mError("invalid import layout"); }
+    [mPos,mImportSizes] mPos[0] = mImportSizes[3];
     [mDword] mDword(8192);
     [mDword] mDword(12);
     [mDword] return mDword(0);
 }
 
-unverified proc mApi(name) uses [mApiNames,mWindows,mPos,mBias,mRaw,mDword,mError] {
-    [] var i = 0;
-    [i,mApiNames,name] while (i<12 && mApiNames[i]!=name) { [i] i = i+1; }
-    [mWindows,name,i] if (!mWindows[0] || !name || i==12) { [mError] return mError("invalid API"); }
-    [mRaw] mRaw("ff 15");
-    [mDword,i,mPos,mBias] return mDword(4096+8*i-(mPos[0]+mBias[0]+4));
+unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
+    [mApiSlot,name,mImportSizes] var i = mApiSlot(name,mImportSizes[0]==104);
+    [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
+    [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
 
 unverified proc mPE(codeSize) uses [mImportSizes,mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
@@ -177,4 +270,22 @@ unverified proc mLink() uses [incremental,warn,warnNum,emitted,codeHits,mFlags,m
         [warn] warn("\n");
     }
     [total] return total;
+}
+
+// Emit code in place at its final file offset. The PE text RVA is 7168
+// bytes above that offset. In ELF the two coordinates coincide.
+buffer mWindows[1];
+
+unverified proc mError(msg) uses [failAt] {
+    [failAt,msg] return failAt(0,"amd64",msg);
+}
+
+unverified proc mInit(windows) uses [mNext,mWindows,mImports,mPos,mBias,mError] {
+    [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
+    [mNext] mNext[0] = 80000;
+    [mWindows,windows] mWindows[0] = windows;
+    [windows] if (windows) { [mImports] mImports(); }
+    [mPos,windows] mPos[0] = windows ? 1024 : 4096;
+    [mBias,windows] mBias[0] = windows ? 7168 : 0;
+    [] return 0;
 }

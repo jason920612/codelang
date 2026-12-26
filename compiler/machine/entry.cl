@@ -1,5 +1,5 @@
 // RBP-relative displacements use a signed byte down to -128. Larger
-// slots use the signed 32-bit displacement supplied to mDword.
+// slots use a signed 32-bit displacement packed by mLocal.
 intent MachineDisplacement(position: 0..63) -> -512..248 {
     uses [];
     ensures result == (position < 16 ? 256 - 8*(position+1) : -8*(position+1))
@@ -12,16 +12,96 @@ proc mDisplacement implements MachineDisplacement {
     [position] return -8*(position+1);
 }
 
-// An event handler has one line input after its persistent arguments.
-// A negative result rejects a missing or array-valued last parameter.
-intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1) -> -1..8 {
+// Reserve a trailing line and, when declared, a tagged input status.
+// Ordinary entries use all their parameters as startup arguments.
+intent MachineStartup(params:0..8, lastWidth:0..1024, events:0..1, reported:0..1) -> -1..8 {
     uses [];
-    ensures result == (events==0 ? params : params==0 || lastWidth!=0 ? -1 : params-1);
+    ensures result == (events==0 ? params : params<=reported || lastWidth!=0 ? -1 : params-1-reported)
+        && (events==0 || result<0 || result+reported+1==params && result<=7);
 }
 proc mStartup implements MachineStartup {
     [events] if (events==0) { [params] return params; }
-    [lastWidth] if (lastWidth!=0) { [] return -1; }
-    [params] return params-1;
+    [lastWidth,params,reported] if (lastWidth!=0 || params<=reported) { [] return -1; }
+    [params,reported] return params-1-reported;
+}
+
+// Numeric order is the @InputStatus wire order. The emitter uses this
+// same map for each input branch and for the status loaded at its target.
+intent MachineInputLabel(code:0..5, reported:0..1) -> string {
+    uses [];
+    ensures result==(code==0 ? "proof_line" : code==1 ? "event_eof" :
+        code==5 ? "proof_input_error" : reported==0 || code==3 ? "proof_input" :
+        code==2 ? "event_partial" : "event_limit");
+}
+proc mInputLabel implements MachineInputLabel {
+    [code] if (code==0) { [] return "proof_line"; }
+    [code] if (code==1) { [] return "event_eof"; }
+    [code] if (code==5) { [] return "proof_input_error"; }
+    [reported,code] if (reported==0 || code==3) { [] return "proof_input"; }
+    [code] return code==2 ? "event_partial" : "event_limit";
+}
+
+// The first five tests consume a byte. LF must win over pending CR,
+// and a terminator must win over a full payload. After EOF, check for
+// buffered data or a pending CR. Each packet holds the three-byte test
+// and its two-byte Jcc, leaving only the target displacement to link.
+intent MachineInputProbe<i64>(step:0..6) -> 1099511627776..2199023255551 {
+    uses [MachineBranch];
+    ensures result==(step==0 ? 1666699640448 : step==1 ? 1671010092357 :
+        step==2 ? 1666699837056 : step==3 ? 1666698985088 :
+        step==4 ? 1662419614028 : step==5 ? 1671009024332 : 1671010092357);
+}
+proc mInputProbe implements MachineInputProbe {
+    // CMP byte [RSI], LF / CR / NUL followed by JE.
+    [step] if (step==0 || step==2 || step==3) {
+        [step] var ch = step==0 ? 10 : step==2 ? 13 : 0;
+        [mBranch,ch] return ((mBranch(4)*256+ch)*256+62)*256+128;
+    }
+    // CMP RSI,R13 then JAE (capacity), CMP RSI,R12 then JNE (prefix).
+    [step] if (step==4) { [mBranch] return ((mBranch(3)*256+238)*256+57)*256+76; }
+    [step] if (step==5) { [mBranch] return ((mBranch(5)*256+230)*256+57)*256+76; }
+    // TEST R14D,R14D followed by JNE (unpaired CR).
+    [mBranch] return ((mBranch(5)*256+246)*256+133)*256+69;
+}
+
+intent MachineInputTarget(step:0..6, reported:0..1) -> string {
+    uses [MachineInputLabel];
+    ensures result==(step==0 ? "proof_line" : step==2 ? "proof_cr" :
+        reported==0 || step<4 ? "proof_input" : step==4 ? "event_limit" : "event_partial");
+}
+proc mInputTarget implements MachineInputTarget {
+    [step] if (step==2) { [] return "proof_cr"; }
+    [step] var code = step==0 ? 0 : step<4 ? 3 : step==4 ? 4 : 2;
+    [mInputLabel,code,reported] return mInputLabel(code,reported);
+}
+
+// One result plus at most eight 1024-cell arrays. Each signed decimal
+// uses at most 20 bytes, plus one separator per cell. mBegin adds LF.
+intent MachineOutputSize(text:0..1, cells:0..8192) -> 20..176128 {
+    uses [];
+    ensures result==(text==1 ? 4096 : 20)+21*cells && result+1<=176129;
+}
+proc mOutputSize implements MachineOutputSize {
+    [text,cells] return (text==1 ? 4096 : 20)+21*cells;
+}
+
+// Load RAX (0), store RAX (1), or store the input status in RDX (2).
+// ModR/M bits 3..5 select the register, independent of displacement.
+intent MachineLocal<i64>(position:0..63, writing:0..2) -> 4294967296..144115188075855871 {
+    uses [MachineDisplacement];
+    ensures result==(position<16 ?
+        (((256+(248-8*position))*256+(writing==2 ? 85 : 69))*256+(writing==0 ? 139 : 137))*256+72 :
+        (((8589934592+(-8*(position+1)))*256+(writing==2 ? 149 : 133))*256+(writing==0 ? 139 : 137))*256+72)
+        && (position<16 ? result<8589934592 : result>=72057594037927936);
+}
+proc mLocal implements MachineLocal {
+    [mDisplacement,position] var offset = mDisplacement(position);
+    [writing] var opcode = writing==0 ? 139 : 137;
+    [writing] var regBits = writing==2 ? 16 : 0;
+    [position] if (position<16) {
+        [offset,opcode,regBits] return (((256+offset)*256+69+regBits)*256+opcode)*256+72;
+    }
+    [offset,opcode,regBits] return (((8589934592+offset)*256+133+regBits)*256+opcode)*256+72;
 }
 
 // Arguments are pushed in source order. Negative displacements keep the
@@ -29,20 +109,11 @@ proc mStartup implements MachineStartup {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[14];
+buffer mFlags[17];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mLocal(j,writing) uses [mDisplacement,mRaw,mByte,mDword] {
-    [mDisplacement,j] var offset = mDisplacement(j);
-    [j] if (j<16) {
-        [mRaw,writing] mRaw(writing ? "488945" : "488b45");
-        [mByte,offset] return mByte(offset);
-    }
-    [mRaw,writing] mRaw(writing ? "488985" : "488b85");
-    [mDword,offset] return mDword(offset);
-}
-unverified proc mPrologue(f) uses [spec,mRip,mRaw,mIf,arity,mByte,mLocal] {
+unverified proc mPrologue(f) uses [mEmit,spec,mRip,mRaw,mIf,arity,mByte,mLocal] {
     [spec,f] if (!spec[f]) {
         [mRip] mRip(139,0,"depth");
         [mRaw] mRaw("483d80010000");
@@ -55,7 +126,7 @@ unverified proc mPrologue(f) uses [spec,mRip,mRaw,mIf,arity,mByte,mLocal] {
     [j,arity,f] while (j<arity[f]) {
         [mRaw] mRaw("488b45");
         [mByte,arity,f,j] mByte(8*(1+arity[f]-j));
-        [mLocal,j] mLocal(j,1);
+        [mEmit,mLocal,j] mEmit(mLocal(j,1));
         [j] j = j+1;
     }
     [] return 0;
@@ -69,18 +140,18 @@ unverified proc mReturn(f) uses [spec,mRaw,mRel,mPos,mRefCount,mRefs] {
 }
 
 // RAX holds the candidate. Use signed comparisons up to the i64 endpoints.
-unverified proc mGuard(p,fault) uses [mImm,lower,mRR,mIf,upper] {
+unverified proc mGuard(p,fault) uses [mEmit,mImm,lower,mRR,mIf,upper] {
     [mImm,lower,p] mImm(1,lower[p]);
-    [mRR] mRR(57,0,1);
+    [mEmit,mRR] mEmit(mRR(57,0,1));
     [mIf,fault] mIf(12,fault);
     [mImm,upper,p] mImm(1,upper[p]);
-    [mRR] mRR(57,0,1);
+    [mEmit,mRR] mEmit(mRR(57,0,1));
     [mIf,fault] return mIf(15,fault);
 }
 
-unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mRealArgument,mRealAppend,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf,mNext] {
-    [mLocal,j] mLocal(j,0);
-    [mRR] mRR(137,13,0);
+unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mRealArgument,mRealAppend,mSpace,mEmit,mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mAppend,mIf,mNext] {
+    [mEmit,mLocal,j] mEmit(mLocal(j,0));
+    [mEmit,mRR] mEmit(mRR(137,13,0));
     [mImm,w] mImm(14,w);
     [mFresh,mNext] var again = mFresh(mNext);
     [mMark,again] mMark(again);
@@ -90,27 +161,26 @@ unverified proc mElements(j,p,w,reading) uses [realVar,parameterRow,mRealArgumen
         [mGuard,p] mGuard(p,"bad");
         [mRaw] mRaw("49894500");
     } else {
-        [mSpace] mSpace();
         [mRaw] mRaw("498b4500");
-        [isReal] if (isReal) { [mRealAppend] mRealAppend(); } else { [mAppend] mAppend(0); }
+        [isReal] if (isReal) { [mSpace] mSpace(); [mRealAppend] mRealAppend(); } else { [mAppend] mAppend(0,1); }
     }
     [mRaw] mRaw("4983c508 49ffce");
     [mIf,again] return mIf(5,again);
 }
 
-unverified proc mCheckedCall(f,fault,startup) uses [mEventGuard,mEventId,spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mRaw,mByte] {
+unverified proc mCheckedCall(f,fault,startup) uses [mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mRaw,mByte] {
     [spec,f] var s = spec[f];
     [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
     [guard] if (guard) {
         [mExpr,f,guard] mExpr(f,guard);
-        [mRR] mRR(133,0,0);
+        [mEmit,mRR] mEmit(mRR(133,0,0));
         [mIf,fault] mIf(4,fault);
     }
     [startup] if (startup) { [] return 0; }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [mLocal,j] mLocal(j,0);
-        [mPush] mPush(0);
+        [mEmit,mLocal,j] mEmit(mLocal(j,0));
+        [mEmit,mPush] mEmit(mPush(0));
         [j] j = j+1;
     }
     [mCall,f] mCall(65536+f);
@@ -121,11 +191,13 @@ unverified proc mCheckedCall(f,fault,startup) uses [mEventGuard,mEventId,spec,pr
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppend,mEventId,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
+unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppend,mEmit,mEventId,mEventPolicy,mOutputSize,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
-    [mStartup,n,extent,parameterRow,s,events] var startup = mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events);
+    [mEventPolicy] var reported = mEventPolicy[4]!=0;
+    [mStartup,n,extent,parameterRow,s,events,reported] var startup =
+        mStartup(n,n ? extent[parameterRow(s*8+n-1)] : 0,events,reported);
     [startup] if (startup<0) {
         [mError] return mError("--events requires a final string or integer parameter");
     }
@@ -133,16 +205,18 @@ unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppe
     [mRaw] mRaw("55 4889e5 4881ec00020000");
     [] var j = 0;
     [] var changed = 0;
+    [] var wider = 0;
     [j,startup] while (j<startup) {
         [s,j] var p = s*8+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
         [w] if (w) {
             [mRip,mBss,w] mRip(141,0,mBss(8*w));
-            [mLocal,j] mLocal(j,1);
+            [mEmit,mLocal,j] mEmit(mLocal(j,1));
             [mElements,j,p,w] mElements(j,p,w,1);
-            // A written binary64 element needs up to 24 bytes and its space.
+            // A written binary64 element needs four more bytes than an integer.
             [updateCount,p] if (updateCount[p]) {
-                [changed,w,realVar,parameterRow,p] changed = changed+w*(realVar[parameterRow(p)] ? 25 : 21);
+                [changed,w] changed = changed+w;
+                [realVar,parameterRow,p] if (realVar[parameterRow(p)]) { [wider,w] wider = wider+w; }
             }
         } else {
             [paramUnit,p] var asText = paramUnit[p]=="$string";
@@ -151,7 +225,7 @@ unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppe
             [asText] if (!asText) {
                 [mGuard,p] mGuard(p,"bad");
             }
-            [mLocal,j] mLocal(j,1);
+            [mEmit,mLocal,j] mEmit(mLocal(j,1));
         }
         [j] j = j+1;
     }
@@ -169,15 +243,19 @@ unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppe
             }
             [mGuard,input] mGuard(input,"bad");
         }
-        [mLocal,startup] mLocal(startup,1);
+        [mEmit,mLocal,startup] mEmit(mLocal(startup,1));
+        [reported] if (reported) {
+            [mEmit,mLocal,startup] mEmit(mLocal(startup+1,2));
+        }
         [] changed = 0;
+        [] wider = 0;
     }
     [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [outUnit,s] var isText = outUnit[s]=="$string";
     [realOutLow,s] var isReal = realOutLow[s]!=0;
-    [mBegin,isText,isReal,changed] mBegin((isText ? 4096 : isReal ? 24 : 20)+changed);
-    [isReal] if (isReal) { [mRealAppend] mRealAppend(); } else { [mAppend,isText] mAppend(isText); }
-    [events] if (events) { [mFinish] return mFinish(); }
+    [mBegin,mOutputSize,isText,changed,isReal,wider] mBegin(mOutputSize(isText,changed)+4*(isReal+wider));
+    [isReal] if (isReal) { [mRealAppend] mRealAppend(); } else { [mAppend,isText] mAppend(isText,0); }
+    [events] if (events) { [mFinish,reported,startup] return mFinish(reported ? startup+1 : 0); }
     [] j = 0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
@@ -186,12 +264,12 @@ unverified proc mApplication(f) uses [realVar,realOutLow,mRealArgument,mRealAppe
         }
         [j] j = j+1;
     }
-    [mFinish] return mFinish();
+    [mFinish] return mFinish(0);
 }
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,mGuard,paramUnit,mCall,mCheckedCall,mPop,mReturn,mNext] {
+unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,mGuard,paramUnit,mCall,mCheckedCall,mPop,mReturn,mNext] {
     [spec,f] var s = spec[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
     [mFresh,mNext] var common = mFresh(mNext);
@@ -207,7 +285,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     }
     [mPrologue,f] mPrologue(f);
     [isText] if (isText) {
-        [mPush] mPush(10);
+        [mEmit,mPush] mEmit(mPush(10));
     }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
@@ -219,16 +297,16 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
             [extent,parameterRow,q] var other = extent[parameterRow(q)];
             [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
                 [mFresh,mNext] var apart = mFresh(mNext);
-                [mLocal,i] mLocal(i,0);
-                [mRR] mRR(137,1,0);
-                [mLocal,j] mLocal(j,0);
+                [mEmit,mLocal,i] mEmit(mLocal(i,0));
+                [mEmit,mRR] mEmit(mRR(137,1,0));
+                [mEmit,mLocal,j] mEmit(mLocal(j,0));
                 [mImm,other] mImm(2,8*other);
-                [mRR] mRR(1,2,1);
-                [mRR] mRR(57,2,0);
+                [mEmit,mRR] mEmit(mRR(1,2,1));
+                [mEmit,mRR] mEmit(mRR(57,2,0));
                 [mIf,apart] mIf(6,apart);
                 [mImm,w] mImm(2,8*w);
-                [mRR] mRR(1,2,0);
-                [mRR] mRR(57,2,1);
+                [mEmit,mRR] mEmit(mRR(1,2,0));
+                [mEmit,mRR] mEmit(mRR(57,2,1));
                 [mIf] mIf(7,"fault:update-alias");
                 [mMark,apart] mMark(apart);
             }
@@ -240,9 +318,9 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
         [extent,parameterRow,key] var width = extent[parameterRow(key)];
-        [mLocal,j] mLocal(j,0);
+        [mEmit,mLocal,j] mEmit(mLocal(j,0));
         [width] if (width) {
-            [mRR] mRR(137,6,0);
+            [mEmit,mRR] mEmit(mRR(137,6,0));
             [mImm,width] mImm(7,width);
             [mFresh,mNext] var again = mFresh(mNext);
             [mMark,again] mMark(again);
@@ -255,7 +333,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
                 [mCall] mCall("ptr");
                 [mRaw] mRaw("4881f900100000");
                 [mIf] mIf(7,"fault:string-length");
-                [mLocal,j] mLocal(j,1);
+                [mEmit,mLocal,j] mEmit(mLocal(j,1));
             } else {
                 [mGuard,key] mGuard(key,"fault:argument-range");
             }
@@ -264,8 +342,8 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     }
     [mCheckedCall,f] mCheckedCall(f,"fault:precondition",0);
     [isText] if (isText) {
-        [mPop] mPop(1);
-        [mRR] mRR(133,1,1);
+        [mEmit,mPop] mEmit(mPop(1));
+        [mEmit,mRR] mEmit(mRR(133,1,1));
         [mRaw] mRaw("c9");
         [mIf] mIf(5,"stream");
         [mJump] return mJump("cstr");
@@ -276,7 +354,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit,mNext] {
+unverified proc mPublish() uses [mEmit,mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit,mNext] {
     [mFresh,mNext] var done = mFresh(mNext);
     [mFresh,mNext] var small = mFresh(mNext);
     [mRaw] mRaw("4883f802");
@@ -287,16 +365,16 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,m
         [mAlias,mBss] mAlias("published_bytes",mBss(8));
         [mRip] mRip(137,0,"published_bytes");
     }
-    [mRR] mRR(137,2,0);
+    [mEmit,mRR] mEmit(mRR(137,2,0));
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage"]);
-    [mRR] mRR(137,7,6);
-    [mRR] mRR(137,1,0);
+    [mEmit,mRR] mEmit(mRR(137,7,6));
+    [mEmit,mRR] mEmit(mRR(137,1,0));
     [mRaw] mRaw("483d00001000");
     [mIf,small] mIf(6,small);
     [mImm] mImm(1,1048576);
     [mRaw] mRaw("48ad aa e2fb");
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage2"]);
-    [mRR] mRR(137,1,2);
+    [mEmit,mRR] mEmit(mRR(137,1,2));
     [mRaw] mRaw("4881e900001000");
     [mMark,small] mMark(small);
     [mRaw] mRaw("48ad aa e2fb");
@@ -306,14 +384,14 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,m
     [mFresh,mNext] var failure = mFresh(mNext);
     [mFresh,mNext] var again = mFresh(mNext);
     [mRip,bufIndex] mRip(139,0,71000+bufIndex["mOutput"]);
-    [mRR] mRR(133,0,0);
+    [mEmit,mRR] mEmit(mRR(133,0,0));
     [mIf,toStdout] mIf(4,toStdout);
-    [mRR] mRR(137,14,2);
+    [mEmit,mRR] mEmit(mRR(137,14,2));
     [mCall] mCall("ptr");
     [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mWindows] if (mWindows[0]) {
         // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
-        [mRR] mRR(137,8,0);
+        [mEmit,mRR] mEmit(mRR(137,8,0));
         [mRip,mBss] mRip(141,3,mBss(65536));
         [mImm] mImm(1,65001);
         [mImm] mImm(2,8);
@@ -331,17 +409,17 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,m
         [mRaw] mRaw("4889c7 bec1000000 baed010000 b802000000 0f05 4885c0");
         [mIf,failure] mIf(8,failure);
     }
-    [mRR] mRR(137,3,0);
+    [mEmit,mRR] mEmit(mRR(137,3,0));
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage"]);
-    [mRR] mRR(137,7,14);
+    [mEmit,mRR] mEmit(mRR(137,7,14));
     [mMark,again] mMark(again);
     [mTransfer] mTransfer(0);
-    [mRR] mRR(133,0,0);
+    [mEmit,mRR] mEmit(mRR(133,0,0));
     [mIf,failure] mIf(4,failure);
     [mRaw] mRaw("4801c6 4829c7");
     [mIf,again] mIf(5,again);
     [mWindows] if (mWindows[0]) {
-        [mRR] mRR(137,1,3);
+        [mEmit,mRR] mEmit(mRR(137,1,3));
         [mApi] mApi("CloseHandle");
         [mRaw] mRaw("85c0");
         [mIf,failure] mIf(4,failure);
@@ -418,4 +496,247 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
         [i] i = i+1;
     }
     [] return 0;
+}
+
+// Only a --self executable has this private two-generation store. Each
+// bank has 2048 or 3072 pointers followed by 4 MiB of (length, value[16], key).
+// Values are NUL-terminated ASCII. No interned handle crosses a round.
+// Without mHistory, emit the previous two-group ABI byte for byte.
+unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,mJump,mMark,mRaw,mCall,mIf,bufIndex,mImm,mRR] {
+    [bufIndex] var history = bufIndex["mHistory"];
+    [size,history] if (history && size[history]!=1048576) {
+        [mError] return mError("invalid code cache");
+    }
+    [history] if (history) {
+        [mAlias,history,mBss] mAlias(71000+history,mBss(8388608));
+    }
+    [history] var capacity = history ? 4218880 : 4210688;
+    [mBss] var previous = mBss(8);
+    [mBss] var building = mBss(8);
+    [mBss] var cursorAt = mBss(8);
+    [mBss] var newRow = mBss(8);
+    [mBuiltin] mBuiltin["cacheOpen"] = "proof_open";
+    [mBuiltin] mBuiltin["cacheGet"] = "proof_get";
+    [mBuiltin] mBuiltin["cachePut"] = "proof_put";
+    [mRip,mBss,capacity] mRip(141,0,mBss(capacity));
+    [mRip,previous] mRip(137,0,previous);
+    [mRip,mBss,capacity] mRip(141,7,mBss(capacity));
+    [mJump] mJump("proof_begin");
+
+    [mMark] mMark("proof_open");
+    [mRaw,history] mRaw(history ? "b802000000 c3" : "b801000000 c3");
+    // RAX = kind. Bind both parts to the same 1-based function row.
+    // The interface key includes the function name. The body is only
+    // eligible together with its matching interface at this same row.
+    [mMark] mMark("proof_get");
+    // For a native fragment, RCX names the function being emitted.
+    [history] if (history) { [mRaw] mRaw("4989c8"); }
+    [mCall] mCall("stream_take");
+    [mRaw] mRaw("4885c9");
+    [mIf] mIf(4,"stream_no_capture");
+    [mRaw,history] mRaw(history ? "48ffc8 4883f802" : "48ffc8 4883f801");
+    [mIf] mIf(7,"bad");
+    [history] if (history) { [mIf] mIf(4,"proof_slot"); }
+    [mRip,bufIndex] mRip(139,8,71000+bufIndex["currentFn"]);
+    [history] if (history) { [mMark] mMark("proof_slot"); }
+    [mRaw] mRaw("49ffc8 4981f8ff030000");
+    [mIf] mIf(7,"bad");
+    [mRaw] mRaw("48c1e00a 4c01c0");
+    // RCX/RDX = capture address/length. R10 = next record.
+    // If it will not fit, drop this row and force a fresh proof.
+    [mRaw] mRaw("4531c0");
+    [mRip,newRow] mRip(137,8,newRow);
+    [mRip,cursorAt] mRip(139,10,cursorAt);
+    [mRip,building] mRip(139,11,building);
+    [mRaw] mRaw("4d8d441218");
+    [mImm,capacity] mImm(9,capacity);
+    [mRaw] mRaw("4d01d9 4d39c8");
+    [mIf] mIf(7,"stream_zero");
+    [mRip,cursorAt] mRip(137,8,cursorAt);
+    [mRip,newRow] mRip(137,10,newRow);
+    [mRaw] mRaw("4d8914c3 498912 49c7420800000000");
+    [mRaw] mRaw("4889ce 498d7a18 4889d1 fc f3a4");
+    // Look up the corresponding row only in the last completed bank.
+    [mRip,previous] mRip(139,3,previous);
+    [mRaw] mRaw("488b1cc3 4885db");
+    [mIf] mIf(4,"stream_zero");
+    [mRaw] mRaw("483913");
+    [mIf] mIf(5,"stream_zero");
+    [mRaw] mRaw("498d7218 488d7b18 4889d1 f3a6");
+    [mIf] mIf(5,"stream_zero");
+    [mRaw] mRaw("488d4308");
+    [mJump] mJump("cstr");
+
+    // The paired put supplies "1" or a packed proof of at most ten digits.
+    [mMark] mMark("proof_put");
+    [mRip,newRow] mRip(139,7,newRow);
+    [mRaw] mRaw("4885ff");
+    [mIf] mIf(4,"stream_zero");
+    [mEmit,mRR] mEmit(mRR(137,0,8));
+    [mCall] mCall("ptr");
+    [mRaw] mRaw("4883f90f");
+    [mIf] mIf(7,"bad");
+    [mRaw] mRaw("4883c708 4889c6 48ffc1 fc f3a4");
+    [mJump] mJump("stream_zero");
+
+    // Recycle the older bank only after verification and output succeed.
+    [mMark] mMark("proof_rotate");
+    [mRip,previous] mRip(139,7,previous);
+    [mRip,building] mRip(139,0,building);
+    [mRip,previous] mRip(137,0,previous);
+    [mMark] mMark("proof_begin");
+    [mRip,building] mRip(137,7,building);
+    [mRaw,history] mRaw(history ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
+    [mRip,cursorAt] mRip(137,7,cursorAt);
+    [mRip,newRow] mRip(137,0,newRow);
+    [] return 0;
+}
+
+// The application and compiler share the same bounded LF/CRLF reader.
+// For an event, return the byte string in RAX without interning it.
+// Only the compiler protocol rotates proof banks or clears state.
+unverified proc mSession() uses [mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mJump,mMark,mCall,mMessage,mRip,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mIf,mFault,mAlias] {
+    [mBss] var line = mBss(4097);
+    [mFlags] var events = mFlags[9];
+    [mEventPolicy] var reported = mEventPolicy[4]!=0;
+    // An event stream can contain several complete lines per read.
+    // Keep the unread suffix across handler calls. A fresh BSS starts
+    // with both pointers equal. The compiler protocol still reads just
+    // one request at a time, with no change to its published images.
+    [events,mBss] var block = events ? mBss(4096) : 0;
+    [events,mBss] var head = events ? mBss(8) : 0;
+    [events,mBss] var stop = events ? mBss(8) : 0;
+    [events] if (events) {
+        [mMark] mMark("event_next");
+    } else {
+        [mJump] mJump("proof_round");
+        [mMark] mMark("proof_wait");
+        [mCall] mCall("flush");
+        [mMessage] mMessage("incremental verified=");
+        [mRip,bufIndex] mRip(139,0,71000+bufIndex["pureCount"]);
+        [mRip,bufIndex] mRip(139,1,71000+bufIndex["proofHits"]);
+        [mEmit,mRR] mEmit(mRR(41,0,1));
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage(" proof_hits=");
+        [mRip,bufIndex] mRip(139,0,71000+bufIndex["proofHits"]);
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage(" bytes=");
+        [mRip] mRip(139,0,"published_bytes");
+        [mCall] mCall("rt_warnNum");
+        [mMessage] mMessage("\n");
+    }
+    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
+    [mRip,line] mRip(141,12,line);
+    [mRaw] mRaw("4c89e6 4d8dac2400100000 4531f6");
+    [mWindows] if (mWindows[0]) {
+        [mImm] mImm(1,-10);
+        [mApi] mApi("GetStdHandle");
+        [mEmit,mRR] mEmit(mRR(137,3,0));
+    }
+    [mMark] mMark("proof_read");
+    [events] if (events) {
+        [mRip,head] mRip(139,0,head);
+        [mRip,stop] mRip(59,0,stop);
+        [mIf] mIf(5,"event_byte");
+        [mRip,block] mRip(141,7,block);
+    }
+    [mWindows] if (mWindows[0]) {
+        [mRaw,events] mRaw(events ? "4889d9 4889fa 41b800100000" : "4889d9 4889f2 41b801000000");
+        [mRaw] mRaw("4c8d4c2428 48c744242000000000");
+        [mApi] mApi("ReadFile");
+        [mRaw] mRaw("85c0");
+        [mIf] mIf(5,"proof_bytes");
+        // A closed anonymous pipe reports ERROR_BROKEN_PIPE. A regular
+        // file may signal ERROR_HANDLE_EOF. Other errors must fail.
+        [mApi] mApi("GetLastError");
+        [mRaw] mRaw("83f86d");
+        [mIf] mIf(4,"proof_eof");
+        [mRaw] mRaw("83f826");
+        [mIf] mIf(4,"proof_eof");
+        [mJump,mInputLabel,reported] mJump(mInputLabel(5,reported));
+        [mMark] mMark("proof_bytes");
+        [mRaw] mRaw("8b442428");
+    } else {
+        // For block reads preserve the line cursor in R8 across read(2).
+        [mRaw,events] mRaw(events ? "4989f0 4889fe 31c0 31ff ba00100000 0f05 4c89c6 4883f8fc" :
+            "31c0 31ff ba01000000 0f05 4883f8fc");
+        [mIf] mIf(4,"proof_read");
+        [mRaw] mRaw("4885c0");
+        [mIf,mInputLabel,reported] mIf(8,mInputLabel(5,reported));
+    }
+    [mRaw] mRaw("85c0");
+    [mIf] mIf(4,"proof_eof");
+    [events] if (events) {
+        [mRip,block] mRip(141,2,block);
+        [mEmit,mRR] mEmit(mRR(1,0,2));
+        [mRip,stop] mRip(137,0,stop);
+        [mEmit,mRR] mEmit(mRR(137,0,2));
+        [mMark] mMark("event_byte");
+        [mRaw] mRaw("8a10 8816 48ffc0");
+        [mRip,head] mRip(137,0,head);
+    }
+    [] var probe = 0;
+    [probe] while (probe<7) {
+        [probe] if (probe==5) {
+            // All byte tests fell through. Count the accepted byte.
+            [mRaw] mRaw("48ffc6");
+            [mJump] mJump("proof_read");
+            [mMark] mMark("proof_cr");
+            [mImm] mImm(14,1);
+            [mJump] mJump("proof_read");
+            [mMark] mMark("proof_eof");
+        }
+        [mEmit,mInputProbe,probe] mEmit(mInputProbe(probe));
+        [mRel,mPos,mRefCount,mRefs,mInputTarget,probe,reported] mRel(
+            mPos,mRefCount,mRefs[mRefCount[0],1],mInputTarget(probe,reported));
+        [probe] probe = probe+1;
+    }
+    [events] if (events) {
+        [reported] if (reported) {
+            // Clean EOF falls through to 1. All terminal cases keep
+            // RSI at the first byte outside the accepted prefix.
+            [] var code = 1;
+            [code] while (code<=5) {
+                [mMark,mInputLabel,code] mMark(mInputLabel(code,1));
+                [mImm,code] mImm(2,code);
+                [mJump] mJump("event_dispatch");
+                [code] code = code+1;
+            }
+        } else {
+            [mJump] mJump("event_end");
+            [mMark] mMark("proof_input_error");
+            [mMark] mMark("proof_input");
+            [mJump] mJump("bad");
+        }
+    } else {
+        [mRaw] mRaw("31c0");
+        [mJump] mJump("sys_exit");
+        [mFault] mFault("proof_input_error","cannot read incremental requests\n");
+        [mFault] mFault("proof_input","expected a complete incremental request line (up to 4096 bytes)\n");
+    }
+
+    // Keep argv, input and both cache banks. Clear the whole mutable
+    // compiler, including lazily initialized literal handles, before
+    // interning the next path. Never re-run the process entry point.
+    [mMark,mInputLabel,reported] mMark(mInputLabel(0,reported));
+    [reported] if (reported) {
+        [mImm] mImm(2,0);
+        [mMark] mMark("event_dispatch");
+    }
+    [mRaw] mRaw("c60600");
+    [mWindows] if (mWindows[0]) {
+        [mRaw] mRaw("c9");
+    }
+    [events] if (events) {
+        [mRip,line] return mRip(141,0,line);
+    }
+    [mRip] mRip(141,7,"wipe_start");
+    [mRip] mRip(141,1,"wipe_end");
+    [mRaw] mRaw("4829f9 31c0 fc f3aa");
+    [mRip,line] mRip(141,0,line);
+    [mCall] mCall("cstr");
+    [mRip,bufIndex] mRip(137,0,71000+bufIndex["mNextOutput"]);
+    [mJump] mJump("proof_rotate");
+    [mMark] mMark("proof_round");
+    [mAlias,mBss] return mAlias("wipe_start",mBss(8));
 }

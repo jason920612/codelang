@@ -105,3 +105,114 @@ unverified proc verify(prior,last) uses [mProofRange,nf,scheduled,mProofProgress
     [currentFn] currentFn[0] = 0;
     [] return 0;
 }
+
+// Incremental state is optional. All names, types and edges are checked
+// before lookup. Only successful requests publish a complete snapshot.
+buffer incremental[1];
+// Zero means changed or not yet checked. Only a confirmed match can
+// enable reuse in a direct caller.
+buffer interfaceMatch[1025];
+buffer proofHits[1];
+buffer codeHits[1];
+buffer emitted[1];
+
+// Contract and proof records always move together. A caller depends only
+// on the contracts it actually imports, never on their internal proofs.
+unverified proc reuseProof(f,s) uses [mEventId,mEventPolicy,put,fnName,capture,finish,interfaceMatch,cacheGet,cachePut,uses,edge,seen,intentName,nextImport,showSource,number,paths,steps,restoreProof,error,proofHits,warn,verifyOne,num,packProof,proofStart] {
+    [fnName,f] var name = fnName[f];
+    [capture] capture();
+    [showSource,f] showSource(f,3);
+    // Zero transfers the captured key for the next record only.
+    [cacheGet,name] var own = cacheGet(1,name,0)!=0;
+    [cachePut,name] cachePut(1,name,0,"1");
+
+    // The pair is stored in one snapshot. A hit requires both keys
+    // and the interfaces of all directly imported contracts.
+    [capture] capture();
+    // The identical body has a stronger obligation as an event handler.
+    // Its ordinary call interface is unchanged, so callers can still hit.
+    [mEventId,f] if (mEventId[0]==f) { [put,mEventPolicy] put(mEventPolicy[4] ? "events status " : "events "); }
+    [showSource,f] showSource(f,4);
+    [cacheGet,name] var proof = cacheGet(2,name,0);
+    // Walk direct imports only for a candidate hit. A negative cursor
+    // requests verification, zero certifies the end of the list.
+    [proof,own,uses,s] var d = proof && own ? uses[s] : -1;
+    [d] while (d>0) {
+        [seen,d] var binding = seen[d];
+        [nextImport,d,edge,binding,intentName,interfaceMatch]
+            d = nextImport(d,edge[d],binding,intentName[binding],interfaceMatch[binding]);
+    }
+    [proof,number] var packed = proof ? number(proof) : 0;
+    [restoreProof,paths,f,steps,proofHits,interfaceMatch,s,own,d,packed]
+        var decision = restoreProof(paths[f,1],steps,proofHits,interfaceMatch[s,1],own,d,packed);
+    [decision] if (decision<0) { [error] error("proof-budget"); }
+    [decision] if (!decision) {
+        [warn] warn("verify "); [warn,name] warn(name); [warn] warn("\n");
+        [verifyOne,f,s] verifyOne(f,s);
+        [capture] capture();
+        [num,packProof,paths,f,proofStart,steps] num(packProof(paths[f],proofStart[0],steps[0]));
+        [finish] proof = finish();
+    }
+    [cachePut,name,proof] return cachePut(2,name,0,proof);
+}
+
+// Check distinctness before matching. Look for an already known match
+// first to avoid unnecessary path splits for writes in reverse order.
+buffer updateHead[8];
+unverified proc proveUpdate(s) uses [mEventGuard,mEventId,currentFn,pre,lo,symbolic,intentName,parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyFirst,stores,plannedValue] {
+    [updateSize,s] if (!updateSize[s]) { [] return 0; }
+    // Return expressions, including calls with writes, have completed.
+    // Re-evaluate the invariant on this path's live stores, before
+    // restoring the entry snapshot for updates and ensures.
+    [mEventGuard,currentFn,mEventId,pre,s] var guard = mEventGuard(currentFn[0],mEventId[0],pre[s],2);
+    [guard,lo,symbolic] if (guard && !lo[symbolic(guard,0,0)]) {
+        [issue,intentLine,s,intentName] issue(intentLine[s],"event-invariant",intentName[s]);
+    }
+    // Restore every parameter before evaluating any entry expression.
+    [s] var start = s*8;
+    [finishWrites,lastStore,parameterRow,start,updateHead,remainingWrites,updateCount] var missing =
+        finishWrites(lastStore[parameterRow(start),8],updateHead,remainingWrites[0,8],updateCount[start,8],start);
+    [missing] if (missing) {
+        [issue,intentLine,s,parameter,missing] issue(intentLine[s],"update-required",parameter[missing]);
+    }
+    [applyUpdate,s] applyUpdate(0,s,0);
+    // Check all pairs before matching any store. Distinct keys and
+    // exact write counts make the final matching a bijection.
+    [] var pass = 1;
+    [pass,updateSize,s] while (pass<2*updateSize[s]) {
+        [updatePosition,pass,updateSize,s] var k = updatePosition(pass,updateSize[s]);
+        [s,k] var u = s*16+k;
+        [updateParam,u] var p = updateParam[u];
+        [updateIndex,u] var a = updateIndex[u];
+        [loc,a] var at = loc[a];
+        [pass,updateSize,s] if (pass<updateSize[s]) {
+            [] var h = 0;
+            [h,k] while (h<k) {
+                [updateParam,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[s*16+h]==p &&
+                    matchCell(plannedKey[k],plannedKey[h],at) &&
+                    !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
+                    [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
+                }
+                [h] h = h+1;
+            }
+        } else {
+            [updateValue,u] var b = updateValue[u];
+            // Prefer an established equality. Only restart with branch
+            // splitting after every row in the saved history missed.
+            [updateHead,p,start] var id = updateHead[p-start];
+            [id] while (id>0) {
+                [stores,storeIndex,id] var entry = stores[storeIndex(id)];
+                [storeStep,id,updateHead,p,start,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id,updateHead[p-start],entry,
+                        id>32768 ? matchCell(historyFirst(entry),plannedKey[k],at) :
+                        compareReads(historyFirst(entry),plannedKey[k],"==",at,a,0));
+            }
+            [id] if (!id) { [issue,at,parameter,p] issue(at,"update-index",parameter[p]); }
+            [compareReads,id,plannedValue,k,loc,b] if (!compareReads(-id,plannedValue[k],"==",loc[b],b,0)) {
+                [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
+            }
+        }
+        [pass] pass = pass+1;
+    }
+    [] return 0;
+}

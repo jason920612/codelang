@@ -31,6 +31,16 @@ fn mFrameCode implements MachineFrameCode {
         (windows == 1 ? "4889ec 5d c3" : "c3") :
         (windows == 1 ? "55 4889e5 4883e4f0 4883ec40" : "");
 }
+// STOSB copies the current character. A cell separator stores a space
+// and advances RDI without disturbing the signed value in RAX.
+intent MachineOutputByte(cell:0..1) -> string {
+    uses [];
+    ensures result==(cell==1 ? "c60720 48ffc7" : "aa");
+}
+proc mOutputByte implements MachineOutputByte {
+    [cell] return cell==1 ? "c60720 48ffc7" : "aa";
+}
+
 unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4883e4f0 4883ec20");
@@ -59,7 +69,7 @@ unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mIm
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf,mRip,mBss,mImm,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
+unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf,mRip,mBss,mImm,mTransfer,mJump,mBool,mCall,mLit,mOsExit] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
         [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
@@ -134,7 +144,7 @@ unverified proc mSystem() uses [mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mIf
     [mRaw] mRaw("8a16 80fa0d"); [mIf] mIf(4,"sys_next"); [mRaw] mRaw("80fa0a"); [mIf] mIf(5,"sys_mismatch");
     [mMark] mMark("sys_next"); [mRaw] mRaw("48ffc6 48ffc8"); [mJump] mJump("sys_tail");
     [mMark] mMark("sys_mismatch"); [mImm] mImm(14,0); [mJump] mJump("sys_close");
-    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mBool] mBool(4); [mRaw] mRaw("4989c6");
+    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mEmit,mBool] mEmit(mBool(4)); [mRaw] mRaw("4989c6");
     [mMark] mMark("sys_close");
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9"); [mApi] mApi("CloseHandle"); [mRaw] mRaw("85c0");
@@ -515,21 +525,28 @@ unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
     [mAlias,mBss,maxBytes] mAlias("io_buffer",mBss(maxBytes+1));
     [mRip] mRip(141,7,"io_buffer"); [mImm,maxBytes] mImm(15,maxBytes); [mRaw] return mRaw("4901ff");
 }
-unverified proc mAppend(asText) uses [mCall,mFresh,mRaw,mMark,mIf,mJump,mNext] {
-    [asText] if (!asText) {
+unverified proc mAppend(asText,cell) uses [mCall,mFresh,mRaw,mMark,mIf,mJump,mNext,mOutputByte] {
+    [asText,cell] if (!asText && !cell) {
         [mCall] return mCall("io_decimal");
     }
-    [mFresh,mNext] var nextByte = mFresh(mNext);
-    [mFresh,mNext] var stopCopy = mFresh(mNext);
-    [mRaw] mRaw("4889c6"); [mMark,nextByte] mMark(nextByte);
-    [mRaw] mRaw("ac 84c0"); [mIf,stopCopy] mIf(4,stopCopy);
-    [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad"); [mRaw] mRaw("aa"); [mJump,nextByte] mJump(nextByte);
+    [] var nextByte = 0;
+    [] var stopCopy = 0;
+    [asText] if (asText) {
+        [mFresh,mNext] nextByte = mFresh(mNext);
+        [mFresh,mNext] stopCopy = mFresh(mNext);
+        [mRaw] mRaw("4889c6"); [mMark,nextByte] mMark(nextByte);
+        [mRaw] mRaw("ac 84c0"); [mIf,stopCopy] mIf(4,stopCopy);
+    }
+    [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad");
+    [mRaw,mOutputByte,cell] mRaw(mOutputByte(cell));
+    [cell] if (cell) { [mCall] return mCall("io_decimal"); }
+    [mJump,nextByte] mJump(nextByte);
     [mMark,stopCopy] return mMark(stopCopy);
 }
 unverified proc mSpace() uses [mRaw,mIf] {
     [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad"); [mRaw] return mRaw("c60720 48ffc7");
 }
-unverified proc mFinish() uses [mReal,mRealText,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf,mJump,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip(141,6,"io_buffer"); [mRaw] mRaw("4829f7");
     [mWindows] if (mWindows[0]) {
@@ -544,6 +561,14 @@ unverified proc mFinish() uses [mReal,mRealText,mRaw,mRip,mWindows,mImm,mApi,mMa
     [mFlags] if (mFlags[9]) {
         // Discard Windows call space. RBP still names the startup frame.
         [mWindows] if (mWindows[0]) { [mRaw] mRaw("488da500feffff"); }
+        // A status slot always follows a payload, so zero means the
+        // legacy interface. The handler cannot change scalar arguments.
+        [terminalSlot] if (terminalSlot) {
+            [mEmit,mLocal,terminalSlot] mEmit(mLocal(terminalSlot,0));
+            [mRaw] mRaw("4883f801");
+            [mIf] mIf(4,"event_end");
+            [mIf] mIf(7,"bad");
+        }
         [mJump] mJump("event_next");
         [mMark] mMark("event_end");
     }
