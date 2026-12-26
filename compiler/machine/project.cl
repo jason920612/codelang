@@ -1,7 +1,7 @@
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Only a separate build still needs to parse the bodies.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate) uses [stTop,mBodyStart,mModuleResume,mBodyEnd,mIsProc,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mIsProc,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [separate,f,last] while (separate && f<=last) {
@@ -62,6 +62,22 @@ unverified proc resolve(prior,last,separate) uses [stTop,mBodyStart,mModuleResum
             [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
         }
         [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
+        [mEventId,f] if (mEventId[0]==f) {
+            // Each source expression is a contiguous postorder tree.
+            // Start at its leftmost leaf, including nested index and
+            // slice operands. Check the list even on a proof cache hit.
+            [pre,s] var first = pre[s];
+            [first,count] while (first && count[first]) { [first,child] first = child[first*8]; }
+            [first,pre,s] while (first && first<=pre[s]) {
+                [mEventReference,op,first,slot,arity,f] var mark = mEventReference(op[first],slot[first],arity[f]);
+                [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
+                [mark] if (mark) {
+                    [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
+                }
+                [first] first = first+1;
+            }
+            [has,mEventPolicy] has(mEventPolicy[3],0,mEventPolicy[0],0,0);
+        }
         [bindUpdate,f,s] bindUpdate(f,s);
         [bindName,post,s,f,mentions,height] if (!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
         [body,f] if (body[f]) {
@@ -115,7 +131,7 @@ unverified proc resolve(prior,last,separate) uses [stTop,mBodyStart,mModuleResum
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [lex,read,root] lex(read(root),0,0);
     [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
@@ -182,6 +198,23 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [files,lex,rea
     [ns,nf,seq] if (!ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
     [pureCount,nf] pureCount[0] = nf[0];
     [link] link();
+    [mEventPolicy] if (mEventPolicy[1]) {
+        [mEventPolicy] var handler = mEventPolicy[1];
+        [fnIndex,handler] var candidate = fnIndex[handler];
+        [arity,candidate] var params = arity[candidate];
+        [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
+        [mStartup,params,extent,parameterRow,input] var startup = mStartup(params,input ? extent[parameterRow(input)] : 0,1);
+        [candidate,mFileModule,sourceFile,fnLine] var owner = candidate ? mFileModule[sourceFile(fnLine[candidate])] : 0;
+        [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
+            !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
+        [mEventBinding,candidate,entryName,handler,visible,startup,input,parameter,mEventPolicy] var bound = mEventBinding(
+            candidate,!entryName || entryName==handler,visible,startup,input && parameter[input]==mEventPolicy[2]);
+        [bound] if (bound<0) {
+            [issue,mEventPolicy,bound,handler] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
+                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[2] : handler);
+        }
+        [mEventId,bound] mEventId[0] = bound;
+    }
     // A declared edge can plan inclusion but cannot discharge a use.
     // Binding below must still find every reference in the actual body.
     [separate,entryName] if (separate && entryName) {

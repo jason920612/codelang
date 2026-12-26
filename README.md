@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.251/codelang-1.251-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.251/codelang-1.251-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)直接重建。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.252/codelang-1.252-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.252/codelang-1.252-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)直接重建。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -116,31 +116,46 @@ Linux
 - 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
-- `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`exemptions` 和兩種基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
+- `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
 - 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
 
 ### 持續處理事件
 
-在 Windows 或 Linux AMD64 使用 `--events`，讓一個執行檔持續讀取標準輸入。每筆輸入都呼叫同一個受檢入口。最後一個參數接收這筆整數或字串，其他參數從命令列讀取一次。由 `updates` 明列的陣列變更保留到下一筆，程序退出後釋放。
+在 Windows 或 Linux AMD64 上，可以讓編譯器證明每次處理完事件後，狀態仍允許下一次呼叫。[通知專案](examples/delivery.clproj)明列入口、輸入輸出及狀態不變式的直接依賴。
+
+```text
+project ["delivery.cl"];
+events delivery(event) reads [stdin] writes [stdout] invariant [pending,completed];
+```
+
+程式啟動時從命令列讀取初值，檢查型別範圍和處理函數的 `requires`，再開始等待輸入。最後一個參數 `event` 接收每一行的整數或字串。`updates` 明列的陣列變更保留到下一筆。
 
 [delivery.cl](examples/delivery.cl) 用兩個陣列元素保存已完成的工作數和是否有工作待確認。初始值都是 0。開始工作後可以重試，只有第一次確認才會增加總數。取消後的確認不會增加總數。
 
 ```powershell
-.\clself.exe build examples/delivery.cl delivery --events -o delivery.exe
+.\clself.exe build examples/delivery.clproj delivery -o delivery.exe
 @('start','retry','ack','ack','start','cancel','ack') | .\delivery.exe 0 0
 ```
 
 ```sh
-./clself build examples/delivery.cl delivery --events -o delivery
+./clself build examples/delivery.clproj delivery -o delivery
 printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ```
 
 兩段指令都會依序輸出 `0 0 1 1 1 1 1`，每個數字占一行。也可以直接執行程式，手動輸入事件。每次回傳值後附加 LF，陣列內容不會自動輸出。字串依原始位元組輸出，內含的換行也會保留。
 
-- `--events` 隱含 `--strict`。入口至少要有一個參數，最後一個不能是陣列。可以和建置時的 `--incremental` 一起使用，兩者在不同的程序中讀取輸入。
+- `events` 專案強制嚴格驗證。`invariant` 必須列出 `requires` 讀取的每個參數，禁止漏列、多列、重複或依賴當次事件。沒有前置條件時寫 `invariant []`。每條正常回傳路徑都必須維持不變式，包含由其他函數代為寫回的路徑。範例若以 `1000000 1` 啟動，容量已滿卻仍有工作待確認，程式會在讀取輸入前退出。
+- 如果要讓前置條件檢查每筆事件，可以直接建置 `.cl` 並加上 `--events`。這個模式逐次檢查，僅保證通過檢查的單次呼叫。兩種模式都可搭配 `--incremental`。
 - 每筆最多 4,096 位元組，以 LF 或 CRLF 結束。空行代表空字串。整數沿用命令列的十進位解析規則。最後一筆完整結束後收到 EOF，程序正常退出。
 - 遇到未結束的行、內嵌零位元組、單獨的 CR、過長的行、無效整數或前置條件失敗時，程式以狀態 2 結束。先前的輸出會保留。需要自行處理格式錯誤並繼續時，可以讓最後一個參數接收字串，在受檢函數內分支。
-- 契約驗證每次呼叫的行為。範例另用斷言確保更新後仍有足夠容量接收待確認的工作。執行期負責等待輸入及寫出結果，這些操作仍在[形式化證明範圍](AUDIT.md)之外。
+- 等待輸入、寫出結果及外部工作是否真正完成仍在[形式化證明範圍](AUDIT.md#1252-amd64-事件狀態歸納)之外。
+
+用 `events` 匯出 JSON，審查入口契約、外部資源、依賴和寫入後，可用 `--require-events` 固定這份基準。即使證明已快取，也會重新核對。模組專案可搭配 `--separate`，入口須由所選模組公開。平面的 `source` 和 `graph` 格式無法保留事件宣告，編譯器會拒絕直接展平事件專案。如需查看函數本體的程式圖，可對個別獨立來源執行 `graph`。
+
+```sh
+./clself events examples/delivery.clproj > delivery.json
+./clself check examples/delivery.clproj --require-events delivery.json
+```
 
 ### 選用的 C11 建置工具
 

@@ -29,7 +29,7 @@ proc mStartup implements MachineStartup {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[13];
+buffer mFlags[14];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
@@ -97,13 +97,15 @@ unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArg
     [mIf,again] return mIf(5,again);
 }
 
-unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mRaw,mByte] {
+unverified proc mCheckedCall(f,fault,startup) uses [mEventGuard,mEventId,spec,pre,mExpr,mRR,mIf,arity,mLocal,mPush,mCall,mRaw,mByte] {
     [spec,f] var s = spec[f];
-    [pre,s] if (pre[s]) {
-        [mExpr,f,pre,s] mExpr(f,pre[s]);
+    [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
+    [guard] if (guard) {
+        [mExpr,f,guard] mExpr(f,guard);
         [mRR] mRR(133,0,0);
         [mIf,fault] mIf(4,fault);
     }
+    [startup] if (startup) { [] return 0; }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [mLocal,j] mLocal(j,0);
@@ -118,7 +120,7 @@ unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRR,mIf,arity,mLocal,
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
+unverified proc mApplication(f) uses [mEventId,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mCall] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -153,6 +155,7 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
     // Keep the frame and its array storage across calls. The line is
     // valid only until the handler's result has been written.
     [events] if (events) {
+        [mEventId,f] if (mEventId[0]==f) { [mCheckedCall,f] mCheckedCall(f,"bad",1); }
         [mSession] mSession();
         [s,startup] var input = s*8+startup;
         [paramUnit,input] if (paramUnit[input]!="$string") {
@@ -163,7 +166,7 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
         [mLocal,startup] mLocal(startup,1);
         [] changed = 0;
     }
-    [mCheckedCall,f] mCheckedCall(f,"bad");
+    [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [outUnit,s] var isText = outUnit[s]=="$string";
     [mBegin,isText,changed] mBegin((isText ? 4096 : 20)+21*changed);
     [mAppend,isText] mAppend(isText);
@@ -252,7 +255,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
         }
         [j] j = j+1;
     }
-    [mCheckedCall,f] mCheckedCall(f,"fault:precondition");
+    [mCheckedCall,f] mCheckedCall(f,"fault:precondition",0);
     [isText] if (isText) {
         [mPop] mPop(1);
         [mRR] mRR(133,1,1);

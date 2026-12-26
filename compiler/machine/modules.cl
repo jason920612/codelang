@@ -250,6 +250,70 @@ proc mModuleClear implements ModuleClear {
     [] return 0;
 }
 
+// Common fields occupy slots 0..2. Modules and event declarations
+// keep their own metadata and cannot index the common policy array.
+intent ProjectField(keyword:string, modular:0..1) -> -1..4 {
+    uses [];
+    ensures result==(keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
+        keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
+        keyword=="events" ? 4 : -1);
+}
+fn mProjectField implements ProjectField {
+    return [keyword,modular] = keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
+        keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
+        keyword=="events" ? 4 : -1;
+}
+
+// Entry points for inductive streams are selected by the manifest.
+// The name must resolve to the selected public implementation. Only a
+// scalar final argument can be replaced by each new input line.
+intent EventBinding(candidate:0..1024, sameEntry:0..1, visible:0..1,
+                    startup:-1..8, sameInput:0..1) -> -3..1024 {
+    uses [];
+    ensures result==(candidate==0 || sameEntry==0 ? -1 : visible==0 ? -2 :
+        startup<0 || startup>=8 || sameInput==0 ? -3 : candidate)
+        && (result<=0 || result==candidate && startup>=0 && startup<8);
+}
+proc mEventBinding implements EventBinding {
+    [sameEntry,candidate] if (sameEntry==0 || candidate==0) { [] return -1; }
+    [visible] if (visible==0) { [] return -2; }
+    [startup,sameInput] if (startup<0 || startup>=8 || sameInput==0) { [] return -3; }
+    [candidate] return candidate;
+}
+
+// Binding has already rejected calls and slices in a precondition.
+// Only persistent parameters can supply direct invariant dependencies.
+// A positive mark is one plus the actual argument slot.
+intent EventReference(kind:string, position:0..63, params:1..8) -> -1..7 {
+    uses [];
+    ensures result==(kind=="id" || kind=="at" || kind=="span" ?
+        (position+1<params ? position+1 : -1) : 0)
+        && (result<=0 || result<params);
+}
+proc mEventReference implements EventReference {
+    [kind] if (kind!="id" && kind!="at" && kind!="span") { [] return 0; }
+    [position,params] return position+1>=params ? -1 : position+1;
+}
+
+// Phase 0 emits the single startup check. Phase 1 emits the ordinary
+// call guard. Phase 2 checks live stores on each returning write path.
+// Both induction obligations must use the same predicate. An ordinary
+// call still checks its predicate for each invocation.
+intent EventGuard(callee:1..1024, handler:0..1024, predicate:0..131071,
+                  phase:0..2) -> 0..131071 {
+    uses [];
+    ensures result==(callee==handler ? (phase==1 ? 0 : predicate) :
+        (phase==1 ? predicate : 0));
+}
+proc mEventGuard implements EventGuard {
+    [phase] if (phase==1) { [callee,handler,predicate] return callee==handler ? 0 : predicate; }
+    [callee,handler,predicate] return callee!=handler ? 0 : predicate;
+}
+
+// Manifest line, handler name, input name and dependency list.
+buffer mEventPolicy[4];
+buffer mEventId[1];
+
 // These tables describe only the manifest. The ordinary tokenizer,
 // verifier and emitter see dense file numbers for selected members.
 buffer mModuleIndex[65536];
@@ -267,7 +331,7 @@ buffer mModuleSlots[1025];
 buffer mFileModule[65];
 buffer mModuleUse[4096];
 
-unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mModuleLock] {
+unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mModuleLock] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -330,28 +394,35 @@ unverified proc manifest(root) uses [projectPolicy,need,len,byte,part,fileCount,
     }
     [need] need("]"); [need] need(";");
     [peek,currentToken] while (peek(currentToken,"$string")) {
-        [] var fieldIndex = 0;
-        [readWord] if (!readWord("strict")) {
-            [readWord] if (readWord("contracts")) { [] fieldIndex = 1; }
-            else {
-                [readWord] if (readWord("effects")) { [] fieldIndex = 2; }
-                else {
-                    [modular,readWord] if (!modular || !readWord("modules")) { [error] error("trailing-data"); }
-                    [] fieldIndex = 3;
-                }
-            }
-        }
-        [fieldIndex] if (fieldIndex==3) {
-            [mModuleLock] if (mModuleLock[0]) { [error] error("duplicate-policy"); }
-            [mModuleLock,memberPath,directory,readWord] mModuleLock[0] = memberPath(directory,readWord(-1),1);
+        [peek,currentToken] var fieldName = peek(currentToken,"$string");
+        [mProjectField,fieldName,len,modular] var fieldIndex = mProjectField(len(fieldName)>4096 ? "" : fieldName,modular);
+        [fieldIndex] if (fieldIndex<0) { [error] error("trailing-data"); }
+        [need,fieldName] need(fieldName);
+        [fieldIndex] if (fieldIndex==4) {
+            [mEventPolicy] if (mEventPolicy[1]) { [error] error("duplicate-policy"); }
+            [mEventPolicy,row,currentToken] mEventPolicy[0] = row(currentToken);
+            [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
+            [need] need("(");
+            [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
+            [need] need(")");
+            [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
+            [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
+            [need] need("invariant");
+            [mEventPolicy,edges] mEventPolicy[3] = edges();
+            [mFlags] mFlags[9] = 1;
         } else {
-            [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-            [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
+            [fieldIndex] if (fieldIndex==3) {
+                [mModuleLock] if (mModuleLock[0]) { [error] error("duplicate-policy"); }
+                [mModuleLock,memberPath,directory,readWord] mModuleLock[0] = memberPath(directory,readWord(-1),1);
+            } else {
+                [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
+                [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
+            }
         }
         [need] need(";");
     }
 
-    [modular] if (modular) { [projectPolicy] projectPolicy[0] = 1; }
+    [modular,mEventPolicy] if (modular || mEventPolicy[1]) { [projectPolicy] projectPolicy[0] = 1; }
     [mFlags] var focus = mFlags[10];
     [focus] if (focus) {
         [mModuleIndex,focus] var chosen = mModuleIndex[focus];

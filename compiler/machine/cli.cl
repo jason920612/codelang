@@ -1,29 +1,31 @@
-// Options are unique. Values 4..7 and 10..11 take an argument.
-intent MachineOption(key: string) -> 0..12 {
+// Options are unique. Values 4..7, 10..11 and 13 take an argument.
+intent MachineOption(key: string) -> 0..13 {
     uses [];
     ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
-        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 : 0);
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
+        key=="--require-events" ? 13 : 0);
 }
 fn mOption implements MachineOption {
     return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
-        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 : 0;
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
+        key=="--require-events" ? 13 : 0;
 }
 
 // A rejected or duplicate option must not consume a following argument.
 // Only commands whose output survives body reclamation can use --separate.
-intent MachineOptionUse(flagId:0..12, present:0..1, command:string) -> 0..2 {
+intent MachineOptionUse(flagId:0..13, present:0..1, command:string) -> 0..2 {
     uses [];
     ensures result==(present==1 || flagId==0 ? 0 :
         command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) ? 0 :
         flagId==8 && command!="check" && command!="build" ? 0 :
         flagId==12 && command!="build" && command!="check" && command!="diagnose" &&
-            command!="contracts" && command!="effects" && command!="modules" &&
+            command!="contracts" && command!="effects" && command!="modules" && command!="events" &&
             command!="preview-contracts" && command!="preview-effects" && command!="preview-modules" ? 0 :
-        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 ? 2 : 1);
+        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 || flagId==13 ? 2 : 1);
 }
 proc mOptionUse implements MachineOptionUse {
     [present,flagId] if (present==1 || flagId==0) { [] return 0; }
@@ -31,23 +33,23 @@ proc mOptionUse implements MachineOptionUse {
         [flagId] if (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) { [] return 0; }
         [flagId,command] if (flagId==8 && command!="check") { [] return 0; }
         [flagId,command] if (flagId==12 && command!="check" && command!="diagnose" &&
-                command!="contracts" && command!="effects" && command!="modules" &&
+                command!="contracts" && command!="effects" && command!="modules" && command!="events" &&
                 command!="preview-contracts" && command!="preview-effects" && command!="preview-modules") {
             [] return 0;
         }
     }
-    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 ? 2 : 1;
+    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 || flagId==13 ? 2 : 1;
 }
 
 intent MachineUsage() -> string {
     uses [];
-    ensures result == "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    ensures result == "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|events|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 fn mUsage implements MachineUsage {
-    return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|events|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mModuleLock,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mModuleCell,mModuleSlots,mModuleLock,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,sourceFile,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -133,6 +135,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,
     [preview] if (preview) {
         [warn] warn("candidate only: project baselines not compared\n");
     }
+    [] var listing = 0;
     [mapRequest,mModuleLock,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mModuleLock[0]) {
         [capture] capture();
         [put] put("{\"modules\":[");
@@ -165,7 +168,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,
             [fileNo] fileNo = fileNo+1;
         }
         [put] put("]}");
-        [finish] var listing = finish();
+        [finish] listing = finish();
         [preview] var step = preview ? 1 : 0;
         [step] while (step<2) {
             [step,mModuleLock,mFlags] var wanted = step ? mFlags[11] : mModuleLock[0];
@@ -178,10 +181,34 @@ unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,
             }
             [step] step = step+1;
         }
-        [mapRequest] if (mapRequest) {
-            [put,listing] put(listing);
+    }
+    [cmd,mFlags] if (cmd=="events" || mFlags[13]) {
+        [mEventId] if (!mEventId[0]) { [issue,arg] return issue(1,"expected-events",arg(2)); }
+        [capture] capture();
+        [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
+        [put] put(",\"input\":{\"source\":\"stdin\",\"parameter\":");
+        [quote,mEventPolicy] quote(mEventPolicy[2]);
+        [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
+        [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
+        [put] put(",\"effects\":"); [effectRecord,mEventId] effectRecord(mEventId[0],2);
+        [put] put(",\"contract\":"); [showSource,mEventId] showSource(mEventId[0],2);
+        [put] put("}");
+        [finish] var service = finish();
+        [mFlags] if (mFlags[13]) {
+            [capture] capture();
+            [put,service] put(service);
+            [matchFile,mFlags] if (!matchFile(mFlags[13])) {
+                [issue,mFlags] return issue(1,"event-mismatch",mFlags[13]);
+            }
+        }
+        [cmd] if (cmd=="events") {
+            [put,service] put(service);
             [put] return put("\n");
         }
+    }
+    [mapRequest] if (mapRequest) {
+        [put,listing] put(listing);
+        [put] return put("\n");
     }
     [self] if (self) {
         [projectPolicy] if (!projectPolicy[1] || !projectPolicy[2]) {
@@ -198,6 +225,9 @@ unverified proc machine() uses [installNames,builtinNames,nargs,warn,mUsage,arg,
         }
     }
     [building] if (!building) {
+        [mEventId,cmd] if (mEventId[0] && (cmd=="source" || cmd=="graph")) {
+            [issue,arg] return issue(1,"event-manifest-required",arg(2));
+        }
         [cmd] if (cmd=="exemptions") {
             [mExemptions] mExemptions();
             [put] return put("\n");
