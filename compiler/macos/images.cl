@@ -18,7 +18,7 @@ proc macSignatureBytes implements MacSignatureBytes {
     [offset] return offset+128+32*(offset/4096)>2097152 ? 0 : 128+32*(offset/4096);
 }
 
-intent MacDataFile(sizeCell[1]:0..2097152) -> 16384..2097152 {
+intent MacDataFile(sizeCell[2]:0..2097152) -> 16384..2097152 {
     uses [];
     updates sizeCell[0] = (sizeCell[0]+7)/8*8;
     ensures result == (sizeCell[0]==0 ? 16384 : (sizeCell[0]+16383)/16384*16384);
@@ -42,76 +42,118 @@ proc macStartLink implements MacStartLink {
     [position,valid] return valid==1 ? position-4096 : 0;
 }
 
-// LC_SEGMENT_64 after the fixed-width name. Split virtual addresses and
-// sizes at bit 32. File offsets and lengths fit in the low word. Return
-// the command size including the optional __text section.
-intent MacSegmentFields<i64>(fields[12]:0..4294967295, vm:0..8589934591,
-    memory:0..4294967296, offset:0..2097152, fileSize:0..2097152,
-    protection:0..5, sections:0..1) -> 72..152 {
+// Rounded up to 16 KiB, 2 MiB of data plus at most 2147483647 BSS
+// bytes occupy at most 2149580800 bytes. Every size fits in one word.
+// __TEXT, __DATA and __LINKEDIT all start in the second 4 GiB. Only
+// their low address words vary. The section starts at 2^32 + 4096.
+intent MacHeaderFields<i64>(fields[15]:0..4294967295, codeSize:1..2093056,
+    text:16384..2097152, dataFile:16384..2097152, vmSize:16384..2149580800,
+    signature:32768..2097152, sigSize:128..16512) -> 0..0 {
     uses [];
-    requires protection==0 || protection==1 || protection==3 || protection==5;
-    updates fields[0] = vm%4294967296;
-    updates fields[1] = vm/4294967296;
-    updates fields[2] = memory%4294967296;
-    updates fields[3] = memory/4294967296;
-    updates fields[4] = offset;
-    updates fields[5] = 0;
-    updates fields[6] = fileSize;
-    updates fields[7] = 0;
-    updates fields[8] = protection;
-    updates fields[9] = protection;
-    updates fields[10] = sections;
-    updates fields[11] = 0;
-    ensures result == 72+80*sections;
-}
-proc macSegmentFields implements MacSegmentFields {
-    [fields,vm] fields[0] = vm%4294967296;
-    [fields,vm] fields[1] = vm/4294967296;
-    [fields,memory] fields[2] = memory%4294967296;
-    [fields,memory] fields[3] = memory/4294967296;
-    [fields,offset] fields[4] = offset;
-    [fields] fields[5] = 0;
-    [fields,fileSize] fields[6] = fileSize;
-    [fields] fields[7] = 0;
-    [fields,protection] fields[8] = protection;
-    [fields,protection] fields[9] = protection;
-    [fields,sections] fields[10] = sections;
-    [fields] fields[11] = 0;
-    [sections] return 72+80*sections;
-}
-
-// LC_BUILD_VERSION targets macOS 11 with no tool records. LC_MAIN
-// stores a 64-bit entry offset of 4096 and a 16 MiB stack size.
-intent MacLaunch<i64>(fields[12]:0..4294967295) -> 0..0 {
-    uses [];
-    updates fields[0] = 50;
-    updates fields[1] = 24;
-    updates fields[2] = 1;
-    updates fields[3] = 720896;
-    updates fields[4] = 720896;
-    updates fields[5] = 0;
-    updates fields[6] = 2147483688;
-    updates fields[7] = 24;
-    updates fields[8] = 4096;
-    updates fields[9] = 0;
-    updates fields[10] = 16777216;
-    updates fields[11] = 0;
+    requires text==(4096+codeSize+16383)/16384*16384 && dataFile%16384==0 &&
+        vmSize%16384==0 && vmSize>=dataFile && signature==text+dataFile &&
+        sigSize==128+32*(signature/4096);
+    updates fields[0] = text;
+    updates fields[1] = text;
+    updates fields[2] = codeSize;
+    updates fields[3] = text;
+    updates fields[4] = vmSize;
+    updates fields[5] = text;
+    updates fields[6] = dataFile;
+    updates fields[7] = text+vmSize;
+    updates fields[8] = (sigSize+16383)/16384*16384;
+    updates fields[9] = signature;
+    updates fields[10] = sigSize;
+    updates fields[11] = signature;
+    updates fields[12] = signature;
+    updates fields[13] = signature;
+    updates fields[14] = sigSize;
     ensures result == 0;
 }
-proc macLaunch implements MacLaunch {
-    [fields] fields[0] = 50;
-    [fields] fields[1] = 24;
-    [fields] fields[2] = 1;
-    [fields] fields[3] = 720896;
-    [fields] fields[4] = 720896;
-    [fields] fields[5] = 0;
-    [fields] fields[6] = 2147483688;
-    [fields] fields[7] = 24;
-    [fields] fields[8] = 4096;
-    [fields] fields[9] = 0;
-    [fields] fields[10] = 16777216;
-    [fields] fields[11] = 0;
+proc macHeaderFields implements MacHeaderFields {
+    // __TEXT memory and file sizes, then the size of __text.
+    [fields,text] fields[0] = text;
+    [fields,text] fields[1] = text;
+    [fields,codeSize] fields[2] = codeSize;
+    // __DATA and __LINKEDIT each have address, memory size, file
+    // offset and file size in that order.
+    [fields,text] fields[3] = text;
+    [fields,vmSize] fields[4] = vmSize;
+    [fields,text] fields[5] = text;
+    [fields,dataFile] fields[6] = dataFile;
+    [fields,text,vmSize] fields[7] = text+vmSize;
+    [fields,sigSize] fields[8] = (sigSize+16383)/16384*16384;
+    [fields,signature] fields[9] = signature;
+    [fields,sigSize] fields[10] = sigSize;
+    // Symbol and string table offsets, then LC_CODE_SIGNATURE.
+    [fields,signature] fields[11] = signature;
+    [fields,signature] fields[12] = signature;
+    [fields,signature] fields[13] = signature;
+    [fields,sigSize] fields[14] = sigSize;
     [] return 0;
+}
+
+// Each prefix ends just before one dynamic 32-bit word of the Mach-O
+// header. The 161 fixed words and 15 fields fill exactly 704 bytes.
+// Word groups use little-endian file order and single-space separators.
+intent MacHeaderPrefix(index:0..14) -> string {
+    uses [];
+    ensures result == (index==0 ? "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 " +
+        "19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
+        "19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;" :
+        index==1 ? "hex 00000000 00000000 00000000;" :
+        index==2 ? "hex 00000000 05000000 05000000 01000000 00000000 " +
+        "5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;" :
+        index==3 ? "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 " +
+        "19000000 48000000 5f5f4441 54410000 00000000 00000000;" :
+        index==4 || index==8 ? "hex 01000000;" :
+        index==7 ? "hex 00000000 03000000 03000000 00000000 00000000 " +
+        "19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;" :
+        index==11 ? "hex 00000000 01000000 01000000 00000000 00000000 " +
+        "0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 " +
+        "32000000 18000000 01000000 00000b00 00000b00 00000000 " +
+        "28000080 18000000 00100000 00000000 00000001 00000000 " +
+        "0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 " +
+        "22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
+        "02000000 18000000;" :
+        index==13 ? "hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;" :
+        index==14 ? "" :
+        "hex 00000000;");
+}
+proc macHeaderPrefix implements MacHeaderPrefix {
+    // ARM64 MH_EXECUTE, 12 commands in 672 bytes. __PAGEZERO spans 4 GiB, then __TEXT.
+    [index] if (index==0) { [] return "hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000 " +
+        "19000000 48000000 5f5f5041 47455a45 524f0000 00000000 00000000 00000000 00000000 01000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
+        "19000000 98000000 5f5f5445 58540000 00000000 00000000 00000000 01000000;"; }
+    // Upper size and file offset of __TEXT.
+    [index] if (index==1) { [] return "hex 00000000 00000000 00000000;"; }
+    // RX permissions, one __text section at 2^32 + 4096.
+    [index] if (index==2) { [] return "hex 00000000 05000000 05000000 01000000 00000000 " +
+        "5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;"; }
+    // __text size high word, offset, 4-byte alignment, flags, then __DATA.
+    [index] if (index==3) { [] return "hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000 " +
+        "19000000 48000000 5f5f4441 54410000 00000000 00000000;"; }
+    // High address word for __DATA and __LINKEDIT.
+    [index] if (index==4 || index==8) { [] return "hex 01000000;"; }
+    // RW permissions for __DATA, then __LINKEDIT.
+    [index] if (index==7) { [] return "hex 00000000 03000000 03000000 00000000 00000000 " +
+        "19000000 48000000 5f5f4c49 4e4b4544 49540000 00000000;"; }
+    // Read-only __LINKEDIT, dyld path, macOS 11 build version, LC_MAIN
+    // (entry offset 4096, stack size 16 MiB), libSystem, empty dyld info
+    // and the start of the empty symbol table.
+    [index] if (index==11) { [] return "hex 00000000 01000000 01000000 00000000 00000000 " +
+        "0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000 " +
+        "32000000 18000000 01000000 00000b00 00000b00 00000000 " +
+        "28000080 18000000 00100000 00000000 00000001 00000000 " +
+        "0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 " +
+        "22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 " +
+        "02000000 18000000;"; }
+    // Empty string and dynamic symbol tables, then LC_CODE_SIGNATURE.
+    [index] if (index==13) { [] return "hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;"; }
+    // No gap between signature offset and length.
+    [index] if (index==14) { [] return ""; }
+    // Upper 32 bits of the remaining file offsets and sizes.
+    [] return "hex 00000000;";
 }
 
 // The embedded signature contains one CodeDirectory at byte 20.
@@ -339,22 +381,6 @@ proc macStep implements MacStep {
     [] return 0;
 }
 
-// Each Mach-O segment name occupies exactly sixteen bytes, NUL padded.
-// Four groups of eight hexadecimal digits have three separating spaces.
-intent MacSegmentName(index:0..3) -> string {
-    uses [];
-    ensures result == (index==0 ? "hex 5f5f5041 47455a45 524f0000 00000000;" :
-        index==1 ? "hex 5f5f5445 58540000 00000000 00000000;" :
-        index==2 ? "hex 5f5f4441 54410000 00000000 00000000;" :
-                   "hex 5f5f4c49 4e4b4544 49540000 00000000;") && #result==40;
-}
-proc macSegmentName implements MacSegmentName {
-    [index] if (index==0) { [] return "hex 5f5f5041 47455a45 524f0000 00000000;"; } // __PAGEZERO
-    [index] if (index==1) { [] return "hex 5f5f5445 58540000 00000000 00000000;"; } // __TEXT
-    [index] if (index==2) { [] return "hex 5f5f4441 54410000 00000000 00000000;"; } // __DATA
-    [] return "hex 5f5f4c49 4e4b4544 49540000 00000000;"; // __LINKEDIT
-}
-
 // Each signed 4096-byte message ends with one bit and the big-endian
 // bit count 32768. All intervening padding bits are zero.
 intent MacPadding<i64>(i:0..15) -> 0..2147483648 {
@@ -365,97 +391,18 @@ fn macPadding implements MacPadding {
     return [i] = i==0 ? 2147483648 : i==15 ? 32768 : 0;
 }
 
-buffer macFields[12];
+buffer macFields[15];
 buffer macDirectoryWords[16];
-
-// Emit one LC_SEGMENT_64 per iteration. Names occupy exactly 16 bytes.
-// __TEXT also has an 80-byte __text section. Fixed bytes are grouped
-// by little-endian word in the same order as the Mach-O structures.
-unverified proc macHeader(codeSize,dataFile,signature,sigSize) uses [mPos,mStream,mByte,macLaunch,macFields,macSegmentFields,macSegmentName,mPage,macPage,max,mDataBytes,mZero,macDirectory,macDirectoryWords,macBig] {
-    [mPos] mPos[0] = 0;
-    // MH_MAGIC_64, ARM64, subtype, MH_EXECUTE, 12 commands, 672 bytes, flags, reserved.
-    [mStream] mStream("hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000;");
-    [] var base = 4294967296;
-    [mPage] var text = mPage[0];
-    [macPage,mDataBytes,mZero,max,dataFile] var vmSize = max(macPage(mDataBytes[0]+mZero[0]),dataFile);
-    [] var i = 0;
-    [i] while (i<4) {
-        [] var commandSize = 0;
-        [i] if (i==0) {
-            [macSegmentFields,macFields,base] commandSize = macSegmentFields(macFields,0,base,0,0,0,0);
-        } else {
-            [i] if (i==1) {
-                [macSegmentFields,macFields,base,text] commandSize = macSegmentFields(macFields,base,text,0,text,5,1);
-            } else {
-                [i] if (i==2) {
-                    [macSegmentFields,macFields,base,text,vmSize,dataFile] commandSize = macSegmentFields(macFields,base+text,vmSize,text,dataFile,3,0);
-                } else {
-                    [macSegmentFields,macFields,base,text,vmSize,macPage,sigSize,signature] commandSize = macSegmentFields(macFields,base+text+vmSize,macPage(sigSize),signature,sigSize,1,0);
-                }
-            }
-        }
-        [mByte] mByte(25);
-        [mByte,commandSize] mByte(commandSize);
-        [mStream,macSegmentName,i] mStream(macSegmentName(i));
-        [] var j = 0;
-        [j] while (j<12) {
-            [mByte,macFields,j] mByte(macFields[j]);
-            [j] j = j+1;
-        }
-        [i] if (i==1) {
-            // __text in __TEXT, at 2^32 + 4096. The size is below 2 MiB.
-            [mStream] mStream("hex 5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;");
-            [mByte,codeSize] mByte(codeSize);
-            // Upper size, offset, alignment, relocation fields, flags and reserved.
-            [mStream] mStream("hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000;");
-        }
-        [i] i = i+1;
-    }
-    // LC_LOAD_DYLINKER, /usr/lib/dyld.
-    [mStream] mStream("hex 0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000;");
-    [macLaunch,macFields] macLaunch(macFields);
-    [] i = 0;
-    [i] while (i<12) {
-        [mByte,macFields,i] mByte(macFields[i]);
-        [i] i = i+1;
-    }
-
-    // LC_LOAD_DYLIB, /usr/lib/libSystem.B.dylib. The following
-    // LC_DYLD_INFO_ONLY has ten zero fields. LC_SYMTAB is empty.
-    [mStream] mStream("hex 0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 02000000 18000000;");
-    [mByte,signature] mByte(signature);
-    [mByte] mByte(0);
-    [mByte,signature] mByte(signature);
-    // Empty string table, empty LC_DYSYMTAB, LC_CODE_SIGNATURE.
-    [mStream] mStream("hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;");
-    [mByte,signature] mByte(signature);
-    [mByte,sigSize] mByte(sigSize);
-
-    // Fill the signature metadata outside the signed pages. Emit
-    // page digests only after all data and relocation writes.
-    [mPos,signature] mPos[0] = signature;
-    [macDirectory,macDirectoryWords,signature,sigSize] macDirectory(macDirectoryWords,signature,sigSize);
-    [] i = 0;
-    [i] while (i<16) {
-        [mByte,macBig,macDirectoryWords,i] mByte(macBig(macDirectoryWords[i]));
-        [i] i = i+1;
-    }
-    [mPos,signature] mPos[0] = signature+96;
-    [mByte,macBig,text] mByte(macBig(text));
-    // Executable segment flag, then the NUL-terminated org.codelang.macosx identifier.
-    [mStream] return mStream("hex 00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800;");
-}
 
 buffer macPairs[64];
 buffer macK[64];
 buffer macState[8];
 buffer macW[64];
-
 buffer macWork[8];
 
 // Each page has 64 data blocks and one extra 64-byte padding block.
 // Within a block each schedule word is ready just before its own round.
-unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPairs,macRound,macInitialState,macFeed,macWork,macStep,mImage,mImage2,macReadBig,macPadding,mByte,macBig] {
+unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPairs,macRound,macInitialState,macFeed,macWork,macStep,mImage,mImage2,macReadBig,macPadding,mImm,macBig] {
     [] var i = 0;
     [i] while (i<64) {
         [macRound,macPairs,i,macK] macRound(macPairs[i,1],macK[i,1],
@@ -471,10 +418,9 @@ unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPai
             [] i = 0;
             [i] while (i<64) {
                 [i] if (i<16) {
-                    [p] var q = p%1048576;
-                    [p,start,macW,i,macPadding,macReadBig,mImage,mImage2,q] macW[i] =
+                    [p,start,macW,i,macPadding,macReadBig,mImage,mImage2] macW[i] =
                         p>=start+4096 ? macPadding(i) :
-                        p<1048576 ? macReadBig(mImage[q,4]) : macReadBig(mImage2[q,4]);
+                        p<1048576 ? macReadBig(mImage[p,4]) : macReadBig(mImage2[p-1048576,4]);
                     [p] p = p+4;
                 } else {
                     [macW,i] var x = macW[i-15];
@@ -497,7 +443,7 @@ unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPai
         }
         [] i = 0;
         [i] while (i<8) {
-            [mByte,macBig,macState,i] mByte(macBig(macState[i]));
+            [mImm,macBig,macState,i] mImm(-1,macBig(macState[i]));
             [i] i = i+1;
         }
         [start] start = start+4096;
@@ -505,7 +451,9 @@ unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPai
     [] return 0;
 }
 
-unverified proc mLink() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,macHeader,macPage,macSignatureBytes,failAt,mValueCount,mValues,mByte,byte,len,macDataFile,macBlock] {
+// Finalize the layout, then emit the header and signature metadata.
+// Write the page digests only after all data and relocations are final.
+unverified proc macHeader() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,macPage,macSignatureBytes,failAt,mValues,mImm,byte,len,macDataFile,macBlock,macHeaderFields,macFields,macHeaderPrefix,mStream,max,mZero,macDirectory,macDirectoryWords,macBig] {
     [macStartLink,mNext,mPos] var codeSize = macStartLink(mNext,mPos[0]);
     [codeSize] if (!codeSize) {
         [failAt] return failAt(0,"macos-arm64","empty or already linked image");
@@ -516,15 +464,39 @@ unverified proc mLink() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,ma
     [macSignatureBytes,signature] var sigSize = macSignatureBytes(signature);
     [sigSize] if (!sigSize) { [failAt] return failAt(0,"macos-arm64","image too large"); }
     [mPatch] mPatch();
-    [macHeader,codeSize,dataFile,signature,sigSize] macHeader(codeSize,dataFile,signature,sigSize);
-    [mPos,mPage] mPos[0] = mPage[0];
+
+    [mPos] mPos[0] = 0;
+    [max,macPage,mDataBytes,mZero,dataFile] var vmSize = max(macPage(mDataBytes[0]+mZero[0]),dataFile);
+    [macHeaderFields,macFields,codeSize,mPage,dataFile,vmSize,signature,sigSize]
+        macHeaderFields(macFields,codeSize,mPage[0],dataFile,vmSize,signature,sigSize);
     [] var i = 0;
-    [i,mValueCount] while (i<mValueCount[0]) {
+    [i] while (i<15) {
+        [mStream,macHeaderPrefix,i] mStream(macHeaderPrefix(i));
+        [mImm,macFields,i] mImm(-1,macFields[i]);
+        [i] i = i+1;
+    }
+
+    // Signature metadata sits beyond the last signed page.
+    [mPos,signature] mPos[0] = signature;
+    [macDirectory,macDirectoryWords,signature,sigSize] macDirectory(macDirectoryWords,signature,sigSize);
+    [] i = 0;
+    [i] while (i<16) {
+        [mImm,macBig,macDirectoryWords,i] mImm(-1,macBig(macDirectoryWords[i]));
+        [i] i = i+1;
+    }
+    [mPos,signature] mPos[0] = signature+96;
+    [mImm,macBig,mPage] mImm(-1,macBig(mPage[0]));
+    // Executable segment flag, then the NUL-terminated org.codelang.macosx identifier.
+    [mStream] mStream("hex 00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800;");
+
+    [mPos,mPage] mPos[0] = mPage[0];
+    [] i = 0;
+    [i,mDataBytes] while (i<mDataBytes[1]) {
         [mValues,i] var text = mValues[i];
         [] var j = 0;
         // byte at the length is zero. Include that terminator in the literal.
         [len,text,j] while (j<=len(text)) {
-            [byte,mByte,text,j] mByte(4294967296+byte(text,j));
+            [byte,mImm,text,j] mImm(-1,4294967296+byte(text,j));
             [j] j = j+1;
         }
         [i] i = i+1;

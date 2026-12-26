@@ -345,3 +345,56 @@ proc reversePlan implements ReversePlan {
     [innerSubtract] if (innerSubtract == 0) { [] return 0; }
     [outerAdd,reversed] return outerAdd == 0 ? reversed : 2;
 }
+
+// One cell per nonempty literal occurrence, numbered within its procedure.
+// The expression arena bounds the number of allocations in any one body.
+intent LiteralSlot(used[1]: 0..131071) -> 0..131070 {
+    uses [];
+    requires used[0] < 131071;
+    updates used[0] = used[0] + 1;
+    ensures result == used[0];
+}
+proc literalSlot implements LiteralSlot {
+    [used] var position: 0..131070 = used[0];
+    [used,position] used[0] = position + 1;
+    [position] return position;
+}
+
+// The slice case is bound separately. Calls and eager binary operators
+// retain their operands until all siblings have been evaluated.
+intent SaveOperands(kind: string, width: 0..8) -> 0..1 {
+    uses [];
+    ensures result == (kind == "call" || width == 2 && kind != "&&" && kind != "||" && kind != "slice" ? 1 : 0);
+}
+proc saveOperands implements SaveOperands {
+    [kind] if (kind == "call") { [] return 1; }
+    [width] if (width != 2) { [] return 0; }
+    [kind] return kind == "&&" || kind == "||" || kind == "slice" ? 0 : 1;
+}
+
+// Raw target rows hold function IDs up to 1024 for nested calls and
+// buffer IDs up to 512 for whole buffers. Only the latter omit a save.
+// One past the final slot is legal only when no new slot is needed.
+intent AdvanceTemp(priorSlot: 0..64, identifier: 0..1, binding: 0..1024) -> 0..64 {
+    uses [];
+    requires (identifier == 0 || binding <= 512) &&
+        (priorSlot < 64 || identifier == 1 && binding != 0);
+    ensures result == (identifier == 1 && binding != 0 ? priorSlot : priorSlot + 1);
+}
+proc advanceTemp implements AdvanceTemp {
+    [identifier,binding] if (identifier == 1 && binding != 0) { [priorSlot] return priorSlot; }
+    [priorSlot] return priorSlot + 1;
+}
+
+// ScratchPeak counts the child's workspace and the live prefix. Saving
+// the child's result can require one more word when it needed no workspace.
+// A negative result reports exhaustion before any C is emitted.
+intent TempUse(peakWords: 0..71, retained: 0..8) -> -1..64 {
+    uses [];
+    requires retained <= peakWords + 1;
+    ensures result == (peakWords > 64 ? -1 : retained > peakWords ? retained : peakWords);
+}
+proc tempUse implements TempUse {
+    [peakWords,retained] if (peakWords < retained) { [retained] return retained; }
+    [peakWords] return peakWords <= 64 ? peakWords : -1;
+}

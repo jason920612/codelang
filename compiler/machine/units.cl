@@ -169,7 +169,7 @@ unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issu
     [realExpr,e,kind] realExpr[e] = kind;
     [kind] return kind;
 }
-unverified proc classifyBlock(i,f) uses [lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
+unverified proc classifyBlock(i,f) uses [mEnumIndex,varUnit,lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
     [i] while (i) {
         [action,i] var k = action[i];
         [classify,rhs,i,f] var kind = classify(rhs[i],f);
@@ -182,6 +182,7 @@ unverified proc classifyBlock(i,f) uses [lengthName,lengthSlot,parameterRow,acti
             }
             [realTyped,i,realVar,kind] if (realTyped[i] && realVar[i]!=kind) { [issue,at] issue(at,"type","f64 value"); }
             [realVar,i,wide,spec,f] if (realVar[i] && !wide[spec[f]]) { [issue,at] issue(at,"f64-width","i64 intent required"); }
+            [kind,mEnumIndex,varUnit,i] if (kind && mEnumIndex[varUnit[i]]) { [issue,at,varUnit,i] issue(at,"enum-range",varUnit[i]); }
             [realVar,i,kind] realVar[i] = kind;
         }
         [k,classify,lhs,i,f,kind] if (k=="set" && classify(lhs[i],f)!=kind) { [issue,at] issue(at,"type","f64 value"); }
@@ -197,7 +198,7 @@ unverified proc classifyBlock(i,f) uses [lengthName,lengthSlot,parameterRow,acti
     }
     [] return 0;
 }
-unverified proc classifyFn(f,s) uses [exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
+unverified proc classifyFn(f,s) uses [mEnumIndex,nodeUnit,exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
     [] var k = 0;
     [realUse,f] realUse[f] = 0;
     [k,arity,f] while (k<arity[f]) {
@@ -221,6 +222,7 @@ unverified proc classifyFn(f,s) uses [exempt,wide,fnLine,realUse,arity,pre,class
         [order,f,j] var i = order[f*32+j];
         [classify,nodeExpr,i,f] var kind = classify(nodeExpr[i],f);
         [nodeName,i,realOutLow,s,kind] if (nodeName[i]=="result" && (realOutLow[s]!=0)!=kind) { [issue,nodeLine,i] issue(nodeLine[i],"type","f64 value"); }
+        [kind,mEnumIndex,nodeUnit,i] if (kind && mEnumIndex[nodeUnit[i]]) { [issue,nodeLine,i,nodeUnit] issue(nodeLine[i],"enum-range",nodeUnit[i]); }
         [realNode,i,kind] realNode[i] = kind;
         [j] j = j+1;
     }
@@ -230,9 +232,11 @@ unverified proc classifyFn(f,s) uses [exempt,wide,fnLine,realUse,arity,pre,class
     [exempt,f,realUse] if (exempt[f] && realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"type","f64 in unverified definition"); }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
-    [split,f,paramUnit,s,splitSlot] if (split[f] && splitSlot[f]>=0 && paramUnit[s*8+splitSlot[f]]=="$string") {
-        [issue,fnLine,f] issue(fnLine[f],"type","split string");
+unverified proc checkUnits(f,s) uses [realVar,parameterRow,classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
+    [split,f,splitSlot] if (split[f] && splitSlot[f]>=0) {
+        [s,splitSlot,f] var p = s*8+splitSlot[f];
+        [paramUnit,p] if (paramUnit[p]=="$string") { [issue,fnLine,f] issue(fnLine[f],"type","split string"); }
+        [realVar,parameterRow,p] if (realVar[parameterRow(p)]) { [issue,fnLine,f] issue(fnLine[f],"type","split f64"); }
     }
     [outUnit,s] if (outUnit[s]=="$string") { [ownedText,f] ownedText[f] = 1; }
     [pre,s] if (pre[s]) { [measure,pre,s,f] measure(pre[s],f); }

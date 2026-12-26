@@ -27,27 +27,6 @@ fn a64Branch implements A64Branch {
         (kind==14 ? 335544320 : 2483027968) + (disp+67108864)%67108864;
 }
 
-// Shared operand conventions: move, compare, test, add and subtract.
-// ADDS and SUBS leave signed overflow available for the following guard.
-// The input contract rejects unknown opcodes before emission.
-intent A64Register<i64>(opcode:0..255, dst:0..30, src:0..30) -> 0..4294967295 {
-    uses [];
-    requires opcode==137 || opcode==57 || opcode==133 || opcode==1 || opcode==41;
-    ensures result == (opcode==137 ? 2852127712+65536*src+dst :
-        opcode==57 ? 3942645791+65536*src+32*dst :
-        opcode==133 ? 3925868575+65536*src+32*dst :
-        opcode==1 ? 2868903936+65536*src+33*dst :
-        3942645760+65536*src+33*dst);
-}
-proc a64Register implements A64Register {
-    [src] var rm = 65536*src;
-    [opcode] if (opcode==137) { [rm,dst] return 2852127712+rm+dst; }
-    [opcode] if (opcode==57) { [rm,dst] return 3942645791+rm+32*dst; }
-    [opcode] if (opcode==133) { [rm,dst] return 3925868575+rm+32*dst; }
-    [opcode] if (opcode==1) { [rm,dst] return 2868903936+rm+33*dst; }
-    [rm,dst] return 3942645760+rm+33*dst;
-}
-
 // Keep 7 bits for the kind and 18 for the symbol. Long branches
 // and page-relative references each occupy two instructions.
 intent A64Relocation<i64>(p:0..2097148, label:0..262143, kind:0..126) -> 0..70368744177663 {
@@ -102,13 +81,14 @@ fn a64Base implements A64Base {
 
 // ADRP uses signed page deltas in units of 4096 bytes, independent of
 // the Mach-O segment alignment. immlo is in bits 30:29, immhi in 23:5.
-intent A64Page<i64>(disp:-1048576..1048575, kind:32..126) -> 0..4294967295 {
+intent A64Page<i64>(address:0..4294967295, p:0..2097148, kind:32..126) -> 0..4294967295 {
     uses [A64Base];
     requires kind%32!=31;
-    ensures result == 2415919104 + (disp+2097152)%4*536870912
-         + (disp+2097152)%2097152/4*32 + (kind<96 ? kind%32 : kind==112 ? 17 : 16);
+    ensures result == 2415919104 + (address/4096-p/4096+2097152)%4*536870912
+         + (address/4096-p/4096+2097152)%2097152/4*32 + (kind<96 ? kind%32 : kind==112 ? 17 : 16);
 }
 fn a64Page implements A64Page {
+    let disp [address,p] = address/4096-p/4096;
     return [disp,kind,a64Base] = 2415919104 + (disp+2097152)%4*536870912
          + (disp+2097152)%2097152/4*32 + a64Base(kind);
 }
@@ -141,51 +121,12 @@ proc mInit implements MacInit {
     [] return 0;
 }
 
-// MOVN inverts every bit. Taking the one's complement of a negative
-// immediate avoids negating INT64_MIN.
-intent A64Bits<i64>(value:-9223372036854775808..9223372036854775807) -> 0..9223372036854775807 {
-    uses [];
-    ensures result == (value<0 ? -1-value : value);
-}
-fn a64Bits implements A64Bits {
-    return [value] = value<0 ? -1-value : value;
-}
-
-// Only MOVZ and MOVN initialize untouched lanes. A following MOVK
-// writes the final lane value, so undo any earlier complementation.
-intent A64Wide<i64>(reg:0..30, lane:0..3, half:0..65535, negative:0..1, first:0..1) -> 0..4294967295 {
-    uses [];
-    ensures result == (first==0 ? 4068474880 : negative==1 ? 2457862144 : 3531603968)
-        + 2097152*lane + 32*(first==0 && negative==1 ? 65535-half : half) + reg;
-}
-fn a64Wide implements A64Wide {
-    let base [first,negative] = first==1 ? (negative==1 ? 2457862144 : 3531603968) : 4068474880;
-    let bits [first,negative,half] = negative==1 && first==0 ? 65535-half : half;
-    return [base,reg,bits,lane] = base+reg+bits*32+lane*2097152;
-}
-
-intent A64Test<i64>(reg:0..30) -> 0..4294967295 {
-    uses [];
-    ensures result == 3925868575+reg*65536+reg*32;
-}
-fn a64Test implements A64Test {
-    return [reg] = 3925868575+65568*reg;
-}
-
-intent A64Pop<i64>(reg:0..3) -> 4165011424..4165011427 {
-    uses [];
-    ensures result == 4165011424+reg;
-}
-fn a64Pop implements A64Pop {
-    return [reg] = 4165011424+reg;
-}
-
 // After every four pairs, skip one mandatory space. The cursor
 // finishes one beyond the text length, so an empty word is rejected.
-intent ArmHexNext(i:0..4094,n:0..4096,separator:0..255) -> 2..4097 {
+intent ArmHexNext(text:string,i:0..4094) -> 2..4097 {
     uses [];
-    requires n%9==8 && i+1<n && i%9<8 && i%9%2==0 &&
-        (i%9!=6 || i+2==n || separator==32);
+    requires #text>=8 && #text%9==8 && i+1<#text && i%9<8 && i%9%2==0 &&
+        (i%9!=6 || i+2==#text || text[i+2]==32);
     ensures result == i+(i%9==6 ? 3 : 2);
 }
 fn armHexNext implements ArmHexNext {
@@ -205,22 +146,6 @@ fn armOctet implements ArmOctet {
     return [upperDigit,lowerDigit] = 4294967296+upperDigit*16+lowerDigit;
 }
 
-// Skip unchanged lanes. Zero and -1 still need an initializing word.
-unverified proc mImm(reg,value) uses [a64Bits,a64Wide,mByte] {
-    [a64Bits,value] var v = a64Bits(value);
-    [] var lane = 0;
-    [] var first = 1;
-    [v,first] while (v || first) {
-        [v] if (v%65536 || !v) {
-            [mByte,a64Wide,reg,lane,v,value,first] mByte(a64Wide(reg,lane,v%65536,value<0,first));
-            [] first = 0;
-        }
-        [v] v = v/65536;
-        [lane] lane = lane+1;
-    }
-    [] return 0;
-}
-
 // Negative requests define labels. -1 marks the current instruction.
 // Other definitions reserve the requested bytes in BSS and return
 // the label. Conditions, B, BL and page references use nonnegative kinds.
@@ -232,11 +157,11 @@ unverified proc mRel(label,kind) uses [macDefine,mSymbols,mPos,mNext,mRefs,mZero
         a64Commit(mPos,mRefs[mPos[1],1],label,kind,mSymbols[label]);
 }
 
-// mLink has saved the code extent. It next starts the header at zero,
+// macHeader has saved the code extent. It next starts the header at zero,
 // so patch directly at each checked relocation with no cursor restore.
 // ADRP and its page use are consecutive. A64PageUse rejects unaligned
 // loads and stores before selecting a scaled offset.
-unverified proc mPatch() uses [mRefs,mSymbols,mPage,mDataBytes,mPos,mByte,failAt,a64Branch,a64Displacement,a64Page,a64PageUse] {
+unverified proc mPatch() uses [mRefs,mSymbols,mPage,mDataBytes,mPos,mImm,failAt,a64Branch,a64Displacement,a64Page,a64PageUse] {
     [] var i = 0;
     [i,mPos] while (i<mPos[1]) {
         [mRefs,i] var ref = mRefs[i];
@@ -247,15 +172,15 @@ unverified proc mPatch() uses [mRefs,mSymbols,mPage,mDataBytes,mPos,mByte,failAt
         [mPos,p] mPos[0] = p;
         [kind] if (kind<32) {
             [kind] if (kind>=16) {
-                [mByte,a64Branch,kind] mByte(a64Branch(2,kind));
+                [mImm,a64Branch,kind] mImm(-1,a64Branch(2,kind));
             }
-            [mByte,a64Branch,a64Displacement,sym,mPos,kind] mByte(
+            [mImm,a64Branch,a64Displacement,sym,mPos,kind] mImm(-1,
                 a64Branch(a64Displacement(sym,mPos[0]),kind<16 ? kind : 14));
         } else {
             [sym,mPage,mDataBytes] var address = sym/4 + (sym%4==1 ? 0 : mPage[0]+(sym%4==2 ? mDataBytes[0] : 0));
-            [mByte,a64Page,address,p,kind] mByte(a64Page(address/4096-p/4096,kind));
+            [mImm,a64Page,address,p,kind] mImm(-1,a64Page(address,p,kind));
             [address] var pageOff = address%4096;
-            [mByte,a64PageUse,kind,pageOff] mByte(a64PageUse(kind,pageOff));
+            [mImm,a64PageUse,kind,pageOff] mImm(-1,a64PageUse(kind,pageOff));
         }
         [i] i = i+1;
     }

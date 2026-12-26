@@ -17,7 +17,6 @@ project [
     "logical_width.cl",
     "division.cl",
     "radix.cl",
-    "addresses.cl",
     "edge_rules.cl",
     "call_mask.cl",
     "symbols.cl",

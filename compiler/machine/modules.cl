@@ -494,14 +494,14 @@ proc mEnumDeclare implements EnumDeclare {
 }
 
 // Zero denotes an ordinary unit. A declared enum in a signature must
-// expose its entire zero-based domain, even in functions without match.
-intent EnumRange<i64>(enumWidth:0..65534, minimum:-9223372036854775808..9223372036854775807,
+// expose its entire zero-based integer domain, even in functions without match.
+intent EnumRange<i64>(enumWidth:0..65534, floating:0..1, minimum:-9223372036854775808..9223372036854775807,
         maximum:-9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
-    ensures result==(enumWidth==0 || minimum==0 && maximum==enumWidth-1 ? 1 : 0);
+    ensures result==(enumWidth==0 || floating==0 && minimum==0 && maximum==enumWidth-1 ? 1 : 0);
 }
 fn mEnumRange implements EnumRange {
-    return [enumWidth,minimum,maximum] = enumWidth==0 || minimum==0 && maximum==enumWidth-1 ? 1 : 0;
+    return [enumWidth,floating,minimum,maximum] = enumWidth==0 || floating==0 && minimum==0 && maximum==enumWidth-1 ? 1 : 0;
 }
 
 // No index outside this exact list can be translated into an ordinal.
@@ -972,17 +972,17 @@ fn mProjectField implements ProjectField {
 // can deliver any of the six outcomes, so the tagged interval is exact.
 // Return 0 for a bad payload, -1 for a bad status and 1 for a valid pair.
 intent EventInputs<i64>(named:0..1, reported:0..1, text:0..1, statusNamed:0..1,
-                        tagged:0..1, minCode:-9223372036854775808..9223372036854775807,
+                        integerStatus:0..1, minCode:-9223372036854775808..9223372036854775807,
                         maxCode:-9223372036854775808..9223372036854775807, width:0..1024) -> -1..1 {
     uses [];
     ensures result==(named==0 ? 0 : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
-        width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1);
+        width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1);
 }
 proc mEventInputs implements EventInputs {
     [named] if (named==0) { [] return 0; }
     [reported] if (reported==0) { [width] return width==0 ? 1 : 0; }
     [text] if (text==0) { [] return 0; }
-    [width,statusNamed,tagged,minCode,maxCode] return width==0 && statusNamed==1 && tagged==1 && minCode==0 && maxCode==5 ? 1 : -1;
+    [width,statusNamed,integerStatus,minCode,maxCode] return width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1;
 }
 
 intent EventBinding(candidate:0..1024, sameEntry:0..1, visible:0..1,
@@ -1290,7 +1290,8 @@ unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRec
                     [fieldCount] fieldCount = fieldCount-1;
                     [fieldCount] var p = 8+fieldCount;
                     [parameterRow,p] var d = parameterRow(p);
-                    [mEnumRange,mEnumIndex,paramUnit,p,lower,upper] if (!mEnumRange(mEnumIndex[paramUnit[p]]/65536,lower[p],upper[p])) {
+                    [mEnumRange,mEnumIndex,paramUnit,p,realVar,d,lower,upper] if (!mEnumRange(
+                        mEnumIndex[paramUnit[p]]/65536,realVar[d],lower[p],upper[p])) {
                         [issue,argLine,p,paramUnit] issue(argLine[p],"enum-range",paramUnit[p]);
                     }
                     [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine,realVar] mRecordRetire(
@@ -1355,7 +1356,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -1371,7 +1372,8 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
                 [spec,f] var argId = spec[f]*8;
                 [argId,arity,f] var limitId = argId+arity[f];
                 [argId,limitId,parameter,selector] while (argId<limitId && parameter[argId]!=selector) { [argId] argId = argId+1; }
-                [argId,limitId,paramUnit,extent,parameterRow] if (argId==limitId || paramUnit[argId]=="$string" || extent[parameterRow(argId)]) {
+                [argId,limitId,paramUnit,extent,parameterRow,realVar] if (argId==limitId || paramUnit[argId]=="$string" ||
+                        extent[parameterRow(argId)] || realVar[parameterRow(argId)]) {
                     [issue,row,currentToken,selector] issue(row(currentToken),"match-selector",selector);
                 }
                 [paramUnit,argId] var tag = paramUnit[argId];
@@ -1425,8 +1427,8 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
                         [mMatchBranch,yes,statement,no,mMatchPath] var pivot = mMatchBranch(
                             mMatchPath,yes[statement,1],no[statement,1],mMatchPath[2]/2);
                         [pivot] if (pivot) {
-                            [make,selector,at] var keyExpr = make("id",selector,at);
-                            [make,stop,at] var boundary = make("num",stop,at);
+                            [make,selector,at] var keyExpr = make("id",selector,at,0,0);
+                            [make,stop,at] var boundary = make("num",stop,at,0,0);
                             [mEnumEndpoint,target,boundary,tag,domain,stop] mEnumEndpoint(target[boundary,1],tag,domain,stop);
                             [readOperands,keyExpr,at,boundary] var fork = readOperands("<=",-keyExpr,at,boundary,0,0);
                             [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,fork] mMatchStatement(
@@ -1435,14 +1437,14 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
                         [mMatchPath] statement = mMatchPath[0];
                         [nesting] nesting = nesting+1;
                     }
-                    [make,selector,at] var ref = make("id",selector,at);
-                    [make,start,at] var endpoint = make("num",start,at);
+                    [make,selector,at] var ref = make("id",selector,at,0,0);
+                    [make,start,at] var endpoint = make("num",start,at,0,0);
                     [mEnumEndpoint,target,endpoint,tag,domain,start] mEnumEndpoint(target[endpoint,1],tag,domain,start);
                     [readOperands,start,stop,ref,at,endpoint] var predicate =
                         readOperands(start==stop ? "==" : ">=",-ref,at,endpoint,0,0);
                     [start,stop] if (start!=stop) {
-                        [make,selector,at] ref = make("id",selector,at);
-                        [make,stop,at] endpoint = make("num",stop,at);
+                        [make,selector,at] ref = make("id",selector,at,0,0);
+                        [make,stop,at] endpoint = make("num",stop,at,0,0);
                         [mEnumEndpoint,target,endpoint,tag,domain,stop] mEnumEndpoint(target[endpoint,1],tag,domain,stop);
                         [readOperands,ref,at,endpoint] var boundTest = readOperands("<=",-ref,at,endpoint,0,0);
                         [readOperands,predicate,at,boundTest] predicate = readOperands("&&",-predicate,at,boundTest,0,0);
@@ -1619,7 +1621,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [mRecords,mR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1901,7 +1903,8 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realText,real
                 [s,n] var p = s*8+n;
                 [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
                 [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
-                [mEnumRange,enumWidth,output,outLo,s,lower,p,outHi,upper] if (!mEnumRange(enumWidth,
+                [mEnumRange,enumWidth,output,realOutLow,s,realVar,parameterRow,p,outLo,lower,outHi,upper] if (!mEnumRange(
+                        enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)],
                         output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
                     [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
                 }
@@ -1920,9 +1923,10 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [realText,real
         [params,input,reported] var payload = params<=reported ? 0 : input-reported;
         [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
             mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
-        [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,lower,upper,lastWidth] var validInput =
+        [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,realVar,parameterRow,lower,upper,lastWidth] var validInput =
             mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
-                parameter[input]==mEventPolicy[4],paramUnit[input]=="InputStatus",lower[input],upper[input],lastWidth);
+                parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
+                lower[input],upper[input],lastWidth);
         [candidate,mFileModule,sourceFile,fnLine] var owner = candidate ? mFileModule[sourceFile(fnLine[candidate])] : 0;
         [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
             !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);

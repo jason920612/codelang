@@ -103,7 +103,7 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
         [k] if (k=="var") {
             [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); }
             else {
-                [showRange,i,json] showRange(i,json);
+                [showRange,i,json] showRange(i,0,json);
                 [json] if (!json) { [put] put(" = "); }
             }
         }

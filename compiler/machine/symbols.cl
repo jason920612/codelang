@@ -1,22 +1,30 @@
-// A literal occupies its bytes and the final NUL. Return the previous
-// value index on success. Write its tagged binding and advance both
-// cursors. Failure preserves both and returns -1.
-intent MacLiteral(cursorCell[1]:0..2097152, used[1]:0..65536, n:0..2097152, symbol[1]:0..8388607) -> -1..65535 {
+// The cache entry is indexed by the text handle. Bind it only on a miss,
+// reserving one label, one literal and n+1 bytes including the final NUL.
+// Read the cursors before updating them so all cells refer to this entry.
+intent MacLiteral(cursorCell[2]:0..2097152,
+        symbol[1]:0..8388607, entry[1]:0..262143, value[1]:0..65535,
+        nextLabel[1]:80000..262144, text:0..65535, n:0..2097152) -> 80000..262143 {
     uses [];
-    requires used[0]<65536 && symbol[0]==0;
-    updates symbol[0] = n<2097152-cursorCell[0] ? 4*cursorCell[0]+3 : 0;
-    updates used[0] = n<2097152-cursorCell[0] ? used[0]+1 : used[0];
-    updates cursorCell[0] = n<2097152-cursorCell[0] ? cursorCell[0]+n+1 : cursorCell[0];
-    ensures result == (n<2097152-cursorCell[0] ? used[0] : -1);
+    requires cursorCell[1]<65536 && symbol[0]==0 && entry[0]==0 && value[0]==0 &&
+        nextLabel[0]<262144 && n<2097152-cursorCell[0];
+    updates symbol[0] = 4*cursorCell[0]+3;
+    updates cursorCell[0] = cursorCell[0]+n+1;
+    updates cursorCell[1] = cursorCell[1]+1;
+    updates entry[0] = nextLabel[0];
+    updates nextLabel[0] = nextLabel[0]+1;
+    updates value[0] = text;
+    ensures result == nextLabel[0];
 }
 proc macLiteral implements MacLiteral {
+    [nextLabel] var label = nextLabel[0];
     [cursorCell] var start = cursorCell[0];
-    [n,start] var fits:0..1 = n<2097152-start ? 1 : 0;
-    [symbol,fits,start] symbol[0] = fits==1 ? 4*start+3 : 0;
-    [used] var index = used[0];
-    [used,index,fits] used[0] = index+fits;
-    [cursorCell,start,n,fits] cursorCell[0] = fits==1 ? start+n+1 : start;
-    [fits,index] return fits==1 ? index : -1;
+    [symbol,start] symbol[0] = 4*start+3;
+    [cursorCell,start,n] cursorCell[0] = start+n+1;
+    [cursorCell] cursorCell[1] = cursorCell[1]+1;
+    [entry,label] entry[0] = label;
+    [nextLabel,label] nextLabel[0] = label+1;
+    [value,text] value[0] = text;
+    [label] return label;
 }
 
 // A code definition binds the aligned cursor. A BSS definition instead
@@ -42,15 +50,4 @@ proc macDefine implements MacDefine {
     [pool,kind,mReserve] var base = mReserve(pool,0-kind);
     [base,offset] assert base==offset;
     [label] return label;
-}
-
-unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mFresh,mNext,len,failAt,macLiteral,mSymbols] {
-    [mLiteral,text] if (mLiteral[text]) { [mLiteral,text] return mLiteral[text]; }
-    [mFresh,mNext] var id = mFresh(mNext);
-    [macLiteral,mDataBytes,mValueCount,len,text,mSymbols,id] var index =
-        macLiteral(mDataBytes,mValueCount,len(text),mSymbols[id,1]);
-    [index] if (index<0) { [failAt] return failAt(0,"macos-arm64","literal data too large"); }
-    [mLiteral,text,id] mLiteral[text] = id;
-    [mValues,index,text] mValues[index] = text;
-    [id] return id;
 }

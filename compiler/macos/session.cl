@@ -5,27 +5,12 @@
 intent ArmSession(interactive:0..1) -> string {
     uses [];
     ensures result == (interactive==0 ? "bss argc;bss argv;bl sys_init;bss depth;" :
-        "bss argc;bss argv;bl sys_init;bss proof_state;addr8 proof_state;bss0 4210688;hex 000100f9;bss1 4210688;b proof_begin;" +
-        "label rt_cacheOpen;hex 200080d2 c0035fd6;label rt_cacheGet;hex fe0f1ff8;bl stream_take;hex fe0741f8;" +
-        "hex 000400d1 1f0400f1;b.hi bad;load3 @currentFn;hex 630400d1 7ffc0ff1;b.hi bad;hex 6028008b;addr8 proof_state;" +
-        "hex 1f0d00f9 069d40a9 e4600091 8400028b;hex c5105091 9f0005eb;b.hi io_zero;hex 041d01a9 c77820f8 e20000f9 ff200039;hex e7600091 030080d2 5f0000f1;b.eq proof_lookup;" +
-        "label proof_copy;hex 24686338 e4682338 63040091 7f0002eb;b.lo proof_copy;label proof_lookup;hex 060140f9 c67860f8 df0000f1;b.eq io_zero;hex c40040f9 9f0002eb;b.ne io_zero;" +
-        "hex c0200091 c6600091 5f0000f1;b.eq cstr;label proof_compare;hex 24144038 c5144038 9f00056b;b.ne io_zero;" +
-        "hex 420400f1;b.ne proof_compare;b cstr;label rt_cachePut;addr8 proof_state;hex 070d40f9 ff0000f1;b.eq io_zero;" +
-        "hex e00303aa;hex fe0f1ff8;bl ptr;hex fe0741f8;hex 3f3c00f1;b.hi bad;hex e7200091;label proof_value;hex 02144038 e2140038 5f000071;b.ne proof_value;b io_zero;" +
-        "label proof_rotate;addr8 proof_state;hex 010140a9 000100f9;label proof_begin;hex 010500f9 020081d2;label proof_clear;hex 3f8400f8 420400f1;b.ne proof_clear;hex 017d01a9;" +
-        "bss proof_path;b proof_round;label proof_wait;bl flush;lit0 incremental verified=;bl stream_message;" +
-        "load0 @pureCount;load1 @proofHits;hex 000001cb;bl rt_warnNum;lit0  proof_hits=;bl stream_message;" +
-        "load0 @proofHits;bl rt_warnNum;lit0  bytes=;bl stream_message;load0 published_bytes;bl rt_warnNum;lit0 \n;bl stream_message;addr8 proof_path;hex e90308aa 0a054091 0b0080d2;" +
-        "label proof_read;hex 000080d2 e10309aa 220080d2 700080d2;hex 011000d4;b.lo proof_bytes;hex 1f1000f1;" +
-        "b.eq proof_read;b proof_input_error;label proof_bytes;hex 1f0000f1;b.eq proof_eof;hex 23014039 7f280071;" +
-        "b.eq proof_line;hex 7f0100f1;b.ne proof_input;hex 7f340071;b.eq proof_cr;hex 7f000071;b.eq proof_input;hex 3f010aeb;b.hs proof_input;hex 29050091;b proof_read;" +
-        "label proof_cr;hex 2b0080d2;b proof_read;label proof_eof;hex 3f0108eb;b.ne proof_input;hex 7f0100f1;" +
-        "b.ne proof_input;b sys_exit;label proof_input_error;lit0 cannot read incremental requests\n;b panic;" +
-        "label proof_input;lit0 expected a complete incremental request line (up to 4096 bytes)\n;b panic;" +
-        "label proof_line;hex 3f010039;addr0 wipe_start;addr1 wipe_end;label proof_wipe;hex 1f8400f8 1f0001eb;" +
-        "b.lo proof_wipe;hex e00308aa;bl cstr;store0 @mNextOutput;b proof_rotate;label proof_round;bss wipe_start;" +
-        "bss depth;");
+        "bss argc;bss argv;bl sys_init;bss proof_state;addr8 proof_state;bss0 4210688;hex 000100f9;bss1 4210688;b proof_begin;label rt_cacheOpen;hex 200080d2 c0035fd6;label rt_cacheGet;hex fe0f1ff8;bl stream_take;hex fe0741f8;hex 000400d1 1f0400f1;b.hi bad;load3@ currentFn;hex 630400d1 7ffc0ff1;b.hi bad;hex 6028008b;addr8 proof_state;" +
+        "hex 1f0d00f9 069d40a9 e4600091 8400028b;hex c5105091 9f0005eb;b.hi io_zero;hex 041d01a9 c77820f8 e20000f9 ff200039;hex e7600091 030080d2 5f0000f1;b.eq proof_lookup;label proof_copy;hex 24686338 e4682338 63040091 7f0002eb;b.lo proof_copy;label proof_lookup;hex 060140f9 c67860f8 df0000f1;b.eq io_zero;hex c40040f9 9f0002eb;b.ne io_zero;hex c0200091 c6600091 5f0000f1;b.eq cstr;label proof_compare;hex 24144038 c5144038 9f00056b;b.ne io_zero;" +
+        "hex 420400f1;b.ne proof_compare;b cstr;label rt_cachePut;addr8 proof_state;hex 070d40f9 ff0000f1;b.eq io_zero;hex e00303aa;hex fe0f1ff8;bl ptr;hex fe0741f8;hex 3f3c00f1;b.hi bad;hex e7200091;label proof_value;hex 02144038 e2140038 5f000071;b.ne proof_value;b io_zero;label proof_rotate;addr8 proof_state;hex 010140a9 000100f9;label proof_begin;hex 010500f9 020081d2;label proof_clear;hex 3f8400f8 420400f1;b.ne proof_clear;hex 017d01a9;" +
+        "bss proof_path;b proof_round;label proof_wait;bl flush;lit0 incremental verified=;bl stream_message;load0@ pureCount;load1@ proofHits;hex 000001cb;bl rt_warnNum;lit0  proof_hits=;bl stream_message;load0@ proofHits;bl rt_warnNum;lit0  bytes=;bl stream_message;load0 published_bytes;bl rt_warnNum;lit0 \n;bl stream_message;addr8 proof_path;hex e90308aa 0a054091 0b0080d2;label proof_read;hex 000080d2 e10309aa 220080d2 700080d2;hex 011000d4;b.lo proof_bytes;hex 1f1000f1;" +
+        "b.eq proof_read;b proof_input_error;label proof_bytes;hex 1f0000f1;b.eq proof_eof;hex 23014039 7f280071;b.eq proof_line;hex 7f0100f1;b.ne proof_input;hex 7f340071;b.eq proof_cr;hex 7f000071;b.eq proof_input;hex 3f010aeb;b.hs proof_input;hex 29050091;b proof_read;label proof_cr;hex 2b0080d2;b proof_read;label proof_eof;hex 3f0108eb;b.ne proof_input;hex 7f0100f1;b.ne proof_input;b sys_exit;label proof_input_error;lit0 cannot read incremental requests\n;b panic;" +
+        "label proof_input;lit0 expected a complete incremental request line (up to 4096 bytes)\n;b panic;label proof_line;hex 3f010039;addr0 wipe_start;addr1 wipe_end;label proof_wipe;hex 1f8400f8 1f0001eb;b.lo proof_wipe;hex e00308aa;bl cstr;store0@ mNextOutput;b proof_rotate;label proof_round;bss wipe_start;bss depth;");
 }
 fn armSession implements ArmSession {
     return [interactive] = "bss argc;bss argv;bl sys_init;" + (interactive==0 ? "" :
@@ -36,7 +21,7 @@ fn armSession implements ArmSession {
         // Convert (kind, currentFn) to a row. The captured interface key
         // includes the name. Body hits still require a matching interface.
         // str x30,[sp,#-16]!; ldr x30,[sp],#16; sub x0,x0,#1; cmp x0,#1; sub x3,x3,#1; cmp x3,#1023; add x0,x3,x0,lsl #10
-        "label rt_cacheGet;hex fe0f1ff8;bl stream_take;hex fe0741f8;hex 000400d1 1f0400f1;b.hi bad;load3 @currentFn;hex 630400d1 7ffc0ff1;b.hi bad;hex 6028008b;" +
+        "label rt_cacheGet;hex fe0f1ff8;bl stream_take;hex fe0741f8;hex 000400d1 1f0400f1;b.hi bad;load3@ currentFn;hex 630400d1 7ffc0ff1;b.hi bad;hex 6028008b;" +
 
         // Reserve the record in the current bank. Treat a full bank as a
         // miss and discard its paired put. No text handles cross rounds.
@@ -64,8 +49,8 @@ fn armSession implements ArmSession {
 
         // Run immediately, then accept one request per complete LF or CRLF line.
         // sub x0,x0,x1
-        "bss proof_path;b proof_round;label proof_wait;bl flush;lit0 incremental verified=;bl stream_message;load0 @pureCount;load1 @proofHits;hex 000001cb;bl rt_warnNum;" +
-        "lit0  proof_hits=;bl stream_message;load0 @proofHits;bl rt_warnNum;lit0  bytes=;bl stream_message;load0 published_bytes;bl rt_warnNum;lit0 \n;bl stream_message;" +
+        "bss proof_path;b proof_round;label proof_wait;bl flush;lit0 incremental verified=;bl stream_message;load0@ pureCount;load1@ proofHits;hex 000001cb;bl rt_warnNum;" +
+        "lit0  proof_hits=;bl stream_message;load0@ proofHits;bl rt_warnNum;lit0  bytes=;bl stream_message;load0 published_bytes;bl rt_warnNum;lit0 \n;bl stream_message;" +
 
         // Read a single byte, retrying EINTR. The last byte of the buffer
         // is reserved for the terminator even for a 4096-byte path.
@@ -83,5 +68,5 @@ fn armSession implements ArmSession {
         // remaining aligned BSS, including literal handles, before interning.
         "label proof_line;hex 3f010039;addr0 wipe_start;addr1 wipe_end;" + // strb wzr,[x9]
         "label proof_wipe;hex 1f8400f8 1f0001eb;b.lo proof_wipe;hex e00308aa;bl cstr;" + // str xzr,[x0],#8; cmp x0,x1; mov x0,x8
-        "store0 @mNextOutput;b proof_rotate;label proof_round;bss wipe_start;")+"bss depth;";
+        "store0@ mNextOutput;b proof_rotate;label proof_round;bss wipe_start;")+"bss depth;";
 }

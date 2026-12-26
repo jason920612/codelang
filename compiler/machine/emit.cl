@@ -110,7 +110,7 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [realOutLow,realOutHigh,realRange,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow,showNumber,showUnit,outUnit,outLo,outHi] {
+unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
@@ -122,7 +122,7 @@ unverified proc showContract(f,s,json,includeUses) uses [realOutLow,realOutHigh,
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [put,argumentLabel,local,f,j,s,json] stream put(argumentLabel(local[f*64+j],j,s!=0,json));
-        [s] if (s) { [showRange,parameterRow,s,j,json] showRange(parameterRow(s*8+j),json); }
+        [s] if (s) { [showRange,parameterRow,s,j,json] showRange(parameterRow(s*8+j),0,json); }
         [j] j = j+1;
     }
     [s] if (!s) {
@@ -130,17 +130,7 @@ unverified proc showContract(f,s,json,includeUses) uses [realOutLow,realOutHigh,
         [] return 0;
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
-    [outUnit,s] if (outUnit[s]=="$string") { [put,json] put(json ? "\"string\"" : "string"); }
-    else {
-        [realOutLow,s] if (realOutLow[s]) {
-            [realRange,realOutLow,s,realOutHigh,json] realRange(realOutLow[s],realOutHigh[s],json);
-        } else {
-            [put,showNumber,outLo,s,json] stream put(showNumber(outLo[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899")); [put,json] put(json ? "," : "..");
-            [put,showNumber,outHi,s,json] stream put(showNumber(outHi[s],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-        }
-        [put,showUnit,outUnit,s,json] stream put(showUnit(outUnit[s],json));
-    }
-    [] return 0;
+    [showRange,s,json] return showRange(0,s,json);
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
