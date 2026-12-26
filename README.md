@@ -86,7 +86,18 @@ python -B tools/build.py examples/checkout.cl checkout --strict --target linux-a
 - 支援有契約的 `fn`、`proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。整份程式不得含豁免或原始緩衝區。`--strict` 另要求答案唯一。含豁免的程式和完整自舉仍須明列 `--cc gcc` 選擇 C 後端。兩個選項 `--target` 和 `--cc` 互斥。
 - 命令列參數按形參順序傳入，陣列每個元素占一個參數。數量、範圍或前置條件不符時，程式以狀態 2 結束，沒有標準輸出。成功時先輸出結果，再按形參順序輸出每個受更新陣列的完整終值。字串保留原始位元組，兩平台均在整筆結果後附加 LF。
 - Windows 可重用 `.clcache` 證明快取，Linux 會重新驗證。兩者都能按函數重用 `.clpack` 中的機器碼。直接產碼不建立中間 C 原始檔、組合語言檔或逐函數物件檔。
-- 契約證明涵蓋程式圖。Python 後端、指令編碼與兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
+- 契約證明涵蓋程式圖及部分 AMD64 指令欄位的計算。其餘 Python 後端與兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
+
+### 重建 AMD64 指令欄位
+
+普通建置使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
+
+```sh
+python -B tools/bootstrap_amd64.py
+python -B tests/amd64_fields.py
+```
+
+第一條指令用直譯器產生表格。在 AMD64 Windows 或 Linux 上，接著使用該表編譯四個函數，執行它們重新產表，再次編譯並比對兩種格式的執行檔。第二條指令會從兩種執行檔反解編碼。修改欄位來源後，確認契約與欄位定義，再用 `python -B tools/bootstrap_amd64.py --refresh` 或 `cmake --build build --target refresh-amd64` 更新表格。這兩個步驟只涉及編碼欄位，完整編譯器仍由 C 工具鏈自舉。
 
 ## 在本機試用
 
@@ -1359,6 +1370,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
 | `tools/build.py` | 直接產生 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
 | `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
+| `compiler/amd64.cl`、`tools/amd64_fields.py`、`tools/bootstrap_amd64.py` | 指令欄位契約、表格載入與原生重建 |
 | `tools/pe64.py`、`tools/elf64.py` | Windows PE32+ 和 Linux ELF64 執行檔格式 |
 | `bootstrap/translate.cmake` | 執行指定世代的編譯器，成功後才替換 C 輸出 |
 | `tests/compiler_rules.cmake`、`tests/native_rules.py`、`tests/reference.cmake` | 啟動版及子代的拒絕測試、C 防護變異測試和獨立交叉比對 |

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.238.0 LANGUAGES C)
+project(codelang VERSION 1.239.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -182,6 +182,15 @@ foreach(suite check bootstrap)
     "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/${suite}.cmake")
 endforeach()
 if(Python3_Interpreter_FOUND)
+  set(AMD64_BOOTSTRAP "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/bootstrap_amd64.py" --clc "$<TARGET_FILE:clc>")
+  add_custom_target(refresh-amd64
+    COMMAND ${AMD64_BOOTSTRAP} --refresh
+    DEPENDS clc compiler/amd64.clproj compiler/amd64.cl compiler/amd64_contracts.json
+    COMMENT "Rebuilding the checked AMD64 operand fields" VERBATIM)
+  add_test(NAME amd64-bootstrap COMMAND ${AMD64_BOOTSTRAP})
+  add_test(NAME amd64-fields COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/amd64_fields.py")
   foreach(target windows-amd64 linux-amd64)
     add_test(NAME native-${target} COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_amd64.py" "$<TARGET_FILE:clc>" "${target}")

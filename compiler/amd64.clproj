@@ -1,0 +1,3 @@
+project ["amd64.cl"];
+strict;
+contracts "amd64_contracts.json";

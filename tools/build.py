@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bootstrap"
 TOOLS = ROOT / "tools"
-AMD64_SOURCES = tuple(TOOLS / name for name in ("build.py", "native.py", "amd64.py",
+AMD64_SOURCES = tuple(TOOLS / name for name in ("build.py", "native.py", "amd64.py", "amd64_fields.py",
                                                "amd64_cache.py", "amd64_io.py", "pe64.py", "elf64.py"))
 LIMIT = 8 * 1024 * 1024
 SOURCE_LIMIT = 1024 * 1024
@@ -233,6 +233,7 @@ def with_snapshot(translate, cache, clean, rollback):
 
 def direct(args, command, out, cache, pack):
     from amd64_cache import NativeCache
+    from amd64_fields import SEED, SOURCES, load_fields
     from native import compile_graph
 
     target = args.target
@@ -243,7 +244,10 @@ def direct(args, command, out, cache, pack):
         if not target:
             raise ValueError("choose --target windows-amd64 or linux-amd64")
 
-    objects = NativeCache(pack, out, target, (*AMD64_SOURCES, command[0]), LIMIT, args.clean)
+    # Check the same generated fields before either a cold build or a hit.
+    fields = load_fields()
+    sources = (*AMD64_SOURCES, *SOURCES, SEED, command[0])
+    objects = NativeCache(pack, out, target, sources, LIMIT, args.clean)
 
     def generate(path):
         # clc owns validation, scheduling and (on Windows) the proof cache.
@@ -251,7 +255,7 @@ def direct(args, command, out, cache, pack):
         options = ["--incremental", path] if os.name == "nt" else []
         checked = subprocess.check_output([*command, *options])
         graph = json.loads(checked.decode("utf-8", "surrogateescape"))
-        return compile_graph(graph, args.entry, target, objects)
+        return compile_graph(graph, args.entry, target, objects, fields=fields)
 
     image = with_snapshot(generate, cache, args.clean, True) if os.name == "nt" else generate(None)
     linked = image is not None
@@ -300,6 +304,8 @@ def run(args):
     # audit implementation on a direct AMD64 build.
     inputs = {args.source.resolve(), clc.resolve(), Path(sys.executable), ROOT / "src/cl.h"}
     inputs.update(TOOLS.glob("*.py"))
+    inputs.update(ROOT / "compiler" / name for name in ("amd64.cl", "amd64.clproj", "amd64_contracts.json"))
+    inputs.add(RUNTIME / "amd64.json")
     inputs.update((ROOT / "src").glob("*.c"))
     inputs.update(RUNTIME / name for name in ("utf8.rc", "utf8.manifest", "native.json",
                                               "exemptions.json", "cl_runtime.h", "local_cache.h"))

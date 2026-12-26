@@ -54,9 +54,9 @@ def reachable(graph, entry):
 
 
 class Program:
-    def __init__(self, functions, windows):
+    def __init__(self, functions, windows, fields=None):
         self.functions = functions
-        self.a = Assembler(pe64 if windows else elf64)
+        self.a = Assembler(pe64 if windows else elf64, fields)
         self.io = Console(self.a, windows)
         self.labels = {name: "fn:" + name for name in functions}
         self.frames = {}
@@ -454,7 +454,7 @@ class Program:
         linker = self.a
         for name, f in self.functions.items():
             if name not in fragments:
-                self.a = Assembler(linker.image)
+                self.a = Assembler(linker.image, linker.fields)
                 self.minimum = minimum(f)
                 self.function(name, f)
                 fragments[name] = self.a.fragment()
@@ -469,7 +469,7 @@ def minimum(f):
     return -(1 << (63 if f.get("arithmetic") == "i64" else 31))
 
 
-def compile_graph(graph, entry, target, cache=None):
+def compile_graph(graph, entry, target, cache=None, *, fields=None):
     if target not in ("windows-amd64", "linux-amd64"):
         raise ValueError(f"unsupported AMD64 target {target}")
     try:
@@ -482,13 +482,13 @@ def compile_graph(graph, entry, target, cache=None):
         fragments = {} if cache is None else cache.fragments
         if fragments:
             try:
-                return Program(functions, windows).build(entry, fragments)
+                return Program(functions, windows, fields).build(entry, fragments)
             except (ValueError, KeyError, IndexError, TypeError):
                 # Never let an unusable relocation prevent a clean build.
                 # Discard the partially laid out image before retrying.
                 fragments.clear()
                 cache.reused = 0
                 cache.previous = None
-        return Program(functions, windows).build(entry, fragments)
+        return Program(functions, windows, fields).build(entry, fragments)
     except (IndexError, KeyError, TypeError, RecursionError) as error:
         raise ValueError(f"unsupported compiler graph: {error}") from error

@@ -2,6 +2,8 @@
 from typing import NamedTuple
 from struct import pack, pack_into
 
+from amd64_fields import load_fields
+
 RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 = range(16)
 CC = dict(o=0, b=2, ae=3, e=4, ne=5, be=6, a=7, s=8, ns=9, l=12, ge=13, le=14, g=15)
 
@@ -13,9 +15,16 @@ class Fragment(NamedTuple):
     refs: list
 
 
+def register(reg):
+    if type(reg) is not int or not 0 <= reg < 16:
+        raise ValueError("expected AMD64 register 0..15")
+    return reg
+
+
 class Assembler:
-    def __init__(self, image):
+    def __init__(self, image, fields=None):
         self.image = image
+        self.fields = load_fields() if fields is None else fields
         self.code = bytearray()
         self.data = bytearray()
         self.zero = 0
@@ -129,18 +138,19 @@ class Assembler:
         self.relative(label)
 
     def jcc(self, cc, label):
-        self.code.extend((0x0F, 0x80 + CC[cc]))
+        self.code.extend((0x0F, self.fields.conditions[CC[cc]][0]))
         self.relative(label)
 
     def boolean(self, cc):
-        self.code.extend((0x0F, 0x90 + CC[cc], 0xC0))  # SETcc AL
+        self.code.extend((0x0F, self.fields.conditions[CC[cc]][1], 0xC0))  # SETcc AL
         self.raw("0f b6 c0")  # movzx eax, al
 
     def ret(self):
         self.code.append(0xC3)
 
     def _rip(self, opcode, reg, label):
-        self.code.extend((0x48 | (reg >> 3) << 2, opcode, 5 | (reg & 7) << 3))
+        row = self.fields.registers[register(reg)]
+        self.code.extend((row.rip_rex, opcode, row.rip_modrm))
         self.relative(label)
 
     def addr(self, reg, label):
@@ -153,9 +163,8 @@ class Assembler:
         self._rip(0x89, reg, label)
 
     def _rr(self, opcode, dst, src):
-        # REX.W, R = high bit of src, B = high bit of dst.
-        self.code.extend((0x48 | (src >> 3) << 2 | dst >> 3, opcode,
-                          0xC0 | (src & 7) << 3 | (dst & 7)))
+        rex, modrm = self.fields.pairs[register(dst) * 16 + register(src)]
+        self.code.extend((rex, opcode, modrm))
 
     def mov(self, dst, src):
         self._rr(0x89, dst, src)
@@ -173,21 +182,24 @@ class Assembler:
         self._rr(0x85, reg, reg)
 
     def imm(self, reg, num):
+        row = self.fields.registers[register(reg)]
         if not -(1 << 63) <= num < 1 << 63:
             raise ValueError("integer outside AMD64 signed range")
         if -(1 << 31) <= num < 1 << 31:
-            self.code.extend((0x48 | reg >> 3, 0xC7, 0xC0 | (reg & 7)))
+            self.code.extend((row.mov_rex, 0xC7, row.mov_modrm))
             self.code.extend(pack("<i", num))
         else:
-            self.code.extend((0x48 | reg >> 3, 0xB8 | (reg & 7)))
+            self.code.extend((row.mov_rex, row.mov_opcode))
             self.code.extend(pack("<q", num))
 
     def push(self, reg):
-        if reg >= 8:
-            self.code.append(0x41)
-        self.code.append(0x50 | (reg & 7))
+        prefix = self.fields.prefixes[register(reg)]
+        if prefix:
+            self.code.append(prefix)
+        self.code.append(self.fields.registers[reg].push)
 
     def pop(self, reg):
-        if reg >= 8:
-            self.code.append(0x41)
-        self.code.append(0x58 | (reg & 7))
+        prefix = self.fields.prefixes[register(reg)]
+        if prefix:
+            self.code.append(prefix)
+        self.code.append(self.fields.registers[reg].pop)
