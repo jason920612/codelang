@@ -29,6 +29,9 @@ static void close_input(File f) { CloseHandle(f); }
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 typedef int File;
 typedef char Path;
 static int separator(char c) { return c == '/'; }
@@ -49,6 +52,13 @@ const char *driver_path(const char *fallback) {
         fail("invalid compiler path");
     (void)fallback;
     return result;
+#elif defined(__APPLE__)
+    (void)fallback;
+    uint32_t size = 0;
+    _NSGetExecutablePath(NULL,&size);
+    char *path = alloc(size);
+    if (_NSGetExecutablePath(path,&size)) fail("cannot locate running compiler");
+    return path;
 #else
     return access("/proc/self/exe", X_OK) == 0 ? "/proc/self/exe" : fallback;
 #endif

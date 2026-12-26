@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.245
+
+[Apple Silicon 建置流程](AUDIT.md#1245-apple-silicon-建置流程)。`clbuild` 可用 Apple Clang 編譯 ARM64 Mach-O 程式並重建編譯器，也能交叉建置兩種 AMD64 執行檔。修正 CMake 測試直接呼叫 Apple Clang 時找不到 macOS SDK 的問題。[驗收](AUDIT.md#1245-macos-arm64-自舉驗收)
+
+補齊嚴格核心在 1.244 拆分後的格式化來源，修復五項未能正確修改待驗證實作的反例測試。字串範例的 `welcome("")` 現在回傳 `Guest`。測試保留原有 UTF-8 位元組案例。
+
 ## 1.244
 
 [由 Codelang 建置整個原生編譯器](AUDIT.md#1244-全程由-codelang-建置)。從單一種子直接驗證、組譯、連結和重建 Windows 及 Linux AMD64 執行檔。自舉新增逐程序豁免基準，兩平台三代及交叉產物一致。[驗收](AUDIT.md#1244-自舉及跨平台驗收)

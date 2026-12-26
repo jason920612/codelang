@@ -2,9 +2,11 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 [自舉編譯器 clself](compiler/self.clproj) 以 Codelang 撰寫。Windows 和 Linux AMD64 上，驗證、產生機器碼、連結和重建編譯器都由同一個程式完成。首次啟動需要一個可信任的 Codelang 種子，套件內已附。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
+
+Apple Silicon Mac 可用 `clbuild` 搭配 Apple Clang，從[完整前端](compiler/compiler.cl)重建編譯器並產生 ARM64 Mach-O 執行檔。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -69,6 +71,47 @@ ensures result * boxes == boxes * (base + bonus);
 - 除了非零常數和範圍排除零的輸入，也能用前提約束相同的輸入運算式。例如 `2 <= data[i]` 保證 `data[i]` 非零，`data[i] != data[j]` 保證它們的差非零。兩處的陣列和索引運算式都須相符，索引不可引用 `result`。只在判斷是否為零時略去最外層的負號。原始算式的溢位和索引檢查仍然有效。
 - `result * result == x * x` 在回傳範圍限定非負或非正時最多有一個解。當 `x` 是輸入、輸入陣列的元素或整數常值，且與回傳值在同一半軸上，呼叫端可代入 `x`。例如 `0..9` 內的 `result * result == 4 * 4` 可以代入 `4`。若回傳範圍是 `-9..9`，正負 4 都符合，不能確認唯一性。`result * result == 0` 在兩個半軸上都只能得到零。編譯器不會把 `result` 的正負範圍套在 `result - 1` 上。
 - 「答案唯一」與「已知可代入的式子」分開記錄。以 `2*(7-result) == 0` 為例，編譯器可以確認唯一性，卻不會將右邊的 `0` 當成回傳值。若呼叫端需要直接代入答案，可明寫 `ensures result == 7;`。
+
+## 在 Apple Silicon Mac 上編譯
+
+只需要 Xcode Command Line Tools。若尚未安裝，先執行 `xcode-select --install`。在儲存庫根目錄執行以下指令，不需要 Homebrew、CMake、Python 或 Rosetta。
+
+```sh
+mkdir -p build
+xcrun --sdk macosx clang -arch arm64 -std=c11 -O1 -Wl,-stack_size,0x1000000 native/*.c -o build/clbuild
+./build/clbuild examples/checkout.cl checkout --strict -o build/checkout
+./build/checkout 80 30
+file build/clbuild build/checkout
+```
+
+範例會印出 `50`，兩個檔案都應顯示 `Mach-O 64-bit executable arm64`。Mac 版預設使用 `--target macos-arm64`。如需交叉建置，可指定 `--target windows-amd64` 或 `--target linux-amd64`。
+
+### 在 Mac 重建編譯器
+
+Mac 版 `clbuild` 內建由 [C 種子](bootstrap/seed.c)編譯的前端，可以直接用 `clbuild clc` 查詢或驗證。執行 `bootstrap` 會從[文字種子](bootstrap/seed.json)重建獨立的 `build/clc-native`。若要使用這個前端建置程式，請明列 `--clc`。
+
+```sh
+./build/clbuild clc check examples/strings.cl --strict
+./build/clbuild bootstrap
+./build/clbuild examples/strings.cl welcome --clc build/clc-native --strict -o build/welcome
+./build/welcome 小林
+```
+
+自舉時核對產生的 C 與執行期標頭摘要，再用新前端依契約及副作用基準驗證編譯器原始碼和文字種子，比對兩者的程式圖。Mach-O 會隨 SDK、連結器及簽章而異。建置時仍須信任 C 種子、`clbuild`、執行期和 Apple 工具鏈，編譯器的[豁免程序](AUDIT.md)仍然存在。
+
+Mac 目標先驗證專案，再由前端讀回通過檢查的 JSON 程式圖，產生 C11 交給 Apple Clang 編譯和連結。程式圖受前端單檔 1 MiB 上限約束。每次都重新編譯，不使用 AMD64 的 `.clpack` 快取。預設拒絕豁免，`--strict` 另要求結果唯一。只有明列 `--allow-procedures` 才能使用無參數的豁免程序入口。
+
+### 用 CMake 驗收 Mac 版
+
+已有 CMake 時，可在根目錄建置多代 `clc` 和 `clbuild`，再執行[ARM64 驗收](tests/macos_arm64.cmake)。
+
+```sh
+cmake -S . -B build/mac -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
+cmake --build build/mac --parallel
+ctest --test-dir build/mac -R standalone-macos-arm64 --output-on-failure
+```
+
+移除 `-R standalone-macos-arm64` 可跑完整測試。若只需建置工具與可搬移的套件，改用 `cmake -S native -B build/driver -DCMAKE_BUILD_TYPE=Release`、`cmake --build build/driver` 和 `cmake --install build/driver --prefix build/portable`，再依 [START.md](native/START.md) 操作。
 
 ## 直接產生 AMD64 執行檔
 
@@ -192,16 +235,16 @@ cmake --build build --target check-reference
 
 ## 字串
 
-[字串範例](examples/strings.cl) 讓未填姓名的使用者顯示為「訪客」。`ensures` 要求所有非空姓名保持原樣。漏列 `[name]`、把姓名當成整數，或只在其中一條路徑回傳錯誤內容，都會在編譯時遭到拒絕。
+[字串範例](examples/strings.cl) 讓未填姓名的使用者顯示為 `Guest`。`ensures` 要求所有非空姓名保持原樣。漏列 `[name]`、把姓名當成整數，或只在其中一條路徑回傳錯誤內容，都會在編譯時遭到拒絕。
 
 ```codelang
 intent Welcome(name: string) -> string {
     uses [];
-    ensures result == (name == "" ? "訪客" : name);
+    ensures result == (name == "" ? "Guest" : name);
 }
 
 fn welcome implements Welcome {
-    return [name] = name == "" ? "訪客" : name;
+    return [name] = name == "" ? "Guest" : name;
 }
 ```
 
@@ -1446,7 +1489,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_capture.py`、`tools/prove_capture_cache.py` | 輸出容量、擁有權移交、超限串流及快取欄位檢查 |
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
-| `native/` | 獨立建置工具、AMD64 產碼、系統介面、連結與快取 |
+| `native/` | 獨立建置工具、macOS ARM64 的 Apple Clang 建置流程、AMD64 產碼、系統介面、連結與快取 |
 | `tools/build.py` | 用 Python 獨立比對 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
 | `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
 | `tools/amd64_procedures.py`、`tools/amd64_pool.py`、`tools/amd64_stream.py`、`tools/amd64_system.py` | 程序入口、契約呼叫檢查、文字表、輸出及系統介面 |
