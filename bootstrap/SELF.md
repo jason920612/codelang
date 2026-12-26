@@ -107,6 +107,16 @@ Windows 請使用 `.\clself.exe`、`-o shop.exe` 和 `.\shop.exe 80 30 6`。只�
 
 Linux 可用 `sh tests/amd64_schedule.sh ./clself` 核對批次界限、宣告順序與證明順序不同的情況，以及跨模組的 1,024 個函數能否全部重用。
 
+## 在 AMD64 查詢巢狀欄位
+
+```sh
+./clself context examples/shipment.clproj unload job.cargo.box.units --links
+./clself build examples/shipment.clproj unload --separate --require-records examples/shipment.records.json -o unload
+./unload box 6 7 8
+```
+
+查詢應找到第 2 個綁定。執行結果為 `6 13 8`，前排增加 6 件，後排維持 8。
+
 ## 在 AMD64 持續處理事件
 
 Windows 使用以下指令。

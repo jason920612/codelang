@@ -7638,7 +7638,7 @@ v_c=(t[0]=v_text,t[1]=v_i,z_byte(t[0],t[1]));
 V v_scale=(0LL);
 V v_shown=(0LL);
 while(((t[0]=v_c,t[1]=(48LL),t[0]>=t[1])&&(t[0]=v_c,t[1]=(57LL),t[0]<=t[1]))){
-if((t[0]=v_scale,t[1]=(10000LL),t[0]<t[1])){
+if((t[0]=v_scale,t[1]=(10000000LL),t[0]<t[1])){
 v_scale=(t[0]=(t[0]=v_scale,t[1]=(10LL),cl_mul(t[0],t[1])),t[1]=(t[1]=v_c,t[2]=(48LL),cl_sub(t[1],t[2])),cl_add(t[0],t[1]));
 }
 v_shown=(t[0]=v_shown,t[1]=(1LL),cl_add(t[0],t[1]));

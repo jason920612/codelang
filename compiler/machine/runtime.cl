@@ -31,6 +31,14 @@ fn mFrameCode implements MachineFrameCode {
         (windows == 1 ? "4889ec 5d c3" : "c3") :
         (windows == 1 ? "55 4889e5 4883e4f0 4883ec40" : "");
 }
+intent MachineCharacterWidth(fromLine:0..1, windows:0..1) -> 1..2 {
+    uses [];
+    ensures result==(fromLine==0 && windows==1 ? 2 : 1);
+}
+fn mCharacterWidth implements MachineCharacterWidth {
+    return [fromLine,windows] = fromLine==0 ? 1+windows : 1;
+}
+
 // STOSB copies the current character. A cell separator stores a space
 // and advances RDI without disturbing the signed value in RAX.
 intent MachineOutputByte(cell:0..1) -> string {
@@ -654,7 +662,7 @@ unverified proc mRealText() uses [mMark,mRaw] {
     [mMark] mMark("real_read");
     [mRaw] mRaw("53574189d14531c031ff31db4531d2e8c7fdffff83f92074f68d41f783f80476ee83f92b740983f92d75094183ca01e8a7fdffff8d41d083f809772b4183ca0283ff1273114f8d04804e8d04404d85c0740effc7eb0a85c00f85e3000000ffc3");
     [mRaw] mRaw("e876fdffffebcd41f7c2020000000f84cd00000083f92e7540e85dfdffff8d41d083f8090f87b70000008d41d083f809772783ff1273134f8d04804e8d0440ffcb4d85c0740cffc7eb0885c00f858f000000e824fdffffebd189c883c82083f8");
-    [mRaw] mRaw("65754ae813fdffff4531db83f92b740883f92d750841ffc3e8fefcffff8d41d083f809775c31d28d41d083f809771581fa1027000073068d14928d1450e8d9fcffffebe34585db7402f7da01d385c9753031c04d85c074264c89c04863cb4152");
+    [mRaw] mRaw("65754ae813fdffff4531db83f92b740883f92d750841ffc3e8fefcffff8d41d083f809775c31d28d41d083f809771581fa8096980073068d14928d1450e8d9fcffffebe34585db7402f7da01d385c9753031c04d85c074264c89c04863cb4152");
     [mRaw] mRaw("e8cbfcffff415a4885c074154883f8ff740f41f7c201000000740348f7d8f8eb01f95f5bc3");
     [mMark] mMark("real_write");
     [mRaw] mRaw("535541544155415641574883ec584989c44989e74d85e4751041c707302e30004983c703e90d020000790a49f7dc41c6072d49ffc74c89e048c1e8342dff03000069c0d1040000c1f80c4c63e8b8010000004c89e9e851fcffff4c39e0760549");
@@ -722,36 +730,29 @@ unverified proc mConsoleStart(expectedArgs) uses [mRaw,mWindows,mApi,mRip,mImm] 
     }
     [mImm,expectedArgs] mImm(1,expectedArgs); [mRip] return mRip("cmp rax rcx jne","bad");
 }
-unverified proc mArgument(asText) uses [mRaw,mRip,mBss,mWindows] {
-    [mRaw] mRaw("498b3424 4983c408");
+// A line already has a byte pointer. A command-line argument comes
+// from the next slot and uses two-byte characters only on Windows.
+buffer mReal[1];
+unverified proc mArgument(asText,asReal,fromLine) uses [mRaw,mRip,mBss,mWindows,mReal,mImm,mCharacterWidth] {
+    [mRaw,fromLine] mRaw(fromLine ? "4889c6" : "498b3424 4983c408");
     [asText] if (asText) {
         [mRip,mBss] mRip("lea rax",mBss(4097));
         [mRip] return mRip("call","io_string");
     }
-    [mRip,mWindows] return mRip("call",mWindows[0] ? "wide_integer" : "io_integer");
-}
-// A binary64 argument or event line. The entry requested the routines.
-buffer mReal[1];
-unverified proc mRealArgument(fromLine) uses [mRaw,mImm,mWindows,mRip,mReal] {
-    [mReal] mReal[0] = 1;
-    [mRaw,fromLine] mRaw(fromLine ? "4889c6" : "498b3424 4983c408");
-    [mImm,fromLine,mWindows] mImm(2,!fromLine && mWindows[0] ? 2 : 1);
-    [mRip] mRip("call","real_read");
-    [mRip] return mRip("jb","bad");
-}
-unverified proc mRealAppend() uses [mReal,mRip] {
-    [mReal] mReal[0] = 1;
-    [mRip] mRip("call","real_write");
-    [mRip] return mRip("jb","bad");
+    [mCharacterWidth,fromLine,mWindows] var width = mCharacterWidth(fromLine,mWindows[0]);
+    [asReal] if (asReal) {
+        [mReal] mReal[0] = 1;
+        [mImm,width] mImm(2,width);
+        [mRip] mRip("call","real_read");
+        [mRip] return mRip("jb","bad");
+    }
+    [mRip,width] return mRip("call",width==2 ? "wide_integer" : "io_integer");
 }
 unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
     [mAlias,mBss,maxBytes] mAlias("io_buffer",mBss(maxBytes+1));
     [mRip] mRip("lea rdi","io_buffer"); [mImm,maxBytes] mImm(15,maxBytes); [mRaw] return mRaw("4901ff");
 }
-unverified proc mAppend(asText,cell) uses [mRip,mFresh,mRaw,mMark,mNext,mOutputByte] {
-    [asText,cell] if (!asText && !cell) {
-        [mRip] return mRip("call","io_decimal");
-    }
+unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,mNext,mOutputByte] {
     [] var nextByte = 0;
     [] var stopCopy = 0;
     [asText] if (asText) {
@@ -760,14 +761,21 @@ unverified proc mAppend(asText,cell) uses [mRip,mFresh,mRaw,mMark,mNext,mOutputB
         [mRaw] mRaw("4889c6"); [mMark,nextByte] mMark(nextByte);
         [mRaw] mRaw("ac 84c0"); [mRip,stopCopy] mRip("je",stopCopy);
     }
-    [mRaw] mRaw("4c39ff"); [mRip] mRip("jae","bad");
-    [mRaw,mOutputByte,cell] mRaw(mOutputByte(cell));
-    [cell] if (cell) { [mRip] return mRip("call","io_decimal"); }
-    [mRip,nextByte] mRip("jmp",nextByte);
-    [mMark,stopCopy] return mMark(stopCopy);
-}
-unverified proc mSpace() uses [mRaw,mRip] {
-    [mRaw] mRaw("4c39ff"); [mRip] mRip("jae","bad"); [mRaw] return mRaw("c60720 48ffc7");
+    // Each changed cell starts with one space, for either number type.
+    [asText,cell] if (asText || cell) {
+        [mRaw] mRaw("4c39ff"); [mRip] mRip("jae","bad");
+        [mRaw,mOutputByte,cell] mRaw(mOutputByte(cell));
+    }
+    [asText] if (asText) {
+        [mRip,nextByte] mRip("jmp",nextByte);
+        [mMark,stopCopy] return mMark(stopCopy);
+    }
+    [asReal] if (asReal) {
+        [mReal] mReal[0] = 1;
+        [mRip] mRip("call","real_write");
+        [mRip] return mRip("jb","bad");
+    }
+    [mRip] return mRip("call","io_decimal");
 }
 unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.

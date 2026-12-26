@@ -216,7 +216,9 @@ unverified proc realParse(text) uses [byte,len,realLimb,realPack,realNone] {
         [] var scale = 0;
         [] var shown = 0;
         [c] while (c>=48 && c<=57) {
-            [scale] if (scale<10000) { [scale,c] scale = scale*10+(c-48); }
+            // Keep the same bound as real_read. It exceeds the entire
+            // input so ignored digits cannot cancel a fractional prefix.
+            [scale] if (scale<10000000) { [scale,c] scale = scale*10+(c-48); }
             [shown] shown = shown+1;
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);

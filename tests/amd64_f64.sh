@@ -31,17 +31,21 @@ refuse() {
         exit 1
     fi
 }
-reject() {
+reject_file() {
     error=$1
-    count=$((count+1))
-    cat > "$work/case$count.cl"
+    shift
     status=0
-    native "$seed" check "$work/case$count.cl" --strict > "$work/out" 2> "$work/err" || status=$?
+    native "$seed" check "$@" --strict > "$work/out" 2> "$work/err" || status=$?
     if [ "$status" != 1 ] || ! grep -Fq "$error" "$work/err"; then
         cat "$work/err" >&2
         echo "Expected $error, status $status" >&2
         exit 1
     fi
+}
+reject() {
+    count=$((count+1))
+    cat > "$work/case$count.cl"
+    reject_file "$1" "$work/case$count.cl"
 }
 
 # Scalar arithmetic, comparison and the two output spellings.
@@ -97,6 +101,15 @@ expect -0.1 -0.100000000000000006
 expect 1.0e21 1000000000000000000000
 expect 123456.789 123456.789
 expect 1.0e-7 0.0000001
+# The 10000th fractional digit exactly cancels a decimal exponent of 10000.
+tiny=$(printf '0.%09999d1' 0)
+expect 1.0 "${tiny}e10000"
+refuse "${tiny}e100000"
+# Source constants must use the same exponent rule as the runtime.
+reject 'f64-literal' <<SOURCE
+intent Huge<i64>() -> f64 { uses []; ensures result==1.0; }
+fn huge implements Huge { return [] = ${tiny}e100000; }
+SOURCE
 # A nonzero decimal stays finite and nonzero, with at most 18 significant digits.
 refuse 1e-400
 refuse 2.4e-324
@@ -122,6 +135,72 @@ build examples/vectors.cl halve
 expect '0 4 -3 500 -500' 9 -7 1000 -1000
 build examples/vectors.cl decay
 expect '0 0.1 0.25 -0.30000000000000004 102.4' 1 2.5 -3 1024 0.1
+
+# The first store changes the second lane's destination, repeated source,
+# or source slice base. Each must be recomputed after the write to v[0].
+cat > "$work/ordered.cl" <<'SOURCE'
+intent Destination<i64>() -> 1.0..1.0 { uses []; ensures result == 1.0; }
+proc destination implements Destination {
+    [] var v[3]: 0.0..1.0 = 0.0;
+    [v] v[(v[0] == 0.0 ? 0 : 1),2] = 1.0;
+    [v] return v[2];
+}
+intent Broadcast<i64>(x[2]: 1.0..2.0) -> 1.0..2.0 { uses []; ensures result == x[1]; }
+proc broadcast implements Broadcast {
+    [] var v[2]: 0.0..2.0 = 0.0;
+    [v,x] v[0,2] = x[v[0] == 0.0 ? 0 : 1];
+    [v] return v[1];
+}
+intent Source<i64>(x[3]: 1.0..3.0) -> 1.0..3.0 { uses []; ensures result == x[2]; }
+proc source implements Source {
+    [] var v[2]: 0.0..3.0 = 0.0;
+    [v,x] v[0,2] = x[(v[0] == 0.0 ? 0 : 1),2];
+    [v] return v[1];
+}
+SOURCE
+build "$work/ordered.cl" destination
+expect 1.0
+build "$work/ordered.cl" broadcast
+expect 2.0 1 2
+build "$work/ordered.cl" source
+expect 3.0 1 2 3
+
+# These bodies reuse the same expression ID in a separate compilation.
+# The floating spelling from A must neither reject nor retype B's integer.
+cat > "$work/pair.clproj" <<'SOURCE'
+project modules [A "a.cl" uses [] exports [a], B "b.cl" uses [] exports [b]];
+SOURCE
+cat > "$work/a.cl" <<'SOURCE'
+intent A<i64>() -> 1.0..1.0 { uses []; ensures result == 1.0; }
+fn a implements A { return [] = 1.0; }
+SOURCE
+cat > "$work/b.cl" <<'SOURCE'
+intent B() -> 0..0 { uses []; ensures result == 0; }
+fn b implements B { return [] = 0; }
+SOURCE
+build "$work/pair.clproj" b
+expect 0
+build "$work/pair.clproj" b --separate
+expect 0
+cat > "$work/b.cl" <<'SOURCE'
+intent B<i64>() -> 0.0..0.0 { uses []; ensures result == 0.0; }
+fn b implements B { return [] = 0; }
+SOURCE
+reject_file 'type f64 value' "$work/pair.clproj"
+reject_file 'type f64 value' "$work/pair.clproj" --separate
+
+# The temporary record signature shares row one with the string parameter.
+printf '%s\n' 'project ["rate.cl"]; record Rate(x:f64);' > "$work/rate.clproj"
+cat > "$work/rate.cl" <<'SOURCE'
+intent Echo(s:string) -> string { uses []; ensures result == s; }
+fn echo implements Echo { return [s] = s; }
+intent Value<i64>(r:Rate) -> f64 { uses []; ensures result == r.x; }
+fn value implements Value { return [r.x] = r.x; }
+SOURCE
+build "$work/rate.clproj" value
+expect 0.25 0.25
+echo 'record f64(t:0..1);' >> "$work/rate.clproj"
+reject_file 'record-name f64' "$work/rate.clproj"
 
 # State kept between events is binary64 as well.
 build examples/smooth.clproj smooth
@@ -217,4 +296,58 @@ native "$seed" build "$work/raw.cl" raw --allow-procedures -o "$work/raw" 2> "$w
 test "$status" = 1
 grep -Fq 'type f64 in unverified definition' "$work/err"
 test ! -e "$work/raw"
+
+# Both spellings prove the same statements. The vector form allocates
+# four extra nodes, moving the old "ok" offset onto the assertion's "NO".
+save_source() {
+    cat > "$work/save.cl" <<SOURCE
+intent Save(a[2]:0..1) -> string {
+    uses [];
+    updates a[0] = 1;
+    updates a[1] = 1;
+    ensures result == "ok";
+}
+proc save implements Save {
+    [] var z = 1;
+    $1
+    [] assert !("NO" != "NO");
+    [] return "ok";
+}
+SOURCE
+}
+save_round() {
+    program=$work/$1
+    if [ "$1" != first ]; then printf '%s\n' "$program" >&3; fi
+    counts=
+    while IFS= read -r line <&4; do
+        case "$line" in
+            native*) counts=$line ;;
+            "incremental verified=$3 proof_hits=$((1-$3)) "*)
+                if [ "$counts" != "native compiled=$2 code_hits=$((1-$2))" ]; then
+                    echo "$1 unexpected native counts '$counts'" >&2
+                    return 1
+                fi
+                expect 'ok 1 1' 0 0
+                return ;;
+            incremental*) echo "$line" >&2; return 1 ;;
+        esac
+    done
+    return 1
+}
+explicit='[a,z] a[0] = z; [a,z] a[1] = z;'
+save_source "$explicit"
+mkfifo "$work/request" "$work/reply"
+native "$seed" build "$work/save.cl" save --strict --incremental -o "$work/first" \
+    <"$work/request" 2>"$work/reply" &
+pid=$!
+exec 3>"$work/request" 4<"$work/reply"
+save_round first 1 1
+save_source '[a,z] a[0,2] = z;'
+save_round packed 1 0
+save_round unchanged 0 0
+save_source "$explicit"
+save_round restored 1 0
+exec 3>&-
+wait "$pid"
+exec 4<&-
 echo "AMD64 binary64 and vector statements passed"

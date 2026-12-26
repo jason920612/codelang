@@ -136,6 +136,20 @@ fn mCondition implements MachineCondition {
         k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0;
 }
 
+// An index expression may read the cell just written by the first lane.
+// Only pair literal indices. A different array may broadcast one cell.
+intent MachineLaneStep<i64>(first:string, second:string, x:-9223372036854775808..9223372036854775807,
+        y:-9223372036854775808..9223372036854775807, broadcast:0..1) -> 0..1 {
+    uses [];
+    ensures result==(first=="num" && second=="num" && x>=0 && x<1024 && y>=0 && y<1024 &&
+        (y==x+1 || broadcast==1 && y==x) ? 1 : 0);
+}
+proc mStep implements MachineLaneStep {
+    [first,second] if (first!="num" || second!="num") { [] return 0; }
+    [x,y] if (x<0 || x>=1024 || y<0 || y>=1024) { [] return 0; }
+    [x,y,broadcast] return y==x+1 || broadcast==1 && y==x ? 1 : 0;
+}
+
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
@@ -166,7 +180,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -211,7 +225,7 @@ unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target
         [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
-            [mByte,n] mByte(n*8);
+            [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
@@ -324,36 +338,22 @@ unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target
     [] return 0;
 }
 
-// Both arms start at the same lexical slot. Declarations in a nested
-// block cannot advance the parent's cursor. Proof statements emit no code.
-// Two adjacent stores of binary64 lanes can run as one packed operation
-// when the second statement is the first with every lane index advanced
-// by one. Packed and scalar SSE2 operations round each lane identically,
-// so the pair leaves the same keys as the two statements in order.
-// The second index is the first plus one, as literals or as offsets
-// from identical expressions.
-unverified proc mStep(x,y) uses [op,val,child,realText,identical] {
-    [op,x,y,realText] if (op[x]=="num" && op[y]=="num" && !realText[x] && !realText[y]) { [val,x,y] return val[y]==val[x]+1; }
-    [op,y,child] if (op[y]!="+" || op[child[y*8+1]]!="num") { [] return 0; }
-    [child,y] var base = child[y*8];
-    [val,child,y] var offset = val[child[y*8+1]];
-    [offset,identical,x,base] if (offset==1 && identical(x,base)) { [] return 1; }
-    [op,x,child] if (op[x]!="+" || op[child[x*8+1]]!="num") { [] return 0; }
-    [offset,val,child,x,identical,base] return offset==val[child[x*8+1]]+1 && identical(child[x*8],base);
-}
 // The store writes cell `cell` of declaration `written`. The second lane
 // must not read what the first lane wrote: a read of that array is a
 // lane read at the written index itself. Repeated operands are binary64
 // scalars or elements of other arrays.
-unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,count,realText,realExpr,realOperator,identical,mStep,mLane] {
+unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,count,realText,realExpr,realOperator,mStep,mLane] {
     [op,a] var k = op[a];
     [k,op,b] if (k!=op[b]) { [] return 0; }
     [k] if (k=="num") { [val,a,b,realText] return val[a]==val[b] && realText[a] && realText[b]; }
     [k] if (k=="id") { [slot,a,b,realExpr,extent,target] return slot[a]==slot[b] && realExpr[a] && !extent[target[a]]; }
     [k] if (k=="at") {
         [target,a,b,extent,realExpr] if (target[a]!=target[b] || !extent[target[a]] || !realExpr[a]) { [] return 0; }
-        [target,a,written] if (target[a]==written) { [identical,child,a,cell,mStep,b] return identical(child[a*8],child[cell*8]) && mStep(child[a*8],child[b*8]); }
-        [identical,child,a,b,mStep] return identical(child[a*8],child[b*8]) || mStep(child[a*8],child[b*8]);
+        [child,a] var x = child[a*8];
+        [child,b] var y = child[b*8];
+        [target,a,written] var other = target[a]!=written;
+        [other,val,x,child,cell,mStep,op,y] return (other || val[x]==val[child[cell*8]]) &&
+            mStep(op[x],op[y],val[x],val[y],other);
     }
     [realOperator,k] if (!realOperator(k)) { [] return 0; }
     [mLane,child,a,b,written,cell] if (!mLane(child[a*8],child[b*8],written,cell)) { [] return 0; }
@@ -361,9 +361,9 @@ unverified proc mLane(a,b,written,cell) uses [op,val,slot,target,extent,child,co
 }
 // XMM0 receives both lanes as keys. Each operation converts its operands
 // to bit patterns and its result back, with the scalar finite check.
-unverified proc mVector(f,a,b) uses [op,child,identical,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRip] {
+unverified proc mVector(f,a,b) uses [op,child,val,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRip] {
     [op,a] var k = op[a];
-    [k,identical,child,a,b] if (k=="num" || k=="id" || k=="at" && identical(child[a*8],child[b*8])) {
+    [k,val,child,a,b] if (k=="num" || k=="id" || k=="at" && val[child[a*8]]==val[child[b*8]]) {
         [mExpr,f,a] mExpr(f,a);
         [mRaw] return mRaw("66 48 0f 6e c0 66 0f 6c c0");
     }
@@ -390,7 +390,9 @@ unverified proc mVector(f,a,b) uses [op,child,identical,mExpr,mRaw,mAddress,real
     [mRip] mRip("cmp rax rcx ja","bad");
     [mRaw] return mRaw("66 0f ef c2 66 0f fb c2");
 }
-unverified proc mBlock(f,i,n) uses [mStep,mLane,mVector,realVar,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+// Both arms start at the same lexical slot. Declarations in a nested
+// block cannot advance the parent's cursor. Proof statements emit no code.
+unverified proc mBlock(f,i,n) uses [mLane,mVector,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
@@ -413,10 +415,8 @@ unverified proc mBlock(f,i,n) uses [mStep,mLane,mVector,realVar,mEmit,mResource,
             [lhs,i] var l = lhs[i];
             [after,i] var pair = after[i];
             [lhs,pair] var m = lhs[pair];
-            [k,l,op,m,action,pair,target,extent,realVar,mStep,child,mLane,e,rhs] var packed = k=="set" && l && pair && m &&
-                action[pair]=="set" && op[l]=="at" && op[m]=="at" && target[l]==target[m] &&
-                extent[target[l]] && realVar[target[l]] && mStep(child[l*8],child[m*8]) &&
-                mLane(e,rhs[pair],target[l],l);
+            [k,l,op,m,action,pair,target,mLane,e,rhs] var packed = k=="set" && l && pair && m &&
+                action[pair]=="set" && op[l]=="at" && mLane(l,m,target[l],l) && mLane(e,rhs[pair],target[l],l);
             [packed] if (packed) {
                 [mVector,f,e,rhs,pair] mVector(f,e,rhs[pair]);
                 [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
@@ -473,7 +473,7 @@ unverified proc mBlock(f,i,n) uses [mStep,mLane,mVector,realVar,mEmit,mResource,
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -496,6 +496,23 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
             [put] put(":");
         }
         [showSource,f] showSource(f,4);
+        // An expanded assignment can share a proof with handwritten
+        // statements. The original slice nodes still precede its copies,
+        // shifting later string references. Keep the displacement of
+        // every assignment in the native key, relative to this body only.
+        [body,f] if (body[f]) {
+            [f] var next = f+1;
+            [next,nf,body] while (next<=nf[0] && !body[next]) { [next] next = next+1; }
+            [next,nf,body,stTop] var stop = next<=nf[0] ? body[next] : stTop[0]+1;
+            [body,f] var rowId = body[f];
+            [rowId,stop] while (rowId<stop) {
+                [action,rowId] if (action[rowId]=="set") {
+                    [put] put("@");
+                    [num,rhs,rowId,anchor] num(rhs[rowId]-anchor);
+                }
+                [rowId] rowId = rowId+1;
+            }
+        }
         // Compare the same interface rows already checked for proof reuse.
         [interfaceMatch,s] var same = interfaceMatch[s];
         // Canonical graph order alone does not identify frame slots.
@@ -521,7 +538,7 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
                 [mHistory,base,i] var word = mHistory[base+1+i];
                 [word] if (word<0) {
                     [word] if (word< -1000000) {
-                        [mDword,word] mDword(word+2000000);
+                        [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
                         [word,mRuntimeName] var symbol = word>= -6 ? mRuntimeName(word) : -word;
                         [word] if (word<= -100001) {
@@ -535,7 +552,7 @@ unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,m
                     }
                     [i] i = i+4;
                 } else {
-                    [mByte,word] mByte(word);
+                    [mEmit,mOctetPacket,word] mEmit(mOctetPacket(word));
                     [i] i = i+1;
                 }
             }

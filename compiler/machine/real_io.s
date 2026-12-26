@@ -308,7 +308,10 @@ read_exponent:
 3:      lea     eax, [rcx-48]
         cmp     eax, 9
         ja      4f
-        cmp     edx, 10000
+        # Keep the exponent beyond the largest command line or line
+        # payload, so a long fractional prefix cannot cancel a truncated
+        # exponent. One more digit still fits in a signed 32-bit register.
+        cmp     edx, 10000000
         jae     5f
         lea     edx, [rdx+rdx*4]
         lea     edx, [rax+rdx*2]

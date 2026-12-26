@@ -180,28 +180,28 @@ buffer mWords[16];
 buffer mSizes[7];
 buffer mImportSizes[5];
 
-unverified proc mRecord(n) uses [mWords,mDword] {
+unverified proc mRecord(n) uses [mEmit,mWords,mWordPacket] {
     [] var i = 0;
     [i,n] while (i<n) {
-        [mDword,mWords,i] mDword(mWords[i]);
+        [mEmit,mWordPacket,mWords,i] mEmit(mWordPacket(mWords[i]));
         [mWords,i] mWords[i] = 0;
         [i] i = i+1;
     }
     [] return 0;
 }
 
-unverified proc mCString(s) uses [byte,len,mByte] {
+unverified proc mCString(s) uses [mEmit,byte,len,mOctetPacket] {
     [len,s] var n = len(s);
     [] var i = 0;
     [i,n] while (i<n) {
-        [mByte,byte,s,i] mByte(byte(s,i));
+        [mEmit,mOctetPacket,byte,s,i] mEmit(mOctetPacket(byte(s,i)));
         [i] i = i+1;
     }
-    [mByte] return mByte(0);
+    [mEmit,mOctetPacket] return mEmit(mOctetPacket(0));
 }
 
 // For .idata only, RVA = file offset + 4096 - 512.
-unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImage,mImportName,mImportOffset,mCString,mDword] {
+unverified proc mImports() uses [mEmit,mFlags,bufIndex,mImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
     [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
     [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
     [mPos,mImportSizes] mPos[0] = mImportSizes[1];
@@ -217,9 +217,9 @@ unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mWor
         [i] i = i+1;
     }
     [mPos,mImportSizes] mPos[0] = mImportSizes[3];
-    [mDword] mDword(8192);
-    [mDword] mDword(12);
-    [mDword] return mDword(0);
+    [mEmit,mWordPacket] mEmit(mWordPacket(8192));
+    [mEmit,mWordPacket] mEmit(mWordPacket(12));
+    [mEmit,mWordPacket] return mEmit(mWordPacket(0));
 }
 
 unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
