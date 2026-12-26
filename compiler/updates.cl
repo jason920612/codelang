@@ -9,45 +9,24 @@ buffer updateIndex[16400];
 buffer updateValue[16400];
 buffer updateLine[16400];
 
-unverified proc readClause(s,at,json) uses [parameterRow,updateSize,issue,intentName,readWord,inputs,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
-    [updateSize,s] if (updateSize[s]>=16) { [issue,at,intentName,s] issue(at,"update-limit",intentName[s]); }
-    [readWord] var name = readWord(-2);
-    [] var j = 0;
-    [j,inputs,s,parameter,name] while (j<inputs[s] && parameter[s*8+j]!=name) { [j] j = j+1; }
-    [s,j] var p = s*8+j;
-    [parameterRow,j,inputs,s,extent,p] if (j==inputs[s] || !extent[parameterRow(p)]) { [issue,at,name] issue(at,"update-parameter",name); }
+unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarget,updateSize,issue,intentName,readWord,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
+    [row,currentToken] var at = row(currentToken);
+    [wire] var json = wire[0]!=0;
+    [json,readWord] if (!json && !readWord("updates")) { [] return 0; }
+    [updateSize,s,readWord,issue,at,intentName] var name = updateSize[s]<16 ? readWord(-2) : issue(at,"update-limit",intentName[s]);
+    [writeTarget,s,parameter,name] var p = writeTarget(parameter[s*8,8],s,name);
+    [parameterRow,extent,p] if (!p || !extent[parameterRow(p)]) { [issue,at,name] issue(at,"update-parameter",name); }
     [declareWrite,updateSize,s,writeCount,updateCount,p] var u =
         declareWrite(updateSize[s,1],writeCount[s,1],updateCount[p,1],s);
     [updateLine,u,at] updateLine[u] = at;
     [updateParam,u,p] updateParam[u] = p;
     [need,json] need(json ? "," : "[");
-    [updateIndex,u,json,graphExpr] updateIndex[u] = graphExpr(json!=0);
+    [updateIndex,u,json,graphExpr] updateIndex[u] = graphExpr(json);
     [json] if (!json) { [need] need("]"); }
     [need,json] need(json ? "," : "=");
-    [updateValue,u,json,graphExpr] updateValue[u] = graphExpr(json!=0);
-    [need,json] return need(json ? "]" : ";");
-}
-unverified proc readUpdate(s) uses [wire,peek,row,need,readClause,field,readWord,currentToken] {
-    [wire] if (!wire[0]) {
-        [peek,currentToken] while (peek(currentToken,"$string")=="updates") {
-            [row,currentToken] var at = row(currentToken);
-            [need] need("updates");
-            [readClause,s,at] readClause(s,at,0);
-        }
-        [] return 0;
-    }
-    [field] field("updates",0);
-    [need] need("[");
-    [readWord] if (!readWord("[")) { [readClause,s,row,currentToken] return readClause(s,row(currentToken),1); }
-    [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
-    [need] need(",");
-    [need] need("[");
-    [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
-    [readWord] while (readWord(",")) {
-        [need] need("[");
-        [readClause,s,row,currentToken] readClause(s,row(currentToken),1);
-    }
-    [need] return need("]");
+    [updateValue,u,json,graphExpr] updateValue[u] = graphExpr(json);
+    [need,json] need(json ? "]" : ";");
+    [] return 1;
 }
 unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentions,height,bind,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
     [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }

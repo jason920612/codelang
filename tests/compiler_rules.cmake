@@ -880,6 +880,11 @@ string(REPLACE "[used,prior] used[0] = prior + 1;" "[used,prior] used[0] = prior
 reject("${broken}" "update-value used")
 string(REPLACE "[owner,prior] return owner * 32 + prior;" "[owner,prior] return owner * 32 + (31 - prior);" broken "${original}")
 reject("${broken}" "proof-required Node")
+string(REPLACE "[owner] return owner*8+7;" "[owner] return owner*8+6;" broken "${original}")
+reject("${broken}" "proof-required WriteTarget")
+string(REPLACE "[name,candidate] = name == candidate ? 1 : 0;"
+               "[name,candidate] = name <= candidate ? 1 : 0;" broken "${original}")
+reject("${broken}" "proof-required SameName")
 string(REPLACE "[tag] = tag < 65536 ? tag : 0;" "[tag] = tag < 65535 ? tag : 0;" broken "${original}")
 reject("${broken}" "proof-required ConcreteUnit")
 string(REPLACE "if (left == 65536) { [right] return right; }" "if (left == 0) { [right] return right; }" broken "${original}")

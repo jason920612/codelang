@@ -304,15 +304,15 @@ WORD_INPUTS = {
     "edges": [(1, -2)], "primary": [(3, -2)], "readDeclaration": [(0, -2)],
     "procBlock": [(4, -2)], "readProcs": [(1, -2)],
     "field": [(0, -1)], "graphExpr": [(0, -2), (2, -1), (3, -1), (4, -2)],
-    "readParams": [(2, -2)], "readFn": [(2, -2), (4, -2), (6, -2)],
-    "graphFn": [(0, -1), (3, -1), (4, -2), (7, -2)], "readRange": [(2, -2)],
-    "readClause": [(0, -2)], "dimension": [(1, -1), (3, -2)],
+    "readParams": [(2, -2)], "readFn": [(1, -2)],
+    "graphFn": [(0, -1), (5, -1), (8, -2), (10, -2)], "readRange": [(2, -2)],
+    "readClause": [(1, -2)], "dimension": [(1, -1), (3, -2)],
     "graphBlock": [(1, -1), (2, -2)], "graphProcs": [(2, -2)],
     "manifest": [(0, -1), (5, -1)],
 }
 INTEGER_INPUTS = {
     "primary": [1, 0], "graphProcs": [0], "graphExpr": [2], "bounds": [2, 2],
-    "readFn": [2], "graphFn": [2], "readRange": [0, 2, 2], "loadProgram": [3],
+    "graphFn": [2], "readRange": [0, 2, 2], "loadProgram": [3],
 }
 # Each listed pair is a value and the requested spelling mode. Include
 # every writer in incremental compiler auditing, even on a warm cache.
@@ -328,9 +328,9 @@ INTEGER_OUTPUTS = {
 }
 # Each root has a fixed reader and depth. Shared clauses normalize
 # graph format versions to 1 so version 2 does not lose a nesting level.
-GRAPH_ROOTS = {"graphFn": (3, 1), "graphBlock": (2, 1),
-               "readIntent": (2, 0), "readFn": (1, 0), "procBlock": (5, 0),
-               "readProof": (2, ["!=", "json", 0]), "readClause": (2, ["!=", "json", 0])}
+GRAPH_ROOTS = {"graphFn": (2, 1), "graphBlock": (2, 1),
+               "readIntent": (2, 0), "readFn": (1, "json"), "procBlock": (5, 0),
+               "readProof": (2, ["!=", "json", 0]), "readClause": (2, "json")}
 EXPRESSION_PROCEDURES = ("make", "readOperands", "parseExpr",
                          "integer", "showNumber", "procExpr", *WORD_INPUTS, *INTEGER_INPUTS, *INTEGER_OUTPUTS, *GRAPH_ROOTS)
 
@@ -1734,7 +1734,7 @@ TOKEN_READERS = {
     "error": ["tokenText"], "readWord": ["tokenKind", "tokenText"],
     "integer": ["tokenText", "tokenKind"],
     "primary": ["tokenKind"] * 2, "procBlock": ["tokenKind", "tokenText", "tokenText"],
-    "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 4,
+    "graphExpr": ["tokenKind", "tokenText"], "graphFn": ["tokenText"] * 3, "readFn": ["tokenText"],
     "readPure": ["tokenText"],
 }
 TOKEN_QUERIES = {
@@ -1743,8 +1743,8 @@ TOKEN_QUERIES = {
     "primary": (1, 1), "parseExpr": (2, 1), "readDeclaration": (1, 0),
     "procBlock": (2, 2), "readProcs": (1, 0), "field": (1, 0), "graphExpr": (1, 0),
     "readParams": (1, 0), "readIntent": (2, 0),
-    "readFn": (4, 0), "graphFn": (5, 0), "readPure": (0, 4), "readProof": (2, 0),
-    "readUpdate": (5, 1), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
+    "readFn": (2, 0), "graphFn": (3, 0), "readPure": (0, 4), "readProof": (2, 0),
+    "readClause": (1, 0), "dimension": (1, 0), "graphBlock": (2, 0), "graphProcs": (1, 1),
     "memberPath": (1, 0), "manifest": (1, 1), "loadProgram": (0, 4),
 }
 TOKEN_PROCEDURES = tuple(dict.fromkeys(("lex", "bounds", "readRange", *TOKEN_READERS, *TOKEN_QUERIES)))
@@ -3441,7 +3441,7 @@ def check_unit_storage(procedures, buffers):
         "readRange": [unit("indexUnit", "i", 1),
                       ["set", at("varUnit", "i"), ["?:", take("null"), 0, call("dimension", 0)]],
                       unit("indexUnit", "i", 1), unit("varUnit", "i", 1)],
-        "readFn": [unit("declaredUnit", "i", 1)], "graphFn": [unit("declaredUnit", "i", 0)],
+        "readFn": [unit("declaredUnit", "i", mode) for mode in (0, 1)],
     })
     separator = call("readWord", ["?:", at("wire"), text(","), text("@")])
     require(bodies["dimension"] == [
@@ -3608,13 +3608,14 @@ def check_declarations(procedures):
         ["if", [">=", reserved, 0], duplicate, []],
         ["var", "inserted", register("buf", "nb", "b")], reject], "graphProcs: incorrect symbol registration")
 
-    clients = {"readIntent": ["s"], "readFn": ["f"], "graphFn": ["f", "s"], "readProcs": ["f"]}
+    clients = {"readIntent": ["s"], "graphFn": ["f", "s", "f"], "readProcs": ["f"]}
     for proc in procedures:
         name = proc["proc"]
         if "readDeclaration" in proc["uses"] or name in clients:
             sites = [s[1:] for s in graph_statements(proc["body"]) if "readDeclaration" in s[0]]
             require(name in clients and sites == [
-                ["var", key, call("readDeclaration", int(key == "s"))] for key in clients[name]],
+                ["set" if name == "graphFn" and key == "f" else "var", key,
+                 call("readDeclaration", int(key == "s"))] for key in clients[name]],
                 name + ": incorrect declaration namespace")
         if "registerSymbol" in proc["uses"]:
             require(name in declarations, name + ": unexpected symbol registration")
@@ -4337,10 +4338,11 @@ def check_token_storage(procedures, buffers):
 
     post = ["?:", at("multiResult", "s"), ["text", "allows"], ["text", "ensures"]]
     check_sites(procedures, "field", {
-        "loadProgram": [field("version")], "readPure": [field("functions")], "readUpdate": [field("updates")],
+        "loadProgram": [field("version")], "readPure": [field("functions")],
         "graphFn": [field("fn", "{"), field("intent", ","), field("arithmetic"), field("unverified"),
                     field("uses", ","), field("inputs", ","), field("output", ","), field("requires"),
-                    field(post), field("id", "{"), field("unit"), field("depends"), field("expr", ","), field("split")],
+                    field("updates"), field(post), field("split")],
+        "readFn": [field("id", "{"), field("unit"), field("depends"), field("expr", ",")],
         "graphProcs": [field("buffers"), field("procedures", ","), field("unverified", "{"),
                        field("proc", ",")],
         "readProcs": [field(key, ",") for key in ("args", "uses", "body")],
@@ -4380,10 +4382,10 @@ def check_token_storage(procedures, buffers):
             reject_if(["==", at("nf"), at("pureCount")], "missing-procedure"), ["do", call("checkProcs")]], []],
         ["return", "seq"]], "incorrect tail restoration")
 
-    # Both readers must stop before indexing with a rejected allocation.
+    # The shared reader must stop before indexing with a rejected allocation.
     # Check the row origin as well as the extent. A shifted window may fit
     # in the global table while silently writing another function's line.
-    reserve = ["var", "i", call("node", "f", cell("nodeCount", "f"),
+    reserve = ["set", "i", call("node", "f", cell("nodeCount", "f"),
                                ["slice", "nodeLine", ["*", "f", 32], 32], row)]
     reject = ["if", ["!", "i"], [["do", call("error", ["text", "limit"])]], []]
     def take(keyword):
@@ -4430,23 +4432,52 @@ def check_token_storage(procedures, buffers):
         ["if", take("i64"), [["set", at("wide", "s"), 1]], [need("i32")]], need(">")], []]
         and intent[-4] == ["if", take("allows"), [["set", at("multiResult", "s"), 1]], [need("ensures")]],
         "readIntent: incorrect width or postcondition mode")
-    require(bodies["readFn"][:3] == [
-        ["var", "skip", take("unverified")], ["var", "dataflow", ["||", "skip", ["!", take("proc")]]],
-        ["if", "dataflow", [need("fn")], []]], "readFn: incorrect form selector")
-    clients = {"readFn": ("dataflow", 2, ["!", "last"]),
-               "graphFn": (["==", "form", ["text", "body"]], 3, "more")}
-    require({p["proc"] for p in procedures if "node" in p["uses"]} == clients.keys(),
-            "unexpected node allocator client")
-    for name, (branch, arm, condition) in clients.items():
-        # Both forms share the proof suffix. Only the dataflow form allocates nodes.
-        require(bodies[name][-3][:2] == ["if", branch], name + ": incorrect definition form")
-        loops = [s[2] for s in bodies[name][-3][arm] if s[:2] == ["while", condition]]
-        statements = list(graph_statements(next(p["body"] for p in procedures if p["proc"] == name)))
-        require(len(loops) == 1 and loops[0][:2] == [reserve, reject]
-                and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "f"] ==
-                    [["var", "f", call("readDeclaration", 0)]]
-                and [s[1:] for s in statements if s[1] in ("var", "set") and s[2] == "i"] == [reserve],
-                name + ": incorrect dataflow node allocation")
+    # Source probes each optional clause. The graph contains either a
+    # single triple or a bracketed sequence with at least two triples.
+    clause = call("readClause", "s")
+    definition = bodies["graphFn"]
+    require(definition[:3] == [["var", "json", ["!=", at("wire"), 0]], ["var", "f", 0], ["var", "dataflow", 1]]
+            and definition[3][:2] == ["if", "json"], "graphFn: incorrect form selector")
+    graph, source = definition[3][2:]
+    require(intent[11] == ["while", clause, []] and graph[20] == [
+        "if", ["==", call("tokenText", current), ["text", "updates"]], [
+            field("updates"), need("["), ["var", "list", take("[")], ["do", clause], ["if", "list", [
+                need(","), ["while", ["||", ["==", at("updateSize", "s"), 1], take(",")],
+                            [need("["), ["do", clause]]], need("]")], []], need(",")], []],
+        "incorrect update list or separator")
+    check_sites(procedures, "readClause", {"readIntent": [["while", clause, []]], "graphFn": [["do", clause]] * 2})
+    declare = ["set", "f", call("readDeclaration", 0)]
+    require(source == [
+        ["var", "skip", take("unverified")], ["set", "dataflow", ["||", "skip", ["!", take("proc")]]],
+        ["if", "dataflow", [need("fn")], []], declare, ["set", at("exempt", "f"), "skip"], need("implements"),
+        ["set", at("contract", "f"), call("readWord", -2)]]
+        and graph[1] == declare and graph[8] == ["set", at("exempt", "f"), ["?:", take("true"), 1, need("false")[1]]]
+        and graph[25:] == [need(","), ["var", "form", call("readWord", -1)], need(":"),
+            ["set", "dataflow", ["!=", "form", ["text", "body"]]],
+            reject_if(["&&", "dataflow", ["!=", "form", ["text", "nodes"]]], "expected-field")],
+        "graphFn: incorrect form selector")
+    nodes = ["do", call("readFn", "f", "json")]
+    check_sites(procedures, "readFn", {"graphFn": [nodes]})
+    require({p["proc"]: p["args"] for p in procedures if p["proc"] in ("readFn", "graphFn", "readClause")} ==
+            {"readFn": ["f", "json"], "graphFn": [], "readClause": ["s"]}, "incorrect declaration reader arguments")
+    require(definition[4] == ["if", "dataflow", [nodes], [
+        reject_if(at("exempt", "f"), "contract"), ["set", at("nodeCount", "f"), 1],
+        ["set", at("body", "f"), ["?:", "json", call("graphBlock", 0, 1), call("procBlock", 0, 1)]],
+        reject_if(["!", at("body", "f")], "missing-return")]], "graphFn: incorrect definition form")
+    require({p["proc"] for p in procedures if "node" in p["uses"]} == {"readFn"}, "unexpected node allocator client")
+    reader = bodies["readFn"]
+    require(reader[1:3] == [["var", "more", 1], ["var", "i", 0]] and reader[3][:2] == ["while", "more"] and
+            reader[3][2][:5] == [reserve, reject,
+                ["if", "json", [field("id", "{")], [["set", "more", ["!", take("return")]],
+                                                   ["if", "more", [need("let")], []]]],
+                ["set", at("nodeIdLine", "i"), ["?:", "more", row, at("nodeLine", "i")]],
+                ["set", at("nodeName", "i"), ["?:", "more", call("readWord", -2), ["text", "result"]]]] and
+            reader[3][2][-1] == ["if", "json", [["set", "more", take(",")]], []] and
+            reader[4] == ["if", "json", [reject_if(["!=", at("nodeName", "i"), ["text", "result"]], "missing-return"),
+                                        need("]")], []] and
+            [s[1:] for s in graph_statements(next(p["body"] for p in procedures if p["proc"] == "readFn"))
+             if s[1] in ("var", "set") and s[2] in ("f", "i")] == [["var", "i", 0], reserve],
+            "readFn: incorrect dataflow node allocation")
 
     # Resolve statement keywords against a single token before any take.
     def keyword(name):
@@ -5040,7 +5071,7 @@ def check_argument_layout(procedures, functions):
         "boundary: incorrect argument guards")
 
 
-HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
+HISTORY_FUNCTIONS = ("sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
                      "writeBound", "projectWrite", "maskWrite", "outsideRegion", "loopPredicate", "loopOperands", "loopTurn")
@@ -5049,6 +5080,17 @@ HISTORY_FUNCTIONS = ("nextIndex", "writeBorrow", "writePosition", "recordWrite",
 def check_write_rules(functions):
     """Both write paths must reserve and publish exactly the same row."""
     rule = contract_rule(functions, HISTORY_FUNCTIONS, "write history")
+    delta = ["-", "name", "candidate"]
+    rule("sameName", [["name", [1, 65535]], ["candidate", [0, 65535]]], [0, 1],
+         ["?:", ["==", ["*", delta, delta], 0], 1, 0], width="i64")
+    # A zero cell has no name. In a malformed declaration repeated
+    # spellings still select the first row, before duplicate diagnostics.
+    target = 0
+    for j in reversed(range(8)):
+        delta = ["-", "name", at("names", j)]
+        target = ["?:", ["==", ["*", delta, delta], 0], ["+", ["*", "owner", 8], j], target]
+    rule("writeTarget", [["names", [0, 65535], [8]], ["owner", [1, 1024]], ["name", [1, 65535]]],
+         [0, 8199], target, uses=["SameName"], width="i64")
     predicate = 0
     for token, code in reversed((("==", 2), ("!=", 5), ("<", 1), ("<=", 3), (">", 4), (">=", 6))):
         value = code if code in (2, 5) else ["?:", ["==", "orderedText", 1], -1, code]
@@ -5207,7 +5249,7 @@ def check_write_history(procedures):
     bodies = {p["proc"]: operations(p["body"]) for p in procedures if p["proc"] in HISTORY_PROCEDURES}
     require(bodies.keys() == set(HISTORY_PROCEDURES), "missing write history procedure")
     for resource, owners in (
-        ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
+        ("writeTarget", {"readClause"}), ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock", "graphBlock"}),
@@ -5244,15 +5286,22 @@ def check_write_history(procedures):
     param, clause = ["+", start, "j"], ["+", base, "k"]
     inputs, total = at("inputs", "s"), at("updateSize", "s")
     desc, name = parameter_row("p"), at("parameter", "p")
-    require(bodies["readClause"][:9] == [
-        fail([">=", total, 16], "at", "update-limit", at("intentName", "s")),
-        ["var", "name", call("readWord", -2)], ["var", "j", 0],
-        ["while", ["&&", ["<", "j", inputs], ["!=", at("parameter", param), "name"]], [advance("j")]],
-        ["var", "p", param], fail(["||", ["==", "j", inputs], ["!", at("extent", desc)]],
-                                   "at", "update-parameter", "name"),
+    require(bodies["readClause"] == [
+        ["var", "at", call("row", "currentToken")], ["var", "json", ["!=", at("wire"), 0]],
+        ["if", ["&&", ["!", "json"], ["!", call("readWord", ["text", "updates"])]], [["return", 0]], []],
+        ["var", "name", ["?:", ["<", total, 16], call("readWord", -2),
+                         call("issue", "at", ["text", "update-limit"], at("intentName", "s"))]],
+        ["var", "p", call("writeTarget", ["slice", "parameter", start, 8], "s", "name")],
+        fail(["||", ["!", "p"], ["!", at("extent", desc)]], "at", "update-parameter", "name"),
         ["var", "u", call("declareWrite", cell("updateSize", "s"), cell("writeCount", "s"),
                           cell("updateCount", "p"), "s")],
-        ["set", at("updateLine", "u"), "at"], ["set", at("updateParam", "u"), "p"]],
+        ["set", at("updateLine", "u"), "at"], ["set", at("updateParam", "u"), "p"],
+        action("need", ["?:", "json", ["text", ","], ["text", "["]]),
+        ["set", at("updateIndex", "u"), call("graphExpr", "json")],
+        ["if", ["!", "json"], [action("need", ["text", "]"])], []],
+        action("need", ["?:", "json", ["text", ","], ["text", "="]]),
+        ["set", at("updateValue", "u"), call("graphExpr", "json")],
+        action("need", ["?:", "json", ["text", "]"], ["text", ";"]]), ["return", 1]],
         "readClause: incorrect write declaration")
 
     path = bodies["checkPath"]

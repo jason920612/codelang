@@ -857,3 +857,37 @@ proc readyTag implements ReadyTag {
     }
     [kind] return kind;
 }
+
+// A squared difference is zero exactly for matching names. It fits
+// i64 and represents a miss without splitting the lookup by order.
+intent SameName<i64>(name: 1..65535, candidate: 0..65535) -> 0..1 {
+    uses [];
+    ensures result == ((name-candidate)*(name-candidate) == 0 ? 1 : 0);
+}
+fn sameName implements SameName {
+    return [name,candidate] = name == candidate ? 1 : 0;
+}
+
+// Names are nonzero and unused cells are zero. Take the first match.
+intent WriteTarget<i64>(names[8]: 0..65535, owner: 1..1024, name: 1..65535) -> 0..8199 {
+    uses [SameName];
+    ensures result == ((name-names[0])*(name-names[0]) == 0 ? owner*8+0 :
+        (name-names[1])*(name-names[1]) == 0 ? owner*8+1 :
+        (name-names[2])*(name-names[2]) == 0 ? owner*8+2 :
+        (name-names[3])*(name-names[3]) == 0 ? owner*8+3 :
+        (name-names[4])*(name-names[4]) == 0 ? owner*8+4 :
+        (name-names[5])*(name-names[5]) == 0 ? owner*8+5 :
+        (name-names[6])*(name-names[6]) == 0 ? owner*8+6 :
+        (name-names[7])*(name-names[7]) == 0 ? owner*8+7 : 0);
+}
+proc writeTarget implements WriteTarget {
+    [sameName,name,names] if (sameName(name,names[0]) == 1) { [owner] return owner*8+0; }
+    [sameName,name,names] if (sameName(name,names[1]) == 1) { [owner] return owner*8+1; }
+    [sameName,name,names] if (sameName(name,names[2]) == 1) { [owner] return owner*8+2; }
+    [sameName,name,names] if (sameName(name,names[3]) == 1) { [owner] return owner*8+3; }
+    [sameName,name,names] if (sameName(name,names[4]) == 1) { [owner] return owner*8+4; }
+    [sameName,name,names] if (sameName(name,names[5]) == 1) { [owner] return owner*8+5; }
+    [sameName,name,names] if (sameName(name,names[6]) == 1) { [owner] return owner*8+6; }
+    [sameName,name,names] if (sameName(name,names[7]) == 1) { [owner] return owner*8+7; }
+    [] return 0;
+}

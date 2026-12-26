@@ -1479,7 +1479,7 @@ def check_expression_mutations(procedures, buffers, mutate_body):
         ("graphExpr", ["call", "parseExpr", 1, 0, 0], ["call", "parseExpr", 1, 0, 1]),
         ("graphExpr", ["call", "graphTag", "k"], 1),
         ("graphExpr", ["==", "form", 11], ["==", "form", 10]),
-        ("readFn", ["call", "graphExpr", 0], ["call", "graphExpr", 1]),
+        ("readFn", ["call", "graphExpr", "json"], ["call", "graphExpr", 1]),
         ("readProof", [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", ["!=", "json", 0]]],
                       [["invExpr", "i", "json", "graphExpr"], "set", ["at", "invExpr", "i"], ["call", "graphExpr", "json"]]),
     ]:
@@ -1993,7 +1993,8 @@ def check_symbol_writes(procedures, specs, buffers):
         *[("traceBindings", "traceDeclare", {"traceRows", "traceSlots"})] * 2]
     reference_writers = {"traceExpr": 1}
     reference_clears = {("traceEmit", "traceRefs"), ("traceDictionary", "traceMode")}
-    node_writers = {(reader, mode) for reader in ("readFn", "graphFn") for mode in ("node", None)}
+    node_writers = {("readFn", "node"), ("graphFn", None)}
+    parameter_writers = 0
     effect_writers = {("bindBuffers", "edgeMode"): ("mergeUse", "idx"),
                       ("checkProcExpr", "edgeMode"): ("mergeUse", "idx"),
                       ("checkProcExpr", "boundaryUse"): ("mergeUse", "g"),
@@ -2044,6 +2045,12 @@ def check_symbol_writes(procedures, specs, buffers):
                 clears -= writes
             else:
                 require(call_writers.pop((caller, callee), None) == writes, "unexpected call list writer")
+        # WriteTarget searches eight cells. A declaration is the only writer,
+        # so the unused suffix stays zero and cannot match a positive name.
+        if "parameter" in writes:
+            require(caller == "readParams" and callee is None and
+                    stmt[1:] == ["set", ["at", "parameter", "p"], ["call", "readWord", -2]], "wrong parameter writer")
+            parameter_writers += 1
         if writes & {"nodeCount", "nodeLine"}:
             require((caller, callee) in node_writers, caller + ": unexpected node allocation")
             node_writers.remove((caller, callee))
@@ -2120,6 +2127,7 @@ def check_symbol_writes(procedures, specs, buffers):
     require(not binding_writers, "missing binding declaration or slot")
     require(not any(reference_writers.values()) and not reference_clears, "missing binding update or cleanup")
     require(not call_writers and not clears, "missing call list publication or cleanup")
+    require(parameter_writers == 1, "missing or repeated parameter writer")
     require(not node_writers, "missing node allocation")
     require(not effect_writers, "missing effect update")
     require(not schedule_writers, "missing schedule or peak update")
@@ -2612,6 +2620,7 @@ def check(source, graph, effects):
                             ("loopPredicate", "inputs"), ("loopPredicate", "output"), ("loopPredicate", "ensures"),
                             ("loopOperands", "inputs"), ("loopOperands", "ensures"),
                             ("loopTurn", "inputs"), ("loopTurn", "ensures"),
+                            ("sameName", "ensures"), ("writeTarget", "inputs"), ("writeTarget", "ensures"),
                             ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
@@ -2897,7 +2906,7 @@ def check(source, graph, effects):
             ("readRange", ["call", "typeToken", "currentToken", "json", ["text", "string"]], 0),
             ("readRange", ["?:", ["call", "readWord", ["text", "null"]], 0, ["call", "dimension", 0]], 0),
             ("readRange", ["slice", "varHi", "i", 1], ["slice", "varLo", "i", 1]),
-            ("graphFn", ["call", "dimension", 0], ["call", "dimension", 1]),
+            ("readFn", ["call", "dimension", 0], ["call", "dimension", 1]),
             ("dimension", ["call", "readWord", ["text", "*"]], ["call", "readWord", ["text", "/"]]),
             ("dimension", [">", "n", 16], [">=", "n", 16]),
             ("measure", [[], "return", 65536], [[], "return", 0]),
@@ -3138,11 +3147,15 @@ def check(source, graph, effects):
             ("readIntent", ["text", "i32"], ["text", "i64"]),
             ("procBlock", ["call", "tokenKind", "ahead"], ["call", "tokenKind", ["at", "currentToken", 0]]),
             ("procBlock", ["!=", ["call", "tokenText", "ahead"], ["text", "["]], 1),
-            ("readFn", ["||", "skip", ["!", ["call", "readWord", ["text", "proc"]]]], "skip"),
+            ("graphFn", ["||", "skip", ["!", ["call", "readWord", ["text", "proc"]]]], "skip"),
             ("readFn", ["slice", "nodeCount", "f", 1], ["slice", "nodeCount", 0, 1]),
-            ("graphFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
+            ("readFn", ["slice", "nodeLine", ["*", "f", 32], 32], ["slice", "nodeLine", "f", 32]),
             ("readFn", ["!", "i"], ["<", "i", 0]),
-            ("graphFn", ["call", "error", ["text", "limit"]], ["call", "put", ["text", "limit"]]),
+            ("readFn", ["call", "error", ["text", "limit"]], ["call", "put", ["text", "limit"]]),
+            ("readFn", ["at", "nodeLine", "i"], ["at", "nodeLine", 0]),
+            ("graphFn", ["call", "readFn", "f", "json"], ["call", "readFn", "f", 1]),
+            ("graphFn", ["==", ["at", "updateSize", "s"], 1], 0),
+            ("readIntent", ["call", "readClause", "s"], 0),
             ("readWord", ["call", "tokenKind", ["at", "currentToken", 0]],
              ["call", "tokenKind", ["at", "tokens", ["at", "cursor", 0]]]),
             ("readWord", ["call", "nameStep", "used", ["call", "byte", ["call", "tokenText", ["at", "currentToken", 0]], "used"], 1],
@@ -3360,7 +3373,9 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_argument_layout(changed, graph["functions"]), name + ": invalid argument selection")
         for name, needle, replacement in [
-            ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", "j", 1]),
+            ("readClause", ["slice", "updateCount", "p", 1], ["slice", "updateCount", 0, 1]),
+            ("readClause", ["slice", "parameter", ["*", "s", 8], 8], ["slice", "parameter", "s", 8]),
+            ("readClause", ["<", ["at", "updateSize", "s"], 16], 1),
             ("checkPath", ["slice", "remainingWrites", "j", 1], ["slice", "remainingWrites", 0, 1]),
             ("proveBlock", ["call", "checkStore", "i", "v", 0, 0, 0, 0], ["call", "checkStore", "i", "v", "i", 0, 0, 0]),
             ("checkStore", ["call", "writeBorrow", "i", "d", "x", "binding"], 1),
@@ -4231,12 +4246,10 @@ def check(source, graph, effects):
         registration = next(f for f in changed if f["fn"] == "registerSymbol")
         registration["updates"][-1][2][-1] = "at"
         rejects(lambda: check_registration(changed), "duplicate may change location")
-        for reader, key in (("readIntent", "s"), ("readFn", "f"), ("readProcs", "f"),
-                            ("graphFn", "f"), ("graphFn", "s")):
+        for reader, index in (("readIntent", 0), ("readProcs", 0), ("graphFn", 0), ("graphFn", 1), ("graphFn", 2)):
             procedures = json.loads(json.dumps(graph["procedures"]))
             body = next(p["body"] for p in procedures if p["proc"] == reader)
-            assignment = next(s for s in graph_statements(body) if s[1:3] == ["var", key]
-                              and "readDeclaration" in s[0])
+            assignment = [s for s in graph_statements(body) if "readDeclaration" in s[0]][index]
             assignment[3][-1] = 1 - assignment[3][-1]
             rejects(lambda: check_declarations(procedures), reader + ": swapped declaration namespace")
         procedures = json.loads(json.dumps(graph["procedures"]))

@@ -22,6 +22,26 @@ def _mul(a, b):
                   for i, j in combinations_with_replacement(range(len(ONE)), 2))
 
 
+def _name_match():
+    # SameName encodes equality as a zero square for WriteTarget.
+    # The branches below use mathematical integers, not machine products.
+    name, candidate = ID, LAST
+    limit = ONE.times(65535)
+    bound = (ONE-name, name-limit, ZERO-candidate, candidate-limit)
+    delta = name-candidate
+    entails(bound, (delta-limit, ZERO-delta-limit+ONE), "name difference")
+    require(65535**2 <= MAX, "name square width")
+    for side in (-1, 1):
+        # For different IDs one of the two signed distances is at least 1.
+        # Both factors of each difference of squares are then nonnegative.
+        t = delta.times(side)
+        entails((*bound, ONE-t), (ONE-t, ZERO-t-ONE, t-limit, ZERO-limit-t), "nonzero name distance")
+        require(_mul(delta, delta) - _mul(ONE, ONE) == _mul(t-ONE, t+ONE)
+                and _mul(limit, limit) - _mul(delta, delta) == _mul(limit-t, limit+t),
+                "name square in 1..65535^2")
+    require(_mul(name-name, name-name) == _mul(ZERO, ZERO), "equal names have zero square")
+
+
 def _span():
     # With opposite coefficients for a sum or equal ones for a difference,
     # the entire variable part cancels, even for normalized fractional axes.
@@ -279,6 +299,7 @@ def _clip():
 
 def prove_products():
     require((MIN, MAX) == (-(1 << 63), (1 << 63) - 1), "signed product width")
+    _name_match()
     _span()
     _extrema()
     _corners()

@@ -793,6 +793,8 @@ unverified proc main() uses [a,b] { [a,b] return a[0]+b[0]; }
          check_declarations, "incorrect symbol registration"),
         ("graphProcs", "bufLine[b, 1]", "bufLine[0 * b, 1]",
          check_declarations, "incorrect symbol registration"),
+        ("readClause", "parameter[(s * 8), 8]", "parameter[((s - 1) * 8), 8]",
+         check_write_history, "incorrect write declaration"),
         ("graphFn", "var s = readDeclaration(1);", "var s = readDeclaration(0);",
          check_declarations, "incorrect declaration namespace"),
         ("guardedFactor", "guardChild(child[(e * 8), 3], e, kind, 1, test)",
