@@ -4,7 +4,7 @@ Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉�
 
 [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
-[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。在 AMD64 Windows 或 Linux 上，只需 Python 和本專案的原始碼與文字種子，就能直接產生兩個平台的執行檔，包含編譯器本身，無需 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
+[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。在 AMD64 Windows 或 Linux 上，使用 `clbuild` 就能從文字種子重建前端，也能直接產生兩個平台的執行檔，不需要 Python 或 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -72,41 +72,56 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 直接產生 AMD64 執行檔
 
-從儲存庫根目錄執行下列指令。AMD64 Windows 和 Linux 只需 Python 3.9 以上的標準函式庫。沒有現成編譯器時，第一次建置會從[文字種子](bootstrap/seed.json)自動建立並核對本機編譯器。Linux 上可將 `python` 改成 `python3`。不指定 `--target` 時，在 AMD64 主機選用本機格式。
+[原生建置工具 clbuild](native/) 和 Codelang 前端 `clc-native` 分工完成驗證和產碼。**首次啟動、日常建置和重建前端都不需要 Python 或 GCC。** 如果手上有完整的原生套件，解壓後直接依 [START.md](native/START.md) 操作。
 
-```sh
-python -B tools/build.py examples/checkout.cl checkout --strict --target windows-amd64 -o build/checkout.exe
-python -B tools/build.py examples/checkout.cl checkout --strict --target linux-amd64 -o build/checkout
+### 從原始碼建立建置工具
+
+從 Git 取得的版本不附執行檔。第一次需要 CMake 3.16 以上及一套 C11 工具鏈來建置 `clbuild`。以下指令在儲存庫根目錄執行，只設定 [native](native/CMakeLists.txt) 子目錄。
+
+Windows AMD64 可使用 Visual Studio 2022 的 C++ 建置工具與 Windows SDK。
+
+```powershell
+cmake -S native -B build/driver -G "Visual Studio 17 2022" -A x64
+cmake --build build/driver --config Release
+.\build\driver\Release\clbuild.exe examples/checkout.cl checkout --strict -o build/checkout.exe
+.\build\checkout.exe 80 30
 ```
 
-在 Windows 執行 `.\build\checkout.exe 80 30`，在 Linux 執行 `./build/checkout 80 30`，結果都是 `50`。從 Windows 複製到 Linux 後若沒有執行權限，先執行 `chmod +x build/checkout`。Windows 使用 PE32+，Linux 使用靜態 ELF64。執行產物本身不需要 Python、`clc` 或 GCC。
+Linux AMD64 可使用 Clang 和系統的 C 函式庫。
 
-[建置工具](tools/build.py) 先用 `clc graph` 驗證完整的原始碼、專案或 JSON 程式圖，再按 `uses` 走訪入口可達的實作。可照常指定 `--clc`、`--require-contracts` 和 `--require-effects`。機器碼在記憶體內編碼和定位，全程不呼叫 C 編譯器、組譯器或連結器。
+```sh
+cmake -S native -B build/driver -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+cmake --build build/driver
+./build/driver/clbuild examples/checkout.cl checkout --strict -o build/checkout
+./build/checkout 80 30
+```
 
-- 支援有契約的 `fn`、`proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。預設要求整份程式不含豁免或原始緩衝區。`--strict` 另要求答案唯一。選用 C 後端請明列 `--cc gcc`，不能同時指定 `--target`。
+兩者都應得到 `50`。第一次編譯時，工具從[文字種子](bootstrap/seed.json)產生本機前端，要求它從[編譯器原始碼](compiler/compiler.cl)和種子分別產生相同的程式圖，並檢查兩個嚴格的後端契約專案。之後使用 `build/clc-native.exe` 或 `build/clc-native`，每次都先核對其摘要。也可用 `--clc 路徑` 指定其他可信任的前端。
+
+執行 `cmake --install build/driver --config Release --prefix build/portable` 可以製作同平台的離線套件。將整個目錄複製到另一台同平台電腦，它就能從文字種子啟動。Linux 主機須提供與建置工具相容的 C 函式庫。使用 `ctest --test-dir build/driver -C Release --output-on-failure` 可在清空 `PATH` 的環境驗收建置流程。
+
+### 交叉建置與自舉
+
+以下使用 Linux 的路徑。Windows 可將 `./build/driver/clbuild` 換成 `.\build\driver\Release\clbuild.exe`，本機的前端檔名加上 `.exe`。
+
+```sh
+./build/driver/clbuild examples/checkout.cl checkout --strict --target windows-amd64 -o build/checkout.exe
+./build/driver/clbuild examples/checkout.cl checkout --strict --target linux-amd64 -o build/checkout
+./build/driver/clbuild bootstrap
+./build/driver/clbuild compiler/compiler.cl main --allow-procedures -o build/clc-next
+./build/clc-next check examples/strings.cl --strict
+```
+
+- 可省略 `--target` 以選用本機格式。Windows 使用 PE32+，Linux 使用靜態 ELF64。從 Windows 複製到 Linux 後若沒有執行權限，先執行 `chmod +x build/checkout`。執行產物本身不需要編譯器或開發工具。
+- `clc graph` 每次驗證完整的原始碼、專案或 JSON 程式圖，支援 `--require-contracts` 和 `--require-effects`。產碼只沿著入口的明列依賴走訪，直接在記憶體中編碼和連結。每個輸出最多保留一份 [機器碼快取](#原生增量編譯)。原生前端目前每次重做證明。
+- 支援 `fn`、有契約的 `proc`、i32、i64、字串、條件、迴圈、陣列、切片與更新。預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。明確選用 `--allow-procedures` 可編譯以零參數 `unverified proc` 為入口的程式，仍然拒絕 `unverified fn`。兩個選項互斥。
 - 命令列參數按形參順序傳入，陣列每個元素占一個參數。數量、範圍或前置條件不符時，程式以狀態 2 結束，沒有標準輸出。成功時先輸出結果，再按形參順序輸出每個受更新陣列的完整終值。字串保留原始位元組，兩平台均在整筆結果後附加 LF。
-- 以啟用本機快取的 Windows C 版 `clc` 建置時，可重用 `.clcache` 證明快取。兩個平台都能按函數重用 `.clpack` 中的機器碼。直接產碼不建立中間 C 原始檔、組合語言檔或逐函數物件檔。
-- 契約證明涵蓋程式圖、部分 AMD64 指令欄位、兩個平台的標頭欄位與對齊計算。Python 後端和兩個平台的啟動程式仍需信任，尚未證明產物和程式圖等價。詳見[編譯器審查](AUDIT.md)。
-
-### 不用 GCC 重建編譯器
-
-若想單獨建立或更新本機編譯器，執行第一條指令。它先核對種子摘要與豁免清單，再用新編譯器分別驗證原始碼和種子。兩者的程式圖必須一致。第二條指令用新編譯器建立下一代，第三條示範交叉建置。在 Linux 上將下列 `build/clc-native.exe` 改成 `build/clc-native`。
-
-```sh
-python -B tools/bootstrap_native.py
-python -B tools/build.py compiler/compiler.cl main --allow-procedures --clc build/clc-native.exe -o build/clc-next.exe
-python -B tools/build.py examples/checkout.cl checkout --strict --clc build/clc-next.exe --target linux-amd64 -o build/checkout
-```
-
-建置工具優先使用 `--clc` 指定的檔案。沒有指定時，先找 `build/clc.exe` 或 `build/clc`，然後找 `build/clc-native.exe` 或 `build/clc-native`。原生建置在兩者皆不存在時自動啟動。請使用可信任的儲存庫及本機建置目錄，更新原始碼後可用上面的第一條指令重新核對並更新原生版本。
-
-原生 `clc` 可獨立驗證、查詢依賴及執行程式。產生執行檔時仍由 Python 標準函式庫和專案中的後端負責指令編碼及連結。原生 `clc` 每次重做證明，在 Windows 收到 `--incremental` 時會提示 `cache unavailable, full compilation`。機器碼仍可從單一 `.clpack` 重用。
-
-編譯器原始碼仍有明列豁免的程序，所以用 `tools/build.py` 自舉時須加 `--allow-procedures`。這個選項要求零參數的 `unverified proc` 入口，允許原始緩衝區及程序呼叫，依然拒絕 `unverified fn`。它不能和 `--strict` 或 `--cc` 並用。建置編譯器時會自動核對契約、副作用及豁免清單。一般有契約的程式不需要這個選項。
+- 自舉編譯器仍含豁免程序。建置時核對已審查版本的程式圖、契約、副作用、豁免清單和兩平台映像摘要。`clbuild` 本身由 C11 撰寫，目前仍須信任它的產碼、連結、檔案操作及啟動程式。詳見[編譯器審查](AUDIT.md)。
+- 以下的 Python 工具保留給開發者做獨立交叉比對與額外稽核，也可[選用 C 後端](#選用-c-後端)。一般原生建置可以跳過這些步驟。
 
 ### 核對執行檔格式
 
-[格式專案](compiler/images.clproj)用嚴格契約定義 [PE32+](compiler/pe64.cl)、[ELF64](compiler/elf64.cl) 的標頭與[對齊規則](compiler/image_layout.cl)。建置工具從[固定的契約](compiler/image_contracts.json)讀取欄位算式，直接在記憶體中建立標頭。下列命令核對契約、反解實際檔案格式，並比對欄位算式、直譯和原生執行結果。在 Linux 上將 `build/clc-native.exe` 改成 `build/clc-native`。
+[格式專案](compiler/images.clproj)用嚴格契約定義 [PE32+](compiler/pe64.cl)、[ELF64](compiler/elf64.cl) 的標頭與[對齊規則](compiler/image_layout.cl)。`clbuild` 在 C 內實作這些欄位。另有獨立的 Python 工具從[固定的契約](compiler/image_contracts.json)讀取欄位算式，直接在記憶體中建立標頭。下列命令核對契約、反解實際檔案格式，並比對欄位算式、直譯和原生執行結果。在 Linux 上將 `build/clc-native.exe` 改成 `build/clc-native`。
 
 ```sh
 build/clc-native.exe check compiler/images.clproj --strict
@@ -117,7 +132,7 @@ python -B tests/amd64_images.py build/clc-native.exe
 
 ### 重建 AMD64 指令欄位
 
-普通建置使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
+`clbuild` 實作相同的欄位算式。Python 比對工具使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
 
 ```sh
 python -B tools/bootstrap_amd64.py
@@ -128,7 +143,7 @@ python -B tests/amd64_fields.py
 
 ## 在本機試用
 
-以下指令適用於本機的 PowerShell 7、MSYS2 UCRT64 GCC、CMake 和 Ninja。工作目錄為 `E:\codelang`。
+以下是選用的 C 參考版與完整開發者驗收流程。日常原生建置見[直接產生 AMD64 執行檔](#直接產生-amd64-執行檔)。以下指令適用於本機的 PowerShell 7、MSYS2 UCRT64 GCC、CMake 和 Ninja。工作目錄為 `E:\codelang`。
 
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
@@ -542,7 +557,7 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 只改子函數本體且介面不變時，呼叫端可沿用舊機器碼，連結時會依新配置重填位址。遺失或損壞執行檔時，可從有效物件包重新連結。改變目標、編譯器或後端實作會重新編譯。`--clean` 略過舊快取。
 
-每個輸出只保留一份 `.clpack`，原生格式壓縮前後均以 8 MiB 為限，超過會略過儲存。切換到 C 後端時會換用該後端的格式。請只在可信任的本機建置目錄重用物件包，檔案摘要無法驗明提供者。
+每個輸出只保留一份 `.clpack`。`clbuild` 採用未壓縮的二進位格式，超過 8 MiB 會略過儲存。不同建置工具會各自重建相符的格式。請只在可信任的本機建置目錄重用物件包，檔案摘要無法驗明提供者。
 
 ### 選用 C 後端
 
@@ -1397,7 +1412,8 @@ ensures result >= x && result >= y && result >= z &&
 | `tools/prove_capture.py`、`tools/prove_capture_cache.py` | 輸出容量、擁有權移交、超限串流及快取欄位檢查 |
 | `tools/prove_cache_rows.py`、`tools/prove_cache_commit.py`、`tools/prove_cache_file.py` | 快取記錄的解析、排序、重排後的完整比對、提交與檔案替換 |
 | `tools/prove_stream.py`、`tools/prove_strings.py` | 來源與契約檔讀取、數字、診斷、呼叫深度及跳脫字元檢查 |
-| `tools/build.py` | 直接產生 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
+| `native/` | 獨立建置工具、AMD64 產碼、系統介面、連結與快取 |
+| `tools/build.py` | 用 Python 獨立比對 AMD64 執行檔，或以 `--cc` 選用 C 後端與物件重用 |
 | `tools/native.py`、`tools/amd64.py`、`tools/amd64_io.py`、`tools/amd64_cache.py` | 從已驗證的程式圖產生指令，處理原生增量編譯、連結及命令列輸入輸出 |
 | `tools/amd64_procedures.py`、`tools/amd64_pool.py`、`tools/amd64_stream.py`、`tools/amd64_system.py` | 程序入口、契約呼叫檢查、文字表、輸出及系統介面 |
 | `compiler/amd64.cl`、`tools/amd64_fields.py`、`tools/bootstrap_amd64.py` | 指令欄位契約、表格載入與原生重建 |

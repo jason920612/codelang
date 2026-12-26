@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(codelang VERSION 1.242.0 LANGUAGES C)
+project(codelang VERSION 1.243.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(COMPILER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/compiler/compiler.cl")
@@ -150,6 +150,9 @@ if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_BUILD_TYPE STREQUAL "R
 endif()
 
 enable_testing()
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_subdirectory(native)
+endif()
 add_custom_target(check-reference
   COMMAND "${CMAKE_COMMAND}" "-DREFERENCE=$<TARGET_FILE:clc-reference>" "-DCC=${CMAKE_C_COMPILER}"
     "-DCLC=$<TARGET_FILE:clc>" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
