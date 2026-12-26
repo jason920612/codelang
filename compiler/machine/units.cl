@@ -36,6 +36,8 @@ unverified proc measure(e,f) uses [realSpelling,strings,ownedText,extent,stringR
     [target,e] var d = target[e];
     [k] if (k=="num") { [d] return d ? d : 65536; }
     [k] if (k=="call") {
+        // A checked reserve guard repeats the declaration's operands.
+        [d] if (!d) { [] return 0; }
         [spec,d] var s = spec[d];
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
@@ -120,6 +122,7 @@ unverified proc classifyNode(e,f) uses [op,loc,val,realText,spec,target,count,ch
     [k] if (k=="text") { [] return 0; }
     [k] if (k=="num") { [realText,e] return realText[e]!=0; }
     [k] if (k=="call") {
+        [target,e] if (!target[e]) { [] return 0; }
         [spec,target,e] var s = spec[target[e]];
         [] var j = 0;
         [j,count,e] while (j<count[e]) {

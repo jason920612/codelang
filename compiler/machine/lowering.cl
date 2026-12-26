@@ -63,28 +63,28 @@ fn mCacheRow implements MachineCacheRow {
 // Intern handles cannot cross requests. A checked body calls only these
 // runtime symbols. Encode names even if a separate build has not emitted
 // the runtime yet. An unknown name prevents reuse of this fragment.
-intent MachineRuntimeCode(name:string) -> -8..0 {
+intent MachineRuntimeCode(name:string) -> -9..0 {
     uses [];
     ensures result==(name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
         name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 :
-        name=="alloc" ? -7 : name=="free" ? -8 : 0);
+        name=="alloc" ? -7 : name=="free" ? -8 : name=="try_heap" ? -9 : 0);
 }
 fn mRuntimeCode implements MachineRuntimeCode {
     return [name] = name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
         name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 :
-        name=="alloc" ? -7 : name=="free" ? -8 : 0;
+        name=="alloc" ? -7 : name=="free" ? -8 : name=="try_heap" ? -9 : 0;
 }
 
-intent MachineRuntimeName(code:-8..-1) -> string {
+intent MachineRuntimeName(code:-9..-1) -> string {
     uses [MachineRuntimeCode];
     ensures result==(code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
         code== -4 ? "compare" : code== -5 ? "join" : code== -6 ? "span" :
-        code== -7 ? "alloc" : "free");
+        code== -7 ? "alloc" : code== -8 ? "free" : "try_heap");
 }
 proc mRuntimeName implements MachineRuntimeName {
     [code] var name:string = code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
         code== -4 ? "compare" : code== -5 ? "join" : code== -6 ? "span" :
-        code== -7 ? "alloc" : "free";
+        code== -7 ? "alloc" : code== -8 ? "free" : "try_heap";
     [mRuntimeCode,name,code] assert mRuntimeCode(name)==code;
     [name] return name;
 }
@@ -488,7 +488,7 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -534,7 +534,22 @@ unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPai
                 }
                 [mMark,branch] mMark(branch);
             }
-            [mExpr,f,e] mExpr(f,e);
+            [yes,i] var destDecl = yes[i];
+            [k,heapCells,destDecl,memOffset] if (k=="if" && heapCells[destDecl] && memOffset[destDecl]) {
+                // Reject overflow and shrinkage before any allocation.
+                // The success arm starts with this exact declaration.
+                [mEmit,mLocal,lengthSlot,destDecl] mEmit(mLocal(lengthSlot[destDecl],0));
+                [mImm] mImm(1,1048576);
+                [mRip,branch] mRip("cmp rax rcx ja",branch);
+                [mEmit,mRR] mEmit(mRR(137,1,0));
+                [rhs,destDecl] var init = rhs[destDecl];
+                [op,init] if (op[init]=="id") {
+                    [mEmit,mLocal,lengthSlot,target,init] mEmit(mLocal(lengthSlot[target[init]],0));
+                    [mRip,branch] mRip("cmp rax rcx ja",branch);
+                }
+                [mRip] mRip("call","try_heap");
+                [mEmit,mLocal,n] mEmit(mLocal(n,1));
+            } else { [mExpr,f,e] mExpr(f,e); }
             [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
             [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
             [k] if (k=="while") { [mRip,branch] mRip("jmp",branch); }
@@ -573,15 +588,30 @@ unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPai
                             // Other paths may still own the source. Clear
                             // only the pointer on this path, so every exit
                             // can run the same zero-aware cleanup.
-                            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            [memOffset,i] if (memOffset[i]) {
+                                // Copy the old prefix. Both operating systems
+                                // supply zero-filled pages for the extension.
+                                [mEmit,mLocal,n] mEmit(mLocal(n,0));
+                                [mEmit,mRR] mEmit(mRR(137,7,0));
+                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
+                                [mEmit,mRR] mEmit(mRR(137,6,0));
+                                [mEmit,mLocal,lengthSlot,target,e] mEmit(mLocal(lengthSlot[target[e]],0));
+                                [mEmit,mRR] mEmit(mRR(137,1,0));
+                                [mRaw] mRaw("f3 48 a5");
+                                [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
+                            } else {
+                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
+                                [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            }
                             [mImm] mImm(0,0);
                             [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
                         } else {
-                            [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
-                            [mEmit,mRR] mEmit(mRR(137,1,0));
-                            [mRip] mRip("call","alloc");
-                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            [memOffset,i] if (!memOffset[i]) {
+                                [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
+                                [mEmit,mRR] mEmit(mRR(137,1,0));
+                                [mRip] mRip("call","alloc");
+                                [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            }
                         }
                         [mHeapLive,n,i] mHeapLive[n] = i;
                         [mHeapUse] mHeapUse[0] = 1;
@@ -649,7 +679,7 @@ unverified proc mBlock(f,i,n) uses [spec,updateSize,updateIndex,mPairMemory,mPai
 
 // Code is local to a single build session with one fixed target. Each
 // 256-, 512- or 1024-cell row holds a length, label count and bytes or relocation markers.
-// A negative cell replaces four bytes. -1..-8 encode runtime names,
+// A negative cell replaces four bytes. -1..-9 encode runtime names,
 // -65537..-69632 checked calls, -100001..-108192 fresh allocations,
 // -368930..-631070 literal references, and delta-2000000 local jumps.
 // Unreachable functions never publish a key. A key and its bytes are
@@ -732,9 +762,9 @@ unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot
                     [word] if (word< -1000000) {
                         [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
-                        [word,mRuntimeName] var symbol = word>= -8 ? mRuntimeName(word) : -word;
+                        [word,mRuntimeName] var symbol = word>= -9 ? mRuntimeName(word) : -word;
                         // A replayed allocation still needs its runtime.
-                        [word] if (word== -7) { [mHeapUse] mHeapUse[0] = 1; }
+                        [word] if (word== -7 || word== -9) { [mHeapUse] mHeapUse[0] = 1; }
                         [word] if (word<= -100001) {
                             [mResourceAt,word,anchor] var source = mResourceAt(word,anchor);
                             [source,op] if (!source || source>0 && op[source]!="text") {

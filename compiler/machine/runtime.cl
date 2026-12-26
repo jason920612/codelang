@@ -880,14 +880,19 @@ unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mR
 // has an address and the system returns each mapping when it is freed.
 // Both entries preserve all registers other than RAX, RCX and RDX.
 unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
+    [mWindows] if (mWindows[0]) { [mImports] mImports(1); }
+    // Both entries share the same mapping code. Only an unconditional
+    // allocation treats a null result as fatal.
+    [mMark] mMark("alloc");
+    [mRip] mRip("call","try_heap");
+    [mRip] mRip("test rax je","heap_fail");
+    [mRaw] mRaw("c3");
+    [mMark] mMark("try_heap");
     [mWindows] if (mWindows[0]) {
-        [mImports] mImports(1);
-        [mMark] mMark("alloc");
         [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
         // VirtualAlloc(NULL, bytes, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)
         [mRaw] mRaw("488d14cd08000000 31c9 41b800300000 41b904000000");
         [mApi] mApi("VirtualAlloc");
-        [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_fail");
         [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158 c3");
         [mMark] mMark("free");
         [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");
@@ -909,11 +914,12 @@ unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
         [mApi] mApi("WriteFile");
         [mRip] return mRip("jmp","bad");
     }
-    [mMark] mMark("alloc");
     // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
     [mRaw] mRaw("56 57 4150 4151 4152 4153 488d34cd08000000 31ff ba03000000");
     [mRaw] mRaw("41ba22000000 4983c8ff 4531c9 b809000000 0f05 483d00f0ffff");
-    [mRip] mRip("ja","heap_fail");
+    [mRip] mRip("jbe","heap_ok");
+    [mRaw] mRaw("31c0");
+    [mMark] mMark("heap_ok");
     [mRaw] mRaw("415b 415a 4159 4158 5f 5e c3");
     [mMark] mMark("free");
     [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");

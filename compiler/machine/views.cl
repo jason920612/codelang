@@ -246,6 +246,14 @@ unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,
         [start] return start;
     }
     [env,frame,lengthSlot,d] var n = env[frame+lengthSlot[d]];
+    // A successful reserve bounds the actual length even when its
+    // parameter spans all nonnegative i64 values. An ordered single
+    // index below that length is inside the allocation as well.
+    [physical,dynamic,width,lo,start,limit,compareValues,n,loc,e] if (!physical && dynamic &&
+        width==1 && lo[start]>=0 && lo[start]<=limit && compareValues(start,n,1,loc[e],0,0)) {
+        [narrow,lo,start,hi,limit] narrow(lo[start,1],hi[start,1],0,limit);
+        [start] return start;
+    }
     [physical] if (physical) {
         [width,start,add,interval,loc,e] var last = width==1 ? start : add(start,interval(width-1,0,2),1,loc[e]);
         [compareValues,last,n,loc,e,inRange,add] if (compareValues(last,n,1,loc[e],0,0) ||
