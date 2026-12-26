@@ -4,7 +4,7 @@ Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉�
 
 [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
-[編譯器原始碼](compiler/compiler.cl) 可重建自身、讀寫程式圖及產生 C11。在 AMD64 Windows 或 Linux 上，使用 `clbuild` 就能從文字種子重建前端，也能直接產生兩個平台的執行檔，不需要 Python 或 GCC。目前仍是實驗版，編譯器本身尚有豁免程序，不適合用於金融實盤。
+[自舉編譯器 clself](compiler/self.clproj) 以 Codelang 撰寫。Windows 和 Linux AMD64 上，驗證、產生機器碼、連結和重建編譯器都由同一個程式完成。首次啟動需要一個可信任的 Codelang 種子，套件內已附。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -72,11 +72,41 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 直接產生 AMD64 執行檔
 
-[原生建置工具 clbuild](native/) 和 Codelang 前端 `clc-native` 分工完成驗證和產碼。**首次啟動、日常建置和重建前端都不需要 Python 或 GCC。** 如果手上有完整的原生套件，解壓後直接依 [START.md](native/START.md) 操作。
+### 只用 Codelang 重建編譯器
 
-### 從原始碼建立建置工具
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244/codelang-1.244-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244/codelang-1.244-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[種子摘要](bootstrap/self.sha256)。
 
-從 Git 取得的版本不附執行檔。第一次需要 CMake 3.16 以上及一套 C11 工具鏈來建置 `clbuild`。以下指令在儲存庫根目錄執行，只設定 [native](native/CMakeLists.txt) 子目錄。
+Windows PowerShell
+
+```powershell
+.\clself.exe build examples/checkout.cl checkout --strict -o checkout.exe
+.\checkout.exe 80 30
+.\clself.exe build compiler/self.clproj machine --allow-procedures --self -o next.exe
+.\next.exe build examples/checkout.cl checkout --target linux-amd64 -o checkout
+```
+
+Linux
+
+```sh
+./clself build examples/checkout.cl checkout --strict -o checkout
+./checkout 80 30
+./clself build compiler/self.clproj machine --allow-procedures --self -o next
+./next build examples/checkout.cl checkout --target windows-amd64 -o checkout.exe
+```
+
+第二行會輸出 `50`，第三行重建整個編譯器，第四行用新一代做交叉編譯。[套件說明](bootstrap/SELF.md) 包含三代比對方式。
+
+- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個輸出上限為 2 MiB，沒有中間檔或增量快取。
+- `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
+- 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
+- `clself` 另支援 `check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`exemptions` 和兩種基準預覽。要使用以下章節的 `clc context` 或 `clc run`，可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
+- 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
+
+### 選用的 C11 建置工具
+
+[clbuild](native/) 為保留物件快取的獨立工具，有自己的[離線說明](native/START.md)。以下的 C11 建置方式僅適用於它。使用 `clself` 可直接跳過此節和後面的 Python 核對工具。
+
+從原始碼重建這個選用工具，需要 CMake 3.16 以上及一套 C11 工具鏈來建置 `clbuild`。以下指令在儲存庫根目錄執行，只設定 [native](native/CMakeLists.txt) 子目錄。
 
 Windows AMD64 可使用 Visual Studio 2022 的 C++ 建置工具與 Windows SDK。
 
@@ -100,7 +130,7 @@ cmake --build build/driver
 
 執行 `cmake --install build/driver --config Release --prefix build/portable` 可以製作同平台的離線套件。將整個目錄複製到另一台同平台電腦，它就能從文字種子啟動。Linux 主機須提供與建置工具相容的 C 函式庫。使用 `ctest --test-dir build/driver -C Release --output-on-failure` 可在清空 `PATH` 的環境驗收建置流程。
 
-### 交叉建置與自舉
+### clbuild 的交叉建置與自舉
 
 以下使用 Linux 的路徑。Windows 可將 `./build/driver/clbuild` 換成 `.\build\driver\Release\clbuild.exe`，本機的前端檔名加上 `.exe`。
 
@@ -544,6 +574,8 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 ## 日常增量建置
 
+本節的證明快取適用於搭配本機快取執行期的 C 參考版。
+
 在 Windows 上，將 `--incremental 路徑.clcache` 放在指令最後。第一次會建立快取，之後同一份程式可在 `check`、`contracts`、`context`、`emit-c`、`graph`、`source` 和 `run` 間共用。省略選項可從頭驗證，完全不讀寫快取。
 
 ```powershell
@@ -553,7 +585,7 @@ AI 要建立全專案索引時，可以一次讀取所有函數的變數依賴�
 
 ### 原生增量編譯
 
-兩個 AMD64 平台都可重複使用[直接產碼指令](#直接產生-amd64-執行檔)。以 `checkout` 為例，第一次建置會顯示 `compiled=2 reused=0 linked=1`，未改程式再建置會顯示 `compiled=0 reused=2 linked=0`。這裡只計算入口可達的函數與程序。入口包裝與共用常式在連結時處理。每次仍會核對依賴、專案政策及指定的基準。
+以下增量編譯數據適用於選用的 [clbuild](native/) 和 Python 工具。自舉版 `clself` 目前每次完整建置。以 `checkout` 為例，第一次建置會顯示 `compiled=2 reused=0 linked=1`，未改程式再建置會顯示 `compiled=0 reused=2 linked=0`。這裡只計算入口可達的函數與程序。入口包裝與共用常式在連結時處理。每次仍會核對依賴、專案政策及指定的基準。
 
 只改子函數本體且介面不變時，呼叫端可沿用舊機器碼，連結時會依新配置重填位址。遺失或損壞執行檔時，可從有效物件包重新連結。改變目標、編譯器或後端實作會重新編譯。`--clean` 略過舊快取。
 
@@ -603,6 +635,8 @@ python tools/build.py compiler/compiler.cl main --cc gcc -o build/clc-dev.exe
 - 可用 `--clc` 和 `--cc` 指定編譯器路徑。原生快取會比對指定 C 編譯器的路徑與檔案內容。只改檔案時間仍可重用，替換內容會重編。更換系統標頭、函式庫或該編譯器在背後呼叫的工具後，請用 `--clean` 重建。
 
 ## 如何重建自己
+
+AMD64 原生自舉見[只用 Codelang 重建編譯器](#只用-codelang-重建編譯器)。以下為選用的 C 參考版程序。
 
 | 產物 | 由誰編譯 compiler.cl |
 |---|---|

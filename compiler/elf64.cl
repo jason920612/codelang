@@ -4,7 +4,7 @@
 
 // ELF64, little endian, ET_DYN / EM_X86_64. The program header table
 // follows this 64-byte header. Execution begins at the second page.
-intent ElfHeader<i64>(words[16]: 0..4294967295, count: 3..4) -> 0..0 {
+intent ElfHeader<i64>(words[16]: 0..4294967295, fieldCount: 3..4) -> 0..0 {
     uses [];
     updates words[0] = 127 + 69 * 256 + 76 * 65536 + 70 * 16777216;
     updates words[1] = 2 + 256 + 65536;
@@ -13,7 +13,7 @@ intent ElfHeader<i64>(words[16]: 0..4294967295, count: 3..4) -> 0..0 {
     updates words[6] = 4096;
     updates words[8] = 64;
     updates words[13] = 64 + 56 * 65536;
-    updates words[14] = count;
+    updates words[14] = fieldCount;
     ensures result == 0;
 }
 proc elfHeader implements ElfHeader {
@@ -24,25 +24,25 @@ proc elfHeader implements ElfHeader {
     [words] words[6] = 4096;
     [words] words[8] = 64;
     [words] words[13] = 3670080;
-    [words,count] words[14] = count;
+    [words,fieldCount] words[14] = fieldCount;
     [] return 0;
 }
 
 // Read-only PT_LOAD covers just the header and program header table.
-intent ElfHeaderLoad<i64>(words[14]: 0..4294967295, count: 3..4) -> 0..0 {
+intent ElfHeaderLoad<i64>(words[14]: 0..4294967295, fieldCount: 3..4) -> 0..0 {
     uses [];
     updates words[0] = 1;
     updates words[1] = 4;
-    updates words[8] = 64 + 56 * count;
-    updates words[10] = 64 + 56 * count;
+    updates words[8] = 64 + 56 * fieldCount;
+    updates words[10] = 64 + 56 * fieldCount;
     updates words[12] = 4096;
     ensures result == 0;
 }
 proc elfHeaderLoad implements ElfHeaderLoad {
     [words] words[0] = 1;
     [words] words[1] = 4;
-    [words,count] words[8] = 64 + 56 * count;
-    [words,count] words[10] = 64 + 56 * count;
+    [words,fieldCount] words[8] = 64 + 56 * fieldCount;
+    [words,fieldCount] words[10] = 64 + 56 * fieldCount;
     [words] words[12] = 4096;
     [] return 0;
 }

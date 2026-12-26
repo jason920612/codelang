@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.244
+
+[由 Codelang 建置整個原生編譯器](AUDIT.md#1244-全程由-codelang-建置)。從單一種子直接驗證、組譯、連結和重建 Windows 及 Linux AMD64 執行檔。自舉新增逐程序豁免基準，兩平台三代及交叉產物一致。[驗收](AUDIT.md#1244-自舉及跨平台驗收)
+
 ## 1.243
 
 [獨立原生建置工具](AUDIT.md#1243-獨立原生建置工具)。用原生 clbuild 從文字種子建立 Windows 和 Linux 的 AMD64 前端，日常建置與自舉不依賴 Python 或 GCC。[驗收](AUDIT.md#1243-無外部工具的自舉驗收)

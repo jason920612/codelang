@@ -15,7 +15,7 @@ COMPILER = Path(__file__).resolve().parents[1] / "compiler"
 SOURCES = tuple(COMPILER / f for f in ("images.clproj", "image_layout.cl", "pe64.cl",
                                        "elf64.cl", "image_contracts.json"))
 PROJECT, CONTRACTS = SOURCES[0], SOURCES[-1]
-DIGEST = "bd607b2749b9df160c882f70a0a3a9f06963068d50aee4e715a48bd0e8ba79d6"
+DIGEST = "1533844b83a600687acd6eab2b204ee82e6f83df14044ec12998831c17a2287f"
 OPS = {"+": operator.add, "*": operator.mul, "/": operator.floordiv,
        "%": operator.mod, "==": operator.eq, ">": operator.gt}
 

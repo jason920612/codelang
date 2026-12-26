@@ -23,12 +23,12 @@ intent RegBytes<i64>(reg: 0..15) -> 20272008352256088..21459485323122527 {
                       + ((80 + reg % 8) * 256 + 88 + reg % 8);
 }
 fn regBytes implements RegBytes {
-    let high [reg] = reg / 8;
-    let low [reg] = reg % 8;
-    let rip [high,low] = (72 + 4 * high) * 256 + 5 + 8 * low;
-    let mov [high,low] = (72 + high) * 256 + 192 + low;
-    let stack [low] = (80 + low) * 256 + 88 + low;
-    return [rip,mov,low,stack] = ((rip * 65536 + mov) * 256 + 184 + low) * 65536 + stack;
+    let fieldHigh [reg] = reg / 8;
+    let fieldLow [reg] = reg % 8;
+    let rip [fieldHigh,fieldLow] = (72 + 4 * fieldHigh) * 256 + 5 + 8 * fieldLow;
+    let mov [fieldHigh,fieldLow] = (72 + fieldHigh) * 256 + 192 + fieldLow;
+    let stack [fieldLow] = (80 + fieldLow) * 256 + 88 + fieldLow;
+    return [rip,mov,fieldLow,stack] = ((rip * 65536 + mov) * 256 + 184 + fieldLow) * 65536 + stack;
 }
 
 // Second opcode bytes after 0F for Jcc and SETcc.

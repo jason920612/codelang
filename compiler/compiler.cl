@@ -19,8 +19,12 @@ project [
     "symbols.cl",
     "unit_rules.cl",
     "format.cl",
+    "format_legacy.cl",
+    "format_source.cl",
+    "format_entry.cl",
     "syntax.cl",
     "procedures.cl",
+    "c_procedures.cl",
     "functions.cl",
     "wide.cl",
     "verify.cl",
@@ -31,13 +35,22 @@ project [
     "units.cl",
     "effects.cl",
     "emit.cl",
+    "c_emit.cl",
     "module.cl",
     "run.cl",
+    "run_entry.cl",
+    "memory.cl",
+    "interpret.cl",
     "graph.cl",
+    "context.cl",
     "trace.cl",
+    "calls.cl",
+    "trace_sites.cl",
     "project.cl",
     "incremental.cl",
-    "cli.cl"
+    "c_incremental.cl",
+    "cli.cl",
+    "commands.cl"
 ];
 contracts "contracts.json";
 effects "effects.json";

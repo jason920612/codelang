@@ -1,37 +1,37 @@
 // Each call supplies the actual remainder from rounding up. The exact
 // reconstruction and the remainder bound prove coverage and minimality
 // without enumerating sizes. These helpers are only used in assertions.
-intent PageExtent<i64>(size:0..4294967295, rounded:0..4294967296, tail:0..4095) -> 0..1 {
+intent PageExtent<i64>(fieldSize:0..4294967295, rounded:0..4294967296, tail:0..4095) -> 0..1 {
     uses [];
-    requires rounded + tail == size + 4095;
-    ensures result == 1 && size <= rounded && rounded < size + 4096;
+    requires rounded + tail == fieldSize + 4095;
+    ensures result == 1 && fieldSize <= rounded && rounded < fieldSize + 4096;
 }
 proc pageExtent implements PageExtent {
-    [size,rounded] assert size <= rounded && rounded < size + 4096;
+    [fieldSize,rounded] assert fieldSize <= rounded && rounded < fieldSize + 4096;
     [] return 1;
 }
 
-intent FileExtent<i64>(size:0..4294967295, rounded:0..4294967296, tail:0..511) -> 0..1 {
+intent FileExtent<i64>(fieldSize:0..4294967295, rounded:0..4294967296, tail:0..511) -> 0..1 {
     uses [];
-    requires rounded + tail == size + 511;
-    ensures result == 1 && size <= rounded && rounded < size + 512;
+    requires rounded + tail == fieldSize + 511;
+    ensures result == 1 && fieldSize <= rounded && rounded < fieldSize + 512;
 }
 proc fileExtent implements FileExtent {
-    [size,rounded] assert size <= rounded && rounded < size + 512;
+    [fieldSize,rounded] assert fieldSize <= rounded && rounded < fieldSize + 512;
     [] return 1;
 }
 
 // Page offsets are relative to the start of the executable. The host
 // keeps the multiple of 2^32 above this low word, already page aligned.
 // Page zero is the header. Windows reserves another page for imports.
-intent DataPage<i64>(words[1]:0..4294975488, low:0..4294967295, windows:0..1) -> 0..0 {
+intent DataPage<i64>(words[1]:0..4294975488, fieldLow:0..4294967295, windows:0..1) -> 0..0 {
     uses [PageExtent];
-    updates words[0] = (low + 4095) / 4096 * 4096 + (1 + windows) * 4096;
+    updates words[0] = (fieldLow + 4095) / 4096 * 4096 + (1 + windows) * 4096;
     ensures result == 0;
 }
 proc dataPage implements DataPage {
-    [low] var rounded:0..4294967296 = (low + 4095) / 4096 * 4096;
-    [pageExtent,low,rounded] assert pageExtent(low,rounded,(low + 4095) % 4096) == 1;
+    [fieldLow] var rounded:0..4294967296 = (fieldLow + 4095) / 4096 * 4096;
+    [pageExtent,fieldLow,rounded] assert pageExtent(fieldLow,rounded,(fieldLow + 4095) % 4096) == 1;
     [rounded] assert rounded % 4096 == 0;
     [words,rounded,windows] words[0] = rounded + (1 + windows) * 4096;
     [] return 0;
@@ -58,10 +58,10 @@ proc peLayout implements PeLayout {
     [words,data] words[2] = (data + 511) / 512 * 512;
     [words] words[3] = words[0] + words[2];
     [words,data,zero] words[4] = data + zero;
-    [words] var extent:0..4294967296 = (words[4] + 4095) / 4096 * 4096;
-    [pageExtent,words,extent] assert pageExtent(words[4],extent,(words[4] + 4095) % 4096) == 1;
-    [extent] assert extent % 4096 == 0;
-    [words,start,extent] words[5] = start + extent;
+    [words] var fieldExtent:0..4294967296 = (words[4] + 4095) / 4096 * 4096;
+    [pageExtent,words,fieldExtent] assert pageExtent(words[4],fieldExtent,(words[4] + 4095) % 4096) == 1;
+    [fieldExtent] assert fieldExtent % 4096 == 0;
+    [words,start,fieldExtent] words[5] = start + fieldExtent;
     [words] words[6] = 512;
     [fileExtent,words,imports] assert fileExtent(imports,words[0],(imports + 511) % 512) == 1;
     [words] assert words[0] % 512 == 0;

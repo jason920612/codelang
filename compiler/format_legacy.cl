@@ -1,0 +1,197 @@
+// Function and binding names have passed the identifier checks. A selector
+// other than --locals must have matched a binding before we emit the header.
+intent TraceHeader(name: string, selector: string, skipped: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && #selector > 0 && #selector <= 63;
+    ensures result == "{\"function\":\"" + name + "\",\"variable\":" +
+        (selector == "--locals" ? "null" : "\"" + selector + "\"") +
+        ",\"unverified\":" + (skipped == 1 ? "true" : "false") + ",\"bindings\":[";
+}
+proc traceHeader implements TraceHeader {
+    [name,selector,skipped] return "{\"function\":\"" + name + "\",\"variable\":" +
+        (selector == "--locals" ? "null" : "\"" + selector + "\"") +
+        ",\"unverified\":" + (skipped == 1 ? "true" : "false") + ",\"bindings\":[";
+}
+
+// TraceKind returns a fixed label. File paths still use showLocation.
+intent TraceFields(name: string, kind: string) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && #kind > 0 && #kind <= 16;
+    ensures result == ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";
+}
+proc traceFields implements TraceFields {
+    [name,kind] return ",\"name\":\"" + name + "\",\"kind\":\"" + kind + "\",\"location\":";
+}
+
+// The result starts with a failure status. Keep one zero initializer per
+// writable parameter in addition to the returned value.
+intent ResultDeclaration(name: string, asText: 0..1, writes: 0..8, fill: string) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63 && fill == ", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}";
+    ensures result == " {\n    struct cl_result_" + name +
+        (asText == 1 ? " r = {1, {{0}}" : " r = {1, 0") + fill[0:writes*7] + "};\n";
+}
+proc resultDeclaration implements ResultDeclaration {
+    [name,asText,fill,writes] return " {\n    struct cl_result_" + name +
+        (asText == 1 ? " r = {1, {{0}}" : " r = {1, 0") + fill[0:7*writes] + "};\n";
+}
+
+intent RuntimeEntry(name: string) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_" + name +
+        "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n";
+}
+proc runtimeEntry implements RuntimeEntry {
+    [name] return "int main(int n,char **a){cl_ac=n;cl_av=a;V r=z_" + name +
+        "();return fflush(stdout)||ferror(stdout)?2:(int)r;}\n";
+}
+
+intent SignatureHead(name: string, countArgs: 0..8, exported: 0..1) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (exported == 1 ? "struct cl_result_" + name + " cl_api_" + name :
+        "static V z_" + name) + (countArgs == 0 ? "(void" : "(");
+}
+proc signatureHead implements SignatureHead {
+    [name,countArgs,exported] return (exported == 0 ? "static V z_" + name :
+        "struct cl_result_" + name + " cl_api_" + name) + (countArgs == 0 ? "(void" : "(");
+}
+
+intent FunctionHead(name: string, skipped: 0..1, asText: 0..1, countArgs: 0..8) -> string {
+    uses [];
+    requires #name > 0 && #name <= 63;
+    ensures result == (skipped == 1 ? "/* unverified */\n" : "") +
+        (asText == 1 ? "static struct cl_string f_" : "static long long f_") +
+        name + (countArgs == 0 ? "(void" : "(");
+}
+proc functionHead implements FunctionHead {
+    [name,skipped,asText,countArgs] return (skipped == 1 ? "/* unverified */\n" : "") +
+        (asText == 1 ? "static struct cl_string f_" : "static long long f_") +
+        name + (countArgs == 0 ? "(void" : "(");
+}
+
+// Modes 0/1 start serial/parallel bindings. Modes 2/3 end the final/intermediate
+// binding. Only an intermediate string needs a data alias. Mode 4 returns the result.
+// Only the unpadded procedure alias has mode / 5 == 1. It requires
+// a string and can use all 64 slots instead of 8 parameters + 32 nodes.
+intent BindingText(digits: string, position: 0..63, asText: 0..1, mode: 0..5) -> string {
+    uses [WidthText];
+    requires digits == "0123456789" && position <= 39 + 24 * (mode / 5) && asText >= mode / 5;
+    ensures result == (mode == 2 || (mode == 3 && asText == 0) ? ";\n" :
+        (mode < 2 ? (asText == 1 ? "    struct cl_string s" : "    long long v") :
+        mode == 4 ? (asText == 1 ? "    return s" : "    return v") :
+        (mode == 5 ? ";\nconst char *v" : ";\n    const char *v") +
+        (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) + (mode == 5 ? "=s" : " = s")) +
+        (digits[position/10:position/10+(position+1014)/1024] + digits[position%10:position%10+1]) +
+        (mode == 4 ? ";\n}\n" : mode >= 3 ? ".data;\n" : mode == 0 ? " = " : ""));
+}
+proc bindingText implements BindingText {
+    [mode,asText] if (mode == 2 || (mode == 3 && asText == 0)) { [] return ";\n"; }
+    [widthText,digits,position] var index: string = widthText(digits,position);
+    [mode] if (mode < 2) {
+        [asText,index,mode] return (asText == 1 ? "    struct cl_string s" : "    long long v") + index +
+            (mode == 0 ? " = " : "");
+    }
+    [mode] if (mode == 4) {
+        [asText,index] return (asText == 1 ? "    return s" : "    return v") + index + ";\n}\n";
+    }
+    [mode] if (mode == 5) {
+        [index] return ";\nconst char *v" + index + "=s" + index + ".data;\n";
+    }
+    [index] return ";\n    const char *v" + index + " = s" + index + ".data;\n";
+}
+
+// Keep the two independent storage bounds in separate proofs.
+intent TempDeclaration(digits: string, words: 0..64) -> string {
+    uses [WidthText];
+    requires digits == "0123456789";
+    ensures result == "{" + (words == 0 ? "" : "V t[" +
+        (digits[words/10:words/10+(words+1014)/1024] + digits[words%10:words%10+1]) + "];");
+}
+proc tempDeclaration implements TempDeclaration {
+    [digits,words,widthText] return "{" + (words == 0 ? "" : "V t[" + widthText(digits,words) + "];");
+}
+
+// For each place p, (literals + (65536 - p)) / 65536 is exactly
+// the span length, zero before p and one from p through 65535.
+intent LiteralDeclaration(digits: string, literals: 0..65535) -> string {
+    uses [];
+    requires digits == "0123456789";
+    ensures result == (literals == 0 ? "" : "static V l[" +
+        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
+        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
+        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
+        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
+}
+proc literalDeclaration implements LiteralDeclaration {
+    [digits,literals] return (literals == 0 ? "" : "static V l[" +
+        (digits[literals/10000:literals/10000+(literals+55536)/65536] +
+        digits[literals/1000%10:literals/1000%10+(literals+64536)/65536] +
+        digits[literals/100%10:literals/100%10+(literals+65436)/65536] +
+        digits[literals/10%10:literals/10%10+(literals+65526)/65536] +
+        digits[literals%10:literals%10+1]) + "];") + "cl_enter();\n";
+}
+
+// Mode 0 passes public module inputs by value. Modes 1 and 2 spell
+// the checked definition and the runtime wrapper, including array constness.
+// readParams rejects string arrays in both source and graph inputs.
+intent ModuleArgument<i64>(digits: string, name: string, position: 0..7, width: 0..1024,
+        asText: 0..1, writes: 0..16, mode: 0..2) -> string {
+    uses [ArgType,WidthText];
+    requires digits == "0123456789" && #name > 0 && #name <= 63 && (width == 0 || asText == 0);
+    ensures result == (mode == 0 ? (position == 0 ? "" : ", ") +
+        (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
+         "struct cl_arg_" + name +
+         "_" + digits[position:position+1] + " input") + digits[position:position+1] :
+         (position == 0 ? "" : mode == 2 ? "," : ", ") +
+         ((width > 0 && writes == 0 ? "const " : "") +
+         (mode == 2 ? (asText == 1 ? "V t" : "V v") : asText == 1 ? "const char *v" : "long long v")) +
+        digits[position:position+1] +
+        (width == 0 ? "" : "[" +
+         (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+          digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "]"));
+}
+proc moduleArgument implements ModuleArgument {
+    [mode] if (mode == 0) {
+        [width,asText,argType,name,position,digits] return (position == 0 ? "" : ", ") +
+            (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
+             argType(name,position,digits) + " input") + digits[position:position+1];
+    }
+    [position,width,writes,mode,asText,widthText,digits] return (position == 0 ? "" : mode == 2 ? "," : ", ") +
+        ((width > 0 && writes == 0 ? "const " : "") +
+         (mode == 2 ? (asText == 1 ? "V t" : "V v") : asText == 1 ? "const char *v" : "long long v")) +
+        digits[position:position+1] + (width == 0 ? "" : "[" + widthText(digits,width) + "]");
+}
+
+// A result carries one member per writable parameter. A single member
+// stays unnumbered. Multiple members use their original parameter slots,
+// independently of write order. Modes 0..3 format the layout version,
+// result member, write-back and command output for this ABI.
+intent UpdateOutput<i64>(digits: string, position: 0..7, writes: 0..8, width: 0..1024, mode: 0..3) -> string {
+    uses [WidthText];
+    requires digits == "0123456789" && (mode == 0 ? position == 0 : writes > 0) &&
+        (mode < 2 ? width == 0 : width > 0);
+    ensures result == (mode == 0 ? (writes == 0 ? "v1_" : writes == 1 ? "v2_" : "v3_" + digits[writes:writes+1] + "_") :
+        mode == 3 ?
+        "    for (int j=0; j<" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+        digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +
+        "; ++j) if (printf(\" %lld\",v" + digits[position:position+1] + "[j])<0) return 2;\n" :
+        (mode == 1 ? " " : "    r.") +
+        ("updated" + (writes == 1 ? "" : digits[position:position+1])) +
+        (mode == 1 ? ";" : " = input" + digits[position:position+1] + ";\n"));
+}
+proc updateOutput implements UpdateOutput {
+    [mode] if (mode == 0) {
+        [writes,digits] return writes == 0 ? "v1_" : writes == 1 ? "v2_" : "v3_" + digits[writes:writes+1] + "_";
+    }
+    [digits,position] var index: string = digits[position:position+1];
+    [mode] if (mode == 3) {
+        [digits,widthText,width,index] return "    for (int j=0; j<" + widthText(digits,width) +
+            "; ++j) if (printf(\" %lld\",v" + index + "[j])<0) return 2;\n";
+    }
+    [writes,index] var member: string = "updated" + (writes == 1 ? "" : index);
+    [mode,member,index] return (mode == 1 ? " " : "    r.") +
+        member + (mode == 1 ? ";" : " = input" + index + ";\n");
+}
