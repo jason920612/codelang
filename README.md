@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.257/codelang-1.257-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.257/codelang-1.257-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.258/codelang-1.258-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.258/codelang-1.258-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -246,6 +246,8 @@ python -B tests/amd64_images.py build/clc-native.exe
 ### 重建 AMD64 指令欄位
 
 使用 `clself` 時，編碼規則隨自舉來源一同驗證。Linux 可執行 `sh tests/amd64_encoding.sh ./clself`。這會將[指令編碼](compiler/machine/assembler.cl)和[區域變數存取](compiler/machine/entry.cl)的契約編成獨立入口，檢查位元組與整數邊界，並確認對調讀寫指令時編譯失敗。驗收只會在暫存目錄寫入檔案，結束時清除。
+
+Linux 上也可執行 `sh tests/amd64_imports.sh ./clself`，直接核對編譯器產生的 Windows 執行檔。這項驗收會分別讀取一般程式與事件程式的系統函數匯入表，並核對呼叫位移的邊界。
 
 `clbuild` 實作相同的欄位算式。Python 比對工具使用已核對的[欄位表](bootstrap/amd64.json)。表格由[四個 Codelang 函數](compiler/amd64.cl)產生，涵蓋暫存器配對、RIP 相對存取、立即數指令的暫存器欄位、堆疊前綴及條件碼。它們有[獨立的嚴格專案和契約基準](compiler/amd64.clproj)。
 
