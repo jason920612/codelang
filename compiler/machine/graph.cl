@@ -145,7 +145,62 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
 // buffers first. Source and graph list them before the raw procedures.
 // Checks visit the scheduled prefix only and summarize the raw suffix.
 // Modes 4..7 report a fresh, cached, failed or denied proof as it happens.
-unverified proc reportProcs(mode) uses [currentFn,mFileModule,mSourcePages,mSourceOwner,fnLine,mProofSite,warn,mProofCostLabel,mModuleName,warnNum,mProofCost,steps,proofStart,mFlags,files,mSourceNumber,put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedContract,mSavedEffect,mReportOrder,mSignature,mReportPaths,mReportSplit,currentFn,mFileModule,mSourcePages,mSourceOwner,fnLine,mProofSite,warn,mProofCostLabel,mModuleName,warnNum,mProofCost,steps,proofStart,mFlags,files,mSourceNumber,put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+    // Windowed projects keep only the requested reports. The proof
+    // and effects follow global admission order. Contracts use the
+    // normal lexical name ordering. Mode 8 emits that contract list.
+    [mCatalog,mode] if (mCatalog[0]>1024 && (mode<4 || mode==8)) {
+        [mCatalog] var total = mCatalog[0];
+        [mode,mByName] if (mode==8 && !mByName[1]) {
+            [] var index = 1;
+            [index,total] while (index<=total) {
+                [mByName,index] mByName[index] = index;
+                [index] index = index+1;
+            }
+            [] var width = 1;
+            [width,total] while (width<total) {
+                [] index = 1;
+                [index,width,total] while (index+width<=total) {
+                    [index,width] var mid = index+width;
+                    [mid,width,total] var stop = mid+width<=total ? mid+width : total+1;
+                    [index] var right = index;
+                    [right,mid] while (right<mid) {
+                        [mQueue,right,index,mByName] mQueue[right-index] = mByName[right];
+                        [right] right = right+1;
+                    }
+                    [] var left = 0;
+                    [left,width] while (left<width) {
+                        [right,stop,precedes,mCatalog,mQueue,left,mByName] if (right==stop ||
+                                precedes(mCatalog[mQueue[left]],mCatalog[mByName[right]])) {
+                            [mByName,index,mQueue,left] mByName[index] = mQueue[left];
+                            [left] left = left+1;
+                        } else {
+                            [mByName,index,right] mByName[index] = mByName[right];
+                            [right] right = right+1;
+                        }
+                        [index] index = index+1;
+                    }
+                    [stop] index = stop;
+                }
+                [width] width = width*2;
+            }
+        }
+        [mode] if (mode==8) { [put] put("{\"version\":1,\"contracts\":["); }
+        [mode] if (mode==3) { [put] put("{\"version\":1,\"buffers\":[],\"functions\":["); }
+        [] var j = 1;
+        [j,total] while (j<=total) {
+            [mode] if (mode==2) {
+                [mReportOrder,j] var g = mReportOrder[j];
+                [put,reportHead,mCatalog,g,mSignature] stream put(reportHead(mCatalog[g],mSignature[g],0,0));
+                [put,reportPaths,mReportPaths,g,mReportSplit] stream put(reportPaths("0123456789",mReportPaths[g],mReportSplit[g]));
+            } else {
+                [j] if (j>1) { [put] put(","); }
+                [put,mode,mSavedContract,mByName,j,mSavedEffect,mReportOrder] put(mode==8 ? mSavedContract[mByName[j]] : mSavedEffect[mReportOrder[j]]);
+            }
+            [j] j = j+1;
+        }
+        [mode,put] return mode==2 ? 0 : put("]}");
+    }
     // Cost reports stream on stderr so stdout still carries a correct
     // program, diagnostic JSON or verification report. No per-function log.
     [mode] if (mode>=4) {

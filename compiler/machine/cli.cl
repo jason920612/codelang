@@ -119,7 +119,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -193,8 +193,27 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules" || cmd=="preview-enums";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
     [platform,mHost] var windows = platform ? platform=="windows-amd64" : mHost[0];
-    [loadProgram,arg,building,windows,separate] var seq = loadProgram(arg(2),building ? arg(3) : 0,windows,separate);
-    [enforce,strict,mFlags,preview] enforce(strict,mFlags[5],mFlags[6],preview);
+    [loadProgram,arg,building,windows,separate,preview] var seq = loadProgram(arg(2),building ? arg(3) : 0,windows,separate,preview);
+    [mCatalog] var rolling = mCatalog[0]>1024;
+    [rolling] if (rolling) {
+        // Strictness was checked for each local definition. Compare the
+        // requested whole-project snapshots only after the last batch.
+        [] var pos = 0;
+        [pos] while (pos<4) {
+            [baselinePath,pos,preview,projectPolicy,mFlags] var path =
+                baselinePath(pos,preview,projectPolicy[1,2],mFlags[5],mFlags[6]);
+            [path] if (path) {
+                [capture] capture();
+                [reportProcs,pos] reportProcs(pos%2 ? 3 : 8);
+                [matchFile,path] if (!matchFile(path)) {
+                    [issue,pos,path] issue(1,pos%2 ? "effect-mismatch" : "contract-mismatch",path);
+                }
+            }
+            [pos] pos = pos+1;
+        }
+    } else {
+        [enforce,strict,mFlags,preview] enforce(strict,mFlags[5],mFlags[6],preview);
+    }
     // Per-function access was checked before proof reuse. Discharge the
     // remaining obligations on this request even if every cache key hit.
     [mFileModule] var modular = mFileModule[1]!=0;
@@ -245,9 +264,10 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
             [] var comma = 0;
             [] var j = 1;
             [j,pureCount] while (j<=pureCount[0]) {
-                [mModulePublic,fnName,j,unit] if (mModulePublic[fnName[j]]==unit) {
+                [rolling,mCatalog,fnName,j] var key = rolling ? mCatalog[j] : fnName[j];
+                [mModulePublic,key,unit] if (mModulePublic[key]==unit) {
                     [comma] if (comma) { [put] put(","); }
-                    [quote,fnName,j] quote(fnName[j]);
+                    [quote,key] quote(key);
                     [] comma = 1;
                 }
                 [j] j = j+1;
@@ -298,14 +318,16 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
         [] var emittedField = 0;
         [owner,pureCount] while (owner<=pureCount[0]) {
             [] var n = 0;
-            [n,arity,owner] while (n<arity[owner]) {
-                [spec,owner,n] var p = spec[owner]*8+n;
-                [mRecords,p] var shape = mRecords[65536+p];
+            [n,arity,owner,rolling] while (n<(rolling ? 8 : arity[owner])) {
+                [rolling,mSavedField,owner,n] var saved = rolling ? mSavedField[owner*8+n] : 0;
+                [rolling,spec,owner,n] var p = rolling ? 0 : spec[owner]*8+n;
+                [rolling,saved,mRecords,p] var shape = rolling ? saved/65536 : mRecords[65536+p];
                 [shape] if (shape) {
                     [emittedField] if (emittedField) { [put] put(","); }
-                    [put,mRecordReport,fnName,owner,mRecords,parameter,p,shape,n,mRecordSymbol] stream put(
-                        mRecordReport(fnName[owner],mRecords[parameter[p]],shape/16,n+1,shape%16,parameter[p],"0123456789",
-                            mRecords[mRecordSymbol(shape/16,parameter[p],3)]));
+                    [rolling,saved,parameter,p] var qualified = rolling ? saved%65536 : parameter[p];
+                    [put,mRecordReport,rolling,mCatalog,fnName,owner,mRecords,qualified,shape,n,mRecordSymbol] stream put(
+                        mRecordReport(rolling ? mCatalog[owner] : fnName[owner],mRecords[qualified],shape/16,n+1,shape%16,qualified,"0123456789",
+                            mRecords[mRecordSymbol(shape/16,qualified,3)]));
                     [] emittedField = 1;
                 }
                 [n] n = n+1;
@@ -323,7 +345,8 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
         }
     }
     [cmd,mFlags] if (cmd=="events" || mFlags[13]) {
-        [mEventId] if (!mEventId[0]) { [issue,arg] return issue(1,"expected-events",arg(2)); }
+        [rolling,mCatalogName,mEventPolicy,mEventId] var handler = rolling ? mCatalogName[mEventPolicy[1]] : mEventId[0];
+        [handler] if (!handler) { [issue,arg] return issue(1,"expected-events",arg(2)); }
         [capture] capture();
         [put] put("{\"handler\":"); [quote,mEventPolicy] quote(mEventPolicy[1]);
         [put] put(",\"input\":{\"source\":\"stdin\",\"parameter\":");
@@ -334,8 +357,12 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
         }
         [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
-        [put] put(",\"effects\":"); [effectRecord,mEventId] effectRecord(mEventId[0],2);
-        [put] put(",\"contract\":"); [showSource,mEventId] showSource(mEventId[0],2);
+        [put] put(",\"effects\":");
+        [rolling] if (rolling) { [put,mSavedEffect,handler] put(mSavedEffect[handler]); }
+        else { [effectRecord,handler] effectRecord(handler,2); }
+        [put] put(",\"contract\":");
+        [rolling] if (rolling) { [put,mSavedContract,handler] put(mSavedContract[handler]); }
+        else { [showSource,handler] showSource(handler,2); }
         [put] put("}");
         [finish] var service = finish();
         [mFlags] if (mFlags[13]) {
@@ -426,10 +453,15 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
             [put] return put("\n");
         }
         [diagnostics] if (diagnostics[0]) {
+            [rolling] if (rolling) {
+                [put] put("{\"ok\":true,\"contracted\":");
+                [num,pureCount] num(pureCount[0]);
+                [put] return put(",\"exemptions\":[]}\n");
+            }
             [showEffects] return showEffects(-1);
         }
         [cmd] if (cmd=="contracts" || cmd=="preview-contracts") {
-            [contracts] contracts();
+            [rolling] if (rolling) { [reportProcs] reportProcs(8); } else { [contracts] contracts(); }
             [put] return put("\n");
         }
         [commandMode,len,cmd] var mode = commandMode(len(cmd)>4096 ? "" : cmd,3,0);
@@ -439,6 +471,7 @@ unverified proc machine() uses [mBudgetDigit,mRecordSymbol,mRecords,spec,paramet
         [reportProcs,mode] reportProcs(mode);
         [mode,put] return mode==3 ? put("\n") : 0;
     }
+    [rolling] if (rolling) { [mLink] return mLink(); }
     [fnIndex,arg] var f = fnIndex[arg(3)];
     [f] if (!f) {
         [issue,arg] return issue(1,"unknown-entry",arg(3));

@@ -1,11 +1,21 @@
-// Each 1-based function ID has a private row. Even the last row
-// fits in the single bank. Two cells describe its length and labels.
-intent MachineCacheRow(f:1..1024) -> 0..1047552 {
+// Keep a single history bank. An object has a disjoint row of the
+// largest supported width that fits every object in the current build.
+intent MachineCacheStride(total:0..4096) -> 256..1024 {
     uses [];
-    ensures result == 1024*(f-1) && result+1023<1048576;
+    ensures result==(total<=1024 ? 1024 : total<=2048 ? 512 : 256);
+}
+fn mCacheStride implements MachineCacheStride {
+    return [total] = total<=1024 ? 1024 : total<=2048 ? 512 : 256;
+}
+
+intent MachineCacheRow(f:1..4096, stride:256..1024) -> 0..1048320 {
+    uses [];
+    requires stride==256 || stride==512 && f<=2048 || stride==1024 && f<=1024;
+    ensures result == (stride==256 ? 256*(f-1) : stride==512 ? 512*(f-1) : 1024*(f-1))
+        && result+stride<=1048576;
 }
 fn mCacheRow implements MachineCacheRow {
-    return [f] = (f-1)*1024;
+    return [stride,f] = stride==1024 ? (f-1)*1024 : stride==512 ? (f-1)*512 : (f-1)*256;
 }
 
 // Intern handles cannot cross requests. A checked body calls only these
@@ -93,10 +103,10 @@ intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
     ensures result == (record/262144/8388608!=0 ?
         (binding%4==3 ? anchor-record/262144/8388608-500000 :
         binding%4==2 && record/262144/8388608<=8192 ? -100000-record/262144/8388608 : 0) :
-        record%262144>65536 && record%262144<=66560 ? -(record%262144) :
+        record%262144>65536 && record%262144<=69632 ? -(record%262144) :
         record%262144>=first && binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
         binding/4-imageBase-place-4-2000000 : 0)
-        && (result==0 || (result>= -66560 && result<= -65537) ||
+        && (result==0 || (result>= -69632 && result<= -65537) ||
             (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
             (result>= -2001022 && result<= -1998978));
 }
@@ -106,7 +116,7 @@ proc mMarker implements MachineMarker {
         [mDataMarker,binding,hint,anchor] return mDataMarker(binding%4,hint,anchor);
     }
     [record] var label = record%262144;
-    [label] if (label>65536 && label<=66560) { [label] return -label; }
+    [label] if (label>65536 && label<=69632) { [label] return -label; }
     [label,first,binding] if (label<first || binding%4!=1) { [] return 0; }
     [binding,imageBase] var destination = binding/4-imageBase;
     [destination,bytes] if (destination<0 || destination>bytes) { [] return 0; }
@@ -535,21 +545,22 @@ unverified proc mBlock(f,i,n) uses [mLane,mVector,heapCells,lengthSlot,mHeapLive
 }
 
 // Code is local to a single build session with one fixed target. Each
-// 1024-cell row holds a length, label count and bytes or relocation markers.
+// 256-, 512- or 1024-cell row holds a length, label count and bytes or relocation markers.
 // A negative cell replaces four bytes. -1..-8 encode runtime names,
-// -65537..-66560 checked calls, -100001..-108192 fresh allocations,
+// -65537..-69632 checked calls, -100001..-108192 fresh allocations,
 // -368930..-631070 literal references, and delta-2000000 local jumps.
 // Unreachable functions never publish a key. A key and its bytes are
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mLinkId,mLinkSlot,f] var objectId = mLinkId(f,mLinkSlot[f]);
     [mMark,objectId] mMark(65536+objectId);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
-    [mCacheRow,objectId] var base = mCacheRow(objectId);
+    [mCacheStride,mCatalog] var stride = mCacheStride(mCatalog[0]);
+    [mCacheRow,objectId,stride] var base = mCacheRow(objectId,stride);
     [spec,f] var s = spec[f];
     // Relative expression positions are fixed by the complete body key
     // and the original dataflow order. Bind before retiring this batch.
@@ -558,12 +569,16 @@ unverified proc mFunction(f) uses [mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mB
     [] var i = 0;
     [saving] if (saving) {
         [capture] capture();
+        // Never interpret a row laid out with another stride.
+        [num,stride] num(stride);
+        [put] put(":");
         // A match and its expanded proc share a proof. Their comparison
         // nodes are allocated in different orders, so relative literal
         // offsets are interchangeable only within the same layout.
-        [mBodyForm,f] if (mBodyForm[f]>=2) {
+        [mLinkId,f,mLive] var globalId = mLinkId(f,mLive[f]);
+        [mBodyForm,globalId] if (mBodyForm[globalId]>=2) {
             [put] put("match:");
-            [num,mBodyForm,f] num(mBodyForm[f]);
+            [num,mBodyForm,globalId] num(mBodyForm[globalId]);
             [put] put(":");
         }
         [showSource,f] showSource(f,4);
@@ -601,8 +616,10 @@ unverified proc mFunction(f) uses [mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mB
             [d] d = d+1;
         }
         [cacheGet,objectId] var hit = cacheGet(3,objectId,0);
-        [hit,same,mReuseLabels,mNext,mHistory,base] var reusable = mReuseLabels(
-            mNext,mHistory[base+1],mHistory[base],hit!=0 && same);
+        [] var reusable = 0;
+        [hit,same,mHistory,base] if (hit && same && mHistory[base]) {
+            [mReuseLabels,mNext,mHistory,base] reusable = mReuseLabels(mNext,mHistory[base+1],mHistory[base],1);
+        }
         [reusable] if (reusable) {
             [start,mHistory,base] if (start+mHistory[base]>8388608) { [mError] return mError("image too large"); }
             [] i = 1;
@@ -656,8 +673,9 @@ unverified proc mFunction(f) uses [mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mB
         [mPos,start] var n = mPos[0]-start;
         // External calls and failure branches are linked again. Only
         // displacements inside this fragment can be carried over.
-        [n] if (n<=1022) {
-            [mHistory,base] mHistory[base+1] = 0;
+        [mHistory,base] mHistory[base+1] = 0;
+        [n,stride] if (n>stride-2) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+        else {
             [labels] var scan = labels;
             [scan,mNext] while (scan<mNext[0]) {
                 [mCountCode,mHistory,base,scan,mSymbols] scan =

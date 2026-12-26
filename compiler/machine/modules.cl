@@ -98,25 +98,159 @@ proc mModuleSlot implements ModuleSlot {
     [next] return next;
 }
 
+// A retained declaration is identified by its one-based token position.
+// Its implementation may precede it. Either duplicate is rejected before
+// advancing a cursor or publishing a partial row.
+intent CatalogIntent(total[1]:0..4096, first[1]:0..1048575, token:0..1048574) -> -1..1 {
+    uses [];
+    updates total[0] = first[0]==0 && total[0]<4096 ? total[0]+1 : total[0];
+    updates first[0] = first[0]==0 && total[0]<4096 ? token+1 : first[0];
+    ensures result==(first[0]!=0 ? -1 : total[0]==4096 ? 0 : 1);
+}
+proc mCatalogIntent implements CatalogIntent {
+    [first,total] var status = first[0]!=0 ? -1 : total[0]==4096 ? 0 : 1;
+    [total,status] total[0] = status==1 ? total[0]+1 : total[0];
+    [first,status,token] first[0] = status==1 ? token+1 : first[0];
+    [status] return status;
+}
+
+intent CatalogDefinition(total[1]:0..4096, forward[1]:0..4096, provider[1]:0..4096,
+        reverse[1]:0..65535, required[1]:0..65535, name:1..65535, signature:1..65535) -> -1..4096 {
+    uses [];
+    requires reverse[0]==0 && required[0]==0 && total[0]<4096;
+    updates total[0] = forward[0]==0 && provider[0]==0 ? total[0]+1 : total[0];
+    updates forward[0] = forward[0]==0 && provider[0]==0 ? total[0]+1 : forward[0];
+    updates provider[0] = forward[0]==0 && provider[0]==0 ? total[0]+1 : provider[0];
+    updates reverse[0] = forward[0]==0 && provider[0]==0 ? name : 0;
+    updates required[0] = forward[0]==0 && provider[0]==0 ? signature : 0;
+    ensures result==(forward[0]!=0 ? -1 : provider[0]!=0 ? 0 : total[0]+1);
+}
+proc mCatalogDefinition implements CatalogDefinition {
+    [forward,provider,total] var id = forward[0]!=0 ? -1 : provider[0]!=0 ? 0 : total[0]+1;
+    [total,id] total[0] = id>0 ? id : total[0];
+    [forward,id] forward[0] = id>0 ? id : forward[0];
+    [provider,id] provider[0] = id>0 ? id : provider[0];
+    [reverse,id,name] reverse[0] = id>0 ? name : 0;
+    [required,id,signature] required[0] = id>0 ? signature : 0;
+    [id] return id;
+}
+
+// The queue has one spare cell. A repeated edge never consumes it or
+// changes the work already queued. Cycles are checked by the normal DFS.
+intent CatalogReach(mark[1]:0..1, item[1]:0..4096, tail:0..4096, callee:1..4096) -> 0..4096 {
+    uses [];
+    requires item[0]==0 && (mark[0]!=0 || tail<4096);
+    updates item[0] = mark[0]==0 ? callee : 0;
+    updates mark[0] = 1;
+    ensures result==(mark[0]==0 ? tail+1 : tail);
+}
+proc mCatalogReach implements CatalogReach {
+    [mark] var fresh = mark[0]==0 ? 1 : 0;
+    [item,fresh,callee] item[0] = fresh==1 ? callee : 0;
+    [mark] mark[0] = 1;
+    [fresh,tail] return fresh==1 ? tail+1 : tail;
+}
+
+// Only a completed proof can publish a contract for a later member.
+// Keep the maximum retained cell count and the interface hit together.
+// A zero stamp is never a valid imported contract, even for a leaf.
+intent CatalogPublish(cell[1]:0..2097154, rank:0..1024, prefix:0..1024,
+        last:0..1024, retainedCells:0..1048576, matched:0..1) -> 0..1 {
+    uses [];
+    updates cell[0] = cell[0]==0 && prefix<rank && rank<=last ? retainedCells*2+matched+1 : cell[0];
+    ensures result==(cell[0]==0 && prefix<rank && rank<=last ? 1 : 0);
+}
+proc mCatalogPublish implements CatalogPublish {
+    [cell,rank,prefix,last] var ok = cell[0]==0 && rank>prefix && rank<=last ? 1 : 0;
+    [cell,retainedCells,matched,ok] cell[0] = ok==1 ? retainedCells*2+matched+1 : cell[0];
+    [ok] return ok;
+}
+
+intent CatalogImport(stamp:1..2097154, id:1..1024, stateCell[1]:-1..65535,
+        rank[1]:0..1024, orderCell[1]:0..1024, cells[1]:0..1048576, matched[1]:0..1) -> 0..1048576 {
+    uses [];
+    requires stateCell[0]==0 && rank[0]==0 && orderCell[0]==0 && cells[0]==0 && matched[0]==0;
+    updates stateCell[0] = -1;
+    updates rank[0] = id;
+    updates orderCell[0] = id;
+    updates cells[0] = (stamp-1)/2;
+    updates matched[0] = (stamp-1)%2;
+    ensures result==(stamp-1)/2;
+}
+proc mCatalogImport implements CatalogImport {
+    [stateCell] stateCell[0] = -1;
+    [rank,id] rank[0] = id;
+    [orderCell,id] orderCell[0] = id;
+    [cells,stamp] cells[0] = (stamp-1)/2;
+    [matched,stamp] matched[0] = (stamp-1)%2;
+    [cells] return cells[0];
+}
+
+// First schedule the local graph with zero cost at its imported leaves.
+// Once the order is fixed, propagate actual provider peaks exactly once.
+// Disjoint sibling frames never add to each other.
+intent CatalogPeak(current:0..1048576 @Cells, caller:0..1024 @Cells, provider:0..1048576 @Cells) -> -1..1048576 @Cells {
+    uses [];
+    ensures result==(caller+provider>1048576 ? -1 : current>=caller+provider ? current : caller+provider);
+}
+proc mCatalogPeak implements CatalogPeak {
+    [caller,provider] var needed:0..1049600 @Cells = caller+provider;
+    [needed,current] return needed>1048576 ? -1 : needed>current ? needed : current;
+}
+
+// Imports occupy a prefix. All definitions in the current file follow
+// in source order. Duplicate direct imports use the same live row.
+intent CatalogStage(tag[1]:0..1024, batch:1..1024, ordinal:1..4096,
+        before:0..4096, last:0..4096, stamp:0..2097154, live:0..1024) -> -2..1024 {
+    uses [];
+    requires before<=last && tag[0]<=batch;
+    updates tag[0] = ordinal<=last && (ordinal>before || stamp>0) &&
+        tag[0]!=batch && live<1024 ? batch : tag[0];
+    ensures result==(ordinal>last || ordinal<=before && stamp==0 ? -2 :
+        tag[0]==batch ? 0 : live==1024 ? -1 : live+1);
+}
+proc mCatalogStage implements CatalogStage {
+    [ordinal,before,last,stamp] var known = ordinal>last || ordinal<=before && stamp==0 ? 0 : 1;
+    [known,tag,batch,live] var next = known==0 ? -2 : tag[0]==batch ? 0 : live==1024 ? -1 : live+1;
+    [tag,next,batch] tag[0] = next>0 ? batch : tag[0];
+    [next] return next;
+}
+
+// Both halves of the edge lookup table can refer to an old contract.
+// Invalidate the active ranges before the next list is indexed.
+intent CatalogEdge<i64>(key[1]:0..4294967295, active[4]:0..65535) -> 0..0 {
+    uses [];
+    updates key[0] = 0;
+    updates active[1] = 0;
+    updates active[3] = 0;
+    ensures result==0;
+}
+proc mCatalogEdge implements CatalogEdge {
+    [key] key[0] = 0;
+    [active] active[1] = 0;
+    [active] active[3] = 0;
+    [] return 0;
+}
+
 // Separate builds assign all public rows first. Inserting a private
 // implementation cannot move any public proof, native row or call label.
 // A duplicate admission or an exhausted table leaves both cells intact.
-intent ModuleLinkSlot(total[1]:0..1024, assigned[1]:0..1024, exported:0..1, pass:0..1) -> -1..1024 {
+intent ModuleLinkSlot(total[1]:0..4096, assigned[1]:0..4096, exported:0..1, pass:0..1) -> -1..4096 {
     uses [];
-    updates total[0] = pass==exported && assigned[0]==0 && total[0]<1024 ? total[0]+1 : total[0];
-    updates assigned[0] = pass==exported && assigned[0]==0 && total[0]<1024 ? total[0]+1 : assigned[0];
-    ensures result==(pass!=exported ? 0 : assigned[0]!=0 || total[0]==1024 ? -1 : total[0]+1)
+    updates total[0] = pass==exported && assigned[0]==0 && total[0]<4096 ? total[0]+1 : total[0];
+    updates assigned[0] = pass==exported && assigned[0]==0 && total[0]<4096 ? total[0]+1 : assigned[0];
+    ensures result==(pass!=exported ? 0 : assigned[0]!=0 || total[0]==4096 ? -1 : total[0]+1)
         && (result<=0 || result>total[0] && assigned[0]==0);
 }
 proc mAssignSlot implements ModuleLinkSlot {
-    [pass,exported,assigned,total] var slotId = pass!=exported ? 0 : assigned[0]!=0 || total[0]==1024 ? -1 : total[0]+1;
+    [pass,exported,assigned,total] var slotId = pass!=exported ? 0 : assigned[0]!=0 || total[0]==4096 ? -1 : total[0]+1;
     [assigned,slotId] assigned[0] = slotId>0 ? slotId : assigned[0];
     [total,slotId] total[0] = slotId>0 ? slotId : total[0];
     [slotId] return slotId;
 }
 
 // Single-pass and raw compilations keep the original identity mapping.
-intent ModuleLinkId(localId:1..1024, assigned:0..1024) -> 1..1024 {
+intent ModuleLinkId(localId:1..1024, assigned:0..4096) -> 1..4096 {
     uses [];
     ensures result==(assigned==0 ? localId : assigned);
 }
@@ -341,20 +475,18 @@ proc mMatchStatement implements MatchStatement {
 // position initializes the eventual end scan and locates the parser.
 // link() needs one result slot until a dataflow body is materialized.
 intent ModuleHeader(form[1]:0..2, startCell[1]:0..1048575, endCell[1]:0..1048575,
-    sizeCell[1]:0..32, procedure:0..2, position:1..1048575) -> 1..1 {
+    procedure:0..2, position:1..1048575) -> 1..1 {
     uses [];
-    requires form[0]==0 && startCell[0]==0 && endCell[0]==0 && sizeCell[0]==0;
+    requires form[0]==0 && startCell[0]==0 && endCell[0]==0;
     updates form[0] = procedure;
     updates startCell[0] = position-1;
     updates endCell[0] = position;
-    updates sizeCell[0] = 1;
     ensures result==1;
 }
 proc mModuleHeader implements ModuleHeader {
     [form,procedure] form[0] = procedure;
     [startCell,position] startCell[0] = position-1;
     [endCell,position] endCell[0] = position;
-    [sizeCell] sizeCell[0] = 1;
     [] return 1;
 }
 
@@ -1161,6 +1293,33 @@ buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
 // Cell zero counts assignments, then selects the current proof cache row.
 buffer mLinkSlot[1025];
+// Persistent rows are indexed by project ordinal. The intent and
+// function name spaces are independent, including identical spellings.
+buffer mCatalog[4097];
+buffer mCatalogName[65536];
+buffer mProvider[65536];
+buffer mSignature[4097];
+buffer mHeaderAt[4097];
+buffer mIntentAt[65536];
+buffer mUseAt[65536];
+buffer mIntentEnd[65536];
+buffer mObject[4097];
+buffer mNeeded[4097];
+buffer mQueue[4097];
+// Row zero gives the imported prefix length. Only local definitions
+// can publish new stamps. The other rows map back to the catalog.
+buffer mLive[1025];
+buffer mImportPeak[1025];
+buffer mStaged[4097];
+buffer mStamp[4097];
+// Original descriptors of record fields in declaration order.
+buffer mSavedField[32776];
+buffer mReportOrder[4097];
+buffer mReportPaths[4097];
+buffer mReportSplit[4097];
+buffer mSavedContract[4097];
+buffer mSavedEffect[4097];
+buffer mByName[4097];
 buffer mFileModule[1025];
 buffer mModuleUse[65536];
 // Count and up to 1024 tags in manifest order.
@@ -1458,22 +1617,23 @@ unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRec
     [tail] return tail;
 }
 
-buffer mBodyStart[1025];
-buffer mBodyEnd[1025];
-buffer mBodyForm[1025];
+buffer mBodyStart[4097];
+buffer mBodyEnd[4097];
+buffer mBodyForm[4097];
 buffer mMatchPath[3];
 
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
-        [separate,mBodyForm,f] if (separate || mBodyForm[f]) {
-            [mBodyStart,f] var pos = mBodyStart[f];
-            [mModuleResume,pos,mBodyEnd,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
-                mModuleResume(pos,mBodyEnd[f],mBodyForm[f],nodeCount[f,1],cursor,currentToken,tokens[pos]);
+        [mLinkId,f,mLive] var object = mLinkId(f,mLive[f]);
+        [separate,mBodyForm,object] if (separate || mBodyForm[object]) {
+            [mBodyStart,object] var pos = mBodyStart[object];
+            [mModuleResume,pos,mBodyEnd,object,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
+                mModuleResume(pos,mBodyEnd[object],mBodyForm[object],nodeCount[f,1],cursor,currentToken,tokens[pos]);
             [block] if (block>=2) {
                 [need] need("{");
                 [edges] var selection = edges();
@@ -1586,20 +1746,21 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
                 [need] need(";"); [need] need("}");
             }
             [need] need("}");
-            [cursor,mBodyEnd,f] if (cursor[0]!=mBodyEnd[f]) { [error] error("module-body"); }
+            [cursor,mBodyEnd,object] if (cursor[0]!=mBodyEnd[object]) { [error] error("module-body"); }
         }
         [f] f = f+1;
     }
     // The first batch owns the permanent contract expressions too.
     // Later batches can only materialize newly parsed body expressions.
     [floorId] var literal = floorId+1;
-    [remaining,literal,eTop] while (remaining && literal<=eTop[0]) {
+    [remaining,literal,eTop,importedEnd] while ((remaining || literal<=importedEnd) && literal<=eTop[0]) {
         [op,literal] if (op[literal]=="call") {
             [mEnumIndex,val,literal] var entry = mEnumIndex[val[literal]];
             [entry] if (entry<0) {
                 [count,literal] if (count[literal]) { [issue,loc,literal,val] issue(loc[literal],"enum-expression",val[literal]); }
-                [mEnumConstant,op,literal,val,target,entry,remaining] remaining = mEnumConstant(
-                    op[literal,1],val[literal,1],target[literal,1],-entry,"num",remaining);
+                [mEnumConstant,op,literal,val,target,entry,remaining,importedEnd] var nextCount = mEnumConstant(
+                    op[literal,1],val[literal,1],target[literal,1],-entry,"num",literal<=importedEnd ? 1 : remaining);
+                [literal,importedEnd] if (literal>importedEnd) { [nextCount] remaining = nextCount; }
             }
         }
         [literal] literal = literal+1;
@@ -1632,7 +1793,9 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
             statementAfter[point,1],point,after[point],statementAfter[after[point]],action[point],"assert","seal","release");
         [point] point = point-1;
     }
-    [prior] f = prior+1;
+    // Rebind the imported contracts in the same local coordinate space.
+    // No provider body or transitive dependency is materialized.
+    [prior,mLive] f = mLive[0] ? 1 : prior+1;
     [f,last] while (f<=last) {
         [currentFn,f] currentFn[0] = f;
         [spec,f] var s = spec[f];
@@ -1643,7 +1806,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
             [j,arity,f,separate] if (j>=arity[f] && separate) {
                 [f,j,arity] var rowId = f*32+j-arity[f];
                 [nodeName,rowId] var name = nodeName[rowId];
-                [name,fnIndex] if (name=="result" || fnIndex[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
+                [name,fnIndex,mCatalogName] if (name=="result" || fnIndex[name] || mCatalogName[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
                 [addLocal,local,f,j,name,nameSlots] j = addLocal(local[f*64,64],j,name,nameSlots[name/2,1]);
                 [j] if (!j) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"duplicate",name); }
             } else {
@@ -1679,49 +1842,51 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
         }
         [bindUpdate,f,s] bindUpdate(f,s);
         [bindName,post,s,f,mentions,height] if (!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
-        [body,f] if (body[f]) {
-            [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
-        } else {
-            [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0);
-            [] var i = 0;
-            [i,nodeCount,f] while (i<nodeCount[f]) {
-                [f,i] var n = f*32+i;
-                [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
-                [i] i = i+1;
+        [f,mLive] if (f>mLive[0]) {
+            [body,f] if (body[f]) {
+                [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+            } else {
+                [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0);
+                [] var i = 0;
+                [i,nodeCount,f] while (i<nodeCount[f]) {
+                    [f,i] var n = f*32+i;
+                    [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
+                    [i] i = i+1;
+                }
             }
-        }
-        [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
-        // Validate the current manifest before visiting a provider.
-        [mSourcePages,mSourceOwner,fnLine,f] var home = mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768]);
-        [mFileModule,home] var owner = mFileModule[home];
-        [owner] if (owner) {
-            [mSourcePages,mSourceOwner,intentLine,s] var declaredIn = mSourceOwner(intentLine[s],mSourcePages[intentLine[s]/32768]);
-            [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,f] var valid =
-                mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[f]]);
-            [valid] if (valid<0) {
-                [issue,fnLine,f,valid,fnName] return issue(fnLine[f],
-                    valid== -2 ? "split-module-definition" : "wrong-export-owner",fnName[f]);
+            [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
+            // Validate the current manifest before visiting a provider.
+            [mSourcePages,mSourceOwner,fnLine,f] var home = mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768]);
+            [mFileModule,home] var owner = mFileModule[home];
+            [owner] if (owner) {
+                [mSourcePages,mSourceOwner,intentLine,s] var declaredIn = mSourceOwner(intentLine[s],mSourcePages[intentLine[s]/32768]);
+                [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,f] var valid =
+                    mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[f]]);
+                [valid] if (valid<0) {
+                    [issue,fnLine,f,valid,fnName] return issue(fnLine[f],
+                        valid== -2 ? "split-module-definition" : "wrong-export-owner",fnName[f]);
+                }
             }
-        }
-        [uses,s] var d = uses[s];
-        [owner,edge,d] while (owner && edge[d]) {
-            [impl,seen,d] var g = impl[seen[d]];
-            [mSourcePages,mSourceOwner,fnLine,g] var otherFile = mSourceOwner(fnLine[g],mSourcePages[fnLine[g]/32768]);
-            [mFileModule,otherFile] var provider = mFileModule[otherFile];
-            [] var ordinal = 0;
-            [] var mark = -1;
-            [mark] while (mark<0) {
-                [mModuleCell,owner,ordinal,mModuleImports,mModuleRow,provider] mark =
-                    mModuleCell(owner,ordinal,mModuleImports[mModuleRow(owner,ordinal)],provider);
-                [ordinal] ordinal = ordinal+1;
+            [uses,s] var d = uses[s];
+            [owner,edge,d] while (owner && edge[d]) {
+                [impl,seen,d] var g = impl[seen[d]];
+                [mSourcePages,mSourceOwner,fnLine,g] var otherFile = mSourceOwner(fnLine[g],mSourcePages[fnLine[g]/32768]);
+                [mFileModule,otherFile] var provider = mFileModule[otherFile];
+                [] var ordinal = 0;
+                [] var mark = -1;
+                [mark] while (mark<0) {
+                    [mModuleCell,owner,ordinal,mModuleImports,mModuleRow,provider] mark =
+                        mModuleCell(owner,ordinal,mModuleImports[mModuleRow(owner,ordinal)],provider);
+                    [ordinal] ordinal = ordinal+1;
+                }
+                [mModuleAccess,mModuleUse,mark,owner,provider,mModulePublic,fnName,g] var access =
+                    mModuleAccess(mModuleUse[mark,1],owner,provider,mModulePublic[fnName[g]]);
+                [access] if (access<0) {
+                    [issue,fnLine,f,access,fnName,g] return issue(fnLine[f],
+                        access== -2 ? "private-function" : "missing-import",fnName[g]);
+                }
+                [d] d = d+1;
             }
-            [mModuleAccess,mModuleUse,mark,owner,provider,mModulePublic,fnName,g] var access =
-                mModuleAccess(mModuleUse[mark,1],owner,provider,mModulePublic[fnName[g]]);
-            [access] if (access<0) {
-                [issue,fnLine,f,access,fnName,g] return issue(fnLine[f],
-                    access== -2 ? "private-function" : "missing-import",fnName[g]);
-            }
-            [d] d = d+1;
         }
         [checkUnits,f,s] checkUnits(f,s);
         [ownedText,f] if (ownedText[f]) { [ownedText] ownedText[0] = 1; }
@@ -1733,13 +1898,33 @@ unverified proc resolve(prior,last,separate,floorId,remaining) uses [realVar,mRe
         [sortFn,f] sortFn(f);
         [f] f = f+1;
     }
+    [mLive] if (mLive[0]) {
+        [] var rank = 1;
+        [rank,last] while (rank<=last) {
+            [schedule,rank] var member = schedule[rank-1];
+            [rank,prior] if (rank<=prior) {
+                [peakCells,member,mImportPeak] peakCells[member] = mImportPeak[member];
+            } else {
+                [uses,spec,member] var dep = uses[spec[member]];
+                [edge,dep] while (edge[dep]) {
+                    [impl,seen,dep] var provider = impl[seen[dep]];
+                    [mCatalogPeak,peakCells,member,cellsUsed,provider] var needCells =
+                        mCatalogPeak(peakCells[member],cellsUsed[member],peakCells[provider]);
+                    [needCells] if (needCells<0) { [issue,fnLine,member,fnName] issue(fnLine[member],"module-cells",fnName[member]); }
+                    [peakCells,member,needCells] peakCells[member] = needCells;
+                    [dep] dep = dep+1;
+                }
+            }
+            [rank] rank = rank+1;
+        }
+    }
     [verify,prior,last] verify(prior,last);
     [remaining] return remaining;
 }
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mAssignSlot,mLinkSlot,fnName,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -1948,32 +2133,81 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mAssignSlot,m
                     (separate || sourceSection(currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc"))) {
                     [peek,currentToken] var kind = peek(currentToken,"$string");
                     [mModuleForm,len,kind,separate,deferred] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred);
-                    [block] if (block<0) {
-                        [graphFn] graphFn(0);
-                    } else {
-                        [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                        [need,block] need(block==2 ? "match" : block ? "proc" : "fn");
-                        [] deferred = 1;
-                        [readDeclaration] var id = readDeclaration(0);
-                        [need] need("implements");
-                        [contract,id,readWord] contract[id] = readWord(-2);
-                        [need] need("{");
-                        [mModuleHeader,mBodyForm,id,mBodyStart,mBodyEnd,nodeCount,block,cursor] var depth = mModuleHeader(
-                            mBodyForm[id,1],mBodyStart[id,1],mBodyEnd[id,1],nodeCount[id,1],block,cursor[0]);
-                        [depth] while (depth) {
-                            [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
-                            [block] if (block==2) {
-                                [mMatchOpening,mBodyForm,id,depth,tokens,mBodyEnd] mMatchOpening(
-                                    mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{","proof",tokens[mBodyEnd[id]-1]);
-                            }
-                            [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
-                                mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
+                    [block,separate] if (block<0 && separate) {
+                        [cursor] var startAt = cursor[0];
+                        [need] need("intent");
+                        [readWord] var name = readWord(-2);
+                        [mCatalogIntent,mIntentAt,name,startAt] var added =
+                            mCatalogIntent(mIntentAt[0,1],mIntentAt[name,1],startAt);
+                        [added] if (!added) { [error] error("limit"); }
+                        [added] if (added<0) { [issue,tokenPosition,tokens,startAt,name] issue(tokenPosition(tokens[startAt]),"duplicate",name); }
+                        // Discover only the first list. The regular parser
+                        // will validate all tokens up to the saved endpoint.
+                        [readWord] while (!readWord("{")) {
+                            [cursor,end] if (cursor[0]>=end) { [error] error("expected-intent"); }
+                            [readWord] readWord(0);
                         }
-                        [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
+                        [need] need("uses");
+                        [need] need("[");
+                        [mUseAt,name,cursor] mUseAt[name] = cursor[0];
+                        [mIntentEnd,name,cursor] mIntentEnd[name] = cursor[0];
+                        [] var depth = 1;
+                        [depth] while (depth) {
+                            [mIntentEnd,name,end] if (mIntentEnd[name]>=end) { [error] error("unterminated-intent"); }
+                            [mModuleBrace,depth,tokens,mIntentEnd,name,end] depth =
+                                mModuleBrace(depth,tokens[mIntentEnd[name]],"{","}",mIntentEnd[name,1],end);
+                        }
+                        [setToken,cursor,currentToken,mIntentEnd,name,tokens] setToken(cursor,currentToken,mIntentEnd[name],tokens[mIntentEnd[name]]);
+                    } else {
+                        [block] if (block<0) {
+                            [graphFn] graphFn(0);
+                        } else {
+                            [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
+                            [need,block] need(block==2 ? "match" : block ? "proc" : "fn");
+                            [] deferred = 1;
+                            [] var id = 0;
+                            [cursor] var nameAt = cursor[0];
+                            [] var key = 0;
+                            [] var signature = 0;
+                            [separate] if (separate) {
+                                [readWord] key = readWord(-2);
+                                [need] need("implements");
+                                [readWord] signature = readWord(-2);
+                                [mCatalog] id = mCatalog[0]+1;
+                                [id] if (id>4096) { [error] error("limit"); }
+                            } else {
+                                [readDeclaration] id = readDeclaration(0);
+                                [need] need("implements");
+                                [contract,id,readWord] contract[id] = readWord(-2);
+                                [nodeCount,id] nodeCount[id] = 1;
+                            }
+                            [need] need("{");
+                            [mModuleHeader,mBodyForm,id,mBodyStart,mBodyEnd,block,cursor] var depth = mModuleHeader(
+                                mBodyForm[id,1],mBodyStart[id,1],mBodyEnd[id,1],block,cursor[0]);
+                            [depth] while (depth) {
+                                [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
+                                [block] if (block==2) {
+                                    [mMatchOpening,mBodyForm,id,depth,tokens,mBodyEnd] mMatchOpening(
+                                        mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{","proof",tokens[mBodyEnd[id]-1]);
+                                }
+                                [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
+                                    mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
+                            }
+                            [separate] if (separate) {
+                                [mCatalogDefinition,mCatalog,mCatalogName,key,mProvider,signature,id,mSignature] var registered =
+                                    mCatalogDefinition(mCatalog[0,1],mCatalogName[key,1],mProvider[signature,1],
+                                        mCatalog[id,1],mSignature[id,1],key,signature);
+                                [registered] if (registered<=0) {
+                                    [issue,tokenPosition,tokens,nameAt,registered,key,signature] issue(tokenPosition(tokens[nameAt]),"duplicate",registered ? key : signature);
+                                }
+                                [mHeaderAt,id,nameAt] mHeaderAt[id] = nameAt;
+                            }
+                            [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
+                        }
                     }
                 }
             }
-            [separate] if (separate) { [tails,i,nf] tails[i] = nf[0]; }
+            [separate] if (separate) { [tails,i,mCatalog] tails[i] = mCatalog[0]; }
             else {
                 [tails,i,cursor] tails[i] = cursor[0];
                 [seq,wire,peek,currentToken] seq = seq || wire[0]==2 || peek(currentToken,"$string");
@@ -1981,192 +2215,402 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mAssignSlot,m
         }
         [i] i = i+1;
     }
-    [ns,nf,seq] if (!ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
-    [pureCount,nf] pureCount[0] = nf[0];
-    // Capture group identity at each parameter before linking plain
-    // field names. Slot 65536+p is disjoint from every interned name.
-    [mRecords] if (mRecords[0]) {
-        [] var owner = 1;
-        [owner,ns] while (owner<=ns[0]) {
-            [] var n = 0;
-            [n,inputs,owner] while (n<inputs[owner]) {
-                [owner,n] var p = owner*8+n;
-                [parameter,p] var key = parameter[p];
-                [mRecords,key] var prefix = mRecords[key];
-                [prefix] if (prefix>0 && prefix<=65535) {
-                    [mRecords,mRecordSymbol,intentName,owner,prefix] var schema =
-                        mRecords[mRecordSymbol(intentName[owner],prefix,0)]-1;
-                    [mRecordShape,mRecords,p,schema,key,mRecordSymbol] mRecordShape(
-                        mRecords[65536+p,1],schema,key,-mRecords[mRecordSymbol(schema,key,1)]);
-                    // A nested projection may precede the formal. Walk
-                    // only this leaf's actual parents before any reuse.
-                    [schema] var parent = schema;
-                    [len,prefix] var start = len(prefix)+1;
-                    [start] var k = start;
-                    [] var trail = 0;
-                    [byte,key,k] while (byte(key,k)) {
-                        [byte,key,k] if (byte(key,k)==46) {
-                            [part,key,k] var branch = part(key,0,k);
-                            [mRecordChild,mRecords,mRecordSymbol,parent,part,key,start,k,intentName,owner,branch] parent = mRecordChild(
-                                mRecords[mRecordSymbol(parent,part(key,start,k-start),2)],
-                                mRecords[mRecordSymbol(intentName[owner],branch,0)]);
-                            [parent] if (!parent) { [issue,intentLine,owner,branch] issue(intentLine[owner],"record-binding",branch); }
-                            [mRecordTrail,trail,parent] trail = mRecordTrail(trail,parent);
-                            [k] start = k+1;
-                        }
-                        [k] k = k+1;
-                    }
-                    [trail] if (trail) { [mRecords,mRecordSymbol,schema,key,trail] mRecords[mRecordSymbol(schema,key,3)] = trail; }
-                }
-                [n] n = n+1;
-            }
-            [owner] owner = owner+1;
-        }
-    }
-    [link] link();
-    [mEnums] if (mEnums[0]) {
-        [] var s = 1;
-        [s,ns] while (s<=ns[0]) {
-            [] var n = 0;
-            [n,inputs,s] while (n<=inputs[s]) {
-                [n,inputs,s] var output = n==inputs[s];
-                [s,n] var p = s*8+n;
-                [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
-                [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
-                [mEnumRange,enumWidth,output,realOutLow,s,realVar,parameterRow,p,outLo,lower,outHi,upper] if (!mEnumRange(
-                        enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)],
-                        output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
-                    [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
-                }
-                [n] n = n+1;
-            }
-            [s] s = s+1;
-        }
-    }
-    [mEventPolicy] if (mEventPolicy[1]) {
-        [mEventPolicy] var handler = mEventPolicy[1];
-        [fnIndex,handler] var candidate = fnIndex[handler];
-        [arity,candidate] var params = arity[candidate];
-        [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
-        [mEventPolicy] var reported = mEventPolicy[4]!=0;
-        [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
-        [params,input,reported] var payload = params<=reported ? 0 : input-reported;
-        [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
-            mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
-        [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,realVar,parameterRow,lower,upper,lastWidth] var validInput =
-            mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
-                parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
-                lower[input],upper[input],lastWidth);
-        [candidate,mFileModule,mSourcePages,mSourceOwner,fnLine] var owner = candidate ? mFileModule[mSourceOwner(fnLine[candidate],mSourcePages[fnLine[candidate]/32768])] : 0;
-        [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
-            !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
-        [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
-            candidate,!entryName || entryName==handler,visible,startup,validInput==1);
-        [bound] if (bound<0) {
-            [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
-                bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
-        }
-        [mEnumIndex] var statusId = mEnumIndex["InputStatus"]%65536;
-        [reported,statusId] if (reported && statusId) {
-            [] var code = 0;
-            [code] while (code<6) {
-                [mEnumInput,code] var label = mEnumInput(code);
-                [edge,statusId,code,label] if (edge[statusId+code]!=label) {
-                    [issue,mEventPolicy,label] issue(mEventPolicy[0],"event-enum",label);
-                }
-                [code] code = code+1;
-            }
-        }
-        [mEventId,bound] mEventId[0] = bound;
-        [mEventPolicy,startup] mEventPolicy[5] = startup;
-    }
     [separate] if (separate) {
+        // Check the bijection before following a single declared edge.
+        [mIntentAt] if (!mIntentAt[0]) { [error] error("missing-intent"); }
+        [] var g = 1;
+        [g,mCatalog] while (g<=mCatalog[0]) {
+            [mIntentAt,mSignature,g] if (!mIntentAt[mSignature[g]]) {
+                [issue,tokenPosition,tokens,mHeaderAt,g,mSignature] issue(tokenPosition(tokens[mHeaderAt[g]]),"unknown-intent",mSignature[g]);
+            }
+            [g] g = g+1;
+        }
+        [mIntentAt,mCatalog] if (mIntentAt[0]!=mCatalog[0]) {
+            [] var key = 1;
+            [mIntentAt,key,mProvider] while (key<65535 && (!mIntentAt[key] || mProvider[key])) { [key] key = key+1; }
+            [issue,tokenPosition,tokens,mIntentAt,key] issue(tokenPosition(tokens[mIntentAt[key]-1]),"missing-implementation",key);
+        }
+        [mEventPolicy,mCatalogName] if (mEventPolicy[1] && !mCatalogName[mEventPolicy[1]]) {
+            [issue,mEventPolicy] issue(mEventPolicy[0],"event-entry",mEventPolicy[1]);
+        }
         [] var pass = 1;
         [pass] while (pass>=0) {
-            [] var localId = 1;
-            [localId,nf] while (localId<=nf[0]) {
-                [mAssignSlot,mLinkSlot,localId,mModulePublic,fnName,pass] var assigned = mAssignSlot(
-                    mLinkSlot[0,1],mLinkSlot[localId,1],mModulePublic[fnName[localId]]!=0,pass);
+            [] g = 1;
+            [g,mCatalog] while (g<=mCatalog[0]) {
+                [mAssignSlot,mObject,g,mModulePublic,mCatalog,pass] var assigned = mAssignSlot(
+                    mObject[0,1],mObject[g,1],mModulePublic[mCatalog[g]]!=0,pass);
                 [assigned] if (assigned<0) { [error] error("module-link"); }
-                [localId] localId = localId+1;
+                [g] g = g+1;
             }
             [pass] pass = pass-1;
         }
-        [mLinkSlot,nf] if (mLinkSlot[0]!=nf[0]) { [error] error("module-link"); }
-    }
-    // A declared edge can plan inclusion but cannot discharge a use.
-    // Binding below must still find every reference in the actual body.
-    [separate,entryName] if (separate && entryName) {
-        [fnIndex,entryName] var rootId = fnIndex[entryName];
-        [rootId] if (!rootId) { [issue,entryName] issue(1,"unknown-entry",entryName); }
-        [pushEffect,reached,rootId,pending] var tail = pushEffect(reached[rootId,1],pending[0,1],0,rootId);
-        [] var head = 0;
-        [head,tail] while (head<tail) {
-            [uses,spec,pending,head] var dep = uses[spec[pending[head]]];
-            [edge,dep] while (edge[dep]) {
-                [impl,intentIndex,edge,dep] var callee = impl[intentIndex[edge[dep]]];
-                [callee] if (callee) {
-                    [pushEffect,reached,callee,pending,tail] tail = pushEffect(reached[callee,1],pending[tail,1],tail,callee);
+        [mObject,mCatalog] if (mObject[0]!=mCatalog[0]) { [error] error("module-link"); }
+        // Plan native inclusion only. Binding and proof admission still
+        // check the real calls and their exact declared dependencies.
+        [entryName] if (entryName) {
+            [mCatalogName,entryName] var rootId = mCatalogName[entryName];
+            [rootId] if (!rootId) { [issue,entryName] issue(1,"unknown-entry",entryName); }
+            [mCatalogReach,mNeeded,rootId,mQueue] var tail = mCatalogReach(mNeeded[rootId,1],mQueue[0,1],0,rootId);
+            [] var head = 0;
+            [head,tail] while (head<tail) {
+                [mUseAt,mSignature,mQueue,head] var list = mUseAt[mSignature[mQueue[head]]];
+                [setToken,cursor,currentToken,list,tokens] setToken(cursor,currentToken,list,tokens[list]);
+                [readWord] if (!readWord("]")) {
+                    [] var more = 1;
+                    [more] while (more) {
+                        [mProvider,readWord] var callee = mProvider[readWord(-2)];
+                        [callee] if (callee) {
+                            [mCatalogReach,mNeeded,callee,mQueue,tail] tail = mCatalogReach(mNeeded[callee,1],mQueue[tail,1],tail,callee);
+                        }
+                        [readWord] more = readWord(",");
+                    }
+                    [need] need("]");
                 }
-                [dep] dep = dep+1;
+                [head] head = head+1;
             }
-            [head] head = head+1;
+            [mInit,windows] mInit(windows);
+            [mRip] mRip("jmp","module:entry");
         }
-        [mInit,windows] mInit(windows);
-        [mRip] mRip("jmp","module:entry");
     }
-    [separate] if (separate) {
-        [eTop] var floorId = eTop[0];
-        [edgeTop] var edgeFloor = edgeTop[0];
-        [] var fileId = 1;
-        [] var prior = 0;
-        [fileId,fileCount] while (fileId<=fileCount[0]) {
-            [tails,fileId] var last = tails[fileId];
-            [resolve,prior,last,fileId,floorId,remaining] remaining = resolve(prior,last,1,fileId==1 ? 0 : floorId,remaining);
-            [prior] var f = prior+1;
-            [f,last] while (f<=last) {
-                [reached,f] if (reached[f]) { [mFunction,f] mFunction(f); }
-                [f] f = f+1;
+    // Small projects keep the shared contract prefix. Larger projects
+    // link one file at a time, with only its direct providers in memory.
+    [mCatalog] var rolling = mCatalog[0]>1024;
+    [arg] var cmd = arg(1);
+    [cmd,mFlags,preview,projectPolicy] var wantContracts = cmd=="contracts" || cmd=="preview-contracts" || mFlags[5] || !preview && projectPolicy[1];
+    [cmd,mFlags,preview,projectPolicy] var wantEffects = cmd=="effects" || cmd=="preview-effects" || mFlags[6] || !preview && projectPolicy[2];
+    [edgeTop] var permanent = edgeTop[0];
+    [] var hitTotal = 0;
+    [] var batch = 1;
+    [batch] while (batch) {
+        [rolling,tails,batch] var before = rolling ? tails[batch-1] : 0;
+        [rolling,tails,batch,mCatalog] var stopAt = rolling ? tails[batch] : mCatalog[0];
+        [] var importedEnd = 0;
+        [separate] if (separate) {
+            [before] var sourceId = before+1;
+            [rolling,sourceId,stopAt] while (rolling && sourceId<=stopAt) {
+                [mUseAt,mSignature,sourceId] var pos = mUseAt[mSignature[sourceId]];
+                [setToken,cursor,currentToken,pos,tokens] setToken(cursor,currentToken,pos,tokens[pos]);
+                [readWord] if (!readWord("]")) {
+                    [] var more = 1;
+                    [more] while (more) {
+                        [readWord] var requested = readWord(-2);
+                        [mProvider,requested] var index = mProvider[requested];
+                        [index,before,stopAt] if (index && (index<=before || index>stopAt)) {
+                            [mCatalogStage,mStaged,index,batch,before,stopAt,mStamp,mLive] var staged =
+                                mCatalogStage(mStaged[index,1],batch,index,before,stopAt,mStamp[index],mLive[0]);
+                            [staged] if (staged== -2) { [issue,tokenPosition,tokens,mHeaderAt,sourceId,requested] issue(tokenPosition(tokens[mHeaderAt[sourceId]]),"missing-import",requested); }
+                            [staged] if (staged<0) { [issue,tokenPosition,tokens,mHeaderAt,sourceId] issue(tokenPosition(tokens[mHeaderAt[sourceId]]),"limit","module signatures"); }
+                            [staged] if (staged) {
+                                [mLive,staged,index] mLive[staged] = index;
+                                [mLive,staged] mLive[0] = staged;
+                            }
+                        }
+                        [readWord] more = readWord(",");
+                    }
+                    [need] need("]");
+                }
+                [sourceId] sourceId = sourceId+1;
             }
-            [eTop] var e = eTop[0];
-            [fileId,fileCount,e,floorId] while (fileId<fileCount[0] && e>floorId) {
-                [mModuleClear,child,e,slot,target,evalValue,realText,realExpr] mModuleClear(
-                    child[e*8,8],slot[e,1],target[e,1],evalValue[e,1],realText[e,1],realExpr[e,1]);
-                [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
-                    eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
+            [stopAt,before,mLive] var liveCount = stopAt-before+mLive[0];
+            [liveCount] if (liveCount>1024) { [issue,tokenPosition,tokens,mHeaderAt,stopAt] issue(tokenPosition(tokens[mHeaderAt[stopAt]]),"limit","module signatures"); }
+            [] var rowId = 1;
+            [rowId,liveCount] while (rowId<=liveCount) {
+                [rowId,mLive] var imported = rowId<=mLive[0];
+                [imported,mLive,rowId,before] var g = imported ? mLive[rowId] : before+rowId-mLive[0];
+                [mLive,rowId,g] mLive[rowId] = g;
+                [mSignature,g] var key = mSignature[g];
+                [mIntentAt,key] var start = mIntentAt[key]-1;
+                [setToken,cursor,currentToken,start,tokens] setToken(cursor,currentToken,start,tokens[start]);
+                [graphFn] graphFn(0);
+                [cursor,mIntentEnd,key] if (cursor[0]!=mIntentEnd[key]) { [error] error("module-intent"); }
+                [mHeaderAt,g] var at = mHeaderAt[g];
+                [setToken,cursor,currentToken,at,tokens] setToken(cursor,currentToken,at,tokens[at]);
+                [readDeclaration] var f = readDeclaration(0);
+                [contract,f,key] contract[f] = key;
+                [nodeCount,f] nodeCount[f] = 1;
+                [mLinkSlot,f,mObject,g] mLinkSlot[f] = mObject[g];
+                [reached,f,mNeeded,g] reached[f] = mNeeded[g];
+                [f,rowId,ns,fnName,mCatalog,g,intentName,key] if (f!=rowId || ns[0]!=f || fnName[f]!=mCatalog[g] || intentName[f]!=key) {
+                    [error] error("module-link");
+                }
+                [imported] if (imported) {
+                    [mCatalogImport,mStamp,g,f,state,mProofRank,schedule,mImportPeak,interfaceMatch] mCatalogImport(
+                        mStamp[g],f,state[f,1],mProofRank[f,1],schedule[f-1,1],mImportPeak[f,1],interfaceMatch[f,1]);
+                    [eTop] importedEnd = eTop[0];
+                }
+                // An out-of-window function name is still reserved.
+                [] var p = 0;
+                [rolling,p,inputs,f] while (rolling && p<inputs[f]) {
+                    [parameter,f,p] var param = parameter[f*8+p];
+                    [mCatalogName,param] if (mCatalogName[param]) { [issue,argLine,f,p,param] issue(argLine[f*8+p],"reserved",param); }
+                    [p] p = p+1;
+                }
+                [rowId] rowId = rowId+1;
             }
-            // All reachable bodies have been emitted and every body has
-            // been verified. The next batch starts with empty local rows.
-            [stTop] var line = stTop[0];
-            [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
-                [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
-                    action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
-                [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
-                    variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
-                [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(
-                    typed[line,1],varSlot[line,1],memOffset[line,1],invDeps[line,1],invExpr[line,1],rankDeps[line,1],rankExpr[line,1],scopeAt[line,1]);
-                [mClearFields,line,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realVar,realTyped] mClearFields(
-                    invLine[line,1],rankLine[line,1],statementAfter[line,1],lastStore[line,1],havocTag[line,1],loopKind[line,1],realVar[line,1],realTyped[line,1]);
-                [mPopStatement,stTop,line,realLow,realHigh,varUnit,indexUnit] line = mPopStatement(
-                    stTop,realLow[line,1],realHigh[line,1],varUnit[line,1],indexUnit[line,1]);
-            }
-            [edgeTop] var linkId = edgeTop[0];
-            [fileId,fileCount,linkId,edgeFloor] while (fileId<fileCount[0] && linkId>edgeFloor) {
-                [edge,linkId] var key = edge[linkId];
-                [mPopEdge,edgeTop,edgeFloor,edge,linkId,seen,edgeIndex,key,edgeWindow] linkId = mPopEdge(
-                    edgeTop,edgeFloor,edge[linkId,1],seen[linkId,1],edgeIndex[key,1],edgeWindow);
-            }
-            [last] prior = last;
-            [fileId] fileId = fileId+1;
+            [scheduled,mLive] scheduled[0] = mLive[0];
+            [mProofProgress,mLive] mProofProgress[0] = mLive[0];
         }
-    } else {
-        [resolve,nf,remaining] remaining = resolve(0,nf[0],0,0,remaining);
+        [rolling,ns,nf,seq] if (!rolling && !ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
+        [pureCount,nf] pureCount[0] = nf[0];
+        // Capture group identity at each parameter before linking plain
+        // field names. Slot 65536+p is disjoint from every interned name.
+        [mRecords] if (mRecords[0]) {
+            [] var owner = 1;
+            [owner,ns] while (owner<=ns[0]) {
+                [] var n = 0;
+                [n,inputs,owner] while (n<inputs[owner]) {
+                    [owner,n] var p = owner*8+n;
+                    [parameter,p] var key = parameter[p];
+                    [mRecords,key] var prefix = mRecords[key];
+                    [prefix] if (prefix>0 && prefix<=65535) {
+                        [mRecords,mRecordSymbol,intentName,owner,prefix] var schema =
+                            mRecords[mRecordSymbol(intentName[owner],prefix,0)]-1;
+                        [mRecords,mRecordSymbol,schema,key] var descriptor = -mRecords[mRecordSymbol(schema,key,1)];
+                        [mRecordShape,mRecords,p,schema,key,descriptor] mRecordShape(mRecords[65536+p,1],schema,key,descriptor);
+                        [rolling,owner,mLive] if (rolling && owner>mLive[0]) {
+                            [mSavedField,mLive,owner,n,descriptor] mSavedField[mLive[owner]*8+n] = descriptor;
+                        }
+                        // A nested projection may precede the formal. Walk
+                        // only this leaf's actual parents before any reuse.
+                        [schema] var parent = schema;
+                        [len,prefix] var start = len(prefix)+1;
+                        [start] var k = start;
+                        [] var trail = 0;
+                        [byte,key,k] while (byte(key,k)) {
+                            [byte,key,k] if (byte(key,k)==46) {
+                                [part,key,k] var branch = part(key,0,k);
+                                [mRecordChild,mRecords,mRecordSymbol,parent,part,key,start,k,intentName,owner,branch] parent = mRecordChild(
+                                    mRecords[mRecordSymbol(parent,part(key,start,k-start),2)],
+                                    mRecords[mRecordSymbol(intentName[owner],branch,0)]);
+                                [parent] if (!parent) { [issue,intentLine,owner,branch] issue(intentLine[owner],"record-binding",branch); }
+                                [mRecordTrail,trail,parent] trail = mRecordTrail(trail,parent);
+                                [k] start = k+1;
+                            }
+                            [k] k = k+1;
+                        }
+                        [trail] if (trail) { [mRecords,mRecordSymbol,schema,key,trail] mRecords[mRecordSymbol(schema,key,3)] = trail; }
+                    }
+                    [n] n = n+1;
+                }
+                [owner] owner = owner+1;
+            }
+        }
+        [link] link();
+        [mEnums] if (mEnums[0]) {
+            [] var s = 1;
+            [s,ns] while (s<=ns[0]) {
+                [] var n = 0;
+                [n,inputs,s] while (n<=inputs[s]) {
+                    [n,inputs,s] var output = n==inputs[s];
+                    [s,n] var p = s*8+n;
+                    [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
+                    [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
+                    [mEnumRange,enumWidth,output,realOutLow,s,realVar,parameterRow,p,outLo,lower,outHi,upper] if (!mEnumRange(
+                            enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)],
+                            output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
+                        [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
+                    }
+                    [n] n = n+1;
+                }
+                [s] s = s+1;
+            }
+        }
+        [mEventPolicy,rolling,fnIndex,mLive] if (mEventPolicy[1] && (!rolling || fnIndex[mEventPolicy[1]]>mLive[0])) {
+            [mEventPolicy] var handler = mEventPolicy[1];
+            [fnIndex,handler] var candidate = fnIndex[handler];
+            [arity,candidate] var params = arity[candidate];
+            [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
+            [mEventPolicy] var reported = mEventPolicy[4]!=0;
+            [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
+            [params,input,reported] var payload = params<=reported ? 0 : input-reported;
+            [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
+                mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
+            [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,realVar,parameterRow,lower,upper,lastWidth] var validInput =
+                mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
+                    parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
+                    lower[input],upper[input],lastWidth);
+            [candidate,mFileModule,mSourcePages,mSourceOwner,fnLine] var owner = candidate ? mFileModule[mSourceOwner(fnLine[candidate],mSourcePages[fnLine[candidate]/32768])] : 0;
+            [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
+                !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
+            [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
+                candidate,!entryName || entryName==handler,visible,startup,validInput==1);
+            [bound] if (bound<0) {
+                [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
+                    bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
+            }
+            [mEnumIndex] var statusId = mEnumIndex["InputStatus"]%65536;
+            [reported,statusId] if (reported && statusId) {
+                [] var code = 0;
+                [code] while (code<6) {
+                    [mEnumInput,code] var label = mEnumInput(code);
+                    [edge,statusId,code,label] if (edge[statusId+code]!=label) {
+                        [issue,mEventPolicy,label] issue(mEventPolicy[0],"event-enum",label);
+                    }
+                    [code] code = code+1;
+                }
+            }
+            [mEventId,bound] mEventId[0] = bound;
+            [mEventPolicy,startup] mEventPolicy[5] = startup;
+        }
+        [separate] if (separate) {
+            [eTop,rolling] var floorId = rolling ? 0 : eTop[0];
+            [edgeTop,rolling,permanent] var edgeFloor = rolling ? permanent : edgeTop[0];
+            [batch] var fileId = batch;
+            [mLive] var prior = mLive[0];
+            [fileId,fileCount,rolling,batch] while (fileId<=(rolling ? batch : fileCount[0])) {
+                [tails,fileId,rolling,nf] var last = rolling ? nf[0] : tails[fileId];
+                [resolve,prior,last,fileId,floorId,remaining,importedEnd] remaining = resolve(prior,last,1,fileId==1 ? 0 : floorId,remaining,importedEnd);
+                [prior] var f = prior+1;
+                [f,last] while (f<=last) {
+                    [rolling] if (rolling) {
+                        [mLive,f] var g = mLive[f];
+                        [multiResult,f] if (multiResult[f]) {
+                            [issue,intentLine,f,intentName] issue(intentLine[f],"unique-intent-required",intentName[f]);
+                        }
+                        [mCatalogPublish,mStamp,g,mProofRank,f,prior,last,peakCells,interfaceMatch] var published =
+                            mCatalogPublish(mStamp[g,1],mProofRank[f],prior,last,peakCells[f],interfaceMatch[f]);
+                        [published] if (!published) { [error] error("module-order"); }
+                        [mReportOrder,before,mProofRank,f,prior,g] mReportOrder[before+mProofRank[f]-prior] = g;
+                        [mReportOrder] mReportOrder[0] = mReportOrder[0]+1;
+                        [mReportPaths,g,paths,f] mReportPaths[g] = paths[f];
+                        [mReportSplit,g,split,f] mReportSplit[g] = split[f];
+                        [mEventId,f,wantContracts] if (f==mEventId[0] || wantContracts) {
+                            [capture] capture();
+                            [showSource,f] showSource(f,2);
+                            [mSavedContract,g,finish] mSavedContract[g] = finish();
+                        }
+                        [mEventId,f,wantEffects] if (f==mEventId[0] || wantEffects) {
+                            [capture] capture();
+                            [effectRecord,f] effectRecord(f,2);
+                            [mSavedEffect,g,finish] mSavedEffect[g] = finish();
+                        }
+                    }
+                    [reached,f] if (reached[f]) { [mFunction,f] mFunction(f); }
+                    [f] f = f+1;
+                }
+                // Generate the entry before discarding its guard, but publish
+                // nothing until all members and all requested locks pass.
+                [rolling,entryName] if (rolling && entryName) {
+                    [fnIndex,entryName] var candidate = fnIndex[entryName];
+                    [candidate,prior] if (candidate>prior) {
+                        [mModuleEntry,mFileModule,fileId,mModulePublic,entryName,mModuleIndex,mFlags] if (!mModuleEntry(
+                                mFileModule[fileId],mModulePublic[entryName],mModuleIndex[mFlags[10]])) {
+                            [issue,fnLine,candidate,entryName] issue(fnLine[candidate],"module-entry",entryName);
+                        }
+                        [mMark] mMark("module:entry");
+                        [mApplication,candidate] mApplication(candidate);
+                    }
+                }
+                [eTop] var e = eTop[0];
+                [fileId,fileCount,e,floorId] while (fileId<fileCount[0] && e>floorId) {
+                    [mModuleClear,child,e,slot,target,evalValue,realText,realExpr] mModuleClear(
+                        child[e*8,8],slot[e,1],target[e,1],evalValue[e,1],realText[e,1],realExpr[e,1]);
+                    [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
+                        eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
+                }
+                // All reachable bodies have been emitted and every body has
+                // been verified. The next batch starts with empty local rows.
+                [stTop] var line = stTop[0];
+                [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
+                    [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
+                        action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
+                    [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
+                        variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
+                    [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(
+                        typed[line,1],varSlot[line,1],memOffset[line,1],invDeps[line,1],invExpr[line,1],rankDeps[line,1],rankExpr[line,1],scopeAt[line,1]);
+                    [mClearFields,line,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realVar,realTyped] mClearFields(
+                        invLine[line,1],rankLine[line,1],statementAfter[line,1],lastStore[line,1],havocTag[line,1],loopKind[line,1],realVar[line,1],realTyped[line,1]);
+                    [mPopStatement,stTop,line,realLow,realHigh,varUnit,indexUnit] line = mPopStatement(
+                        stTop,realLow[line,1],realHigh[line,1],varUnit[line,1],indexUnit[line,1]);
+                }
+                [edgeTop] var linkId = edgeTop[0];
+                [fileId,fileCount,linkId,edgeFloor] while (fileId<fileCount[0] && linkId>edgeFloor) {
+                    [edge,linkId] var key = edge[linkId];
+                    [rolling] if (rolling) { [mCatalogEdge,edgeIndex,key,edgeWindow] mCatalogEdge(edgeIndex[key,1],edgeWindow); }
+                    [mPopEdge,edgeTop,edgeFloor,edge,linkId,seen,edgeIndex,key,edgeWindow] linkId = mPopEdge(
+                        edgeTop,edgeFloor,edge[linkId,1],seen[linkId,1],edgeIndex[key,1],edgeWindow);
+                }
+                [last] prior = last;
+                [fileId] fileId = fileId+1;
+            }
+        } else {
+            [resolve,nf,remaining] remaining = resolve(0,nf[0],0,0,remaining,0);
+        }
+        // No unexamined suffix may remain, even with an empty final batch.
+        [mProofRange,nf,scheduled,mProofProgress] if (!mProofRange(nf[0],nf[0],nf[0],scheduled[0],mProofProgress[0])) {
+            [error] error("module-order");
+        }
+        [rolling] if (rolling) {
+            [hitTotal,proofHits] hitTotal = hitTotal+proofHits[0];
+            [proofHits] proofHits[0] = 0;
+        }
+        [rolling,batch,fileCount] if (rolling && batch<fileCount[0]) {
+            // Clear all fields whose validity was tied to this window.
+            // The manifest, tokens, proof stamps and image survive intact.
+            [nf] var f = nf[0];
+            [f] while (f) {
+                [f,inputs] var p = f*8+inputs[f];
+                [f,p] while (p>f*8) {
+                    [p] p = p-1;
+                    [parameterRow,p] var d = parameterRow(p);
+                    [mClearFields,p,argLine,parameter,lower,upper,paramUnit,updateCount,mRecords,realTyped,d] mClearFields(
+                        argLine[p,1],parameter[p,1],lower[p,1],upper[p,1],paramUnit[p,1],updateCount[p,1],mRecords[65536+p,1],realTyped[d,1]);
+                    [mClearFields,d,varLo,varHi,varUnit,indexUnit,extent,realVar,realLow,realHigh] mClearFields(
+                        varLo[d,1],varHi[d,1],varUnit[d,1],indexUnit[d,1],extent[d,1],realVar[d,1],realLow[d,1],realHigh[d,1]);
+                    [lengthName,d] lengthName[d] = 0;
+                    [lengthSlot,d] lengthSlot[d] = 0;
+                    [lastStore,d] lastStore[d] = 0;
+                }
+                [f] var j = f*64;
+                [j,f] while (j<f*64+64) {
+                    [mClearFields,j,local] mClearFields(
+                        local[j,1],local[j+1,1],local[j+2,1],local[j+3,1],local[j+4,1],local[j+5,1],local[j+6,1],local[j+7,1]);
+                    [j] j = j+8;
+                }
+                [f,updateSize] var k = f*16+updateSize[f];
+                [k,f] while (k>f*16) {
+                    [k] k = k-1;
+                    [updateParam,k] updateParam[k] = 0;
+                    [updateIndex,k] updateIndex[k] = 0;
+                    [updateValue,k] updateValue[k] = 0;
+                    [updateLine,k] updateLine[k] = 0;
+                }
+                [f,nodeCount] var n = f*32+nodeCount[f];
+                [n,f] while (n>f*32) {
+                    [n] n = n-1;
+                    [mClearFields,n,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit] mClearFields(
+                        nodeName[n,1],nodeLine[n,1],nodeExpr[n,1],nodeDeps[n,1],nodeIdLine[n,1],order[n,1],wave[n,1],declaredUnit[n,1]);
+                    [nodeUnit,n] nodeUnit[n] = 0;
+                    [realNode,n] realNode[n] = 0;
+                }
+                [intentIndex,intentName,f] intentIndex[intentName[f]] = 0;
+                [mClearFields,f,mLive,mLinkSlot,reached,mProofRank,interfaceMatch,exempt,mImportPeak,fnIndex,fnName] mClearFields(
+                    mLive[f,1],mLinkSlot[f,1],reached[f,1],mProofRank[f,1],interfaceMatch[f,1],exempt[f,1],mImportPeak[f,1],fnIndex[fnName[f],1]);
+                [mClearFields,f,fnName,fnLine,arity,uses,intentName,intentLine,spec,impl] mClearFields(
+                    fnName[f,1],fnLine[f,1],arity[f,1],uses[f,1],intentName[f,1],intentLine[f,1],spec[f,1],impl[f,1]);
+                [mClearFields,f,contract,wide,inputs,outLo,outHi,outUnit,pre,post] mClearFields(
+                    contract[f,1],wide[f,1],inputs[f,1],outLo[f,1],outHi[f,1],outUnit[f,1],pre[f,1],post[f,1]);
+                [mClearFields,f,realOutLow,realOutHigh,realUse,preLine,postLine,multiResult,nodeCount,body] mClearFields(
+                    realOutLow[f,1],realOutHigh[f,1],realUse[f,1],preLine[f,1],postLine[f,1],multiResult[f,1],nodeCount[f,1],body[f,1]);
+                [mClearFields,f,split,splitSlot,cut,splitLine,state,visitParent,schedule,orderedUse] mClearFields(
+                    split[f,1],splitSlot[f,1],cut[f,1],splitLine[f,1],state[f,1],visitParent[f,1],schedule[f-1,1],orderedUse[f,1]);
+                [mClearFields,f,paths,solution,cellsUsed,viewCells,updateSize,writeCount,peakCells,ownedText] mClearFields(
+                    paths[f,1],solution[f,1],cellsUsed[f,1],viewCells[f,1],updateSize[f,1],writeCount[f,1],peakCells[f,1],ownedText[f,1]);
+                [f] f = f-1;
+            }
+            [mLive] mLive[0] = 0;
+            [ns] ns[0] = 0;
+            [nf] nf[0] = 0;
+            [mEventId] mEventId[0] = 0;
+            [batch] batch = batch+1;
+        } else { [] batch = 0; }
+    }
+    [rolling] if (rolling) {
+        [mCatalog,mReportOrder] if (mReportOrder[0]!=mCatalog[0]) { [error] error("module-order"); }
+        [mCatalog,pureCount] pureCount[0] = mCatalog[0];
+        [proofHits,hitTotal] proofHits[0] = hitTotal;
     }
     [remaining] if (remaining) { [issue,root] issue(1,"enum-expression",root); }
-    // No unexamined suffix may remain, even with an empty final batch.
-    [mProofRange,nf,scheduled,mProofProgress] if (!mProofRange(nf[0],nf[0],nf[0],scheduled[0],mProofProgress[0])) {
-        [error] error("module-order");
-    }
     [seq] if (seq) {
         [fileCount] var j = fileCount[0]!=0;
         [j,fileCount] while (j<=fileCount[0]) {

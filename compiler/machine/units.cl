@@ -198,7 +198,7 @@ unverified proc classifyBlock(i,f) uses [mEnumIndex,varUnit,lengthName,lengthSlo
     }
     [] return 0;
 }
-unverified proc classifyFn(f,s) uses [mEnumIndex,nodeUnit,exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
+unverified proc classifyFn(f,s) uses [mLive,mEnumIndex,nodeUnit,exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
     [] var k = 0;
     [realUse,f] realUse[f] = 0;
     [k,arity,f] while (k<arity[f]) {
@@ -218,7 +218,7 @@ unverified proc classifyFn(f,s) uses [mEnumIndex,nodeUnit,exempt,wide,fnLine,rea
     }
     [body,f] if (body[f]) { [classifyBlock,body,f] classifyBlock(body[f],f); }
     [] var j = 0;
-    [j,nodeCount,f,body] while (!body[f] && j<nodeCount[f]) {
+    [j,nodeCount,f,body,mLive] while (f>mLive[0] && !body[f] && j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
         [classify,nodeExpr,i,f] var kind = classify(nodeExpr[i],f);
         [nodeName,i,realOutLow,s,kind] if (nodeName[i]=="result" && (realOutLow[s]!=0)!=kind) { [issue,nodeLine,i] issue(nodeLine[i],"type","f64 value"); }
@@ -232,7 +232,7 @@ unverified proc classifyFn(f,s) uses [mEnumIndex,nodeUnit,exempt,wide,fnLine,rea
     [exempt,f,realUse] if (exempt[f] && realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"type","f64 in unverified definition"); }
     [] return 0;
 }
-unverified proc checkUnits(f,s) uses [realVar,parameterRow,classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
+unverified proc checkUnits(f,s) uses [mLive,realVar,parameterRow,classifyFn,ownedText,split,splitSlot,paramUnit,fnLine,issue,pre,post,measure,body,measureBlock,nodeCount,order,nodeExpr,nodeName,unitPair,outUnit,nodeLine,declaredUnit,nodeUnit,concreteUnit] {
     [split,f,splitSlot] if (split[f] && splitSlot[f]>=0) {
         [s,splitSlot,f] var p = s*8+splitSlot[f];
         [paramUnit,p] if (paramUnit[p]=="$string") { [issue,fnLine,f] issue(fnLine[f],"type","split string"); }
@@ -243,7 +243,7 @@ unverified proc checkUnits(f,s) uses [realVar,parameterRow,classifyFn,ownedText,
     [measure,post,s,f] measure(post[s],f);
     [body,f] if (body[f]) { [measureBlock,body,f] measureBlock(body[f],f); [classifyFn,f,s] return classifyFn(f,s); }
     [] var j = 0;
-    [j,nodeCount,f] while (j<nodeCount[f]) {
+    [j,nodeCount,f,mLive] while (f>mLive[0] && j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
         [measure,nodeExpr,i,f] var u = measure(nodeExpr[i],f);
         [u] if (u=="$string") { [ownedText,f] ownedText[f] = 1; }
