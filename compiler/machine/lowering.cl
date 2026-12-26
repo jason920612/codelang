@@ -184,7 +184,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -226,7 +226,7 @@ unverified proc mExpr(f,e) uses [realOperator,mEmit,mResource,spec,op,val,target
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
+        [mRip,s,spec,g,idx,mLinkId,mLinkSlot] mRip("call",s || !spec[g] ? 65536+mLinkId(g,mLinkSlot[g]) : (idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
             [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
@@ -543,12 +543,13 @@ unverified proc mBlock(f,i,n) uses [mLane,mVector,heapCells,lengthSlot,mHeapLive
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
-    [mMark,f] mMark(65536+f);
+unverified proc mFunction(f) uses [mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+    [mLinkId,mLinkSlot,f] var objectId = mLinkId(f,mLinkSlot[f]);
+    [mMark,objectId] mMark(65536+objectId);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
-    [mCacheRow,f] var base = mCacheRow(f);
+    [mCacheRow,objectId] var base = mCacheRow(objectId);
     [spec,f] var s = spec[f];
     // Relative expression positions are fixed by the complete body key
     // and the original dataflow order. Bind before retiring this batch.
@@ -588,21 +589,22 @@ unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mRes
         // Canonical graph order alone does not identify frame slots.
         [i,nodeCount,f] while (i<nodeCount[f]) {
             [put] put(":");
-            [num,order,f,i] num(order[f*32+i]);
+            [num,order,f,i] num(order[f*32+i]%32);
             [i] i = i+1;
         }
         [uses,s] var d = uses[s];
         [edge,d] while (edge[d]) {
             [impl,seen,d] var g = impl[seen[d]];
             [put] put(":");
-            [num,g] num(g);
+            [num,mLinkId,g,mLinkSlot] num(mLinkId(g,mLinkSlot[g]));
             [same,interfaceMatch,seen,d] same = same && interfaceMatch[seen[d]];
             [d] d = d+1;
         }
-        [cacheGet,f] var hit = cacheGet(3,f,0);
+        [cacheGet,objectId] var hit = cacheGet(3,objectId,0);
         [hit,same,mReuseLabels,mNext,mHistory,base] var reusable = mReuseLabels(
             mNext,mHistory[base+1],mHistory[base],hit!=0 && same);
         [reusable] if (reusable) {
+            [start,mHistory,base] if (start+mHistory[base]>8388608) { [mError] return mError("image too large"); }
             [] i = 1;
             [i,mHistory,base] while (i<=mHistory[base]) {
                 [mHistory,base,i] var word = mHistory[base+1+i];
@@ -629,7 +631,7 @@ unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mRes
                 }
             }
             [codeHits] codeHits[0] = codeHits[0]+1;
-            [cachePut,f] return cachePut(3,f,0,"1");
+            [cachePut,objectId] return cachePut(3,objectId,0,"1");
         }
     }
     [emitted] emitted[0] = emitted[0]+1;
@@ -675,14 +677,14 @@ unverified proc mFunction(f) uses [mHeapUse,nf,stTop,action,mBodyForm,mEmit,mRes
                     label<65536 ? mRuntimeCode(label) :
                     mMarker(record,labels,mSymbols[label],start+mBias[0],p-start,n,anchor);
                 [marker] if (!marker) {
-                    [cachePut,f] return cachePut(3,f,0,"");
+                    [cachePut,objectId] return cachePut(3,objectId,0,"");
                 }
                 [mHistory,base,p,start,marker] mHistory[base+2+p-start] = marker;
                 [refs] refs = refs+1;
             }
             [mHistory,base,n] mHistory[base] = n;
         }
-        [cachePut,f] return cachePut(3,f,0,"1");
+        [cachePut,objectId] return cachePut(3,objectId,0,"1");
     }
     [] return 0;
 }

@@ -294,6 +294,7 @@ unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiC
     [mApiSlot,name,extra] var i = name=="VirtualAlloc" ? 12+extra :
         name=="VirtualFree" ? 13+extra : mApiSlot(name,extra);
     [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
+    [mPos] if (mPos[0]>8388602) { [mError] return mError("image too large"); }
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
 
