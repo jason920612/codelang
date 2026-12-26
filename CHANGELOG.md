@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.323
+
+[跨後端驗收](tests/BACKENDS.md)可在 Windows Git Bash 和 Linux 同時核對 AMD64 原生、直譯和 C11 產物。Windows 直接使用 C 執行期提供的數學函數。加入浮點向量重疊寫入及切片寬度錯誤的共同案例。兩平台均實際執行 C 產物，包含堆積配置失敗與回收。編譯器、種子與豁免清單未變更。
+
 ## 1.322
 
 [AMD64 參考前端](tests/BACKENDS.md)的 `emit-c` 支援 `f64`、`f32`、轉型、平方根、浮點向量與堆積切片。已在 Linux 執行 C11 產物，另比對 1,900 個十進位輸入。獨立的標頭、模組和並行輸出仍明確拒絕浮點。Apple Silicon 的支援進度見 [#27](https://github.com/jason920612/codelang/issues/27)。

@@ -4,13 +4,13 @@
 
 | 輸入 | Windows / Linux AMD64 | macOS ARM64 | `clref emit-c` | `clref run` |
 | --- | --- | --- | --- | --- |
-| [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 已在 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
-| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 已執行 | 尚未核對 | 已在 Linux 執行，包含容量不足和配置失敗 | 已透過受檢呼叫端執行 |
-| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 已在 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
-| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 已在 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
-| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Linux 執行 | 四個入口均已執行 |
-| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 尚未核對 | 在 Linux 執行，核對空切片與非零偏移量 | 已執行 |
-| [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Linux 執行 | 已執行 |
+| [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 已在 Windows 與 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
+| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 已執行 | 尚未核對 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已透過受檢呼叫端執行 |
+| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
+| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
+| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
+| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 尚未核對 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
+| [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Windows 與 Linux 執行 | 已執行 |
 | 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 已交叉產生 Mach-O，尚待實機執行 | 已產生 C | 已執行 |
 
 ## 直接執行堆積陣列、浮點和向量
@@ -59,6 +59,14 @@ clang -std=c11 -O2 dot.c -lm -o dot
 ./dot 1 1e-20 -1 1e-20 1 1 1 1
 ```
 
+Windows 上可選用本機 LLVM 和 Windows C 執行期執行同一個範例。使用原生 Windows 目標時，數學函數由 C 執行期提供。
+
+```powershell
+.\clref.exe emit-c examples/vectors.cl dot --strict > dot.c
+clang -std=c11 -O2 -fuse-ld=lld dot.c -o dot.exe
+.\dot.exe 1 1e-20 -1 1e-20 1 1 1 1
+```
+
 浮點 C 產物使用 IEEE 754 binary32 與 binary64、最近偶數捨入和 C 標準數學函式庫。它保留已驗證常值的位元，每次運算後先捨入再傳給下一步。標準輸出採用與直譯器相同的最短有效位數規則。請停用快速數學最佳化。產物會拒絕定義了 `__FAST_MATH__` 或使用額外求值精度的平台。每個受檢函數的數值參數在產生的 C 內部以整數傳遞，請透過產物的命令列指定一般十進位值。
 
 所有 C 輸出命令先檢查整份來源。`emit-c` 和 `run` 的入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有的獨立模組介面，遇到堆積陣列、變長參數或浮點數分別報 `reference-heap`、`reference-view` 或 `reference-float`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
@@ -93,5 +101,14 @@ clang -std=c11 -O2 dot.c -lm -o dot
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
+
+已在 Windows 的 Git Bash 和 Linux 的 POSIX shell 執行共用驗收。Windows 可將以下指令的最後一項換成本機 Clang 的完整路徑。
+
+```sh
+sh tests/backend_parity.sh native ./clself.exe
+sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/clang.exe'
+```
+
+兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
 如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。

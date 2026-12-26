@@ -63,7 +63,7 @@ hosted_case() {
         grep -q 'int main(' "$hosted_image.c"
         if [ -n "$cc" ]; then
             if [ "${compare_hosted:-}" = numeric ]; then
-                "$cc" -O2 -std=c11 -pedantic-errors "$hosted_image.c" -lm -o "$hosted_image"
+                "$cc" -O2 -std=c11 -pedantic-errors "$hosted_image.c" $mathlib -o "$hosted_image"
             else
                 cp "$hosted_image.c" "$work/unit.c"
                 "$cc" -O2 -std=c11 -pedantic-errors "$work/monitor.c" -o "$hosted_image"
@@ -92,13 +92,22 @@ static void counted_free(void *p) {
 #define main generated_main
 #include "unit.c"
 #undef main
+static int setting(const char *key) {
+#ifdef _MSC_VER
+    char value[24];
+    size_t size;
+    if (getenv_s(&size, value, sizeof value, key)) exit(3);
+    return size ? atoi(value) : -1;
+#else
+    const char *value = getenv(key);
+    return value ? atoi(value) : -1;
+#endif
+}
 int main(int argc, char **argv) {
-    const char *fail = getenv("CL_FAIL_AT");
-    const char *total = getenv("CL_CALLS");
-    const char *maximum = getenv("CL_PEAK");
-    if (fail) fail_at = atoi(fail);
+    fail_at = setting("CL_FAIL_AT");
+    int total = setting("CL_CALLS"), maximum = setting("CL_PEAK");
     int status = generated_main(argc, argv);
-    if (live || (total && calls != atoi(total)) || (maximum && peak != atoi(maximum))) return 3;
+    if (live || (total >= 0 && calls != total) || (maximum >= 0 && peak != maximum)) return 3;
     return status;
 }
 SOURCE
@@ -207,7 +216,7 @@ SOURCE
         CL_FAIL_AT=1 native "$work/hosted-heapBack" 4 2 42 > "$work/out" 2> "$work/log" || status=$?
         test "$status" = 2
         test ! -s "$work/out"
-        test "$(cat "$work/log")" = 'runtime: out of memory'
+        test "$(tr -d '\r' < "$work/log")" = 'runtime: out of memory'
         CL_CALLS=3 CL_PEAK=2 expect 7 "$work/hosted-arms" 9 0
         CL_CALLS=2 CL_PEAK=2 expect 8 "$work/hosted-arms" 9 1
         CL_CALLS=2000 CL_PEAK=2 expect 1000 "$work/hosted-churn" 500000 1000
@@ -275,6 +284,28 @@ SOURCE
     compare_case examples/word.cl roundWord 4286578687 4286578687
     compare_case examples/simd_slice.cl probe 1.75 8 10 4 1.5
     compare_case examples/simd_slice.cl probe -1.0 0 2 1 0.5
+    # Each read must observe the previous lane's floating-point store.
+    cat > "$work/forward.cl" <<'SOURCE'
+intent Forward<i64>(start:-10.0..10.0) -> -7.0..13.0 {
+    uses [];
+    ensures result==((start+1.0)+1.0)+1.0;
+}
+proc forward implements Forward {
+    [] var v[4]:-10.0..13.0=0.0;
+    [v,start] v[0]=start;
+    [v] v[1,3]=v[0,3]+1.0;
+    [v] return v[3];
+}
+SOURCE
+    compare_case "$work/forward.cl" forward 3.5 0.5
+    compare_case "$work/forward.cl" forward -0.125 -3.125
+    sed 's/v\[0,3\]/v[0,2]/' "$work/forward.cl" > "$work/wrong-lanes.cl"
+    reject lane-width "$ref" emit-c "$work/wrong-lanes.cl" forward --strict
+    test ! -s "$work/out"
+    reject lane-width "$ref" run "$work/wrong-lanes.cl" forward 0.5 --strict
+    test ! -s "$work/out"
+    reject lane-width "$seed" build "$work/wrong-lanes.cl" forward --strict -o "$work/wrong-lanes"
+    test ! -e "$work/wrong-lanes"
     # A multiply evaluated separately rounds to one. Fusing the
     # subtraction would instead preserve the nonzero low bits.
     cat > "$work/round.cl" <<'SOURCE'
@@ -355,6 +386,10 @@ SOURCE
 lanes=examples/integer_lanes.cl
 if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; then
     cc=${3:-}
+    # Windows CRTs supply the math functions directly. In particular,
+    # -lm asks the native LLVM linker for a nonexistent m.lib.
+    mathlib=-lm
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) mathlib= ;; esac
     ref=$work/reference
     if [ "$mode" = cross ]; then
         native "$seed" build compiler/macos.clproj machine --allow-procedures --self -o "$work/cross"
