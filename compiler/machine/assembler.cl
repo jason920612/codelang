@@ -1,118 +1,441 @@
-unverified proc mPutWord(p,x) uses [mPos,mDword] {
-    [mPos] var saved = mPos[0];
-    [mPos,p] mPos[0] = p;
-    [mDword,x] mDword(x);
-    [mPos,saved] mPos[0] = saved;
+// A leading 1 above the last octet preserves zero bytes at either end.
+// In memory the least significant byte comes first. At most seven bytes
+// fit together with this marker in a positive signed 64-bit integer.
+intent MachineWriteOctet<i64>(cell[1]:0..255, cursorCell[1]:0..2097152,
+                               packet:256..144115188075855871) -> 1..562949953421311 {
+    uses [];
+    requires cursorCell[0]<2097152;
+    updates cell[0] = packet%256;
+    updates cursorCell[0] = cursorCell[0]+1;
+    ensures result==packet/256 && result*256+packet%256==packet;
+}
+proc mWriteOctet implements MachineWriteOctet {
+    [cell,packet] cell[0] = packet%256;
+    [cursorCell] cursorCell[0] = cursorCell[0]+1;
+    // The tail is strictly smaller for every possible encoded length.
+    [packet] assert packet<65536 ? packet/256<256 :
+        packet<16777216 ? packet/256<65536 :
+        packet<4294967296 ? packet/256<16777216 :
+        packet<1099511627776 ? packet/256<4294967296 :
+        packet<281474976710656 ? packet/256<1099511627776 :
+        packet<72057594037927936 ? packet/256<281474976710656 : packet/256<72057594037927936;
+    [packet] return packet/256;
+}
+
+// REX.W, opcode, register-direct ModR/M.
+intent MachineRegisters<i64>(opcode:0..255, dst:0..15, src:0..15) -> 16777216..33554431 {
+    uses [PairBytes];
+    ensures result==((256+(192+8*(src%8)+dst%8))*256+opcode)*256+(72+4*(src/8)+dst/8);
+}
+proc mRR implements MachineRegisters {
+    [pairBytes,dst,src] var pair = pairBytes(dst,src);
+    [pair,dst,src] assert pair/256==72+4*(src/8)+dst/8 && pair%256==192+8*(src%8)+dst%8;
+    [pair,opcode] return ((256+pair%256)*256+opcode)*256+pair/256;
+}
+
+// REX.B is required only for R8 through R15.
+intent MachinePush(reg:0..15) -> 336..87873 {
+    uses [StackPrefix];
+    ensures result==(reg<8 ? 256+80+reg : (256+80+reg%8)*256+65);
+}
+proc mPush implements MachinePush {
+    [stackPrefix,reg] var prefix = stackPrefix(reg);
+    [reg] var lastByte = 256+80+reg%8;
+    [prefix,lastByte] return prefix==0 ? lastByte : lastByte*256+prefix;
+}
+
+intent MachinePop(reg:0..15) -> 344..89921 {
+    uses [StackPrefix];
+    ensures result==(reg<8 ? 256+88+reg : (256+88+reg%8)*256+65);
+}
+proc mPop implements MachinePop {
+    [stackPrefix,reg] var prefix = stackPrefix(reg);
+    [reg] var lastByte = 256+88+reg%8;
+    [prefix,lastByte] return prefix==0 ? lastByte : lastByte*256+prefix;
+}
+
+// SETcc AL followed by MOVZX EAX,AL. This clears the rest of RAX.
+intent MachineBoolean<i64>(cc:0..15) -> 281474976710656..562949953421311 {
+    uses [ConditionBytes];
+    ensures result==(((((256+192)*256+182)*256+15)*256+192)*256+144+cc)*256+15;
+}
+proc mBool implements MachineBoolean {
+    [conditionBytes,cc] var opByte = conditionBytes(cc)%256;
+    [opByte] return (((((256+192)*256+182)*256+15)*256+192)*256+opByte)*256+15;
+}
+
+// The displacement follows the two bytes of Jcc or the three bytes
+// of a RIP-relative memory instruction. It is linked separately.
+intent MachineBranch(cc:0..15) -> 98319..102159 {
+    uses [ConditionBytes];
+    ensures result==(256+128+cc)*256+15;
+}
+proc mBranch implements MachineBranch {
+    [conditionBytes,cc] return (256+conditionBytes(cc)/256)*256+15;
+}
+
+intent MachineRipHead<i64>(opcode:0..255, reg:0..15) -> 16777216..33554431 {
+    uses [];
+    ensures result==((256+(5+8*(reg%8)))*256+opcode)*256+(72+4*(reg/8));
+}
+proc mRipHead implements MachineRipHead {
+    [reg] var rex = 72+4*(reg/8);
+    [reg] var modrm = 5+8*(reg%8);
+    [modrm,opcode,rex] var encoding = ((256+modrm)*256+opcode)*256+rex;
+    [encoding,rex,opcode,modrm] assert encoding%256==rex && encoding/256%256==opcode &&
+        encoding/256/256==256+modrm;
+    [encoding] return encoding;
+}
+
+// MOV sign-extends an imm32. Other values require the imm64 opcode.
+intent MachineMoveHead<i64>(reg:0..15, value:-9223372036854775808..9223372036854775807) -> 65536..33554431 {
+    uses [];
+    ensures result==(value>= -2147483648 && value<=2147483647 ?
+        ((256+(192+reg%8))*256+199)*256+(72+reg/8) : (256+(184+reg%8))*256+(72+reg/8))
+        && (value>= -2147483648 && value<=2147483647 ? result>=16777216 : result<=131071);
+}
+proc mMoveHead implements MachineMoveHead {
+    [reg] var rex = 72+reg/8;
+    [reg] var bits = reg%8;
+    [value] if (value>= -2147483648 && value<=2147483647) {
+        [bits,rex] return ((256+(192+bits))*256+199)*256+rex;
+    }
+    [bits,rex] return (256+(184+bits))*256+rex;
+}
+
+// Splitting a negative value via -1-value keeps INT64_MIN in range.
+// The upper word is signed. mWordPacket encodes its low 32 bits.
+intent MachineUpperWord<i64>(value:-9223372036854775808..9223372036854775807) -> -2147483648..2147483647 {
+    uses [];
+    ensures result==(value<0 ? -1-((-1-value)/4294967296) : value/4294967296) &&
+        (value<0 ? (-1-result)*4294967296+(-1-value)%4294967296== -1-value :
+                    result*4294967296+value%4294967296==value);
+}
+proc mUpperWord implements MachineUpperWord {
+    [value] if (value<0) {
+        [value] var inverted = -1-value;
+        [inverted] return -1-inverted/4294967296;
+    }
+    [value] return value/4294967296;
+}
+
+// The numeric postconditions specify complete little-endian packets,
+// including the length marker. Compute each from the instruction fields.
+// Unknown names yield zero, checked by mRipPacket before emission.
+intent MachineControl<i64>(name:string) -> 0..102159 {
+    uses [MachineBranch];
+    ensures result==(name=="call" ? 488 :
+        name=="jmp" ? 489 :
+        name=="je" ? 99343 :
+        name=="jne" ? 99599 :
+        name=="ja" ? 100111 :
+        name=="jae" ? 99087 :
+        name=="jb" ? 98831 :
+        name=="jbe" ? 99855 :
+        name=="js" ? 100367 :
+        name=="jns" ? 100623 :
+        name=="jo" ? 98319 :
+        name=="jl" ? 101391 :
+        name=="jle" ? 101903 :
+        name=="jg" ? 102159 :
+        name=="jno" ? 98575 :
+        name=="jp" ? 100879 :
+        name=="jnp" ? 101135 :
+        name=="jge" ? 101647 :
+        0);
+}
+proc mControl implements MachineControl {
+    [name] if (name=="call") { [] return 256+232; }
+    [name] if (name=="jmp") { [] return 256+233; }
+    [name] if (name=="je") { [mBranch] return mBranch(4); }
+    [name] if (name=="jne") { [mBranch] return mBranch(5); }
+    [name] if (name=="ja") { [mBranch] return mBranch(7); }
+    [name] if (name=="jae") { [mBranch] return mBranch(3); }
+    [name] if (name=="jb") { [mBranch] return mBranch(2); }
+    [name] if (name=="jbe") { [mBranch] return mBranch(6); }
+    [name] if (name=="js") { [mBranch] return mBranch(8); }
+    [name] if (name=="jns") { [mBranch] return mBranch(9); }
+    [name] if (name=="jo") { [mBranch] return mBranch(0); }
+    [name] if (name=="jl") { [mBranch] return mBranch(12); }
+    [name] if (name=="jle") { [mBranch] return mBranch(14); }
+    [name] if (name=="jg") { [mBranch] return mBranch(15); }
+    [name] if (name=="jno") { [mBranch] return mBranch(1); }
+    [name] if (name=="jp") { [mBranch] return mBranch(10); }
+    [name] if (name=="jnp") { [mBranch] return mBranch(11); }
+    [name] if (name=="jge") { [mBranch] return mBranch(13); }
     [] return 0;
 }
 
-unverified proc mRaw(hex) uses [byte,len,mByte,mError] {
+intent MachineMemoryOp<i64>(name:string) -> 0..33554431 {
+    uses [MachineRipHead];
+    ensures result==(name=="lea rax" ? 17141064 :
+        name=="lea rcx" ? 17665352 :
+        name=="lea rdx" ? 18189640 :
+        name=="lea rbx" ? 18713928 :
+        name=="lea rsi" ? 20286792 :
+        name=="lea rdi" ? 20811080 :
+        name=="lea r8" ? 17141068 :
+        name=="lea r10" ? 18189644 :
+        name=="lea r11" ? 18713932 :
+        name=="lea r12" ? 19238220 :
+        name=="lea r14" ? 20286796 :
+        name=="lea r15" ? 20811084 :
+        name=="load rax" ? 17140552 :
+        name=="cmp rax" ? 17120072 :
+        name=="load rcx" ? 17664840 :
+        name=="load rdx" ? 18189128 :
+        name=="load rbx" ? 18713416 :
+        name=="load rdi" ? 20810568 :
+        name=="load r8" ? 17140556 :
+        name=="load r10" ? 18189132 :
+        name=="load r11" ? 18713420 :
+        name=="load r12" ? 19237708 :
+        name=="store rax" ? 17140040 :
+        name=="store rcx" ? 17664328 :
+        name=="store rdi" ? 20810056 :
+        name=="store r8" ? 17140044 :
+        name=="store r10" ? 18188620 :
+        name=="store r12" ? 19237196 :
+        name=="dec" ? 17694536 :
+        0);
+}
+proc mMemoryOp implements MachineMemoryOp {
+    [name] if (name=="lea rax") { [mRipHead] return mRipHead(141,0); }
+    [name] if (name=="lea rcx") { [mRipHead] return mRipHead(141,1); }
+    [name] if (name=="lea rdx") { [mRipHead] return mRipHead(141,2); }
+    [name] if (name=="lea rbx") { [mRipHead] return mRipHead(141,3); }
+    [name] if (name=="lea rsi") { [mRipHead] return mRipHead(141,6); }
+    [name] if (name=="lea rdi") { [mRipHead] return mRipHead(141,7); }
+    [name] if (name=="lea r8") { [mRipHead] return mRipHead(141,8); }
+    [name] if (name=="lea r10") { [mRipHead] return mRipHead(141,10); }
+    [name] if (name=="lea r11") { [mRipHead] return mRipHead(141,11); }
+    [name] if (name=="lea r12") { [mRipHead] return mRipHead(141,12); }
+    [name] if (name=="lea r14") { [mRipHead] return mRipHead(141,14); }
+    [name] if (name=="lea r15") { [mRipHead] return mRipHead(141,15); }
+    [name] if (name=="load rax") { [mRipHead] return mRipHead(139,0); }
+    [name] if (name=="cmp rax") { [mRipHead] return mRipHead(59,0); }
+    [name] if (name=="load rcx") { [mRipHead] return mRipHead(139,1); }
+    [name] if (name=="load rdx") { [mRipHead] return mRipHead(139,2); }
+    [name] if (name=="load rbx") { [mRipHead] return mRipHead(139,3); }
+    [name] if (name=="load rdi") { [mRipHead] return mRipHead(139,7); }
+    [name] if (name=="load r8") { [mRipHead] return mRipHead(139,8); }
+    [name] if (name=="load r10") { [mRipHead] return mRipHead(139,10); }
+    [name] if (name=="load r11") { [mRipHead] return mRipHead(139,11); }
+    [name] if (name=="load r12") { [mRipHead] return mRipHead(139,12); }
+    [name] if (name=="store rax") { [mRipHead] return mRipHead(137,0); }
+    [name] if (name=="store rcx") { [mRipHead] return mRipHead(137,1); }
+    [name] if (name=="store rdi") { [mRipHead] return mRipHead(137,7); }
+    [name] if (name=="store r8") { [mRipHead] return mRipHead(137,8); }
+    [name] if (name=="store r10") { [mRipHead] return mRipHead(137,10); }
+    [name] if (name=="store r12") { [mRipHead] return mRipHead(137,12); }
+    [name] if (name=="dec") { [mRipHead] return mRipHead(255,1); }
+    [] return 0;
+}
+
+intent MachineProbeOp<i64>(name:string) -> 0..2199023255551 {
+    uses [MachineBranch];
+    ensures result==(name=="test rax je" ? 1666711586120 :
+        name=="test rax jne" ? 1671006553416 :
+        name=="test rax js" ? 1683891455304 :
+        name=="test rax jns" ? 1688186422600 :
+        name=="test rax jle" ? 1709661259080 :
+        name=="test rcx jne" ? 1671007143240 :
+        name=="test rcx je" ? 1666712175944 :
+        name=="test rdx je" ? 1666712765768 :
+        name=="test rdi je" ? 1666715714888 :
+        name=="test eax je" ? 6510592133 :
+        name=="test eax jne" ? 6527369349 :
+        name=="cmp rax rcx jl" ? 1701071829320 :
+        name=="cmp rax rcx jg" ? 1713956731208 :
+        name=="cmp rax rcx ja" ? 1679596992840 :
+        name=="cmp rax rcx jae" ? 1662417123656 :
+        name=="cmp rax rcx jle" ? 1709661763912 :
+        name=="cmp rax rcx jne" ? 1671007058248 :
+        name=="cmp rdx rax jbe" ? 1675301632328 :
+        name=="cmp rdx rax jae" ? 1662416730440 :
+        name=="cmp rdx rcx ja" ? 1679597123912 :
+        name=="cmp rdx rcx jae" ? 1662417254728 :
+        name=="cmp rdx rcx jb" ? 1658122287432 :
+        0);
+}
+proc mProbeOp implements MachineProbeOp {
+    [name] if (name=="test rax je") { [mBranch] return ((mBranch(4)*256+192)*256+133)*256+72; }
+    [name] if (name=="test rax jne") { [mBranch] return ((mBranch(5)*256+192)*256+133)*256+72; }
+    [name] if (name=="test rax js") { [mBranch] return ((mBranch(8)*256+192)*256+133)*256+72; }
+    [name] if (name=="test rax jns") { [mBranch] return ((mBranch(9)*256+192)*256+133)*256+72; }
+    [name] if (name=="test rax jle") { [mBranch] return ((mBranch(14)*256+192)*256+133)*256+72; }
+    [name] if (name=="test rcx jne") { [mBranch] return ((mBranch(5)*256+201)*256+133)*256+72; }
+    [name] if (name=="test rcx je") { [mBranch] return ((mBranch(4)*256+201)*256+133)*256+72; }
+    [name] if (name=="test rdx je") { [mBranch] return ((mBranch(4)*256+210)*256+133)*256+72; }
+    [name] if (name=="test rdi je") { [mBranch] return ((mBranch(4)*256+255)*256+133)*256+72; }
+    [name] if (name=="test eax je") { [mBranch] return (mBranch(4)*256+192)*256+133; }
+    [name] if (name=="test eax jne") { [mBranch] return (mBranch(5)*256+192)*256+133; }
+    [name] if (name=="cmp rax rcx jl") { [mBranch] return ((mBranch(12)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rax rcx jg") { [mBranch] return ((mBranch(15)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rax rcx ja") { [mBranch] return ((mBranch(7)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rax rcx jae") { [mBranch] return ((mBranch(3)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rax rcx jle") { [mBranch] return ((mBranch(14)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rax rcx jne") { [mBranch] return ((mBranch(5)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rdx rax jbe") { [mBranch] return ((mBranch(6)*256+194)*256+57)*256+72; }
+    [name] if (name=="cmp rdx rax jae") { [mBranch] return ((mBranch(3)*256+194)*256+57)*256+72; }
+    [name] if (name=="cmp rdx rcx ja") { [mBranch] return ((mBranch(7)*256+202)*256+57)*256+72; }
+    [name] if (name=="cmp rdx rcx jae") { [mBranch] return ((mBranch(3)*256+202)*256+57)*256+72; }
+    [name] if (name=="cmp rdx rcx jb") { [mBranch] return ((mBranch(2)*256+202)*256+57)*256+72; }
+    [] return 0;
+}
+
+// A fresh reference takes four bytes after the packet. Return the
+// available prefix width, capped at the longest form below. A full
+// table or a hint on a named symbol leaves no room for a new record.
+intent MachineRipRoom<i64>(position:0..2097152, total:0..524288, reference:0..34359738367) -> 0..5 {
+    uses [];
+    ensures result==(total>=524288 || reference>=262144 && reference%262144<80000 ? 0 :
+        position>=2097148 ? 0 : position<=2097143 ? 5 : 2097148-position)
+        && (result==0 || position+result+4<=2097152);
+}
+proc mRipRoom implements MachineRipRoom {
+    [total,reference] if (total>=524288 || reference>=262144 && reference%262144<80000) { [] return 0; }
+    [position] if (position+4>=2097152) { [] return 0; }
+    [position] var available = 2097152-position-4;
+    [available] return available>=5 ? 5 : available;
+}
+
+// Check for enough room for the entire instruction and its disp32 before
+// the first byte goes out. A name must match exactly one family. The
+// marker fixes the width including any comparison before the branch.
+intent MachineRipPacket<i64>(control:0..102159, memory:0..33554431, probe:0..2199023255551,
+                             room:0..5) -> 0..2199023255551 {
+    uses [];
+    ensures result==(control!=0 ? (memory!=0 || probe!=0 ? 0 :
+            control>=256 && control<512 && room>=1 ? control :
+            control>=65536 && room>=2 ? control : 0) :
+        memory!=0 ? (probe==0 && memory>=16777216 && room>=3 ? memory : 0) :
+        probe>=4294967296 && probe<8589934592 && room>=4 ? probe :
+        probe>=1099511627776 && room>=5 ? probe : 0);
+}
+proc mRipPacket implements MachineRipPacket {
+    [control] if (control!=0) {
+        [memory,probe] if (memory!=0 || probe!=0) { [] return 0; }
+        [control] if (control>=65536) {
+            [control] assert control/65536==1;
+            [room,control] return 2<=room ? control : 0;
+        }
+        [control] if (control<256 || control>=512) { [] return 0; }
+        [control] assert control/256==1;
+        [control,room] return 1<=room ? control : 0;
+    }
+    [memory] if (memory!=0) {
+        [memory,probe] if (probe!=0 || memory<16777216) { [] return 0; }
+        [memory] assert memory/16777216==1;
+        [memory,room] return 3<=room ? memory : 0;
+    }
+    [probe] if (probe>=1099511627776) {
+        [probe] assert probe/1099511627776==1;
+        [room,probe] return 5<=room ? probe : 0;
+    }
+    [probe] if (probe<4294967296 || probe>=8589934592) { [] return 0; }
+    [probe] assert probe/4294967296==1;
+    [probe,room] return 4<=room ? probe : 0;
+}
+
+// The same writer handles instruction fragments, header fields,
+// relocation displacements and data. A packet always includes its
+// marker, even if all payload bytes are zero.
+intent MachineOctetPacket(value:0..255) -> 256..511 {
+    uses [];
+    ensures result==256+value && result/256==1;
+}
+proc mOctetPacket implements MachineOctetPacket {
+    [value] return 256+value;
+}
+
+// Normalize the low word without negating INT64_MIN. Four divisions
+// by 256 must leave just the marker.
+intent MachineWordPacket<i64>(value:-9223372036854775808..9223372036854775807) -> 4294967296..8589934591 {
+    uses [];
+    ensures result==4294967296+(value%4294967296+4294967296)%4294967296 &&
+        result/4294967296==1;
+}
+proc mWordPacket implements MachineWordPacket {
+    [value] var bits = (value%4294967296+4294967296)%4294967296;
+    [bits] return 4294967296+bits;
+}
+
+// Whitespace preserves the pending high nibble. -1 is empty, -2 is
+// invalid. A value above 255 is a complete one-byte packet.
+intent MachineHexStep(half:-1..15, c:0..255) -> -2..511 {
+    uses [MachineOctetPacket];
+    ensures result==(c==32 || c>=9 && c<=13 ? half :
+        c>=48 && c<=57 ? (half<0 ? c-48 : 256+16*half+c-48) :
+        c>=97 && c<=102 ? (half<0 ? c-87 : 256+16*half+c-87) : -2) &&
+        (result<=15 || result>=256);
+}
+proc mHexStep implements MachineHexStep {
+    [c] if (c==32 || c>=9 && c<=13) { [half] return half; }
+    [c] var nibble = c>=48 && c<=57 ? c-48 : c>=97 && c<=102 ? c-87 : -1;
+    [nibble] if (nibble<0) { [] return -2; }
+    [half] if (half<0) { [nibble] return nibble; }
+    [mOctetPacket,half,nibble] return mOctetPacket(16*half+nibble);
+}
+
+// One image per invocation. The two banks hold one byte per cell.
+buffer mImage[1048576];
+buffer mImage2[1048576];
+buffer mPos[1];
+buffer mBias[1];
+buffer mNext[1];
+buffer mSymbols[262144];
+buffer mRefs[524288];
+buffer mRefCount[1];
+buffer mZero[1];
+buffer mLiteral[65536];
+buffer mValues[65536];
+buffer mValueCount[1];
+buffer mDataBytes[1];
+buffer mPage[1];
+
+// The checked constructors limit output to seven bytes. Only the
+// selection of the backing bank and the replay loop remain here.
+unverified proc mEmit(packet) uses [mWriteOctet,mPos,mImage,mImage2,mError] {
+    [packet] while (packet!=1) {
+        [mPos] var p = mPos[0];
+        [packet,p] if (packet<256 || packet>144115188075855871 || p<0 || p>=2097152) {
+            [mError] return mError("invalid instruction or image too large");
+        }
+        [p] if (p<1048576) {
+            [p,mWriteOctet,mImage,mPos,packet] packet = mWriteOctet(mImage[p,1],mPos,packet);
+        } else {
+            [p,mWriteOctet,mImage2,mPos,packet] packet = mWriteOctet(mImage2[p-1048576,1],mPos,packet);
+        }
+    }
+    [] return 0;
+}
+
+unverified proc mRaw(hex) uses [byte,len,mHexStep,mEmit,mError] {
     [] var i = 0;
     [] var half = -1;
     [len,hex] var n = len(hex);
     [i,n] while (i<n) {
-        [byte,hex,i] var c = byte(hex,i);
-        [c] if (c!=32 && (c<9 || c>13)) {
-            [c] var d = c>=48 && c<=57 ? c-48 : (c>=97 && c<=102 ? c-87 : -1);
-            [d] if (d<0) { [mError] return mError("invalid hex"); }
-            [half] if (half<0) { [d] half = d; }
-            else { [mByte,half,d] mByte(16*half+d); [] half = -1; }
-        }
+        [mHexStep,half,byte,hex,i] half = mHexStep(half,byte(hex,i));
+        [half] if (half== -2) { [mError] return mError("invalid hex"); }
+        [half] if (half>=256) { [mEmit,half] mEmit(half); [] half = -1; }
         [i] i = i+1;
     }
     [half] if (half>=0) { [mError] return mError("incomplete hex"); }
     [] return 0;
 }
 
-unverified proc mImm(reg,value) uses [regBytes,mByte,mWord,mDword] {
-    [regBytes,reg] var regRow = regBytes(reg);
-    [mByte,regRow] mByte(regRow/4294967296%256);
-    [value] if (value>=-2147483648 && value<=2147483647) {
-        [mByte] mByte(199);
-        [mByte,regRow] mByte(regRow/16777216%256);
-        [mDword,value] return mDword(value);
-    }
-    [mByte,regRow] mByte(regRow/65536%256);
-    [mDword,value] mDword(value);
-    [mDword,value,mWord] return mDword((value-mWord(value))/4294967296);
+unverified proc mImm(reg,value) uses [mMoveHead,mEmit,mUpperWord,mWordPacket] {
+    [mMoveHead,reg,value] var head = mMoveHead(reg,value);
+    [mEmit,head] mEmit(head);
+    [mEmit,mWordPacket,value] mEmit(mWordPacket(value));
+    [mEmit,head,mWordPacket,value,mUpperWord] return head>=16777216 ? 0 : mEmit(mWordPacket(mUpperWord(value)));
 }
 
-unverified proc mRR(opcode,dst,src) uses [pairBytes,mByte] {
-    [pairBytes,dst,src] var pair = pairBytes(dst,src);
-    [mByte,pair] mByte(pair/256);
-    [mByte,opcode] mByte(opcode);
-    [mByte,pair] return mByte(pair%256);
-}
-
-unverified proc mRip(opcode,reg,label) uses [regBytes,mByte,mRel,mPos,mRefCount,mRefs] {
-    [regBytes,reg] var pair = regBytes(reg)/1099511627776;
-    [mByte,pair] mByte(pair/256);
-    [mByte,opcode] mByte(opcode);
-    [mByte,pair] mByte(pair%256);
+// The caller supplies the same name to all three independent tables.
+// The checked boundary rejects a missing or ambiguous match.
+unverified proc mRip(name,label) uses [mControl,mMemoryOp,mProbeOp,mRipRoom,mRipPacket,mEmit,mRel,mPos,mRefCount,mRefs] {
+    [mEmit,mRipPacket,mRipRoom,mControl,mMemoryOp,mProbeOp,name,mPos,mRefCount,label] mEmit(
+        mRipPacket(mControl(name),mMemoryOp(name),mProbeOp(name),mRipRoom(mPos[0],mRefCount[0],label)));
     [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
-}
-
-unverified proc mPush(reg) uses [stackPrefix,regBytes,mByte] {
-    [stackPrefix,reg] var prefix = stackPrefix(reg);
-    [prefix] if (prefix) { [mByte,prefix] mByte(prefix); }
-    [mByte,regBytes,reg] return mByte(regBytes(reg)/256%256);
-}
-
-unverified proc mPop(reg) uses [stackPrefix,regBytes,mByte] {
-    [stackPrefix,reg] var prefix = stackPrefix(reg);
-    [prefix] if (prefix) { [mByte,prefix] mByte(prefix); }
-    [mByte,regBytes,reg] return mByte(regBytes(reg)%256);
-}
-
-unverified proc mBool(cc) uses [mByte,conditionBytes,mRaw] {
-    [mByte] mByte(15);
-    [mByte,conditionBytes,cc] mByte(conditionBytes(cc)%256);
-    [mRaw] return mRaw("c0 0f b6 c0");
-}
-
-unverified proc mIf(cc,label) uses [mByte,conditionBytes,mRel,mPos,mRefCount,mRefs] {
-    [mByte] mByte(15);
-    [mByte,conditionBytes,cc] mByte(conditionBytes(cc)/256);
-    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
-}
-
-unverified proc mJump(label) uses [mByte,mRel,mPos,mRefCount,mRefs] {
-    [mByte] mByte(233);
-    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
-}
-
-unverified proc mCall(label) uses [mByte,mRel,mPos,mRefCount,mRefs] {
-    [mByte] mByte(232);
-    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
-}
-
-// AMD64 code labels include the current image bias.
-unverified proc mMark(label) uses [mDefine,mPos,mBias,mSymbols] {
-    [mDefine,label,mPos,mBias,mSymbols] return mDefine(mSymbols[label,1],4*(mPos[0]+mBias[0])+1);
-}
-
-unverified proc mAlias(name,label) uses [mSymbols,mDefine,mError] {
-    [label,mSymbols] if (label<0 || label>=262144 || mSymbols[label]%4!=2) { [mError] return mError("invalid BSS alias"); }
-    [mDefine,name,mSymbols,label] return mDefine(mSymbols[name,1],mSymbols[label]);
-}
-
-unverified proc mBss(nbytes) uses [mReserve,mZero,mFresh,mDefine,mError,mNext,mSymbols] {
-    [mReserve,mZero,nbytes] var base = mReserve(mZero,nbytes);
-    [base] if (base<0) { [mError] return mError("invalid BSS size"); }
-    [mFresh,mNext] var id = mFresh(mNext);
-    [mDefine,id,base,mSymbols] mDefine(mSymbols[id,1],base*4+2);
-    [id] return id;
-}
-
-unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mDefine,mFresh,len,mError,mNext,mSymbols] {
-    [mLiteral,text] if (mLiteral[text]) { [mLiteral,text] return mLiteral[text]; }
-    [len,text] var n = len(text)+1;
-    [n,mDataBytes] if (n>2097152-mDataBytes[0]) { [mError] return mError("literal data too large"); }
-    [mFresh,mNext] var id = mFresh(mNext);
-    [mDefine,id,mDataBytes,mSymbols] mDefine(mSymbols[id,1],4*mDataBytes[0]+3);
-    [mDataBytes,n] mDataBytes[0] = mDataBytes[0]+n;
-    [mLiteral,text,id] mLiteral[text] = id;
-    [mValues,mValueCount,text] mValues[mValueCount[0]] = text;
-    [mValueCount] mValueCount[0] = mValueCount[0]+1;
-    [id] return id;
 }

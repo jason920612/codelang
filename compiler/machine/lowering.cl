@@ -8,23 +8,103 @@ fn mCacheRow implements MachineCacheRow {
     return [f] = (f-1)*1024;
 }
 
+// Intern handles cannot cross requests. A checked body calls only these
+// runtime symbols. Encode names even if a separate build has not emitted
+// the runtime yet. An unknown name prevents reuse of this fragment.
+intent MachineRuntimeCode(name:string) -> -6..0 {
+    uses [];
+    ensures result==(name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
+        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 : 0);
+}
+fn mRuntimeCode implements MachineRuntimeCode {
+    return [name] = name=="bad" ? -1 : name=="length" ? -2 : name=="copy" ? -3 :
+        name=="compare" ? -4 : name=="join" ? -5 : name=="span" ? -6 : 0;
+}
+
+intent MachineRuntimeName(code:-6..-1) -> string {
+    uses [MachineRuntimeCode];
+    ensures result==(code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
+        code== -4 ? "compare" : code== -5 ? "join" : "span");
+}
+proc mRuntimeName implements MachineRuntimeName {
+    [code] var name:string = code== -1 ? "bad" : code== -2 ? "length" : code== -3 ? "copy" :
+        code== -4 ? "compare" : code== -5 ? "join" : "span";
+    [mRuntimeCode,name,code] assert mRuntimeCode(name)==code;
+    [name] return name;
+}
+
+// A positive answer selects a literal expression in the current body.
+// A negative answer requests fresh storage. Zero rejects the marker.
+// The anchor is the first RHS or first declared dataflow root. Leaves
+// of that expression (and a first assignment target) can precede it.
+intent MachineResourceAt(marker:-631070..-100001, anchor:1..131071) -> -8192..131071 {
+    uses [];
+    ensures result==(marker>= -108192 ? marker+100000 :
+        anchor-marker-500000>=1 && anchor-marker-500000<=131071 ? anchor-marker-500000 : 0);
+}
+proc mResourceAt implements MachineResourceAt {
+    [marker] if (marker>= -108192) { [marker] return marker+100000; }
+    [anchor,marker] var e = anchor-marker-500000;
+    [e] return e<=0 || e>131071 ? 0 : e;
+}
+
+intent MachineDataMarker(tag:0..3, hint:0..131071, anchor:1..131071) -> -631070..0 {
+    uses [MachineResourceAt];
+    ensures result==(hint==0 ? 0 : tag==3 ? anchor-hint-500000 :
+        tag==2 && hint<=8192 ? -100000-hint : 0)
+        && (result==0 || (result>= -108192 && result<= -100001) || result<= -368930);
+}
+proc mDataMarker implements MachineDataMarker {
+    [hint] if (hint==0) { [] return 0; }
+    [tag] if (tag==3) {
+        [anchor,hint] var textMark = anchor-hint-500000;
+        [mResourceAt,textMark,anchor,hint] assert mResourceAt(textMark,anchor)==hint;
+        [textMark] return textMark;
+    }
+    [tag,hint] if (tag!=2 || hint>8192) { [] return 0; }
+    [hint] var areaMark = -100000-hint;
+    [mResourceAt,areaMark,anchor,hint] assert mResourceAt(areaMark,anchor)== -hint;
+    [areaMark] return areaMark;
+}
+
+// Count definitions, including unreferenced branch endpoints. Replaying
+// data references allocates their labels afresh, with current deduplication.
+intent MachineCountCode(total[1]:0..182144, label:80000..262143, tag:0..3) -> 80001..262144 {
+    uses [];
+    requires total[0]<=label-80000;
+    updates total[0] = tag==1 ? total[0]+1 : total[0];
+    ensures result==label+1 && total[0]+(tag==1 ? 1 : 0)<=result-80000;
+}
+proc mCountCode implements MachineCountCode {
+    [total,tag] total[0] = tag==1 ? total[0]+1 : total[0];
+    [label] return label+1;
+}
+
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
-intent MachineMarker(label:0..262143, failure:1..65535, first:80000..262144,
-    tag:0..3, destination:-1055744..2147483647, place:0..1018, bytes:4..1022) -> -2001022..0 {
-    uses [];
-    requires place+4<=bytes;
-    ensures result == (label==failure ? -1 :
-        label>65536 && label<=66560 ? -label :
-        label>=first && tag==1 && destination>=0 && destination<=bytes ?
-        destination-(place+4)-2000000 : 0)
-        && (result==0 || result== -1 || (result>= -66560 && result<= -65537) ||
+intent MachineMarker<i64>(record:0..72057594037927935, first:80000..262144,
+    binding:0..8589934591, imageBase:0..2104320, place:0..1018, bytes:4..1022, anchor:1..131071) -> -2001022..0 {
+    uses [MachineDataMarker];
+    requires record%262144>=65536 && place+4<=bytes;
+    ensures result == (record/262144/2097152!=0 ?
+        (binding%4==3 ? anchor-record/262144/2097152-500000 :
+        binding%4==2 && record/262144/2097152<=8192 ? -100000-record/262144/2097152 : 0) :
+        record%262144>65536 && record%262144<=66560 ? -(record%262144) :
+        record%262144>=first && binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
+        binding/4-imageBase-place-4-2000000 : 0)
+        && (result==0 || (result>= -66560 && result<= -65537) ||
+            (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
             (result>= -2001022 && result<= -1998978));
 }
 proc mMarker implements MachineMarker {
-    [label,failure] if (label==failure) { [] return -1; }
+    [record] var hint = record/262144/2097152;
+    [hint] if (hint!=0) {
+        [mDataMarker,binding,hint,anchor] return mDataMarker(binding%4,hint,anchor);
+    }
+    [record] var label = record%262144;
     [label] if (label>65536 && label<=66560) { [label] return -label; }
-    [label,first,tag] if (label<first || tag!=1) { [] return 0; }
+    [label,first,binding] if (label<first || binding%4!=1) { [] return 0; }
+    [binding,imageBase] var destination = binding/4-imageBase;
     [destination,bytes] if (destination<0 || destination>bytes) { [] return 0; }
     [destination,place] return destination-place-4-2000000;
 }
@@ -59,36 +139,34 @@ fn mCondition implements MachineCondition {
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
-unverified proc mAddress(f,e) uses [target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,mIf,extent,slot,mRaw,mPush,mPop] {
+unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,extent,slot,mRaw,mPush,mPop] {
     [target,e] var d = target[e];
     [op,e,val,child] var w = op[e]=="slice" ? val[child[e*8+1]] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [spec,f] if (!spec[f]) {
         [mImm,size,d,w] mImm(1,size[d]-w);
-        [mRR] mRR(57,0,1);
-        [mIf] mIf(7,"fault:buffer bounds");
-        [mRip,d] mRip(141,1,71000+d);
+        [mRip] mRip("cmp rax rcx ja","fault:buffer bounds");
+        [mRip,d] mRip("lea rcx",71000+d);
         [mRaw] return mRaw("48 8d 04 c1");
     }
     [lengthName,d] if (lengthName[d]) {
-        [mPush] mPush(0);
-        [mLocal,lengthSlot,d] mLocal(lengthSlot[d],0);
+        [mEmit,mPush] mEmit(mPush(0));
+        [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
         [mImm,w] mImm(1,w);
-        [mRR] mRR(41,0,1);
-        [mIf] mIf(2,"bad");
-        [mRR] mRR(137,1,0);
-        [mPop] mPop(0);
+        [mEmit,mRR] mEmit(mRR(41,0,1));
+        [mRip] mRip("jb","bad");
+        [mEmit,mRR] mEmit(mRR(137,1,0));
+        [mEmit,mPop] mEmit(mPop(0));
     } else { [mImm,extent,d,w] mImm(1,extent[d]-w); }
-    [mRR] mRR(57,0,1);
-    [mIf] mIf(7,"bad");
-    [mRR] mRR(137,1,0);
-    [mLocal,slot,e] mLocal(slot[e],0);
+    [mRip] mRip("cmp rax rcx ja","bad");
+    [mEmit,mRR] mEmit(mRR(137,1,0));
+    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
     [mRaw] return mRaw("48 8d 04 c8");
 }
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -96,21 +174,20 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
     [slot,e] var idx = slot[e];
     [k] if (k=="num") { [mImm,v] return mImm(0,v); }
     [k] if (k=="id") {
-        [s,g] if (!s && g) { [mRip,g] return mRip(141,0,71000+g); }
-        [mLocal,idx] return mLocal(idx,0);
+        [s,g] if (!s && g) { [mRip,g] return mRip("lea rax",71000+g); }
+        [mEmit,mLocal,idx] return mEmit(mLocal(idx,0));
     }
     [k] if (k=="text") {
-        [s] if (s) { [mRip,mLit,v] return mRip(141,0,mLit(v)); }
+        [s] if (s) { [mRip,mResource,mLit,v,e] return mRip("lea rax",mResource(mLit(v),e)); }
         [v] if (!v) { [mImm] return mImm(0,0); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mBss] var cell = mBss(8);
         [mFresh,mNext] var ready = mFresh(mNext);
-        [mRip,cell] mRip(139,0,cell);
-        [mRR] mRR(133,0,0);
-        [mIf,ready] mIf(5,ready);
-        [mRip,mLit,v] mRip(141,0,mLit(v));
-        [mCall] mCall("cstr");
-        [mRip,cell] mRip(137,0,cell);
+        [mRip,cell] mRip("load rax",cell);
+        [mRip,ready] mRip("test rax jne",ready);
+        [mRip,mLit,v] mRip("lea rax",mLit(v));
+        [mRip] mRip("call","cstr");
+        [mRip,cell] mRip("store rax",cell);
         [mMark,ready] return mMark(ready);
     }
     [k] if (k=="call") {
@@ -118,27 +195,27 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
         [] var j = 0;
         [j,n] while (j<n) {
             [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
-            [mPush] mPush(0);
+            [mEmit,mPush] mEmit(mPush(0));
             [j] j = j+1;
         }
         [g] if (!g) {
             // Builtins consume RAX, RCX, RDX, R8 in that order.
             [j] while (j) {
                 [j] j = j-1;
-                [mPop,j] mPop(j==3 ? 8 : j);
+                [mEmit,mPop,j] mEmit(mPop(j==3 ? 8 : j));
             }
-            [mCall,mBuiltin,v] return mCall(mBuiltin[v]);
+            [mRip,mBuiltin,v] return mRip("call",mBuiltin[v]);
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mCall,s,spec,g,idx] mCall((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
+        [mRip,s,spec,g,idx] mRip("call",(s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
-            [mByte,n] mByte(n*8);
+            [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
-            [mRip,mBss] mRip(141,7,mBss(4097));
-            [mCall] mCall("copy");
+            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+            [mRip] mRip("call","copy");
         }
         [] return 0;
     }
@@ -147,93 +224,90 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
     [k] if (k=="at") {
         [s,extent,g] if (s && !extent[g]) {
             [mExpr,f,x] mExpr(f,x);
-            [mRR] mRR(137,2,0);
-            [mLocal,idx] mLocal(idx,0);
-            [mRR] mRR(137,6,0);
-            [mCall] mCall("length");
-            [mRR] mRR(57,2,0);
-            [mIf] mIf(3,"bad");
+            [mEmit,mRR] mEmit(mRR(137,2,0));
+            [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
+            [mEmit,mRR] mEmit(mRR(137,6,0));
+            [mRip] mRip("call","length");
+            [mRip] mRip("cmp rdx rax jae","bad");
             [mRaw] return mRaw("0f b6 04 16");
         }
         [mAddress,f,e] mAddress(f,e);
         [mRaw] return mRaw("48 8b 00");
     }
     [mExpr,f,x] mExpr(f,x);
-    [k] if (k=="#") { [mCall] return mCall("length"); }
+    [k] if (k=="#") { [mRip] return mRip("call","length"); }
     [k] if (k=="!") {
-        [mRR] mRR(133,0,0);
-        [mBool] return mBool(4);
+        [mEmit,mRR] mEmit(mRR(133,0,0));
+        [mEmit,mBool] return mEmit(mBool(4));
     }
     [child,e] var y = child[e*8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
         [mFresh,mNext] var other = mFresh(mNext);
-        [mRR] mRR(133,0,0);
-        [mIf,k,other] mIf(k=="||" ? 5 : 4,other);
+        [mEmit,mRR] mEmit(mRR(133,0,0));
+        [mRip,k,other] mRip(k=="||" ? "jne" : "je",other);
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
             [mFresh,mNext] var done = mFresh(mNext);
-            [mJump,done] mJump(done);
+            [mRip,done] mRip("jmp",done);
             [mMark,other] mMark(other);
             [mExpr,f,child,e] mExpr(f,child[e*8+2]);
             [mMark,done] return mMark(done);
         }
         [mMark,other] mMark(other);
-        [s] if (!s) { [mRR] mRR(133,0,0); [mBool] mBool(5); }
+        [s] if (!s) { [mEmit,mRR] mEmit(mRR(133,0,0)); [mEmit,mBool] mEmit(mBool(5)); }
         [] return 0;
     }
     [s,wide] var narrowInt = s && !wide[s];
     [k] if (k=="neg") {
         [mRaw] mRaw("48 f7 d8");
     } else {
-        [mPush] mPush(0);
+        [mEmit,mPush] mEmit(mPush(0));
         [mExpr,f,y] mExpr(f,y);
-        [mRR] mRR(137,1,0);
+        [mEmit,mRR] mEmit(mRR(137,1,0));
         [k] if (k=="span") {
-            [mLocal,idx] mLocal(idx,0);
-            [mRR] mRR(137,6,0);
+            [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
+            [mEmit,mRR] mEmit(mRR(137,6,0));
         }
-        [mPop] mPop(0);
+        [mEmit,mPop] mEmit(mPop(0));
         [k,idx] if (k=="span" || k=="+" && idx==3) {
-            [mRip,mBss] mRip(141,7,mBss(4097));
-            [mCall,k] return mCall(k=="span" ? "span" : "join");
+            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+            [mRip,k] return mRip("call",k=="span" ? "span" : "join");
         }
         [mCondition,k] var cc = mCondition(k);
         [cc] if (cc) {
-            [idx] if (idx) { [mCall] mCall("compare"); }
-            else { [mRR] mRR(57,0,1); }
-            [mBool,cc] return mBool(cc);
+            [idx] if (idx) { [mRip] mRip("call","compare"); }
+            else { [mEmit,mRR] mEmit(mRR(57,0,1)); }
+            [mEmit,mBool,cc] return mEmit(mBool(cc));
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
             [mFresh,mNext] var safe = mFresh(mNext);
-            [mRR] mRR(133,1,1);
-            [mIf,fault] mIf(4,fault);
+            [mRip,fault] mRip("test rcx je",fault);
             [mRaw] mRaw("48 83 f9 ff");
-            [mIf,safe] mIf(5,safe);
+            [mRip,safe] mRip("jne",safe);
             [mImm,narrowInt] mImm(2,narrowInt ? -2147483648 : -9223372036854775808);
-            [mRR] mRR(57,0,2);
-            [mIf,fault] mIf(4,fault);
+            [mEmit,mRR] mEmit(mRR(57,0,2));
+            [mRip,fault] mRip("je",fault);
             [mMark,safe] mMark(safe);
             [mRaw] mRaw("48 99 48 f7 f9");
-            [k] if (k=="%") { [mRR] mRR(137,0,2); }
+            [k] if (k=="%") { [mEmit,mRR] mEmit(mRR(137,0,2)); }
             [] return 0;
         }
         [k] if (k=="*") { [mRaw] mRaw("48 0f af c1"); }
-        else { [mRR,k] mRR(k=="+" ? 1 : 41,0,1); }
+        else { [mEmit,mRR,k] mEmit(mRR(k=="+" ? 1 : 41,0,1)); }
     }
-    [mIf,s,k] mIf(0,s ? "bad" : k=="+" ? "fault:addition overflow" :
+    [mRip,s,k] mRip("jo",s ? "bad" : k=="+" ? "fault:addition overflow" :
         k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
     [narrowInt] if (narrowInt) {
         [mRaw] mRaw("48 63 c8");
-        [mRR] mRR(57,0,1);
-        [mIf] mIf(5,"bad");
+        [mRip] mRip("cmp rax rcx jne","bad");
     }
     [] return 0;
 }
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
@@ -242,12 +316,11 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
             [mFresh,mNext] var done = mFresh(mNext);
             [k] if (k=="while") { [mMark,branch] mMark(branch); }
             [mExpr,f,e] mExpr(f,e);
-            [mRR] mRR(133,0,0);
-            [mIf,k,done,branch] mIf(4,k=="while" ? done : branch);
+            [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
             [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
-            [k] if (k=="while") { [mJump,branch] mJump(branch); }
+            [k] if (k=="while") { [mRip,branch] mRip("jmp",branch); }
             else {
-                [no,i] if (no[i]) { [mJump,done] mJump(done); }
+                [no,i] if (no[i]) { [mRip,done] mRip("jmp",done); }
                 [mMark,branch] mMark(branch);
                 [mBlock,f,no,i,n] mBlock(f,no[i],n);
             }
@@ -257,26 +330,26 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
             [lhs,i] var l = lhs[i];
             [l,op] if (l && op[l]=="at") {
                 [mAddress,f,l] mAddress(f,l);
-                [mPush] mPush(0);
+                [mEmit,mPush] mEmit(mPush(0));
                 [mExpr,f,e] mExpr(f,e);
-                [mPop] mPop(1);
+                [mEmit,mPop] mEmit(mPop(1));
                 [mRaw] mRaw("48 89 01");
             } else {
                 [l,extent,i] if (!l && extent[i]) {
                     // Checked calls are acyclic. Each local array owns
                     // one backing region, cleared on every declaration.
-                    [mRip,mBss,extent,i] mRip(141,0,mBss(8*extent[i]));
-                    [mLocal,n] mLocal(n,1);
-                    [mRR] mRR(137,7,0);
+                    [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
+                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                    [mEmit,mRR] mEmit(mRR(137,7,0));
                     [mImm,extent,i] mImm(1,extent[i]);
                     [mRaw] mRaw("31 c0 f3 48 ab");
                 } else {
                     [mExpr,f,e] mExpr(f,e);
                     [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
-                        [mRip,mBss] mRip(141,7,mBss(4097));
-                        [mCall] mCall("copy");
+                        [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+                        [mRip] mRip("call","copy");
                     }
-                    [mLocal,l,slot,n] mLocal(l ? slot[l] : n,1);
+                    [mEmit,mLocal,l,slot,n] mEmit(mLocal(l ? slot[l] : n,1));
                 }
             }
             [k] if (k=="var") { [n] n = n+1; }
@@ -295,24 +368,35 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
 
 // Code is local to a single build session with one fixed target. Each
 // 1024-cell row holds a length, label count and bytes or relocation markers.
-// A negative cell replaces four bytes. -1 denotes the shared error label,
-// -65537..-66560 a checked call, and delta-2000000 an internal branch.
-// The latter cannot overlap the other tags in a fragment of <=1022 bytes.
+// A negative cell replaces four bytes. -1..-6 encode runtime names,
+// -65537..-66560 checked calls, -100001..-108192 fresh allocations,
+// -368930..-631070 literal references, and delta-2000000 local jumps.
 // Unreachable functions never publish a key. A key and its bytes are
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
     [mCacheRow,f] var base = mCacheRow(f);
     [spec,f] var s = spec[f];
+    // Relative expression positions are fixed by the complete body key
+    // and the original dataflow order. Bind before retiring this batch.
+    [body,f,rhs,nodeExpr] var anchor = body[f] ? rhs[body[f]] : nodeExpr[f*32];
     [incremental,s,cacheOpen] var saving = incremental[0] && s && cacheOpen(0)==2;
     [] var i = 0;
     [saving] if (saving) {
         [capture] capture();
+        // A match and its expanded proc share a proof. Their comparison
+        // nodes are allocated in different orders, so relative literal
+        // offsets are interchangeable only within the same layout.
+        [mBodyForm,f] if (mBodyForm[f]>=2) {
+            [put] put("match:");
+            [num,mBodyForm,f] num(mBodyForm[f]);
+            [put] put(":");
+        }
         [showSource,f] showSource(f,4);
         // Compare the same interface rows already checked for proof reuse.
         [interfaceMatch,s] var same = interfaceMatch[s];
@@ -339,13 +423,21 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLa
                 [mHistory,base,i] var word = mHistory[base+1+i];
                 [word] if (word<0) {
                     [word] if (word< -1000000) {
-                        [mDword,word] mDword(word+2000000);
+                        [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
                     } else {
-                        [mRel,word,mPos,mRefCount,mRefs] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],word==-1 ? "bad" : -word);
+                        [word,mRuntimeName] var symbol = word>= -6 ? mRuntimeName(word) : -word;
+                        [word] if (word<= -100001) {
+                            [mResourceAt,word,anchor] var source = mResourceAt(word,anchor);
+                            [source,op] if (!source || source>0 && op[source]!="text") {
+                                [mError] return mError("invalid cached resource");
+                            }
+                            [source,mBss,mLit,val] symbol = source<0 ? mBss(-source) : mLit(val[source]);
+                        }
+                        [mRel,symbol,mPos,mRefCount,mRefs] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],symbol);
                     }
                     [i] i = i+4;
                 } else {
-                    [mByte,word] mByte(word);
+                    [mEmit,mOctetPacket,word] mEmit(mOctetPacket(word));
                     [i] i = i+1;
                 }
             }
@@ -357,7 +449,7 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLa
     [mPrologue,f] mPrologue(f);
     [body,f] if (body[f]) {
         [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
-        [mJump] mJump("bad");
+        [mRip] mRip("jmp","bad");
     } else {
         [] var j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {
@@ -365,7 +457,7 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLa
             [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
             [j] j = j+1;
             [j,nodeCount,f] if (j<nodeCount[f]) {
-                [mLocal,dataSlot,arity,f,rowId,nodeCount] mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1);
+                [mEmit,mLocal,dataSlot,arity,f,rowId,nodeCount] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1));
             }
         }
         [mReturn,f] mReturn(f);
@@ -375,20 +467,26 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLa
         [mPos,start] var n = mPos[0]-start;
         // External calls and failure branches are linked again. Only
         // displacements inside this fragment can be carried over.
-        [n,mPos] if (n<=1022 && mPos[0]<=1048576) {
-            [mHistory,base,mNext,labels] mHistory[base+1] = mNext[0]-labels;
+        [n] if (n<=1022) {
+            [mHistory,base] mHistory[base+1] = 0;
+            [labels] var scan = labels;
+            [scan,mNext] while (scan<mNext[0]) {
+                [mCountCode,mHistory,base,scan,mSymbols] scan =
+                    mCountCode(mHistory[base+1,1],scan,mSymbols[scan]%4);
+            }
             [] i = 0;
             [i,n] while (i<n) {
-                [mHistory,base,i,mImage,start] mHistory[base+2+i] = mImage[start+i];
+                [mHistory,base,i,mImage,mImage2,start] mHistory[base+2+i] =
+                    start+i<1048576 ? mImage[start+i] : mImage2[start+i-1048576];
                 [i] i = i+1;
             }
             [refs,mRefCount] while (refs<mRefCount[0]) {
                 [mRefs,refs] var record = mRefs[refs];
                 [record] var label = record%262144;
-                [record] var p = record/262144;
-                [mSymbols,label] var binding = mSymbols[label];
-                [mMarker,label,labels,binding,start,mBias,p,n] var marker =
-                    mMarker(label,"bad",labels,binding%4,binding/4-start-mBias[0],p-start,n);
+                [mRefPlace,record] var p = mRefPlace(record);
+                [mRuntimeCode,label,mMarker,record,labels,mSymbols,start,mBias,p,n,anchor] var marker =
+                    label<65536 ? mRuntimeCode(label) :
+                    mMarker(record,labels,mSymbols[label],start+mBias[0],p-start,n,anchor);
                 [marker] if (!marker) {
                     [cachePut,f] return cachePut(3,f,0,"");
                 }

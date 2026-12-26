@@ -1,0 +1,7 @@
+project modules [
+    Rules "parcel_rules.cl" uses [] exports [available],
+    Desk "parcel.cl" uses [Rules] exports [receive]
+];
+enum Bin [Front, Back];
+record Parcel(label:string, units:0..50 @Pieces);
+record Shelf(stock[2 @Bin]:0..100 @Pieces);

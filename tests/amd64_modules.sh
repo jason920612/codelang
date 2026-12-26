@@ -3,10 +3,18 @@
 # run without an external toolchain. The shell only supplies the fixtures.
 set -eu
 seed=${1:-./clself}
+mode=${2:-}
+case "$mode" in ''|--separate) ;; *) exit 2 ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-native() { PATH='' "$@"; }
+native() {
+    if [ "$1" = "$seed" ] && [ -n "$mode" ]; then
+        PATH='' "$@" "$mode"
+    else
+        PATH='' "$@"
+    fi
+}
 project=$work/shop.clproj
 cp examples/shop/*.cl examples/shop/shop.clproj "$work/"
 reject() {
@@ -56,6 +64,12 @@ change 's/uses \[Pricing\] exports \[savings\]/uses [Pricing,Checkout] exports [
 reject 'unused-import Checkout' check "$project"
 change 's/exports \[netPrice\]/exports [sub]/'
 reject 'private-function netPrice' check "$project"
+# A later provider is unreachable in either mode. If its implementation
+# is also private, report the visibility error first.
+printf '%s\n' 'project modules [Checkout "checkout.cl" uses [] exports [payable],Pricing "pricing.cl" uses [] exports [sub]];' > "$project"
+reject 'private-function netPrice' build "$project" payable -o "$work/rejected"
+printf '%s\n' 'project modules [Checkout "checkout.cl" uses [] exports [payable],Pricing "pricing.cl" uses [] exports [netPrice]];' > "$project"
+reject 'missing-import netPrice' build "$project" payable -o "$work/rejected"
 change 's/exports \[netPrice\]/exports [netPrice,notHere]/'
 reject 'missing-export Pricing' check "$project"
 change 's/exports \[payable\]/exports [payable,sub]/'

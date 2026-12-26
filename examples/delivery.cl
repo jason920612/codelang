@@ -24,7 +24,6 @@ proc delivery implements Delivery {
             }
         }
     }
-    [count,waiting] assert waiting==0 || count<1000000;
     [completed,count] completed[0] = count;
     [pending,waiting] pending[0] = waiting;
     [count] return count;

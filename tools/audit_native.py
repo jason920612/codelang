@@ -3452,7 +3452,6 @@ def check_unit_storage(procedures, buffers):
     slot = at("target", "e")
     out = at("outUnit", at("spec", "f"))
     param = at("paramUnit", ["+", ["*", "s", 8], "j"])
-    value = at("varUnit", slot)
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
     comparison = ["?:", ["==", "x", "y"], 0, lex_sign("x", "y")]
     join = ["&&", kind("+"), ["==", at("slot", "e"), 3]]
@@ -3532,25 +3531,27 @@ def check_unit_storage(procedures, buffers):
     require(expr[7][2][-1] == call_close(), "wrong C string value or lifetime")
     require(bodies["measure"] == [
         ["var", "k", at("op", "e")], ["var", "at", at("loc", "e")],
-        guard(kind("text"), ["return", marker]), guard(kind("num"), ["return", 65536]),
-        guard(kind("call"), ["var", "s", at("spec", slot)], ["var", "j", 0],
+        guard(kind("text"), ["return", marker]), ["var", "d", at("target", "e")],
+        guard(kind("num"), ["return", ["?:", "d", "d", 65536]]),
+        guard(kind("call"), ["var", "s", at("spec", "d")], ["var", "j", 0],
               ["while", ["<", "j", at("count", "e")], [
                   ["var", "argExpr", at("child", ["+", args, "j"])],
                   ["do", pair(param, measure("argExpr"), pos=at("loc", "argExpr"))], step]],
-              guard(["==", at("outUnit", "s"), marker], owned), ["return", at("outUnit", "s")]),
+              ["var", "resultType", at("outUnit", "s")],
+              guard(["==", "resultType", marker], owned), ["return", "resultType"]),
         ["var", "a", ["?:", kind("id"), 0, measure(at("child", args))]],
-        guard(["||", ["||", kind("id"), kind("span")], ["&&", kind("at"), ["!", at("extent", slot)]]],
+        guard(["||", ["||", kind("id"), kind("span")], ["&&", kind("at"), ["!", at("extent", "d")]]],
               ["var", "idx", at("slot", "e")],
               ["var", "source", ["?:", ["==", at("val", "e"), text("result")], at("outUnit", at("spec", "f")),
                   ["?:", ["<", "idx", at("arity", "f")], at("paramUnit", ["+", ["*", at("spec", "f"), 8], "idx"]),
-                   ["?:", slot, value, at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]]],
+                   ["?:", "d", at("varUnit", "d"), at("nodeUnit", ["-", ["+", ["*", "f", 32], "idx"], at("arity", "f")])]]]],
               guard(kind("id"), ["return", "source"]),
               guard(["!=", "source", marker], do("issue", "at", text("type"), at("val", "e"))),
               ["do", pair(0, "a")],
               guard(kind("span"), ["do", pair(0, measure(at("child", ["+", args, 1])))],
-                    ["set", at("strings", 2), 1], owned, ["return", marker]), ["return", 0]),
-        guard(["||", kind("at"), kind("slice")], ["do", pair(at("indexUnit", slot), "a")], ["return", value]),
-        guard(kind("#"), guard(["!=", "a", marker], bad), ["return", 0]),
+                    ["set", at("strings", 2), 1], owned, ["return", "source"]), ["return", 0]),
+        guard(["||", kind("at"), kind("slice")], ["do", pair(at("indexUnit", "d"), "a")], ["return", at("varUnit", "d")]),
+        guard(kind("#"), ["return", ["?:", ["==", "a", marker], 0, call("issue", "at", text("type"), "k")]]),
         guard(["||", kind("neg"), kind("!")], guard(["==", "a", marker], bad), ["return", "a"]),
         ["var", "b", measure(at("child", ["+", args, 1]))],
         guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),

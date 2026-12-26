@@ -1,3 +1,22 @@
+unverified proc verifyOne(f,s) uses [parameterRow,beginProof,proofStart,steps,activeWidth,wide,witness,arity,split,splitSlot,issue,fnLine,loadDomain,low,lower,high,upper,firstBox,cut,extent,checkBox,secondBox,intentLine,intentName] {
+    [beginProof,proofStart,activeWidth,witness,steps,wide,s,split,f,splitSlot,arity] var idx =
+        beginProof(proofStart,activeWidth,witness,steps[0],wide[s],split[f],splitSlot[f],arity[f]);
+    [idx] if (idx == -2) { [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]); }
+    [loadDomain,low,high,lower,upper,s] loadDomain(low,high,lower[s*8,8],upper[s*8,8]);
+    [idx] if (idx>=0) {
+        [s,idx] var p = s*8+idx;
+        [parameterRow,firstBox,high,idx,low,cut,f,extent,p] var valid = firstBox(high[idx,1],low[idx],cut[f],extent[parameterRow(p)]);
+        [valid] if (!valid) {
+            [issue,fnLine,f,split] issue(fnLine[f],"invalid-proof",split[f]);
+        }
+        [checkBox,f] checkBox(f);
+        [secondBox,low,idx,high,cut,f,upper,p] secondBox(low[idx,1],high[idx,1],cut[f],upper[p]);
+    }
+    [checkBox,f] checkBox(f);
+    [witness] if (witness[0]!=1) { [issue,intentLine,s,intentName,witness] issue(intentLine[s],witness[0] ? "domain-unproved" : "empty-domain",intentName[s]); }
+    [] return 0;
+}
+
 // Before a proof can certify an implementation, its entry domain must
 // contain at least one actual input. A reference to an array consumes no
 // coordinate. Each fresh cell read by the guard may introduce one.

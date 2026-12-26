@@ -53,14 +53,35 @@ Get-FileHash clself.exe,next.exe,third.exe
 sha256sum clself next third
 ```
 
-`checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。也可使用 1.248 種子，先比對 `bootstrap/amd64-stage0.sha256`。若只有 1.244.1，需先以 1.248 的原始碼重建兩代，才能載入目前的 AMD64 自舉專案。Linux 可執行 `sh tests/amd64_capacity.sh ./clself` 驗收運算式容量與超限拒絕。最後一行只供核對。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
+`checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
+
+**AMD64 自舉來源合計已超過 1 MiB。** 可直接使用本版種子或先比對 `bootstrap/amd64-stage1.sha256` 後使用固定的 1.262 種子。較舊的種子需要分階段升級。
+
+1. 若只有 1.244.1，先用 1.248 的來源自舉兩代，核對 `bootstrap/amd64-stage0.sha256`。
+2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
+3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
+
+AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 MiB 為限。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
 
 - `-o` 只建立新檔。重跑時請指定新名稱。編譯失敗不會先截斷舊檔。輸出階段若磁碟發生錯誤，請捨棄未完成的新檔。`-o -` 會把二進位資料寫到標準輸出，只適合能保留原始位元組的接收端。
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
 - `--allow-procedures` 只適用於明確豁免、沒有參數的程序入口。`--self` 另外啟用編譯器的檔案輸出介面，並逐項比對自舉專案的豁免清單。一般程式請省略這兩個選項。
 - 重建其他版本的編譯器時，`--self` 會按目標來源選用介面。沒有宣告 `mNextOutput` 的舊專案只啟用基本輸出功能。宣告這個緩衝區的專案還需具備完整的增量驗證欄位。
-- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `context` 與 `run`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
-- 單一輸出上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `run` 或在 Mac 使用 `context`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
+
+- 單一執行檔上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+
+## 在 AMD64 查詢函數與變數
+
+Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫者，再依變數名稱找讀寫和每次呼叫傳遞的參數。
+
+```sh
+./clself context examples/shop/shop.clproj netPrice --module Checkout
+./clself context examples/inventory.cl twoOrders stock --links --strict
+./clself context compiler/self.clproj showSource --locals
+```
+
+最後一條若只查同名變數 `j`，可用 `./clself context compiler/self.clproj showSource j`。全專案的 `--locals` 與 `--links` 都逐一輸出各函數的資料，不寫入索引。查詢支援契約、副作用、模組及事件基準。請不要搭配 `--separate` 或 `--incremental`。Linux 可用 `sh tests/amd64_context.sh ./clself` 比對前端並檢查模組與事件範圍。
 
 ## 在同一個程序重用證明
 
@@ -68,7 +89,9 @@ sha256sum clself next third
 
 `build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
 
-AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。從舊種子升級須連續自舉兩代才能啟用。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對兩種輸出。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+
+Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
 ## 在 AMD64 按模組建置
 
@@ -80,20 +103,77 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Windows 請使用 `.\clself.exe`、`-o shop.exe` 和 `.\shop.exe 80 30 6`。只讀取 Pricing 與 Checkout，輸出 56。省略 `--module Checkout` 可檢查整份專案。Linux 可用 `sh tests/amd64_modules.sh ./clself` 驗收模組範圍和增量更新。
 
+若模組合計超出運算式上限，執行 `./clself build examples/shop/shop.clproj payable --module Checkout --separate -o shop2` 可逐模組驗證和產碼。每個模組的本體加上所有選取的契約必須裝入 131,071 個運算式位置。可搭配 `--incremental`。機器碼在記憶體內連結，不會寫出物件檔。Linux 可用 `sh tests/amd64_modules.sh ./clself --separate` 和 `sh tests/amd64_separate.sh ./clself` 驗收。
+
+Linux 可用 `sh tests/amd64_schedule.sh ./clself` 核對批次界限、宣告順序與證明順序不同的情況，以及跨模組的 1,024 個函數能否全部重用。
+
+## 在 AMD64 查詢巢狀欄位
+
+```sh
+./clself context examples/shipment.clproj unload job.cargo.box.units --links
+./clself build examples/shipment.clproj unload --separate --require-records examples/shipment.records.json -o unload
+./unload box 6 7 8
+```
+
+查詢應找到第 2 個綁定。執行結果為 `6 13 8`，前排增加 6 件，後排維持 8。
+
 ## 在 AMD64 持續處理事件
 
 Windows 使用以下指令。
 
 ```powershell
-.\clself.exe build examples/delivery.cl delivery --events -o delivery.exe
+.\clself.exe build examples/delivery.clproj delivery -o delivery.exe
 @('start','retry','ack','ack') | .\delivery.exe 0 0
 ```
 
 Linux 使用以下指令。
 
 ```sh
-./clself build examples/delivery.cl delivery --events -o delivery
+./clself events examples/delivery.clproj > delivery.json
+./clself build examples/delivery.clproj delivery --require-events delivery.json -o delivery
 printf 'start\nretry\nack\nack\n' | ./delivery 0 0
 ```
 
-應依序輸出 0、0、1、1，每個數字一行。`--events` 強制嚴格驗證，最後一個參數接收每行資料，其他參數只在啟動時讀取。每行最多 4,096 位元組，須以 LF 或 CRLF 結束。Linux 可用 `sh tests/amd64_events.sh ./clself` 核對事件處理。
+應依序輸出 0、0、1、1，每個數字一行。最後一個參數接收每行資料，其他參數只在啟動時讀取。每行最多 4,096 位元組，須以 LF 或 CRLF 結束。
+
+專案的 `events` 宣告強制嚴格驗證並要求證明每次回傳都保有可繼續的狀態。初始狀態在第一次讀取前檢查。`--require-events` 核對已審查的事件基準。單獨建置 `.cl` 並指定 `--events` 則逐次檢查前置條件。Linux 可用 `sh tests/amd64_event_invariants.sh ./clself` 和 `sh tests/amd64_events.sh ./clself` 分別核對這兩種方式。
+
+若要用記錄分開保存場地狀態和單筆輸入，可試用 `examples/admission.clproj`。以下指令會輸出 2、3、3、3。最後一行為正常結束時的總人數。Linux 可用 `sh tests/amd64_records.sh ./clself` 核對欄位、事件邊界與增量重建。
+
+```sh
+./clself build examples/admission.clproj admit --separate -o admit
+printf 'enter\nenter\nenter\n' | ./admit 1 3
+```
+
+要檢查處理函數是否涵蓋每種狀態，請參閱 `examples/input_result.cl` 的 `match` 實作。下例逐行印出 `apple`、`empty`、`end`。Linux 可用 `sh tests/amd64_match.sh ./clself` 核對分支覆蓋、程式圖和增量驗證。
+
+```sh
+./clself build examples/input_result.clproj inputResult -o inputs
+printf 'apple\n\n' | ./inputs
+```
+
+若曾在 1.259 的同一次增量建置中把帶字串的 `match` 與展開的程序互換，請啟動新版編譯器重新建置該專案。舊產物可能取錯字串。
+
+可在專案清單宣告列舉並鎖定成員順序。下例檢查三個階段的名稱及依賴圖，再將狀態 1 推進至 2。Linux 可用 `sh tests/amd64_enums.sh ./clself` 核對名稱、增量快取與基準。
+
+```sh
+./clself enums examples/phase.clproj
+./clself context examples/phase.clproj advance phase --links
+./clself build examples/phase.clproj advance --require-enums examples/phase.enums.json -o advance
+./advance 1
+```
+
+在契約及運算式裡可直接使用 `Phase.Running` 等名稱。工作看板範例會回傳舊主欄狀態並列出兩欄的新值，下例輸出 `0 1 2`。完整圖的 `enumConstants` 用運算式編號指向各個名稱。Linux 可用 `sh tests/amd64_enum_values.sh ./clself` 核對名義型別、寫回與增量重建。
+
+```sh
+./clself context examples/task_board.clproj --links
+./clself build examples/task_board.clproj dispatch --separate -o dispatch
+./dispatch 0 2 0
+```
+
+若要明確接收正常結束、不完整行或讀取錯誤，可以試用 `examples/line_summary.clproj`。最後兩個參數接收當行字串和 `0..5 @InputStatus`，只需從命令列指定初值。下例應輸出 1、1、2、2，最後一行是結束時的總數。Linux 可執行 `sh tests/amd64_outcomes.sh ./clself` 核對讀取邊界與事件基準。
+
+```sh
+./clself build examples/line_summary.clproj summarize -o summary
+printf 'a\n\nb\n' | ./summary 0
+```
