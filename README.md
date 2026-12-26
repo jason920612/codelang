@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.312/codelang-1.312-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.312/codelang-1.312-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.313/codelang-1.313-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.313/codelang-1.313-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -155,6 +155,10 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 ### 選取物件與編輯屬性
 
 Windows AMD64 執行 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe`。選取物件、拖曳旋轉，或在屬性欄更改名稱與角度後按 Enter。兩平台都能重播相同的[編輯器事件](tools/INSPECTOR.md)。
+
+### 將頂點工作分區
+
+[工作群組](stdlib/JOBS.md)在匯合後才允許讀取完整結果。用 `./clself context stdlib/jobs.clproj jobGate done --links` 查看完成依賴。PowerShell 7 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe -Plan` 列出實際分區與同步點，移除 `-Plan` 會量測單工作者與四個工作者。
 
 ### 將原生位址對回原始碼
 

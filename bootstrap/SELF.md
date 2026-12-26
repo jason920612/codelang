@@ -177,6 +177,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
 
+用 `./clself check stdlib/jobs.clproj --strict --separate` 驗證[分區工作與匯合](stdlib/JOBS.md)。Windows AMD64 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe` 執行批次頂點變換。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

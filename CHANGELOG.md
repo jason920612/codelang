@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.313
+
+[分區工作](stdlib/JOBS.md)支援一至四個工作者共用唯讀輸入、寫入獨立區段、取消、匯合與失敗捨棄。可查詢工作範圍及同步點。完成 [#22](https://github.com/jason920612/codelang/issues/22)。[審查範圍](AUDIT.md#1313-amd64-多工作者分區與匯合)
+
 ## 1.312
 
 [桌面屬性編輯](tools/INSPECTOR.md)示範選取、中文組字、提交、滑鼠擷取與可調尺寸的 GPU 檢視區。視窗與編輯器共用桌面事件配接。GPU 驗收改為完成所有檢查後才輸出 PNG。完成 [#21](https://github.com/jason920612/codelang/issues/21)。[審查範圍](AUDIT.md#1312-amd64-桌面屬性編輯)

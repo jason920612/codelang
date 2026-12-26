@@ -1,0 +1,8 @@
+project modules [
+    Group "jobs.cl" uses [] exports [jobGate],
+    Transform "matrix.cl" uses [] exports [transformPoint],
+    Worker "job_vertex.cl" uses [Transform] exports [jobVertex]
+];
+enum JobState [Fresh, Running, Stopping, Published, Discarded, Released];
+enum JobOp [Start, Stop, Arrive, Join, Read, Drop];
+strict;
