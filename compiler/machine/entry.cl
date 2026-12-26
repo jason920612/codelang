@@ -165,7 +165,7 @@ proc mLocal implements MachineLocal {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[21];
+buffer mFlags[22];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
@@ -264,13 +264,99 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
         [mError] return mError("variant-unhandled: build a result handler as the entry point");
     }
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
+    [mFlags] if (mFlags[21]) {
+        // int32_t name(uint64_t version, uint64_t slots, cl_slot *frame).
+        // Retain the caller's nonvolatile registers and MXCSR. R15 is
+        // reserved as a recovery point across all checked numeric code.
+        [events,outUnit,s] if (events || outUnit[s]=="$string") {
+            [mError] return mError("library requires a numeric non-event entry");
+        }
+        [entryOffset,n,extent,parameterRow,s] var slots=entryOffset(1,n,extent[parameterRow(s*8),8]);
+        [mRaw] mRaw("55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc");
+        [mRaw] mRaw("0fae1c24 c7442404801f0000 0fae542404");
+        [mWindows,mRaw] mRaw(mWindows[0] ? "4889c8 4889d3 4c89c6" : "4889f8 4889f3 4889d6");
+        [mImm] mImm(1,1); [mRip] mRip("cmp rax rcx jne","abi_version");
+        [mEmit,mRR] mEmit(mRR(137,0,3));
+        [mImm,slots] mImm(1,slots); [mRip] mRip("cmp rax rcx jne","abi_size");
+        [mRaw] mRaw("4885f6"); [mRip] mRip("je","abi_frame");
+        [mRaw] mRaw("48f7c607000000"); [mRip] mRip("jne","abi_frame");
+        [mImm,slots] mImm(0,8*slots-1); [mRaw] mRaw("4801f0"); [mRip] mRip("jb","abi_frame");
+        [mEmit,mRR] mEmit(mRR(137,13,6));
+        [] var k=0;
+        [k,n] while (k<n) {
+            [s,k] var key=s*8+k;
+            [parameterRow,key] var rowId=parameterRow(key);
+            [paramUnit,key,lengthName,rowId] if (paramUnit[key]=="$string" || lengthName[rowId]) {
+                [mError] return mError("library requires fixed numeric arguments");
+            }
+            [extent,rowId] var width=extent[rowId];
+            [mFresh,mNext] var repeat=mFresh(mNext);
+            [width] if (width) {
+                // Push one cell at a time to respect Windows stack guard
+                // pages. Borrow only this call's private copy in the body.
+                [mImm,width] mImm(1,width);
+                [mRaw] mRaw("6a00 e2fc 4889e7 4889e0");
+                [mEmit,mLocal,k] mEmit(mLocal(k,1));
+                [mImm,width] mImm(14,width);
+                [mMark,repeat] mMark(repeat);
+            }
+            [mRaw] mRaw("48ad");
+            [realVar,rowId] if (realVar[rowId]) {
+                // IEEE binary64 -> ordered key, with both zeros canonical.
+                [mRaw] mRaw("4889c2 48c1fa3f 480fbaf03f 4831d0 4829d0");
+            }
+            [mGuard,key] mGuard(key,"abi_range");
+            [width] if (width) {
+                [mRaw] mRaw("48ab 49ffce"); [mRip,repeat] mRip("jne",repeat);
+            } else { [mEmit,mLocal,k] mEmit(mLocal(k,1)); }
+            [k] k=k+1;
+        }
+        [mCheckedCall,f] mCheckedCall(f,"abi_pre",0);
+        [mEmit,mLocal] mEmit(mLocal(8,1));
+        [mEmit,mRR] mEmit(mRR(137,7,13));
+        [] k=0;
+        [k,n] while (k<=n) {
+            [s,k] var key=s*8+k;
+            [k,n,extent,parameterRow,key] var width=k==n ? 0 : extent[parameterRow(key)];
+            [k,n,updateCount,key] if (k<n && !updateCount[key]) {
+                [mImm,width] mImm(1,width ? 8*width : 8);
+                [mEmit,mRR] mEmit(mRR(1,7,1));
+            } else {
+                [mFresh,mNext] var again=mFresh(mNext);
+                [k,n] if (k==n) {
+                    [mEmit,mLocal] mEmit(mLocal(8,0));
+                } else {
+                    [mEmit,mLocal,k] mEmit(mLocal(k,0));
+                    [mEmit,mRR] mEmit(mRR(137,6,0));
+                    [mImm,width] mImm(14,width);
+                    [mMark,again] mMark(again);
+                    [mRaw] mRaw("48ad");
+                }
+                [k,n,realOutLow,s,realVar,parameterRow,key] if (k==n ? realOutLow[s] : realVar[parameterRow(key)]) {
+                    [mRaw] mRaw("4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0");
+                }
+                [mRaw] mRaw("48ab");
+                [width] if (width) { [mRaw] mRaw("49ffce"); [mRip,again] mRip("jne",again); }
+            }
+            [k] k=k+1;
+        }
+        [mImm] mImm(0,0); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("abi_version"); [mImm] mImm(0,1); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("abi_size"); [mImm] mImm(0,2); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("abi_frame"); [mImm] mImm(0,3); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("abi_range"); [mImm] mImm(0,4); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("abi_pre"); [mImm] mImm(0,5); [mRip] mRip("jmp","abi_return");
+        [mMark] mMark("bad"); [mImm] mImm(0,6);
+        [mMark] mMark("abi_return");
+        [mRaw] return mRaw("410fae9700feffff 4c89fc 415f 415e 415d 415c 5f 5e 5b 5d c3");
+    }
     [mEventPolicy] var reported = mEventPolicy[4]!=0;
     [s,n] var last = s*8+n-1;
     [mStartup,n,extent,parameterRow,last,events,reported,mRecords] var startup =

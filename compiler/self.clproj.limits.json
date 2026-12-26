@@ -156,11 +156,11 @@
 "mCString":{"statements":6,"expressions":18,"dependencySlots":23},
 "mImports":{"statements":38,"expressions":170,"dependencySlots":132},
 "mApi":{"statements":7,"expressions":48,"dependencySlots":30},
-"mPE":{"statements":25,"expressions":141,"dependencySlots":95},
-"mELF":{"statements":16,"expressions":65,"dependencySlots":60},
-"mLink":{"statements":45,"expressions":169,"dependencySlots":161},
+"mPE":{"statements":47,"expressions":197,"dependencySlots":146},
+"mELF":{"statements":44,"expressions":162,"dependencySlots":132},
+"mLink":{"statements":47,"expressions":182,"dependencySlots":168},
 "mError":{"statements":1,"expressions":4,"dependencySlots":5},
-"mInit":{"statements":9,"expressions":34,"dependencySlots":28},
+"mInit":{"statements":9,"expressions":38,"dependencySlots":30},
 "mOsExit":{"statements":4,"expressions":8,"dependencySlots":12},
 "mTransfer":{"statements":15,"expressions":48,"dependencySlots":47},
 "mSystem":{"statements":154,"expressions":402,"dependencySlots":342},
@@ -190,7 +190,7 @@
 "mGuard":{"statements":9,"expressions":29,"dependencySlots":37},
 "mElements":{"statements":14,"expressions":40,"dependencySlots":55},
 "mCheckedCall":{"statements":17,"expressions":54,"dependencySlots":65},
-"mApplication":{"statements":123,"expressions":491,"dependencySlots":432},
+"mApplication":{"statements":212,"expressions":780,"dependencySlots":667},
 "mBoundary":{"statements":65,"expressions":207,"dependencySlots":205},
 "mPublish":{"statements":86,"expressions":261,"dependencySlots":239},
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
@@ -198,5 +198,5 @@
 "mSession":{"statements":304,"expressions":834,"dependencySlots":712},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":449,"expressions":1649,"dependencySlots":1332}
+"machine":{"statements":453,"expressions":1669,"dependencySlots":1342}
 }}

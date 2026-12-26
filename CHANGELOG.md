@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.308
+
+Windows 和 Linux AMD64 新增 [`--library`](tools/ABI.md)。可直接產生具名匯出的 DLL 和共享函式庫。以宿主持有的連續記憶體傳入數值記錄、固定陣列及純量。這是 [#17](https://github.com/jason920612/codelang/issues/17) 的匯出階段，外部函式匯入仍待實作。[審查紀錄](AUDIT.md#1308-amd64-原生函式庫匯出)
+
 ## 1.307
 
 Windows 和 Linux AMD64 支援[分段寫入新檔](stdlib/FILES.md#逐段寫入新檔案)。寫入事件明列實際確認量，支援區塊修改、取消、精確長度檢查與換檔重試。保留已存在的目的檔。完成 [#18](https://github.com/jason920612/codelang/issues/18) 的分段檔案傳輸。[審查紀錄](AUDIT.md#1307-amd64-分段寫入新檔)

@@ -1,12 +1,12 @@
 // Options are unique. Values 4..7, 10..11, 13, 16..17 and 19 take an argument.
-intent MachineOption(key: string) -> 0..20 {
+intent MachineOption(key: string) -> 0..21 {
     uses [];
     ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
         key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
         key=="--require-events" ? 13 : key=="--locals" ? 14 : key=="--links" ? 15 : key=="--require-enums" ? 16 : key=="--require-records" ? 17 :
-        key=="--proof-costs" ? 18 : key=="--proof-steps" ? 19 : key=="--symbols" ? 20 : 0);
+        key=="--proof-costs" ? 18 : key=="--proof-steps" ? 19 : key=="--symbols" ? 20 : key=="--library" ? 21 : 0);
 }
 fn mOption implements MachineOption {
     return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
@@ -14,18 +14,18 @@ fn mOption implements MachineOption {
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
         key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 :
         key=="--require-events" ? 13 : key=="--locals" ? 14 : key=="--links" ? 15 : key=="--require-enums" ? 16 : key=="--require-records" ? 17 :
-        key=="--proof-costs" ? 18 : key=="--proof-steps" ? 19 : key=="--symbols" ? 20 : 0;
+        key=="--proof-costs" ? 18 : key=="--proof-steps" ? 19 : key=="--symbols" ? 20 : key=="--library" ? 21 : 0;
 }
 
 // A rejected or duplicate option must not consume a following argument.
 // Only commands whose output survives body reclamation can use --separate.
 // Dispatch by option first. This isolates the command list for flag 12
 // from unrelated flags and covers each flag exactly once.
-intent MachineOptionUse(flagId:0..20, present:0..1, command:string) -> 0..2 {
+intent MachineOptionUse(flagId:0..21, present:0..1, command:string) -> 0..2 {
     uses [];
     ensures result==(present==1 || flagId==0 ? 0 :
         flagId>=14 && flagId<=15 && command!="context" ? 0 :
-        command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9 || flagId==20) ? 0 :
+        command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9 || flagId>=20) ? 0 :
         flagId>=18 && command!="build" && command!="check" && command!="diagnose" ? 0 :
         flagId==8 && command!="check" && command!="build" ? 0 :
         flagId==12 && command!="build" && command!="check" && command!="diagnose" &&
@@ -58,7 +58,7 @@ match mOptionUse implements MachineOptionUse {
         [present,command,flagId] return present==1 || command!="build" && command!="check" && command!="diagnose" ?
             0 : flagId==19 ? 2 : 1;
     }
-    20 { [present,command] return present==0 && command=="build" ? 1 : 0; }
+    20..21 { [present,command] return present==0 && command=="build" ? 1 : 0; }
 }
 
 // Context requests carry at most a function and a binding before the
@@ -138,10 +138,10 @@ proc mQueryNext implements MachineQueryNext {
 
 intent MachineUsage() -> string {
     uses [];
-    ensures result == "clself build FILE ENTRY -o NEW_FILE [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    ensures result == "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 fn mUsage implements MachineUsage {
-    return [] = "clself build FILE ENTRY -o NEW_FILE [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    return [] = "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
 unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
@@ -192,7 +192,7 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
     [inspecting,mQueryMode,names,mFlags] var query = inspecting ? mQueryMode(names,mFlags[14],mFlags[15]) : 0;
     [query] if (query<0) { [warn,mUsage] warn(mUsage()); [] return 2; }
     [mFlags] var separate = mFlags[12];
-    [mFlags,separate] var strict = separate || mFlags[1] || mFlags[9] || mFlags[10];
+    [mFlags,separate] var strict = separate || mFlags[21] || mFlags[1] || mFlags[9] || mFlags[10];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
     [mFlags] var platform = mFlags[4];
@@ -214,6 +214,10 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
         [warn,mUsage] warn(mUsage()); [] return 2;
+    }
+    [mFlags] if (mFlags[21]) {
+        [mFlags,arg] mFlags[21]=arg(3);
+        [mFlags,len] if (!mFlags[21] || len(mFlags[21])>63) { [mError] return mError("invalid export name"); }
     }
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules" || cmd=="preview-enums";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";

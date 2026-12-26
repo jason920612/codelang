@@ -167,6 +167,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/copy.clproj copyFile --strict --separate -o copy` 建置分段複製程式，再用 `./copy 0 examples/copy.cl candidate.bin` 寫入尚不存在的新檔。Linux 可用 `sh tests/amd64_file_output.sh ./clself` 驗收短寫、取消、截斷及重試。
 
+用 `./clself build examples/abi.clproj movePoint --library --separate -o point.so` 產生 Linux AMD64 共享函式庫。在 Windows 執行 `.\clself.exe build examples/abi.clproj movePoint --library --separate -o point.dll`。兩者皆可用 `--target` 交叉建置。詳見[宿主介面](tools/ABI.md)。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

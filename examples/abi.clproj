@@ -1,0 +1,2 @@
+project modules [Geometry "abi.cl" uses [] exports [movePoint]];
+record Point(x:-100.0..100.0, y:-100.0..100.0);
