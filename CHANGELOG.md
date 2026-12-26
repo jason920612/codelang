@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.312
+
+[桌面屬性編輯](tools/INSPECTOR.md)示範選取、中文組字、提交、滑鼠擷取與可調尺寸的 GPU 檢視區。視窗與編輯器共用桌面事件配接。GPU 驗收改為完成所有檢查後才輸出 PNG。完成 [#21](https://github.com/jason920612/codelang/issues/21)。[審查範圍](AUDIT.md#1312-amd64-桌面屬性編輯)
+
 ## 1.311
 
 [GPU 資源介面](stdlib/GPU.md)加入帶索引的三角形繪製與相機投影檢查。Windows 選用宿主示範旋轉立方體、深度測試、離屏 PNG 與失敗回收。完成 [#20](https://github.com/jason920612/codelang/issues/20)。[審查範圍](AUDIT.md#1311-amd64-gpu-資源與繪圖)

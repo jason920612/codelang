@@ -58,10 +58,6 @@ try {
         if ($gpu.Render(0,0,0,0,$true).Length -ne 0) { throw 'Zero size failed' }
         $frame=$gpu.Render(640,480,-0.61,0.42,$true)
         if ($frame.Length -ne 640*480*4 -or $frame[4*(240*640+320)+1] -lt 120) { throw 'Resize failed' }
-        if ($Png) {
-            $outputFile=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Png)
-            Save-Frame $frame 640 480 $outputFile
-        }
         if ($Smoke) {
             $null=$gpu.Render(800,600,1,0.35,$false)
             $gpu.SimulateLoss()
@@ -75,6 +71,10 @@ try {
             $gpu.Dispose()
             if ($gpu.Phase -ne 4) { throw 'Close failed' }
             "GPU $($gpu.Renderer) passed shader recovery, indexed depth, rotation, resize, present and simulated loss"
+        }
+        if ($Png) {
+            $outputFile=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Png)
+            Save-Frame $frame 640 480 $outputFile
         }
     } else {
         $timer=[Windows.Forms.Timer]::new()

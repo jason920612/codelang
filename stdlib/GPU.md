@@ -51,5 +51,5 @@ Upload 和 Draw 要求頂點為六個連續 binary32 值，前三個是位置，
 
 - 編譯器檢查上述數值條件、狀態轉移、矩陣算式及寫回。查詢反映 Codelang 參數的讀寫。GPU 物件與驅動呼叫不會自動出現在語言的依賴圖中。
 - [Windows 宿主](../tools/Gpu.cs)使用單一執行緒與私有 WGL 內容，固定 24 個頂點、36 個索引、RGBA8 和 DEPTH24_STENCIL8。顯示前將離屏結果複製到視窗，讀回時使用 BGRA8。每次送出都用 [glFinish](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFinish.xml) 等待完成，不重疊多個畫格。實際記憶體、編譯及連結著色器、驅動完成訊號和像素正確性都依賴外部實作。
-- 建立失敗時會解除綁定並銷毀未共享的內容，連同已建立的資源一起釋放。繪製或配置出錯時整組失效。檢查作用中的內容、GL 錯誤、呈現結果，以及驅動有提供時的[重設狀態](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glGetGraphicsResetStatus.xml)。實際重設是否能被通知取決於平台。恢復須建立新內容。
+- 建立失敗時會解除綁定並銷毀未共享的內容，連同已建立的資源一起釋放。繪製或配置出錯時整組失效。檢查作用中的內容、GL 錯誤、呈現結果，以及驅動有提供時的[重設狀態](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glGetGraphicsResetStatus.xml)。實際重設是否能被通知取決於平台。標記失效後須先呼叫 `Dispose()` 釋放舊內容，再建立新內容。
 - `-Smoke` 故意使片段著色器編譯失敗，接著在同一視窗重新建立裝置。先畫近面再畫遠面，核對中心仍為青綠色，旋轉半圈後改為紅色。再核對零尺寸、恢復尺寸、呈現、模擬失效、停止繪製與重複釋放。未觸發硬體重設。

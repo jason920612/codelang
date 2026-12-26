@@ -1,0 +1,2 @@
+project modules [Properties "inspector.cl" uses [] exports [inspector]];
+strict;
