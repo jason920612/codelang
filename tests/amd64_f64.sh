@@ -165,6 +165,83 @@ for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e
     expect "${pair#*:}"
 done
 
+# Identical values can form squares. Equal ranges alone cannot.
+build examples/float_bounds.cl lengthSquared
+expect 25.0 -3 4 0
+expect 300.0 10 -10 10
+expect 0.0 5.0e-324 -5.0e-324 0
+build examples/float_bounds.cl within
+expect 1 5.0e-324 0 5.0e-324
+expect 0 5.0e-324 0 0
+expect 1 0.30000000000000004 0.3 6.0e-17
+expect 0 0.30000000000000004 0.3 5.0e-17
+build examples/float_bounds.cl shift
+expect 1.01 1
+expect -0.99 -1
+native "$seed" check examples/float_tolerance.cl > "$work/out"
+grep -Fq 'RELATION approx' "$work/out"
+reject_file 'unique-intent-required Approx' examples/float_tolerance.cl
+sed 's/0\.001/0.0008/g' examples/float_tolerance.cl > "$work/narrow.cl"
+status=0
+native "$seed" check "$work/narrow.cl" > "$work/out" 2> "$work/err" || status=$?
+test "$status" = 1
+grep -Fq 'postcondition Approx' "$work/err"
+cat > "$work/cancel.cl" <<'SOURCE'
+intent Cancel<i64>(x:f64) -> 0.0..0.0 { uses []; ensures result==0.0; }
+fn cancel implements Cancel { return [x] = x-x; }
+intent TinyStep<i64>(x:-1.0e-323..1.0e-323) -> -1.0e-323..1.5e-323 {
+    uses []; ensures result==x+5.0e-324 && result-x==5.0e-324;
+}
+fn tinyStep implements TinyStep { return [x] = x+5.0e-324; }
+// The rounded difference loses the -1.0 endpoint at t=1.
+intent Beyond<i64>(t:0.0..1.0) -> -1.0e16..0.0 {
+    uses []; ensures result==-1.0e16+(-1.0-(-1.0e16))*t;
+}
+fn beyond implements Beyond { return [t] = -1.0e16+(-1.0-(-1.0e16))*t; }
+SOURCE
+build "$work/cancel.cl" cancel
+expect 0.0 1.7976931348623157e308
+build "$work/cancel.cl" tinyStep
+expect 0.0 -5.0e-324
+expect 1.5e-323 1.0e-323
+build "$work/cancel.cl" beyond
+expect 0.0 1
+sed 's/-1\.0e16\.\.0\.0/-1.0e16..-1.0/' "$work/cancel.cl" > "$work/too-tight.cl"
+reject_file 'output-range beyond' "$work/too-tight.cl"
+reject 'output-range product' <<'SOURCE'
+intent Product<i64>(x:-1.0..1.0,y:-1.0..1.0) -> 0.0..1.0 { uses []; ensures result==x*y; }
+fn product implements Product { return [x,y] = x*y; }
+SOURCE
+reject 'output-range extrapolate' <<'SOURCE'
+intent Extrapolate<i64>(a:0.0..1.0,b:0.0..1.0,t:0.0..2.0) -> -0.1..1.1 {
+    uses []; ensures result==a+(b-a)*t;
+}
+fn extrapolate implements Extrapolate { return [a,b,t] = a+(b-a)*t; }
+SOURCE
+reject 'output-range unrelated' <<'SOURCE'
+intent Unrelated<i64>(a:0.0..1.0,b:0.0..1.0,c:0.0..1.0,t:0.0..1.0) -> -0.1..1.1 {
+    uses []; ensures result==a+(b-c)*t;
+}
+fn unrelated implements Unrelated { return [a,b,c,t] = a+(b-c)*t; }
+SOURCE
+reject 'proof-required Wrong' <<'SOURCE'
+intent Wrong<i64>(x:1.0..2.0) -> -4.0..4.0 { uses []; ensures result==x; }
+fn wrong implements Wrong { return [x] = (x+1.0e16)-1.0e16; }
+SOURCE
+reject 'overflow cannot prove finite f64 result' <<'SOURCE'
+intent A<i64>(x:f64) -> f64 { uses []; ensures result==0.0; }
+fn a implements A { return [x] = (x*x)-(x*x); }
+SOURCE
+reject 'overflow cannot prove finite f64 result' <<'SOURCE'
+intent A<i64>(x:f64,y:f64) -> f64 { uses []; ensures result==x; }
+fn a implements A { return [x,y] = x+(y-x)*0.0; }
+SOURCE
+# An off-diagonal product alone can overflow.
+reject 'overflow cannot prove finite f64 result' <<'SOURCE'
+intent A<i64>(x:-1.0e308..1.0, y:-1.0..2.0) -> f64 { uses []; ensures result==x*y; }
+fn a implements A { return [x,y] = x*y; }
+SOURCE
+
 # Vector statements: each lane is a separate checked statement, and pairs
 # of binary64 lanes use packed instructions with identical results.
 build examples/vectors.cl axpy

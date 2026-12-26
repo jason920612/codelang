@@ -95,7 +95,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.268/codelang-1.268-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.268/codelang-1.268-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.269/codelang-1.269-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.269/codelang-1.269-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1155,7 +1155,7 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
 ```text
-intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -30.0..30.0 {
+intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -10.000000000000002..10.000000000000002 {
     uses [];
     ensures result == a + (b - a) * t;
 }
@@ -1177,9 +1177,27 @@ fn mix implements Mix {
 - 整數和 binary64 不能混用，也不提供轉換。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
 - binary64 需要 `<i64>` 意圖，否則回報 `f64-width`。可用於一般單位、陣列、`updates`、區域變數和事件的持久狀態。列舉值、`match` 選擇值、`split` 的參數及事件輸入狀態碼 `0..5 @InputStatus` 須為整數。
 - 字面值寫成 `數字.數字`，可接指數，例如 `6.02e23` 或 `1.0e-9`。最多 18 位有效數字。非零字面值不能捨入成零或超出有限範圍，否則回報 `f64-literal`。命令列和事件輸入另外接受不帶小數點的寫法。輸出使用能讀回同一個值的最短十進位數字。 浮點字面值超過 4,096 位元組時，編譯器以等值的十進位係數和指數輸出，讓程式圖能重新讀入。
-- 證明以區間計算每個運算的四個角。相同變數出現兩次時不會互相抵銷，所以上面的回傳範圍是 `-30.0..30.0`。在迴圈中累加時，需要用比較把值限制在宣告的範圍內。
+- 每個中間運算都要通過有限性檢查。乘除法檢查區間的四個角。兩個運算元已證明同值時，`x*x` 的下界至少是零，`x-x` 的結果恰為零。僅有相同的宣告範圍不足以套用這兩條規則。
+- 內插採用上例的運算順序。只要能確認兩次讀取的 `a` 相同，且 `t` 在 0 到 1 之間，編譯器就能依 `b-a` 的捨入誤差收緊結果。代入 `a=-1.0e16`、`b=-1.0` 和 `t=1.0` 會得到 `0.0`，因此無法一律把結果限制在兩個端點之間。
 - `ensures result == ...` 以相同運算順序描述結果時可證明唯一。浮點加法和乘法不可逆，編譯器不會從 `result + 1.0 == x + 1.0` 推出 `result == x`。
 - 浮點數和向量敘述目前只由 Windows 和 Linux AMD64 的 `clself` 解析與編譯。豁免程序不能使用 binary64 字面值。
+
+### 浮點誤差契約
+
+[平方長度與容差](examples/float_bounds.cl)示範兩種保證。`lengthSquared` 可以直接宣告平方和非負。`shift` 用下列條件同時指定唯一答案與可接受的位移範圍。
+
+```text
+ensures result==x+0.01 &&
+    result-x>=0.0099999999999998 && result-x<=0.0100000000000002;
+```
+
+若只要求與參考值相差不超過 0.001，可使用[容許多解的範例](examples/float_tolerance.cl)。
+
+```text
+allows result-x>=-0.001 && result-x<=0.001;
+```
+
+`allows` 仍須對全部合法輸入證明誤差界。檢查結果列為 `RELATION`，`--strict` 會拒絕多解契約。上述差值與容差都是 binary64，差值也會捨入。若在程式中需要同樣的比較，可呼叫 `within(value, reference, tolerance)`。通過容差檢查不代表兩個值相等，也不能據此調換加減順序。
 
 ### 向量敘述
 

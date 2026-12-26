@@ -120,6 +120,56 @@ proc realHalf implements RealHalf {
     [scale,d] return 2*scale*(1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
 }
 
+// Error radius for a rounded sum or difference, as a nonnegative key.
+// At effective exponent 1, both operands and the exact result are
+// multiples of the least subnormal, so rounding introduces no error.
+// Otherwise half a spacing is 2^(biased-1076). This is a subnormal
+// with bit biased-2 set, or a normal with biased exponent biased-53.
+intent RealRadius<i64>(biased:1..2046) -> 0..8975674057349398528 {
+    uses [RealHalf];
+    ensures result==(biased==1 ? 0 : biased>=54 ? (biased-53)*4503599627370496 :
+        2*((biased-2)/8==0 ? 1 : (biased-2)/8==1 ? 256 : (biased-2)/8==2 ? 65536 :
+        (biased-2)/8==3 ? 16777216 : (biased-2)/8==4 ? 4294967296 :
+        (biased-2)/8==5 ? 1099511627776 : 281474976710656)*
+        (1+(biased-2)%2)*(1+3*((biased-2)/2%2))*(1+15*((biased-2)/4%2))/2);
+}
+proc realRadius implements RealRadius {
+    [biased] if (biased==1) { [] return 0; }
+    [biased] if (biased>=54) { [biased] return (biased-53)*4503599627370496; }
+    [realHalf,biased] return realHalf(biased-2)/2;
+}
+
+// For a blend, keep the start as well as the rounded endpoint. For
+// a residual, only the latter is needed. The optional bound can overflow
+// even when the actual operation is finite. In that case keep the original.
+intent RealEnvelope<i64>(old:-9218868437227405311..9218868437227405311,
+        start:-9218868437227405311..9218868437227405311, candidate:-9218868437227405311..9223372036854775807,
+        blend:0..1, upperSide:0..1) -> -9218868437227405311..9218868437227405311 {
+    uses [];
+    ensures result==(candidate>9218868437227405311 ? old : upperSide==1 ?
+        (blend==1 && start>candidate ? (old<start ? old : start) : (old<candidate ? old : candidate)) :
+        (blend==1 && start<candidate ? (old>start ? old : start) : (old>candidate ? old : candidate)));
+}
+proc realEnvelope implements RealEnvelope {
+    [candidate] if (candidate>9218868437227405311) { [old] return old; }
+    [upperSide] if (upperSide==1) {
+        [blend,start,candidate] if (blend==1 && start>candidate) { [old,start] return old<start ? old : start; }
+        [old,candidate] return old<candidate ? old : candidate;
+    }
+    [blend,start,candidate] if (blend==1 && start<candidate) { [old,start] return old>start ? old : start; }
+    [old,candidate] return old>candidate ? old : candidate;
+}
+
+// The weight is a binary64 interval. 4607182418800017408 encodes 1.0.
+intent RealWeight<i64>(lowKey:-9218868437227405311..9218868437227405311,
+        highKey:-9218868437227405311..9218868437227405311) -> 0..1 {
+    uses [];
+    ensures result==(lowKey>=0 && lowKey<=highKey && highKey<=4607182418800017408 ? 1 : 0);
+}
+fn realWeight implements RealWeight {
+    return [lowKey,highKey] = lowKey>=0 && lowKey<=highKey && highKey<=4607182418800017408 ? 1 : 0;
+}
+
 // Round to nearest, ties to even. A nonzero discarded tail breaks a tie
 // upwards. An odd retained quotient also moves upwards on an exact tie.
 intent RealEven<i64>(mant:0..36028797018963967, half:2..1152921504606846976, sticky:0..1) -> 0..9007199254740992 {
@@ -438,33 +488,70 @@ buffer realUse[1025];
 
 // Binary64 arithmetic on keys. Rounding is monotone and each operation is
 // monotone in each operand, so the corners of the operand intervals bound
-// every result exactly. A corner outside the finite range rejects the
+// each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZero,issue,realApply,realNone,interval,arithmeticTerm,op] {
+unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code,x,symbolic,child,e,frame] var y = code==5 ? x : symbolic(child[e*8+1],frame,0);
     [code,realSpansZero,lo,y,hi] if (code==4 && realSpansZero(lo[y],hi[y])) {
         [issue,at] issue(at,"division-by-zero","f64 divisor may be zero");
     }
+    // The same finite value subtracted from itself cannot overflow.
+    [code,sameTermOperand,x,y] if (code==2 && sameTermOperand(x,y,-1)) { [interval] return interval(0,0,2); }
     [code,lo,x] var a = code==5 ? 0 : lo[x];
     [code,hi,x] var b = code==5 ? 0 : hi[x];
     // Subtraction and negation reverse the second operand.
     [realApply,code,a,lo,hi,y] var least = realApply(code,a,code==2 || code==5 ? hi[y] : lo[y]);
     [realApply,code,b,lo,hi,y] var most = realApply(code,b,code==2 || code==5 ? lo[y] : hi[y]);
-    [least,most,realNone] var failed = least==realNone() || most==realNone();
     [code] if (code==3 || code==4) {
-        [] var turn = 0;
-        [turn,failed] while (turn<4 && !failed) {
-            [realApply,code,turn,a,b,lo,hi,y] var trial = realApply(code,turn<2 ? a : b,turn%2 ? hi[y] : lo[y]);
-            [trial,realNone] if (trial==realNone()) { [] failed = 1; }
-            else {
-                [trial,least] if (trial<least) { [trial] least = trial; }
-                [trial,most] if (trial>most) { [trial] most = trial; }
+        // The two diagonal corners were evaluated above.
+        [realApply,code,a,hi,y] var p = realApply(code,a,hi[y]);
+        [realApply,code,b,lo,y] var q = realApply(code,b,lo[y]);
+        // A failed corner exceeds every finite key and survives in max.
+        [min,least,most,p,q] var floor = min(min(least,most),min(p,q));
+        [max,least,most,p,q] most = max(max(least,most),max(p,q));
+        [floor] least = floor;
+    }
+    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at] issue(at,"overflow","cannot prove finite f64 result"); }
+    // The original operations, including all four product corners, have
+    // passed overflow checks. Only matching values can form a square.
+    [code] if (code==3) {
+        [productFloor,least,sameTermOperand,x,y] least = productFloor(least,sameTermOperand(x,y,-1));
+    }
+    [] var rounded = 0;
+    [] var centre = 0;
+    [code] if (code==1) {
+        // RN(RN(b-a)*t) lies between 0 and RN(b-a) when 0<=t<=1.
+        // Thus a+product is bounded by a and b plus subtraction error.
+        [formRow,y] var product = formRow[y];
+        [formKind,product] if (formKind[product]=="f*") {
+            [formA,product] var span = formA[product];
+            [formB,product] var weight = formB[product];
+            [formRow,span] var diff = formRow[span];
+            [formKind,diff,realWeight,lo,weight,hi,sameTermOperand,x,formB] if (formKind[diff]=="f-" &&
+                    realWeight(lo[weight],hi[weight]) && sameTermOperand(x,formB[diff],-1)) {
+                [span] rounded = span;
+                [formA,diff] centre = formA[diff];
             }
-            [turn] turn = turn+1;
         }
     }
-    [failed] if (failed) { [issue,at] issue(at,"overflow","cannot prove finite f64 result"); }
+    [code] if (code==2) {
+        // RN(a+c)-a is c plus the rounding error of the addition.
+        [formRow,x] var sum = formRow[x];
+        [formKind,sum] if (formKind[sum]=="f+") {
+            [sameTermOperand,formA,sum,y,formB] centre = sameTermOperand(formA[sum],y,-1) ? formB[sum] :
+                sameTermOperand(formB[sum],y,-1) ? formA[sum] : 0;
+            [centre] if (centre) { [x] rounded = x; }
+        }
+    }
+    [rounded] if (rounded) {
+        [realRadius,realExponent,max,abs,lo,rounded,hi] var radius =
+            realRadius(realExponent(max(abs(lo[rounded]),abs(hi[rounded]))));
+        [realEnvelope,least,a,realAdd,lo,centre,radius,code] least =
+            realEnvelope(least,a,realAdd(lo[centre],radius,-1),code==1,0);
+        [realEnvelope,most,b,realAdd,hi,centre,radius,code] most =
+            realEnvelope(most,b,realAdd(hi[centre],radius,1),code==1,1);
+    }
     [interval,least,most] var v = interval(least,most,0);
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
